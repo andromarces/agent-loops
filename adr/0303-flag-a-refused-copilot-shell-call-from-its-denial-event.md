@@ -2,15 +2,17 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0316: Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md). Replaced: the restatements below that ADR 0035 decision 2 and ADR 0141 decision 1 stay in force and that a Copilot worker cannot rely on a shell command. In force: decisions 1 to 7 of this ADR (`shellDenied` denial-event matching, text fallback, shell tool classification, and advisory behavior).
 
 ## Supersedes
 
 This ADR partially supersedes
 [ADR 0035](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md).
-The replaced part is decision 5's rule that the match is on the denial text alone, with its statement that a stream which records the denial in a tool event and repeats no assistant text is not flagged. The denial event of the shell call is now a source beside the text match. The text match stays as a second source, so a model that quotes the denial text with no real denial is still flagged, and the flag stays advisory. Decisions 2 to 4 stay in force, and ADR 0141 keeps its replacement of decision 1.
+The replaced part is decision 5's rule that the match is on the denial text alone, with its statement that a stream which records the denial in a tool event and repeats no assistant text is not flagged. The denial event of the shell call is now a source beside the text match. The text match stays as a second source, so a model that quotes the denial text with no real denial is still flagged, and the flag stays advisory. ~~Decisions 2 to 4 stay in force, and ADR 0141 keeps its replacement of decision 1.~~ Partially superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): ADR 0035 decisions 3 and 4 and ADR 0141 decision 2 stay in force, while ADR 0316 replaces ADR 0035 decisions 1 and 2 and ADR 0141 decisions 1, 3, and 4.
 
-The title of ADR 0035 claims more than the evidence shows. A Copilot worker cannot rely on a shell command, but a shell call can run or be refused. The file keeps its number and title, because an ADR is not renamed.
+The title of ADR 0035 claims more than the evidence shows. ~~A Copilot worker cannot rely on a shell command, but a shell call can run or be refused.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): an unattended Copilot worker passes `--allow-all`, though a deny rule or managed policy can still refuse a call. The file keeps its number and title, because an ADR is not renamed.
 
 ## Date
 

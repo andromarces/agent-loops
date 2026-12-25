@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0035: State that a Copilot worker cannot run shell commands and flag a denied call](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md) decision 1. Decisions 2 to 4 of ADR 0035 hold, and decision 5's text match holds as a second source. [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) replaces the text-only part of decision 5. Both ADRs record the partial supersession.
+
+Partially superseded by [ADR 0316: Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md). Replaced: decision 1 (`--allow-tool write` and no shell rule), decision 3 (no shell allow rule; worker cannot rely on a shell command), decision 4's `--allow-all-tools` rejection, and the matching Consequences and Alternatives statements. In force: decision 2 (reviewer and orchestrator turns stay read-only and keep `--deny-tool write`).
 
 ## Date
 
@@ -24,18 +26,18 @@ The CLI auto-updated from 1.0.110-3 to 1.0.111-0 between turns 1 and 2, so turn 
 
 ## Decision
 
-1. A Copilot turn that is not read-only passes `--allow-tool write`. The adapter adds no shell rule.
+1. ~~A Copilot turn that is not read-only passes `--allow-tool write`. The adapter adds no shell rule.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): a non-read-only Copilot turn passes `--allow-all`.
 2. A reviewer turn and an orchestrator turn stay read-only and keep `--deny-tool write`.
-3. No shell allow rule is added. ADR 0035 decisions 2 to 4 hold, and decision 5's text match holds as a second source ([ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md)), so a Copilot worker turn still cannot rely on a shell command. A shell call under the rule is not guaranteed: the live probe recorded one refused shell call and one that ran (Consequences).
-4. ADR 0035 decision 1 no longer holds for a worker turn. Its `--allow-all-tools` rejection stands.
+3. ~~No shell allow rule is added. ADR 0035 decisions 2 to 4 hold, and decision 5's text match holds as a second source ([ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md)), so a Copilot worker turn still cannot rely on a shell command. A shell call under the rule is not guaranteed: the live probe recorded one refused shell call and one that ran (Consequences).~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md) for the shell rule and ADR 0035 decision 2. ADR 0035 decisions 3 and 4, and decision 5's text match as amended by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md), stay in force.
+4. ADR 0035 decision 1 no longer holds for a worker turn. ~~Its `--allow-all-tools` rejection stands.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): a Copilot worker turn passes `--allow-all`.
 
 ## Consequences
 
 - A Copilot worker created `note.txt` with the `create` tool under the runtime arguments on CLI 1.0.111-0. A later live probe on CLI 1.0.130-1 modified a committed file with `apply_patch` and ran a shell write under the same rule (below).
 - The rule is not scoped by path, so it matches a write anywhere that the CLI can access. The default CLI access is the work tree and the system temp directory.
-- The adapter adds no shell rule. In the later probe, one shell write was refused and another ran, so a shell write under the flag is possible but not reliable.
+- ~~The adapter adds no shell rule. In the later probe, one shell write was refused and another ran, so a shell write under the flag is possible but not reliable.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): a Copilot worker turn passes `--allow-all`.
 - `shellDenied` covers a shell denial that the assistant text repeats, and [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) adds the denial event of the shell call as a source. Turn 1 recorded a write denial in `tool.execution_complete` that the text paraphrased, so the envelope carried no field then. That was the ADR 0035 decision 5 limit.
-- A worker that runs a validation command still needs the parent or another CLI, as ADR 0035 decision 2 states.
+- ~~A worker that runs a validation command still needs the parent or another CLI, as ADR 0035 decision 2 states.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): an unattended Copilot worker runs with `--allow-all`.
 
 ### Live probe: file edit and shell write under `--allow-tool write` (issue #710)
 
@@ -49,7 +51,7 @@ On 2026-12-22, two live turns ran through `role dispatch` with `--worker copilot
 
 ## Alternatives
 
-1. **`--allow-all-tools`**: rejected. It lifts every approval, including shell, network, and write, and the need is one tool.
+1. ~~**`--allow-all-tools`**: rejected. It lifts every approval, including shell, network, and write, and the need is one tool.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): a Copilot worker turn passes `--allow-all`.
 2. **`--allow-tool 'write(<path>)'`**: rejected. The adapter cannot know the paths that a task edits, and the CLI already limits file access to the work tree and the temp directory.
 3. **Document only**: rejected. The worker contract needs file edits, and the acceptance asks for observed behavior or a flags change.
 4. **Fail the turn on a denial**: rejected. It charges a failed step and hides the edits that a turn completed.

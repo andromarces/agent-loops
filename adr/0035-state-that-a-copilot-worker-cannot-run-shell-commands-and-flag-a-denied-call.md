@@ -8,6 +8,8 @@ Decision 1 is replaced by [ADR 0141: Allow the Copilot write tool on a worker tu
 
 Decision 5's text-only match is partially superseded by [ADR 0303: Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md). The denial event of the shell call is now a source, and the text match stays as a second source. Decision 5's text match and its advisory limit hold. ADR 0303 states that the title of this ADR claims more than the evidence shows: a Copilot worker cannot rely on a shell command, and a call can run or be refused.
 
+Decisions 1 and 2 (including the rejection of `--allow-all-tools` and the rule that the parent must run validation or choose another worker CLI) and the matching Consequences and Alternatives statements are partially superseded by [ADR 0316: Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md), which passes `--allow-all` on every non-read-only Copilot turn. In force: decision 3 (flagging `shellDenied` without failing the turn and clearing it between turns), decision 4 (worker and reviewer coverage, orchestrator excluded), and decision 5 as amended by ADR 0303 (denial-event match plus text fallback, advisory flag).
+
 ## Date
 
 2026-10-10
@@ -20,8 +22,8 @@ The issue left three options open: pass a scoped allow flag, document that a Cop
 
 ## Decision
 
-1. The adapter passes no allow flag. `--allow-all-tools` is rejected as broader than the issue needs. The scoped `--allow-tool 'shell(<command>)'` form ran one command under the runtime arguments in the live check below. It needs one pattern per validation command, and the runtime cannot know the validation commands of each project.
-2. The worker contract and the reference docs state that a Copilot worker turn cannot rely on a shell command: Copilot can refuse it, and the refusal is a Copilot default that the adapter does not change. The parent must run the validation itself, or choose another worker CLI, when the task needs a command run.
+1. ~~The adapter passes no allow flag. `--allow-all-tools` is rejected as broader than the issue needs. The scoped `--allow-tool 'shell(<command>)'` form ran one command under the runtime arguments in the live check below. It needs one pattern per validation command, and the runtime cannot know the validation commands of each project.~~ Superseded by [ADR 0141](0141-allow-the-copilot-write-tool-on-a-worker-turn.md) and then by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): a non-read-only Copilot turn passes `--allow-all`.
+2. ~~The worker contract and the reference docs state that a Copilot worker turn cannot rely on a shell command: Copilot can refuse it, and the refusal is a Copilot default that the adapter does not change. The parent must run the validation itself, or choose another worker CLI, when the task needs a command run.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): an unattended Copilot worker runs with `--allow-all` and no approval; a deny rule or managed policy can still refuse a call.
 3. A denied shell call does not fail the turn. A turn can finish useful edits and report the refusal, and a failed turn would charge a retry. Instead, the Copilot adapter sets `state.shellDenied` when the text of any assistant message of the turn holds `Permission denied because no interactive user response was available`. `runChild` moves the flag to the result and clears it from the role state. The `role dispatch` envelope of the turn carries `"shellDenied": true`, and so does the headless result prompt (`resultPrompt` in `src/prompts/orchestrator.mjs`), so a headless parent holds what an interactive parent reads. ~~A turn with no match carries no field.~~ Superseded by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md): a turn with neither a refused shell call nor the denial text carries no field. Each turn clears the flag before its CLI call, so a later turn with neither source carries none ([ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md)).
 4. The flag covers the worker and the reviewer, the two child turns that return a result. A reviewer is read-only, but a refused shell call hides a check it claims to have read, such as `gh pr checks`, so the parent needs the same signal. An orchestrator turn returns no result to carry the flag, so the runtime clears the flag from the orchestrator state after the turn and reports nothing for it.
 5. ~~The match is on the denial text, not on an event type, because no recorded Copilot event stream shows how a denial is reported. A stream that records the denial in a tool event with no matching assistant text is not flagged, and~~ a model that quotes the text with no real denial is flagged. Superseded by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md): the denial event of a shell call is matched by tool call id, and the text match stays as a second source. The flag is advisory, as `prChecks` is.
@@ -31,7 +33,7 @@ The issue left three options open: pass a scoped allow flag, document that a Cop
 - A parent can see a denied shell call in the result of the turn without reading `raw`.
 - A headless parent and an interactive parent see the same field on a worker or reviewer turn.
 - ~~The flag misses a denial that the model does not repeat in its text (decision 5). Matching on a tool event needs a live capture of the denial stream.~~ Superseded by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md): the denial event of a shell call is matched, so a denial that the text does not repeat is flagged.
-- A worker prompt that asks for a validation command can still go unmet on Copilot. The parent decides what to do with the flag.
+- ~~A worker prompt that asks for a validation command can still go unmet on Copilot. The parent decides what to do with the flag.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): an unattended Copilot worker runs with `--allow-all`. A deny rule or managed policy can still refuse a call, and the parent decides what to do with `shellDenied` then.
 - The orchestrator already treats `copilot` as unable to run `role wait-checks` for the same reason (`src/prompts/orchestrator.mjs`).
 
 ### Scoped allow flag check (issue #710)
@@ -91,7 +93,7 @@ The saved allowed turn invoked only `create`. A later live probe under `--allow-
 
 ## Alternatives
 
-1. **`--allow-all-tools`**: rejected. It lifts every tool prompt, including write and network tools, and the issue asks for no broad flag.
+1. ~~**`--allow-all-tools`**: rejected. It lifts every tool prompt, including write and network tools, and the issue asks for no broad flag.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): a Copilot worker turn passes `--allow-all`.
 2. **A scoped `--allow-tool 'shell(<command>)'` flag**: rejected for now. The runtime cannot know the validation commands of a task. The live check ran one command with this flag under the runtime arguments, so a parent that knows the commands can pass the flag by hand.
 3. **Fail the turn on a denial**: rejected. It discards edits the turn made, and the denial text alone is too weak a signal to charge a failed turn.
 4. **Document only**: rejected. Acceptance requires that a denied call shows in the result.
