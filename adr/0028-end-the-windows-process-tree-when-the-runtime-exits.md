@@ -56,9 +56,9 @@ UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.
 | `role dispatch` | Ctrl+Break | 1    | `0xC000013A`     | 6 alive                     |
 | headless        | Ctrl+Break | 1    | `0xC000013A`     | 6 alive                     |
 | control         | Ctrl+Break | 1    | `0xC000013A`     | 6 alive                     |
-| `role dispatch` | close      | 4    | 1                | ended in 2, 6 alive in 2    |
+| `role dispatch` | close      | 3    | 1                | ended in 1, 6 alive in 2    |
 | headless        | close      | 3    | 1                | 6 alive in 3                |
-| control         | close      | 2    | `0xC000013A`     | 6 alive in 2                |
+| control         | close      | 1    | `0xC000013A`     | 6 alive                     |
 
 The 6 survivors are every process of the tree but the direct `cmd.exe`: `conhost.exe`, `pnpm.exe`, and the four `node.exe`.
 
