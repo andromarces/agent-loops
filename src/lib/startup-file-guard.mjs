@@ -157,39 +157,14 @@ export const MARKETPLACE_CATALOG_DISPLAY_KEYS = {
   },
 };
 
-function intersectDisplayMap(a, b) {
-  const out = {};
-  for (const [key, reason] of Object.entries(a)) {
-    if (Object.hasOwn(b, key)) out[key] = reason;
-  }
-  return out;
-}
-
 function catalogDisplayKeysFor(profile) {
-  if (profile === "claude-marketplace-catalog") return MARKETPLACE_CATALOG_DISPLAY_KEYS.claude;
-  if (profile === "copilot-marketplace-catalog") return MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot;
-  return {
-    top: intersectDisplayMap(
-      MARKETPLACE_CATALOG_DISPLAY_KEYS.claude.top,
-      MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot.top,
-    ),
-    metadata: intersectDisplayMap(
-      MARKETPLACE_CATALOG_DISPLAY_KEYS.claude.metadata,
-      MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot.metadata,
-    ),
-    plugin: intersectDisplayMap(
-      MARKETPLACE_CATALOG_DISPLAY_KEYS.claude.plugin,
-      MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot.plugin,
-    ),
-  };
+  return profile === "copilot-marketplace-catalog"
+    ? MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot
+    : MARKETPLACE_CATALOG_DISPLAY_KEYS.claude;
 }
 
 function isCatalogProfile(profile) {
-  return (
-    profile === "claude-marketplace-catalog" ||
-    profile === "copilot-marketplace-catalog" ||
-    profile === "shared-marketplace-catalog"
-  );
+  return profile === "claude-marketplace-catalog" || profile === "copilot-marketplace-catalog";
 }
 
 // `~/.claude.json` stores extensive per-session state rewritten on every turn, so it is the one
@@ -650,8 +625,18 @@ function isAbsentError(err) {
   return err?.code === "ENOENT" || err?.code === "ENOTDIR";
 }
 
+function entryOptionsTag(meta) {
+  const parts = [];
+  if (meta.profile) parts.push(meta.profile);
+  if (meta.perFile) parts.push(`perFile=${meta.perFile}`);
+  if (meta.skipGit) parts.push("skipGit");
+  if (meta.skipSyncedMeta) parts.push("skipSyncedMeta");
+  if (meta.skipInUseDepth !== undefined) parts.push(`inUse=${meta.skipInUseDepth}`);
+  return parts.join(",");
+}
+
 function pushUnique(list, seen, entry, platform) {
-  const key = `${entry.kind}:${pathKey(entry.path, platform)}`;
+  const key = `${entry.kind}:${entryOptionsTag(entry)}:${pathKey(entry.path, platform)}`;
   if (seen.has(key)) return;
   seen.add(key);
   list.push(entry);
@@ -1037,15 +1022,15 @@ function resolveMarketplacePluginDir(mktRoot, pluginRoot, src, cli, p, platform)
     return null;
   }
   if (src === ".") return p.resolve(mktRoot);
-  if (src.startsWith("./") || (platform === "win32" && src.startsWith(".\\"))) {
-    // Claude Code refuses backslashes after `./` on macOS and Linux.
+  if (src.startsWith("./")) {
+    // Claude Code refuses backslashes after `./` on macOS and Linux, while Windows keeps them.
     if (cli === "claude" && platform !== "win32" && src.includes("\\")) return null;
     // `./` resolves from the marketplace root without metadata.pluginRoot.
     return p.resolve(mktRoot, src);
   }
   if (src.includes("/") || src.includes("\\")) {
     // Copilot resolves relative paths with separators from the marketplace root; Claude Code
-    // requires a leading `./` for non-bare paths.
+    // requires a leading `./` with a forward slash for non-bare paths.
     return cli === "copilot" ? p.resolve(mktRoot, src) : null;
   }
   // Bare plugin name resolves under metadata.pluginRoot (Claude Code requires pluginRoot; Copilot
@@ -1150,15 +1135,14 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const catalogEntries = new Map();
   const addCatalogFile = (catalogPath, selectedNames, cli) => {
     const resolved = p.resolve(catalogPath);
-    const key = pathKey(resolved, platform);
-    const existing = catalogEntries.get(key);
-    if (existing) {
-      for (const name of selectedNames) existing.names.add(name);
-      existing.clis.add(cli);
-      return;
+    const catalogKey = `${cli}:${pathKey(canonicalDisplay(resolved, p), platform)}`;
+    let names = catalogEntries.get(catalogKey);
+    if (!names) {
+      names = new Set();
+      catalogEntries.set(catalogKey, names);
     }
-    catalogEntries.set(key, { names: new Set(selectedNames), clis: new Set([cli]) });
-    addFile(resolved, { profile: `${cli}-marketplace-catalog`, selectedNames: [] });
+    for (const name of selectedNames) names.add(name);
+    addFile(resolved, { profile: `${cli}-marketplace-catalog`, selectedNames: [], catalogKey });
   };
   // Single entry function for every non-container plugin directory: checks work tree containment
   // before adding the digest with `.git` skipped.
@@ -1352,10 +1336,10 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     }
   }
   for (const entry of list) {
-    if (isCatalogProfile(entry.profile)) {
-      const info = catalogEntries.get(pathKey(entry.path, platform));
-      entry.selectedNames = info ? [...info.names].sort() : [];
-      if (info && info.clis.size > 1) entry.profile = "shared-marketplace-catalog";
+    if (entry.catalogKey) {
+      const names = catalogEntries.get(entry.catalogKey);
+      entry.selectedNames = names ? [...names].sort() : [];
+      delete entry.catalogKey;
     }
   }
 
@@ -1812,7 +1796,9 @@ async function recordPerFileDir(readPath, perFileKind, record, deps, seenRealDir
 function makeRecorder(entries, deps) {
   return async (targetPath, meta = {}, { preservePath = false } = {}) => {
     const canon = preservePath ? targetPath : await readPathCanonical(targetPath, deps);
-    const key = pathKey(canon, deps.platform);
+    const tag = entryOptionsTag(meta);
+    const base = pathKey(canon, deps.platform);
+    const key = tag ? `${tag}:${base}` : base;
     if (Object.hasOwn(entries, key)) return;
     const hash = await readEntryDigest(targetPath, deps, { ...meta, label: canon });
     if (hash !== MISSING) entries[key] = { path: canon, hash };
@@ -1890,7 +1876,8 @@ export async function checkStartupFilesAgainstBaseline({
   const changed = [];
   for (const key of allKeys) {
     if ((expected[key]?.hash ?? MISSING) !== (current[key]?.hash ?? MISSING)) {
-      changed.push(current[key]?.path ?? expected[key]?.path ?? key);
+      const path = current[key]?.path ?? expected[key]?.path ?? key;
+      if (!changed.includes(path)) changed.push(path);
     }
   }
   const sessionExts = await scanCopilotSessionExtensions(copilotSessionIds, cwd, env, deps);
