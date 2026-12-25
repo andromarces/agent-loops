@@ -99,7 +99,8 @@ test("copilot skips a non-object JSON line between valid events", async () => {
   expect(response).toBe("copilot response");
 });
 
-// Usefulness: verifies Copilot reads the assistant message from the JSONL stream instead of raw stdout.
+// Usefulness: verifies a resumed Copilot worker turn reads response text from JSONL events and
+// passes --allow-all with no --allow-tool rule (ADR 0316).
 test("copilot reads response text from JSONL events", async () => {
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: [
@@ -127,8 +128,7 @@ test("copilot reads response text from JSONL events", async () => {
       "--no-ask-user",
       "--output-format",
       "json",
-      "--allow-tool",
-      "write",
+      "--allow-all",
     ],
     {
       cwd: "/dir",
@@ -246,7 +246,8 @@ test("copilot leaves usage unset when the stream reports no usage", async () => 
   expect(state.usage).toBeUndefined();
 });
 
-// Usefulness: verifies Copilot initializes a new session when none exists and accepts the returned session id.
+// Usefulness: verifies a first Copilot worker turn initializes a new session, accepts the returned
+// session id, and passes --allow-all with no --allow-tool rule (ADR 0316).
 test("copilot initializes session and runs with readOnly false", async () => {
   vi.mocked(exec).mockImplementationOnce(async (_command, args) => ({
     stdout: [
@@ -277,8 +278,7 @@ test("copilot initializes session and runs with readOnly false", async () => {
       "--no-ask-user",
       "--output-format",
       "json",
-      "--allow-tool",
-      "write",
+      "--allow-all",
     ],
     {
       cwd: "/dir",
@@ -1869,17 +1869,24 @@ test("copilot keeps the mark when the final line is truncated", async () => {
   expect(caught.transient).toBe("capacity");
 });
 
-// The literal denied tools of the installed CLI: `shell` runs a command the model chooses, and
-// `lsp` starts the language server the operator configured.
-const DENIED_TOOLS = ["shell", "lsp"];
-// The flag that denies each name. The CLI has a `shell` permission kind but no `lsp` kind, and a
-// probe showed `--deny-tool lsp` leaving the tool available, so the language-server tool is
-// excluded by name.
-const DENY_FLAG = { shell: "--deny-tool", lsp: "--excluded-tools" };
+// The literal extension and workflow tools whose code execution bypasses both the shell deny rule
+// and the browser tool exclusions under --allow-all (ADR 0316).
+const DENIED_CODE_EXEC_TOOLS = [
+  "extensions_manage",
+  "extensions_reload",
+  "dynamic_workflows_manage",
+  "run_dynamic_workflow",
+];
+
+// The literal excluded tools of the installed CLI for --worker-no-shell: `lsp` starts the language
+// server the operator configured, the four extension and workflow tools run arbitrary Node.js code
+// that can spawn a process, and `computer-use-exec_js` can open or drive desktop apps (ADR 0243,
+// ADR 0316). `computer-use-exec_js_reset` only resets sandbox state and stays allowed here.
+const DENIED_SHELL_EXCLUDED_TOOLS = ["lsp", ...DENIED_CODE_EXEC_TOOLS, "computer-use-exec_js"];
 
 // Usefulness: verifies every built-in process-launch tool of the installed CLI reaches its deny on
-// a first and on a resumed worker turn, and that the write rule stays, so file edits stay
-// available (ADR 0243).
+// a first and on a resumed worker turn, alongside --allow-all and with no --allow-tool (ADR 0243,
+// ADR 0316).
 test("copilot denies every process-launch tool on first and resumed worker turns", async () => {
   for (const sessionId of [null, "copilot-sess-1"]) {
     // A first turn pre-assigns its id, so the mock answers with the id the argv named.
@@ -1898,12 +1905,12 @@ test("copilot denies every process-launch tool on first and resumed worker turns
     await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false, noShell: true });
 
     const args = vi.mocked(exec).mock.calls.at(-1)[1];
-    for (const name of DENIED_TOOLS) {
-      const at = args.indexOf(DENY_FLAG[name]);
-      expect(at, `${name} is not denied`).toBeGreaterThan(-1);
-      expect(args[at + 1]).toBe(name);
-    }
-    expect(args).toContain("write");
+    expect(flagValues(args, "--deny-tool")).toEqual(["shell"]);
+    expect(args.filter((arg) => arg === "--excluded-tools")).toHaveLength(1);
+    expect(flagValues(args, "--excluded-tools")).toEqual(DENIED_SHELL_EXCLUDED_TOOLS);
+    expect(args).not.toContain("computer-use-exec_js_reset");
+    expect(args).toContain("--allow-all");
+    expect(args).not.toContain("--allow-tool");
     expect(args).not.toContain("--allow-all-tools");
 
     const sessionAt = args.indexOf("--session-id");
@@ -1927,14 +1934,18 @@ test("copilot passes no shell denial without the policy", async () => {
   await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false });
 
   const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(args).toContain("--allow-all");
+  expect(args).not.toContain("--allow-tool");
   expect(args).not.toContain("shell");
+  expect(args).not.toContain("--excluded-tools");
   expect(args).not.toContain("--disable-mcp-server");
 });
 
 // The literal browser tools of the installed CLI, written out here rather than read from the
-// source, so removing any one name fails this test: the 3 built-in web tools, and the 7 tools of the
-// built-in Browser Use and Computer Use plugins. The exclusion targets those tools by name, so an
-// operator MCP server that uses the same server name keeps its own tools (ADR 0244).
+// source, so removing any one name fails this test: the 3 built-in web tools, the 7 tools of the
+// built-in Browser Use and Computer Use plugins, and the 4 extension and workflow tools whose
+// JavaScript execution can fetch URLs directly (ADR 0244, ADR 0316). The exclusion targets those
+// tools by name, so an operator MCP server that uses the same server name keeps its own tools.
 const DENIED_BROWSER_TOOLS = [
   "web_fetch",
   "web_search",
@@ -1946,6 +1957,7 @@ const DENIED_BROWSER_TOOLS = [
   "browser-use-run_javascript",
   "computer-use-exec_js",
   "computer-use-exec_js_reset",
+  ...DENIED_CODE_EXEC_TOOLS,
 ];
 
 /** The values one repeatable flag carries, up to the next flag. */
@@ -1959,8 +1971,8 @@ function flagValues(args, flag) {
 }
 
 // Usefulness: verifies every built-in browser tool of the installed CLI is excluded on a first
-// worker turn and on a resumed one, and that no server-level disable is passed, so an operator MCP
-// server of the same name keeps its own tools (ADR 0244).
+// worker turn and on a resumed one, alongside --allow-all and without disabling a server, so an
+// operator MCP server of the same name keeps its own tools (ADR 0244, ADR 0316).
 test("copilot excludes every built-in browser tool without disabling a server", async () => {
   for (const sessionId of [null, "copilot-sess-1"]) {
     vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
@@ -1978,40 +1990,103 @@ test("copilot excludes every built-in browser tool without disabling a server", 
     await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false, noBrowser: true });
 
     const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    expect(args.filter((arg) => arg === "--excluded-tools")).toHaveLength(1);
     expect(flagValues(args, "--excluded-tools")).toEqual(DENIED_BROWSER_TOOLS);
     expect(flagValues(args, "--deny-tool")).toEqual([]);
     expect(args).not.toContain("--disable-mcp-server");
     expect(args).not.toContain("--disable-builtin-mcps");
-    expect(args).toContain("write");
+    expect(args).toContain("--allow-all");
+    expect(args).not.toContain("--allow-tool");
   }
 });
 
-// Usefulness: verifies both opt-in policies combine into one argv that names both sets, so turning
-// on the browser deny never drops the shell deny of the same worker turn (ADR 0244).
-test("copilot combines the shell and browser denials when both policies are on", async () => {
-  vi.mocked(exec).mockResolvedValueOnce({
-    stdout: [
-      '{"type":"assistant.message","data":{"content":"copilot response"}}',
-      '{"type":"result","sessionId":"copilot-sess-1","exitCode":0}',
-    ].join("\n"),
-    stderr: "",
-  });
+// Usefulness: verifies both opt-in policies combine into exactly one --excluded-tools flag with
+// the full deduplicated literal list on both fresh and resumed worker turns, alongside --allow-all,
+// so turning on the browser deny never drops or duplicates the shell deny (ADR 0244, ADR 0316).
+test("copilot combines the shell and browser denials on first and resumed worker turns", async () => {
+  const expectedCombined = [
+    "lsp",
+    "extensions_manage",
+    "extensions_reload",
+    "dynamic_workflows_manage",
+    "run_dynamic_workflow",
+    "computer-use-exec_js",
+    "web_fetch",
+    "web_search",
+    "fetch_copilot_cli_documentation",
+    "browser-use-list_browser",
+    "browser-use-list_tabs",
+    "browser-use-manage_tab",
+    "browser-use-manage_user_tab",
+    "browser-use-run_javascript",
+    "computer-use-exec_js_reset",
+  ];
+  for (const sessionId of [null, "copilot-sess-1"]) {
+    vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+      const at = argv.indexOf("--session-id");
+      return {
+        stdout: [
+          '{"type":"assistant.message","data":{"content":"copilot response"}}',
+          `{"type":"result","sessionId":${JSON.stringify(at === -1 ? "copilot-sess-1" : argv[at + 1])},"exitCode":0}`,
+        ].join("\n"),
+        stderr: "",
+      };
+    });
 
-  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
-  await runCopilot(state, "copilot prompt", {
-    cwd: "/dir",
-    readOnly: false,
-    noShell: true,
-    noBrowser: true,
-  });
+    const state = { kind: "copilot", sessionId, model: null, effort: null };
+    await runCopilot(state, "copilot prompt", {
+      cwd: "/dir",
+      readOnly: false,
+      noShell: true,
+      noBrowser: true,
+    });
 
-  const args = vi.mocked(exec).mock.calls.at(-1)[1];
-  expect(flagValues(args, "--deny-tool")).toEqual(["shell"]);
-  expect(flagValues(args, "--excluded-tools")).toEqual(["lsp", ...DENIED_BROWSER_TOOLS]);
-  expect(args).not.toContain("--disable-mcp-server");
-  expect(args).not.toContain("--disable-builtin-mcps");
-  expect(args).toContain("write");
+    const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    expect(flagValues(args, "--deny-tool")).toEqual(["shell"]);
+    expect(args.filter((arg) => arg === "--excluded-tools")).toHaveLength(1);
+    const exclAt = args.indexOf("--excluded-tools");
+    expect(args.slice(exclAt + 1, exclAt + 1 + expectedCombined.length)).toEqual(expectedCombined);
+    const afterExcl = args[exclAt + 1 + expectedCombined.length];
+    expect(afterExcl === undefined || afterExcl.startsWith("--")).toBe(true);
+    expect(args).not.toContain("--disable-mcp-server");
+    expect(args).not.toContain("--disable-builtin-mcps");
+    expect(args).toContain("--allow-all");
+    expect(args).not.toContain("--allow-tool");
+    expect(args).not.toContain("--allow-all-tools");
+  }
 });
+
+// Usefulness: verifies Copilot reviewer and orchestrator turns keep --deny-tool write and pass no
+// allow flag on both fresh and resumed sessions when dispatched through runChild (ADR 0316).
+test.each([
+  ["reviewer", null],
+  ["reviewer", "copilot-ro-1"],
+  ["orchestrator", null],
+  ["orchestrator", "copilot-ro-1"],
+])(
+  "copilot %s turn (session %s) keeps --deny-tool write and passes no allow flag",
+  async (roleName, sessionId) => {
+    vi.mocked(exec).mockReset();
+    vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+      const at = argv.indexOf("--session-id");
+      return {
+        stdout: [
+          '{"type":"assistant.message","data":{"content":"ok"}}',
+          `{"type":"result","sessionId":${JSON.stringify(at === -1 ? "copilot-ro-1" : argv[at + 1])},"exitCode":0}`,
+        ].join("\n"),
+        stderr: "",
+      };
+    });
+    const role = { kind: "copilot", sessionId, model: null, effort: null };
+    const result = await runChild({ role, roleName, prompt: "check", cwd: "/dir" });
+    expect(result.status).toBe("ok");
+    const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    expect(flagValues(args, "--deny-tool")).toEqual(["write"]);
+    expect(args).not.toContain("--allow-all");
+    expect(args).not.toContain("--allow-tool");
+    expect(args).not.toContain("--allow-all-tools");
+  },
+);
 
 // Usefulness: verifies Copilot leaves contextTokens absent because its usage is session-cumulative.
 test("copilot leaves contextTokens unset", async () => {
