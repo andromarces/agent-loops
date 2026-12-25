@@ -2607,6 +2607,15 @@ test("the body-lock reference names the append mode", async () => {
   );
   expectRule(text, /append mode/i, /--append <line>/i, /--append-file <path>/i);
   expectRule(text, /holds shell characters/i, /backticks or a dollar sign/i);
+  // Issue #2540: the separator rule, its refusals, and its re-read limits.
+  expectRule(text, /empty row/i, /separator/i);
+  expectRule(text, /written only with/i, /next non-empty row/i);
+  expectRule(text, /no second blank line/i);
+  expectRule(text, /two empty rows in a row/i, /empty row at the end/i, /only empty rows/i);
+  expectRule(text, /every non-empty row present/i, /writes nothing/i);
+  expectRule(text, /re-read check/i, /non-empty appended rows/i);
+  expectRule(text, /may leave out its separator/i);
+  expectRule(text, /can be either one/i, /counts as a first-read line/i);
   expectRule(text, /appends? only the lines/i, /does not already hold/i);
   expectRule(text, /failed or empty re-read/i, /restores nothing/i, /writes nothing more/i);
   expectRule(text, /restores only the missing lines/i, /reports each one/i);
@@ -2640,6 +2649,8 @@ test("the shared-artifact rule names the append form", async () => {
   expectRule(section, /append-only edit/i, /--append-file <path>/i, /--kind issue\|pr/i);
   expectRule(section, /shell can expand a line/i, /keeps shell characters unchanged/i);
   expectRule(section, /Write UTF-8 lines/i, /one line per row/i);
+  // Issue #2540: the parent copy names the empty separator row.
+  expectRule(section, /Write UTF-8 lines/i, /one empty row where a blank line goes/i);
   expectRule(section, /appends? only missing lines/i, /does not already hold/i);
   expectRule(section, /restores? a missing line/i, /CLI/i);
   expectRule(section, /not append-only/i, /restore/i);
