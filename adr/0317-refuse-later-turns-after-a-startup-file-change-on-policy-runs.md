@@ -138,7 +138,7 @@ Andro Marces
 ## Links
 
 - [Issue #2534](https://github.com/andromarces/agent-loops/issues/2534)
-- Pull request: TBD
+- [Pull request #2538](https://github.com/andromarces/agent-loops/pull/2538)
 - [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
 - [ADR 0244](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md)
 - [ADR 0245](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)
