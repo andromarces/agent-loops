@@ -969,259 +969,263 @@ test("covers local marketplace sources regardless of install record and filters 
   }
 });
 
-// Usefulness: verifies marketplace catalog display-only fields match each CLI's documented table per position (top, metadata, plugin) using literal test lists, while loading fields, undocumented positions, unknown fields, and shared-catalog intersections refuse.
-test("filters catalog display fields per CLI documented tables", async () => {
-  // Point 2: literal documented catalog field tables for both CLIs (not derived from code).
-  const fieldMutations = {
-    $schema: "https://example.com/v2.json",
-    name: "renamed-mkt",
-    displayName: "Display V2",
-    description: "desc v2",
-    version: "2.0.0",
-    owner: { name: "Owner B" },
-    author: { name: "Author B" },
-    homepage: "https://b.example.com",
-    repository: "https://github.com/org/repo-b",
-    license: "Apache-2.0",
-    keywords: ["k2"],
-    category: "cat-b",
-    tags: ["t2"],
-    pluginRoot: "./alt-plugins",
-    source: "./alt-p1",
-    strict: false,
-    relevance: { globs: ["**/*.ts"] },
-    dependencies: ["other-p"],
-    engines: { "claude-code": ">=2.1.400" },
-    defaultEnabled: false,
-    headers: { "X-Test": "2" },
-    headersHelper: "echo {}",
-    commands: "./cmd2",
-    agents: "./agt2",
-    skills: "./sk2",
-    hooks: "./hk2.json",
-    mcpServers: "./mcp2.json",
-    lspServers: "./lsp2.json",
-    outputStyles: "./styles2",
-    userConfig: { token: { type: "string" } },
-    network: { hosts: ["example.com"] },
-    metadata: { custom: "v2" },
-    forceRemoveDeletedPlugins: true,
-    allowCrossMarketplaceDependenciesOn: ["other-mkt"],
-    renames: { old: "p1" },
-    unknownTop: "x",
-    unknownMeta: "x",
-    unknownPlugin: "x",
-  };
-  const catalogFieldSpecs = {
-    claude: {
-      catalogRel: join(".claude-plugin", "marketplace.json"),
-      top: {
-        display: ["$schema", "description", "owner", "version"],
-        covered: [
-          "name",
-          "forceRemoveDeletedPlugins",
-          "allowCrossMarketplaceDependenciesOn",
-          "renames",
-          "category",
-          "homepage",
-          "keywords",
-          "tags",
-          "repository",
-          "license",
-          "displayName",
-          "author",
-          "unknownTop",
-        ],
+// Usefulness: verifies marketplace catalog display-only fields match each CLI's documented table per position (top, metadata, plugin) using literal test lists, while loading fields, undocumented positions, and unknown fields refuse.
+test.each(["claude", "copilot"])(
+  "filters catalog display fields per %s documented tables",
+  async (cli) => {
+    // Point 2: literal documented catalog field tables for both CLIs (not derived from code).
+    const fieldMutations = {
+      $schema: "https://example.com/v2.json",
+      name: "renamed-mkt",
+      displayName: "Display V2",
+      description: "desc v2",
+      version: "2.0.0",
+      owner: { name: "Owner B" },
+      author: { name: "Author B" },
+      homepage: "https://b.example.com",
+      repository: "https://github.com/org/repo-b",
+      license: "Apache-2.0",
+      keywords: ["k2"],
+      category: "cat-b",
+      tags: ["t2"],
+      pluginRoot: "./alt-plugins",
+      source: "./alt-p1",
+      strict: false,
+      relevance: { globs: ["**/*.ts"] },
+      dependencies: ["other-p"],
+      engines: { "claude-code": ">=2.1.400" },
+      defaultEnabled: false,
+      headers: { "X-Test": "2" },
+      headersHelper: "echo {}",
+      commands: "./cmd2",
+      agents: "./agt2",
+      skills: "./sk2",
+      hooks: "./hk2.json",
+      mcpServers: "./mcp2.json",
+      lspServers: "./lsp2.json",
+      outputStyles: "./styles2",
+      userConfig: { token: { type: "string" } },
+      network: { hosts: ["example.com"] },
+      metadata: { custom: "v2" },
+      forceRemoveDeletedPlugins: true,
+      allowCrossMarketplaceDependenciesOn: ["other-mkt"],
+      renames: { old: "p1" },
+      unknownTop: "x",
+      unknownMeta: "x",
+      unknownPlugin: "x",
+    };
+    const catalogFieldSpecs = {
+      claude: {
+        catalogRel: join(".claude-plugin", "marketplace.json"),
+        top: {
+          display: ["$schema", "description", "owner", "version"],
+          covered: [
+            "name",
+            "forceRemoveDeletedPlugins",
+            "allowCrossMarketplaceDependenciesOn",
+            "renames",
+            "category",
+            "homepage",
+            "keywords",
+            "tags",
+            "repository",
+            "license",
+            "displayName",
+            "author",
+            "unknownTop",
+          ],
+        },
+        metadata: {
+          display: ["description", "version"],
+          covered: [
+            "pluginRoot",
+            "category",
+            "homepage",
+            "keywords",
+            "tags",
+            "owner",
+            "$schema",
+            "repository",
+            "license",
+            "displayName",
+            "author",
+            "unknownMeta",
+          ],
+        },
+        plugin: {
+          display: [
+            "author",
+            "category",
+            "description",
+            "displayName",
+            "homepage",
+            "keywords",
+            "license",
+            "repository",
+            "tags",
+          ],
+          covered: [
+            "name",
+            "source",
+            "version",
+            "strict",
+            "relevance",
+            "dependencies",
+            "engines",
+            "defaultEnabled",
+            "headers",
+            "headersHelper",
+            "commands",
+            "agents",
+            "skills",
+            "hooks",
+            "mcpServers",
+            "lspServers",
+            "outputStyles",
+            "userConfig",
+            "network",
+            "metadata",
+            "owner",
+            "unknownPlugin",
+          ],
+        },
       },
-      metadata: {
-        display: ["description", "version"],
-        covered: [
-          "pluginRoot",
-          "category",
-          "homepage",
-          "keywords",
-          "tags",
-          "owner",
-          "$schema",
-          "repository",
-          "license",
-          "displayName",
-          "author",
-          "unknownMeta",
-        ],
+      copilot: {
+        catalogRel: join(".github", "plugin", "marketplace.json"),
+        top: {
+          display: ["owner"],
+          covered: [
+            "name",
+            "$schema",
+            "description",
+            "version",
+            "category",
+            "homepage",
+            "keywords",
+            "tags",
+            "repository",
+            "license",
+            "displayName",
+            "author",
+            "unknownTop",
+          ],
+        },
+        metadata: {
+          display: ["description", "version"],
+          covered: [
+            "pluginRoot",
+            "category",
+            "homepage",
+            "keywords",
+            "tags",
+            "owner",
+            "$schema",
+            "repository",
+            "license",
+            "displayName",
+            "author",
+            "unknownMeta",
+          ],
+        },
+        plugin: {
+          display: [
+            "author",
+            "category",
+            "description",
+            "homepage",
+            "keywords",
+            "license",
+            "repository",
+            "tags",
+          ],
+          covered: [
+            "name",
+            "source",
+            "version",
+            "commands",
+            "agents",
+            "skills",
+            "hooks",
+            "mcpServers",
+            "lspServers",
+            "strict",
+            "owner",
+            "displayName",
+            "$schema",
+            "metadata",
+            "unknownPlugin",
+          ],
+        },
       },
-      plugin: {
-        display: [
-          "author",
-          "category",
-          "description",
-          "displayName",
-          "homepage",
-          "keywords",
-          "license",
-          "repository",
-          "tags",
-        ],
-        covered: [
-          "name",
-          "source",
-          "version",
-          "strict",
-          "relevance",
-          "dependencies",
-          "engines",
-          "defaultEnabled",
-          "headers",
-          "headersHelper",
-          "commands",
-          "agents",
-          "skills",
-          "hooks",
-          "mcpServers",
-          "lspServers",
-          "outputStyles",
-          "userConfig",
-          "network",
-          "metadata",
-          "owner",
-          "unknownPlugin",
-        ],
-      },
-    },
-    copilot: {
-      catalogRel: join(".github", "plugin", "marketplace.json"),
-      top: {
-        display: ["owner"],
-        covered: [
-          "name",
-          "$schema",
-          "description",
-          "version",
-          "category",
-          "homepage",
-          "keywords",
-          "tags",
-          "repository",
-          "license",
-          "displayName",
-          "author",
-          "unknownTop",
-        ],
-      },
-      metadata: {
-        display: ["description", "version"],
-        covered: [
-          "pluginRoot",
-          "category",
-          "homepage",
-          "keywords",
-          "tags",
-          "owner",
-          "$schema",
-          "repository",
-          "license",
-          "displayName",
-          "author",
-          "unknownMeta",
-        ],
-      },
-      plugin: {
-        display: [
-          "author",
-          "category",
-          "description",
-          "homepage",
-          "keywords",
-          "license",
-          "repository",
-          "tags",
-        ],
-        covered: [
-          "name",
-          "source",
-          "version",
-          "commands",
-          "agents",
-          "skills",
-          "hooks",
-          "mcpServers",
-          "lspServers",
-          "strict",
-          "owner",
-          "displayName",
-          "$schema",
-          "metadata",
-          "unknownPlugin",
-        ],
-      },
-    },
-  };
-  for (const [cli, spec] of Object.entries(catalogFieldSpecs)) {
-    const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
-    const mktDir = join(base, `display-mkt-${cli}`);
-    const catPath = join(mktDir, spec.catalogRel);
-    await mkdir(dirname(catPath), { recursive: true });
-    await mkdir(join(mktDir, "plugins", "p1"), { recursive: true });
-    await writeFile(join(mktDir, "plugins", "p1", "index.js"), "v1\n", "utf8");
-    const baseCat = () => ({
-      name: "disp-mkt",
-      owner: { name: "Owner A" },
-      metadata: { pluginRoot: "./plugins", description: "meta v1", version: "1.0.0" },
-      plugins: [{ name: "p1", source: "p1", version: "1.0.0", description: "p desc v1" }],
-    });
-    const writeCat = (obj) => writeFile(catPath, JSON.stringify(obj), "utf8");
-    await writeCat(baseCat());
-    if (cli === "claude") {
-      await mkdir(join(claudeHome, "plugins"), { recursive: true });
-      await writeFile(
-        join(claudeHome, "settings.json"),
-        JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
-        "utf8",
-      );
-      await writeFile(
-        join(claudeHome, "plugins", "known_marketplaces.json"),
-        JSON.stringify({ "disp-mkt": { source: { source: "directory", path: mktDir } } }),
-        "utf8",
-      );
-    } else {
-      await mkdir(copilotHome, { recursive: true });
-      await writeFile(
-        join(copilotHome, "settings.json"),
-        JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
-        "utf8",
-      );
-      await writeFile(
-        join(copilotHome, "config.json"),
-        JSON.stringify({
-          marketplaces: { "disp-mkt": { source: { source: "directory", path: mktDir } } },
-        }),
-        "utf8",
-      );
-    }
-    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
-    const isRefused = async () =>
-      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused;
+    };
+    const spec = catalogFieldSpecs[cli];
+    {
+      const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
+      const mktDir = join(base, `display-mkt-${cli}`);
+      const catPath = join(mktDir, spec.catalogRel);
+      await mkdir(dirname(catPath), { recursive: true });
+      await mkdir(join(mktDir, "plugins", "p1"), { recursive: true });
+      await writeFile(join(mktDir, "plugins", "p1", "index.js"), "v1\n", "utf8");
+      const baseCat = () => ({
+        name: "disp-mkt",
+        owner: { name: "Owner A" },
+        metadata: { pluginRoot: "./plugins", description: "meta v1", version: "1.0.0" },
+        plugins: [{ name: "p1", source: "p1", version: "1.0.0", description: "p desc v1" }],
+      });
+      const writeCat = (obj) => writeFile(catPath, JSON.stringify(obj), "utf8");
+      await writeCat(baseCat());
+      if (cli === "claude") {
+        await mkdir(join(claudeHome, "plugins"), { recursive: true });
+        await writeFile(
+          join(claudeHome, "settings.json"),
+          JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
+          "utf8",
+        );
+        await writeFile(
+          join(claudeHome, "plugins", "known_marketplaces.json"),
+          JSON.stringify({ "disp-mkt": { source: { source: "directory", path: mktDir } } }),
+          "utf8",
+        );
+      } else {
+        await mkdir(copilotHome, { recursive: true });
+        await writeFile(
+          join(copilotHome, "settings.json"),
+          JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
+          "utf8",
+        );
+        await writeFile(
+          join(copilotHome, "config.json"),
+          JSON.stringify({
+            marketplaces: { "disp-mkt": { source: { source: "directory", path: mktDir } } },
+          }),
+          "utf8",
+        );
+      }
+      const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+      const isRefused = async () =>
+        (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused;
 
-    for (const [position, getter] of [
-      ["top", (c) => c],
-      ["metadata", (c) => c.metadata],
-      ["plugin", (c) => c.plugins[0]],
-    ]) {
-      for (const field of spec[position].display) {
-        const next = baseCat();
-        getter(next)[field] = fieldMutations[field];
-        await writeCat(next);
-        expect(await isRefused(), `${cli} ${position}.${field} display ignored`).toBe(false);
-      }
-      for (const field of spec[position].covered) {
-        const next = baseCat();
-        getter(next)[field] = fieldMutations[field];
-        await writeCat(next);
-        expect(await isRefused(), `${cli} ${position}.${field} covered refuses`).toBe(true);
+      for (const [position, getter] of [
+        ["top", (c) => c],
+        ["metadata", (c) => c.metadata],
+        ["plugin", (c) => c.plugins[0]],
+      ]) {
+        for (const field of spec[position].display) {
+          const next = baseCat();
+          getter(next)[field] = fieldMutations[field];
+          await writeCat(next);
+          expect(await isRefused(), `${cli} ${position}.${field} display ignored`).toBe(false);
+        }
+        for (const field of spec[position].covered) {
+          const next = baseCat();
+          getter(next)[field] = fieldMutations[field];
+          await writeCat(next);
+          expect(await isRefused(), `${cli} ${position}.${field} covered refuses`).toBe(true);
+        }
       }
     }
-  }
-});
+  },
+);
 
 // Usefulness: verifies two CLIs registering the same catalog (directly and through a link/junction) keep separate entries with their own selections and display fields, and two registrations by one CLI join their selected plugins without dropping either entry.
 test("keeps per-CLI catalog entries separate across links and joins registrations within one CLI", async () => {
