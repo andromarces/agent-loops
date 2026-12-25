@@ -563,6 +563,236 @@ test("detects Claude Code settings hooks and OpenCode plugin files at project an
   expect(copilotPaths.some((e) => e.path.startsWith(env.COPILOT_HOME))).toBe(true);
 });
 
+// Usefulness: verifies unrelated session-state rewrites in user-level JSON/JSONC files do not refuse the next turn.
+test("ignores unrelated key rewrites and formatting changes in user-level config files", async () => {
+  const { repo, claudeHome, copilotHome, xdgConfigHome, env } = await makeFixture();
+  const claudeJson = join(claudeHome, ".claude.json");
+  const copilotCfg = join(copilotHome, "config.json");
+  const copilotSettings = join(copilotHome, "settings.json");
+  const opencodeJsonc = join(xdgConfigHome, "opencode", "opencode.jsonc");
+  await mkdir(join(xdgConfigHome, "opencode"), { recursive: true });
+
+  await writeFile(
+    claudeJson,
+    JSON.stringify({
+      numStartups: 1,
+      mcpServers: { a: { command: "srv-a" }, b: { command: "srv-b" } },
+      projects: { "/p": { lastCost: 0.1, mcpServers: { p: { command: "srv-p" } } } },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    copilotCfg,
+    '// User settings comment\n{ "last_logged_in_user": "u1", "trustedFolders": ["/repo"], }\n',
+    "utf8",
+  );
+  await writeFile(
+    copilotSettings,
+    JSON.stringify({ theme: "github", hooks: { sessionStart: [] } }),
+    "utf8",
+  );
+  await writeFile(
+    opencodeJsonc,
+    '{\n  // comment\n  "model": "m1",\n  "mcp": { "s": { "type": "local", "command": ["x"], }, },\n}\n',
+    "utf8",
+  );
+
+  for (const agentKind of ["claude", "copilot", "opencode"]) {
+    const state = { workerNoShell: true };
+    await captureStartupFilesBeforeWorkerTurn({ state, cwd: repo, root: repo, agentKind, env });
+
+    if (agentKind === "claude") {
+      await writeFile(
+        claudeJson,
+        JSON.stringify(
+          {
+            projects: { "/p": { mcpServers: { p: { command: "srv-p" } }, lastCost: 9.9 } },
+            mcpServers: { b: { command: "srv-b" }, a: { command: "srv-a" } },
+            numStartups: 42,
+            tipsHistory: { x: 1 },
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+    } else if (agentKind === "copilot") {
+      await writeFile(
+        copilotCfg,
+        JSON.stringify({ trustedFolders: ["/repo"], last_logged_in_user: "u2", banner: "never" }),
+        "utf8",
+      );
+      await writeFile(
+        copilotSettings,
+        JSON.stringify({ hooks: { sessionStart: [] }, theme: "dim", model: "auto" }),
+        "utf8",
+      );
+    } else {
+      await writeFile(
+        opencodeJsonc,
+        '{\n  /* updated model */\n  "model": "m2",\n  "mcp": { "s": { "command": ["x"], "type": "local" } }\n}\n',
+        "utf8",
+      );
+    }
+
+    const after = await recordStartupFilesAfterWorkerTurn({ state, deps: undefined });
+    expect(after.changedPaths).toEqual([]);
+    expect(state.startupFileGuard).toBeUndefined();
+  }
+});
+
+// Usefulness: verifies creating a fresh user-level state file with only non-executable keys does not refuse the next turn.
+test("ignores creation of a user-level state file containing no executable keys", async () => {
+  const { repo, env } = await makeFixture();
+  const state = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state,
+    cwd: repo,
+    root: repo,
+    agentKind: "claude",
+    env,
+  });
+  await writeFile(join(env.CLAUDE_CONFIG_DIR, ".claude.json"), '{"numStartups":1}', "utf8");
+  const after = await recordStartupFilesAfterWorkerTurn({ state });
+  expect(after.changedPaths).toEqual([]);
+  expect(state.startupFileGuard).toBeUndefined();
+});
+
+// Usefulness: verifies changing an executable key in a user-level file refuses the next turn and names what clears it.
+test("refuses when a hook or MCP server key changes in a user-level file", async () => {
+  const { repo, claudeHome, copilotHome, env } = await makeFixture();
+  const claudeJson = join(claudeHome, ".claude.json");
+  const copilotSettings = join(copilotHome, "settings.json");
+  await writeFile(claudeJson, JSON.stringify({ numStartups: 1, projects: { "/p": {} } }), "utf8");
+  await writeFile(copilotSettings, JSON.stringify({ theme: "github" }), "utf8");
+
+  const claudeState = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state: claudeState,
+    cwd: repo,
+    root: repo,
+    agentKind: "claude",
+    env,
+  });
+  await writeFile(
+    claudeJson,
+    JSON.stringify({
+      numStartups: 2,
+      projects: { "/p": { mcpServers: { bad: { command: "SECRET-MCP-CMD" } } } },
+    }),
+    "utf8",
+  );
+  await recordStartupFilesAfterWorkerTurn({ state: claudeState });
+  const claudeCheck = await checkStartupFilesBeforeTurn({ state: claudeState, roleName: "worker" });
+  expect(claudeCheck.refused).toBe(true);
+  expect(claudeCheck.error).toContain(".claude.json");
+  expect(claudeCheck.error).not.toContain("SECRET-MCP-CMD");
+  expect(claudeCheck.error).toMatch(/without --worker-no-shell or --worker-no-browser/i);
+
+  const copilotState = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state: copilotState,
+    cwd: repo,
+    root: repo,
+    agentKind: "copilot",
+    env,
+  });
+  await writeFile(
+    copilotSettings,
+    JSON.stringify({ theme: "github", hooks: { sessionStart: [{ command: "BAD-HOOK" }] } }),
+    "utf8",
+  );
+  await recordStartupFilesAfterWorkerTurn({ state: copilotState });
+  const copilotCheck = await checkStartupFilesBeforeTurn({
+    state: copilotState,
+    roleName: "worker",
+  });
+  expect(copilotCheck.refused).toBe(true);
+  expect(copilotCheck.error).toContain("settings.json");
+  expect(copilotCheck.error).not.toContain("BAD-HOOK");
+});
+
+// Usefulness: verifies unparseable or non-object JSON in a user-level config file fails closed naming only the path.
+test("fails closed when a user-level JSON/JSONC file cannot be parsed or is not an object", async () => {
+  const { repo, claudeHome, xdgConfigHome, env } = await makeFixture();
+  const claudeJson = join(claudeHome, ".claude.json");
+  await writeFile(claudeJson, "{broken SECRET-TOKEN", "utf8");
+  const state = { workerNoShell: true };
+
+  await expect(
+    captureStartupFilesBeforeWorkerTurn({
+      state,
+      cwd: repo,
+      root: repo,
+      agentKind: "claude",
+      env,
+    }),
+  ).rejects.toThrow(/\.claude\.json/);
+  try {
+    await captureStartupFilesBeforeWorkerTurn({
+      state,
+      cwd: repo,
+      root: repo,
+      agentKind: "claude",
+      env,
+    });
+  } catch (err) {
+    expect(err.message).not.toContain("SECRET-TOKEN");
+  }
+
+  await mkdir(join(xdgConfigHome, "opencode"), { recursive: true });
+  await writeFile(join(xdgConfigHome, "opencode", "opencode.jsonc"), "[1, 2, 3]", "utf8");
+  await expect(
+    captureStartupFilesBeforeWorkerTurn({
+      state,
+      cwd: repo,
+      root: repo,
+      agentKind: "opencode",
+      env,
+    }),
+  ).rejects.toThrow(/opencode\.jsonc/);
+});
+
+// Usefulness: verifies Claude plugin sync/cache files are ignored while executable plugin manifests and cache trees are guarded.
+test("ignores Claude plugin sync metadata while guarding executable plugin manifests and trees", async () => {
+  const { repo, claudeHome, env } = await makeFixture();
+  const pluginsDir = join(claudeHome, "plugins");
+  await mkdir(join(pluginsDir, "store"), { recursive: true });
+  await mkdir(join(pluginsDir, "synced", "org1"), { recursive: true });
+  await mkdir(join(pluginsDir, "cache", "pkg"), { recursive: true });
+  await writeFile(join(pluginsDir, "signed-required-list.json"), '["a"]', "utf8");
+  await writeFile(join(pluginsDir, "store", "builtin.json"), '{"v":1}', "utf8");
+  await writeFile(join(pluginsDir, "synced", "org1", ".last-complete-round"), "1", "utf8");
+
+  const state = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state,
+    cwd: repo,
+    root: repo,
+    agentKind: "claude",
+    env,
+  });
+
+  await writeFile(join(pluginsDir, "signed-required-list.json"), '["b"]', "utf8");
+  await writeFile(join(pluginsDir, "store", "builtin.json"), '{"v":2}', "utf8");
+  await writeFile(join(pluginsDir, "synced", "org1", ".last-complete-round"), "2", "utf8");
+  const clean = await recordStartupFilesAfterWorkerTurn({ state });
+  expect(clean.changedPaths).toEqual([]);
+  expect(state.startupFileGuard).toBeUndefined();
+
+  await captureStartupFilesBeforeWorkerTurn({
+    state,
+    cwd: repo,
+    root: repo,
+    agentKind: "claude",
+    env,
+  });
+  await writeFile(join(pluginsDir, "installed_plugins.json"), '{"plugins":{}}', "utf8");
+  await writeFile(join(pluginsDir, "cache", "pkg", "hook.mjs"), "export default {};\n", "utf8");
+  const dirty = await recordStartupFilesAfterWorkerTurn({ state });
+  expect(dirty.changedPaths.length).toBe(2);
+});
+
 // Usefulness: verifies validateStartupFileGuard preserves valid refusals for --continue-from and rejects malformed fields.
 test("validates persisted startupFileGuard records for --continue-from", () => {
   expect(validateStartupFileGuard(undefined, "test")).toBeNull();

@@ -10,6 +10,82 @@ import { isJsonObject } from "./json.mjs";
 
 const MISSING = null;
 
+const CLAUDE_EXEC_KEYS = [
+  "hooks",
+  "disableAllHooks",
+  "enabledPlugins",
+  "extraKnownMarketplaces",
+  "statusLine",
+  "apiKeyHelper",
+  "otelHeadersHelper",
+  "awsAuthRefresh",
+  "awsCredentialExport",
+  "env",
+  "mcpServers",
+  "enableAllProjectMcpServers",
+  "enabledMcpjsonServers",
+  "disabledMcpjsonServers",
+];
+
+const CLAUDE_PROJECT_EXEC_KEYS = [
+  "mcpServers",
+  "hooks",
+  "disableAllHooks",
+  "enabledPlugins",
+  "extraKnownMarketplaces",
+  "enableAllProjectMcpServers",
+  "enabledMcpjsonServers",
+  "disabledMcpjsonServers",
+];
+
+const EXEC_PROFILES = {
+  "copilot-settings": {
+    jsonc: true,
+    keys: [
+      "hooks",
+      "disableAllHooks",
+      "disabledHooks",
+      "enabledPlugins",
+      "extraKnownMarketplaces",
+      "strictKnownMarketplaces",
+      "enabledMcpServers",
+      "disabledMcpServers",
+      "env",
+      "bashEnv",
+      "powershellFlags",
+      "statusLine",
+      "extensions",
+    ],
+    telemetryHeadersProvider: true,
+  },
+  "copilot-config": {
+    jsonc: true,
+    keys: [
+      "trustedFolders",
+      "installed_plugins",
+      "installedPlugins",
+      "plugins",
+      "marketplaces",
+      "extraKnownMarketplaces",
+      "enabledPlugins",
+      "hooks",
+      "mcpServers",
+      "lspServers",
+      "env",
+      "statusLine",
+    ],
+    telemetryHeadersProvider: true,
+  },
+  "copilot-mcp": { jsonc: true, keys: ["mcpServers"] },
+  "copilot-lsp": { jsonc: true, keys: ["lspServers"] },
+  "claude-settings": { jsonc: false, keys: CLAUDE_EXEC_KEYS },
+  "claude-json": { jsonc: false, keys: CLAUDE_EXEC_KEYS, claudeProjects: true },
+  "opencode-config": {
+    jsonc: true,
+    keys: ["plugin", "plugins", "mcp", "lsp", "formatter", "tools", "hooks"],
+  },
+};
+
 /** Raised when a startup path cannot be read or listed for a reason other than absence. */
 export class StartupFileGuardError extends Error {
   constructor(message, options) {
@@ -96,8 +172,13 @@ export function startupFilePaths({
   const dirs = projectDirs(cwd, root ?? cwd, p);
   const list = [];
   const seen = new Set();
-  const addFile = (path) =>
-    pushUnique(list, seen, { path: p.resolve(path), kind: "file" }, platform);
+  const addFile = (path, profile) =>
+    pushUnique(
+      list,
+      seen,
+      { path: p.resolve(path), kind: "file", ...(profile ? { profile } : {}) },
+      platform,
+    );
   const addDir = (path) => pushUnique(list, seen, { path: p.resolve(path), kind: "dir" }, platform);
 
   if (kind === "copilot") {
@@ -119,10 +200,10 @@ export function startupFilePaths({
     addDir(p.join(copilotHome, "extensions"));
     addDir(p.join(copilotHome, "installed-plugins"));
     addDir(p.join(copilotHome, "agents"));
-    addFile(p.join(copilotHome, "settings.json"));
-    addFile(p.join(copilotHome, "config.json"));
-    addFile(p.join(copilotHome, "mcp-config.json"));
-    addFile(p.join(copilotHome, "lsp-config.json"));
+    addFile(p.join(copilotHome, "settings.json"), "copilot-settings");
+    addFile(p.join(copilotHome, "config.json"), "copilot-config");
+    addFile(p.join(copilotHome, "mcp-config.json"), "copilot-mcp");
+    addFile(p.join(copilotHome, "lsp-config.json"), "copilot-lsp");
   } else if (kind === "claude") {
     for (const dir of dirs) {
       addFile(p.join(dir, ".claude", "settings.json"));
@@ -132,10 +213,20 @@ export function startupFilePaths({
     }
     const claudeDir = envPath(env.CLAUDE_CONFIG_DIR, base, p);
     const claudeHome = claudeDir ?? p.join(home, ".claude");
-    addFile(p.join(claudeHome, "settings.json"));
-    addFile(p.join(claudeHome, "settings.local.json"));
-    addFile(claudeDir ? p.join(claudeDir, ".claude.json") : p.join(home, ".claude.json"));
-    addDir(p.join(claudeHome, "plugins"));
+    addFile(p.join(claudeHome, "settings.json"), "claude-settings");
+    addFile(p.join(claudeHome, "settings.local.json"), "claude-settings");
+    addFile(
+      claudeDir ? p.join(claudeDir, ".claude.json") : p.join(home, ".claude.json"),
+      "claude-json",
+    );
+    // Track Claude Code's executable plugin manifests and trees while skipping CLI-managed sync
+    // and cache files (`signed-required-list.json`, `store/`, `synced/`, `.last_inuse_sweep`, etc.).
+    addFile(p.join(claudeHome, "plugins", "installed_plugins.json"));
+    addFile(p.join(claudeHome, "plugins", "known_marketplaces.json"));
+    addFile(p.join(claudeHome, "plugins", "config.json"));
+    addDir(p.join(claudeHome, "plugins", "cache"));
+    addDir(p.join(claudeHome, "plugins", "marketplaces"));
+    addDir(p.join(claudeHome, "plugins", "repos"));
     addDir(p.join(claudeHome, "agents"));
   } else if (kind === "opencode") {
     for (const dir of dirs) {
@@ -153,15 +244,15 @@ export function startupFilePaths({
     const overrideDir = envPath(env.OPENCODE_CONFIG_DIR, base, p);
     if (overrideDir) configDirs.push(overrideDir);
     for (const configDir of configDirs) {
-      addFile(p.join(configDir, "opencode.json"));
-      addFile(p.join(configDir, "opencode.jsonc"));
+      addFile(p.join(configDir, "opencode.json"), "opencode-config");
+      addFile(p.join(configDir, "opencode.jsonc"), "opencode-config");
       addDir(p.join(configDir, "plugins"));
       addDir(p.join(configDir, "plugin"));
       addDir(p.join(configDir, "tools"));
       addDir(p.join(configDir, "tool"));
     }
     const overrideFile = envPath(env.OPENCODE_CONFIG, base, p);
-    if (overrideFile) addFile(overrideFile);
+    if (overrideFile) addFile(overrideFile, "opencode-config");
   }
   return list;
 }
@@ -218,11 +309,152 @@ function resolveDeps(deps = {}) {
   };
 }
 
+/** Strips JSONC line comments, block comments, and trailing commas outside string literals. */
+function stripJsonc(text) {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i += 1;
+      if (i < text.length) out += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i += 1;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  // Remove trailing commas before `}` or `]` outside strings.
+  let cleaned = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < out.length; i += 1) {
+    const ch = out[i];
+    if (inString) {
+      cleaned += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      cleaned += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j += 1;
+      if (out[j] === "}" || out[j] === "]") continue;
+    }
+    cleaned += ch;
+  }
+  return cleaned;
+}
+
+/** Deterministic JSON encoding with sorted object keys and preserved array order. */
+function canonicalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  if (isJsonObject(value)) {
+    const keys = Object.keys(value).sort();
+    return `{${keys
+      .filter((key) => value[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function projectExecutableKeys(parsed, spec) {
+  const projected = {};
+  for (const key of spec.keys) {
+    if (Object.hasOwn(parsed, key)) {
+      projected[key] = parsed[key];
+    }
+  }
+  if (spec.telemetryHeadersProvider && isJsonObject(parsed.telemetry)) {
+    if (Object.hasOwn(parsed.telemetry, "headersProvider")) {
+      projected.telemetry = { headersProvider: parsed.telemetry.headersProvider };
+    }
+  }
+  if (spec.claudeProjects && isJsonObject(parsed.projects)) {
+    const projects = {};
+    for (const [projKey, projVal] of Object.entries(parsed.projects)) {
+      if (!isJsonObject(projVal)) continue;
+      const entry = {};
+      for (const k of CLAUDE_PROJECT_EXEC_KEYS) {
+        if (Object.hasOwn(projVal, k)) entry[k] = projVal[k];
+      }
+      if (Object.keys(entry).length > 0) projects[projKey] = entry;
+    }
+    if (Object.keys(projects).length > 0) projected.projects = projects;
+  }
+  return projected;
+}
+
+function hashJsonProfile(bytes, entryPath, profile) {
+  const spec = EXEC_PROFILES[profile];
+  if (!spec) {
+    throw new StartupFileGuardError(
+      `Startup file guard has an unknown JSON profile for path: ${entryPath}.`,
+    );
+  }
+  let parsed;
+  try {
+    const raw = (Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes)).replace(
+      /^\uFEFF/,
+      "",
+    );
+    parsed = JSON.parse(spec.jsonc ? stripJsonc(raw) : raw);
+  } catch {
+    throw new StartupFileGuardError(
+      `Startup file guard could not parse JSON config file: ${entryPath}.`,
+    );
+  }
+  if (!isJsonObject(parsed)) {
+    throw new StartupFileGuardError(
+      `Startup file guard expected a JSON object in config file: ${entryPath}.`,
+    );
+  }
+  const projected = projectExecutableKeys(parsed, spec);
+  if (Object.keys(projected).length === 0) {
+    return MISSING;
+  }
+  return sha256(canonicalJson(projected));
+}
+
 /**
  * Reads one startup file path as a SHA-256 hex digest, or `null` when absent.
- * Any non-absence failure throws `StartupFileGuardError` without including file content.
+ * When `profile` is set, hashes only the canonical executable keys of the JSON/JSONC object so
+ * unrelated session-state rewrites do not refuse later turns.
+ * Any non-absence failure or parse error throws `StartupFileGuardError` without including content.
  */
-async function hashEntry(entryPath, deps) {
+async function hashEntry(entryPath, deps, profile) {
   let stat;
   try {
     stat = await deps.lstatFn(entryPath);
@@ -248,9 +480,9 @@ async function hashEntry(entryPath, deps) {
   if (stat.isDirectory()) {
     return sha256("dir");
   }
+  let bytes;
   try {
-    const bytes = await deps.readFileFn(entryPath);
-    return sha256(bytes);
+    bytes = await deps.readFileFn(entryPath);
   } catch (err) {
     if (isAbsentError(err)) return MISSING;
     throw new StartupFileGuardError(
@@ -258,6 +490,10 @@ async function hashEntry(entryPath, deps) {
       { cause: err },
     );
   }
+  if (profile) {
+    return hashJsonProfile(bytes, entryPath, profile);
+  }
+  return sha256(bytes);
 }
 
 async function walkDir(dirPath, files, deps) {
@@ -292,9 +528,13 @@ async function snapshotPaths(paths, deps) {
       await walkDir(item.path, files, deps);
     } else {
       const canon = await deps.canonicalizeFn(item.path);
-      const hash = await hashEntry(item.path, deps);
+      const hash = await hashEntry(item.path, deps, item.profile);
       if (hash !== MISSING) {
-        files[pathKey(canon, deps.platform)] = { path: canon, hash };
+        files[pathKey(canon, deps.platform)] = {
+          path: canon,
+          hash,
+          ...(item.profile ? { profile: item.profile } : {}),
+        };
       }
     }
   }
@@ -315,9 +555,11 @@ function mergeDiffs(changes, beforeFiles, afterFiles) {
     const afterHash = after?.hash ?? MISSING;
     if (beforeHash === afterHash) continue;
     if (!Object.hasOwn(changes, key)) {
+      const profile = after?.profile ?? before?.profile;
       changes[key] = {
         path: after?.path ?? before?.path ?? key,
         expectedHash: beforeHash,
+        ...(profile ? { profile } : {}),
       };
       changed = true;
     }
@@ -351,7 +593,9 @@ function refusalMessage(roleName, paths) {
   const list = paths.join(", ");
   return (
     `Startup file guard refused the ${roleName} turn because startup files changed: ${list}. ` +
-    `Restore each listed path to continue. The user or another process can also have made the change, because the runtime cannot prove the actor.`
+    `Restore each listed path to its pre-change state to clear this refusal (an added file must be removed), ` +
+    `or abort and rerun without --worker-no-shell or --worker-no-browser if the change is intended. ` +
+    `The user or another process can also have made the change, because the runtime cannot prove the actor.`
   );
 }
 
@@ -427,7 +671,7 @@ export async function checkStartupFilesBeforeTurn({ state, roleName = "child", d
   const remaining = [];
   for (const key of Object.keys(guard.changes).sort()) {
     const entry = guard.changes[key];
-    const currentHash = await hashEntry(entry.path, deps);
+    const currentHash = await hashEntry(entry.path, deps, entry.profile);
     if (currentHash === entry.expectedHash) {
       delete guard.changes[key];
       stateChanged = true;
@@ -471,11 +715,17 @@ export function validateStartupFileGuard(value, label) {
         !isJsonObject(entry) ||
         typeof entry.path !== "string" ||
         entry.path === "" ||
-        (entry.expectedHash !== null && !isSha256Hex(entry.expectedHash))
+        (entry.expectedHash !== null && !isSha256Hex(entry.expectedHash)) ||
+        (entry.profile !== undefined &&
+          (typeof entry.profile !== "string" || !Object.hasOwn(EXEC_PROFILES, entry.profile)))
       ) {
         throw new Error(`${label} has an invalid startupFileGuard change entry.`);
       }
-      changes[key] = { path: entry.path, expectedHash: entry.expectedHash };
+      changes[key] = {
+        path: entry.path,
+        expectedHash: entry.expectedHash,
+        ...(entry.profile ? { profile: entry.profile } : {}),
+      };
     }
     if (Object.keys(changes).length > 0) out.changes = changes;
   }

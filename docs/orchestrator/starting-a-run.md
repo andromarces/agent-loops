@@ -64,7 +64,9 @@ each policy. A later dispatch that names another mode is refused. A later
 dispatch that names a policy flag on a run that holds that policy off is
 refused. When a dispatch refuses because startup files changed on a policy run,
 ask the user before restoring or deleting a listed path because the user or
-another process may have changed it.
+another process may have changed it. Restoring every listed path (or removing an
+added file) clears the refusal; if the task intentionally changes a startup
+file, abort and rerun without `--worker-no-shell` or `--worker-no-browser`.
 
 ## Dispatch work tree check
 
