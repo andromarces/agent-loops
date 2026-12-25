@@ -42,6 +42,7 @@ Andro Marces
 ## Links
 
 - [Issue #2525: Cut the extra review rounds when a finding class returns in parts](https://github.com/andromarces/agent-loops/issues/2525)
+- [Pull request #2529: Close a finding class at the first valid reject](https://github.com/andromarces/agent-loops/pull/2529)
 - [Issue #710: Live evidence for the finding-class rule](https://github.com/andromarces/agent-loops/issues/710)
 - [ADR 0302](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md)
 - [ADR Index](README.md)
