@@ -1458,3 +1458,167 @@ test("set-model refuses mixed worker and reviewer change flags", async () => {
   expect(refused.exitCode).toBe(1);
   expect(await readRepoState(repo)).toEqual(before);
 });
+
+// Usefulness: verifies #2524 worker CLI change with no earlier ok turn is refused without a signal.
+test("set-model refuses worker CLI change with no earlier ok turn and no signal", async () => {
+  const worker = recordingAdapter([]);
+  worker.run = async (state) => {
+    state.sessionId ??= "worker-old";
+    throw new Error("plain failure");
+  };
+  const agents = { fake1: worker, fake2: recordingAdapter([]), fake3: recordingAdapter([]) };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const before = await readRepoState(repo);
+  const refused = await setModelOn(
+    repo,
+    agents,
+    "--worker",
+    "fake3",
+    "--worker-model",
+    "gpt-6.1-sol",
+  );
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("worker CLI change needs");
+  expect(await readRepoState(repo)).toEqual(before);
+});
+
+// Usefulness: verifies #2524 worker CLI change refuses an obsolete signal on a later turn.
+test("set-model refuses worker CLI change when latest turn has no signal", async () => {
+  let n = 0;
+  const worker = recordingAdapter([]);
+  worker.run = async (state) => {
+    n += 1;
+    state.sessionId ??= "worker-old";
+    if (n === 1) throw noRouteFailure();
+    throw new Error("plain failure");
+  };
+  const agents = { fake1: worker, fake2: recordingAdapter([]), fake3: recordingAdapter([]) };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const before = await readRepoState(repo);
+  expect(before.turns.at(-1)).toMatchObject({ role: "worker", status: "error" });
+  expect(before.turns.at(-1).transient).toBeUndefined();
+  const refused = await setModelOn(
+    repo,
+    agents,
+    "--worker",
+    "fake3",
+    "--worker-model",
+    "gpt-6.1-sol",
+  );
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("worker CLI change needs");
+  expect(await readRepoState(repo)).toEqual(before);
+});
+
+// Usefulness: verifies #2524 worker CLI change accepts refusedModel with no earlier ok turn.
+test("set-model accepts worker CLI change on refusedModel with no earlier ok turn", async () => {
+  const oldWorker = recordingAdapter([]);
+  oldWorker.run = async (state) => {
+    state.sessionId ??= "worker-old";
+    throw Object.assign(new Error(REFUSED), { refusedModel: "gpt-6.1" });
+  };
+  const newWorker = {
+    async run(state) {
+      state.sessionId = "worker-new";
+      return REPORT;
+    },
+  };
+  const agents = { fake1: oldWorker, fake2: recordingAdapter([]), fake3: newWorker };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const changed = await setModelOn(
+    repo,
+    agents,
+    "--worker",
+    "fake3",
+    "--worker-model",
+    "gpt-6.1-sol",
+  );
+  expect(changed.exitCode).toBe(0);
+  expect((await readRepoState(repo)).roles.worker).toMatchObject({
+    kind: "fake3",
+    sessionId: null,
+  });
+});
+
+// Usefulness: verifies #2524 worker CLI change accepts no-route with no earlier ok turn.
+test("set-model accepts worker CLI change on no-route with no earlier ok turn", async () => {
+  const oldWorker = recordingAdapter([]);
+  oldWorker.run = async (state) => {
+    state.sessionId ??= "worker-old";
+    throw noRouteFailure();
+  };
+  const newWorker = {
+    async run(state) {
+      state.sessionId = "worker-new";
+      return REPORT;
+    },
+  };
+  const agents = { fake1: oldWorker, fake2: recordingAdapter([]), fake3: newWorker };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const changed = await setModelOn(
+    repo,
+    agents,
+    "--worker",
+    "fake3",
+    "--worker-model",
+    "gpt-6.1-sol",
+  );
+  expect(changed.exitCode).toBe(0);
+  expect((await readRepoState(repo)).roles.worker).toMatchObject({
+    kind: "fake3",
+    sessionId: null,
+  });
+});
+
+// Usefulness: verifies #2524 worker CLI change accepts --user-approved with no earlier ok turn.
+test("set-model accepts worker CLI change with --user-approved and no earlier ok turn", async () => {
+  const oldWorker = recordingAdapter([]);
+  oldWorker.run = async (state) => {
+    state.sessionId ??= "worker-old";
+    throw new Error("plain failure");
+  };
+  const newWorker = {
+    async run(state) {
+      state.sessionId = "worker-new";
+      return REPORT;
+    },
+  };
+  const agents = { fake1: oldWorker, fake2: recordingAdapter([]), fake3: newWorker };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const changed = await executeRoleCommand(
+    withRepo(
+      setModelArgv("--worker", "fake3", "--worker-model", "gpt-6.1-sol", "--user-approved"),
+      repo,
+    ),
+    { agents },
+  );
+  expect(changed.exitCode).toBe(0);
+  expect((await readRepoState(repo)).roles.worker).toMatchObject({
+    kind: "fake3",
+    sessionId: null,
+  });
+});

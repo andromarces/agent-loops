@@ -26,6 +26,8 @@ Partially superseded by [ADR 0288: Switch the worker model after repeated worker
 
 [adr/0288-switch-the-worker-model-after-repeated-worker-timeouts.md](0288-switch-the-worker-model-after-repeated-worker-timeouts.md) partially supersedes this ADR. The replaced rule is decision 7's sentence that only a loop's own final-aborted worker refusal, or its own final-aborted no-route turn, grants fallback to a loop with an earlier attempt. Its own two consecutive worker timeouts in the running child also switch that loop to the fallback model, with no abort. Every other decision, consequence, and alternative stays in force.
 
+[adr/0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md) partially supersedes this ADR. The replaced part is the interactive consequence that names `set-model` as a worker model change only. Batch and headless behavior stay unchanged. Every other decision, consequence, and alternative stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

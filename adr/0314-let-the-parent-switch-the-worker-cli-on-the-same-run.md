@@ -16,6 +16,32 @@ The replaced parts are:
 
 Every other decision, consequence, and alternative of ADR 0313 stays in force.
 
+This ADR partially supersedes
+[ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md).
+The replaced parts are decision 3's precondition, as it applies to a worker CLI change on an allowed interactive exception, and the consequence that a model refused after an `ok` turn is not covered for that same worker CLI path.
+Every other decision, consequence, and alternative of ADR 0070 stays in force.
+
+This ADR partially supersedes
+[ADR 0084: Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md).
+The replaced part is alternative 3's parent action for a named fallback worker CLI on the interactive path.
+Every other decision, consequence, and alternative of ADR 0084 stays in force.
+
+This ADR partially supersedes
+[ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md).
+The replaced part is the consequence that names the ADR 0070 rule for other roles on this worker CLI path.
+Every other decision, consequence, and alternative of ADR 0180 stays in force.
+
+This ADR partially supersedes
+[ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
+The replaced part is the interactive consequence that names `set-model` as a worker model change only.
+Batch and headless behavior stay unchanged.
+Every other decision, consequence, and alternative of ADR 0274 stays in force.
+
+This ADR partially supersedes
+[ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md).
+The replaced parts are decision 4 and decision 6, only for the interactive path that allows a worker CLI change with `--worker-model`.
+Every other decision, consequence, and alternative of ADR 0276 stays in force.
+
 ## Date
 
 2026-12-25
@@ -65,6 +91,7 @@ Andro Marces
 ## Links
 
 - [Issue #2524: Let the parent switch the worker CLI on the same run](https://github.com/andromarces/agent-loops/issues/2524)
+- [Pull request #2530: feat: allow worker CLI switch in set-model](https://github.com/andromarces/agent-loops/pull/2530)
 - [ADR 0183: Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md)
 - [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md)
 - Implementation: `src/role/index.mjs`, `src/role/args.mjs`, `src/help.mjs`, `docs/orchestrator/blockers-and-terminal-states.md`, `docs/reference/role.md`

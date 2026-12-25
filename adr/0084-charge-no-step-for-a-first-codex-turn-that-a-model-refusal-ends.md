@@ -4,6 +4,8 @@
 
 partially-superseded
 
+Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced part is alternative 3's parent action for a named fallback worker CLI on the interactive path. Every other decision, consequence, and alternative stays in force.
+
 Partially supersedes [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md). It replaces the consequence that the runtime does not tell a refused-model failure from another first-turn failure.
 
 Partially supersedes [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md). It replaces decision 2's rule that exactly one entry exists per charged step, decision 5's `maxSteps` bound, and the consequence that the history is bounded by `maxSteps`.

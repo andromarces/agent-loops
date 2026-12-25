@@ -286,14 +286,15 @@ Role operations:
                                 --reviewer <cli> changes the reviewer CLI on a latest
                                 provider-safety refusal. --worker <cli> changes the
                                 worker CLI on a latest refusedModel or no-route turn,
-                                or with --user-approved after an ok worker turn.
+                                or with --user-approved.
                                 --worker requires --worker-model. A changed CLI needs
-                                a supported target, a valid model and effort, and a
-                                target that keeps stored worker restrictions. An
-                                omitted effort clears it. The same CLI is not a CLI
-                                change. A successful exception or CLI change starts a
-                                new session with the init task. A first recognized
-                                model refusal charges no step.
+                                a supported target and valid model and effort. A
+                                worker CLI target must keep stored worker restrictions.
+                                An omitted effort clears it. The same CLI is not a CLI
+                                change. A successful change starts a new session for
+                                the changed role and keeps the other role session.
+                                A recognized model refusal on the first turn of the
+                                role charges no step.
   wait-checks                   Wait for the required checks on --pr to settle, inside
                                 --timeout seconds, and print their states with a
                                 timedOut flag. The bound starts at command entry

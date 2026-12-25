@@ -474,10 +474,7 @@ async function setModel(args, { agents = {} } = {}) {
           "set-model is refused: a CLI change needs a reviewer whose latest turn is a provider-safety refusal.",
         );
       }
-      if (
-        cliChangedWorker &&
-        !(workerCliSignal || (args.userApproved === true && workerHasOkTurn))
-      ) {
+      if (cliChangedWorker && !(workerCliSignal || args.userApproved === true)) {
         throw new RoleError(
           "set-model is refused: a worker CLI change needs a latest worker turn with refusedModel or transient no-route, or --user-approved.",
         );
@@ -570,6 +567,8 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.conversationReplaced;
         delete role.pendingFullRules;
         delete role.bodyEditRulesPending;
+        delete role.taskSentTo;
+        delete role.timeoutWorkerNotePending;
       }
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
