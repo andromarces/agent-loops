@@ -364,9 +364,8 @@ head is the latest worker result head, or the reviewed head before any worker tu
 A headless turn allows as many waits as fit in half its `--timeout`. Each wait
 costs its bound plus the five-second child-exit ceiling. At the default
 3600-second turn that is five waits of 300 seconds, 1500 seconds in total. A
-count of one repeats no wait, and still allows one `--all` wait after
-`noRequiredChecks` or the no-source refusal. A higher count and its total bound cover the
-required wait and any `--all` wait.
+count of one repeats no wait, and the one `--all` fallback stays allowed. A higher
+count and its total bound cover the required wait and any `--all` wait.
 
 After the last allowed wait, dispatch the reviewer again, wait again on a later
 turn, or `abort` with the pending check named in the reason. A finish names
