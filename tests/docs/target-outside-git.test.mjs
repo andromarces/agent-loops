@@ -192,6 +192,7 @@ test.skipIf(!hasBash)(
         run.stdout.split("\n").filter((line) => line.startsWith("::block ")),
         run.all,
       ).toEqual(steps.map(({ name, status }) => `::block ${name}: ${status}`));
+      expect(run.exitCode, run.all).toBe(0);
 
       for (const item of cases) {
         expect(await readFile(join(base, item.target)), `${item.label} content`).toEqual(
