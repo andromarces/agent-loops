@@ -227,7 +227,9 @@ the selected agent settings, and the optional `--test-cmd`, `--timeout`, and
 The batch does not pass `--pr` or `--require-ci` on a first launch. The headless runtime
 declares the pull request that the worker opens and gates the finish on it, as
 [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) and
-[ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) state. The
+[ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) state. The exception is a PR whose base has
+unreadable required-check sources: the runtime leaves it undeclared and compares its head at
+finish ([ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)). The
 batch never approves, merges, comments on, or labels a pull request. A review accept and
 the required checks remain the completion decision.
 
@@ -731,6 +733,7 @@ Andro Marces
 - [ADR 0045: Gate the finish of a headless run on the PR that its runtime declares](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md)
 - [ADR 0046: Default the test slot count to one](0046-default-the-test-slot-count-to-one.md)
 - [ADR 0049: Pin the machine-wide roots for every child turn](0049-pin-the-machine-wide-roots-for-every-child-turn.md)
+- [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
 - [ADR 0073: Lock the work tree of an active run](0073-lock-the-work-tree-of-an-active-run.md)
 - [ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md)
 - [ADR 0104: Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md)

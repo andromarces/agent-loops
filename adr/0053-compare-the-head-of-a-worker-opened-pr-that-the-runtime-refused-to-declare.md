@@ -6,6 +6,8 @@ accepted
 
 Partially supersedes [ADR 0052: Verify the PR head in a headless run without the required-check gate](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md). This ADR replaces decision 6 (scope) and alternative 1 (apply the compare to the undeclared worker-opened PR, deferred). Decisions 1 to 5 of ADR 0052 hold.
 
+Partially supersedes [ADR 0045: Gate the finish of a headless run on the PR that its runtime declares](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md). For a PR that the runtime leaves undeclared because the required-check sources are unreadable, this ADR replaces two consequences of ADR 0045: the gated finish of a worker-opened PR, and the `unresolvedCompare` marker rule of a failed declaration. Decisions 1 to 5 and the other consequences of ADR 0045 hold.
+
 ## Date
 
 2026-10-26
@@ -79,6 +81,7 @@ Andro Marces
 - [Issue #1111](https://github.com/andromarces/agent-loops/issues/1111)
 - [Pull request #1114](https://github.com/andromarces/agent-loops/pull/1114)
 - Supersedes (partially): [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md)
-- Related: #1097, #1104, [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md), [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md), [ADR 0051](0051-record-a-verified-pr-head-compare-without-the-required-check-gate.md)
+- Supersedes (partially): [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md)
+- Related: #1097, #1104, [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md), [ADR 0051](0051-record-a-verified-pr-head-compare-without-the-required-check-gate.md)
 - Implementation: `resolveWorkerPr` in `src/lib/worker-pr.mjs`, `runLoop` in `src/runtime.mjs`, `evaluateFinish` in `src/finish-gate.mjs`, `resultPrompt` in `src/prompts/orchestrator.mjs`; documented in `docs/orchestrator-instructions.md` and `docs/orchestrator/pr-declaration.md`
 - [ADR Index](README.md)
