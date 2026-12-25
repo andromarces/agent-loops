@@ -17,7 +17,7 @@ In the run for issue #2534 (pull request #2538), the class was "a documented loc
 ## Decision
 
 1. **State the bound at the first valid reject.** When the class has no fixed bound, the parent states the bound in one sentence (what counts, what does not, and why) in the worker correction, and gives the same sentence in the next reviewer prompt.
-2. **Repeat the bound in the worker reports.** Each worker report before that review repeats the sentence in `conclusion`, because a restarted parent holds only its instructions, the latest result, and, at a context limit, a checkpoint of the latest report. The checkpoint keeps `conclusion`, `blockers`, and `deferred`, and drops `notes`.
+2. **Repeat the bound in the worker reports.** Each worker report before that review repeats the sentence in `conclusion`, because a restart can lose the prompts that the parent wrote. The report can reach a restarted parent in three ways: a pending headless result prompt holds the whole report, a headless context-limit restart adds a checkpoint of the latest report, and an interactive parent reads the latest result from the state file. The checkpoint keeps `conclusion`, `blockers`, and `deferred`, and drops `notes`.
 3. **Limit what a bound can leave out.** The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.
 4. **Change the rule in the interactive instructions and the headless prompt.** The text changes in `docs/orchestrator-instructions.md` and `src/prompts/orchestrator.mjs`, beside the first-reject rule.
 5. **Add to ADR 0315 decision 1.** That decision stays in force: the worker lists every instance from a repository search and closes all of them in one turn. This ADR supersedes nothing in ADR 0315.
@@ -29,16 +29,16 @@ The bound sentence that a parent writes in a reviewer prompt is per-run text, no
 
 - The worker and the reviewer get the same limit for an open-ended class.
 - The rule does not cover a loss after the next reviewer prompt, or a parent restart that coincides with a worker turn that returned no report, because decision 1 covers only the next reviewer prompt and two independent failures at once are not normal use.
-- A headless replacement conversation with no context limit holds only the instructions and the pending prompt. When that prompt is not a result prompt, such as a repair turn or a refused `finish`, the sentence is lost.
+- A headless replacement conversation with no context limit receives only the instructions and the pending prompt. When that prompt holds no worker result (a repair turn, the turn after a refused `finish`, or the first prompt of a continued run), the sentence is lost.
 - The interactive instructions and the headless prompt that can dispatch a worker each grow by the rule text.
-- Whether a class has a fixed bound, and where the bound lies, is a judgment of the parent. No runtime field holds it.
+- Whether a class has a fixed bound, and where the bound lies, is a judgment of the parent. No runtime check can make it.
 - This ADR claims no measured saving. Issue #710 holds one checklist item for the live check.
 
 ## Alternatives
 
 1. **Move the rest of the class to a follow-up issue when all acceptance items are met.** Not taken. The parent never writes to GitHub, and such a move needs an authorization that a run does not always have.
 2. **Keep the present rule and accept the rounds.** Not taken. The run for issue #2534 shows that a request for every instance does not close a class that nobody can list.
-3. **Store the sentence in the runtime.** Not taken. The worker report already reaches a restarted parent, apart from the cases in Consequences.
+3. **Store the sentence in the runtime.** Not taken. It needs a new state field and a new way for the parent to set it, and the worker report already carries the sentence, apart from the cases in Consequences.
 
 ## Authors
 
