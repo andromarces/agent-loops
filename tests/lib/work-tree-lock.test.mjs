@@ -276,3 +276,35 @@ test("warns and returns a failure when Git refuses the unlock", async () => {
     warn.mockRestore();
   }
 });
+
+// Usefulness: verifies the lock path reads the Git version after a refused `-z`, and the warning
+// keeps its text for an old and a current Git (#2545). Not redundant: the refusal cases above fail
+// the lock command, not the list.
+test.each([
+  [129, "2.25.1", 1],
+  [129, "2.36.0", 1],
+  [128, "2.25.1", 0],
+])(
+  "a work tree list exit %i on Git %s keeps the lock warning",
+  async (exitCode, version, reads) => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const calls = [];
+    const read = async (cwd, args) => {
+      calls.push(args[0]);
+      if (args[0] === "rev-parse") return { exitCode: 0, stdout: "/work/tree\n", stderr: "" };
+      if (args[0] === "version") return { exitCode: 0, stdout: `git version ${version}\n` };
+      return { exitCode, stdout: "", stderr: "" };
+    };
+    try {
+      const result = await lockWorkTree("/work/tree", { runId: "abc123", read });
+
+      expect(result).toEqual({ status: "failed" });
+      expect(warn.mock.calls.flat()).toEqual([
+        `[agent-loop] warn: work tree lock: the lock failed for run abc123 (${exitCode})`,
+      ]);
+      expect(calls.filter((arg) => arg === "version")).toHaveLength(reads);
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);

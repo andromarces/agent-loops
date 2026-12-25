@@ -112,6 +112,43 @@ export async function readCommonDir(cwd, { read = gitRead, ...options } = {}) {
   });
 }
 
+/** The installed version when `git version` output names one below 2.36.0, or null. */
+function versionBelowWorkTreeListZ(stdout) {
+  const found = /^git version ((\d+)\.(\d+)\.\d+.*)/.exec(stdout.trim());
+  if (found === null) return null;
+  const [, version, major, minor] = found;
+  return Number(major) < 2 || (Number(major) === 2 && Number(minor) < 36) ? version : null;
+}
+
+/**
+ * Returns the result of `list`, a `git worktree list --porcelain -z` read. Git 2.36.0 added `-z`,
+ * and an older Git refuses it with the usage exit code 129. So an error of `list` with that
+ * `exitCode` calls `readVersion`, which returns the `git version` output. For an older version, the
+ * error that names it replaces the list error and sets `isOldGit`. The list error stays when the
+ * version read fails or gives no older version. A canceled version read throws its own error.
+ */
+export async function readWorkTreeList(list, readVersion) {
+  try {
+    return await list();
+  } catch (err) {
+    if (err.exitCode !== 129) throw err;
+    let version;
+    try {
+      version = versionBelowWorkTreeListZ(await readVersion());
+    } catch (versionError) {
+      if (versionError.isCanceled) throw versionError;
+      throw err;
+    }
+    if (version === null) throw err;
+    throw Object.assign(
+      new Error(
+        `git worktree list -z needs Git 2.36.0 or later, and the installed version is ${version}`,
+      ),
+      { exitCode: err.exitCode, isOldGit: true },
+    );
+  }
+}
+
 /**
  * Parses `git worktree list --porcelain -z` into `{ path, bare, locked, reason }` entries, in Git's
  * order. Git ends every field with NUL, so a path that holds a newline arrives whole. A record is a

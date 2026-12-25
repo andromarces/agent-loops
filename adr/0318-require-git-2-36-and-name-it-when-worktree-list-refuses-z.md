@@ -1,0 +1,52 @@
+# 0318. Require Git 2.36.0 and name it when the work tree list refuses -z
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes [ADR 0018](0018-copy-local-files-into-a-linked-run-work-tree.md): the paragraph "Minimum Git version" of decision 10. It states that the repository states no minimum Git version, that the first release with `-z` was not verified, and that the init fails with Git's error. In force: decision 15, so the failed command fails the init, no fallback to the plain format, and every part that ADR 0050 and ADR 0277 do not replace.
+
+## Scope table
+
+| Old ADR                                                          | Replaced part                                       | Parts in force                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ADR 0018](0018-copy-local-files-into-a-linked-run-work-tree.md) | The paragraph "Minimum Git version" of decision 10. | Decision 15, so the failed command fails the init, no fallback to the plain format, and every part that [ADR 0050](0050-let-an-operator-add-ignored-paths-to-the-local-file-copy.md) and [ADR 0277](0277-adopt-an-existing-local-copy-into-the-comparison.md) do not replace. |
+
+## Date
+
+2026-12-25
+
+## Context
+
+The init copy, the work tree lock, batch, and audit read `git worktree list --porcelain -z`. The [Git 2.36.0 release notes](https://github.com/git/git/blob/v2.36.0/Documentation/RelNotes/2.36.0.txt) introduce the NUL-terminated `-z` format of that command. An older Git refuses the option with the usage exit code 129. The resulting error named no Git version, and batch and audit reported that `--repo` was not a Git work tree ([issue #2545](https://github.com/andromarces/agent-loops/issues/2545)).
+
+## Decision
+
+1. **Minimum.** The repository requires Git 2.36.0 or later, stated in the requirements.
+2. **Detection by exit code.** Only a list read that ends with exit code 129 starts one `git version` read, in the same directory, through the reader of the caller, inside its bound. The message text is not read, because Git can localize it.
+3. **Refusal.** When the installed version parses and is lower than 2.36.0, the error names the installed version, the minimum 2.36.0, and `git worktree list -z`. Batch and audit omit the reason that `--repo` is not a Git work tree. The work tree lock keeps its warning with the exit code.
+4. **Every other failure.** A failed, timed-out, or unparsed version read, or version 2.36.0 or later, keeps the error of the list read. A canceled version read stays a cancel.
+
+`readWorkTreeList` in `src/lib/git-read.mjs` holds decisions 2 to 4 for every caller of the `-z` read.
+
+## Alternatives
+
+1. **Check the version at startup.** Rejected: every command pays a process, including commands that read no work tree list.
+2. **Parse the plain format on an older Git.** Rejected: the plain format cannot carry a path with a newline, which ADR 0018 decision 10 excludes.
+3. **Match the refusal text.** Rejected: Git can localize it.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2545](https://github.com/andromarces/agent-loops/issues/2545)
+- [ADR 0018](0018-copy-local-files-into-a-linked-run-work-tree.md)
+- [ADR 0073](0073-lock-the-work-tree-of-an-active-run.md)
+- Implementation: `readWorkTreeList` in `src/lib/git-read.mjs`, and its callers in `src/lib/work-tree-layout.mjs`, `src/batch/git.mjs`, and `src/batch/args.mjs`
+- Tests: `tests/lib/git-read.test.mjs`, `tests/lib/work-tree-layout.test.mjs`, `tests/lib/work-tree-lock.test.mjs`, `tests/batch/git.test.mjs`, `tests/batch/args.test.mjs`, `tests/batch/audit-args.test.mjs`
+- Docs: [Requirements](../docs/reference/install.md#requirements), [Harness entry points](../docs/reference/harness-entry-points.md#local-files-in-a-linked-work-tree)
+- [ADR Index](README.md)
