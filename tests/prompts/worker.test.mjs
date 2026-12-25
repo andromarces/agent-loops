@@ -48,6 +48,14 @@ test("the resumed worker prompt renders only the json record in its report rule 
   expect(copy).not.toContain("Each label appears once");
 });
 
+// Usefulness: the worker lists every instance of a finding class with a repo search, so one turn closes the class (issue #2525).
+test("first worker turn asks for a repo search for every instance of a finding class", () => {
+  const prompt = workerPrompt("do the task", true);
+  expect(prompt).toContain(
+    "For a finding class, list every instance with a repository search, such as `git grep` over `adr/` for a replaced rule, and close them in the same turn.",
+  );
+});
+
 // Usefulness: verifies the first worker turn asks for the closing report block
 // (conclusion, why, blockers) plus the optional notes and deferred labels, so
 // the orchestrator receives reasoning and out-of-scope items, not only an
