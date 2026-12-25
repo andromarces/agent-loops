@@ -21,11 +21,36 @@ import {
   turnExecOptions,
 } from "./shared.mjs";
 
+// Built-in Copilot CLI tools that author, load, or execute Node.js extensions or dynamic
+// workflows. Both run arbitrary JavaScript in a child process and can invoke `node:child_process`
+// and `fetch()`, bypassing `--deny-tool shell` and the browser tool exclusions under `--allow-all`
+// (ADR 0316).
+const COPILOT_CODE_EXEC_EXCLUDED_TOOLS = [
+  "extensions_manage",
+  "extensions_reload",
+  "dynamic_workflows_manage",
+  "run_dynamic_workflow",
+];
+
+/**
+ * The built-in tools of the installed Copilot CLI that a worker turn of a `--worker-no-shell` run
+ * excludes (ADR 0243, ADR 0316). The CLI has a `shell` permission kind and no `lsp` kind, so the
+ * shell is denied by rule and `lsp`, the extension and workflow tools, and `computer-use-exec_js`
+ * (which can open or drive desktop applications) are excluded by name. `computer-use-exec_js_reset`
+ * only resets sandbox state and stays allowed under `--worker-no-shell`.
+ */
+export const COPILOT_NO_SHELL_EXCLUDED_TOOLS = [
+  "lsp",
+  ...COPILOT_CODE_EXEC_EXCLUDED_TOOLS,
+  "computer-use-exec_js",
+];
+
 /**
  * The built-in browser tools of the installed Copilot CLI that a worker turn of a
- * `--worker-no-browser` run excludes (ADR 0244). The first three fetch a URL, search the web, or
- * fetch the CLI documentation over the network. The rest are the tools of the built-in Browser Use
- * and Computer Use plugins, which the CLI loads from its built-in set.
+ * `--worker-no-browser` run excludes (ADR 0244, ADR 0316). The first three fetch a URL, search the
+ * web, or fetch the CLI documentation over the network. The next seven are the tools of the
+ * built-in Browser Use and Computer Use plugins, which the CLI loads from its built-in set. The
+ * last four run arbitrary JavaScript that can fetch a URL directly without a shell tool.
  * `--excluded-tools` removes a tool from the model's catalog, so an allow rule cannot add it back.
  * The list names tools rather than servers: `--disable-mcp-server` and `--disable-builtin-mcps`
  * both also disable an operator MCP server that uses one of the built-in names, and an operator
@@ -42,6 +67,7 @@ export const COPILOT_NO_BROWSER_EXCLUDED_TOOLS = [
   "browser-use-run_javascript",
   "computer-use-exec_js",
   "computer-use-exec_js_reset",
+  ...COPILOT_CODE_EXEC_EXCLUDED_TOOLS,
 ];
 
 // Text Copilot returns for a tool call that `--no-ask-user` leaves without an approval.
@@ -130,7 +156,7 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  * first turn. A result or a reported id clears the mark.
  * A refused shell call in the event stream, or the denial text in the assistant message as a
  * fallback, sets `state.shellDenied` (ADR 0035, ADR 0303).
- * A turn that is not read-only passes `--allow-tool write` (ADR 0141).
+ * A turn that is not read-only passes `--allow-all` (ADR 0316).
  */
 export async function runCopilot(state, prompt, options = {}) {
   const { cwd, readOnly, noShell, noBrowser } = options;
@@ -151,21 +177,21 @@ export async function runCopilot(state, prompt, options = {}) {
   if (readOnly) {
     args.push("--deny-tool", "write");
   } else {
-    // A non-interactive Copilot turn denies a write request that no allow rule approves, and a
-    // worker needs file edits (ADR 0141). known-limit: the rule is verified for a file creation
-    // and for a modification of an existing file.
-    args.push("--allow-tool", "write");
+    // An unattended Copilot worker runs with no approval (ADR 0316). Deny rules (opt-in or
+    // operator-configured), organization policy, and managed policy still override `--allow-all`.
+    args.push("--allow-all");
   }
 
-  // A worker turn of an opt-in run denies the built-in tools of that policy (ADR 0243, ADR 0244),
-  // and a deny rule wins over every allow rule. `shell` runs a command the model chooses, and
-  // `lsp` starts the language server the operator configured. The CLI has a `shell` permission
-  // kind and no `lsp` kind, so the shell is denied by rule and the language-server tool is
-  // excluded by name; the probe recorded a configured server whose marker stayed absent. The write
-  // rule above keeps file edits.
+  // A worker turn of an opt-in run denies the built-in tools of that policy (ADR 0243, ADR 0244,
+  // ADR 0316), and a deny rule or tool exclusion wins over `--allow-all`. `shell` runs a command
+  // the model chooses, `lsp` starts the operator-configured language server, the extension and
+  // workflow tools run arbitrary JavaScript that can spawn processes or fetch URLs directly, and
+  // `computer-use-exec_js` can open or drive desktop applications.
   const excludedTools = [
-    ...(noShell ? ["lsp"] : []),
-    ...(noBrowser ? COPILOT_NO_BROWSER_EXCLUDED_TOOLS : []),
+    ...new Set([
+      ...(noShell ? COPILOT_NO_SHELL_EXCLUDED_TOOLS : []),
+      ...(noBrowser ? COPILOT_NO_BROWSER_EXCLUDED_TOOLS : []),
+    ]),
   ];
   if (noShell) {
     args.push("--deny-tool", "shell");
