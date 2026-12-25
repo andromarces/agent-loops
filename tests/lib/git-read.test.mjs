@@ -148,7 +148,7 @@ test("a successful or otherwise failed list reads no Git version", async () => {
   expect(reads).toBe(0);
 });
 
-// Usefulness: verifies a cancel of the version read stays a cancel, so the command keeps exit 130
+// Usefulness: verifies a canceled version read rejects with its cancel error, not the list error
 // (#2545). Not redundant: the failed reads above keep the list error.
 test("a canceled version read rejects as a cancel", async () => {
   const read = readWorkTreeList(refusedList(129), async () => {

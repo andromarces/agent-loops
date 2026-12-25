@@ -26,10 +26,10 @@ The init copy, the work tree lock, batch, and audit read `git worktree list --po
 
 1. **Minimum.** The repository requires Git 2.36.0 or later, stated in the requirements.
 2. **Detection by exit code.** Only a list read that ends with exit code 129 starts one `git version` read, in the same directory, through the reader of the caller, inside its bound. The message text is not read, because Git can localize it.
-3. **Refusal.** When the installed version parses and is lower than 2.36.0, the error names the installed version, the minimum 2.36.0, and `git worktree list -z`. Batch and audit omit the reason that `--repo` is not a Git work tree. The work tree lock keeps its warning with the exit code.
-4. **Every other failure.** A failed, timed-out, or unparsed version read, or version 2.36.0 or later, keeps the error of the list read. A canceled version read stays a cancel.
+3. **Refusal.** When the installed version parses and is lower than 2.36.0, the error names the installed version, the minimum 2.36.0, and `git worktree list -z`. The batch and audit start reads omit the reason that `--repo` is not a Git work tree. The work tree lock reports the refusal as its warning with the exit code.
+4. **Every other failure.** A failed, timed-out, or unparsed version read, or version 2.36.0 or later, keeps the error of the list read. In the init copy and lock reads, which take a cancel signal, a canceled version read throws its cancel error. The lock turns that error into its warning (ADR 0073), which then holds `error` as the exit code. The batch and audit reads take no cancel signal.
 
-`readWorkTreeList` in `src/lib/git-read.mjs` holds decisions 2 to 4 for every caller of the `-z` read.
+`readWorkTreeList` in `src/lib/git-read.mjs` makes the exit code check, the version check, and the refusal error for every caller of the `-z` read. Each caller supplies its reader.
 
 ## Alternatives
 
