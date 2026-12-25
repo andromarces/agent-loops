@@ -109,6 +109,38 @@ export const NON_EXEC_KEYS = {
   },
 };
 
+// Documented display-only catalog fields, stripped only at their documented position so loading
+// fields (such as metadata.pluginRoot, plugin source, plugin version) and unknown fields stay covered.
+const CATALOG_DISPLAY_KEYS = {
+  $schema: "editor schema URL",
+  category: "marketplace display category",
+  description: "marketplace description text",
+  homepage: "marketplace homepage URL",
+  keywords: "marketplace search keywords",
+  owner: "marketplace owner display metadata",
+  tags: "marketplace display tags",
+  version: "catalog release version",
+};
+
+const CATALOG_METADATA_DISPLAY_KEYS = {
+  category: "marketplace display category",
+  description: "marketplace description text",
+  homepage: "marketplace homepage URL",
+  keywords: "marketplace search keywords",
+  tags: "marketplace display tags",
+  version: "catalog release version",
+};
+
+const CATALOG_PLUGIN_DISPLAY_KEYS = {
+  author: "plugin author display metadata",
+  category: "plugin display category",
+  description: "plugin description text",
+  homepage: "plugin homepage URL",
+  keywords: "plugin search keywords",
+  owner: "plugin owner display metadata",
+  tags: "plugin display tags",
+};
+
 // `~/.claude.json` stores extensive per-session state rewritten on every turn, so it is the one
 // exception that fingerprints only executable keys.
 const CLAUDE_JSON_EXEC_KEYS = [
@@ -819,6 +851,25 @@ function copilotHomeDir(cwd, env = process.env, platform = process.platform) {
   return envPath(env.COPILOT_HOME, p.resolve(cwd), home, p) ?? p.join(home, ".copilot");
 }
 
+function copilotCacheHomeDir(
+  cwd,
+  env = process.env,
+  home = homeDir(env),
+  platform = process.platform,
+) {
+  const p = pathApi(platform);
+  const override = envPath(env.COPILOT_CACHE_HOME, p.resolve(cwd), home, p);
+  if (override) return override;
+  if (platform === "darwin") return p.join(home, "Library", "Caches", "copilot");
+  if (platform === "win32") {
+    const localApp =
+      envPath(env.LOCALAPPDATA, p.resolve(cwd), home, p) ?? p.join(home, "AppData", "Local");
+    return p.join(localApp, "copilot");
+  }
+  const xdgCache = envPath(env.XDG_CACHE_HOME, p.resolve(cwd), home, p) ?? p.join(home, ".cache");
+  return p.join(xdgCache, "copilot");
+}
+
 function validSessionId(id) {
   return (
     typeof id === "string" &&
@@ -915,22 +966,12 @@ function extractInstallRecords(cli, parsed) {
   return out;
 }
 
-function collectInstallRecordPlugins(
-  cli,
-  filePath,
-  targetSet,
-  cachedSet,
-  addPluginDir,
-  extra = {},
-) {
+function collectInstallRecordPlugins(cli, filePath, targetSet, addPluginDir, extra = {}) {
   const parsed = readJsonStrictIfPresent(filePath);
   if (!parsed) return;
   for (const { id, dir } of extractInstallRecords(cli, parsed)) {
     if (id) targetSet.add(id);
-    if (dir) {
-      if (id) cachedSet.add(id);
-      addPluginDir(dir, { name: id || dir, extra });
-    }
+    if (dir) addPluginDir(dir, { name: id || dir, extra });
   }
 }
 
@@ -939,7 +980,7 @@ function addLocalMarketplacePluginDirs(
   catalogPath,
   mktName,
   selectedSet,
-  cachedSet,
+  coverSource,
   addPluginDir,
   addCatalogFile,
   p,
@@ -959,9 +1000,9 @@ function addLocalMarketplacePluginDirs(
       // Union of enabled settings layers and install records; unselected plugins do not count.
       if (!selectedSet.has(pluginId)) continue;
       selectedNames.push(pluginName);
-      // When the CLI copies the plugin to its cache, the cache version dir is already covered
-      // by collectInstallRecordPlugins; skip the refreshed marketplace source directory.
-      if (cachedSet.has(pluginId)) continue;
+      // Marketplace kind decides source coverage: local sources are always covered (with the
+      // work-tree check); sources inside a CLI-refreshed clone directory are skipped.
+      if (!coverSource) continue;
       const src = plugin?.source;
       if (typeof src !== "string" || src.trim() === "" || src.includes("://")) continue;
       let pluginDir = null;
@@ -1067,13 +1108,11 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   };
 
   const selectedPlugins = { copilot: new Set(), claude: new Set() };
-  const cachedPlugins = { copilot: new Set(), claude: new Set() };
   const pendingMarketplaces = [];
   collectInstallRecordPlugins(
     "copilot",
     p.join(copilotHome, "config.json"),
     selectedPlugins.copilot,
-    cachedPlugins.copilot,
     addPluginDir,
   );
 
@@ -1152,7 +1191,6 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
       "claude",
       p.join(proot, "installed_plugins.json"),
       selectedPlugins.claude,
-      cachedPlugins.claude,
       addPluginDir,
       { skipInUseDepth: 0 },
     );
@@ -1178,35 +1216,38 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     }
   }
 
+  // CLI-owned clone directories refreshed automatically; sources inside them are skipped.
+  const copilotCacheHome = copilotCacheHomeDir(cwd, env, home, platform);
+  const cloneRoots = [
+    ...pluginRoots.flatMap((proot) => [p.join(proot, "marketplaces"), p.join(proot, "repos")]),
+    p.join(copilotHome, "marketplaces"),
+    p.join(copilotCacheHome, "marketplaces"),
+  ];
+  const isInsideCloneDir = (target) =>
+    cloneRoots.some((cloneDir) => coversWorkTree(cloneDir, target, platform));
+
   // Resolve registered marketplaces after collecting the union of enabled settings and install records.
-  const scanCatalog = (mktRoot, catalogPath, mktName, selectedSet, cachedSet) =>
+  const scanCatalog = (mktRoot, catalogPath, mktName, selectedSet, coverSource) =>
     addLocalMarketplacePluginDirs(
       mktRoot,
       catalogPath,
       mktName,
       selectedSet,
-      cachedSet,
+      coverSource,
       addPluginDir,
       addCatalogFile,
       p,
     );
-  const scanDir = (mktDir, mktName, cli, selectedSet, cachedSet) => {
+  const scanDir = (mktDir, mktName, cli, selectedSet, coverSource) => {
     for (const rel of MARKETPLACE_CATALOG_PATHS[cli] ?? MARKETPLACE_CATALOG_PATHS.claude) {
-      if (scanCatalog(mktDir, p.join(mktDir, rel), mktName, selectedSet, cachedSet)) break;
+      if (scanCatalog(mktDir, p.join(mktDir, rel), mktName, selectedSet, coverSource)) break;
     }
   };
   for (const { mktName, entry, baseDir, cli } of pendingMarketplaces) {
     const selectedSet = selectedPlugins[cli];
-    const cachedSet = cachedPlugins[cli];
     const src = isJsonObject(entry?.source) ? entry.source : null;
     if (src?.source === "directory" && typeof src.path === "string") {
-      scanDir(
-        p.resolve(baseDir, expandHome(src.path, home, p)),
-        mktName,
-        cli,
-        selectedSet,
-        cachedSet,
-      );
+      scanDir(p.resolve(baseDir, expandHome(src.path, home, p)), mktName, cli, selectedSet, true);
     } else if (src?.source === "file" && typeof src.path === "string") {
       const catalogPath = p.resolve(baseDir, expandHome(src.path, home, p));
       scanCatalog(
@@ -1214,11 +1255,17 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         catalogPath,
         mktName,
         selectedSet,
-        cachedSet,
+        true,
       );
     }
     if (typeof entry?.installLocation === "string" && p.isAbsolute(entry.installLocation)) {
-      scanDir(entry.installLocation, mktName, cli, selectedSet, cachedSet);
+      scanDir(
+        entry.installLocation,
+        mktName,
+        cli,
+        selectedSet,
+        !isInsideCloneDir(entry.installLocation),
+      );
     }
   }
   for (const entry of list) {
@@ -1409,10 +1456,16 @@ function hashJsonProfile(bytes, label, profile, { baseWorkTree, selectedNames, p
   } else if (profile === "marketplace-catalog") {
     const allowed = new Set(selectedNames ?? []);
     for (const [key, value] of Object.entries(parsed)) {
+      if (Object.hasOwn(CATALOG_DISPLAY_KEYS, key)) continue;
+      if (key === "metadata" && isJsonObject(value)) {
+        const meta = stripKeys(value, CATALOG_METADATA_DISPLAY_KEYS);
+        if (Object.keys(meta).length > 0) projected.metadata = meta;
+        continue;
+      }
       if (key === "plugins" && Array.isArray(value)) {
-        projected.plugins = value.filter(
-          (item) => typeof item?.name === "string" && allowed.has(item.name),
-        );
+        projected.plugins = value
+          .filter((item) => typeof item?.name === "string" && allowed.has(item.name))
+          .map((item) => stripKeys(item, CATALOG_PLUGIN_DISPLAY_KEYS));
       } else {
         projected[key] = value;
       }

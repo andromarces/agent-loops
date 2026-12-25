@@ -814,6 +814,233 @@ test("ignores marketplace refresh bookkeeping and clone edits while guarding loa
   }
 });
 
+// Usefulness: verifies marketplace kind (local vs CLI clone dir) decides source coverage regardless of install record or cache dir existence, and catalog display fields are ignored while loading fields, plugin version, and unknown fields refuse.
+test("covers local marketplace sources regardless of install record and filters catalog display fields", async () => {
+  // Point 1: both CLIs — local with no record, local with record+cache, local with record+missing cache, and clone of cached plugin.
+  for (const cli of ["claude", "copilot"]) {
+    const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
+    const cpCacheHome = join(base, "copilot-cache");
+    const runEnv = { ...env, COPILOT_CACHE_HOME: cpCacheHome };
+    const cloneRoot =
+      cli === "claude"
+        ? join(claudeHome, "plugins", "marketplaces", "remote-mkt")
+        : join(cpCacheHome, "marketplaces", "remote-mkt");
+    const cacheDir =
+      cli === "claude"
+        ? join(claudeHome, "plugins", "cache", "remote-mkt", "cp", "1.0.0")
+        : join(copilotHome, "installed-plugins", "remote-mkt", "cp");
+    const localNoRec = join(base, "local-no-rec");
+    const localWithCache = join(base, "local-with-cache");
+    const localWithCacheDir = join(base, "local-cache-copy");
+    const localMissingCache = join(base, "local-missing-cache");
+    const missingCacheDir = join(base, "does-not-exist-cache");
+    const catalogSub = cli === "claude" ? ".claude-plugin" : ".github/plugin";
+    const mkts = [
+      ["local-no-rec", localNoRec, "p1"],
+      ["local-with-cache", localWithCache, "p2"],
+      ["local-missing-cache", localMissingCache, "p3"],
+      ["remote-mkt", cloneRoot, "cp"],
+    ];
+    for (const [name, dir, pname] of mkts) {
+      await mkdir(join(dir, catalogSub), { recursive: true });
+      await mkdir(join(dir, "plugins", pname), { recursive: true });
+      await writeFile(join(dir, "plugins", pname, "index.js"), "v1\n", "utf8");
+      await writeFile(
+        join(dir, catalogSub, "marketplace.json"),
+        JSON.stringify({ name, plugins: [{ name: pname, source: `./plugins/${pname}` }] }),
+        "utf8",
+      );
+    }
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(join(cacheDir, "index.js"), "v1\n", "utf8");
+    await mkdir(localWithCacheDir, { recursive: true });
+    await writeFile(join(localWithCacheDir, "index.js"), "v1\n", "utf8");
+
+    const enabledPlugins = {
+      "p1@local-no-rec": true,
+      "p2@local-with-cache": true,
+      "p3@local-missing-cache": true,
+      "cp@remote-mkt": true,
+    };
+    const mktMap = {
+      "local-no-rec": { source: { source: "directory", path: localNoRec } },
+      "local-with-cache": { source: { source: "directory", path: localWithCache } },
+      "local-missing-cache": { source: { source: "directory", path: localMissingCache } },
+      "remote-mkt": { source: { source: "github", repo: "org/mkt" }, installLocation: cloneRoot },
+    };
+    if (cli === "claude") {
+      await mkdir(join(claudeHome, "plugins"), { recursive: true });
+      await writeFile(
+        join(claudeHome, "settings.json"),
+        JSON.stringify({ enabledPlugins }),
+        "utf8",
+      );
+      await writeFile(
+        join(claudeHome, "plugins", "known_marketplaces.json"),
+        JSON.stringify(mktMap),
+        "utf8",
+      );
+      await writeFile(
+        join(claudeHome, "plugins", "installed_plugins.json"),
+        JSON.stringify({
+          version: 2,
+          plugins: {
+            "p2@local-with-cache": [{ installPath: localWithCacheDir }],
+            "p3@local-missing-cache": [{ installPath: missingCacheDir }],
+            "cp@remote-mkt": [{ installPath: cacheDir }],
+          },
+        }),
+        "utf8",
+      );
+    } else {
+      await mkdir(copilotHome, { recursive: true });
+      await writeFile(
+        join(copilotHome, "settings.json"),
+        JSON.stringify({ enabledPlugins }),
+        "utf8",
+      );
+      await writeFile(
+        join(copilotHome, "config.json"),
+        JSON.stringify({
+          marketplaces: mktMap,
+          installedPlugins: [
+            { name: "p2", marketplace: "local-with-cache", cachePath: localWithCacheDir },
+            { name: "p3", marketplace: "local-missing-cache", cachePath: missingCacheDir },
+            { name: "cp", marketplace: "remote-mkt", cachePath: cacheDir },
+          ],
+        }),
+        "utf8",
+      );
+    }
+
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env: runEnv });
+    const isRefused = async () =>
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env: runEnv }))
+        .refused;
+
+    // Local sources MUST refuse even when an install record exists with an existing or missing cache dir.
+    for (const [label, file] of [
+      ["local no record", join(localNoRec, "plugins", "p1", "index.js")],
+      ["local record+cache source", join(localWithCache, "plugins", "p2", "index.js")],
+      ["local record+cache copy", join(localWithCacheDir, "index.js")],
+      ["local record+missing cache source", join(localMissingCache, "plugins", "p3", "index.js")],
+      ["remote clone cache dir", join(cacheDir, "index.js")],
+    ]) {
+      await writeFile(file, "v2\n", "utf8");
+      expect(await isRefused(), `${cli} refuse: ${label}`).toBe(true);
+      await writeFile(file, "v1\n", "utf8");
+    }
+
+    // Refreshed clone source of a cached plugin MUST NOT refuse.
+    await writeFile(join(cloneRoot, "plugins", "cp", "index.js"), "v2\n", "utf8");
+    expect(await isRefused(), `${cli} allow: refreshed clone edit`).toBe(false);
+  }
+
+  // Point 2: catalog display fields ignored at documented positions; loading fields, plugin version, and unknown fields refuse.
+  {
+    const { base, repo, claudeHome, env } = await makeTempEnv();
+    const mktDir = join(base, "display-mkt");
+    const catPath = join(mktDir, ".claude-plugin", "marketplace.json");
+    await mkdir(join(mktDir, ".claude-plugin"), { recursive: true });
+    await mkdir(join(mktDir, "plugins", "p1"), { recursive: true });
+    await writeFile(join(mktDir, "plugins", "p1", "index.js"), "v1\n", "utf8");
+    const baseCat = () => ({
+      $schema: "https://example.com/v1.json",
+      name: "disp-mkt",
+      version: "1.0.0",
+      description: "v1 desc",
+      owner: { name: "Owner A" },
+      homepage: "https://a.example.com",
+      keywords: ["a"],
+      tags: ["t1"],
+      category: "cat-a",
+      metadata: {
+        pluginRoot: "./plugins",
+        description: "meta v1",
+        version: "1.0.0",
+        homepage: "https://meta-a.example.com",
+        keywords: ["ma"],
+        tags: ["mt1"],
+        category: "mcat-a",
+      },
+      plugins: [
+        {
+          name: "p1",
+          source: "p1",
+          version: "1.0.0",
+          description: "p desc v1",
+          author: { name: "Auth A" },
+          owner: { name: "POwner A" },
+          homepage: "https://p-a.example.com",
+          keywords: ["pa"],
+          tags: ["pt1"],
+          category: "pcat-a",
+        },
+      ],
+    });
+    const writeCat = (obj) => writeFile(catPath, JSON.stringify(obj), "utf8");
+    await writeCat(baseCat());
+    await mkdir(join(claudeHome, "plugins"), { recursive: true });
+    await writeFile(
+      join(claudeHome, "settings.json"),
+      JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
+      "utf8",
+    );
+    await writeFile(
+      join(claudeHome, "plugins", "known_marketplaces.json"),
+      JSON.stringify({ "disp-mkt": { source: { source: "directory", path: mktDir } } }),
+      "utf8",
+    );
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+    const isRefused = async () =>
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused;
+
+    const displayMutations = [
+      ["top $schema", (c) => (c.$schema = "https://example.com/v2.json")],
+      ["top version", (c) => (c.version = "2.0.0")],
+      ["top description", (c) => (c.description = "v2 desc")],
+      ["top owner", (c) => (c.owner = { name: "Owner B" })],
+      ["top homepage", (c) => (c.homepage = "https://b.example.com")],
+      ["top keywords", (c) => (c.keywords = ["b"])],
+      ["top tags", (c) => (c.tags = ["t2"])],
+      ["top category", (c) => (c.category = "cat-b")],
+      ["metadata description", (c) => (c.metadata.description = "meta v2")],
+      ["metadata version", (c) => (c.metadata.version = "2.0.0")],
+      ["metadata homepage", (c) => (c.metadata.homepage = "https://meta-b.example.com")],
+      ["metadata keywords", (c) => (c.metadata.keywords = ["mb"])],
+      ["metadata tags", (c) => (c.metadata.tags = ["mt2"])],
+      ["metadata category", (c) => (c.metadata.category = "mcat-b")],
+      ["plugin description", (c) => (c.plugins[0].description = "p desc v2")],
+      ["plugin author", (c) => (c.plugins[0].author = { name: "Auth B" })],
+      ["plugin owner", (c) => (c.plugins[0].owner = { name: "POwner B" })],
+      ["plugin homepage", (c) => (c.plugins[0].homepage = "https://p-b.example.com")],
+      ["plugin keywords", (c) => (c.plugins[0].keywords = ["pb"])],
+      ["plugin tags", (c) => (c.plugins[0].tags = ["pt2"])],
+      ["plugin category", (c) => (c.plugins[0].category = "pcat-b")],
+    ];
+    for (const [label, fn] of displayMutations) {
+      const next = baseCat();
+      fn(next);
+      await writeCat(next);
+      expect(await isRefused(), `display field ignored: ${label}`).toBe(false);
+    }
+
+    const loadingMutations = [
+      ["metadata.pluginRoot", (c) => (c.metadata.pluginRoot = "./other-plugins")],
+      ["plugin source", (c) => (c.plugins[0].source = "./other-p1")],
+      ["plugin version", (c) => (c.plugins[0].version = "1.0.1")],
+      ["unknown top field", (c) => (c.customExec = "cmd")],
+      ["unknown plugin field", (c) => (c.plugins[0].customExec = "cmd")],
+    ];
+    for (const [label, fn] of loadingMutations) {
+      const next = baseCat();
+      fn(next);
+      await writeCat(next);
+      expect(await isRefused(), `loading/unknown field refuses: ${label}`).toBe(true);
+    }
+  }
+});
+
 // Usefulness: verifies .in_use is skipped only directly inside an active plugin version directory and only for regular files shaped like PID markers.
 test("skips .in_use only directly in active plugin version dir and only for PID marker files", async () => {
   const { repo, claudeHome, env } = await makeTempEnv();
