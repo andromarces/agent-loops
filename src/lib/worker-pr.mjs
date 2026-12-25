@@ -142,8 +142,9 @@ const boundedRead = (cwd, args, options) =>
 
 /**
  * The head commit of a settled `HEAD` read, or null on an unborn branch. A read that failed with an
- * exit code is confirmed, and throws unless the confirmation says the branch is unborn. A cancel of
- * the confirmation throws as a cancel.
+ * exit code is confirmed, and throws unless the confirmation says the branch is unborn. A
+ * confirmation that fails, times out, or gives a commit id keeps the failure of the `HEAD` read. A
+ * cancel of the confirmation throws as a cancel.
  */
 async function readHead(cwd, result, signal) {
   if (result.exitCode === 0) return result.stdout.trim();
@@ -164,11 +165,12 @@ async function readHead(cwd, result, signal) {
  * identity, and the settled `HEAD` read. The remote host resolves through `ssh`. The resolver reads
  * this state before and after the `gh` read and compares the two.
  *
- * A cancel or a timeout of any read throws, and the branch, config, and URL reads throw ahead of
- * the `HEAD` read. A failed branch read throws too. A detached head returns a null `branch` and does
- * not judge the `HEAD` read. A config or URL read that ends in another way does not throw: `failure`
- * holds the reason of the first one. A URL that names no repository or a missing remote gives a
- * null `repo`, and so does a `failure`. `headResult` is judged by the caller through `readHead`.
+ * A cancel or a timeout of a branch, config, or URL read throws ahead of the `HEAD` read, and so
+ * does a failed branch read. A detached head returns a null `branch`. A failed branch read and a
+ * detached head do not judge the `HEAD` read. In every other case, a cancel or a timeout of the
+ * `HEAD` read throws. A config or URL read that fails in another way does not throw: `failure` holds
+ * the reason of the first one. A URL that names no repository or a missing remote gives a null
+ * `repo`, and so does a `failure`. `headResult` is judged by the caller through `readHead`.
  * @returns {Promise<{ branch: string | null, remote?: string, repo?: string | null, failure?: string | null, headResult?: object }>}
  */
 async function readRunState(cwd, signal, { ssh = runSsh, timeoutMs } = {}) {
@@ -227,12 +229,14 @@ const isListEntry = (entry) =>
  * keeps the literal host.
  * A detached branch, a remote that names no repository, a failed or timed-out Git read, a failed or
  * malformed reply, no match, several matches, or a moving head leaves the run undeclared.
- * A canceled Git read gives `the PR read failed: ...`, and a timed-out one names that read. Both win
- * over every Git fact, except that a detached head does not judge the `HEAD` read. A Git read that
- * fails in another way names that read only when no earlier fact settles the result. The order
- * before the `gh` read is: branch read, detached head, config read, URL read, repository, `HEAD`
- * read, head. The order after it is: branch read, branch change, config read, URL read, repository
- * change, `HEAD` read, head change.
+ * A canceled Git read gives `the PR read failed: ...`, and a timed-out state read (branch, config,
+ * URL, or `HEAD`) names that read. Both win over every Git fact, except that a detached head or a
+ * failed branch read does not judge the `HEAD` read. An unborn confirmation that fails, times out,
+ * or gives a commit id keeps the failure of the `HEAD` read, and a canceled one is a canceled Git
+ * read. A Git read that fails in another way names that read only when no earlier fact settles the
+ * result. The order before the `gh` read is: branch read, detached head, config read, URL read,
+ * repository, `HEAD` read, head. The order after it is: branch read, branch change, config read, URL
+ * read, repository change, `HEAD` read, head change.
  * @param {{ cwd: string, head: string | null, gh?: Function, ssh?: Function, signal?: AbortSignal, timeoutMs?: number, confirm?: (pr: number) => Promise<string | null> }} options
  * @returns {Promise<{ pr: number, repo: string } | { pr: null, reason: string, quiet?: true, trusted?: true, undeclaredPr?: number, repo?: string }>}
  */

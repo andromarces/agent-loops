@@ -14,7 +14,7 @@ const TOKEN = "token=secret";
 const remoteRead = vi.hoisted(() => ({ stderr: "", registered: false, removals: 0 }));
 
 // The stub keeps the remote base read failing with the current credential-bearing URL, while every
-// other Git call of the cleanup checks stays real.
+// other Git call of the cleanup checks stays real unless a case replaces it.
 vi.mock("../../src/batch/git.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {

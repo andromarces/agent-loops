@@ -324,8 +324,8 @@ test.each(
   expect(await resolve()).toEqual({ pr: null, reason });
 });
 
-// Usefulness: verifies only a confirmation that says `(initial)` keeps the unborn result, and any
-// other confirmation leaves the head read failed (#2542).
+// Usefulness: verifies only a confirmation that says `(initial)` keeps the unborn result, a canceled
+// one is a canceled read, and any other one leaves the head read failed (#2542).
 test.each([
   ["unborn", confirmed("(initial)"), "the work tree head changed after the worker turn"],
   ["a commit", confirmed(HEAD), `${failureOf(HEAD_ARGS)} exit 1`],
