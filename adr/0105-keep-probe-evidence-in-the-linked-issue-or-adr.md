@@ -296,6 +296,32 @@ Moved from `docs/reference/session-resume.md` on 2026-11-08.
 
 - Not verified: Linux.
 
+### Issue #707
+
+- Issue #707 repeated the 429 mock probe of #699 on Linux on 2026-12-25.
+- The build was `opencode v2.6.7`, the npm `latest` tag of `@opencode/cli` at run time.
+- It was installed with `npm install --prefix <tmpdir>` under npm `11.21.3`. No manual postinstall and no `exec` wrapper were necessary.
+- The host was GitHub Actions `ubuntu-latest`: Ubuntu 26.04.1 LTS, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`, and `7.0.0-1021-aws` for `Retry-After: 0`.
+- Node was `v24.24.0`. The tested product was commit `fb722f48e69a782d4d138364f8062a9b7a69d3d3`.
+- Each run used a disposable Git repository and isolated `XDG_*` directories. Each dispatch run had its own runs root.
+- A local mock on 127.0.0.1 was a custom `providers` entry in the repository `opencode.jsonc`, with a dummy key. It answered every request with HTTP 429 and a `rate_limit_error` body.
+- Each case ran `opencode run --standalone --format json --model mock/m` directly, then `agent-loop role dispatch --role worker --worker opencode --worker-model mock/m --timeout 900`.
+- Four runs belong to the #707 checks, two for this probe and two for the lock checks in [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md#linux-live-checks-2026-12-25). Each was attempt 1 and succeeded. None stopped or failed.
+- The values below come from [run 51815571847](https://github.com/andromarces/agent-loops/actions/runs/51815571847). [Run 51813977848](https://github.com/andromarces/agent-loops/actions/runs/51813977848) gave the same request counts, event types, exit codes, and envelopes.
+
+| `Retry-After` | Requests, each run (title + agent) | Direct duration | Dispatch duration | `--timeout` | Exit, both | Final event, direct        |
+| ------------- | ---------------------------------- | --------------- | ----------------- | ----------- | ---------- | -------------------------- |
+| 0             | 12 (1 + 11)                        | 83.3 s          | 84.7 s            | 900         | 1          | `provider.rate-limit`, 429 |
+| 5             | 12 (1 + 11)                        | 88.8 s          | 92.8 s            | 900         | 1          | `provider.rate-limit`, 429 |
+| 30            | 12 (1 + 11)                        | 302.1 s         | 301.3 s           | 900         | 1          | `provider.rate-limit`, 429 |
+| none          | 12 (1 + 11)                        | 88.1 s          | 84.1 s            | 900         | 1          | `provider.rate-limit`, 429 |
+
+- No run reached a timeout.
+- Each direct run emitted 1 `step_start`, 10 `retry`, and 1 `error` event. The #699 runs on `v2.0.26` recorded 11 `step_start` events.
+- Each dispatch envelope had status `error` and `opencode exited with code 1: provider.rate-limit: mock rate limit (status 429)`.
+- The dispatch turns, from `lastDispatch.at` to `lastResult.at`, took 84.6, 92.6, 301.1, and 83.9 seconds, in table order.
+- Control: the same mock with a normal HTTP 200 stream. Each run made 2 requests (1 title and 1 agent) with no retry. The direct run exited 0 in 1.6 s with `step_start`, `text`, and `step_finish` events. The dispatch ended with status `ok` in 2.0 s.
+
 ## Package-root layout probes
 
 Moved from `docs/reference/install.md` on 2026-11-08.

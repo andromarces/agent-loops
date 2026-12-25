@@ -218,6 +218,72 @@ Moved from `docs/reference/role.md` on 2026-11-12 (issues #511 and #709).
 - A bare Node start took a median of 64 ms on the same host.
 - A cold start after a reboot and an idle host were not measured.
 
+### Linux live checks, 2026-12-25
+
+Issue #707, for issue #511 and PRs #508 and #518.
+
+Environment:
+
+- Tested product: commit `fb722f48e69a782d4d138364f8062a9b7a69d3d3`.
+- GitHub Actions `ubuntu-latest`: Ubuntu 26.04.1 LTS, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`.
+- Node `v24.24.0`, git `2.56.1`, Docker `29.4.2`, procps-ng `4.0.4`, chrony `4.8`.
+- Container image `node:24-bookworm`, digest `sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f`: Debian 12, Node `v24.24.0`, git `2.39.5`.
+
+Runs:
+
+- Four runs belong to these checks and the OpenCode checks of issue #707, two for each probe.
+- Each was attempt 1 and succeeded. None stopped or failed.
+- The values below come from [run 51815562121](https://github.com/andromarces/agent-loops/actions/runs/51815562121).
+- [Run 51813724545](https://github.com/andromarces/agent-loops/actions/runs/51813724545) gave the same outcome for each case and control.
+- The OpenCode runs are in [ADR 0105](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#issue-707).
+
+Method:
+
+- The owner and each contender were the real `agent-loop role dispatch` command.
+- A scripted stand-in for the `claude` CLI held the owner turn open until a release file existed.
+- The probe repository and the runs root were in a temporary directory, mounted at the same path in each container.
+- The containers of the first case and of the host-owner direction were unprivileged. Every other container was privileged.
+- Each chosen pid was set through `ns_last_pid`. The first case used the pid that the container gave.
+- The controls of the stamp and of the clock step, and the host contender against the ancestor-`/proc` lock, each used a copy of the runs root.
+- "Kept" means: the contender exited 1 with `State is locked by a live process`, the lock bytes did not change, the owner process still ran, and the released owner ended with status `ok` and removed the lock.
+- "Taken over" means: the contender logged `removing stale state lock`, changed the lock, marked the run interrupted, and exited 1.
+
+Container that shares the runs root with the host:
+
+- Container owner at pid 8, host contender: kept. Pid 8 existed on the host as another process.
+- Container owner at pid 3000000, absent on the host: kept. The same lock with `startTime` removed was taken over.
+- Container owner at pid 150000, held on the host by an unrelated `sleep`: kept.
+- `NSpid` guard: a privileged container bound the host `/proc` over its own `/proc`. `NSpid` then had two entries, and the owner wrote a lock with no `startTime`. A second dispatch in the same container kept the owner.
+- In that configuration, a host contender took over the lock of the live owner at pid 3200000, which was absent on the host. This agrees with the pid-only rule of decision 7 for a lock without a valid stamp. The `NSpid` guard does not keep a live owner against that contender.
+- Guard control: a copy of the product treated every `/proc` view as its own. The owner at container pid 200000 recorded the start ticks of an unrelated host process at pid 200000. After another host process took that pid, a contender in the same container took over the lock of the live owner.
+- The product without that change, in the same sequence, wrote no `startTime` and kept the owner.
+
+PID namespaces:
+
+- Container owner, host contender, owner pid absent on the host: kept. The same lock with the stamp namespace replaced by the host namespace was taken over.
+- Host owner at pid 3100000, container contender, owner pid absent in the container: kept. The same lock with the stamp namespace replaced by the container namespace was taken over.
+- A dead owner of another namespace was kept in both directions: a container owner ended by `docker kill`, and a host owner ended by `kill -9`. This is the known limit of decision 7.
+
+Wall-clock step:
+
+- Before the steps, chrony was active. During the steps, chrony and the other checked time sync units were inactive, no time sync process ran, and the NTP service was inactive.
+- 20 s after each step, the wall clock was 20 s past the step target.
+- A trap set the clock again from the monotonic delta, and started time sync.
+- The owner started at 16:36:28 UTC. Each row is one reading. The last column is the start time that a copy of the product with the `ps -o lstart=` source read for its own owner, recorded as `1798216588`.
+
+| Reading         | Wall clock (UTC) | `/proc/uptime` | Owner `ps -o lstart=` | `ps` source |
+| --------------- | ---------------- | -------------- | --------------------- | ----------- |
+| No step         | 16:36:29         | 35.35          | 16:36:27              | 1798216588  |
+| Before forward  | 16:36:30         | 36.36          | 16:36:27              | 1798216588  |
+| After forward   | 17:36:51         | 56.67          | 17:36:27              | 1798220188  |
+| Before backward | 17:36:52         | 57.77          | 17:36:27              | 1798220188  |
+| After backward  | 15:36:48         | 78.09          | 15:36:02              | 1798212963  |
+
+- The `linux-proc` stamp of the owner was the same at each reading, and equal to the recorded stamp.
+- The contender kept the owner with no step, after the forward step, and after the backward step to a time before the owner start.
+- Control with the `ps` source: its contender kept the owner with no step, and took over the lock of the live owner after each step.
+- Control with a dead owner of the same namespace: its lock was taken over at each of the three points.
+
 ## Alternatives
 
 1. **Heartbeat (the owner touches the file on a timer)**: rejected. A running owner
