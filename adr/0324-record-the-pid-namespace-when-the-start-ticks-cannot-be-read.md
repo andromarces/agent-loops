@@ -37,7 +37,7 @@ When `/proc` in a container is a view of the host PID namespace, the `NSpid` che
 - known-limit: the lock of a crashed owner that recorded `linux-pidns` in another namespace is never taken over, and a person removes it by hand, with any `.reap.<digest>` claim beside it, as for `linux-proc`. This includes the lock that a removed container leaves behind. The same holds while the reader cannot read its own namespace, and for a reader on Windows or macOS that shares the runs root.
 - A reused pid of the same namespace keeps the lock until that process exits, as with no stamp.
 - A contender of an older version keeps the pid-only check, so it can still take over the lock of such an owner.
-- The live repeat of the container check is tracked in [issue #707](https://github.com/andromarces/agent-loops/issues/707).
+- The live repeat of the container check is in [ADR 0020, Linux container lock check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md#linux-container-lock-check-2026-12-25).
 
 ## Alternatives
 
