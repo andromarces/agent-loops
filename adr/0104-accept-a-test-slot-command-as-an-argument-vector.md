@@ -35,13 +35,14 @@ A shell string crosses two shells on Windows from Git Bash: the child's bash and
 
 ## Ctrl+C probe on Windows (2026-12-25)
 
-UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, PowerShell 7.6.11, Vite+ 1.12.0 with Vitest 5.1.2, product commit 140133d6 ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). PowerShell ran `agent-loop test-slot -- node <vp> test run --root <temp> --globals` in its own console window, and Ctrl+C was sent to that console. Every descendant was listed before the event and checked 8 s after it.
+UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, PowerShell 7.6.11, Vite+ 1.12.0 with Vitest 5.1.2, product commit 140133d6 ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). PowerShell ran `agent-loop test-slot -- node <vp> test run --root <temp> --globals` in its own console window, and Ctrl+C was sent to that console. Every descendant was listed before the event and checked 8 s after it. `AGENT_LOOP_KILL_LOG` named a new file for each run.
 
-- Suite with no detached work (three test files, one worker and one Node child for each), 3 runs: every process of the suite ended, the wrapper exited 130, and it released the slot. The command exited `0xC000013A`, so Ctrl+C itself ended it.
-- The same suite held alive through Ctrl+C, 1 run: a `SIGINT` listener preloaded into the Vite+ entry process, and one in the Vitest config that also blocks `process.exit`. The Vite+ and Vitest processes ended with exit code 1, every process ended, and the slot was released. Under a Node parent with no signal handler and no tree kill, the same command left the Vitest process alive. Under a Python parent of that kind, it left the Vite+ and Vitest processes alive.
-- A detached child outlived a command that Ctrl+C itself ended, in 3 of 3 runs of a suite that starts one. A parent with no tree kill left the same survivor. This is the approved detached work limit of [ADR 0039](0039-machine-wide-test-slot.md).
-- A command that stays alive through Ctrl+C and starts a detached child (`node hold.cjs`), 1 run: every process ended, the detached child included.
-- Ctrl+Break on the wrapper running the suite with the detached child, 1 run: the slot file stayed, and the detached child was alive.
+- Suite with no detached work (three test files, one worker and one Node child for each), 3 runs: every process of the suite ended, the wrapper exited 130, and the slot was released. The direct child exited `0xC000013A`, and the kill record holds one `taskkill` attempt on it, with result 128.
+- Arrangement, not normal suite behavior, 1 run: a preload in `NODE_OPTIONS` keeps every `node` process of the same suite alive through Ctrl+C. Every process ended with exit code 1, and the slot was released. The kill record holds one `taskkill` attempt on the direct child, with result 0. Under a Node parent with no tree kill and the same preload, every process stayed alive.
+- An earlier run that held only the Vite+ entry process and the Vitest process ended those two with exit code 1 and the other processes with `0xC000013A` or 0.
+- A detached child outlived a command that Ctrl+C itself ended, in a suite that starts one, 1 run. The kill record holds one `taskkill` attempt on the direct child, with result 128. A parent with no tree kill left the same survivor. This is the approved detached work limit of [ADR 0039](0039-machine-wide-test-slot.md).
+- `node hold.cjs`, which stays alive through Ctrl+C and starts a detached child, 1 run: every process ended, the detached child included. The kill record holds one `taskkill` attempt on the direct child, with result 0. Under a parent with no tree kill, only the detached child stayed alive.
+- Ctrl+Break on the wrapper running the suite with the detached child, 1 run: the wrapper exited `0xC000013A`, the slot file stayed, the kill record is empty, and only the detached child stayed alive.
 
 ## Alternatives
 

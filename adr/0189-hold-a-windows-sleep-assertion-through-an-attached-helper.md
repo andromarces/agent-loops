@@ -61,9 +61,11 @@ The spawn source for Node v27.0.0-alpha.0.2.0 and its bundled libuv 1.52.1 shows
 
 UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270 (build 26320), Node v27.0.0-alpha.0.5.0, Windows PowerShell 5.1.26100.10270, product commit 140133d6 ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). Ctrl+C was sent once to the own console window of each run, and process exit times were read from process handles.
 
-- 3 headless loop runs: neither `cmd.exe` nor `powershell.exe` of the helper was in the console process list. Both ran on after the event until the CLI exited with code 130, 881 to 1660 ms later. `cmd.exe` ended 0.6 to 1.0 ms after the CLI, and `powershell.exe` 12.2 to 15.4 ms after it. No sleep assertion warning appeared.
-- 1 `role dispatch` run gave the same order: 0.5 ms and 12.5 ms after the CLI.
-- Control: a stand-in that holds the assertion through `holdSleepAssertion` and stays alive through Ctrl+C had its `cmd.exe` and `powershell.exe` alive 8 s after the event. `test-slot` runs, which hold no assertion, showed no helper.
+- 3 headless loop runs: neither `cmd.exe` nor `powershell.exe` of the helper was in the console process list. Both stayed alive after the event until the CLI exited with code 130, 378 to 1673 ms after the event. `cmd.exe` ended 0.6 to 0.9 ms after the CLI, and `powershell.exe` 9.9 to 11.5 ms after it. No sleep assertion warning appeared.
+- 1 `role dispatch` run gave the same order: 0.7 ms and 9.6 ms after the CLI.
+- Control pair in one console: a Node child with no signal handler, started with the spawn options of the helper (`windowsHide: true`, `stdio: "ignore"`, not detached), was not in the console process list and was alive 8 s after the event. The same child started to share the console ended with `0xC000013A`.
+- Observation: with a stand-in that holds the assertion through `holdSleepAssertion` and stays alive through Ctrl+C, the helper was alive 8 s after the event, and so was a copy of its PowerShell command that shared the console. The probe therefore does not establish why the helper survives.
+- `test-slot` runs showed no helper process.
 
 ## Alternatives
 
