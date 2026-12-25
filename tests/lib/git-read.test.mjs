@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   readBranch,
   readHeadBranch,
@@ -6,6 +6,7 @@ import {
   SnapshotError,
   stripLf,
   withGitIdentityReads,
+  workTreeReadFailure,
 } from "../../src/lib/git-read.mjs";
 
 // Usefulness: the top-level read keeps a trailing space and a carriage return — no real-path case runs on Windows.
@@ -88,4 +89,48 @@ test("a canceled identity read is not shared with a later caller", async () => {
     await expect(second).resolves.toMatchObject({ stdout: "/work/repo" });
   });
   expect(calls).toBe(2);
+});
+
+const BRANCH_READ = ["rev-parse", "--abbrev-ref", "HEAD"];
+const BRANCH_FAILURE = "the work tree read failed: git rev-parse --abbrev-ref HEAD";
+
+// Usefulness: verifies the reason names the whole command and how it ended, a missing exit code included (#2542).
+test.each([
+  [{ exitCode: 1, stderr: "" }, "exit 1"],
+  [{ exitCode: 3221225794, stderr: "" }, "exit 3221225794"],
+  [{ exitCode: 128, stderr: "fatal: bad\n" }, "exit 128: fatal: bad"],
+  [{ exitCode: 0, timedOut: true, stderr: "" }, "timed out"],
+  [{ exitCode: undefined, stderr: "" }, "ended with no exit code"],
+])("workTreeReadFailure names the read and its end %o", (result, end) => {
+  expect(workTreeReadFailure(BRANCH_READ, result)).toBe(`${BRANCH_FAILURE} ${end}`);
+});
+
+// Usefulness: verifies multi-line stderr stays on one line and passes the caller mask per line (#2542).
+test("workTreeReadFailure keeps stderr on one line and applies the mask to each line", () => {
+  const reason = workTreeReadFailure(
+    BRANCH_READ,
+    { exitCode: 128, stderr: "error: one\r\nfatal: url\n" },
+    { mask: (line) => line.replace("url", "<remote>") },
+  );
+
+  expect(reason).toBe(`${BRANCH_FAILURE} exit 128: error: one fatal: <remote>`);
+});
+
+// Usefulness: verifies redaction comes before the length bound, so a secret at the cut never leaks in part (#2542).
+test("workTreeReadFailure redacts a secret and then bounds the stderr", () => {
+  const secret = "s3cr3t-value-0123456789";
+  vi.stubEnv("GIT_READ_TEST_TOKEN", secret);
+  try {
+    const prefix = "x".repeat(190);
+    const reason = workTreeReadFailure(BRANCH_READ, {
+      exitCode: 128,
+      stderr: `${prefix}${secret}${"y".repeat(500)}`,
+    });
+
+    expect(reason).not.toContain(secret.slice(0, 6));
+    expect(reason).toContain("[redacted");
+    expect(reason).toHaveLength(`${BRANCH_FAILURE} exit 128: `.length + 200);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

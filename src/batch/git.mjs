@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
-import { parseWorkTreeList } from "../lib/git-read.mjs";
+import { CONFIRM_HEAD_ARGS, parseConfirmedHead, parseWorkTreeList } from "../lib/git-read.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
 
@@ -284,6 +284,32 @@ export async function createPrWorkTree({ repo, workTree, branch, head, number })
   };
 }
 
+/** The argument list of each `readWorkTreeGitState` read. */
+export const WORK_TREE_READ_ARGS = {
+  branch: ["rev-parse", "--abbrev-ref", "HEAD"],
+  head: ["rev-parse", "HEAD"],
+  status: ["status", "--porcelain"],
+};
+
+/** True for a work tree state read that gave no answer. */
+export const isFailedRead = (result) => result.timedOut === true || result.exitCode !== 0;
+
+/**
+ * True when a failed `HEAD` read comes from an unborn branch. Only a read that failed with an exit
+ * code is confirmed, and only a successful confirmation counts.
+ */
+export async function isUnbornHeadRead(result, workTree, { runner = git } = {}) {
+  if (result.timedOut === true || result.exitCode === 0 || !Number.isInteger(result.exitCode)) {
+    return false;
+  }
+  const confirmation = await runner(CONFIRM_HEAD_ARGS, workTree);
+  return (
+    confirmation.timedOut !== true &&
+    confirmation.exitCode === 0 &&
+    parseConfirmedHead(confirmation.stdout) === "unborn"
+  );
+}
+
 /**
  * The branch, head commit, and porcelain status reads of a work tree, each with its exit code.
  * `env` reaches every read through `runner`, for a caller that must keep the read from writing.
@@ -292,9 +318,9 @@ export async function readWorkTreeGitState(workTree, { runner = git, env, now = 
   // Sampled before the first Git command, so a failed read's capture window starts at the read.
   const startedAt = now();
   const read = (args) => runner(args, workTree, env === undefined ? undefined : { env });
-  const branch = await read(["rev-parse", "--abbrev-ref", "HEAD"]);
-  const head = await read(["rev-parse", "HEAD"]);
-  const status = await read(["status", "--porcelain"]);
+  const branch = await read(WORK_TREE_READ_ARGS.branch);
+  const head = await read(WORK_TREE_READ_ARGS.head);
+  const status = await read(WORK_TREE_READ_ARGS.status);
   return { branch, head, status, startedAt };
 }
 

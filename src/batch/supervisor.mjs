@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sameModel } from "../lib/agent-kinds.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
+import { workTreeReadFailure } from "../lib/git-read.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { declaredPrFromTranscript, undeclaredPrFromTranscript } from "../lib/gate.mjs";
@@ -58,6 +59,9 @@ import {
   pathIdentity,
   planPrWorkTree,
   readWorkTreeGitState,
+  isFailedRead,
+  isUnbornHeadRead,
+  WORK_TREE_READ_ARGS,
 } from "./git.mjs";
 import { reconcileLoop } from "./reconcile.mjs";
 import { loopReportFromRead, readLoopReport } from "./report.mjs";
@@ -1583,15 +1587,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if ((await canonicalPath(workTree.path)) !== workTree.canonicalPath) {
       return "the recorded work tree identity changed";
     }
-    const reads = await readWorkTreeGitState(workTree.path, { runner: gitRead });
-    if (workTree.detached === true) {
-      return reads.head.exitCode === 0 && reads.head.stdout === workTree.head
-        ? null
-        : "the recorded head is not checked out";
+    const reads = await readWorkTreeGitState(workTree.path, { runner: git });
+    const [key, recorded, difference] =
+      workTree.detached === true
+        ? ["head", workTree.head, "the recorded head is not checked out"]
+        : ["branch", workTree.branch, "the recorded branch is not checked out"];
+    const read = reads[key];
+    if (isFailedRead(read)) {
+      return (await isUnbornHeadRead(read, workTree.path, { runner: git }))
+        ? difference
+        : workTreeReadFailure(WORK_TREE_READ_ARGS[key], read);
     }
-    return reads.branch.exitCode === 0 && reads.branch.stdout === workTree.branch
-      ? null
-      : "the recorded branch is not checked out";
+    return read.stdout === recorded ? null : difference;
   };
 
   const verifyWorkTree = deps.verifyWorkTree ?? verifyRecordedWorkTree;

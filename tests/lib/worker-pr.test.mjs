@@ -253,3 +253,146 @@ test("a GitHub Enterprise host keeps its own identity", async () => {
   expect(own).toEqual({ pr: 42, repo: "ghe.example.com/owner/repo" });
   expect(github).toEqual({ pr: null, reason: REASON });
 });
+
+const HTTPS_REMOTE = "https://github.com/owner/repo.git";
+const BRANCH_ARGS = ["symbolic-ref", "--short", "-q", "HEAD"];
+const CONFIG_ARGS = ["config", "--get", `branch.${BRANCH}.remote`];
+const URL_ARGS = ["remote", "get-url", "origin"];
+const HEAD_ARGS = ["rev-parse", "--verify", "-q", "HEAD"];
+const CONFIRM_ARGS = ["status", "--porcelain=v2", "--branch", "--untracked-files=no"];
+const OWN_PR = pr("https://github.com/owner/repo/pull/42");
+
+const ended = (exitCode, { stdout = "", stderr = "", ...rest } = {}) => ({
+  exitCode,
+  stdout,
+  stderr,
+  ...rest,
+});
+const confirmed = (oid) => ended(0, { stdout: `# branch.oid ${oid}\n# branch.head ${BRANCH}\n` });
+
+// Replaces the answers of some reads from their `from`th call on. `from` 2 is the read after the
+// `gh` call. The unborn confirmation answers a commit unless `answers` sets it.
+function withReads(answers, { from = 1 } = {}) {
+  const base = runState(HTTPS_REMOTE);
+  const calls = new Map();
+  const table = new Map(answers.map(([args, result]) => [JSON.stringify(args), result]));
+  return (args) => {
+    const key = JSON.stringify(args);
+    const count = (calls.get(key) ?? 0) + 1;
+    calls.set(key, count);
+    if (key === JSON.stringify(CONFIRM_ARGS)) return table.get(key) ?? confirmed(HEAD);
+    return table.has(key) && count >= from ? table.get(key) : base(args);
+  };
+}
+
+const resolve = (options = {}) =>
+  resolveWorkerPr({ cwd: "/repo", head: HEAD, gh: listGh([OWN_PR]), ...options });
+
+const failureOf = (args) => `the work tree read failed: git ${args.join(" ")}`;
+
+// Usefulness: verifies each failed or timed-out read before and after the `gh` call names itself
+// and leaves the run undeclared with no mark (#2542).
+test.each(
+  [
+    [BRANCH_ARGS, ended(128), "exit 128"],
+    [BRANCH_ARGS, ended(3221225794), "exit 3221225794"],
+    [BRANCH_ARGS, ended(undefined, { timedOut: true }), "timed out"],
+    [CONFIG_ARGS, ended(128, { stderr: "fatal: bad config\n" }), "exit 128: fatal: bad config"],
+    [CONFIG_ARGS, ended(3221225794), "exit 3221225794"],
+    [CONFIG_ARGS, ended(undefined, { timedOut: true }), "timed out"],
+    [URL_ARGS, ended(1), "exit 1"],
+    [URL_ARGS, ended(3221225794), "exit 3221225794"],
+    [URL_ARGS, ended(undefined, { timedOut: true }), "timed out"],
+    [HEAD_ARGS, ended(1), "exit 1"],
+    [HEAD_ARGS, ended(3221225794), "exit 3221225794"],
+    [HEAD_ARGS, ended(128, { stderr: "fatal: bad\n" }), "exit 128: fatal: bad"],
+    [HEAD_ARGS, ended(0, { timedOut: true }), "timed out"],
+    [HEAD_ARGS, ended(undefined), "ended with no exit code"],
+  ].flatMap(([args, result, end]) => [
+    [1, "before", `${failureOf(args)} ${end}`, args, result],
+    [2, "after", `${failureOf(args)} ${end}`, args, result],
+  ]),
+)("read %i (%s the gh call): %s", async (from, _when, reason, args, result) => {
+  gitDouble.answer = withReads([[args, result]], { from });
+
+  expect(await resolve()).toEqual({ pr: null, reason });
+});
+
+// Usefulness: verifies only a confirmation that says `(initial)` keeps the unborn result, and any
+// other confirmation leaves the head read failed (#2542).
+test.each([
+  ["unborn", confirmed("(initial)"), "the work tree head changed after the worker turn"],
+  ["a commit", confirmed(HEAD), `${failureOf(HEAD_ARGS)} exit 1`],
+  ["a failure", ended(128), `${failureOf(HEAD_ARGS)} exit 1`],
+  ["a timeout", ended(undefined, { timedOut: true }), `${failureOf(HEAD_ARGS)} exit 1`],
+  [
+    "a cancel",
+    ended(undefined, { isCanceled: true }),
+    "the PR read failed: git status was canceled",
+  ],
+])("a failed head read with a confirmation of %s", async (_name, confirmation, reason) => {
+  gitDouble.answer = withReads([
+    [HEAD_ARGS, ended(1)],
+    [CONFIRM_ARGS, confirmation],
+  ]);
+
+  expect(await resolve()).toEqual({ pr: null, reason });
+});
+
+// Usefulness: verifies a failed read after a `confirm` refusal sets neither `trusted` nor `undeclaredPr` (#2542).
+test("a failed read after a confirm refusal carries no refusal mark", async () => {
+  gitDouble.answer = withReads([[HEAD_ARGS, ended(3221225794)]], { from: 2 });
+
+  const result = await resolve({ confirm: async () => "refused" });
+
+  expect(result).toEqual({ pr: null, reason: `${failureOf(HEAD_ARGS)} exit 3221225794` });
+});
+
+// Usefulness: verifies a canceled state read keeps the PR read reason (#2542).
+test("a canceled branch read keeps the PR read reason", async () => {
+  gitDouble.answer = withReads([[BRANCH_ARGS, ended(undefined, { isCanceled: true })]]);
+
+  expect(await resolve()).toEqual({
+    pr: null,
+    reason: "the PR read failed: git symbolic-ref was canceled",
+  });
+});
+
+// Usefulness: verifies each real difference and each Git answer code keeps its reason, ahead of a
+// failed head read where the order says so (#2542).
+test.each([
+  [
+    "a detached head",
+    [
+      [BRANCH_ARGS, ended(1)],
+      [HEAD_ARGS, ended(128)],
+    ],
+    1,
+    "the work tree has no checked-out branch",
+  ],
+  [
+    "a missing remote",
+    [
+      [URL_ARGS, ended(2)],
+      [HEAD_ARGS, ended(128)],
+    ],
+    1,
+    "remote origin names no GitHub repository",
+  ],
+  [
+    "a moved head",
+    [[HEAD_ARGS, ended(0, { stdout: `${"f".repeat(40)}\n` })]],
+    1,
+    "the work tree head changed after the worker turn",
+  ],
+  [
+    "a head that moves during the gh call",
+    [[HEAD_ARGS, ended(0, { stdout: `${"f".repeat(40)}\n` })]],
+    2,
+    "the branch, remote, or head changed during the PR read",
+  ],
+])("%s keeps its reason", async (_name, answers, from, reason) => {
+  gitDouble.answer = withReads(answers, { from });
+
+  expect(await resolve()).toEqual({ pr: null, reason });
+});
