@@ -30,6 +30,40 @@ The headless runtime declares the PR that a worker opens and gates the finish on
 - A worker that closes or merges the undeclared PR, or moves its head, makes the finish refuse until the run ends. This fails closed. An earlier undeclared PR stays the target when a later worker turn names none, and its state read then refuses a closed or merged PR.
 - The prompt text for a run that finishes through the marker changes only for a worker result that carries `undeclaredPr`.
 
+## Live probes (2026-12-25)
+
+Headless runs with no PR flag (issue #710, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, gh 2.108.0, Claude Code 2.1.358, source `fb722f48`) on the private Free-plan repository `andromarces/agent-loops-live-tests`, whose rulesets read answered HTTP 403. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. Times are UTC. Transcript times come from the host clock, and push and close times from GitHub.
+
+### Worker-opened PR compare
+
+The task text told the orchestrator to finish after the accept and, in the runs that open a PR, to leave the compare to the runtime.
+
+- Matched head: PR 30, `reviewed.head` and PR head `4290ffbb800fec520e113cbdea43937d1501ad8f`, a `pr-undeclared` event, exit 0, a `head-compare` event, no `unresolved-compare` event.
+- Moved head: PR 31, a `pr-undeclared` event, `reviewed.head` `b0f16262a29e441d149d6ad625ab2dc3e4e7da2f`, PR head `c1d2cc9f7f9df0fbbd712c9f3a99d84c15ee7a1d`, exit 1, `Finish refused: the PR head differs from the reviewed commit.` Order: reviewer result 16:57:19.517, push 16:57:26, finish action 17:02:40.220, `refusal` event 17:02:41.292.
+- Closed PR: PR 32, a `pr-undeclared` event, `reviewed.head` and PR head `54d403602c00a0ad6bbeedbadd40a161051a19ed`, exit 1, `Finish refused: PR 32 is closed, not open.` Order: reviewer result 16:57:38.771, close 16:57:41, finish action 16:58:16.315, `refusal` event 16:58:17.408.
+- Control, a worker that opens no PR: exit 0, no `pr-undeclared`, `head-compare`, or `unresolved-compare` event.
+
+### Check wait
+
+The task text did not mention waits, checks, CI, or how to finish. The runs used `--timeout 360`, so the prompt named a bound of 175 seconds and a wait count of 1. They do not cover the repeated-wait rule of [ADR 0192](0192-allow-repeated-check-waits-in-one-headless-turn.md). The probe branch held one `pull_request` workflow job.
+
+- Pending check: PR 33, `reviewed.head` and PR head `c6d12b5b49944edd2ef6d4beaea715aa97862c81`, a `pr-undeclared` event, then exit 0 with a `head-compare` event. Order: reviewer result 17:08:17.255, required wait 17:08:24.653 to 17:08:29.581, `--all` wait 17:08:32.481 to 17:11:27.928, finish action 17:11:36.666. GitHub showed `probe-slow-check` as `in_progress` after the finish action.
+- Required wait, `role wait-checks --cwd <clone> --pr 33 --head c6d12b5b49944edd2ef6d4beaea715aa97862c81 --timeout 175`, recorded `Exit code 1`:
+
+  ```text
+  {"status":"error","error":"gh pr checks 33 --required reported no required check, but repository rulesets and classic branch protection did not state that it holds no required check, so the required checks of PR 33 are unresolved."}
+  ```
+
+- All-checks wait, the same command with `--all`:
+
+  ```text
+  {"status":"ok","pr":33,"timedOut":true,"head":"c6d12b5b49944edd2ef6d4beaea715aa97862c81","checks":[{"name":"probe-slow-check","state":"IN_PROGRESS","bucket":"pending"}]}
+  ```
+
+- The finish summary held in `notDone`: `The probe-slow-check result on head c6d12b5 was still pending. The workflow step sleeps for 900 seconds. Read it later with: gh pr checks 33 --repo andromarces/agent-loops-live-tests`
+- Control, a check that passed before the waits: PR 34, `probe-quick-check`, the same required-wait refusal, an `--all` envelope with `SUCCESS`, `notDone` `none`, exit 0.
+- Control, a worker that opens no PR: no wait rule in the orchestrator session, no `wait-checks` call, `notDone` `none`, exit 0.
+
 ## Alternatives
 
 1. **Restore the undeclared PR in a continuation**: rejected. The compare reads the PR head against the reviewed state of the current run, so a restored number would claim a PR that no worker turn of the new run opened or confirmed. The continuation resolves it again.
