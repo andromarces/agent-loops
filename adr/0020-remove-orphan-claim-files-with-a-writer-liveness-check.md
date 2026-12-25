@@ -320,14 +320,16 @@ The repeat of the container item of issue #707, for the `linux-pidns` stamp of [
 
 Environment:
 
-- Tested product: commit `7bf7153208e2c5758299a8d9706d87d1d21f612b`. Control: the base commit `140133d6464de99512496a5ca3302cba3f6855f1`. Both ran from source (`node src/cli.mjs`), and `git status --porcelain` of each checkout was empty before the cases.
+- Tested product: commit `433bc64d52eaf29278944de52ad50a3a62bedac5`. Control: the base commit `140133d6464de99512496a5ca3302cba3f6855f1`. Both ran from source (`node src/cli.mjs`), and `git status --porcelain` of each checkout was empty before the cases.
 - GitHub Actions `ubuntu-latest`: Ubuntu 26.04.1 LTS, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`.
 - Host versions that the run captured: Node `v24.24.0`, pnpm `12.21.0`, npm `11.21.3`, git `2.56.1`, Docker `29.4.2`.
 - Container image `node:24-bookworm`, digest `sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f`: Debian 12, Node `v24.24.0`, git `2.39.5`, `setpriv` from util-linux `2.38.1`.
 
 Runs:
 
-- One run of the probe branch: [run 51841560558](https://github.com/andromarces/agent-loops/actions/runs/51841560558), attempt 1, success. No run stopped or failed.
+- [Run 51844490525](https://github.com/andromarces/agent-loops/actions/runs/51844490525), attempt 1, success, tested the product commit above.
+- [Run 51841560558](https://github.com/andromarces/agent-loops/actions/runs/51841560558), attempt 1, success, tested product commit `7bf7153208e2c5758299a8d9706d87d1d21f612b` with the same outcome for each case below.
+- These are the two runs of the probe branch name. No run or attempt stopped or failed.
 
 Method:
 
@@ -336,19 +338,19 @@ Method:
 - Each contender of a copied lock used a copy of the runs root. Each other contender used the runs root of its owner.
 - "Retained" means: the contender exited 1 with `State is locked by a live process`, and the lock bytes did not change. "Taken over" means: the contender exited 1, warned `removing stale state lock`, and the lock bytes did not stay.
 - In each case with a live owner, the owner start ticks in `/proc` were the same before and after each contender, and the released owner ended with status `ok` with no lock left in its runs root.
-- The PID namespaces were `4026531836` on the host, `4026532308` in the container with its own `/proc`, and `4026532369` in the container that bound the host `/proc` over its own, where `NSpid` had two entries.
+- The PID namespaces were `4026531836` on the host, `4026532364` in the container with its own `/proc`, and `4026532312` in the container that bound the host `/proc` over its own, where `NSpid` had two entries.
 
 Results at the tested product commit:
 
 - Own `/proc`, owner pid 3000000, absent on the host: the lock had a `linux-proc` stamp of the container namespace. Host contender: retained.
 - Own `/proc`, owner pid 150000, held on the host by an unrelated `sleep`: the lock had a `linux-proc` stamp. Host contender: retained.
-- Host `/proc` view, owner pid 3200000, absent on the host: the lock had `linux-pidns:4026532369`. Host contender against the real lock: retained. Contender in the same container: retained.
-- Host `/proc` view, owner pid 160000, held on the host by an unrelated `sleep`: the lock had `linux-pidns:4026532369`. Host contender and contender in the same container: retained.
-- `NSpid` guard: an unrelated host process held host pid 200000 when the owner started at container pid 200000, and another host process took that pid later. The owner wrote `linux-pidns:4026532369` and no start ticks. Contender in the same container: retained.
+- Host `/proc` view, owner pid 3200000, absent on the host: the lock had `linux-pidns:4026532312`. Host contender against the real lock: retained. Contender in the same container: retained.
+- Host `/proc` view, owner pid 160000, held on the host by an unrelated `sleep`: the lock had `linux-pidns:4026532312`. Host contender and contender in the same container: retained.
+- `NSpid` guard: an unrelated host process held host pid 200000 when the owner started at container pid 200000, and another host process took that pid later. The owner wrote `linux-pidns:4026532312` and no start ticks. Contender in the same container: retained.
 - Guard control, a patched copy that treats every `/proc` view as its own, same sequence: the owner recorded the start ticks of the first unrelated host process. A contender in the same container took over a copy of the lock while the owner still ran.
-- Dead owner of the same namespace: the owner at container pid 3300000 was killed by its exact host pid while the container kept running. Contender in the same container: taken over.
-- A copy of the lock of the pid 3200000 case with `startTime` removed, host contender: taken over.
-- A copy of that lock, host contender from the base commit: taken over. That version reads the `linux-pidns` form as no valid stamp.
+- Dead owner of the same namespace: the owner at container pid 3300000 was killed by its exact host pid while the container kept running. Contender in the same container: the real lock was taken over.
+- A copy of the lock of the pid 3200000 case with `startTime` removed, host contender: the copy was taken over while the owner still ran.
+- A copy of that lock, host contender from the base commit: the copy was taken over while the owner still ran. That version reads the `linux-pidns` form as no valid stamp.
 
 Control at the base commit:
 
