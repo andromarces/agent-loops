@@ -19,6 +19,17 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+// Names the literal system temporary directories for a case that sets `roots`, and reads the real
+// ones otherwise.
+const literalDouble = vi.hoisted(() => ({ roots: null }));
+vi.mock("../src/lib/evidence/tmpdir-entries.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    literalTmpdirRoots: async (...args) => literalDouble.roots ?? real.literalTmpdirRoots(...args),
+  };
+});
+
 import { MutationError } from "../src/lib/snapshot.mjs";
 import { testSlotRule } from "../src/prompts/rules.mjs";
 import { reviewerPrompt } from "../src/prompts/reviewer.mjs";
@@ -49,6 +60,7 @@ async function cleanRepo() {
 
 afterEach(() => {
   gitDouble.answer = null;
+  literalDouble.roots = null;
 });
 const roles = () => ({
   orchestrator: { kind: "orch", sessionId: null },
@@ -520,20 +532,14 @@ test.each([
   }
 });
 
-// A per-file test root that `tests/setup-tmpdir.mjs` created, read through a literal system
-// temporary directory that another test file's root landed in (ADR 0108). The match reads the
-// redacted entry name and never a path, so a temporary root whose path form differs cannot slip
-// through.
-const FOREIGN_TEST_ROOT = /^literal-tmp\/test-tmp-/;
-
-// Drops the other test files' per-file roots from the inherited-tmpdir evidence of `events`, and an
-// event that held only such entries. A case keeps its own expected entries, so it cannot fail when
-// another test file starts inside its turn window (issue #1962).
-function withoutForeignTestRoots(events) {
+// Keeps only the entries named in `own` in the inherited-tmpdir events of `events`, and drops an
+// event that then holds none. Another process can create an entry of any name in a literal system
+// temporary directory inside a turn window (ADR 0108).
+function withOwnEntries(events, own) {
   return events.flatMap((event) => {
     if (event.type !== "inherited-tmpdir") return [event];
-    const entries = event.entries.filter((name) => !FOREIGN_TEST_ROOT.test(name));
-    return entries.length === 0 && event.entries.length > 0 ? [] : [{ ...event, entries }];
+    const entries = event.entries.filter((name) => own.includes(name));
+    return entries.length === 0 ? [] : [{ ...event, entries }];
   });
 }
 
@@ -543,6 +549,7 @@ function withoutForeignTestRoots(events) {
 test("a fatal reviewer error emits the inherited temporary directory entries", async () => {
   const repo = await cleanRepo();
   const temp = await mkdtemp(join(tmpdir(), "runtime-inherited-"));
+  let own;
   try {
     for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temp);
     const events = [];
@@ -557,7 +564,9 @@ test("a fatal reviewer error emits the inherited temporary directory entries", a
         work: scripted([]),
         rev: scripted([
           async () => {
-            await mkdir(join(temp, "m54-3db54ca8"));
+            // "entry-" sorts before "literal-tmp/", so foreign literal entries cannot push the
+            // name past the 20-entry cap.
+            own = basename(await mkdtemp(join(temp, "entry-")));
             throw fatal;
           },
         ]),
@@ -565,11 +574,9 @@ test("a fatal reviewer error emits the inherited temporary directory entries", a
       onEvent: (event) => events.push(event),
     }).catch((err) => err);
     expect(error).toBe(fatal);
-    expect(
-      withoutForeignTestRoots(events).find((e) => e.type === "inherited-tmpdir"),
-    ).toMatchObject({
+    expect(withOwnEntries(events, [own]).find((e) => e.type === "inherited-tmpdir")).toMatchObject({
       role: "reviewer",
-      entries: ["m54-3db54ca8"],
+      entries: [own],
       fatal: true,
       stepsUsed: 1,
     });
@@ -580,15 +587,15 @@ test("a fatal reviewer error emits the inherited temporary directory entries", a
   }
 });
 
-// Usefulness: verifies a `test-tmp-*` root that another test file creates in the literal system
-// temporary directory during the turn window does not fail the case (issue #1962); the runtime
-// reports that root as a `literal-tmp/` entry (ADR 0108). Literal temporary directories exist only
-// on POSIX, so the case skips on Windows.
+// Usefulness: verifies an entry of an unrelated name in the real literal system temporary directory
+// does not fail a case (issue #2564); the runtime reports it as a `literal-tmp/` entry (ADR 0108).
+// Literal temporary directories exist only on POSIX, so the case skips on Windows.
 test.skipIf(process.platform === "win32")(
-  "a foreign test-tmp root in the literal temporary directory does not fail the case",
+  "a foreign entry in the literal temporary directory does not fail the case",
   async () => {
     const repo = await cleanRepo();
     const temp = await mkdtemp(join(tmpdir(), "runtime-foreign-"));
+    let own;
     let foreign = null;
     try {
       for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temp);
@@ -604,8 +611,10 @@ test.skipIf(process.platform === "win32")(
           work: scripted([]),
           rev: scripted([
             async () => {
-              await mkdir(join(temp, "m54-foreign"));
-              foreign = await mkdtemp(join("/tmp", "test-tmp-"));
+              own = basename(await mkdtemp(join(temp, "entry-")));
+              // "!" sorts before the usual first characters of a name, so the 20-entry cap keeps
+              // this entry among other literal entries.
+              foreign = await mkdtemp(join("/tmp", "!com.example."));
               throw fatal;
             },
           ]),
@@ -613,17 +622,16 @@ test.skipIf(process.platform === "win32")(
         onEvent: (event) => events.push(event),
       }).catch((err) => err);
       expect(error).toBe(fatal);
-      // The window held the foreign root, so the case below is the filter's work and not a missed
-      // read.
+      // The window held the foreign entry, so its absence below is the filter's work.
       const foreignName = `literal-tmp/${basename(foreign)}`;
       expect(
         events.some((e) => e.type === "inherited-tmpdir" && e.entries.includes(foreignName)),
       ).toBe(true);
       expect(
-        withoutForeignTestRoots(events).find((e) => e.type === "inherited-tmpdir"),
+        withOwnEntries(events, [own]).find((e) => e.type === "inherited-tmpdir"),
       ).toMatchObject({
         role: "reviewer",
-        entries: ["m54-foreign"],
+        entries: [own],
         fatal: true,
         stepsUsed: 1,
       });
@@ -642,6 +650,7 @@ test("a fatal reviewer error emits every evidence event in a fixed order with ex
   const repo = await cleanRepo();
   const temp = await mkdtemp(join(tmpdir(), "runtime-fatal-order-"));
   const store = await mkdtemp(join(tmpdir(), "runtime-fatal-store-"));
+  let own;
   try {
     for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temp);
     for (const dir of ["links", "projects", "files"]) {
@@ -666,7 +675,7 @@ test("a fatal reviewer error emits every evidence event in a fixed order with ex
         work: scripted([]),
         rev: scripted([
           async () => {
-            await mkdir(join(temp, "m54-order"));
+            own = basename(await mkdtemp(join(temp, "entry-")));
             await mkdir(join(store, "v11", "projects", "hash1"));
             throw fatal;
           },
@@ -682,6 +691,8 @@ test("a fatal reviewer error emits every evidence event in a fixed order with ex
       ["type", "role", "entries", "fatal", "stepsUsed"],
       ["type", "role", "entries", "fatal", "stepsUsed"],
     ]);
+    // A foreign literal entry alone also gives this event, so the case names its own entry.
+    expect(evidence[1].entries).toContain(own);
     expect(evidence[2]).toMatchObject({ role: "reviewer", entries: ["v11/projects/hash1"] });
   } finally {
     vi.unstubAllEnvs();
@@ -691,11 +702,18 @@ test("a fatal reviewer error emits every evidence event in a fixed order with ex
   }
 });
 
-// Usefulness: verifies the shared Git event precedes the lockfile event on a fatal worker error,
-// with the exact property names (#1269).
-test("a fatal worker error emits the shared Git event before the lockfile event", async () => {
+// Usefulness: verifies the order of the shared Git, lockfile, and inherited temporary directory
+// events on a fatal worker error, with the exact property names (#1269), while a literal root holds
+// a foreign entry (#2564).
+test("a fatal worker error emits the shared Git, lockfile, and temporary directory events in order", async () => {
   const repo = await createTempRepo();
+  // A worker report fills its 20-entry cap with literal entries first, so the case owns the literal
+  // root.
+  const literal = await mkdtemp(join(tmpdir(), "runtime-fatal-literal-"));
+  let own;
+  let foreign;
   try {
+    literalDouble.roots = [literal];
     const events = [];
     const fatal = Object.assign(new Error("canceled"), { isCanceled: true });
     const error = await runLoop({
@@ -711,6 +729,8 @@ test("a fatal worker error emits the shared Git event before the lockfile event"
             await execa("git", ["remote", "add", "origin", "https://example.test/a.git"], {
               cwd: repo,
             });
+            own = basename(await mkdtemp(join(tmpdir(), "worker-entry-")));
+            foreign = basename(await mkdtemp(join(literal, "com.example.")));
             throw fatal;
           },
         ]),
@@ -719,11 +739,18 @@ test("a fatal worker error emits the shared Git event before the lockfile event"
       onEvent: (event) => events.push(event),
     }).catch((err) => err);
     expect(error).toBe(fatal);
-    expect(withoutForeignTestRoots(events).filter((e) => e.fatal === true)).toEqual([
+    // The window held the foreign entry, so its absence below is the filter's work.
+    expect(events.find((e) => e.type === "inherited-tmpdir")?.entries).toContain(
+      `literal-tmp/${foreign}`,
+    );
+    expect(withOwnEntries(events, [own]).filter((e) => e.fatal === true)).toEqual([
       { type: "shared-git", role: "worker", items: ["remote.origin"], fatal: true, stepsUsed: 1 },
       { type: "lockfile", role: "worker", paths: ["pnpm-lock.yaml"], fatal: true, stepsUsed: 1 },
+      { type: "inherited-tmpdir", role: "worker", entries: [own], fatal: true, stepsUsed: 1 },
     ]);
   } finally {
+    if (own !== undefined) await removePath(join(tmpdir(), own));
+    await removePath(literal);
     await removePath(repo);
   }
 });
