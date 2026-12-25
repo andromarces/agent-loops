@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 7's fail-closed rule for a current start-time read that fails, times out, is empty, or does not parse, replaced by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md); and decision 7's Windows source item, `Process.StartTime` as the only Windows source, replaced by [ADR 0272](0272-fall-back-to-cim-creation-date-for-windows-start-time.md); and decision 7's rule that a Linux owner whose start ticks cannot be read records no stamp, with the namespace rule limited to `linux-proc` stamps, replaced by [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md). In force: decisions 1 to 6, the pid-only rule, the namespace rule and the stamp forms as ADR 0324 extends them, the 5 s timeout, the 2 s tolerance, the Linux and macOS sources, and every other clause of decision 7.
+Superseded by: decision 7's fail-closed rule for a current start-time read that fails, times out, is empty, or does not parse, replaced by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md); and decision 7's Windows source item, `Process.StartTime` as the only Windows source, replaced by [ADR 0272](0272-fall-back-to-cim-creation-date-for-windows-start-time.md); and decision 7's rule that a Linux owner whose start ticks cannot be read records no stamp even where it can read its PID namespace, with the namespace rule limited to `linux-proc` stamps, replaced by [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md). In force: decisions 1 to 6, the pid-only rule, the namespace rule and the stamp forms as ADR 0324 extends them, the 5 s timeout, the 2 s tolerance, the Linux and macOS sources, and every other clause of decision 7.
 
 ## Date
 
@@ -181,6 +181,9 @@ running process. It also asks to check a reported PID-reuse window.
      or of this one while the reader cannot read its own namespace, that is never
      taken over. The last limit covers a `linux-pidns` stamp too
      ([ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md)).
+     A Linux owner that can read neither its start ticks nor its PID namespace records
+     no stamp, so the pid-only check decides, and a contender of another PID namespace
+     where that pid is absent can take over the lock of the running owner.
 
 ## Consequences
 
