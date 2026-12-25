@@ -1,7 +1,7 @@
 import { isJsonObject, parseJsonLines, tryParseJson } from "../lib/json.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { exec } from "../lib/exec.mjs";
-import { logDebug, logInfo } from "../lib/log.mjs";
+import { logDebug, logInfo, logWarn } from "../lib/log.mjs";
 import {
   asSessionId,
   CAPACITY_STATUS,
@@ -293,6 +293,7 @@ export async function runOpenCode(state, prompt, options = {}) {
       execOptions,
       startedAt,
       separateMessages: options.separateMessages === true,
+      checkStartupFiles: options.checkStartupFiles,
     });
     if (!signal?.aborted) return text;
   } catch (err) {
@@ -571,7 +572,7 @@ function providerErrorCode(error) {
 async function settleTurn(
   state,
   events,
-  { requestedSessionId, execOptions, startedAt, separateMessages = false },
+  { requestedSessionId, execOptions, startedAt, separateMessages = false, checkStartupFiles },
 ) {
   // Select the first truthy id, so an empty id is skipped, then require it to be a non-empty
   // string: a later valid id never rescues a truthy invalid or mismatched first one.
@@ -621,7 +622,9 @@ async function settleTurn(
   // The export reads only the session that every stream event confirms and the role keeps.
   const confirmedId = streamSession(events);
   const kept = confirmedId && (!requestedSessionId || confirmedId === requestedSessionId);
-  const models = kept ? await exportedModels(confirmedId, events, execOptions, startedAt) : [];
+  const models = kept
+    ? await exportedModels(confirmedId, events, execOptions, startedAt, checkStartupFiles)
+    : [];
   recordResolvedModel(state, models, requestedSessionId, confirmedId);
 
   return reportText(text);
@@ -658,7 +661,13 @@ function streamSession(events) {
  * known-limit: the export prints the whole session, so a long session enlarges the buffered output.
  * @param {number} startedAt `Date.now()` at the start of the invocation
  */
-async function exportedModels(sessionId, events, { cwd, timeout, signal, role }, startedAt) {
+async function exportedModels(
+  sessionId,
+  events,
+  { cwd, timeout, signal, role },
+  startedAt,
+  checkStartupFiles,
+) {
   const ids = new Set();
   for (const { part } of events) {
     if (part === undefined) continue;
@@ -667,6 +676,20 @@ async function exportedModels(sessionId, events, { cwd, timeout, signal, role },
   }
   if (ids.size === 0) return [];
   if (signal?.aborted) return [];
+  if (typeof checkStartupFiles === "function") {
+    try {
+      const check = await checkStartupFiles();
+      if (check?.refused) {
+        logWarn(`opencode: skipping session export because startup files changed: ${check.error}`);
+        return [];
+      }
+    } catch (err) {
+      logWarn(
+        `opencode: skipping session export because the startup file check failed: ${err?.message ?? err}`,
+      );
+      return [];
+    }
+  }
   const bounded = typeof timeout === "number" && timeout > 0;
   const remaining = bounded ? timeout - (Date.now() - startedAt) / 1000 : undefined;
   if (bounded && remaining <= 0) return [];

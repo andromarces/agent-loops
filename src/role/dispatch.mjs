@@ -32,7 +32,10 @@ import {
 } from "../lib/runstate.mjs";
 import { assertGitWorkTree } from "../lib/snapshot.mjs";
 import { readTopLevel } from "../lib/git-read.mjs";
-import { checkStartupFilesBeforeTurn } from "../lib/startup-file-guard.mjs";
+import {
+  captureStartupBaseline,
+  checkStartupFilesAgainstBaseline,
+} from "../lib/startup-file-guard.mjs";
 import { readSparseCheckout } from "../lib/sparse-checkout.mjs";
 import {
   createTaskIssueTracker,
@@ -42,11 +45,7 @@ import {
 } from "../lib/task-issue.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
 import { DEFAULT_TEST_CMD_TIMEOUT_SECONDS, testCmdInput } from "../lib/test-cmd.mjs";
-import {
-  removeAbandonedTurnTmpdir,
-  recheckKeptTurnTmpdir,
-  turnChildMayBeAlive,
-} from "../lib/turn-tmpdir.mjs";
+import { removeAbandonedTurnTmpdir, recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
 import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
@@ -337,6 +336,38 @@ async function dispatchLocked(
     taskIssueChanged = issueTracker.field();
   }
 
+  // Capture the immutable baseline once at init before any state write or init side effects, or
+  // compare against it before charging a step on every dispatch of a policy run (ADR 0317).
+  const policyActive = state.workerNoShell === true || state.workerNoBrowser === true;
+  let startupGuard = null;
+  if (policyActive || state.startupFileGuard) {
+    const top = await readTopLevel(args.cwd, { signal });
+    const root = top.exitCode === 0 && top.stdout ? top.stdout : args.cwd;
+    if (!state.startupFileGuard) {
+      try {
+        state.startupFileGuard = await captureStartupBaseline({ cwd: args.cwd, root });
+      } catch (err) {
+        throw new RoleError(readableErrorMessage(err));
+      }
+    } else {
+      let startupCheck;
+      try {
+        startupCheck = await checkStartupFilesAgainstBaseline({
+          baseline: state.startupFileGuard,
+          cwd: args.cwd,
+          root,
+          roleName,
+        });
+      } catch (err) {
+        throw new RoleError(readableErrorMessage(err));
+      }
+      if (startupCheck.refused) {
+        throw new RoleError(startupCheck.error);
+      }
+    }
+    startupGuard = { baseline: state.startupFileGuard, cwd: args.cwd, root };
+  }
+
   let localFiles = null;
   let localFilesDiffer = [];
   if (init) {
@@ -355,43 +386,6 @@ async function dispatchLocked(
   // The turn history names a first turn of the role. A refunded first-turn refusal still records
   // its entry, so a later refusal charges a step.
   const firstRoleTurn = isFirstRoleTurn(state, roleName);
-
-  // Check recorded startup file changes before charging a step or spawning any child (ADR 0317).
-  // Never settle or clear a pending baseline while the previous turn process may still be alive.
-  const canSettlePending = !(
-    state.startupFileGuard?.pending &&
-    state.lastDispatch?.turnTmpdir &&
-    (await turnChildMayBeAlive(state.lastDispatch.turnTmpdir))
-  );
-  let startupCheck;
-  try {
-    startupCheck = await checkStartupFilesBeforeTurn({ state, roleName, canSettlePending });
-  } catch (err) {
-    throw new RoleError(readableErrorMessage(err));
-  }
-  if (startupCheck.refused) {
-    if (startupCheck.stateChanged) {
-      await writeState(paths.stateFile, state);
-    }
-    throw new RoleError(startupCheck.error);
-  }
-  const policyActive = state.workerNoShell === true || state.workerNoBrowser === true;
-  let startupGuard = null;
-  if (policyActive || state.startupFileGuard) {
-    const top = await readTopLevel(args.cwd, { signal });
-    const root = top.exitCode === 0 && top.stdout ? top.stdout : args.cwd;
-    const agentKinds = [state.roles.worker?.kind, state.roles.reviewer?.kind].filter(Boolean);
-    startupGuard = {
-      state,
-      cwd: args.cwd,
-      root,
-      agentKinds,
-      canSettlePending: true,
-      onPersist: async () => {
-        await writeState(paths.stateFile, state);
-      },
-    };
-  }
 
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;

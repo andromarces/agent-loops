@@ -275,13 +275,15 @@ async function loadContinuation({
     { gateFromTranscript },
     { refuseHeldSessions },
     { runProbeTurn },
-    { checkStartupFilesBeforeTurn },
+    { captureStartupBaseline, checkStartupFilesAgainstBaseline },
+    { readTopLevel },
   ] = await Promise.all([
     import("./lib/continuation.mjs"),
     import("./lib/gate.mjs"),
     import("./lib/command-line.mjs"),
     import("./child-turn.mjs"),
     import("./lib/startup-file-guard.mjs"),
+    import("./lib/git-read.mjs"),
   ]);
   try {
     const { earlier, earlierPr } = await resolveContinuationMode(options);
@@ -324,33 +326,27 @@ async function loadContinuation({
       earlierSessionPromptBytes(earlier, options.continueFrom),
       options.sessionPromptBytes,
     );
+    const top = await readTopLevel(options.cwd, { signal });
+    const repoRoot = top.exitCode === 0 && top.stdout ? top.stdout : options.cwd;
     let loadedStartupFileGuard = earlierStartupFileGuard(earlier, options.continueFrom);
+    if (!loadedStartupFileGuard && (options.workerNoShell || options.workerNoBrowser)) {
+      loadedStartupFileGuard = await captureStartupBaseline({ cwd: options.cwd, root: repoRoot });
+    }
     if (loadedStartupFileGuard) {
-      const guardState = {
-        ...(options.workerNoShell ? { workerNoShell: true } : {}),
-        ...(options.workerNoBrowser ? { workerNoBrowser: true } : {}),
-        startupFileGuard: loadedStartupFileGuard,
-      };
-      const startupCheck = await checkStartupFilesBeforeTurn({
-        state: guardState,
+      const startupCheck = await checkStartupFilesAgainstBaseline({
+        baseline: loadedStartupFileGuard,
+        cwd: options.cwd,
+        root: repoRoot,
         roleName: "probe",
       });
       if (startupCheck.refused) {
         throw new Error(startupCheck.error);
       }
-      loadedStartupFileGuard = guardState.startupFileGuard ?? null;
     }
     await refuseHeldSessions(roles, { signal });
     // Every continuation refusal has passed, so the run may start a process. The sleep helper
     // starts here, before the first child turn, the model probes included (ADR 0247).
     startHoldSleep();
-    const probeGuardState = {
-      ...(options.workerNoShell ? { workerNoShell: true } : {}),
-      ...(options.workerNoBrowser ? { workerNoBrowser: true } : {}),
-      ...(loadedStartupFileGuard ? { startupFileGuard: loadedStartupFileGuard } : {}),
-    };
-    const probeGuardActive =
-      options.workerNoShell || options.workerNoBrowser || Boolean(loadedStartupFileGuard);
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
         runProbeTurn({
@@ -362,22 +358,11 @@ async function loadContinuation({
           signal,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
-          startupGuard: probeGuardActive
-            ? {
-                state: probeGuardState,
-                cwd: options.cwd,
-                root: options.cwd,
-                agentKinds: [
-                  roles.worker?.kind,
-                  roles.reviewer?.kind,
-                  roles.orchestrator?.kind,
-                ].filter(Boolean),
-                canSettlePending: true,
-              }
+          startupGuard: loadedStartupFileGuard
+            ? { baseline: loadedStartupFileGuard, cwd: options.cwd, root: repoRoot }
             : null,
         }),
     });
-    loadedStartupFileGuard = probeGuardState.startupFileGuard ?? null;
     const earlierGate = gateFromTranscript(earlier);
     const earlierChildReport = latestChildReportFromTranscript(earlier);
     // --transcript rewrites its file at exit, so a run that names the file it
@@ -667,10 +652,28 @@ export async function main(
     });
 
     try {
+      const policyActive = options.workerNoShell || options.workerNoBrowser;
+      let baselineCapturedHere = false;
+      if (!earlierStartupFileGuard && policyActive) {
+        const [{ captureStartupBaseline }, { readTopLevel }] = await Promise.all([
+          import("./lib/startup-file-guard.mjs"),
+          import("./lib/git-read.mjs"),
+        ]);
+        const top = await readTopLevel(options.cwd, { signal: controller.signal });
+        const repoRoot = top.exitCode === 0 && top.stdout ? top.stdout : options.cwd;
+        earlierStartupFileGuard = await captureStartupBaseline({
+          cwd: options.cwd,
+          root: repoRoot,
+        });
+        setStartupFileGuard(earlierStartupFileGuard);
+        baselineCapturedHere = true;
+      }
       if (options.transcript) {
-        // The record binds to a transcript file that exists, so the file is written once before the
-        // first turn, outside every mutation check.
-        if ((await chooseSaveMode()) === "record") await writeTranscript();
+        // The record binds to a transcript file that exists, and a policy run persists its
+        // immutable baseline once before the first turn, outside every mutation check.
+        const mode = await chooseSaveMode();
+        if (baselineCapturedHere) await writeTranscript({ strict: true });
+        else if (mode === "record") await writeTranscript();
       }
       const result = await withRunWarnings(transcriptData.warnings, () =>
         runLoop({
@@ -696,10 +699,6 @@ export async function main(
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
           startupFileGuard: earlierStartupFileGuard,
-          onStartupFileGuardChange: async (value) => {
-            setStartupFileGuard(value);
-            if (options.transcript) await writeTranscript({ strict: true });
-          },
           sessionPromptBytes: options.sessionPromptBytes,
           mode: options.mode,
           continued: Boolean(options.continueFrom),

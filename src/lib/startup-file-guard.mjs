@@ -1,18 +1,18 @@
-// Fingerprints CLI startup files that can run code or start programs around every child process
-// of `--worker-no-shell` and `--worker-no-browser` runs (ADR 0317). Content is compared by SHA-256
-// and never returned, logged, or stored.
+// Fingerprints CLI startup files that can run code or start programs once at run start for
+// `--worker-no-shell` and `--worker-no-browser` runs, then compares before every spawn (ADR 0317).
+// Content is compared by SHA-256 and never returned, logged, or stored.
 import { readFileSync } from "node:fs";
 import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, posix, resolve, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizeAgent } from "./agent-kinds.mjs";
 import { isSha256Hex, sha256 } from "./hash.mjs";
 import { isJsonObject } from "./json.mjs";
 import { mapInBatches } from "./map-in-batches.mjs";
 
 const MISSING = null;
 const HASH_BATCH_SIZE = 32;
+const PID_FILE_NAME = /^\d+$/;
 
 /** Raised when a startup path cannot be read, listed, resolved, or parsed. */
 export class StartupFileGuardError extends Error {
@@ -22,8 +22,8 @@ export class StartupFileGuardError extends Error {
   }
 }
 
-// Non-executable keys that each CLI rewrites in normal use (with the reason per key).
-// Every other key in these user-level JSON/JSONC files IS fingerprinted so unknown keys fail closed.
+// Non-executable keys each CLI rewrites in normal use (with reason per key).
+// Every other key in these user-level JSON/JSONC files is fingerprinted so unknown keys fail closed.
 const NON_EXEC_KEYS = {
   "copilot-settings": {
     askUser: "UI prompt preference",
@@ -142,12 +142,10 @@ const JSONC_PROFILES = new Set([
   "opencode-config",
 ]);
 
-const VALID_PROFILES = new Set([...Object.keys(NON_EXEC_KEYS), "claude-json"]);
-
-// Bookkeeping entries that Claude Code rewrites inside `~/.claude/plugins/synced/<org>/`.
 const CLAUDE_SYNCED_SKIP_NAMES = new Set([".last-complete-round", ".marketplaces.json"]);
 
-// Single data table of documented startup locations per CLI (ADR 0317).
+// Single data table of documented startup locations across Copilot, Claude Code, and OpenCode.
+// All three CLIs are always covered because set-model or a fallback can switch CLI mid-run.
 export const STARTUP_PATH_SPECS = [
   // GitHub Copilot CLI — project (cwd up to repo root)
   {
@@ -348,59 +346,6 @@ export const STARTUP_PATH_SPECS = [
     source: "Claude Code subagents docs",
   },
   { cli: "claude", scope: "user", rel: "skills", kind: "dir", source: "Claude Code skills docs" },
-  {
-    cli: "claude",
-    scope: "user",
-    rel: "plugins/installed_plugins.json",
-    kind: "file",
-    source: "Claude Code plugins docs",
-  },
-  {
-    cli: "claude",
-    scope: "user",
-    rel: "plugins/known_marketplaces.json",
-    kind: "file",
-    source: "Claude Code plugins docs",
-  },
-  {
-    cli: "claude",
-    scope: "user",
-    rel: "plugins/config.json",
-    kind: "file",
-    source: "Claude Code plugins docs",
-  },
-  {
-    cli: "claude",
-    scope: "user",
-    rel: "plugins/cache",
-    kind: "dir",
-    activeCache: "claude",
-    skipInUse: true,
-    source: "Claude Code plugins docs",
-  },
-  {
-    cli: "claude",
-    scope: "user",
-    rel: "plugins/marketplaces",
-    kind: "dir",
-    source: "Claude Code plugins docs",
-  },
-  {
-    cli: "claude",
-    scope: "user",
-    rel: "plugins/repos",
-    kind: "dir",
-    source: "Claude Code plugins docs",
-  },
-  {
-    cli: "claude",
-    scope: "user",
-    rel: "plugins/synced",
-    kind: "dir",
-    skipSyncedMeta: true,
-    skipInUse: true,
-    source: "Claude Code plugins docs",
-  },
   // OpenCode — ancestors (cwd up to filesystem root, including above Git root)
   {
     cli: "opencode",
@@ -458,7 +403,7 @@ export const STARTUP_PATH_SPECS = [
     kind: "dir",
     source: "OpenCode tools docs",
   },
-  // OpenCode — user ($XDG_CONFIG_HOME/opencode or $OPENCODE_CONFIG_DIR)
+  // OpenCode — user ($XDG_CONFIG_HOME/opencode and $OPENCODE_CONFIG_DIR)
   {
     cli: "opencode",
     scope: "user",
@@ -481,7 +426,19 @@ export const STARTUP_PATH_SPECS = [
   { cli: "opencode", scope: "user", rel: "tool", kind: "dir", source: "OpenCode tools docs" },
 ];
 
-/** Whether `state` opts into the startup file guard or carries recorded guard state. */
+// Plugin-root entries shared by ~/.claude/plugins and $CLAUDE_CODE_PLUGIN_CACHE_DIR.
+const CLAUDE_PLUGIN_ROOT_SPECS = [
+  { rel: "installed_plugins.json", kind: "file" },
+  { rel: "known_marketplaces.json", kind: "file", marketplaces: true },
+  { rel: "config.json", kind: "file" },
+  { rel: "cache", kind: "dir", activeCache: "claude", skipInUseDepth: 0 },
+  { rel: "marketplaces", kind: "dir" },
+  { rel: "repos", kind: "dir" },
+  { rel: "synced", kind: "dir", skipSyncedMeta: true, skipInUseDepth: 2 },
+  { rel: "mcpb", kind: "dir" },
+];
+
+/** Whether `state` opts into the startup file guard or carries a stored baseline. */
 export function startupGuardActive(state) {
   return (
     state?.workerNoShell === true ||
@@ -490,12 +447,12 @@ export function startupGuardActive(state) {
   );
 }
 
-function policyEnabled(state) {
-  return state?.workerNoShell === true || state?.workerNoBrowser === true;
-}
-
 function pathApi(platform = process.platform) {
   return platform === "win32" ? win32 : posix;
+}
+
+function pathKey(targetPath, platform = process.platform) {
+  return platform === "win32" ? targetPath.toLowerCase() : targetPath;
 }
 
 function homeDir(env = process.env) {
@@ -517,10 +474,9 @@ function splitEnvPathList(value, base, platform, p) {
 }
 
 function dirChain(from, stopAt, p) {
-  const start = p.resolve(from);
   const stop = stopAt ? p.resolve(stopAt) : null;
   const dirs = [];
-  let current = start;
+  let current = p.resolve(from);
   while (true) {
     dirs.push(current);
     if (stop && current === stop) break;
@@ -537,9 +493,7 @@ function projectDirs(cwd, root, p) {
   const rel = p.relative(resolvedRoot, resolvedCwd);
   const inside =
     rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
-  if (!inside) {
-    return resolvedCwd === resolvedRoot ? [resolvedRoot] : [resolvedRoot, resolvedCwd];
-  }
+  if (!inside) return resolvedCwd === resolvedRoot ? [resolvedRoot] : [resolvedRoot, resolvedCwd];
   return dirChain(resolvedCwd, resolvedRoot, p);
 }
 
@@ -558,8 +512,8 @@ function machineDirsFor(cli, env, platform, p) {
   return [];
 }
 
-function pathKey(targetPath, platform = process.platform) {
-  return platform === "win32" ? targetPath.toLowerCase() : targetPath;
+function isAbsentError(err) {
+  return err?.code === "ENOENT" || err?.code === "ENOTDIR";
 }
 
 function pushUnique(list, seen, entry, platform) {
@@ -576,15 +530,13 @@ function pushUnique(list, seen, entry, platform) {
 export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
   const text = String(raw).replace(/^\uFEFF/, "");
   if (!jsonc) {
-    let parsed;
     try {
-      parsed = JSON.parse(text);
+      return JSON.parse(text);
     } catch {
       throw new StartupFileGuardError(
         `Startup file guard could not parse JSON config file: ${label}.`,
       );
     }
-    return parsed;
   }
   let stripped = "";
   let inString = false;
@@ -672,8 +624,7 @@ function readJsonIfPresent(filePath, { jsonc = false } = {}) {
   let raw;
   try {
     raw = readFileSync(filePath, "utf8");
-  } catch (err) {
-    if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
+  } catch {
     return null;
   }
   try {
@@ -704,7 +655,7 @@ function resolveLocalRef(ref, baseDir, p) {
   return null;
 }
 
-function addOpenCodeConfigPlugins(configFile, addPath, p) {
+function addOpenCodeConfigRefs(configFile, addPath, p) {
   const parsed = readJsonIfPresent(configFile, { jsonc: true });
   if (!parsed) return;
   const baseDir = p.dirname(configFile);
@@ -712,13 +663,44 @@ function addOpenCodeConfigPlugins(configFile, addPath, p) {
     const arr = parsed[key];
     if (!Array.isArray(arr)) continue;
     for (const entry of arr) {
-      const target = resolveLocalRef(entry, baseDir, p);
+      const spec =
+        typeof entry === "string"
+          ? entry
+          : Array.isArray(entry)
+            ? entry[0]
+            : isJsonObject(entry)
+              ? (entry.package ?? entry.path)
+              : null;
+      const target = resolveLocalRef(spec, baseDir, p);
       if (target) addPath(target, "auto");
+    }
+  }
+  for (const key of ["provider", "providers"]) {
+    const map = parsed[key];
+    if (!isJsonObject(map)) continue;
+    for (const prov of Object.values(map)) {
+      if (!isJsonObject(prov)) continue;
+      for (const field of ["npm", "package"]) {
+        const target = resolveLocalRef(prov[field], baseDir, p);
+        if (target) addPath(target, "auto");
+      }
+      if (!isJsonObject(prov.models)) continue;
+      for (const model of Object.values(prov.models)) {
+        if (!isJsonObject(model)) continue;
+        const pkg = resolveLocalRef(model.package, baseDir, p);
+        if (pkg) addPath(pkg, "auto");
+        if (isJsonObject(model.provider)) {
+          for (const field of ["npm", "package"]) {
+            const target = resolveLocalRef(model.provider[field], baseDir, p);
+            if (target) addPath(target, "auto");
+          }
+        }
+      }
     }
   }
 }
 
-function addLocalMarketplacesFromJson(filePath, addDir, p) {
+function addLocalMarketplacesFromJson(filePath, isKnownMarketplaces, addDir, p) {
   const parsed = readJsonIfPresent(filePath, { jsonc: true });
   if (!parsed) return;
   const baseDir = p.dirname(filePath);
@@ -726,9 +708,7 @@ function addLocalMarketplacesFromJson(filePath, addDir, p) {
   if (isJsonObject(parsed.extraKnownMarketplaces)) {
     sources.push(...Object.values(parsed.extraKnownMarketplaces));
   }
-  if (filePath.endsWith("known_marketplaces.json")) {
-    sources.push(...Object.values(parsed));
-  }
+  if (isKnownMarketplaces) sources.push(...Object.values(parsed));
   for (const entry of sources) {
     const src = isJsonObject(entry?.source) ? entry.source : null;
     if (src?.source === "directory" && typeof src.path === "string") {
@@ -741,29 +721,16 @@ function addLocalMarketplacesFromJson(filePath, addDir, p) {
 }
 
 /**
- * Returns the startup files and directories for every CLI in `agentKinds` (or `[agentKind]`).
+ * Returns the startup files and directories for Copilot, Claude Code, and OpenCode.
  * `codex` and `agy` have no path list (ADR 0317).
- * @param {{ cwd: string, root?: string, agentKind?: string, agentKinds?: string[], env?: NodeJS.ProcessEnv, platform?: string }} options
+ * @param {{ cwd: string, root?: string, env?: NodeJS.ProcessEnv, platform?: string }} options
  */
-export function startupFilePaths({
-  cwd,
-  root,
-  agentKind,
-  agentKinds,
-  env = process.env,
-  platform = process.platform,
-}) {
+export function startupFilePaths({ cwd, root, env = process.env, platform = process.platform }) {
   const p = pathApi(platform);
   const base = p.resolve(cwd);
+  const resolvedRoot = p.resolve(root ?? cwd);
   const home = homeDir(env);
-  const kinds = [
-    ...new Set(
-      (Array.isArray(agentKinds) && agentKinds.length > 0 ? agentKinds : [agentKind])
-        .filter((k) => typeof k === "string" && k !== "")
-        .map((k) => normalizeAgent(k)),
-    ),
-  ];
-  const projDirs = projectDirs(cwd, root ?? cwd, p);
+  const projDirs = projectDirs(cwd, resolvedRoot, p);
   const ancestorDirs = dirChain(cwd, null, p);
   const list = [];
   const seen = new Set();
@@ -773,137 +740,126 @@ export function startupFilePaths({
   const addFile = (path, extra = {}) => addEntry(path, "file", extra);
   const addAuto = (path) => addEntry(path, "auto");
 
-  for (const kind of kinds) {
-    const specs = STARTUP_PATH_SPECS.filter((s) => s.cli === kind);
-    if (specs.length === 0) continue;
+  const copilotHome = envPath(env.COPILOT_HOME, base, p) ?? p.join(home, ".copilot");
+  const claudeDir = envPath(env.CLAUDE_CONFIG_DIR, base, p);
+  const claudeHome = claudeDir ?? p.join(home, ".claude");
+  const xdgConfigHome = envPath(env.XDG_CONFIG_HOME, base, p) ?? p.join(home, ".config");
+  const openCodeRoots = [p.join(xdgConfigHome, "opencode")];
+  const openCodeOverride = envPath(env.OPENCODE_CONFIG_DIR, base, p);
+  if (openCodeOverride) openCodeRoots.push(openCodeOverride);
 
-    let userRoots = [];
-    const copilotHome = envPath(env.COPILOT_HOME, base, p) ?? p.join(home, ".copilot");
-    const claudeDir = envPath(env.CLAUDE_CONFIG_DIR, base, p);
-    const claudeHome = claudeDir ?? p.join(home, ".claude");
-    if (kind === "copilot") {
-      userRoots = [copilotHome];
-    } else if (kind === "claude") {
-      userRoots = [claudeHome];
-    } else if (kind === "opencode") {
-      const xdgConfigHome = envPath(env.XDG_CONFIG_HOME, base, p) ?? p.join(home, ".config");
-      userRoots = [p.join(xdgConfigHome, "opencode")];
-      const overrideDir = envPath(env.OPENCODE_CONFIG_DIR, base, p);
-      if (overrideDir) userRoots.push(overrideDir);
-    }
+  const userRootsByCli = {
+    copilot: [copilotHome],
+    claude: [claudeHome],
+    opencode: openCodeRoots,
+  };
 
-    for (const spec of specs) {
-      if (spec.scope === "project") {
-        for (const dir of projDirs) {
-          addEntry(p.join(dir, spec.rel), spec.kind);
+  for (const spec of STARTUP_PATH_SPECS) {
+    if (spec.scope === "project") {
+      for (const dir of projDirs) addEntry(p.join(dir, spec.rel), spec.kind);
+    } else if (spec.scope === "ancestors") {
+      for (const dir of ancestorDirs) {
+        const full = p.join(dir, spec.rel);
+        addEntry(full, spec.kind);
+        if (spec.cli === "opencode" && spec.kind === "file") {
+          addOpenCodeConfigRefs(full, addAuto, p);
         }
-      } else if (spec.scope === "ancestors") {
-        for (const dir of ancestorDirs) {
-          const full = p.join(dir, spec.rel);
-          addEntry(full, spec.kind);
-          if (kind === "opencode" && spec.kind === "file") {
-            addOpenCodeConfigPlugins(full, addAuto, p);
-          }
+      }
+    } else if (spec.scope === "user") {
+      for (const uroot of userRootsByCli[spec.cli]) {
+        const full =
+          spec.claudeRootJson && !claudeDir
+            ? p.join(home, ".claude.json")
+            : p.join(uroot, spec.rel);
+        addEntry(full, spec.kind, {
+          ...(spec.profile ? { profile: spec.profile, baseWorkTree: resolvedRoot } : {}),
+          ...(spec.activeCache ? { activeCache: spec.activeCache } : {}),
+        });
+        if (spec.cli === "opencode" && spec.kind === "file") {
+          addOpenCodeConfigRefs(full, addAuto, p);
         }
-      } else if (spec.scope === "user") {
-        for (const uroot of userRoots) {
-          const full =
-            spec.claudeRootJson && !claudeDir
-              ? p.join(home, ".claude.json")
-              : p.join(uroot, spec.rel);
-          const extra = {
-            ...(spec.profile ? { profile: spec.profile } : {}),
-            ...(spec.skipSyncedMeta ? { skipSyncedMeta: true } : {}),
-            ...(spec.skipInUse ? { skipInUse: true } : {}),
-            ...(spec.activeCache ? { activeCache: spec.activeCache } : {}),
-            ...(spec.profile ? { baseWorkTree: p.resolve(root ?? cwd) } : {}),
-          };
-          addEntry(full, spec.kind, extra);
-          if (kind === "opencode" && spec.kind === "file") {
-            addOpenCodeConfigPlugins(full, addAuto, p);
-          }
-          if (
-            (spec.rel === "settings.json" ||
-              spec.rel === "settings.local.json" ||
-              spec.rel === "plugins/known_marketplaces.json") &&
-            spec.kind === "file"
-          ) {
-            addLocalMarketplacesFromJson(full, addDir, p);
-          }
+        if (
+          spec.cli === "claude" &&
+          (spec.rel === "settings.json" || spec.rel === "settings.local.json")
+        ) {
+          addLocalMarketplacesFromJson(full, false, addDir, p);
         }
       }
     }
+  }
 
-    // Environment-variable and machine-level paths per CLI (Class D).
-    if (kind === "claude") {
-      for (const dir of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_DIRS, base, platform, p)) {
-        addDir(dir);
-      }
-      const cacheOverride = envPath(env.CLAUDE_CODE_PLUGIN_CACHE_DIR, base, p);
-      if (cacheOverride) addDir(cacheOverride, { activeCache: "claude", skipInUse: true });
-      for (const seed of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_SEED_DIR, base, platform, p)) {
-        addDir(seed);
-      }
-      for (const mdir of machineDirsFor("claude", env, platform, p)) {
-        addFile(p.join(mdir, "managed-settings.json"));
-        addDir(p.join(mdir, "managed-settings.d"));
-      }
-    } else if (kind === "opencode") {
-      const overrideFile = envPath(env.OPENCODE_CONFIG, base, p);
-      if (overrideFile) {
-        addFile(overrideFile, { profile: "opencode-config" });
-        addOpenCodeConfigPlugins(overrideFile, addAuto, p);
-      }
-      for (const mdir of machineDirsFor("opencode", env, platform, p)) {
-        addFile(p.join(mdir, "opencode.json"), { profile: "opencode-config" });
-        addFile(p.join(mdir, "opencode.jsonc"), { profile: "opencode-config" });
-        addDir(p.join(mdir, "plugins"));
-        addDir(p.join(mdir, "plugin"));
-        addDir(p.join(mdir, "tools"));
-        addDir(p.join(mdir, "tool"));
-      }
+  // Claude Code plugin roots: default ~/.claude/plugins plus $CLAUDE_CODE_PLUGIN_CACHE_DIR.
+  const pluginRoots = [p.join(claudeHome, "plugins")];
+  const cacheRootOverride = envPath(env.CLAUDE_CODE_PLUGIN_CACHE_DIR, base, p);
+  if (cacheRootOverride) pluginRoots.push(cacheRootOverride);
+  for (const proot of pluginRoots) {
+    for (const pspec of CLAUDE_PLUGIN_ROOT_SPECS) {
+      const full = p.join(proot, pspec.rel);
+      addEntry(full, pspec.kind, {
+        ...(pspec.activeCache ? { activeCache: pspec.activeCache } : {}),
+        ...(pspec.skipSyncedMeta ? { skipSyncedMeta: true } : {}),
+        ...(pspec.skipInUseDepth !== undefined ? { skipInUseDepth: pspec.skipInUseDepth } : {}),
+      });
+      if (pspec.marketplaces) addLocalMarketplacesFromJson(full, true, addDir, p);
     }
+  }
+
+  // Additional environment-variable and machine-level paths.
+  for (const dir of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_DIRS, base, platform, p)) addDir(dir);
+  for (const seed of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_SEED_DIR, base, platform, p))
+    addDir(seed);
+  for (const mdir of machineDirsFor("claude", env, platform, p)) {
+    addFile(p.join(mdir, "managed-settings.json"));
+    addDir(p.join(mdir, "managed-settings.d"));
+  }
+  const openCodeFile = envPath(env.OPENCODE_CONFIG, base, p);
+  if (openCodeFile) {
+    addFile(openCodeFile, { profile: "opencode-config", baseWorkTree: resolvedRoot });
+    addOpenCodeConfigRefs(openCodeFile, addAuto, p);
+  }
+  for (const mdir of machineDirsFor("opencode", env, platform, p)) {
+    addFile(p.join(mdir, "opencode.json"), {
+      profile: "opencode-config",
+      baseWorkTree: resolvedRoot,
+    });
+    addFile(p.join(mdir, "opencode.jsonc"), {
+      profile: "opencode-config",
+      baseWorkTree: resolvedRoot,
+    });
+    for (const sub of ["plugins", "plugin", "tools", "tool"]) addDir(p.join(mdir, sub));
   }
   return list;
 }
 
-/**
- * Resolves `targetPath` through `realpath`, walking up missing tail segments so short names
- * (`RUNNER~1`) and symlinked parents (`/var` -> `/private/var`) normalize even for absent files.
- */
-async function canonicalTargetPath(targetPath, { realpathFn = realpath } = {}) {
-  let current = resolve(targetPath);
+async function canonicalTargetPath(
+  targetPath,
+  { realpathFn = realpath, platform = process.platform } = {},
+) {
+  const p = pathApi(platform);
+  let current = p.resolve(targetPath);
   const tail = [];
   while (true) {
     try {
       const real = await realpathFn(current);
-      return tail.length === 0 ? real : join(real, ...tail.reverse());
+      return tail.length === 0 ? real : p.join(real, ...tail.reverse());
     } catch (err) {
-      if (err?.code !== "ENOENT" && err?.code !== "ENOTDIR") {
+      if (!isAbsentError(err)) {
         throw new StartupFileGuardError(
           `Startup file guard could not resolve path (${err?.code ?? "error"}): ${targetPath}.`,
           { cause: err },
         );
       }
-      const parent = dirname(current);
-      if (parent === current) {
-        return resolve(targetPath);
-      }
-      tail.push(basename(current));
+      const parent = p.dirname(current);
+      if (parent === current) return p.resolve(targetPath);
+      tail.push(p.basename(current));
       current = parent;
     }
   }
 }
 
-/**
- * Normalizes ONLY the existing base prefix (to collapse Windows RUNNER~1 and macOS /var),
- * keeping symlink segments intact so entries remain keyed by the path the CLI reads (Class E).
- */
+// Collapses Windows RUNNER~1 and macOS /var prefixes while preserving symlink segments themselves.
 async function readPathCanonical(targetPath, deps) {
-  const dir = dirname(resolve(targetPath));
-  const name = basename(resolve(targetPath));
-  // Only canonicalize ancestors that are NOT symlinks inside the target itself: call canonicalizeFn
-  // directly only when the path is not itself a symlink, otherwise resolve its parent dir.
+  const p = pathApi(deps.platform);
   let isLink = false;
   try {
     isLink = (await deps.lstatFn(targetPath)).isSymbolicLink();
@@ -915,26 +871,19 @@ async function readPathCanonical(targetPath, deps) {
       );
     }
   }
-  if (!isLink) {
-    return deps.canonicalizeFn(targetPath);
-  }
-  const parentReal = await deps.canonicalizeFn(dir);
-  return join(parentReal, name);
-}
-
-function isAbsentError(err) {
-  return err?.code === "ENOENT" || err?.code === "ENOTDIR";
+  if (!isLink) return deps.canonicalizeFn(targetPath);
+  const resolved = p.resolve(targetPath);
+  return p.join(await deps.canonicalizeFn(p.dirname(resolved)), p.basename(resolved));
 }
 
 function resolveDeps(deps = {}) {
   const platform = deps.platform ?? process.platform;
   const realpathFn = deps.realpathFn ?? realpath;
-  const canonicalizeFn =
-    deps.canonicalizeFn ?? ((target) => canonicalTargetPath(target, { realpathFn }));
   return {
     platform,
-    canonicalizeFn,
     realpathFn,
+    canonicalizeFn:
+      deps.canonicalizeFn ?? ((target) => canonicalTargetPath(target, { realpathFn, platform })),
     lstatFn: deps.lstatFn ?? lstat,
     readFileFn: deps.readFileFn ?? readFile,
     readdirFn: deps.readdirFn ?? readdir,
@@ -943,12 +892,10 @@ function resolveDeps(deps = {}) {
 }
 
 function canonicalJson(value) {
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
-  }
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
   if (isJsonObject(value)) {
-    const keys = Object.keys(value).sort();
-    return `{${keys
+    return `{${Object.keys(value)
+      .sort()
       .filter((key) => value[key] !== undefined)
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
       .join(",")}}`;
@@ -960,15 +907,20 @@ function coversWorkTree(entry, baseWorkTree, platform) {
   if (typeof entry !== "string" || !baseWorkTree) return false;
   const p = pathApi(platform);
   const norm = (s) => (platform === "win32" ? p.resolve(s).toLowerCase() : p.resolve(s));
-  const folder = norm(entry);
-  const wt = norm(baseWorkTree);
-  const rel = p.relative(folder, wt);
+  const rel = p.relative(norm(entry), norm(baseWorkTree));
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
 }
 
-function projectUserJson(parsed, profile, { baseWorkTree, platform }) {
+function hashJsonProfile(bytes, label, profile, { baseWorkTree, platform }) {
+  const raw = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes);
+  const parsed = parseStrictJson(raw, { jsonc: JSONC_PROFILES.has(profile), label });
+  if (!isJsonObject(parsed)) {
+    throw new StartupFileGuardError(
+      `Startup file guard expected a JSON object in config file: ${label}.`,
+    );
+  }
+  const projected = {};
   if (profile === "claude-json") {
-    const projected = {};
     for (const key of CLAUDE_JSON_EXEC_KEYS) {
       if (Object.hasOwn(parsed, key)) projected[key] = parsed[key];
     }
@@ -984,183 +936,147 @@ function projectUserJson(parsed, profile, { baseWorkTree, platform }) {
       }
       if (Object.keys(projects).length > 0) projected.projects = projects;
     }
-    return projected;
-  }
-
-  const ignored = NON_EXEC_KEYS[profile] ?? {};
-  const projected = {};
-  for (const [key, value] of Object.entries(parsed)) {
-    if (Object.hasOwn(ignored, key)) continue;
-    if (profile === "copilot-config" && key === "trustedFolders" && Array.isArray(value)) {
-      const matching = value.filter((item) => coversWorkTree(item, baseWorkTree, platform));
-      if (matching.length > 0) projected.trustedFolders = matching.sort();
-      continue;
-    }
-    projected[key] = value;
-  }
-  return projected;
-}
-
-function hashJsonProfile(bytes, entryPath, profile, { baseWorkTree, platform }) {
-  if (!VALID_PROFILES.has(profile)) {
-    throw new StartupFileGuardError(
-      `Startup file guard has an unknown JSON profile for path: ${entryPath}.`,
-    );
-  }
-  const raw = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes);
-  const parsed = parseStrictJson(raw, { jsonc: JSONC_PROFILES.has(profile), label: entryPath });
-  if (!isJsonObject(parsed)) {
-    throw new StartupFileGuardError(
-      `Startup file guard expected a JSON object in config file: ${entryPath}.`,
-    );
-  }
-  const projected = projectUserJson(parsed, profile, { baseWorkTree, platform });
-  if (Object.keys(projected).length === 0) return MISSING;
-  return sha256(canonicalJson(projected));
-}
-
-async function hashSymlinkTarget(linkPath, deps, seen = new Set()) {
-  let targetText;
-  try {
-    targetText = await deps.readlinkFn(linkPath);
-  } catch (err) {
-    if (isAbsentError(err)) return MISSING;
-    throw new StartupFileGuardError(
-      `Startup file guard could not read link (${err?.code ?? "error"}): ${linkPath}.`,
-      { cause: err },
-    );
-  }
-  const resolved = resolve(dirname(linkPath), targetText);
-  let targetDigest = "missing";
-  if (!seen.has(resolved)) {
-    seen.add(resolved);
-    try {
-      const info = await deps.lstatFn(resolved);
-      if (info.isSymbolicLink()) {
-        targetDigest = (await hashSymlinkTarget(resolved, deps, seen)) ?? "missing";
-      } else if (info.isDirectory()) {
-        const sub = {};
-        await walkDir(resolved, sub, deps, {});
-        targetDigest = sha256(
-          canonicalJson(
-            Object.entries(sub)
-              .sort()
-              .map(([k, v]) => [k, v.hash]),
-          ),
-        );
-      } else {
-        targetDigest = sha256(await deps.readFileFn(resolved));
-      }
-    } catch (err) {
-      if (!isAbsentError(err)) {
-        throw new StartupFileGuardError(
-          `Startup file guard could not read link target (${err?.code ?? "error"}): ${linkPath}.`,
-          { cause: err },
-        );
-      }
-    }
   } else {
-    targetDigest = "cycle";
+    const ignored = NON_EXEC_KEYS[profile] ?? {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (Object.hasOwn(ignored, key)) continue;
+      if (profile === "copilot-config" && key === "trustedFolders" && Array.isArray(value)) {
+        const matching = value.filter((item) => coversWorkTree(item, baseWorkTree, platform));
+        if (matching.length > 0) projected.trustedFolders = matching.sort();
+        continue;
+      }
+      projected[key] = value;
+    }
   }
-  return sha256(`symlink:${targetText}\0${targetDigest}`);
+  return Object.keys(projected).length === 0 ? MISSING : sha256(canonicalJson(projected));
 }
 
-async function hashEntry(entryPath, deps, meta = {}) {
+// Single recursive reader for plain files, plain directories, symlinks, linked settings files, and
+// children of linked directories. Symlinks include link text and recurse with the same parser,
+// key filter, strictness, and read-path error label.
+async function readEntryDigest(entryPath, deps, meta = {}) {
+  const {
+    profile,
+    baseWorkTree,
+    label = entryPath,
+    skipSyncedMeta = false,
+    skipInUseDepth,
+    depth = 0,
+    inInUseDir = false,
+    seen = new Set(),
+  } = meta;
+
   let stat;
   try {
     stat = await deps.lstatFn(entryPath);
   } catch (err) {
     if (isAbsentError(err)) return MISSING;
     throw new StartupFileGuardError(
-      `Startup file guard could not stat path (${err?.code ?? "error"}): ${entryPath}.`,
+      `Startup file guard could not stat path (${err?.code ?? "error"}): ${label}.`,
       { cause: err },
     );
   }
+
   if (stat.isSymbolicLink()) {
-    return hashSymlinkTarget(entryPath, deps);
+    let targetText;
+    try {
+      targetText = await deps.readlinkFn(entryPath);
+    } catch (err) {
+      if (isAbsentError(err)) return MISSING;
+      throw new StartupFileGuardError(
+        `Startup file guard could not read link (${err?.code ?? "error"}): ${label}.`,
+        { cause: err },
+      );
+    }
+    const p = pathApi(deps.platform);
+    const resolved = p.resolve(p.dirname(entryPath), targetText);
+    const cycleKey = pathKey(resolved, deps.platform);
+    let targetDigest;
+    if (seen.has(cycleKey)) {
+      targetDigest = "cycle";
+    } else {
+      const nextSeen = new Set(seen);
+      nextSeen.add(cycleKey);
+      const inner = await readEntryDigest(resolved, deps, {
+        ...meta,
+        label,
+        seen: nextSeen,
+      });
+      targetDigest = inner ?? "empty-or-missing";
+    }
+    return sha256(`symlink:${targetText}\0${targetDigest}`);
   }
+
   if (stat.isDirectory()) {
-    return sha256("dir");
+    let entries;
+    try {
+      entries = await deps.readdirFn(entryPath, { withFileTypes: true });
+    } catch (err) {
+      if (isAbsentError(err)) return MISSING;
+      throw new StartupFileGuardError(
+        `Startup file guard could not list directory (${err?.code ?? "error"}): ${label}.`,
+        { cause: err },
+      );
+    }
+    const filtered = entries.filter((entry) => {
+      if (
+        inInUseDir &&
+        !entry.isDirectory() &&
+        !entry.isSymbolicLink() &&
+        PID_FILE_NAME.test(entry.name)
+      ) {
+        return false;
+      }
+      if (
+        skipSyncedMeta &&
+        (CLAUDE_SYNCED_SKIP_NAMES.has(entry.name) || entry.name.endsWith(".meta.json"))
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const p = pathApi(deps.platform);
+    const pairs = [];
+    await mapInBatches(filtered, HASH_BATCH_SIZE, async (entry) => {
+      const childPath = p.join(entryPath, entry.name);
+      const childLabel = p.join(label, entry.name);
+      const childDigest = await readEntryDigest(childPath, deps, {
+        label: childLabel,
+        skipSyncedMeta,
+        skipInUseDepth,
+        depth: depth + 1,
+        inInUseDir:
+          skipInUseDepth !== undefined && depth === skipInUseDepth && entry.name === ".in_use",
+        seen,
+      });
+      if (childDigest !== MISSING) pairs.push([entry.name, childDigest]);
+    });
+    if (pairs.length === 0) return MISSING;
+    pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return sha256(canonicalJson(pairs));
   }
+
   let bytes;
   try {
     bytes = await deps.readFileFn(entryPath);
   } catch (err) {
     if (isAbsentError(err)) return MISSING;
     throw new StartupFileGuardError(
-      `Startup file guard could not read file (${err?.code ?? "error"}): ${entryPath}.`,
+      `Startup file guard could not read file (${err?.code ?? "error"}): ${label}.`,
       { cause: err },
     );
   }
-  if (meta.profile) {
-    return hashJsonProfile(bytes, entryPath, meta.profile, {
-      baseWorkTree: meta.baseWorkTree,
-      platform: deps.platform,
-    });
+  if (profile) {
+    return hashJsonProfile(bytes, label, profile, { baseWorkTree, platform: deps.platform });
   }
   return sha256(bytes);
 }
 
-async function walkDir(
-  dirPath,
-  files,
-  deps,
-  { skipSyncedMeta = false, skipInUse = false, visitedDirs = new Set() } = {},
-) {
-  const dirKey = pathKey(resolve(dirPath), deps.platform);
-  if (visitedDirs.has(dirKey)) return;
-  visitedDirs.add(dirKey);
-  let entries;
-  try {
-    entries = await deps.readdirFn(dirPath, { withFileTypes: true });
-  } catch (err) {
-    if (isAbsentError(err)) return;
-    throw new StartupFileGuardError(
-      `Startup file guard could not list directory (${err?.code ?? "error"}): ${dirPath}.`,
-      { cause: err },
-    );
-  }
-  const subdirs = [];
-  const leafEntries = [];
-  for (const entry of entries) {
-    if (skipInUse && entry.name === ".in_use") {
-      continue;
-    }
-    if (
-      skipSyncedMeta &&
-      (CLAUDE_SYNCED_SKIP_NAMES.has(entry.name) || entry.name.endsWith(".meta.json"))
-    ) {
-      continue;
-    }
-    const childPath = join(dirPath, entry.name);
-    if (entry.isSymbolicLink()) {
-      leafEntries.push({ childPath, isLink: true });
-    } else if (entry.isDirectory()) {
-      subdirs.push(childPath);
-    } else {
-      leafEntries.push({ childPath, isLink: false });
-    }
-  }
-  await mapInBatches(leafEntries, HASH_BATCH_SIZE, async ({ childPath, isLink }) => {
-    const canon = await readPathCanonical(childPath, deps);
-    const key = pathKey(canon, deps.platform);
-    if (Object.hasOwn(files, key)) return;
-    const hash = isLink
-      ? await hashSymlinkTarget(childPath, deps)
-      : await hashEntry(childPath, deps);
-    if (hash !== MISSING) {
-      files[key] = { path: canon, hash };
-    }
-  });
-  for (const sub of subdirs) {
-    await walkDir(sub, files, deps, { skipSyncedMeta, skipInUse, visitedDirs });
-  }
-}
-
 async function activePluginDirs(kind, cacheDir, deps) {
+  const p = pathApi(deps.platform);
   const dirs = [];
   if (kind === "claude") {
-    const manifestPath = join(dirname(cacheDir), "installed_plugins.json");
+    const manifestPath = p.join(p.dirname(cacheDir), "installed_plugins.json");
     let raw;
     try {
       raw = await deps.readFileFn(manifestPath, "utf8");
@@ -1185,7 +1101,7 @@ async function activePluginDirs(kind, cacheDir, deps) {
     return dirs;
   }
   if (kind === "copilot") {
-    const configPath = join(dirname(cacheDir), "config.json");
+    const configPath = p.join(p.dirname(cacheDir), "config.json");
     let raw;
     try {
       raw = await deps.readFileFn(configPath, "utf8");
@@ -1211,275 +1127,93 @@ async function activePluginDirs(kind, cacheDir, deps) {
   return dirs;
 }
 
-async function fingerprintPaths(paths, deps) {
-  const files = {};
-  const visitedDirs = new Set();
-  for (const item of paths) {
+async function fingerprintAll({ cwd, root, env, deps }) {
+  const specs = startupFilePaths({ cwd, root, env, platform: deps.platform });
+  const entries = {};
+  const record = async (targetPath, meta = {}) => {
+    const canon = await readPathCanonical(targetPath, deps);
+    const key = pathKey(canon, deps.platform);
+    if (Object.hasOwn(entries, key)) return;
+    const hash = await readEntryDigest(targetPath, deps, { ...meta, label: canon });
+    if (hash !== MISSING) entries[key] = { path: canon, hash };
+  };
+  for (const item of specs) {
     if (item.activeCache) {
       const activeDirs = await activePluginDirs(item.activeCache, item.path, deps);
       for (const adir of activeDirs) {
-        await walkDir(adir, files, deps, { skipInUse: item.skipInUse === true, visitedDirs });
+        await record(adir, { skipInUseDepth: item.skipInUseDepth });
       }
       continue;
     }
-    if (item.kind === "auto") {
-      let info;
-      try {
-        info = await deps.lstatFn(item.path);
-      } catch (err) {
-        if (isAbsentError(err)) continue;
-        throw new StartupFileGuardError(
-          `Startup file guard could not stat path (${err?.code ?? "error"}): ${item.path}.`,
-          { cause: err },
-        );
-      }
-      if (info.isDirectory()) {
-        await walkDir(item.path, files, deps, { visitedDirs });
-        continue;
-      }
-    } else if (item.kind === "dir") {
-      await walkDir(item.path, files, deps, {
-        skipSyncedMeta: item.skipSyncedMeta === true,
-        skipInUse: item.skipInUse === true,
-        visitedDirs,
-      });
-      continue;
-    }
-    const canon = await readPathCanonical(item.path, deps);
-    const hash = await hashEntry(item.path, deps, {
+    await record(item.path, {
       profile: item.profile,
       baseWorkTree: item.baseWorkTree,
+      skipSyncedMeta: item.skipSyncedMeta === true,
+      skipInUseDepth: item.skipInUseDepth,
     });
-    if (hash !== MISSING) {
-      files[pathKey(canon, deps.platform)] = {
-        path: canon,
-        hash,
-        ...(item.profile ? { profile: item.profile } : {}),
-        ...(item.baseWorkTree ? { baseWorkTree: item.baseWorkTree } : {}),
-      };
-    }
   }
-  return files;
-}
-
-function mergeDiffs(changes, beforeFiles, afterFiles) {
-  const allKeys = new Set([...Object.keys(beforeFiles), ...Object.keys(afterFiles)]);
-  let changed = false;
-  for (const key of allKeys) {
-    const before = Object.hasOwn(beforeFiles, key) ? beforeFiles[key] : null;
-    const after = Object.hasOwn(afterFiles, key) ? afterFiles[key] : null;
-    const beforeHash = before?.hash ?? MISSING;
-    const afterHash = after?.hash ?? MISSING;
-    if (beforeHash === afterHash) continue;
-    if (!Object.hasOwn(changes, key)) {
-      const profile = after?.profile ?? before?.profile;
-      const baseWorkTree = after?.baseWorkTree ?? before?.baseWorkTree;
-      changes[key] = {
-        path: after?.path ?? before?.path ?? key,
-        expectedHash: beforeHash,
-        ...(profile ? { profile } : {}),
-        ...(baseWorkTree ? { baseWorkTree } : {}),
-      };
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-function normalizeGuard(guard) {
-  return {
-    changes: isJsonObject(guard?.changes) ? { ...guard.changes } : {},
-    ...(guard?.pending ? { pending: guard.pending } : {}),
-  };
-}
-
-function pruneGuard(state, guard) {
-  const hasChanges = Object.keys(guard.changes).length > 0;
-  const hasPending = Boolean(guard.pending);
-  if (!hasChanges && !hasPending) {
-    const had = Object.hasOwn(state, "startupFileGuard");
-    delete state.startupFileGuard;
-    return had;
-  }
-  state.startupFileGuard = {
-    ...(hasChanges ? { changes: guard.changes } : {}),
-    ...(hasPending ? { pending: guard.pending } : {}),
-  };
-  return true;
+  return entries;
 }
 
 function refusalMessage(roleName, paths) {
-  const list = paths.join(", ");
   return (
-    `Startup file guard refused the ${roleName} turn because startup files changed: ${list}. ` +
-    `Restore each listed path to its pre-change state to clear this refusal (an added file must be removed), ` +
+    `Startup file guard refused the ${roleName} turn because startup files changed: ${paths.join(", ")}. ` +
+    `Restore each listed path to its baseline state to clear this refusal (an added file or link must be removed), ` +
     `or abort and rerun without --worker-no-shell or --worker-no-browser if the change is intended. ` +
     `The user or another process can also have made the change, because the runtime cannot prove the actor.`
   );
 }
 
-/**
- * Captures the pre-spawn fingerprint of all startup paths for every CLI in `agentKinds` (or `agentKind`)
- * and stores it under `state.startupFileGuard.pending`. Does nothing when neither policy flag is set.
- */
-export async function captureStartupFilesBeforeWorkerTurn({
-  state,
+/** Captures the single immutable startup-file baseline for a policy run. */
+export async function captureStartupBaseline({ cwd, root, env = process.env, deps: rawDeps }) {
+  const deps = resolveDeps(rawDeps);
+  const entries = await fingerprintAll({ cwd, root: root ?? cwd, env, deps });
+  return { entries };
+}
+
+/** Compares the current startup files against the immutable run baseline. */
+export async function checkStartupFilesAgainstBaseline({
+  baseline,
   cwd,
   root,
-  agentKind,
-  agentKinds,
   env = process.env,
-  deps: rawDeps,
-}) {
-  if (!policyEnabled(state)) {
-    return { stateChanged: false };
-  }
-  const deps = resolveDeps(rawDeps);
-  const paths = startupFilePaths({
-    cwd,
-    root,
-    agentKind,
-    agentKinds,
-    env,
-    platform: deps.platform,
-  });
-  const files = await fingerprintPaths(paths, deps);
-  const guard = normalizeGuard(state.startupFileGuard);
-  guard.pending = { paths, files };
-  pruneGuard(state, guard);
-  return { stateChanged: true };
-}
-
-/**
- * Compares the current startup paths against `state.startupFileGuard.pending`, records any added,
- * changed, or removed path with its pre-change hash, and clears `pending`. Removes
- * `state.startupFileGuard` completely when no diff remains.
- */
-export async function recordStartupFilesAfterWorkerTurn({ state, deps: rawDeps }) {
-  const pending = state?.startupFileGuard?.pending;
-  if (!pending) {
-    return { stateChanged: false, changedPaths: [] };
-  }
-  const deps = resolveDeps(rawDeps);
-  const afterFiles = await fingerprintPaths(pending.paths, deps);
-  const guard = normalizeGuard(state.startupFileGuard);
-  mergeDiffs(guard.changes, pending.files ?? {}, afterFiles);
-  delete guard.pending;
-  pruneGuard(state, guard);
-  return {
-    stateChanged: true,
-    changedPaths: Object.values(guard.changes)
-      .map((entry) => entry.path)
-      .sort(),
-  };
-}
-
-/**
- * Settles any `pending` baseline when `canSettlePending` is true, then verifies every recorded
- * path matches its pre-change hash. Refuses to settle or clear `pending` when `canSettlePending`
- * is false (for example, while the previous turn process may still be alive).
- */
-export async function checkStartupFilesBeforeTurn({
-  state,
   roleName = "child",
-  canSettlePending = true,
   deps: rawDeps,
 }) {
-  if (!state?.startupFileGuard) {
-    return { refused: false, paths: [], error: null, stateChanged: false };
-  }
-  const guard = normalizeGuard(state.startupFileGuard);
-  if (guard.pending && !canSettlePending) {
-    return {
-      refused: true,
-      paths: [],
-      error: `Startup file guard refused the ${roleName} turn because the previous turn process may still be running and its pending startup file baseline cannot be settled.`,
-      stateChanged: false,
-    };
-  }
+  if (!baseline) return { refused: false, paths: [], error: null };
   const deps = resolveDeps(rawDeps);
-  let stateChanged = false;
-
-  if (guard.pending) {
-    const afterFiles = await fingerprintPaths(guard.pending.paths, deps);
-    mergeDiffs(guard.changes, guard.pending.files ?? {}, afterFiles);
-    delete guard.pending;
-    stateChanged = true;
-  }
-
-  const remaining = [];
-  for (const key of Object.keys(guard.changes).sort()) {
-    const entry = guard.changes[key];
-    const currentHash = await hashEntry(entry.path, deps, {
-      profile: entry.profile,
-      baseWorkTree: entry.baseWorkTree,
-    });
-    if (currentHash === entry.expectedHash) {
-      delete guard.changes[key];
-      stateChanged = true;
-    } else {
-      remaining.push(entry.path);
+  const current = await fingerprintAll({ cwd, root: root ?? cwd, env, deps });
+  const expected = baseline.entries ?? {};
+  const allKeys = [...new Set([...Object.keys(expected), ...Object.keys(current)])].sort();
+  const changed = [];
+  for (const key of allKeys) {
+    if ((expected[key]?.hash ?? MISSING) !== (current[key]?.hash ?? MISSING)) {
+      changed.push(current[key]?.path ?? expected[key]?.path ?? key);
     }
   }
-
-  if (stateChanged) {
-    pruneGuard(state, guard);
+  if (changed.length > 0) {
+    return { refused: true, paths: changed, error: refusalMessage(roleName, changed) };
   }
-
-  if (remaining.length > 0) {
-    return {
-      refused: true,
-      paths: remaining,
-      error: refusalMessage(roleName, remaining),
-      stateChanged,
-    };
-  }
-  return { refused: false, paths: [], error: null, stateChanged };
+  return { refused: false, paths: [], error: null };
 }
 
-/**
- * Validates a persisted `startupFileGuard` object loaded from a transcript for `--continue-from`.
- */
+/** Validates a persisted `startupFileGuard` baseline loaded from a transcript for `--continue-from`. */
 export function validateStartupFileGuard(value, label) {
   if (value === undefined || value === null) return null;
-  if (!isJsonObject(value)) {
+  if (!isJsonObject(value) || !isJsonObject(value.entries)) {
     throw new Error(`${label} has an invalid startupFileGuard field.`);
   }
-  const out = {};
-  if (value.changes !== undefined) {
-    if (!isJsonObject(value.changes)) {
-      throw new Error(`${label} has an invalid startupFileGuard.changes field.`);
-    }
-    const changes = {};
-    for (const [key, entry] of Object.entries(value.changes)) {
-      if (
-        !isJsonObject(entry) ||
-        typeof entry.path !== "string" ||
-        entry.path === "" ||
-        (entry.expectedHash !== null && !isSha256Hex(entry.expectedHash)) ||
-        (entry.profile !== undefined &&
-          (typeof entry.profile !== "string" || !VALID_PROFILES.has(entry.profile)))
-      ) {
-        throw new Error(`${label} has an invalid startupFileGuard change entry.`);
-      }
-      changes[key] = {
-        path: entry.path,
-        expectedHash: entry.expectedHash,
-        ...(entry.profile ? { profile: entry.profile } : {}),
-        ...(typeof entry.baseWorkTree === "string" ? { baseWorkTree: entry.baseWorkTree } : {}),
-      };
-    }
-    if (Object.keys(changes).length > 0) out.changes = changes;
-  }
-  if (value.pending !== undefined) {
+  const entries = {};
+  for (const [key, entry] of Object.entries(value.entries)) {
     if (
-      !isJsonObject(value.pending) ||
-      !Array.isArray(value.pending.paths) ||
-      !isJsonObject(value.pending.files)
+      !isJsonObject(entry) ||
+      typeof entry.path !== "string" ||
+      entry.path === "" ||
+      !isSha256Hex(entry.hash)
     ) {
-      throw new Error(`${label} has an invalid startupFileGuard.pending field.`);
+      throw new Error(`${label} has an invalid startupFileGuard entry.`);
     }
-    out.pending = value.pending;
+    entries[key] = { path: entry.path, hash: entry.hash };
   }
-  return Object.keys(out).length > 0 ? out : null;
+  return { entries };
 }

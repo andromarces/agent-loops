@@ -219,29 +219,6 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
  * (codex-cli 0.166.0 on macOS). The group of the dead CLI does not name its descendant. A group id
  * that the OS reused for a new group after the old one ended keeps the directory, with the warning.
  */
-/**
- * True when the recorded dead turn's child process or group may still be running (or cannot be
- * proven dead, including when no child pid was recorded or the process table is unreadable).
- */
-export async function turnChildMayBeAlive(
-  record,
-  { readTable = readProcessTableWithCreation } = {},
-) {
-  if (record === undefined || record === null) return false;
-  const { child } = record;
-  if (!Number.isInteger(child?.pid) || child.pid <= 0) return true;
-  if (await ownerAlive(child)) return true;
-  if (process.platform !== "win32" && processGroupAlive(child.pid)) return true;
-  if (process.platform === "win32") {
-    try {
-      if (liveBelow(child.pid, await readTable(), child.startTime) !== null) return true;
-    } catch {
-      return true;
-    }
-  }
-  return false;
-}
-
 export async function removeAbandonedTurnTmpdir(
   record,
   boundMs = REMOVAL_BOUND_MS,

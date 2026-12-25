@@ -13,9 +13,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { clearGitIdentityReads } from "./lib/git-read.mjs";
 import { logError, logInfo, logWarn } from "./lib/log.mjs";
 import {
-  captureStartupFilesBeforeWorkerTurn,
-  checkStartupFilesBeforeTurn,
-  recordStartupFilesAfterWorkerTurn,
+  checkStartupFilesAgainstBaseline,
   StartupFileGuardError,
 } from "./lib/startup-file-guard.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
@@ -116,40 +114,31 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
     onEvent(event);
   };
   const { startupGuard, ...agentOpts } = opts ?? {};
-  const guardActive =
-    startupGuard &&
-    (startupGuard.state?.workerNoShell === true ||
-      startupGuard.state?.workerNoBrowser === true ||
-      Boolean(startupGuard.state?.startupFileGuard));
-  if (guardActive) {
-    // Check recorded startup file changes and persist a fresh pending baseline directly before
-    // every agent CLI spawn (ADR 0317). A failed persist on a policy run refuses the spawn.
-    const check = await checkStartupFilesBeforeTurn({
-      state: startupGuard.state,
+  if (startupGuard?.baseline) {
+    // Compare the current startup files against the immutable run baseline directly before
+    // every agent CLI spawn (ADR 0317).
+    const check = await checkStartupFilesAgainstBaseline({
+      baseline: startupGuard.baseline,
+      cwd: startupGuard.cwd,
+      root: startupGuard.root,
+      env: startupGuard.env,
       roleName,
-      canSettlePending: startupGuard.canSettlePending !== false,
       deps: startupGuard.deps,
     });
-    if (check.stateChanged) {
-      await startupGuard.onPersist?.(startupGuard.state.startupFileGuard ?? null);
-    }
     if (check.refused) {
       throw new StartupFileGuardError(check.error);
     }
-    const captured = await captureStartupFilesBeforeWorkerTurn({
-      state: startupGuard.state,
-      cwd: startupGuard.cwd,
-      root: startupGuard.root,
-      agentKinds: startupGuard.agentKinds,
-      env: startupGuard.env,
-      deps: startupGuard.deps,
-    });
-    if (captured.stateChanged) {
-      await startupGuard.onPersist?.(startupGuard.state.startupFileGuard ?? null);
-    }
+    agentOpts.checkStartupFiles = () =>
+      checkStartupFilesAgainstBaseline({
+        baseline: startupGuard.baseline,
+        cwd: startupGuard.cwd,
+        root: startupGuard.root,
+        env: startupGuard.env,
+        roleName: "opencode-export",
+        deps: startupGuard.deps,
+      });
   }
   let response;
-  let startupRecordError = null;
   try {
     response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents);
   } catch (err) {
@@ -162,21 +151,6 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
     // An orchestrator turn has no result to carry the flag (ADR 0035), so it keeps none. A child
     // turn leaves it for `runChild`, which reads it and clears it.
     if (roleName === "orchestrator") delete state.shellDenied;
-    if (guardActive && startupGuard.state?.startupFileGuard?.pending) {
-      try {
-        await recordStartupFilesAfterWorkerTurn({
-          state: startupGuard.state,
-          deps: startupGuard.deps,
-        });
-        await startupGuard.onPersist?.(startupGuard.state.startupFileGuard ?? null);
-      } catch (err) {
-        startupRecordError = err;
-        logWarn(`${roleName}: startup file post-turn check failed: ${errorLine(err)}`);
-      }
-    }
-  }
-  if (startupRecordError !== null) {
-    throw startupRecordError;
   }
   emit("ok");
   return response;

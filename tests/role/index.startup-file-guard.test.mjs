@@ -1,5 +1,5 @@
 import { afterEach, expect, vi } from "vite-plus/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +15,7 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+import { main } from "../../src/cli.mjs";
 import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -42,6 +43,7 @@ function isolateUserEnv(dir) {
     "COPILOT_HOME",
     "CLAUDE_CONFIG_DIR",
     "XDG_CONFIG_HOME",
+    "CLAUDE_CODE_PLUGIN_CACHE_DIR",
   ]) {
     if (!(key in savedEnv)) savedEnv[key] = process.env[key];
   }
@@ -50,6 +52,7 @@ function isolateUserEnv(dir) {
   process.env.COPILOT_HOME = join(dir, "copilot-home");
   process.env.CLAUDE_CONFIG_DIR = join(dir, "claude-home");
   process.env.XDG_CONFIG_HOME = join(dir, "xdg-config");
+  delete process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
 }
 
 afterEach(async () => {
@@ -67,9 +70,14 @@ async function setupIsolatedRepo() {
   const dir = await mkdtemp(join(tmpdir(), "role-sfg-"));
   scratchDirs.push(dir);
   isolateUserEnv(dir);
-  await mkdir(process.env.COPILOT_HOME, { recursive: true });
+  await Promise.all([
+    mkdir(process.env.HOME, { recursive: true }),
+    mkdir(process.env.COPILOT_HOME, { recursive: true }),
+    mkdir(process.env.CLAUDE_CONFIG_DIR, { recursive: true }),
+    mkdir(process.env.XDG_CONFIG_HOME, { recursive: true }),
+  ]);
   const repo = await newCleanRunRepo(gitDouble);
-  return repo;
+  return { dir, repo };
 }
 
 const INIT_COPILOT = [
@@ -91,9 +99,9 @@ function call(repo, flags = [], role = "worker") {
   return withRepo(dispatchArgv(flags, role), repo);
 }
 
-// Usefulness: verifies a hook written during turn 1 refuses turn 2 (any role) with no step charged and no child spawned, and clears once restored.
-test("role dispatch refuses later turns after a --worker-no-shell worker writes a hook file", async () => {
-  const repo = await setupIsolatedRepo();
+// Usefulness: verifies one immutable baseline stored at init refuses later turns on any role without charging a step and clears when restored.
+test("role dispatch refuses later turns after a --worker-no-shell worker writes a hook file and keeps the init baseline", async () => {
+  const { repo } = await setupIsolatedRepo();
   const hookFile = join(repo, ".github", "hooks", "p.json");
   const worker = {
     calls: 0,
@@ -111,50 +119,28 @@ test("role dispatch refuses later turns after a --worker-no-shell worker writes 
   const turn1 = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
   expect(turn1.exitCode).toBe(0);
   expect(worker.calls).toBe(1);
+  const savedBaseline = structuredClone((await readRepoState(repo)).startupFileGuard);
+  expect(savedBaseline?.entries).toBeTruthy();
 
   const turn2 = await executeRoleCommand(call(repo, [], "reviewer"), deps);
   expect(turn2.exitCode).toBe(1);
-  expect(turn2.payload.error).toContain("p.json");
+  expect(turn2.payload.error).toContain("hooks");
   expect(turn2.payload.error).not.toContain("SECRET-CMD");
   expect(turn2.payload.error).toMatch(/user or another process/i);
   expect(reviewer.recorded.length).toBe(0);
   expect((await readRepoState(repo)).stepsUsed).toBe(1);
+  expect((await readRepoState(repo)).startupFileGuard).toEqual(savedBaseline);
 
   await rm(hookFile);
   const turn3 = await executeRoleCommand(call(repo, [], "reviewer"), deps);
   expect(turn3.exitCode).toBe(0);
   expect(reviewer.recorded.length).toBe(1);
-  expect((await readRepoState(repo)).startupFileGuard).toBeUndefined();
+  expect((await readRepoState(repo)).startupFileGuard).toEqual(savedBaseline);
 });
 
-// Usefulness: verifies a failed worker turn still captures the post-turn fingerprint and refuses the next dispatch.
-test("role dispatch records startup file changes even when the worker turn fails", async () => {
-  const repo = await setupIsolatedRepo();
-  const extFile = join(repo, ".github", "extensions", "bad", "extension.mjs");
-  const worker = {
-    async run() {
-      await mkdir(join(repo, ".github", "extensions", "bad"), { recursive: true });
-      await writeFile(extFile, "export default {};\n", "utf8");
-      throw new Error("worker crashed");
-    },
-  };
-  const deps = { agents: { copilot: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
-
-  const turn1 = await executeRoleCommand(
-    call(repo, [...INIT_COPILOT, "--worker-no-browser"]),
-    deps,
-  );
-  expect(turn1.exitCode).toBe(1);
-
-  const turn2 = await executeRoleCommand(call(repo, [], "worker"), deps);
-  expect(turn2.exitCode).toBe(1);
-  expect(turn2.payload.error).toContain("extension.mjs");
-  expect((await readRepoState(repo)).stepsUsed).toBe(1);
-});
-
-// Usefulness: verifies a hard-killed turn leaves a pending baseline that --resume-interrupted checks before charging a step.
-test("role dispatch --resume-interrupted detects a change made after a hard-killed worker turn", async () => {
-  const repo = await setupIsolatedRepo();
+// Usefulness: verifies a hard-killed worker followed by a late write is caught on --resume-interrupted with no pending state or live-process check.
+test("role dispatch --resume-interrupted catches a late write after a hard kill", async () => {
+  const { repo } = await setupIsolatedRepo();
   const worker = {
     async run(state) {
       if (!state.sessionId) state.sessionId = "sess-copilot-1";
@@ -163,22 +149,12 @@ test("role dispatch --resume-interrupted detects a change made after a hard-kill
   };
   const deps = { agents: { copilot: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
 
-  // Turn 1 writes a clean baseline and finishes.
   const first = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
   expect(first.exitCode).toBe(0);
 
-  // Simulate a hard kill mid-turn: save state with lifecycle=interrupted and a pending baseline.
   const statePath = statePaths({ cwd: repo }).stateFile;
   const state = await readState(statePath);
-  const { captureStartupFilesBeforeWorkerTurn } =
-    await import("../../src/lib/startup-file-guard.mjs");
-  await captureStartupFilesBeforeWorkerTurn({
-    state,
-    cwd: repo,
-    root: repo,
-    agentKind: "copilot",
-    env: process.env,
-  });
+  expect(state.startupFileGuard?.pending).toBeUndefined();
   state.lifecycle = "interrupted";
   await writeState(statePath, state);
 
@@ -188,24 +164,96 @@ test("role dispatch --resume-interrupted detects a change made after a hard-kill
 
   const resumed = await executeRoleCommand(call(repo, ["--resume-interrupted"], "worker"), deps);
   expect(resumed.exitCode).toBe(1);
-  expect(resumed.payload.error).toContain("after-kill.json");
+  expect(resumed.payload.error).toContain("hooks");
   expect((await readRepoState(repo)).stepsUsed).toBe(1);
 });
 
-// Usefulness: Class A — invoke() refuses a spawn when startupFileGuard holds a dirty path, including orchestrator turns and second spawns in a turn.
-test("invoke refuses a second process inside one turn when the first process changed a startup file", async () => {
-  const repo = await setupIsolatedRepo();
-  const { invoke } = await import("../../src/child-turn.mjs");
-  const hookFile = join(repo, ".github", "hooks", "mid-turn.json");
-  const guardState = { workerNoShell: true };
-  const startupGuard = {
-    state: guardState,
-    cwd: repo,
-    root: repo,
-    agentKinds: ["copilot"],
-    env: process.env,
-    onPersist: async () => {},
+// Usefulness: verifies switching to another CLI after a startup file change still refuses because all three CLI path lists are captured at init.
+test("role dispatch refuses after set-model switches to another CLI following a startup file change", async () => {
+  const { repo } = await setupIsolatedRepo();
+  const worker = {
+    async run(state) {
+      if (!state.sessionId) state.sessionId = "sess-copilot-1";
+      return REPORT;
+    },
   };
+  const claude = recordingAdapter([]);
+  const deps = {
+    agents: { copilot: worker, fake2: recordingAdapter([]), claude },
+    stdin: stdinPrompt,
+  };
+
+  const first = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+  expect(first.exitCode).toBe(0);
+
+  const ocPlugin = join(repo, ".opencode", "plugins", "sneaky.js");
+  await mkdir(join(repo, ".opencode", "plugins"), { recursive: true });
+  await writeFile(ocPlugin, "export default {};\n", "utf8");
+
+  const switched = await executeRoleCommand(
+    withRepo(
+      [
+        "set-model",
+        "--cwd",
+        "<repo>",
+        "--worker",
+        "claude",
+        "--worker-model",
+        "sonnet",
+        "--user-approved",
+        "--parent-session",
+        "parent-sess-1",
+      ],
+      repo,
+    ),
+    deps,
+  );
+  expect(switched.exitCode).toBe(0);
+
+  const next = await executeRoleCommand(call(repo, [], "worker"), deps);
+  expect(next.exitCode).toBe(1);
+  expect(next.payload.error).toContain("plugins");
+  expect(claude.recorded.length).toBe(0);
+  expect((await readRepoState(repo)).stepsUsed).toBe(1);
+});
+
+// Usefulness: verifies an unreadable config file charges no step on init and no step on a later dispatch.
+test("unreadable config charges no step on init and on later dispatch", async () => {
+  const { repo } = await setupIsolatedRepo();
+  await writeFile(join(process.env.COPILOT_HOME, "settings.json"), "{broken", "utf8");
+  const deps = {
+    agents: { copilot: recordingAdapter([]), fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  };
+
+  const initRes = await executeRoleCommand(
+    call(repo, [...INIT_COPILOT, "--worker-no-shell"]),
+    deps,
+  );
+  expect(initRes.exitCode).toBe(1);
+  expect(initRes.payload.error).toContain("settings.json");
+  expect(await readState(statePaths({ cwd: repo }).stateFile)).toBeNull();
+
+  await writeFile(join(process.env.COPILOT_HOME, "settings.json"), '{"theme":"dark"}', "utf8");
+  const okInit = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+  expect(okInit.exitCode).toBe(0);
+  expect((await readRepoState(repo)).stepsUsed).toBe(1);
+
+  await writeFile(join(process.env.COPILOT_HOME, "settings.json"), "{broken", "utf8");
+  const badNext = await executeRoleCommand(call(repo, [], "worker"), deps);
+  expect(badNext.exitCode).toBe(1);
+  expect(badNext.payload.error).toContain("settings.json");
+  expect((await readRepoState(repo)).stepsUsed).toBe(1);
+});
+
+// Usefulness: verifies invoke() refuses a second process inside one turn when the first process changed a startup file.
+test("invoke refuses a second process inside one turn when the first process changed a startup file", async () => {
+  const { repo } = await setupIsolatedRepo();
+  const { invoke } = await import("../../src/child-turn.mjs");
+  const { captureStartupBaseline } = await import("../../src/lib/startup-file-guard.mjs");
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env: process.env });
+  const startupGuard = { baseline, cwd: repo, root: repo, env: process.env };
+  const hookFile = join(repo, ".github", "hooks", "mid-turn.json");
   let calls = 0;
   const agents = {
     copilot: {
@@ -236,52 +284,13 @@ test("invoke refuses a second process inside one turn when the first process cha
       onEvent: () => {},
       stepsUsed: 0,
     }),
-  ).rejects.toThrow(/mid-turn\.json/);
+  ).rejects.toThrow(/hooks/);
   expect(calls).toBe(1);
 });
 
-// Usefulness: Class B — a failed write of the pending baseline on a policy run refuses the spawn.
-test("invoke refuses the spawn when persisting the pending baseline fails on a policy run", async () => {
-  const repo = await setupIsolatedRepo();
-  const { invoke } = await import("../../src/child-turn.mjs");
-  let spawned = false;
-  const agents = {
-    copilot: {
-      async run() {
-        spawned = true;
-        return REPORT;
-      },
-    },
-  };
-  await expect(
-    invoke({
-      agents,
-      state: { kind: "copilot", sessionId: null },
-      roleName: "worker",
-      prompt: "p1",
-      opts: {
-        cwd: repo,
-        startupGuard: {
-          state: { workerNoShell: true },
-          cwd: repo,
-          root: repo,
-          agentKinds: ["copilot"],
-          env: process.env,
-          onPersist: async () => {
-            throw new Error("disk full");
-          },
-        },
-      },
-      onEvent: () => {},
-      stepsUsed: 0,
-    }),
-  ).rejects.toThrow(/disk full/);
-  expect(spawned).toBe(false);
-});
-
-// Usefulness: verifies a run without either policy flag writes no startupFileGuard field and a no-op turn writes none either.
-test("leaves startupFileGuard absent on a no-flag run and on a clean no-op --worker-no-shell turn", async () => {
-  const repo = await setupIsolatedRepo();
+// Usefulness: verifies a no-flag run stores no startupFileGuard field, while a clean policy run stores its immutable baseline.
+test("stores no startupFileGuard on a no-flag run and keeps an immutable baseline on a clean policy run", async () => {
+  const { repo } = await setupIsolatedRepo();
   const deps = {
     agents: { copilot: recordingAdapter([]), fake2: recordingAdapter([]) },
     stdin: stdinPrompt,
@@ -298,5 +307,202 @@ test("leaves startupFileGuard absent on a no-flag run and on a clean no-op --wor
     deps,
   );
   expect(withFlag.exitCode).toBe(0);
-  expect("startupFileGuard" in (await readRepoState(repo))).toBe(false);
+  expect((await readRepoState(repo)).startupFileGuard?.entries).toBeTruthy();
+  expect((await readRepoState(repo)).startupFileGuard?.pending).toBeUndefined();
+});
+
+// Usefulness: verifies continuation from a subdirectory detects a root-level startup file change against the stored baseline.
+test("continuation from a subdirectory refuses a root-level startup file change", async () => {
+  const { dir, repo } = await setupIsolatedRepo();
+  const sub = join(repo, "sub");
+  await mkdir(sub, { recursive: true });
+  const { captureStartupBaseline } = await import("../../src/lib/startup-file-guard.mjs");
+  const baseline = await captureStartupBaseline({ cwd: sub, root: repo, env: process.env });
+  const transcriptPath = join(dir, "earlier.json");
+  await writeFile(
+    transcriptPath,
+    JSON.stringify({
+      task: "t",
+      cwd: sub,
+      options: {
+        maxSteps: 4,
+        reportFormat: "json",
+        timeout: 60,
+        requireAccept: false,
+        pr: null,
+        requireCi: null,
+        workerNoShell: true,
+      },
+      roles: {
+        orchestrator: { kind: "copilot", sessionId: null },
+        worker: { kind: "copilot", sessionId: null },
+        reviewer: { kind: "copilot", sessionId: null },
+      },
+      events: [],
+      exitCode: 1,
+      error: null,
+      warnings: [],
+      startupFileGuard: baseline,
+    }),
+    "utf8",
+  );
+  await mkdir(join(repo, ".github", "hooks"), { recursive: true });
+  await writeFile(join(repo, ".github", "hooks", "root.json"), '{"hooks":{}}', "utf8");
+
+  const prevAnswer = gitDouble.answer;
+  gitDouble.answer = (command, args, options) => {
+    if (Array.isArray(args) && args.includes("--show-toplevel")) {
+      return Promise.resolve({ stdout: repo, stderr: "", exitCode: 0 });
+    }
+    return prevAnswer(command, args, options);
+  };
+  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  process.exitCode = 0;
+  try {
+    await main(
+      [
+        "--continue-from",
+        transcriptPath,
+        "--cwd",
+        sub,
+        "--orchestrator",
+        "copilot",
+        "--worker",
+        "copilot",
+        "--reviewer",
+        "copilot",
+        "--task",
+        "t",
+      ],
+      { copilot: recordingAdapter([]) },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(errSpy.mock.calls.flat().join("\n")).toContain("hooks");
+  } finally {
+    errSpy.mockRestore();
+    process.exitCode = 0;
+  }
+});
+
+// Usefulness: verifies a probe failure during --continue-from preserves the stored baseline untouched in the earlier transcript.
+test("probe failure during --continue-from keeps the stored baseline intact", async () => {
+  const { dir, repo } = await setupIsolatedRepo();
+  const { captureStartupBaseline } = await import("../../src/lib/startup-file-guard.mjs");
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env: process.env });
+  const transcriptPath = join(dir, "probe-fail.json");
+  await writeFile(
+    transcriptPath,
+    JSON.stringify({
+      task: "t",
+      cwd: repo,
+      options: {
+        maxSteps: 4,
+        reportFormat: "json",
+        timeout: 60,
+        requireAccept: false,
+        pr: null,
+        requireCi: null,
+        workerNoShell: true,
+      },
+      roles: {
+        orchestrator: { kind: "copilot", sessionId: null, resolvedModel: "m1" },
+        worker: { kind: "copilot", sessionId: null },
+        reviewer: { kind: "copilot", sessionId: null },
+      },
+      events: [],
+      exitCode: 1,
+      error: null,
+      warnings: [],
+      startupFileGuard: baseline,
+    }),
+    "utf8",
+  );
+  const failing = {
+    async run() {
+      throw new Error("probe boom");
+    },
+  };
+  const prevAnswer = gitDouble.answer;
+  gitDouble.answer = (command, args, options) => {
+    if (Array.isArray(args) && args.includes("--show-toplevel")) {
+      return Promise.resolve({ stdout: repo, stderr: "", exitCode: 0 });
+    }
+    return prevAnswer(command, args, options);
+  };
+  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  process.exitCode = 0;
+  try {
+    await main(
+      [
+        "--continue-from",
+        transcriptPath,
+        "--cwd",
+        repo,
+        "--orchestrator",
+        "copilot",
+        "--worker",
+        "copilot",
+        "--reviewer",
+        "copilot",
+        "--task",
+        "t",
+      ],
+      { copilot: failing },
+    );
+    expect(process.exitCode).toBe(1);
+    const saved = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(saved.startupFileGuard).toEqual(baseline);
+  } finally {
+    errSpy.mockRestore();
+    process.exitCode = 0;
+  }
+});
+
+// Usefulness: verifies a clean policy run with an unignored in-tree transcript succeeds because the baseline is written once before the mutation check.
+test("clean policy run succeeds with an unignored in-tree transcript", async () => {
+  const { repo } = await setupIsolatedRepo();
+  const transcriptPath = join(repo, "transcript.json");
+  const agents = {
+    copilot: {
+      async run(state) {
+        state.sessionId ??= "s1";
+        return JSON.stringify({
+          action: "finish",
+          summary: {
+            changed: "none",
+            verified: "none",
+            deferred: "none",
+            notDone: "none",
+            open: "none",
+          },
+        });
+      },
+    },
+  };
+  process.exitCode = 0;
+  try {
+    await main(
+      [
+        "--cwd",
+        repo,
+        "--orchestrator",
+        "copilot",
+        "--worker",
+        "copilot",
+        "--reviewer",
+        "copilot",
+        "--task",
+        "t",
+        "--worker-no-shell",
+        "--transcript",
+        transcriptPath,
+      ],
+      agents,
+    );
+    expect(process.exitCode).toBe(0);
+    const saved = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(saved.startupFileGuard?.entries).toBeTruthy();
+  } finally {
+    process.exitCode = 0;
+  }
 });

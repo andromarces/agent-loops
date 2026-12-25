@@ -33,7 +33,10 @@ import {
 } from "./lib/gate.mjs";
 import { withMutationCheck } from "./lib/snapshot.mjs";
 import { readTopLevel } from "./lib/git-read.mjs";
-import { checkStartupFilesBeforeTurn } from "./lib/startup-file-guard.mjs";
+import {
+  captureStartupBaseline,
+  checkStartupFilesAgainstBaseline,
+} from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
@@ -173,9 +176,9 @@ export async function runLoop(options) {
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
     // browser tools through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
-    // Persisted startup file guard state from `--continue-from`, and callback to save updates (ADR 0317).
+    // Immutable startup-file baseline loaded from `--continue-from` or captured before start (ADR 0317).
     startupFileGuard = null,
-    onStartupFileGuardChange = null,
+    onStartupFileGuardInit = null,
     // The configured session prompt-byte bound (ADR 0255). Null disables it.
     sessionPromptBytes = null,
     mode = null,
@@ -199,27 +202,16 @@ export async function runLoop(options) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
-  const guardState = {
-    ...(workerNoShell ? { workerNoShell: true } : {}),
-    ...(workerNoBrowser ? { workerNoBrowser: true } : {}),
-    ...(startupFileGuard ? { startupFileGuard } : {}),
-  };
   const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
   let startupGuard = null;
   if (guardPolicyActive) {
     const top = await readTopLevel(cwd, { signal });
     const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
-    const agentKinds = [worker?.kind, reviewer?.kind, orchestrator?.kind].filter(Boolean);
-    startupGuard = {
-      state: guardState,
-      cwd,
-      root,
-      agentKinds,
-      canSettlePending: true,
-      onPersist: async (value) => {
-        await onStartupFileGuardChange?.(value);
-      },
-    };
+    const baseline = startupFileGuard ?? (await captureStartupBaseline({ cwd, root }));
+    if (!startupFileGuard) {
+      await onStartupFileGuardInit?.(baseline);
+    }
+    startupGuard = { baseline, cwd, root };
   }
   let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
   let workerTimeoutStreak = 0;
@@ -520,21 +512,25 @@ export async function runLoop(options) {
       if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
       taskIssueChanged = issueTracker.field();
     }
-    // Check recorded startup file changes before charging a step or spawning any child (ADR 0317).
-    let startupCheck;
-    try {
-      startupCheck = await checkStartupFilesBeforeTurn({ state: guardState, roleName });
-    } catch (err) {
-      const reason = errorLine(err);
-      onEvent({ type: "refusal", reason, stepsUsed });
-      return stopLoop(1, { reason });
-    }
-    if (startupCheck.stateChanged) {
-      await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
-    }
-    if (startupCheck.refused) {
-      onEvent({ type: "refusal", reason: startupCheck.error, stepsUsed });
-      return stopLoop(1, { reason: startupCheck.error });
+    // Compare startup files against the immutable baseline before charging a step or spawning (ADR 0317).
+    if (startupGuard) {
+      let startupCheck;
+      try {
+        startupCheck = await checkStartupFilesAgainstBaseline({
+          baseline: startupGuard.baseline,
+          cwd: startupGuard.cwd,
+          root: startupGuard.root,
+          roleName,
+        });
+      } catch (err) {
+        const reason = errorLine(err);
+        onEvent({ type: "refusal", reason, stepsUsed });
+        return stopLoop(1, { reason });
+      }
+      if (startupCheck.refused) {
+        onEvent({ type: "refusal", reason: startupCheck.error, stepsUsed });
+        return stopLoop(1, { reason: startupCheck.error });
+      }
     }
     stepsUsed += 1;
     const sendWorkerNote =
@@ -597,13 +593,7 @@ export async function runLoop(options) {
           onEvent({ type, role: roleName, [key]: evidence[field], fatal: true, stepsUsed });
         }
       }
-      if (isWorkerDispatch && (workerNoShell || workerNoBrowser || startupFileGuard !== null)) {
-        await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
-      }
       throw err;
-    }
-    if (isWorkerDispatch && (workerNoShell || workerNoBrowser || startupFileGuard !== null)) {
-      await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
     }
     if (sendWorkerNote) {
       workerNotePending = false;
