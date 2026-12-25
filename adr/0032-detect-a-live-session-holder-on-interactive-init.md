@@ -109,4 +109,5 @@ Andro Marces
   - Test: `tests/role/index.init.test.mjs`
   - Test: `tests/lib/continuation.test.mjs`
   - Test: `tests/lib/command-line.test.mjs`
+- [Pull request #2554: Record the Windows orphan and held-session probes](https://github.com/andromarces/agent-loops/pull/2554)
 - [ADR Index](README.md)

@@ -88,4 +88,5 @@ Andro Marces
 - [ADR 0032: Detect a live session holder on interactive init, keep the headless gap](0032-detect-a-live-session-holder-on-interactive-init.md)
 - [ADR 0033: Cancel a run on SIGINT and escalate on a second SIGINT](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)
 - Implementation: `refuseHeldSessions` in `src/lib/command-line.mjs`, `readProcessCommands` in `src/lib/process-ancestry.mjs`, the call in `src/cli.mjs`, and `dispatchLocked` in `src/role/dispatch.mjs`. Documented in [Continue a run](../docs/reference/usage.md#continue-a-run) and [Recovery after compaction or restart](../docs/orchestrator-instructions.md#recovery-after-compaction-or-restart).
+- [Pull request #2554: Record the Windows orphan and held-session probes](https://github.com/andromarces/agent-loops/pull/2554)
 - [ADR Index](README.md)
