@@ -609,6 +609,32 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
+// Usefulness: verifies #2513 review — a package alias removed during the first optional-root lookup is refused.
+test("a package alias removed during the first optional-root lookup is refused", async () => {
+  const base = await scratch();
+  const tempRoot = join(base, "temproot");
+  const bunTemp = join(base, "bun-temp-root");
+  await mkdir(join(tempRoot, ...BUNX_LAYOUT, "pkg"), { recursive: true });
+  await mkdir(bunTemp, { recursive: true });
+  const layoutLink = join(base, "linkedlayout");
+  await symlink(join(tempRoot, BUNX_LAYOUT[0]), layoutLink, LINK_TYPE);
+  const viaLink = join(layoutLink, ...BUNX_LAYOUT.slice(1), "pkg");
+  await mkdir(viaLink, { recursive: true });
+  const roots = { bunx: [tempRoot], yarn: [tempRoot], bunTemp };
+  expect(isEphemeralPackageRoot(viaLink, process.platform, roots), "before").toBe(true);
+
+  let removed = false;
+  realpathMock.fail = (path) => {
+    if (!removed && path.startsWith(bunTemp)) {
+      renameSync(layoutLink, join(base, "renamedlayout"));
+      removed = true;
+    }
+    return false;
+  };
+  expect(isEphemeralPackageRoot(viaLink, process.platform, roots), "during").toBe(true);
+  realpathMock.fail = null;
+});
+
 // Usefulness: verifies #1077 — a link spelling of a runner layout that is renamed away as the first canonicalization starts still refuses, because an earlier look saw the link, while a missing stable path stays accepted.
 test("a link spelling that vanishes before the first canonicalization is refused", async () => {
   const base = await scratch();

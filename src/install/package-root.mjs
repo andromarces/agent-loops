@@ -413,15 +413,15 @@ const EPHEMERAL = { kind: "ephemeral" };
 function packageRootRefusal(packageRoot, platform, tempRoots) {
   const failures = { unreadable: null };
   if (tempRoots.invalid === true) return EPHEMERAL;
+  // `isEphemeralPackageRoot` also looks at each prefix of the package root once, before the first
+  // canonicalization. It refuses when a prefix that this look saw is missing at the second check.
+  const seen = presentPrefixes(packageRoot, platform);
   // The optional roots only add matches. Their own failures are dropped, so they cannot refuse a
   // package root or name a folder in another refusal.
   const bunTemp = tempRoots.bunTemp ? optionalRootSpellings(tempRoots.bunTemp, platform) : [];
   const bunWindowsTemps = (tempRoots.bunWindowsTemps ?? []).flatMap((root) =>
     optionalRootSpellings(root, platform),
   );
-  // `isEphemeralPackageRoot` also looks at each prefix of the package root once, before the first
-  // canonicalization. It refuses when a prefix that this look saw is missing at the second check.
-  const seen = presentPrefixes(packageRoot, platform);
   // `isEphemeralPackageRoot` takes the canonical path of the package root first, before it reads the
   // temporary roots. It accepts the path only when that canonical path is among the spellings of the
   // first check. A second check must give the same spellings. A rename or delete that lands after
