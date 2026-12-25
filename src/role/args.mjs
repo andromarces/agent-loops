@@ -343,6 +343,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     sessionPromptBytes: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    userApproved: false,
     verbose: false,
     timeoutProvided: false,
     help: false,
@@ -410,6 +411,10 @@ export function parseRoleArgsWithOperations(argv, operations) {
 
         case "--worker-no-browser":
           args.workerNoBrowser = true;
+          return true;
+
+        case "--user-approved":
+          args.userApproved = true;
           return true;
 
         case "--no-copy-local-files":
@@ -490,6 +495,12 @@ export function rejectMisplacedFlags(args, operation) {
   }
   if (operation !== "overlap" && args.base !== null) {
     throw new RoleError(`--base is only valid for overlap, not ${operation}.`);
+  }
+  if (operation !== "set-model" && args.userApproved) {
+    throw new RoleError("--user-approved is only valid for set-model.");
+  }
+  if (operation === "set-model" && args.userApproved && args.reviewerModel !== null) {
+    throw new RoleError("--user-approved is only valid with --worker-model.");
   }
   if (operation === "overlap") {
     const allowed = new Set(["--cwd", "--base", "--verbose", "--help", "-h"]);

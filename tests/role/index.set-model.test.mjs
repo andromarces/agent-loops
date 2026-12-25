@@ -1095,3 +1095,112 @@ test("set-model refuses a worker model change when a later turn has no refusedMo
   expect(refused.payload.error).toContain("completed a turn");
   expect(await readRepoState(repo)).toEqual(before);
 });
+
+// Usefulness: verifies #2518 — a user-approved worker model change after an ok turn clears the
+// worker session, keeps reviewer session, steps, turns, and PR, and starts the next worker turn
+// with the init task in a new session.
+test("set-model accepts a user-approved worker change after an ok turn and restarts its session", async () => {
+  const seen = [];
+  const worker = recordingAdapter([]);
+  worker.run = async (state, prompt) => {
+    seen.push({ model: state.model, incomingSessionId: state.sessionId, prompt });
+    if (state.sessionId === null) state.sessionId = `worker-${seen.length}`;
+    return REPORT;
+  };
+  const reviewer = recordingAdapter([]);
+  reviewer.run = async (state) => {
+    state.sessionId ??= "reviewer-session";
+    return ACCEPT;
+  };
+  const agents = { fake1: worker, fake2: reviewer };
+  const { repo } = await startRun({
+    initFlags: ["--worker-model", "gpt-6.1", "--reviewer-model", "gpt-6.1"],
+    agents,
+  });
+  expect((await reviewerTurn(repo, agents)).exitCode).toBe(0);
+  expect(
+    (
+      await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+        agents,
+        stdin: stdinPrompt,
+      })
+    ).exitCode,
+  ).toBe(0);
+  const paths = statePaths({ cwd: repo });
+  const seeded = await readRepoState(repo);
+  seeded.pr = { number: 77, url: "https://github.com/o/r/pull/77" };
+  await writeState(paths.stateFile, seeded);
+  const before = await readRepoState(repo);
+  expect(
+    before.turns.filter((turn) => turn.role === "worker").some((turn) => turn.status === "ok"),
+  ).toBe(true);
+
+  const result = await executeRoleCommand(
+    withRepo(setModelArgv("--worker-model", "gpt-6.1-sol", "--user-approved"), repo),
+    { agents },
+  );
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toEqual({
+    status: "ok",
+    lifecycle: "active",
+    role: "worker",
+    model: "gpt-6.1-sol",
+    previousModel: "gpt-6.1",
+  });
+
+  const changed = await readRepoState(repo);
+  expect(changed.roles.worker).toMatchObject({ model: "gpt-6.1-sol", sessionId: null });
+  expect(changed.roles.reviewer.sessionId).toBe(before.roles.reviewer.sessionId);
+  expect(changed.stepsUsed).toBe(before.stepsUsed);
+  expect(changed.turns).toEqual(before.turns);
+  expect(changed.pr).toEqual(before.pr);
+  expect(changed.modelChanges).toEqual([
+    { role: "worker", from: "gpt-6.1", to: "gpt-6.1-sol", at: expect.any(String) },
+  ]);
+
+  const next = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(next.exitCode).toBe(0);
+  const last = seen.at(-1);
+  expect(last).toMatchObject({ model: "gpt-6.1-sol", incomingSessionId: null });
+  expect(last.prompt).toContain("Init task:");
+});
+
+// Usefulness: verifies #2518 — without --user-approved the existing refusal stays in force after an ok worker turn.
+test("set-model refuses a worker change after an ok turn without --user-approved", async () => {
+  const { repo, agents } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"] });
+  const before = await readRepoState(repo);
+  const refused = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("completed a turn");
+  expect(await readRepoState(repo)).toEqual(before);
+});
+
+// Usefulness: verifies #2518 — --user-approved is refused with --reviewer-model through the misplaced-flag path.
+test("set-model refuses --user-approved with --reviewer-model", async () => {
+  const { repo, agents } = await startRun({ initFlags: ["--reviewer-model", "gpt-6.1"] });
+  const before = await readRepoState(repo);
+  const refused = await setModelOn(
+    repo,
+    agents,
+    "--reviewer-model",
+    "gpt-6.1-sol",
+    "--user-approved",
+  );
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("--user-approved is only valid with --worker-model");
+  expect(await readRepoState(repo)).toEqual(before);
+});
+
+// Usefulness: verifies #2518 — --user-approved is refused on operations other than set-model through the misplaced-flag path.
+test("dispatch refuses --user-approved outside set-model", async () => {
+  const { repo, agents } = await startRun();
+  const refused = await executeRoleCommand(
+    withRepo(["dispatch", "--role", "worker", "--cwd", "<repo>", "--user-approved"], repo),
+    { agents, stdin: stdinPrompt },
+  );
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("--user-approved is only valid for set-model");
+});

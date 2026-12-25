@@ -1,0 +1,70 @@
+# 0313. Let the parent switch the worker model after an approved no-progress turn
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes
+[ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md).
+The replaced parts, for a worker with an `ok` turn and an approved change, are:
+
+- Decision 3's rule that the role has no `ok` entry in `turns`, for the approved worker path.
+- Decision 5's rule that the stored session id of the role stays, for that path.
+- Alternative 2's rejection of replacing the model of a role with an `ok` turn, for that path.
+- The consequence that a model rejected after an `ok` turn is not covered, for that worker path.
+
+Every other decision, consequence, and alternative of ADR 0070 stays in force.
+
+## Date
+
+2026-12-25
+
+## Context
+
+Issue #2518 observed a worker model that kept answering but made no progress.
+Each turn ended with `status: "ok"`, so the worker model exceptions of
+[ADR 0070](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md),
+[ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md),
+and [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md) did not open.
+The parent aborted the run and lost the reviewer session and turn history.
+
+## Decision
+
+1. **Explicit approval flag.** `role set-model` accepts `--user-approved` only with `--worker-model`.
+   The flag is refused with `--reviewer-model` and on every other operation through the misplaced-flag path.
+2. **Approved worker reset.** With `--user-approved`, `set-model --worker-model` accepts a change after any `ok` worker turn.
+   It clears the worker session id and session markers, as the existing worker exception does.
+   The next worker turn starts a new session with the init task.
+3. **Keep the other refusals.** A run that is not `active`, a run with no turn history, a reviewer change, and the same call without the flag stay refused.
+   An unchanged model stays an idempotent success with no state write.
+4. **Keep run state.** The reviewer session, `stepsUsed`, the turn history, and the declared PR stay unchanged.
+5. **Parent rule.** A worker turn that ends `ok` with an unchanged `workTree.head` and a clean work tree is unproven when the prompt asked for a change.
+   After two such turns in a row, the parent asks the user about a model change.
+   The parent passes `--user-approved` only after the user approves.
+
+## Consequences
+
+- An approved worker model change no longer needs abort and a new run.
+- The reviewer keeps its session and the run keeps its history.
+- The flag needs user approval, so an automatic loop cannot split a worker conversation without that approval.
+- The unchanged-head rule gives the parent a stop condition before more no-progress turns.
+
+## Alternatives
+
+1. **Allow any worker model change after an `ok` turn without approval.** Not taken. It would split a normal worker conversation.
+2. **Detect no-progress turns in the runtime.** Not taken. The runtime cannot prove that no code change means no progress.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2518: Let the parent switch the worker model when an ok worker stops making progress](https://github.com/andromarces/agent-loops/issues/2518)
+- [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
+- [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md)
+- Implementation: `src/role/index.mjs`, `src/role/args.mjs`, `src/help.mjs`, `docs/orchestrator/blockers-and-terminal-states.md`, `docs/reference/role.md`
+- [ADR Index](README.md)

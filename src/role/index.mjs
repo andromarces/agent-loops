@@ -355,7 +355,8 @@ async function refreshLocal(args, { signal } = {}) {
  * accepts. The worker is another exception: when its latest turn failed with `refusedModel` after an
  * earlier `ok` turn, or with `transient: "no-route"` with or without one, a changed model clears its
  * session id, so the next worker turn starts a new session with the init task. The reviewer session,
- * the step count, and the turn history stay.
+ * the step count, and the turn history stay. A changed `--worker-model` with `--user-approved`
+ * also clears the worker session after an `ok` worker turn, when the user approved the change.
  */
 async function setModel(args, { agents = {} } = {}) {
   rejectMisplacedFlags(args, "set-model");
@@ -421,10 +422,15 @@ async function setModel(args, { agents = {} } = {}) {
         latestTurn?.status === "error" &&
         latestTurn.transient === "no-route";
       const afterWorkerException = afterWorkerModelRefusal || afterWorkerNoRoute;
+      // An explicit user approval lets the parent switch the worker model after an ok turn that
+      // made no progress. The new session starts with the init task, like the other worker exception.
+      const afterApprovedWorkerReset =
+        roleName === "worker" && args.userApproved === true && workerHasOkTurn;
       if (
         roleTurns === null ||
         (!afterProviderSafetyRefusal &&
           !afterWorkerException &&
+          !afterApprovedWorkerReset &&
           roleTurns.some((turn) => turn.status === "ok"))
       ) {
         throw new RoleError(
@@ -490,10 +496,10 @@ async function setModel(args, { agents = {} } = {}) {
         delete state.reviewerWorkspaceWrite;
       }
       // The role keeps its stored session id, which is `null` or unconfirmed after a refused first
-      // turn. A successful change on the provider-safety path or the worker model-refusal path
+      // turn. A successful change on the provider-safety path or a worker exception path
       // starts a new session, so the old id, its unconfirmed mark, and a replaced-conversation mark
       // go. A CLI change reaches this path only, so the new CLI never resumes the old CLI's session.
-      if (afterProviderSafetyRefusal || afterWorkerException) {
+      if (afterProviderSafetyRefusal || afterWorkerException || afterApprovedWorkerReset) {
         role.sessionId = null;
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;
