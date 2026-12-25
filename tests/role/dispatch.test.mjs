@@ -10,6 +10,12 @@ import { afterEach, expect, vi } from "vite-plus/test";
 const gitDouble = vi.hoisted(() => ({ answer: null }));
 // Counts the top-level and common-directory reads of one init dispatch.
 const gitReads = vi.hoisted(() => ({ topLevel: 0, commonDir: 0 }));
+// Passes through, so one case can name the stamp that the turn child record receives.
+vi.mock("../../src/lib/process-identity.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, recordedStartTime: vi.fn(real.recordedStartTime) };
+});
+
 vi.mock("execa", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -28,6 +34,7 @@ vi.mock("execa", async (importOriginal) => {
 
 import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
+import { recordedStartTime } from "../../src/lib/process-identity.mjs";
 import { reviewedState, snapshot } from "../../src/lib/snapshot.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
 import { ExecError } from "../../src/lib/exec.mjs";
@@ -41,6 +48,7 @@ import {
   newRunRepo,
   readRepoState,
   recordingAdapter,
+  WORKER_REPLY,
   repos,
   setup,
   stdinPrompt,
@@ -1184,4 +1192,29 @@ test("a timed-out turn keeps timedOut out of the role envelope and state file", 
   const state = JSON.parse(text);
   expect(state.lastResult).not.toHaveProperty("timedOut");
   expect(state.turns.at(-1)).not.toHaveProperty("timedOut");
+});
+
+// Usefulness: verifies the turn child record takes the writer stamp, namespace-only form included,
+// and not the start-time read, so a recovery of another namespace keeps the turn directory.
+test("the recorded turn child holds the writer stamp", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  vi.mocked(recordedStartTime).mockResolvedValueOnce("linux-pidns:4026531836");
+  let child;
+  const worker = recordingAdapter([
+    async (_state, _prompt, options) => {
+      // The adapter reports the turn directory before its CLI, as `runAgent` does.
+      await options.onTurnTmpdir({ dir: "turn" });
+      await options.onTurnChild(process.pid);
+      child = (await readRepoState(repo)).lastDispatch.turnTmpdir.child;
+      return WORKER_REPLY;
+    },
+  ]);
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(child).toEqual({ pid: process.pid, startTime: "linux-pidns:4026531836" });
 });

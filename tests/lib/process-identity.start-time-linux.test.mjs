@@ -31,6 +31,14 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   }),
 }));
 
+// The loop child of `spawnHeadless` is this double, so no case starts a process.
+vi.mock("execa", async (importOriginal) => ({
+  ...(await importOriginal()),
+  execa: vi.fn(() =>
+    Object.assign(Promise.resolve({ exitCode: 0, failed: false }), { pid: process.pid }),
+  ),
+}));
+
 vi.mock("node:child_process", () => ({
   execFile: vi.fn(() => {
     throw new Error("the Linux source must not spawn");
@@ -497,4 +505,64 @@ test.each([
   const lockFile = await lockWith(recorded, await deadPid());
 
   await expect(withStateLock(lockFile, async () => "ran")).resolves.toBe("ran");
+});
+
+// Usefulness: verifies the loop child that a batch spawns carries the namespace, so a supervisor of
+// another namespace does not read a running child as dead.
+test("a batch loop child under an ancestor /proc view records the PID namespace", async () => {
+  setAncestorProc();
+  const { spawnHeadless } = await import("../../src/batch/worker.mjs");
+  const dir = await trackedTempDir("child-linux-", dirs);
+
+  const child = await spawnHeadless({ args: [], cwd: dir, logPath: join(dir, "log") });
+
+  expect(child.startTime).toBe(`linux-pidns:${NAMESPACE}`);
+});
+
+// Usefulness: verifies the batch claim, which another batch reads to decide whether its owner runs,
+// carries the namespace.
+test("a batch claim under an ancestor /proc view records the PID namespace", async () => {
+  setAncestorProc();
+  const { createLoopLauncher } = await import("../../src/batch/launch.mjs");
+  const { batchPaths } = await import("../../src/batch/store.mjs");
+  const root = await trackedTempDir("claim-linux-", dirs);
+  const paths = batchPaths(root);
+  let claim;
+  const { launchIssue } = createLoopLauncher({
+    runsRoot: root,
+    batchId: "b",
+    paths,
+    prepared: { repoKey: "rk", repo: root, workTreeRoot: root },
+    loops: new Map([[1, { issue: 1, kind: "task", text: "t", attempts: 0 }]]),
+    changeLoop: async () => true,
+    // The claim is held here. The throw ends the launch before any child.
+    createWorkTree: async () => {
+      claim = JSON.parse(await realFs.readFile(paths.claim("rk", 1), "utf8"));
+      throw new Error("stop after the claim");
+    },
+  });
+
+  await launchIssue(1);
+
+  expect(claim.startTime).toBe(`linux-pidns:${NAMESPACE}`);
+});
+
+// Usefulness: verifies the body-lock event log names the same holder stamp as the lock content.
+test("a body-lock event under an ancestor /proc view records the PID namespace", async () => {
+  setAncestorProc();
+  const { holdBodyLock } = await import("../../src/lib/body-lock.mjs");
+  vi.stubEnv("AGENT_LOOP_BODY_LOCKS_ROOT", await trackedTempDir("body-linux-", dirs));
+  const holders = [];
+
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 1,
+    waitSeconds: 10,
+    signal: new AbortController().signal,
+    recordEvent: (_event, holder) => holders.push(holder),
+  });
+  await lock.release();
+  vi.unstubAllEnvs();
+
+  expect(holders[0]?.startTime).toBe(`linux-pidns:${NAMESPACE}`);
 });

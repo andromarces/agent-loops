@@ -103,7 +103,7 @@ export async function withControlGate(
 }
 
 /**
- * Creates one supervisor lease for a live run. The process start stamp makes a reused pid read as
+ * Creates one supervisor lease for a live run. A start-time stamp makes a reused pid read as
  * dead. Returns the lease path.
  */
 export async function createSupervisorLease({ paths, batchId, pid = process.pid }) {

@@ -107,8 +107,9 @@ function memoizeRead(read, isValid) {
 // the owner pid) alike. It proves that the namespace of the mounter equals the namespace of
 // this process, and nothing more: it does not prove that `pid` in /proc is the lock owner
 // (that is the stamp comparison), and it does not cover a kernel that lacks NSpid.
-// A missing NSpid line, an unreadable status, and any other form give no stamp, and the
-// owner reads as alive (the pid-only check).
+// A missing NSpid line, an unreadable status, and any other form give no `linux-proc` stamp.
+// A writer then records the namespace alone (`recordedStartTime`), or no stamp, and a reader
+// of its namespace reads a live pid as alive.
 const ownProcView = memoizeRead(
   async () => {
     const status = await readFile("/proc/self/status", "utf8");
@@ -351,9 +352,10 @@ function startTimesDiffer(recorded, current) {
  * before the pid probe. So does any such valid stamp when the reader cannot read its own namespace.
  * A dead pid reads as dead, and a live pid reads as dead only on a valid stamp pair of one kind
  * that differs. Every other live pid reads as alive, with no recorded stamp, an invalid stamp, or a
- * kind mismatch. A `linux-pidns` stamp never names another process. A null current read reads as alive only while the pid is still alive on a second
- * pid probe: a pid that is gone then reads dead, so a reused pid that ends during the stamp read
- * frees the lock. known-limit: step 1 never takes a lock over, even when its owner is dead.
+ * kind mismatch. A `linux-pidns` stamp never names another process. A null current read reads as
+ * alive only while the pid is still alive on a second pid probe: a pid that is gone then reads dead,
+ * so a reused pid that ends during the stamp read frees the lock.
+ * known-limit: step 1 never takes a lock over, even when its owner is dead.
  */
 export async function ownerAlive(owner, cache) {
   const recorded = parseStamp(owner.startTime);
@@ -374,7 +376,7 @@ export async function ownerAlive(owner, cache) {
     return false;
   }
   if (typeof owner.startTime !== "string") {
-    // An older version, or an owner with no readable stamp of its own, leaves no recorded stamp.
+    // An older version, or an owner with no readable start time or namespace, records no stamp.
     return true;
   }
   // Without a cache, the own stamp is memoized after a good read, so a lock of this process needs

@@ -50,8 +50,8 @@ export async function holdBodyLock({
   const deadline = Date.now() + waitSeconds * 1000;
   let waiting = false;
 
-  // The holder fields that the log records. The start time is memoized by `ownRecordedStartTime` after the
-  // acquisition already read it, so this costs no extra query.
+  // The holder fields that the log records. The acquisition already read the start time, which
+  // `ownRecordedStartTime` keeps, so this costs no extra query.
   const holder = async (nonce) => ({
     lockFile,
     repo,
