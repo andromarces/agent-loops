@@ -1061,7 +1061,7 @@ test("only non-review-only prompts carry the accepted-note worker rule", () => {
 // prompt omits them while every mode that can dispatch a worker keeps them (issues #2465, #2544).
 test("only non-review-only prompts tell the parent to close a finding class with the worker", () => {
   const rule =
-    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, and give the same sentence in the next reviewer prompt. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
+    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
   const reviewOnly = initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" });
   for (const fragment of [
     "first valid reject",
@@ -1070,6 +1070,7 @@ test("only non-review-only prompts tell the parent to close a finding class with
     "what counts, what does not",
     "that worker prompt",
     "same sentence",
+    "worker report before that review",
     "The bound",
     "an acceptance item, a weakened guard",
     "false statement in the change",

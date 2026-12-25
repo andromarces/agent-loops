@@ -2207,8 +2207,8 @@ test("the instructions and the headless prompt share the repeated-reject rule", 
     );
   }
   const rule =
-    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, and give the same sentence in the next reviewer prompt. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
-  expect(prompt).toContain(rule);
+    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in conclusion. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
+  expect(prompt.replaceAll("`", "")).toContain(rule);
   const core = (await readFile(instructionsPath, "utf8")).replaceAll("`", "");
   expect(core.split(/\r?\n\r?\n/)).toContain(
     `The rest of this paragraph applies to work-first and review-first only. ${rule}`,
