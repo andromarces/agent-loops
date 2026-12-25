@@ -76,6 +76,7 @@ UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270 (build 26320), Node v2
 
 - [Issue #2128: The Windows sleep assertion helper exits at once when spawned detached](https://github.com/andromarces/agent-loops/issues/2128)
 - [PR #2129: Hold the Windows sleep assertion through an attached helper](https://github.com/andromarces/agent-loops/pull/2129)
+- [Pull request #2576: docs(adr): record the Windows console event probes](https://github.com/andromarces/agent-loops/pull/2576)
 - Supersedes (partially): [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md)
 - [ADR 0280: State the current Windows sleep helper test](0280-state-the-current-windows-sleep-helper-test.md)
 - Implementation: `holdSleepAssertion` in `src/lib/sleep-assertion.mjs`

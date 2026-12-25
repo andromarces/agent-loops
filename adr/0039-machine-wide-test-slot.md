@@ -60,6 +60,7 @@ Andro Marces
 ## Links
 
 - [Pull request #849](https://github.com/andromarces/agent-loops/pull/849)
+- [Pull request #2576: docs(adr): record the Windows console event probes](https://github.com/andromarces/agent-loops/pull/2576)
 - [Issue #847](https://github.com/andromarces/agent-loops/issues/847)
 - [Issue #848](https://github.com/andromarces/agent-loops/issues/848)
 - [ADR 0046: Default the test slot count to one](0046-default-the-test-slot-count-to-one.md)

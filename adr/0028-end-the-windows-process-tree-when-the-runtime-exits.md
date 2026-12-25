@@ -87,5 +87,6 @@ Andro Marces
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
 - [Pull request #2554: Record the Windows orphan and held-session probes](https://github.com/andromarces/agent-loops/pull/2554)
+- [Pull request #2576: docs(adr): record the Windows console event probes](https://github.com/andromarces/agent-loops/pull/2576)
 - Implementation: `killTreeOnExit` in `src/lib/exec-tree.mjs`, called directly in `src/lib/exec.mjs` (`exec` and `execBounded`), `tests/setup-tmpdir.test.mjs`, and `tests/lib/sigint.test.mjs`. Other modules reach it through `exec` and `execBounded`: `src/lib/checks/gh-api.mjs` (`runGh`), `src/lib/snapshot.mjs`, `src/lib/test-cmd.mjs`, and `src/lib/test-slot.mjs`. The test is in `tests/lib/exec-tree.test.mjs`
 - [ADR Index](README.md)
