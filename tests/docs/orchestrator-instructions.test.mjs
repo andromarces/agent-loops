@@ -2193,7 +2193,8 @@ test("the instructions and the headless prompt share the tool-cache open rule", 
 // Usefulness: verifies the interactive instructions and the headless prompt state the same
 // repeated-reject rule, so a parent in either path restates the blocker bar or asks the maintainer
 // after two rejects of one finding class, and never narrows the bar for a guard or a normal-use
-// regression (issue #1194).
+// regression (issue #1194). The core file is read alone for the first-reject paragraph, so the
+// work-first and review-first condition heads the bound rule in that copy (issue #2544).
 test("the instructions and the headless prompt share the repeated-reject rule", async () => {
   const { instructions, prompt } = await readParentTexts();
   for (const [name, text] of Object.entries({ instructions, prompt })) {
@@ -2204,10 +2205,14 @@ test("the instructions and the headless prompt share the repeated-reject rule", 
     expect(flat, name).toContain(
       "Never narrow the bar for a weakened existing guard or a regression on an input in normal use.",
     );
-    expect(flat.toLowerCase(), name).toContain(
-      "after a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn.",
-    );
   }
+  const rule =
+    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, and give the same sentence in the next reviewer prompt. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
+  expect(prompt).toContain(rule);
+  const core = (await readFile(instructionsPath, "utf8")).replaceAll("`", "");
+  expect(core.split(/\r?\n\r?\n/)).toContain(
+    `The rest of this paragraph applies to work-first and review-first only. ${rule}`,
+  );
 });
 
 // Usefulness: verifies the reviewer rule and both parent copies state the same classification bar.

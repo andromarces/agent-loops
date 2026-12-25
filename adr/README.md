@@ -248,3 +248,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0315 — [Close a finding class at the first valid reject](0315-close-a-finding-class-at-the-first-valid-reject.md) — accepted
 - 0316 — [Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md) — partially-superseded — Partially superseded by [ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md).
 - 0317 — [Refuse later turns after a startup file change on policy runs](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md) — accepted
+- 0323 — [State the bound of an open-ended finding class at its first valid reject](0323-state-the-bound-of-an-open-ended-finding-class.md) — accepted
