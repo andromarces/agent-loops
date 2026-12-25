@@ -737,21 +737,25 @@ export async function runLoop(options) {
  * records no session id.
  *
  * An adapter sets `conversationReplaced` when a resume ran the turn in a new conversation, which
- * never received `instructions`. The turn is read-only, so a rerun repeats no edit: it carries the
- * instructions before the same prompt, and its answer replaces the one the instructionless
- * conversation gave. Each call has its own mutation check, so an edit of the first call is
+ * a later prompt reaches without `instructions`. The turn is read-only, so a rerun repeats no edit:
+ * the rerun of a later prompt carries the instructions before that prompt, and the answer of a rerun
+ * replaces the one that the first call gave. Each call has its own mutation check, so an edit of the first call is
  * detected before the rerun can restore it. The earlier turns of the old conversation are lost.
  * One replacement rerun only (ADR 0016). A context-limit failure of any of these calls has its own
  * single retry (ADR 0255).
  *
- * A replacement conversation whose prompt holds no worker result also gets the checkpoint of the
- * latest worker report, from `getWorkerCheckpoint`, which returns null when no report exists. A
- * first prompt of a session with no id, or with a carried mark, holds it from the start.
+ * The checkpoint condition: `getWorkerCheckpoint` has a report, and returns null without one, and
+ * its read succeeds. Under it, the rerun of a prompt that holds no worker result carries the
+ * checkpoint. A first prompt already holds the instructions, so it is rerun only to add the
+ * checkpoint. A first prompt to a session with no id, or with a carried mark, goes to a
+ * conversation known to be new: it holds the checkpoint under the same condition, is otherwise the
+ * instructions alone, and is never rerun as a replacement.
  *
  * A failed turn leaves the mark on a state that holds a session id whose conversation has not
  * received its replacement text, and every other exit leaves none. A call delivers its text when
- * the adapter returns. A plain prompt that another conversation answered is not delivered. After a
- * call that lands in another conversation, the prompt-byte sum holds that call alone (ADR 0325).
+ * the adapter returns. A plain prompt that another conversation answered is not delivered, unless
+ * the resumed conversation was known to be new before the call. After a call that lands in another conversation, the
+ * prompt-byte sum holds that call's prompt, and each further call there adds its prompt (ADR 0325).
  * @param {object} options
  */
 function createOrchestratorAdapter({
@@ -825,7 +829,7 @@ function createOrchestratorAdapter({
       // It is read before the call, because an adapter clears it at the start of a turn.
       const carriedReplaced = state.conversationReplaced === true;
       delete state.conversationReplaced;
-      // A first prompt to a conversation known to be new before the call takes the report.
+      // For a conversation known to be new, the first prompt is the replacement text.
       const knownNew = p === instructions && (carriedReplaced || !state.sessionId);
       // True while a replaced conversation has not received its replacement text.
       let pending = carriedReplaced || (knownNew && hasWorkerReport());
@@ -842,7 +846,7 @@ function createOrchestratorAdapter({
           landed = state.conversationReplaced === true;
           delete state.conversationReplaced;
           if (landed) settleSessionPromptBytes(state, byteLength(text));
-          if (returned) pending = landed && text === p;
+          if (returned) pending = landed && text === p && !knownNew;
           else pending ||= landed;
         }
       };
@@ -882,7 +886,7 @@ function createOrchestratorAdapter({
         throwIfCanceled(opts.signal, "orchestrator");
         if (landed && !contextLimitRetryUsed && !knownNew) {
           const checkpoint = holdsWorkerResult ? null : await workerCheckpoint();
-          // A first prompt already holds the instructions, so only a report earns its rerun.
+          // A first prompt already holds the instructions, so only a checkpoint earns its rerun.
           if (p !== instructions || checkpoint !== null) {
             logWarn(
               "orchestrator: conversation was replaced; rerunning the turn with its instructions",

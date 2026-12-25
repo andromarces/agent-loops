@@ -308,7 +308,7 @@ A `pr-undeclared` event records the PR that a worker turn opened and the runtime
 
 A `pr-declared` event records the PR that the runtime resolved after a worker turn of a run with no `--pr` and no `--require-ci`. It carries `pr` and `stepsUsed` (ADR 0043, ADR 0045). A continuation of a declared run emits the same event with `restored: true`, except for a same-PR compare (ADR 0186). The runtime resolves the PR from Git and GitHub state only, and applies the `--require-ci` gate to that PR at finish (ADR 0045). The run ends through a reviewer accept with passing required checks, and a finish is refused while a check fails or is pending. The orchestrator instructions, "A headless task whose worker opens the PR", list the states that leave a run undeclared.
 
-A `worker-report` event records, in a continued run, the latest worker report of the earlier run: its `conclusion`, `blockers`, and `deferred`, redacted. A later continuation reads it for a replaced orchestrator conversation (ADR 0325).
+A `worker-report` event records, in a continued run, the latest worker report of the earlier run, when one exists: its `conclusion`, `blockers`, and `deferred`, redacted. A later continuation reads it for the worker checkpoint of a new orchestrator conversation (ADR 0325).
 
 A `local-files` event records the paths the init copy of local files copied, found existing, and skipped, by name only, with no file content (ADR 0018, ADR 0277).
 

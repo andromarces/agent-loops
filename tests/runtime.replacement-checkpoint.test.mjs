@@ -480,7 +480,25 @@ const ROWS = [
     "mark, no report, other id, late cancel",
     CARRIED_NO_REPORT,
     [lateCancel(other())],
-    { sent: ["prompt"], sum: [0], id: "b", mark: true },
+    { sent: ["prompt"], sum: [0], id: "b" },
+  ],
+  [
+    "mark, no report, other id, mutation",
+    CARRIED_NO_REPORT,
+    [mutation(other())],
+    { sent: ["prompt"], sum: [0], id: "b" },
+  ],
+  [
+    "mark, failed read, other id, late cancel",
+    { ...CARRIED, readError: {} },
+    [lateCancel(other())],
+    { sent: ["prompt"], sum: [0], id: "b" },
+  ],
+  [
+    "mark, failed read, other id, mutation",
+    { ...CARRIED, readError: {} },
+    [mutation(other())],
+    { sent: ["prompt"], sum: [0], id: "b" },
   ],
   ["first, same id", PRESENT, [same()], { sent: ["prompt"], sum: ["base", 0] }],
   [

@@ -391,7 +391,7 @@ async function loadContinuation({
       carryEarlierEvents(events, earlier);
     }
     // A model change clears the role record and a separate transcript holds no earlier event, so
-    // the report is recorded before any step that can fail (ADR 0325).
+    // the report is recorded here, and a run that fails later still writes it (ADR 0325).
     if (options.transcript && earlierWorkerReport) {
       events.push({
         type: "worker-report",
