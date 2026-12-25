@@ -177,27 +177,55 @@ let base;
 beforeAll(async () => {
   repo = await newRepo();
   bases.push(repo);
-  base = await currentBranch(repo);
-  await addAdr(repo, "0001-first.md");
-  await addAdr(repo, "0002-second.md");
+  const [baseSha, name] = (
+    await execa("git", ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"], { cwd: repo })
+  ).stdout.split("\n");
+  base = name;
   remote = await mkdtemp(join(tmpdir(), "adr-remote-"));
   await execa("git", ["init", "--bare", remote]);
   await addResolvableOrigin(repo, remote);
-  await execa("git", ["push", "-u", "origin", base], { cwd: repo });
-  await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: repo });
+  // One fast-import builds the base and feature commits. One push serves every branch.
+  const message = (text) => {
+    const line = `${text}\n`;
+    return [`data ${Buffer.byteLength(line)}`, line];
+  };
+  const adrFile = (file) => [`M 100644 inline "adr/${file}"`, "data 6", "# ADR\n"];
+  const stream = [
+    `commit refs/heads/${base}`,
+    "mark :1",
+    "author test <test@example.com> 1700000000 +0000",
+    "committer test <test@example.com> 1700000000 +0000",
+    ...message("add 0001-first.md"),
+    `from ${baseSha}`,
+    ...adrFile("0001-first.md"),
+    `commit refs/heads/${base}`,
+    "mark :2",
+    "author test <test@example.com> 1700000000 +0000",
+    "committer test <test@example.com> 1700000000 +0000",
+    ...message("add 0002-second.md"),
+    "from :1",
+    ...adrFile("0002-second.md"),
+    "commit refs/heads/feature-a",
+    "mark :3",
+    "author test <test@example.com> 1700000000 +0000",
+    "committer test <test@example.com> 1700000000 +0000",
+    ...message("add 0005-five.md"),
+    "from :2",
+    ...adrFile("0005-five.md"),
+    "commit refs/heads/feature-b",
+    "mark :4",
+    "author test <test@example.com> 1700000000 +0000",
+    "committer test <test@example.com> 1700000000 +0000",
+    ...message("add 0009-nine.md"),
+    "from :2",
+    ...adrFile("0009-nine.md"),
+  ].join("\n");
+  await execa("git", ["fast-import"], { cwd: repo, input: `${stream}\n` });
+  await execa("git", ["reset", "--hard", "-q"], { cwd: repo });
+  await execa("git", ["push", "-q", "origin", base, "feature-a", "feature-b"], { cwd: repo });
   await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`], {
     cwd: repo,
   });
-  for (const [branch, file] of [
-    ["feature-a", "0005-five.md"],
-    ["feature-b", "0009-nine.md"],
-  ]) {
-    await execa("git", ["checkout", "-q", base], { cwd: repo });
-    await execa("git", ["checkout", "-q", "-b", branch], { cwd: repo });
-    await addAdr(repo, file);
-    await execa("git", ["push", "origin", branch], { cwd: repo });
-  }
-  await execa("git", ["checkout", "-q", base], { cwd: repo });
 });
 
 afterAll(async () => {
