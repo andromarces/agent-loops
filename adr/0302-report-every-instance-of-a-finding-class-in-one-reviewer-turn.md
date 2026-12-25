@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0315](0315-close-a-finding-class-at-the-first-valid-reject.md). The replaced part is decision 4's second-reject timing. Decision 4's other content stays in force: the worker closes every instance in one turn, the mode conditions, and the interactive instructions naming `work-first` and `review-first`. Decisions 1 to 3 stay in force.
 
 ## Supersedes
 
