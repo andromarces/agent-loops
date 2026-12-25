@@ -1092,13 +1092,23 @@ test("the re-read check restores a lost non-empty line and ignores a lost separa
   }
 });
 
-// Usefulness: issue #2540 — an appended separator never stands in for a lost blank line of the
-// first read, and a lost separator alone causes no second write.
+// Usefulness: issue #2540 — the re-read is aligned with the written lines, so an appended separator
+// is never taken for a lost blank line of the first read, nor the reverse, after one or more losses.
 test("the first-read check leaves out the appended separators", async () => {
   const head = ["Intro", "", "## Earlier", "- last"];
+  const short = ["Intro", "", "- old"];
   const section = ["", "## New"];
-  const dropIntroBlank = (eol) => (text) => text.replace(`Intro${eol}${eol}`, `Intro${eol}`);
-  const dropBlankBeforeNew = (eol) => (text) => text.replace(`${eol}${eol}## New`, `${eol}## New`);
+  const twoRows = ["", "## New", "", "- new"];
+  const drop =
+    (...pairs) =>
+    (eol) =>
+    (text) =>
+      pairs.reduce(
+        (result, [from, to]) => result.replace(from.replaceAll("|", eol), to.replaceAll("|", eol)),
+        text,
+      );
+  const dropIntroBlank = drop(["Intro||", "Intro|"]);
+  const dropBlankBeforeNew = drop(["||## New", "|## New"]);
   const cases = [
     {
       label: "original blank lost",
@@ -1106,7 +1116,7 @@ test("the first-read check leaves out the appended separators", async () => {
       lines: section,
       change: dropIntroBlank,
       expected: ["Intro", "## Earlier", "- last", "", "## New", "", ""],
-      lost: 2,
+      lost: [2],
     },
     {
       label: "separator lost",
@@ -1119,7 +1129,7 @@ test("the first-read check leaves out the appended separators", async () => {
       label: "nothing lost",
       initial: [...head, ""],
       lines: section,
-      change: () => (text) => text,
+      change: drop(),
       expected: [...head, "", "## New", ""],
     },
     {
@@ -1128,7 +1138,7 @@ test("the first-read check leaves out the appended separators", async () => {
       lines: section,
       change: dropBlankBeforeNew,
       expected: [...head, "## New", "", ""],
-      lost: 5,
+      lost: [5],
     },
     {
       label: "no separator, original blank lost",
@@ -1136,21 +1146,68 @@ test("the first-read check leaves out the appended separators", async () => {
       lines: ["## New"],
       change: dropIntroBlank,
       expected: ["Intro", "## Earlier", "- last", "## New", "", ""],
-      lost: 2,
+      lost: [2],
+    },
+    {
+      label: "original blank and appended row lost",
+      initial: [...short, ""],
+      lines: twoRows,
+      change: drop(["Intro||", "Intro|"], ["## New|", ""]),
+      expected: ["Intro", "- old", "", "", "- new", "", "## New", ""],
+      lost: [2],
+      rows: ["## New"],
+    },
+    {
+      label: "first-read row and separator lost",
+      initial: [...short, ""],
+      lines: section,
+      change: drop(["- old||", ""]),
+      expected: ["Intro", "", "## New", "- old", ""],
+      lost: [3],
+    },
+    {
+      label: "whole append lost",
+      initial: [...short, ""],
+      lines: twoRows,
+      change: (eol) => () => [...short, ""].join(eol),
+      expected: [...short, "## New", "- new", ""],
+      rows: ["## New", "- new"],
+    },
+    {
+      label: "appended row lost, separator kept",
+      initial: [...short, ""],
+      lines: section,
+      change: drop(["## New|", ""]),
+      expected: [...short, "", "## New", ""],
+      rows: ["## New"],
+    },
+    {
+      label: "another writer added a blank line and a row",
+      initial: [...short, ""],
+      lines: section,
+      change: (eol) => (text) => `${text}${eol}theirs${eol}`,
+      expected: [...short, "", "## New", "", "theirs", ""],
     },
   ];
   for (const eol of ["\n", "\r\n"]) {
-    for (const { label, initial, lines, change, expected, lost } of cases) {
+    for (const { label, initial, lines, change, expected, lost = [], rows = [] } of cases) {
       const name = `${label} ${JSON.stringify(eol)}`;
       const { gh, body, editCalls } = fakeGh(initial.join(eol), { edits: [change(eol)] });
       const errors = captureErrors();
       const result = await appendSharedBody({ ...APPEND_OPTIONS, lines, gh });
-      expect(result, name).toMatchObject({ ok: true, restored: Boolean(lost) });
+      const restored = lost.length + rows.length > 0;
+      expect(result, name).toMatchObject({ ok: true, restored });
       expect(body(), name).toBe(expected.join(eol));
-      expect(editCalls(), name).toHaveLength(lost ? 2 : 1);
-      const log = errors.join(" ");
-      if (lost) expect(log, name).toContain(`missing line ${lost} of the first read`);
-      else expect(log, name).not.toMatch(/re-read is missing/);
+      expect(editCalls(), name).toHaveLength(restored ? 2 : 1);
+      const log = errors.join("\n");
+      expect(
+        [...log.matchAll(/missing line (\d+) of the first read/g)].map((match) => Number(match[1])),
+        name,
+      ).toEqual(lost);
+      expect(
+        [...log.matchAll(/missing the appended line: (.*)/g)].map((match) => match[1].trimEnd()),
+        name,
+      ).toEqual(rows);
       vi.restoreAllMocks();
     }
   }
