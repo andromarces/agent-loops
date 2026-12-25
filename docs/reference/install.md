@@ -65,7 +65,8 @@ change. With `TERM=xterm-256color`, the checkbox list ran: the arrows, Space,
 and Enter wrote or removed the checked set, Ctrl+C exited 130, and Ctrl+D exited
 1, both with no file change
 ([run](https://github.com/andromarces/agent-loops/actions/runs/51847993026)).
-iTerm2 3.7.10 is not covered: a macOS first-open dialog blocked its launch.
+No iTerm2 3.7.10 case ran, and each captured launch timeout shows the macOS
+first-open dialog on screen.
 
 `install` detects the harness CLIs on `PATH`, preselects them, and writes the
 entry point and guard for each selected harness. It is interactive; pass
