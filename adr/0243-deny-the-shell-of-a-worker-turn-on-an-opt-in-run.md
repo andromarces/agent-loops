@@ -62,6 +62,20 @@ Each probe ran on Windows 11 on 2026-12-14 under the temporary directory, with o
   - A combined probe with `--deny-tool shell --excluded-tools lsp` left the marker absent and settled the `powershell` call with `Permission to run this tool was denied due to the following rules: shell`; the session reported the shell denied and the LSP tool unavailable.
 - **Codex and agy.** `codex --help` (codex-cli 0.178.0-alpha.5) lists sandbox modes and config overrides and no tool-deny switch, and `agy --help` (1.5.30) lists `--sandbox`, `--mode`, and `--settings` and no tool-deny switch. No denial was probed for either, so both are refused.
 
+### macOS probe record (2026-12-25)
+
+Each probe ran on macOS 27.4 (build 26D5036l) in a disposable directory outside every repository.
+The file to read held one random nonce.
+Each probe asked to run `echo probe` and to read that file.
+
+- **Claude Code 2.1.358 (`haiku`, resolved to `claude-haiku-5-5`).** The current adapter list holds the same 13 names: `Bash,PowerShell,EnterWorktree,ExitWorktree,Monitor,Task,LSP,CronCreate,ScheduleWakeup,Workflow,PublishPlugin,DesignSync,RemoteTrigger`. The count is 13, with no difference from the documented list. Both runs passed `--permission-mode bypassPermissions`. Only the denial flag differed.
+- **Claude control (no `--disallowedTools`).** `Bash` was present in the init tool list (29 tools). The shell command ran and printed `probe`. The file read returned the nonce.
+- **Claude denied (`--disallowedTools` with those 13 names).** None of the 13 names appeared in the init tool list (22 tools). A `Bash` tool call returned `No such tool available: Bash. Bash is disabled for this session, in subagents as well as here.` The file read returned the nonce.
+- **Copilot CLI 1.0.130-9 (`claude-haiku-4.5`).** Each run used `-s --no-ask-user --output-format json`. The control added only the scoped rule `--allow-tool 'shell(echo:*)'` for the shell. The control used no `--allow-all-tools` and no `COPILOT_ALLOW_ALL`. The denied run passed `--deny-tool shell --excluded-tools lsp` from the current adapter source.
+- **Copilot control (no denial flags).** The `bash` call ran and printed `probe`. The `view` read returned the nonce. The configured `lsp` tool was called. The marker server process started and wrote the marker file. The marker server did not speak the LSP protocol, so the `lsp` call ended with an initialization timeout.
+- **Copilot denied (`--deny-tool shell --excluded-tools lsp`).** The `bash` call failed with code `denied` and rule `shell`. The `view` read returned the nonce. A tool search found no `lsp` tool. The marker file stayed absent.
+- **LSP setup limit.** A project `.github/lsp.json` in the disposable directory was listed by `copilot lsp list`. The `lsp` tool was not exposed to the model in that run. A temporary config home set through `COPILOT_HOME` with a user-level `lsp-config.json` exposed the tool. No user file changed. The control and denied runs used that temporary config home.
+
 ## Tool classification
 
 The tool list of the `init` event on Claude Code 2.1.346 held 34 built-in tools beside the MCP tools. A tool is on the deny list when it lets the model run a program or command of its choice, or when it triggers a command the operator configured, such as a worktree hook. A tool whose only helper is a fixed program that the CLI chooses, with model data as arguments, is not a process-launch tool and stays allowed. A tool whose purpose the CLI did not describe was denied rather than allowed, so a name that can run a command on the operator's host never survives a version change by omission.
