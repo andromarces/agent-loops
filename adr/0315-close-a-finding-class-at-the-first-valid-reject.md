@@ -44,4 +44,6 @@ Andro Marces
 - [Pull request #2529: Close a finding class at the first valid reject](https://github.com/andromarces/agent-loops/pull/2529)
 - [Issue #710: Live evidence for the finding-class rule](https://github.com/andromarces/agent-loops/issues/710)
 - [ADR 0302](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md)
+- Code: `docs/orchestrator-instructions.md` and `src/prompts/orchestrator.mjs`
+- Tests: `tests/docs/orchestrator-instructions.test.mjs` and `tests/prompts/orchestrator.test.mjs`
 - [ADR Index](README.md)
