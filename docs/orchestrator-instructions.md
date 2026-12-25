@@ -403,7 +403,8 @@ of this file.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
   blocked, interrupted, or halted; a step limit stops it; a CLI refuses a role model;
   `declare-pr` runs; a dispatch envelope has `status: "error"`, `transient`,
-  or `refusal`; or before you abort over a refused `--cwd`.
+  or `refusal`; an `ok` worker turn left `workTree.head` unchanged and the work tree clean although the prompt asked for a change;
+  or before you abort over a refused `--cwd`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
   when `--cwd` is a linked work tree or the task needs ignored main-work-tree reference
   data, or on `localFilesDiffer` or `localSourceChangedInTurn`.

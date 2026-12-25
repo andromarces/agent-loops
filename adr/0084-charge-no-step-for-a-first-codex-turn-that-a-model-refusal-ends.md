@@ -12,6 +12,8 @@ Partially supersedes [ADR 0014: Extend the step budget of a live interactive run
 
 Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The superseded parts are decision 1's Codex-only adapter scope, the consequence that only Codex marks `refusedModel`, and alternative 2's rejection because only Codex has a sourced refusal message. Every other decision and consequence of ADR 0070, ADR 0008, and ADR 0014 remains in force.
 
+Partially superseded by [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md). The replaced part is alternative 3's rule that the parent must ask the user for a valid model after a refused model, when a same-CLI fallback worker model is named in the invocation. Every other decision, consequence, and alternative of ADR 0084 stays in force.
+
 ## Date
 
 2026-11-06

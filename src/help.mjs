@@ -288,16 +288,17 @@ Role operations:
                                 --worker-model or --reviewer-model (exactly one).
                                 --reviewer <cli> with --reviewer-model changes the
                                 reviewer CLI, and --reviewer-effort sets its effort; an
-                                omitted effort clears it. The new CLI
+                                omitted effort clears it. --user-approved with
+                                --worker-model allows a user-approved change after an
+                                ok worker turn. The new CLI
                                 must be supported, and its model and effort valid. A
                                 first turn that a recognized model refusal ends
                                 charges no step. A successful change on the reviewer
-                                path or the worker exception starts a new session with
-                                the init task; a later worker turn with neither class
-                                closes the worker exception, and a run with no ok
-                                worker turn keeps its present rule for refusedModel.
-                                Needs the stored --parent-session id. Refuses a role with an
-                                ok turn otherwise.
+                                path or a worker exception starts a new session with
+                                the init task. A run with no ok worker turn keeps its
+                                present rule for refusedModel. Needs the stored
+                                --parent-session id. Without --user-approved, a role
+                                with an ok turn is refused otherwise.
   wait-checks                   Wait for the required checks on --pr to settle, inside
                                 --timeout seconds, and print their states with a
                                 timedOut flag. The bound starts at command entry
