@@ -227,10 +227,11 @@ the selected agent settings, and the optional `--test-cmd`, `--timeout`, and
 The batch does not pass `--pr` or `--require-ci` on a first launch. The headless runtime
 declares the pull request that the worker opens and gates the finish on it, as
 [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) and
-[ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) state. The exception is a PR whose base has
-unreadable required-check sources: the runtime leaves it undeclared and compares its head at
-finish ([ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)). The
-batch never approves, merges, comments on, or labels a pull request. A review accept and
+[ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) state. The
+exception is a PR that the runtime leaves undeclared because the pre-declaration read reports
+that the rulesets cannot be read (`rulesets-unreadable`): the runtime compares its head at
+finish ([ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)).
+The batch never approves, merges, comments on, or labels a pull request. A review accept and
 the required checks remain the completion decision.
 
 ### 5. Loop slots are separate from the test slot

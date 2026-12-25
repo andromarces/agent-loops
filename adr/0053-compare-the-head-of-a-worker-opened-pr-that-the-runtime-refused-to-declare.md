@@ -6,7 +6,7 @@ accepted
 
 Partially supersedes [ADR 0052: Verify the PR head in a headless run without the required-check gate](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md). This ADR replaces decision 6 (scope) and alternative 1 (apply the compare to the undeclared worker-opened PR, deferred). Decisions 1 to 5 of ADR 0052 hold.
 
-Partially supersedes [ADR 0045: Gate the finish of a headless run on the PR that its runtime declares](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md). For a PR that the runtime leaves undeclared because the required-check sources are unreadable, this ADR replaces two consequences of ADR 0045: the gated finish of a worker-opened PR, and the `unresolvedCompare` marker rule of a failed declaration. Decisions 1 to 5 and the other consequences of ADR 0045 hold.
+Partially supersedes [ADR 0045: Gate the finish of a headless run on the PR that its runtime declares](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md). For a PR that the runtime leaves undeclared because the pre-declaration read reports that the rulesets cannot be read (`rulesets-unreadable`), this ADR replaces two consequences of ADR 0045: the gated finish of a worker-opened PR, and the `unresolvedCompare` marker rule of a failed declaration. Decisions 1 to 5 and the other consequences of ADR 0045 hold.
 
 ## Date
 

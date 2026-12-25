@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md). For a PR that the runtime leaves undeclared because the required-check sources are unreadable, ADR 0053 replaces two consequences: the gated finish of a worker-opened PR, and the `unresolvedCompare` marker rule of a failed declaration. Decisions 1 to 5 and the other consequences remain in force.
+Partially superseded by [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md). For a PR that the runtime leaves undeclared because the pre-declaration read reports that the rulesets cannot be read (`rulesets-unreadable`), ADR 0053 replaces two consequences: the gated finish of a worker-opened PR, and the `unresolvedCompare` marker rule of a failed declaration. Decisions 1 to 5 and the other consequences remain in force.
 
 Partially supersedes [ADR 0043: Let the headless runtime declare the PR that a worker opens](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md). This ADR replaces decision 5 of ADR 0043 and the finish consequences that follow from it. Every other decision of ADR 0043 holds.
 
@@ -26,9 +26,9 @@ ADR 0043 made a headless run with neither `--pr` nor `--require-ci` declare the 
 
 ## Consequences
 
-- A headless task whose worker opens a PR ends through a gated finish after a reviewer accept with passing required checks. A failing or pending required check keeps the finish refused. Superseded for a PR that the runtime left undeclared because the required-check sources are unreadable: [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) compares its head at finish.
+- A headless task whose worker opens a PR ends through a gated finish after a reviewer accept with passing required checks. A failing or pending required check keeps the finish refused. Superseded for a PR that the runtime leaves undeclared because the pre-declaration read reports that the rulesets cannot be read (`rulesets-unreadable`): [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) compares its head at finish.
 - A repository whose gate cannot read the rulesets (issue #301) still refuses every finish of a declared run. A base branch with no required check passes the gate and emits `no-required-checks`.
-- A run whose declaration fails stays undeclared and keeps the `unresolvedCompare` marker rule. Superseded for a PR that the runtime left undeclared because the required-check sources are unreadable: [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) compares its head at finish.
+- A run whose declaration fails stays undeclared and keeps the `unresolvedCompare` marker rule. Superseded for a PR that the runtime leaves undeclared because the pre-declaration read reports that the rulesets cannot be read (`rulesets-unreadable`): [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) compares its head at finish.
 - A declared run needs a reviewer turn after the last worker turn before it can finish, and each such turn costs a step.
 
 ## Alternatives
