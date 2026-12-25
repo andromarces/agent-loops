@@ -2865,8 +2865,8 @@ test("the dispatch error replies state the parent action for a quota stop", asyn
   expectRule(rule, /after a switch/i, /uncommitted edits/i, /next worker prompt says so/i);
 });
 
-// Usefulness: verifies issue #2543: each copy of the set-model signal list names quotaExhausted on
-// its own, so a revert of one copy fails here.
+// Usefulness: verifies issue #2543: each copy of the set-model signal list, the turn entry fields,
+// and the error envelope field names quotaExhausted on its own, so a revert of one copy fails here.
 test.each([
   [
     "the same-CLI command",
@@ -2904,6 +2904,24 @@ test.each([
     "- A model change on the same CLI",
     /latest turn has[^.]*`quotaExhausted`/,
   ],
+  [
+    "the run history entry sentence",
+    "docs/orchestrator/run-history.md",
+    "A turn that a quota stop ended",
+    /holds `quotaExhausted: true`/,
+  ],
+  [
+    "the turn entry field list",
+    "docs/reference/role.md",
+    "- Every run keeps a turn history",
+    /each with[^.]*`quotaExhausted: true` after a quota stop/,
+  ],
+  [
+    "the error envelope paragraph",
+    "docs/reference/role.md",
+    "An agy or OpenCode error envelope",
+    /can carry `quotaExhausted: true`, when the CLI account has no quota left/,
+  ],
 ])("%s names quotaExhausted", async (_name, path, start, rule) => {
   const line = (await readRepoFile(path))
     .split(/\r?\n/)
@@ -2920,13 +2938,16 @@ test.each([
 });
 
 // Usefulness: verifies issue #2543: the architecture reference names the two covered signals, the
-// known gaps, and that an absent field proves nothing.
+// known gaps, that an absent field proves nothing, and which marks a quota event and another error
+// do not get.
 test("the architecture reference states the quota signals and gaps", async () => {
   const text = (await readRepoFile("docs/reference/architecture.md")).replace(/\s+/g, " ");
   expectRule(text, /agy/, /RESOURCE_EXHAUSTED/, /`retryable`/, /`quotaExhausted`/);
   expectRule(text, /OpenCode/, /provider\.quota/, /`quotaExhausted`/);
   expectRule(text, /Codex, Claude Code, and Copilot/, /known gap/i);
   expectRule(text, /absent `quotaExhausted`/i, /proves nothing/i);
+  expectRule(text, /`provider\.quota` event/, /plain rate limit get no `transient`/);
+  expectRule(text, /Any other error gets no `"connection"` mark/);
 });
 
 // Usefulness: verifies issue #2543: the usage reference states the headless quota line.
