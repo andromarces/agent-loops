@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -927,30 +928,56 @@ test("selects only enabled or installed marketplace plugins and refuses work-tre
   }
 });
 
-// Usefulness: verifies one entry function guards every plugin directory source (env vars, install records, OpenCode configs) with source-specific remedies that clear the refusal, while fixed container roots containing the work tree still start.
+// Usefulness: verifies start refusal applies only to settings/marketplace/install-record/OpenCode-config plugins, env-var plugin dirs start and refuse on edit, tilde expands while bare relative CLAUDE_CODE_PLUGIN_DIRS entries are skipped, and fixed container roots still start.
 test("guards every plugin dir source with clearing remedies and allows fixed container roots", async () => {
-  // Env-var sources: CLAUDE_CODE_PLUGIN_DIRS and CLAUDE_CODE_PLUGIN_SEED_DIR.
+  // Env-var sources (CLAUDE_CODE_PLUGIN_DIRS, CLAUDE_CODE_PLUGIN_SEED_DIR): start even when
+  // containing the work tree, then refuse on file edit.
   for (const envVar of ["CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_SEED_DIR"]) {
     const { repo, env } = await makeTempEnv();
     const realRepo = await realpath(repo);
-    const badEnv = { ...env, [envVar]: realRepo };
-    let err;
-    try {
-      await captureStartupBaseline({ cwd: repo, root: repo, env: badEnv });
-    } catch (e) {
-      err = e;
-    }
-    expect(err, envVar).toBeInstanceOf(StartupFileGuardError);
-    expect(err.message).toContain(envVar);
-    expect(err.message).toContain(realRepo);
-    expect(err.message).toMatch(/remove .* from/i);
-    expect(err.message).toMatch(/work tree outside/i);
-    // Stated remedy: removing the path from the env var clears the refusal.
-    const cleanEnv = { ...env };
-    delete cleanEnv[envVar];
-    await expect(
-      captureStartupBaseline({ cwd: repo, root: repo, env: cleanEnv }),
-    ).resolves.toBeTruthy();
+    const seedFile = join(repo, "seed-file.txt");
+    await writeFile(seedFile, "v1\n", "utf8");
+    const envWithRepo = { ...env, [envVar]: realRepo };
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env: envWithRepo });
+    await writeFile(seedFile, "v2\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({
+      baseline,
+      cwd: repo,
+      root: repo,
+      env: envWithRepo,
+    });
+    expect(check.refused, `${envVar} edit refuses`).toBe(true);
+    expect(check.paths, `${envVar} names dir`).toContain(realRepo);
+  }
+
+  // CLAUDE_CODE_PLUGIN_DIRS expands ~/ to HOME and skips bare relative entries.
+  {
+    const { repo, home, env } = await makeTempEnv();
+    const tildeDir = join(home, "tilde-plugin");
+    const relDir = join(repo, "rel-plugin");
+    await Promise.all([mkdir(tildeDir, { recursive: true }), mkdir(relDir, { recursive: true })]);
+    await Promise.all([
+      writeFile(join(tildeDir, "index.js"), "v1\n", "utf8"),
+      writeFile(join(relDir, "index.js"), "v1\n", "utf8"),
+    ]);
+    const delim = process.platform === "win32" ? ";" : ":";
+    const pathEnv = { ...env, CLAUDE_CODE_PLUGIN_DIRS: `~/tilde-plugin${delim}./rel-plugin` };
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env: pathEnv });
+    await writeFile(join(relDir, "index.js"), "v2\n", "utf8");
+    expect(
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env: pathEnv }))
+        .refused,
+      "relative CLAUDE_CODE_PLUGIN_DIRS entry skipped",
+    ).toBe(false);
+    await writeFile(join(tildeDir, "index.js"), "v2\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({
+      baseline,
+      cwd: repo,
+      root: repo,
+      env: pathEnv,
+    });
+    expect(check.refused, "tilde CLAUDE_CODE_PLUGIN_DIRS entry covered").toBe(true);
+    expect(check.paths).toContain(await realpath(tildeDir));
   }
 
   // OpenCode config sources: project, ancestor, and user config.
@@ -1045,9 +1072,8 @@ test("guards every plugin dir source with clearing remedies and allows fixed con
   }
 });
 
-// Usefulness: verifies plugin directory digests skip .git (file or directory) so commits in a linked work tree do not refuse while editing a plugin file in the primary checkout does.
+// Usefulness: verifies plugin directory digests skip .git (file or directory) during linked work tree commits, OpenCode tools/ dirs do NOT skip .git, and repository-settings relative marketplace sources resolve against primary checkout for Claude Code and work tree root for Copilot.
 test("skips .git in plugin directory digests during linked work tree commits", async () => {
-  const { execFileSync } = await import("node:child_process");
   const { base, repo, env } = await makeTempEnv();
   const realRepo = await realpath(repo);
   const linked = join(base, "linked-wt");
@@ -1057,21 +1083,67 @@ test("skips .git in plugin directory digests during linked work tree commits", a
   git(["config", "user.name", "Test"], repo);
   await mkdir(join(repo, ".plugin"), { recursive: true });
   await mkdir(join(repo, ".github", "copilot"), { recursive: true });
+  await mkdir(join(repo, "claude-rel-mkt", ".claude-plugin"), { recursive: true });
+  await mkdir(join(repo, "claude-rel-mkt", "plugins", "cp"), { recursive: true });
+  await mkdir(join(repo, "claude-file-mkt", ".claude-plugin"), { recursive: true });
+  await mkdir(join(repo, "claude-file-mkt", "plugins", "fp"), { recursive: true });
   await writeFile(join(repo, "plugin-file.js"), "export const v = 1;\n", "utf8");
+  await writeFile(join(repo, "claude-rel-mkt", "plugins", "cp", "index.js"), "v1\n", "utf8");
+  await writeFile(join(repo, "claude-file-mkt", "plugins", "fp", "index.js"), "v1\n", "utf8");
   await writeFile(
     join(repo, ".plugin", "marketplace.json"),
     JSON.stringify({ name: "local", plugins: [{ name: "wt-plugin", source: "./" }] }),
+    "utf8",
+  );
+  await writeFile(
+    join(repo, "claude-rel-mkt", ".claude-plugin", "marketplace.json"),
+    JSON.stringify({ name: "cmkt", plugins: [{ name: "cp", source: "./plugins/cp" }] }),
+    "utf8",
+  );
+  await writeFile(
+    join(repo, "claude-file-mkt", ".claude-plugin", "marketplace.json"),
+    JSON.stringify({ name: "fmkt", plugins: [{ name: "fp", source: "./plugins/fp" }] }),
     "utf8",
   );
   git(["add", "."], repo);
   git(["commit", "-m", "init"], repo);
   git(["worktree", "add", "-b", "wt", linked], repo);
   await mkdir(join(linked, ".github", "copilot"), { recursive: true });
+  await mkdir(join(linked, ".claude"), { recursive: true });
+  await mkdir(join(linked, ".opencode", "tools"), { recursive: true });
+  await writeFile(join(linked, ".opencode", "tools", ".git"), "marker-v1\n", "utf8");
+  // Copilot relative directory source in linked repo settings resolves against work tree root (linked).
+  const linkedCopilotMkt = join(linked, "copilot-rel-mkt");
+  await mkdir(join(linkedCopilotMkt, ".plugin"), { recursive: true });
+  await mkdir(join(linkedCopilotMkt, "plugins", "kp"), { recursive: true });
+  await writeFile(join(linkedCopilotMkt, "plugins", "kp", "index.js"), "v1\n", "utf8");
+  await writeFile(
+    join(linkedCopilotMkt, ".plugin", "marketplace.json"),
+    JSON.stringify({ name: "kmkt", plugins: [{ name: "kp", source: "./plugins/kp" }] }),
+    "utf8",
+  );
   await writeFile(
     join(linked, ".github", "copilot", "settings.json"),
     JSON.stringify({
-      extraKnownMarketplaces: { local: { source: { source: "directory", path: realRepo } } },
-      enabledPlugins: { "wt-plugin@local": true },
+      extraKnownMarketplaces: {
+        local: { source: { source: "directory", path: realRepo } },
+        kmkt: { source: { source: "directory", path: "./copilot-rel-mkt" } },
+      },
+      enabledPlugins: { "wt-plugin@local": true, "kp@kmkt": true },
+    }),
+    "utf8",
+  );
+  // Claude Code relative directory and file sources in linked repo settings resolve against primary checkout.
+  await writeFile(
+    join(linked, ".claude", "settings.json"),
+    JSON.stringify({
+      extraKnownMarketplaces: {
+        cmkt: { source: { source: "directory", path: "./claude-rel-mkt" } },
+        fmkt: {
+          source: { source: "file", path: "./claude-file-mkt/.claude-plugin/marketplace.json" },
+        },
+      },
+      enabledPlugins: { "cp@cmkt": true, "fp@fmkt": true },
     }),
     "utf8",
   );
@@ -1097,6 +1169,39 @@ test("skips .git in plugin directory digests during linked work tree commits", a
   });
   expect(check.refused, "plugin file edit in primary checkout").toBe(true);
   expect(check.paths).toContain(realRepo);
+  await writeFile(join(repo, "plugin-file.js"), "export const v = 1;\n", "utf8");
+
+  // Editing .git inside .opencode/tools MUST refuse (tools/ is not a plugin dir).
+  await writeFile(join(linked, ".opencode", "tools", ".git"), "marker-v2\n", "utf8");
+  const toolsCheck = await checkStartupFilesAgainstBaseline({
+    baseline,
+    cwd: linked,
+    root: linked,
+    env,
+  });
+  expect(toolsCheck.refused, ".opencode/tools/.git not skipped").toBe(true);
+  expect(toolsCheck.paths).toContain(await realpath(join(linked, ".opencode", "tools")));
+  await writeFile(join(linked, ".opencode", "tools", ".git"), "marker-v1\n", "utf8");
+
+  // Claude relative directory and file marketplace sources resolved against primary checkout;
+  // Copilot relative directory marketplace source resolved against work tree root.
+  for (const [label, dir] of [
+    ["claude-rel-mkt", join(repo, "claude-rel-mkt", "plugins", "cp")],
+    ["claude-file-mkt", join(repo, "claude-file-mkt", "plugins", "fp")],
+    ["copilot-rel-mkt", join(linkedCopilotMkt, "plugins", "kp")],
+  ]) {
+    await writeFile(join(dir, "index.js"), "v2\n", "utf8");
+    const mktCheck = await checkStartupFilesAgainstBaseline({
+      baseline,
+      cwd: linked,
+      root: linked,
+      env,
+    });
+    expect(mktCheck.refused, `${label} edit refuses`).toBe(true);
+    expect(mktCheck.paths, `${label} path`).toContain(await realpath(dir));
+    await writeFile(join(dir, "index.js"), "v1\n", "utf8");
+  }
+
   git(["worktree", "remove", "--force", linked], repo);
 });
 

@@ -467,18 +467,49 @@ function homeDir(env = process.env) {
   return env.HOME || (process.platform === "win32" ? env.USERPROFILE : "") || homedir();
 }
 
-function envPath(value, base, p = pathApi()) {
-  return typeof value === "string" && value !== "" ? p.resolve(base, value) : null;
+function expandHome(value, home, p) {
+  if (value === "~") return home;
+  if (value.startsWith("~/") || value.startsWith("~\\")) return p.join(home, value.slice(2));
+  return value;
 }
 
-function splitEnvPathList(value, base, platform, p) {
+function envPath(value, base, home, p = pathApi()) {
+  if (typeof value !== "string" || value === "") return null;
+  return p.resolve(base, expandHome(value, home, p));
+}
+
+function splitEnvPathList(value, base, home, platform, p, { skipRelative = false } = {}) {
   if (typeof value !== "string" || value.trim() === "") return [];
   const delim = platform === "win32" ? ";" : ":";
-  return value
-    .split(delim)
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => p.resolve(base, part));
+  const out = [];
+  for (const raw of value.split(delim)) {
+    const part = raw.trim();
+    if (!part) continue;
+    const expanded = expandHome(part, home, p);
+    if (skipRelative && !p.isAbsolute(expanded)) continue;
+    out.push(p.resolve(base, expanded));
+  }
+  return out;
+}
+
+function primaryCheckoutRootSync(workTreeRoot, p) {
+  let raw;
+  try {
+    raw = readFileSync(p.join(workTreeRoot, ".git"), "utf8");
+  } catch {
+    return workTreeRoot;
+  }
+  const match = raw.match(/^gitdir:\s*(.+?)\s*$/m);
+  if (!match) return workTreeRoot;
+  const gitDir = p.resolve(workTreeRoot, match[1]);
+  let commonRel = "..";
+  try {
+    commonRel = readFileSync(p.join(gitDir, "commondir"), "utf8").trim() || "..";
+  } catch {
+    // Keep default parent fallback when commondir is absent.
+  }
+  const commonDir = p.resolve(gitDir, commonRel);
+  return p.basename(commonDir) === ".git" ? p.dirname(commonDir) : workTreeRoot;
 }
 
 function dirChain(from, stopAt, p) {
@@ -653,7 +684,7 @@ function readJsonStrictIfPresent(filePath) {
   return parsed;
 }
 
-function resolveLocalRef(ref, baseDir, p) {
+function resolveLocalRef(ref, baseDir, home, p) {
   if (typeof ref !== "string" || ref.trim() === "") return null;
   if (ref.startsWith("file://")) {
     try {
@@ -662,13 +693,14 @@ function resolveLocalRef(ref, baseDir, p) {
       return null;
     }
   }
+  const expanded = expandHome(ref, home, p);
   if (
-    ref.startsWith("./") ||
-    ref.startsWith("../") ||
-    ref.startsWith("/") ||
-    /^[A-Za-z]:[\\/]/.test(ref)
+    expanded.startsWith("./") ||
+    expanded.startsWith("../") ||
+    expanded.startsWith("/") ||
+    /^[A-Za-z]:[\\/]/.test(expanded)
   ) {
-    return p.resolve(baseDir, ref);
+    return p.resolve(baseDir, expanded);
   }
   return null;
 }
@@ -676,9 +708,7 @@ function resolveLocalRef(ref, baseDir, p) {
 function resolveOpenCodeFileRef(rawRef, baseDir, home, p) {
   const ref = rawRef.trim();
   if (ref === "") return null;
-  if (ref === "~") return home;
-  if (ref.startsWith("~/") || ref.startsWith("~\\")) return p.join(home, ref.slice(2));
-  return p.resolve(baseDir, ref);
+  return p.resolve(baseDir, expandHome(ref, home, p));
 }
 
 function collectAndExpandOpenCodeRefs(value, baseDir, home, env, addFile, p) {
@@ -741,7 +771,7 @@ function addOpenCodeConfigRefs(configFile, addPluginDir, addPath, addFile, home,
               ? (entry.package ?? entry.path)
               : null;
       const expanded = expand(spec);
-      const target = resolveLocalRef(expanded, baseDir, p);
+      const target = resolveLocalRef(expanded, baseDir, home, p);
       if (!target) continue;
       addPluginDir(target, { name: String(expanded), kind: "auto", source: { configFile } });
     }
@@ -752,17 +782,17 @@ function addOpenCodeConfigRefs(configFile, addPluginDir, addPath, addFile, home,
     for (const prov of Object.values(map)) {
       if (!isJsonObject(prov)) continue;
       for (const field of ["npm", "package"]) {
-        const target = resolveLocalRef(expand(prov[field]), baseDir, p);
+        const target = resolveLocalRef(expand(prov[field]), baseDir, home, p);
         if (target) addPath(target, "auto");
       }
       if (!isJsonObject(prov.models)) continue;
       for (const model of Object.values(prov.models)) {
         if (!isJsonObject(model)) continue;
-        const pkg = resolveLocalRef(expand(model.package), baseDir, p);
+        const pkg = resolveLocalRef(expand(model.package), baseDir, home, p);
         if (pkg) addPath(pkg, "auto");
         if (isJsonObject(model.provider)) {
           for (const field of ["npm", "package"]) {
-            const target = resolveLocalRef(expand(model.provider[field]), baseDir, p);
+            const target = resolveLocalRef(expand(model.provider[field]), baseDir, home, p);
             if (target) addPath(target, "auto");
           }
         }
@@ -773,7 +803,8 @@ function addOpenCodeConfigRefs(configFile, addPluginDir, addPath, addFile, home,
 
 function copilotHomeDir(cwd, env = process.env, platform = process.platform) {
   const p = pathApi(platform);
-  return envPath(env.COPILOT_HOME, p.resolve(cwd), p) ?? p.join(homeDir(env), ".copilot");
+  const home = homeDir(env);
+  return envPath(env.COPILOT_HOME, p.resolve(cwd), home, p) ?? p.join(home, ".copilot");
 }
 
 function validSessionId(id) {
@@ -817,11 +848,9 @@ function canonicalDisplay(target, p) {
 }
 
 function workTreePluginRefusal(pluginName, pluginDir, source = null, p = pathApi()) {
-  const remedy = source?.envVar
-    ? `Remove "${pluginDir}" from ${source.envVar}, or run in a work tree outside its directory.`
-    : source?.configFile
-      ? `Remove the plugin entry from ${canonicalDisplay(source.configFile, p)}, or run in a work tree outside its directory.`
-      : `Uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory.`;
+  const remedy = source?.configFile
+    ? `Remove the plugin entry from ${canonicalDisplay(source.configFile, p)}, or run in a work tree outside its directory.`
+    : `Uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory.`;
   return new StartupFileGuardError(
     `Startup file guard refused to start because plugin "${pluginName}" loads from "${pluginDir}", ` +
       `which is the work tree root or contains it. ${remedy}`,
@@ -922,11 +951,19 @@ function addLocalMarketplacePluginDirs(
   return true;
 }
 
-function collectMarketplacesFromJson(filePath, isKnownMarketplaces, cli, selectedSet, pending, p) {
+function collectMarketplacesFromJson(
+  filePath,
+  isKnownMarketplaces,
+  cli,
+  selectedSet,
+  pending,
+  p,
+  baseDirOverride = null,
+) {
   const parsed = readJsonStrictIfPresent(filePath);
   if (!parsed) return;
   collectEnabledPlugins(parsed, selectedSet);
-  const baseDir = p.dirname(filePath);
+  const baseDir = baseDirOverride ?? p.dirname(filePath);
   const named = [];
   if (isJsonObject(parsed.extraKnownMarketplaces)) {
     named.push(...Object.entries(parsed.extraKnownMarketplaces));
@@ -974,11 +1011,12 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   };
 
   const copilotHome = copilotHomeDir(cwd, env, platform);
-  const claudeDir = envPath(env.CLAUDE_CONFIG_DIR, base, p);
+  const primaryRoot = primaryCheckoutRootSync(resolvedRoot, p);
+  const claudeDir = envPath(env.CLAUDE_CONFIG_DIR, base, home, p);
   const claudeHome = claudeDir ?? p.join(home, ".claude");
-  const xdgConfigHome = envPath(env.XDG_CONFIG_HOME, base, p) ?? p.join(home, ".config");
+  const xdgConfigHome = envPath(env.XDG_CONFIG_HOME, base, home, p) ?? p.join(home, ".config");
   const openCodeRoots = [p.join(xdgConfigHome, "opencode")];
-  const openCodeOverride = envPath(env.OPENCODE_CONFIG_DIR, base, p);
+  const openCodeOverride = envPath(env.OPENCODE_CONFIG_DIR, base, home, p);
   if (openCodeOverride) openCodeRoots.push(openCodeOverride);
 
   const userRootsByCli = {
@@ -1003,6 +1041,8 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         const full = p.join(dir, spec.rel);
         addEntry(full, spec.kind, spec.perFile ? { perFile: spec.perFile } : {});
         if (spec.marketplaces) {
+          // Claude Code resolves relative marketplace paths in repo settings against the primary
+          // checkout; Copilot resolves them against the repository/work-tree root.
           collectMarketplacesFromJson(
             full,
             false,
@@ -1010,6 +1050,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
             selectedPlugins[spec.cli],
             pendingMarketplaces,
             p,
+            spec.cli === "claude" ? primaryRoot : resolvedRoot,
           );
         }
       }
@@ -1019,7 +1060,10 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         addEntry(
           full,
           spec.kind,
-          spec.cli === "opencode" && spec.kind === "dir" ? { skipGit: true } : {},
+          spec.cli === "opencode" &&
+            (spec.rel === ".opencode/plugins" || spec.rel === ".opencode/plugin")
+            ? { skipGit: true }
+            : {},
         );
         if (spec.cli === "opencode" && spec.kind === "file") {
           addOpenCodeConfigRefs(full, addPluginDir, addAuto, addFile, home, env, p);
@@ -1034,7 +1078,9 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         addEntry(full, spec.kind, {
           ...(spec.profile ? { profile: spec.profile, baseWorkTree: resolvedRoot } : {}),
           ...(spec.perFile ? { perFile: spec.perFile } : {}),
-          ...(spec.cli === "opencode" && spec.kind === "dir" ? { skipGit: true } : {}),
+          ...(spec.cli === "opencode" && (spec.rel === "plugins" || spec.rel === "plugin")
+            ? { skipGit: true }
+            : {}),
         });
         if (spec.cli === "opencode" && spec.kind === "file") {
           addOpenCodeConfigRefs(full, addPluginDir, addAuto, addFile, home, env, p);
@@ -1056,7 +1102,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   // Claude Code plugin roots: default ~/.claude/plugins plus $CLAUDE_CODE_PLUGIN_CACHE_DIR.
   // These roots and their synced/marketplaces/repos/mcpb subdirectories are fixed containers.
   const pluginRoots = [p.join(claudeHome, "plugins")];
-  const cacheRootOverride = envPath(env.CLAUDE_CODE_PLUGIN_CACHE_DIR, base, p);
+  const cacheRootOverride = envPath(env.CLAUDE_CODE_PLUGIN_CACHE_DIR, base, home, p);
   if (cacheRootOverride) pluginRoots.push(cacheRootOverride);
   for (const proot of pluginRoots) {
     collectInstallRecordPlugins(
@@ -1072,7 +1118,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
       addEntry(full, pspec.kind, {
         ...(pspec.skipSyncedMeta ? { skipSyncedMeta: true } : {}),
         ...(pspec.skipInUseDepth !== undefined ? { skipInUseDepth: pspec.skipInUseDepth } : {}),
-        ...(pspec.kind === "dir" ? { skipGit: true } : {}),
+        ...(pspec.kind === "dir" && pspec.rel !== "mcpb" ? { skipGit: true } : {}),
       });
       if (pspec.marketplaces) {
         collectMarketplacesFromJson(
@@ -1107,9 +1153,9 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     const selectedSet = selectedPlugins[cli];
     const src = isJsonObject(entry?.source) ? entry.source : null;
     if (src?.source === "directory" && typeof src.path === "string") {
-      scanDir(p.resolve(baseDir, src.path), mktName, cli, selectedSet);
+      scanDir(p.resolve(baseDir, expandHome(src.path, home, p)), mktName, cli, selectedSet);
     } else if (src?.source === "file" && typeof src.path === "string") {
-      const catalogPath = p.resolve(baseDir, src.path);
+      const catalogPath = p.resolve(baseDir, expandHome(src.path, home, p));
       scanCatalog(marketplaceRootForCatalog(catalogPath, p), catalogPath, mktName, selectedSet);
     }
     if (typeof entry?.installLocation === "string" && p.isAbsolute(entry.installLocation)) {
@@ -1118,17 +1164,21 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   }
 
   // Additional environment-variable and machine-level paths.
-  for (const dir of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_DIRS, base, platform, p)) {
-    addPluginDir(dir, { source: { envVar: "CLAUDE_CODE_PLUGIN_DIRS" } });
+  // Env-var plugin dirs, seed dirs, skills dirs, and discovered OpenCode plugin dirs keep only
+  // their digest and do not trigger the work-tree start refusal.
+  for (const dir of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_DIRS, base, home, platform, p, {
+    skipRelative: true,
+  })) {
+    addDir(dir, { skipGit: true });
   }
-  for (const seed of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_SEED_DIR, base, platform, p)) {
-    addPluginDir(seed, { source: { envVar: "CLAUDE_CODE_PLUGIN_SEED_DIR" } });
+  for (const seed of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_SEED_DIR, base, home, platform, p)) {
+    addDir(seed, { skipGit: true });
   }
   for (const mdir of machineDirsFor("claude", env, platform, p)) {
     addFile(p.join(mdir, "managed-settings.json"));
     addDir(p.join(mdir, "managed-settings.d"));
   }
-  const openCodeFile = envPath(env.OPENCODE_CONFIG, base, p);
+  const openCodeFile = envPath(env.OPENCODE_CONFIG, base, home, p);
   if (openCodeFile) {
     addFile(openCodeFile, { profile: "opencode-config", baseWorkTree: resolvedRoot });
     addOpenCodeConfigRefs(openCodeFile, addPluginDir, addAuto, addFile, home, env, p);
@@ -1140,7 +1190,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
       addOpenCodeConfigRefs(cfg, addPluginDir, addAuto, addFile, home, env, p);
     }
     for (const sub of ["plugins", "plugin", "tools", "tool"]) {
-      addDir(p.join(mdir, sub), { skipGit: true });
+      addDir(p.join(mdir, sub), sub === "plugins" || sub === "plugin" ? { skipGit: true } : {});
     }
   }
   return list;
