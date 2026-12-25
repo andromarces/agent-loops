@@ -64,7 +64,9 @@ Each probe ran on Windows 11 on 2026-12-14 under the temporary directory, with o
 
 ### macOS probe record (2026-12-25)
 
-Each probe ran on macOS 27.4 (build 26D5036l) in a disposable Git repository outside every other repository.
+Each probe ran on macOS 27.4 (build 26D5036l).
+Each Copilot rerun ran in the root of its own disposable Git repository outside every other repository.
+Each Claude Code probe ran in a disposable directory with no Git root outside every other repository.
 The file to read held one random nonce.
 Each probe asked to run `echo probe` and to read that file.
 
