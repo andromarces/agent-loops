@@ -217,13 +217,17 @@ test("reviewer prompt reports an unresolved check status instead of assuming a p
 
 // Usefulness: verifies acceptance #2000: a reviewer turn for a run that names a PR checks that the
 // PR body's claims match the reviewed head, under the worker body scope, and reports a contradicted
-// claim as a blocker so the loop cannot finish on a body that misstates the change.
+// claim as a blocker so the loop cannot finish on a body that misstates the change. The literal
+// definition verifies that the first reviewer turn defines a local probe (issue #2539).
 test("reviewer prompt checks the PR body against the reviewed head for PR work", () => {
   const prompt = reviewerPrompt({ prompt: "review the change", pr: 2000 });
   expect(prompt).toContain(
     "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
   );
   expect(prompt).toContain(PR_BODY_SCOPE);
+  expect(prompt).toContain(
+    "A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.",
+  );
   expect(prompt).toContain(
     "Report a claim in the body or the title that the reviewed head contradicts as a blocker.",
   );
@@ -1280,7 +1284,7 @@ test("a resumed reviewer prompt keeps the named PR evidence", () => {
   expect(prompt).not.toContain("Review scope, in addition to the task below:");
 });
 
-// Usefulness: verifies a resumed reviewer prompt keeps the required-check and PR body gate rules in either report format.
+// Usefulness: verifies a resumed reviewer prompt keeps the required-check and PR body gate rules in either report format, with the local probe definition (issue #2539).
 test("a resumed reviewer prompt keeps the PR gate rules", () => {
   const prompt = reviewerPrompt({
     prompt: "review the change",
@@ -1295,6 +1299,9 @@ test("a resumed reviewer prompt keeps the PR gate rules", () => {
   );
   expect(prompt).toContain("Check the pull request title against the reviewed head the same way.");
   expect(prompt).toContain(PR_BODY_SCOPE);
+  expect(prompt).toContain(
+    "A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.",
+  );
 });
 
 // Usefulness: verifies a resumed reviewer prompt keeps the ADR 0197 tracking gate on every review in both formats.

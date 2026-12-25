@@ -3,7 +3,8 @@
 ## Requirements
 
 - Node.js `^24.11.0 || >=26.0.0` (24.11.0 or later on the 24 line, or 26.0.0 or later)
-- Git (the target `--cwd` must be inside a Git work tree)
+- Git 2.36.0 or later, the first release with `git worktree list -z` (the target `--cwd`
+  must be inside a Git work tree)
 - GitHub CLI (`gh`), installed and authenticated. The PR gate, `--require-ci`, and the
   `batch` commands that read or write GitHub (`batch start`, `batch resume`,
   `batch audit start`, `batch audit resume`, and `batch audit approve`) call it.
@@ -62,6 +63,14 @@ writes without changing anything. A second run with the same package makes no
 change. `agent-loop uninstall` removes only the files and settings entries the
 install recorded, and restores a file that install changed when the file is
 otherwise unchanged.
+
+Probe record of the `PATH` detection, 2026-12-25: macOS 26.7.3 build 25G342 on
+GitHub Actions `macos-latest`, Node v26.15.1, commit `fb722f48`, 23 `PATH`
+entries. After `sudo purge`, the first `detectHarnesses()` call of a new `node`
+process took 0.68 to 27.94 ms (40 samples, median 1.10 ms) and returned all five
+installed CLIs. The code holds no time bound for the detection
+([run 1](https://github.com/andromarces/agent-loops/actions/runs/51817783420),
+[run 2](https://github.com/andromarces/agent-loops/actions/runs/51818085684)).
 
 Install applies a harness guard before its entry point, and
 if a write fails part way through it records the writes that completed, so

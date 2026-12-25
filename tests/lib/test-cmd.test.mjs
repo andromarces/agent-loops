@@ -116,7 +116,7 @@ async function hangingTree({ orphan = false, trapTerm = false }) {
     : spawnGrandchild;
   await writeFile(
     child,
-    `${record(childPid)}\n${start}\n${trapTerm ? 'process.on("SIGTERM", () => process.exit(0));' : ""}\nsetTimeout(() => {}, 60000);\n`,
+    `${trapTerm ? 'process.on("SIGTERM", () => process.exit(0));' : ""}\n${record(childPid)}\n${start}\nsetTimeout(() => {}, 60000);\n`,
   );
   return { command: `node "${child}"`, pidFiles: [childPid, grandchildPid] };
 }
@@ -167,8 +167,8 @@ async function termIgnoringTree() {
   const runner = join(dir, "runner.js");
   await writeFile(
     descendant,
-    `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\n` +
-      'process.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n',
+    'process.on("SIGTERM", () => {});\n' +
+      `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
   );
   await writeFile(
     runner,

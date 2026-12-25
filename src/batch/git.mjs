@@ -4,7 +4,12 @@ import { randomUUID } from "node:crypto";
 import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
-import { parseWorkTreeList } from "../lib/git-read.mjs";
+import {
+  CONFIRM_HEAD_ARGS,
+  parseConfirmedHead,
+  parseWorkTreeList,
+  readWorkTreeList,
+} from "../lib/git-read.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
 
@@ -50,18 +55,26 @@ export async function git(
   };
 }
 
-/** Runs one Git command and throws on any nonzero exit. */
-export async function gitOrThrow(args, cwd, { signal = null } = {}) {
-  const result = await git(args, cwd, { signal });
+/** Runs one Git command and throws on any nonzero exit, with the `exitCode` on the error. */
+export async function gitOrThrow(args, cwd, { signal = null, runner } = {}) {
+  const result = await git(args, cwd, { signal, runner });
   if (result.exitCode !== 0) {
-    throw new Error(`git ${args[0]} failed: ${result.stderr || `exit ${result.exitCode}`}`);
+    throw Object.assign(
+      new Error(`git ${args[0]} failed: ${result.stderr || `exit ${result.exitCode}`}`),
+      { exitCode: result.exitCode },
+    );
   }
   return result.stdout;
 }
 
-/** The registered work trees of the repository at `repo`. */
-export async function readRegisteredWorkTrees(repo) {
-  return parseWorkTreeList(await gitOrThrow(["worktree", "list", "--porcelain", "-z"], repo));
+/** The registered work trees of the repository at `repo`. `runner` is a test seam. */
+export async function readRegisteredWorkTrees(repo, { runner } = {}) {
+  const read = (args) => gitOrThrow(args, repo, { runner });
+  const stdout = await readWorkTreeList(
+    () => read(["worktree", "list", "--porcelain", "-z"]),
+    () => read(["version"]),
+  );
+  return parseWorkTreeList(stdout);
 }
 
 /**
@@ -284,6 +297,32 @@ export async function createPrWorkTree({ repo, workTree, branch, head, number })
   };
 }
 
+/** The argument list of each `readWorkTreeGitState` read. */
+export const WORK_TREE_READ_ARGS = {
+  branch: ["rev-parse", "--abbrev-ref", "HEAD"],
+  head: ["rev-parse", "HEAD"],
+  status: ["status", "--porcelain"],
+};
+
+/** True for a work tree state read that gave no answer. */
+export const isFailedRead = (result) => result.timedOut === true || result.exitCode !== 0;
+
+/**
+ * True when a failed `HEAD` read comes from an unborn branch. Only a read that failed with an exit
+ * code is confirmed, and only a successful confirmation counts.
+ */
+export async function isUnbornHeadRead(result, workTree, { runner = git } = {}) {
+  if (result.timedOut === true || result.exitCode === 0 || !Number.isInteger(result.exitCode)) {
+    return false;
+  }
+  const confirmation = await runner(CONFIRM_HEAD_ARGS, workTree);
+  return (
+    confirmation.timedOut !== true &&
+    confirmation.exitCode === 0 &&
+    parseConfirmedHead(confirmation.stdout) === "unborn"
+  );
+}
+
 /**
  * The branch, head commit, and porcelain status reads of a work tree, each with its exit code.
  * `env` reaches every read through `runner`, for a caller that must keep the read from writing.
@@ -292,9 +331,9 @@ export async function readWorkTreeGitState(workTree, { runner = git, env, now = 
   // Sampled before the first Git command, so a failed read's capture window starts at the read.
   const startedAt = now();
   const read = (args) => runner(args, workTree, env === undefined ? undefined : { env });
-  const branch = await read(["rev-parse", "--abbrev-ref", "HEAD"]);
-  const head = await read(["rev-parse", "HEAD"]);
-  const status = await read(["status", "--porcelain"]);
+  const branch = await read(WORK_TREE_READ_ARGS.branch);
+  const head = await read(WORK_TREE_READ_ARGS.head);
+  const status = await read(WORK_TREE_READ_ARGS.status);
   return { branch, head, status, startedAt };
 }
 

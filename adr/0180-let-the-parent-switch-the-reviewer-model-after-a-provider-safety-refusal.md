@@ -12,6 +12,8 @@ Partially superseded by [ADR 0313: Let the parent switch the worker model after 
 
 Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced part is the consequence that names the ADR 0070 rule for other roles on this worker CLI path. Every other decision, consequence, and alternative stays in force.
 
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 1's rule on the only exception and the consequence about a provider refusal that no adapter marks as `provider-safety`, each for the worker whose latest turn has `quotaExhausted`. The reviewer rules and every other decision, consequence, and alternative stay in force.
+
 ## Supersedes
 
 This ADR partially supersedes

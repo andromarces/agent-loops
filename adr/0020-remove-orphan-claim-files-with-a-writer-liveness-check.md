@@ -218,6 +218,85 @@ Moved from `docs/reference/role.md` on 2026-11-12 (issues #511 and #709).
 - A bare Node start took a median of 64 ms on the same host.
 - A cold start after a reboot and an idle host were not measured.
 
+### Linux live checks, 2026-12-25
+
+Issue #707, for issue #511 and PRs #508 and #518.
+
+Environment:
+
+- Tested product: commit `fb722f48e69a782d4d138364f8062a9b7a69d3d3`.
+- `agent-loop` ran from source (`node src/cli.mjs`) at the tested product commit, with patches only in the two patched controls. `package.json` at that commit has version `0.10.0`. The probe did not capture an `agent-loop --version` output.
+- GitHub Actions `ubuntu-latest`: Ubuntu 26.04.1 LTS, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`.
+- Host versions that the run captured: Node `v24.24.0`, pnpm `12.21.0`, npm `11.21.3`, git `2.56.1`, gh `2.107.0`, Docker `29.4.2`, `ps` from procps-ng `4.0.4`, `date` (uutils coreutils) `0.10.0`, systemd `259.9-0ubuntu0.1` (`systemctl`, `timedatectl`), chrony `4.8`.
+- Host versions from the [published manifest of the runner image](https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md), not captured by the run: Bash `5.3.9(1)-release`, `sudo` `1.9.17p2-1ubuntu3.2`.
+- Container image `node:24-bookworm`, digest `sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f`: Debian 12, Node `v24.24.0`, git `2.39.5`, `setpriv` from util-linux `2.38.1`.
+- Apart from the `agent-loop` version, the versions listed are the ones that the run captured or that the linked runner image manifest names. No version was captured for any other host or container command that the probe scripts ran, for example `setpriv` on the host and `cat` in the container.
+
+Runs:
+
+- Four runs belong to these checks and the OpenCode checks of issue #707, two for each probe.
+- Each was attempt 1 and succeeded. None stopped or failed.
+- The values below come from [run 51815562121](https://github.com/andromarces/agent-loops/actions/runs/51815562121).
+- [Run 51813724545](https://github.com/andromarces/agent-loops/actions/runs/51813724545) gave the same outcome for each case and control.
+- The OpenCode runs are in [ADR 0105](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#issue-707).
+
+Method:
+
+- The owner and each contender were `agent-loop role dispatch` commands. They ran the tested commit, except in the patched guard control and the `ps` source control, where both ran a patched copy of the product.
+- A scripted stand-in for the `claude` CLI held the owner turn open until a release file existed.
+- The probe repository and the runs root were in a temporary directory, mounted at the same path in each container.
+- The containers of the pid 8 case and of the host-owner checks were unprivileged. Every other container that ran an owner or a contender was privileged.
+- Each chosen pid was set through `ns_last_pid`. The pid 8 case and the clock checks used the pid that the system gave.
+- The controls with an edited lock, the two clock controls, and the host contender against the ancestor-`/proc` lock each used a copy of the runs root. Each other contender used the runs root of its owner.
+- "Retained" means: the contender exited 1 with `State is locked by a live process`, and the lock bytes did not change.
+- "Taken over" means: the contender logged `removing stale state lock`, removed the lock, marked the run interrupted, and exited 1.
+- Each case with a live owner also had these live-owner checks: the owner start ticks in `/proc` were the same before and after each contender, and the released owner ended with status `ok` with no lock left in its runs root.
+- An owner that was killed had no live-owner check and no release.
+
+Container that shares the runs root with the host:
+
+- Container owner at pid 8, host contender: retained. Pid 8 existed on the host as another process.
+- Container owner at pid 3000000, absent on the host: retained. A copy of that lock with `startTime` removed was taken over.
+- Container owner at pid 150000, held on the host by an unrelated `sleep`: retained.
+
+Container whose `/proc` is a view of the host PID namespace:
+
+- A privileged container bound the host `/proc` over its own `/proc`. `NSpid` then had two entries.
+- Owner at container pid 3200000: the lock had no `startTime`. A second dispatch in the same container saw a live pid (`kill-0` ok), and the lock was retained. The pid-only check of decision 7 retains this lock with or without the `NSpid` guard, so this case does not test the guard.
+- A host contender took over a copy of that lock while the owner still ran. Pid 3200000 was absent on the host. This agrees with the pid-only rule of decision 7 for a lock without a valid stamp. In this configuration, a live owner can lose its lock to a host contender.
+- Guard test, unpatched product: the owner at container pid 200000 started while an unrelated host process held host pid 200000. It wrote no `startTime`. After another host process took that pid, a contender in the same container retained the lock.
+- Guard test, patched copy that treats every `/proc` view as its own, same sequence: the owner recorded the start ticks of the unrelated host process. After another host process took that pid, a contender in the same container took over the lock of the live owner.
+
+PID namespaces:
+
+- Container owner, host contender, owner pid absent on the host: retained. A copy of that lock with the stamp namespace replaced by the host namespace was taken over.
+- Host owner at pid 3100000, container contender, owner pid absent in the container: retained. A copy of that lock with the stamp namespace replaced by the container namespace was taken over.
+- The lock of a dead owner of another namespace was retained in both directions: a container owner ended by `docker kill`, and a host owner ended by `kill -9`. Each reader saw no process at the owner pid. This agrees with the known limit of decision 7.
+
+Wall-clock step:
+
+- Before the steps, chrony was active. The probe turned the NTP service off and stopped chrony.
+- Checks from 16:36:27 to 16:36:28 UTC, before the first owner dispatch, read the six time sync units as inactive and the NTP service as inactive. `pgrep` matched no `chronyd`, `timesyn`, `ntpd`, `phc2sys`, or `ptp4l` process.
+- These checks did not run again during the steps.
+- 20 s after each step, the wall clock was 20 s past the step target.
+- A trap set the clock again from the monotonic delta, and started time sync.
+- The probe launched the owner dispatch at 16:36:28 UTC, and the owner wrote its lock in the same second.
+- A second owner ran a patched copy of the product that reads the `ps -o lstart=` source on Linux. Its recorded stamp was `1798216588`.
+- Each row is one reading. "Owner `ps -o lstart=`" is the first owner. "`ps` source" is the value that the patched copy read for its own owner.
+
+| Reading         | Wall clock (UTC) | `/proc/uptime` | Owner `ps -o lstart=` | `ps` source |
+| --------------- | ---------------- | -------------- | --------------------- | ----------- |
+| No step         | 16:36:29         | 35.35          | 16:36:27              | 1798216588  |
+| Before forward  | 16:36:30         | 36.36          | 16:36:27              | 1798216588  |
+| After forward   | 17:36:51         | 56.67          | 17:36:27              | 1798220188  |
+| Before backward | 17:36:52         | 57.77          | 17:36:27              | 1798220188  |
+| After backward  | 15:36:48         | 78.09          | 15:36:02              | 1798212963  |
+
+- The `linux-proc` stamp of the first owner was the same at each reading, and equal to the recorded stamp.
+- The lock of the first owner was retained with no step, after the forward step, and after the backward step to a time before the owner start.
+- Control with the `ps` source: a copy of the lock of the second owner was retained with no step, and taken over after each step while that owner still ran.
+- Control with a dead owner of the same namespace, killed before the steps: a copy of its lock was taken over at each of the three points.
+
 ## Alternatives
 
 1. **Heartbeat (the owner touches the file on a timer)**: rejected. A running owner

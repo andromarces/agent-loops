@@ -4,8 +4,14 @@ import { lstat, open, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_BATCH_SIZE, mapInBatches } from "./map-in-batches.mjs";
 import { readableErrorText, readProp } from "./error-message.mjs";
-import { GIT_READ_TIMEOUT_MS, gitRead, readTopLevel, SnapshotError } from "./git-read.mjs";
-import { isFullSha } from "./git-sha.mjs";
+import {
+  CONFIRM_HEAD_ARGS,
+  GIT_READ_TIMEOUT_MS,
+  gitRead,
+  parseConfirmedHead,
+  readTopLevel,
+  SnapshotError,
+} from "./git-read.mjs";
 import { sha256 } from "./hash.mjs";
 import { logDebug, logError } from "./log.mjs";
 import { beginEvidenceRead, forceCancelSignal } from "./sigint.mjs";
@@ -151,21 +157,11 @@ export async function sha256File(path, options) {
 
 const gitIn = (cwd, args, bound) => gitRead(cwd, args, { ...bound, allowExit: [0] });
 
-const BRANCH_OID_PREFIX = "# branch.oid ";
-
 async function confirmHead(root, bound) {
-  const result = await gitIn(
-    root,
-    ["status", "--porcelain=v2", "--branch", "--untracked-files=no"],
-    bound,
-  );
-  const oidLine = result.stdout.split(/\r?\n/).find((line) => line.startsWith(BRANCH_OID_PREFIX));
-  const oid = oidLine?.slice(BRANCH_OID_PREFIX.length).trim();
-  if (oid === "(initial)") {
-    return "unborn";
-  }
-  if (isFullSha(oid)) {
-    return oid;
+  const result = await gitIn(root, CONFIRM_HEAD_ARGS, bound);
+  const head = parseConfirmedHead(result.stdout);
+  if (head !== null) {
+    return head;
   }
   throw new SnapshotError("git status failed to confirm HEAD: missing or invalid branch.oid");
 }

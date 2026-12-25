@@ -1,13 +1,52 @@
-// One bounded `git` read, its error, the shared line-feed strip, and the work tree list parser, for
-// every module.
+// One bounded `git` read, its error, the reason of a failed work tree read, the unborn `HEAD`
+// confirmation, the shared line-feed strip, and the work tree list parser, for every module.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { oneLine } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
+import { isFullSha } from "./git-sha.mjs";
+import { redactAndClean } from "./redact.mjs";
 
 // Milliseconds that one snapshot `git` read waits before it ends the child.
 export const GIT_READ_TIMEOUT_MS = 120_000;
 
 // Milliseconds that one work tree `git` read waits before it ends the child.
 export const WORK_TREE_READ_TIMEOUT_MS = 60_000;
+
+// Characters of Git stderr that the reason of a failed work tree read keeps.
+const REASON_STDERR_LIMIT = 200;
+
+/**
+ * The reason of a failed or timed-out work tree read: the command, how it ended, and its stderr as
+ * one redacted line of at most 200 characters. `mask` rewrites each redacted stderr line before the
+ * cut.
+ */
+export function workTreeReadFailure(
+  args,
+  { exitCode, timedOut, stderr },
+  { mask = (line) => line } = {},
+) {
+  let end = `exit ${exitCode}`;
+  if (timedOut) end = "timed out";
+  else if (!Number.isInteger(exitCode)) end = "ended with no exit code";
+  const lines = redactAndClean(String(stderr ?? ""))
+    .split("\n")
+    .map(mask);
+  // The line join can form a secret value, so a second redaction runs before the cut.
+  const text = redactAndClean(oneLine(lines.join("\n"))).slice(0, REASON_STDERR_LIMIT);
+  return `the work tree read failed: git ${args.join(" ")} ${end}${text && `: ${text}`}`;
+}
+
+/** The read that tells an unborn branch from a failed `HEAD` read. */
+export const CONFIRM_HEAD_ARGS = ["status", "--porcelain=v2", "--branch", "--untracked-files=no"];
+
+/** `unborn`, the commit id, or null when the `CONFIRM_HEAD_ARGS` output gives neither. */
+export function parseConfirmedHead(stdout) {
+  const prefix = "# branch.oid ";
+  const line = stdout.split(/\r?\n/).find((entry) => entry.startsWith(prefix));
+  const oid = line?.slice(prefix.length).trim();
+  if (oid === "(initial)") return "unborn";
+  return isFullSha(oid) ? oid : null;
+}
 
 // Snapshot failure: a turn's mutation state is unknown, so no verdict exists.
 // SnapshotError wins when a canceled turn's post-turn snapshot also fails. The caller then exits 1,
@@ -110,6 +149,43 @@ export async function readCommonDir(cwd, { read = gitRead, ...options } = {}) {
     ...options,
     stripFinalNewline: false,
   });
+}
+
+/** The installed version when `git version` output names one below 2.36.0, or null. */
+function versionBelowWorkTreeListZ(stdout) {
+  const found = /^git version ((\d+)\.(\d+)\.\d+.*)/.exec(stdout.trim());
+  if (found === null) return null;
+  const [, version, major, minor] = found;
+  return Number(major) < 2 || (Number(major) === 2 && Number(minor) < 36) ? version : null;
+}
+
+/**
+ * Returns the result of `list`, a `git worktree list --porcelain -z` read. Git 2.36.0 added `-z`,
+ * and an older Git refuses it with the usage exit code 129. So an error of `list` with that
+ * `exitCode` calls `readVersion`, which returns the `git version` output. For an older version, the
+ * error that names it replaces the list error and sets `isOldGit`. The list error stays when the
+ * version read fails or gives no older version. A canceled version read throws its own error.
+ */
+export async function readWorkTreeList(list, readVersion) {
+  try {
+    return await list();
+  } catch (err) {
+    if (err.exitCode !== 129) throw err;
+    let version;
+    try {
+      version = versionBelowWorkTreeListZ(await readVersion());
+    } catch (versionError) {
+      if (versionError.isCanceled) throw versionError;
+      throw err;
+    }
+    if (version === null) throw err;
+    throw Object.assign(
+      new Error(
+        `git worktree list -z needs Git 2.36.0 or later, and the installed version is ${version}`,
+      ),
+      { exitCode: err.exitCode, isOldGit: true },
+    );
+  }
 }
 
 /**

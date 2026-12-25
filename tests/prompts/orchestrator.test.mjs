@@ -1057,14 +1057,28 @@ test("only non-review-only prompts carry the accepted-note worker rule", () => {
   expect(continuedReviewOnly).not.toContain("accepted note");
 });
 
-// Usefulness: the parent worker sentence needs a worker to dispatch, so a review-only prompt omits
-// it while every mode that can dispatch a worker keeps it (issue #2465).
+// Usefulness: the parent worker rule and its bound rule need a worker to dispatch, so a review-only
+// prompt omits them while every mode that can dispatch a worker keeps them (issues #2465, #2544).
 test("only non-review-only prompts tell the parent to close a finding class with the worker", () => {
-  const sentence =
-    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn.";
-  expect(initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" })).not.toContain(sentence);
+  const rule =
+    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
+  const reviewOnly = initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" });
+  for (const fragment of [
+    "first valid reject",
+    "close all of them",
+    "no fixed bound",
+    "what counts, what does not",
+    "that worker prompt",
+    "same sentence",
+    "worker report before that review",
+    "The bound",
+    "an acceptance item, a weakened guard",
+    "false statement in the change",
+  ]) {
+    expect(reviewOnly, fragment).not.toContain(fragment);
+  }
   for (const mode of ["work-first", "review-first", null]) {
-    expect(initialPrompt({ task: "T", maxSteps: 10, mode }), String(mode)).toContain(sentence);
+    expect(initialPrompt({ task: "T", maxSteps: 10, mode }), String(mode)).toContain(rule);
   }
 });
 
@@ -1185,6 +1199,10 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   expect(prLead(reviewOnly)).not.toContain(
     "The body describes only the committed or published repository state",
   );
+  // Issue #2539: the PR body lead defines a local probe, and review-only has no such lead.
+  const probeDefinition =
+    "A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.";
+  expect(reviewOnly).not.toContain(probeDefinition);
   for (const prompt of others) {
     expect(prLead(prompt)).toContain("After each push");
 
@@ -1195,6 +1213,7 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(prLead(prompt)).toContain(
       "The body describes only the committed or published repository state",
     );
+    expect(prLead(prompt)).toContain(probeDefinition);
   }
 
   // Parent rules kept in review-only: compare, clean, accept without checks, unresolved head, marker.
@@ -3002,6 +3021,23 @@ test("a worker no-route result with a main work tree change keeps the stop rule 
   });
   expect(prompt).toContain("stop the run");
   expect(prompt).not.toContain("no-route failure in the reason");
+});
+
+// Usefulness: verifies issue #2543: a worker or reviewer quota result carries the field and one
+// line not to send the turn again, and a main work tree stop or an unmarked result gets no line.
+test("the headless result prompt states the quota stop action", () => {
+  const promptFor = (result) => resultPrompt({ result, stepsUsed: 1, maxSteps: 3 });
+  const quota = { status: "error", error: "failed.", quotaExhausted: true };
+  for (const role of ["worker", "reviewer"]) {
+    const prompt = promptFor({ ...quota, role });
+    expect(prompt).toContain('"quotaExhausted":true');
+    expectRule(prompt, /quota stop/i, /do not send the turn again/i, /abort/i, /in the reason/i);
+    const stopped = promptFor({ ...quota, role, mainWorkTreeChanged: [".mcp.json"] });
+    expect(stopped).toContain("stop the run");
+    expect(stopped).not.toContain("quota stop");
+    const plain = promptFor({ ...quota, role, quotaExhausted: undefined });
+    expect(plain).not.toContain("quota");
+  }
 });
 
 // Usefulness: verifies a worker transient result with a dirty work tree gets one line that tells the

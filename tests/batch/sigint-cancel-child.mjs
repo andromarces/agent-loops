@@ -7,9 +7,9 @@ import { sendWorkerTimeoutReport } from "../../src/lib/worker-timeout-report.mjs
 
 const ready = process.env.READY_FILE;
 const transcript = process.env.TRANSCRIPT_FILE;
-if (ready) writeFileSync(ready, "ready", "utf8");
 
 if (process.env.IPC_EXIT === "1") {
+  if (ready) writeFileSync(ready, "ready", "utf8");
   sendWorkerTimeoutReport({ count: 2, fallbackWorkerModel: "p/m2" });
 } else {
   if (process.env.IPC_REPORT === "1") {
@@ -35,5 +35,7 @@ if (process.env.IPC_EXIT === "1") {
     { once: true },
   );
   cancelOnSigInt(controller);
+  // The ready file means that the SIGINT handler is registered.
+  if (ready) writeFileSync(ready, "ready", "utf8");
   setInterval(() => {}, 1000);
 }

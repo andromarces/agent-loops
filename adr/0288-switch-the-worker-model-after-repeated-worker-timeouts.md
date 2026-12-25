@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 4's rule that every other prompt keeps its exact bytes, for a headless result prompt of a result with `quotaExhausted`. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

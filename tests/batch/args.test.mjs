@@ -8,7 +8,9 @@ import {
   parseBatchArgs,
   prepareBatch,
   refuseRootInGitWorkTree,
+  workTreeEntries,
 } from "../../src/batch/args.mjs";
+import { gitOrThrow } from "../../src/batch/git.mjs";
 import { taskTextFor } from "../../src/batch/worker.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -805,4 +807,45 @@ test("--worker-no-browser is refused for codex and agy", () => {
       `--worker-no-browser is not supported for --worker ${cli}`,
     );
   }
+});
+
+const OLD_GIT =
+  "git worktree list -z needs Git 2.36.0 or later, and the installed version is 2.25.1";
+
+/** An `execBounded` double: the list read exits with `exitCode`, and `git version` gives `version`. */
+function listRunner(exitCode, version) {
+  const calls = [];
+  const runner = async (_file, args, options) => {
+    calls.push({ args: args[0], cwd: options.cwd, timeoutMs: options.timeoutMs });
+    return args[0] === "version"
+      ? { exitCode: 0, stdout: `git version ${version}\n`, stderr: "" }
+      : { exitCode, stdout: "", stderr: "fatal: simulated failure\n" };
+  };
+  return { runner, calls };
+}
+
+// Usefulness: verifies a batch start on an old Git names the version and does not claim that --repo
+// is no work tree (#2545). Not redundant: it covers the usage refusal of the argument reader.
+test("a refused work tree list on an old Git is a usage error with the version", async () => {
+  const { runner } = listRunner(129, "2.25.1");
+
+  const read = workTreeEntries("/repo", (args, cwd) => gitOrThrow(args, cwd, { runner }));
+
+  await expect(read).rejects.toMatchObject({ message: OLD_GIT, usage: true });
+});
+
+// Usefulness: verifies every other list failure keeps the --repo prefix and text (#2545). Not
+// redundant: the case above covers only the old Git.
+test.each([
+  [128, "2.25.1"],
+  [129, "2.36.0"],
+])("a work tree list exit %i on Git %s keeps the --repo refusal", async (exitCode, version) => {
+  const { runner } = listRunner(exitCode, version);
+
+  const read = workTreeEntries("/repo", (args, cwd) => gitOrThrow(args, cwd, { runner }));
+
+  await expect(read).rejects.toMatchObject({
+    message: "--repo is not a Git work tree: git worktree failed: fatal: simulated failure",
+    usage: true,
+  });
 });

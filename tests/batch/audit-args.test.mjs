@@ -272,3 +272,25 @@ test("a repeated worker flag with a conflicting value is a usage error", () => {
     ]),
   ).toThrow("--worker conflicts with an earlier value.");
 });
+
+// Usefulness: verifies an audit start names an old Git and keeps every other list refusal (#2545).
+// Not redundant: the audit runner returns objects, so its errors differ from the batch reader.
+test.each([
+  [
+    129,
+    "2.25.1",
+    "git worktree list -z needs Git 2.36.0 or later, and the installed version is 2.25.1",
+  ],
+  [129, "2.36.0", "--repo is not a Git work tree: fatal: simulated failure"],
+  [128, "2.25.1", "--repo is not a Git work tree: fatal: simulated failure"],
+])("an audit work tree list exit %i on Git %s", async (exitCode, version, message) => {
+  const gitRun = async (args) =>
+    args[0] === "version"
+      ? { exitCode: 0, stdout: `git version ${version}\n`, stderr: "" }
+      : { exitCode, stdout: "", stderr: "fatal: simulated failure" };
+
+  await expect(prepareAudit({ repo: "." }, { gitRun })).rejects.toMatchObject({
+    message,
+    usage: true,
+  });
+});

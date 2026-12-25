@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 2's list of three signals and alternative 2's `three signals`, for a latest worker turn with `quotaExhausted`. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

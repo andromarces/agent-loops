@@ -214,7 +214,9 @@ export async function prepareAudit(options, { gitRun = git } = {}) {
   const readText = async (args, cwd) => {
     const result = await gitRun(args, cwd);
     if (result.exitCode !== 0 || result.stdout === "") {
-      throw new Error(result.stderr || `exit ${result.exitCode}`);
+      throw Object.assign(new Error(result.stderr || `exit ${result.exitCode}`), {
+        exitCode: result.exitCode,
+      });
     }
     return String(result.stdout).trim();
   };

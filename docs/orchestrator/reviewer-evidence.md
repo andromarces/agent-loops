@@ -39,10 +39,13 @@ also checks the pull request title against the reviewed head the same way.
 
 The body scope is the worker's: it describes only the committed or published
 repository state. It names no untracked file, local-only change, local probe, or
-machine-specific path. A claim in the body or the title that the reviewed head
-contradicts is a blocker, and so is a body or a title that leaves out the main
-change of the pull request. A missing minor detail goes in `Notes`, as a wording
-or style finding does.
+machine-specific path. A local probe is a throwaway script, repository, or input
+that is not committed. The body may list the result of a documented project
+command, such as the test, format, or lint command, that ran on the pushed head.
+A claim in the body or the title that the reviewed head contradicts is a
+blocker, and so is a body or a title that leaves out the main change of the pull
+request. A missing minor detail goes in `Notes`, as a wording or style finding
+does.
 
 - A worker can open a PR that the run does not declare, for example on a
   repository whose required-check sources are unreadable (#1987).

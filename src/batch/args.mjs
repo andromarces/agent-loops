@@ -27,7 +27,7 @@ import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { sha256 } from "../lib/hash.mjs";
-import { parseWorkTreeList } from "../lib/git-read.mjs";
+import { parseWorkTreeList, readWorkTreeList } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { repoIdentity } from "../lib/worker-pr.mjs";
 import { readRepositoryIdentity } from "./eligibility.mjs";
@@ -576,13 +576,19 @@ async function gitWorkTreeTop(candidate, gitRun) {
   return top ?? null;
 }
 
-/** The work-tree list of `repo`, read through `readText`, or a usage refusal when the read fails. */
+/**
+ * The work-tree list of `repo`, read through `readText`, or a usage refusal when the read fails.
+ * The refusal of a Git below 2.36.0 names its version, without the `--repo` reason.
+ */
 export async function workTreeEntries(repo, readText = gitOrThrow) {
   try {
-    const stdout = await readText(["worktree", "list", "--porcelain", "-z"], repo);
+    const stdout = await readWorkTreeList(
+      () => readText(["worktree", "list", "--porcelain", "-z"], repo),
+      () => readText(["version"], repo),
+    );
     return parseWorkTreeList(stdout);
   } catch (err) {
-    throw usage(`--repo is not a Git work tree: ${err.message}`);
+    throw usage(err.isOldGit ? err.message : `--repo is not a Git work tree: ${err.message}`);
   }
 }
 

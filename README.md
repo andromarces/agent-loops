@@ -19,7 +19,7 @@ Supported agent CLIs: `claude`, `codex`, `agy` (alias: `antigravity`), `opencode
 ## Requirements
 
 - Node.js `^24.11.0 || >=26.0.0`
-- Git
+- Git 2.36.0 or later
 - GitHub CLI (`gh`), installed and authenticated. The PR gate, `--require-ci`, and the
   `batch` commands that read or write GitHub (`batch start`, `batch resume`,
   `batch audit start`, `batch audit resume`, and `batch audit approve`) call it.

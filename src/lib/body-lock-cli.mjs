@@ -1,4 +1,4 @@
-// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271). It parses one repository and number,
+// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321). It parses one repository and number,
 // waits for the machine-wide lock of that body, and either runs one command while it holds the
 // lock or appends the given lines to the body itself.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -33,16 +33,20 @@ the repository.
 The append form does that edit in this command for an append-only change. It
 reads the body, appends every given line that the body does not already hold,
 writes it with --body-file, re-reads it, and verifies the result. When every
-given line is already present it writes nothing. A failed, empty, or unparseable
-first read writes nothing. A failed or empty re-read restores nothing and writes
-nothing more. A valid re-read restores only the missing lines and reports each
-one. A cancel at any phase, including the body-file preparation, exits 130,
+non-empty row is already present it writes nothing. A failed, empty, or
+unparseable first read writes nothing. A failed or empty re-read restores nothing
+and writes nothing more. A valid re-read restores only the missing lines and
+reports each one. A cancel at any phase, including the body-file preparation, exits 130,
 starts no further call, and reports no success; the write that already ran can
 stay. The append form takes no command after --.
 
 For a line that holds shell characters, write the lines to a file and pass it
 with --append-file <path>. The file holds one line per row, and a shell does
 not expand its rows.
+
+In that file, an empty row is a separator: one blank line. It is written only
+with the next non-empty row, and it adds no second blank line. The re-read check
+compares the non-empty appended rows, so a restore can leave out a separator.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -75,7 +79,8 @@ Options:
                          is accepted once, and it combines with --append; the
                          --append lines come first. A missing, unreadable, or
                          empty file, invalid UTF-8, a bare carriage return, and
-                         an empty row are usage errors before any lock or read.
+                         an empty row with no non-empty row directly after it
+                         are usage errors before any lock or read.
   --kind issue|pr        Body kind for --append and --append-file. Defaults to
                          issue. A pull request uses gh pr view and gh pr edit.
                          The command form accepts the flag and does not use it.
@@ -298,7 +303,8 @@ function splitBodyLines(body) {
  * Reads the `--append-file` rows: UTF-8 text, one line per row, with LF or CRLF endings and a
  * dropped leading byte order mark. Every row is literal text. Throws a usage error, before any
  * lock or `gh` call. It covers a missing or unreadable path, an empty file, invalid UTF-8,
- * an empty row, or a bare carriage return. A message names the path and the row number only.
+ * a bare carriage return, or an empty row with no non-empty row directly after it. An accepted
+ * empty row is a separator. A message names the path and the row number only.
  */
 async function readAppendFileLines(path) {
   let bytes;
@@ -318,8 +324,10 @@ async function readAppendFileLines(path) {
   }
   const rows = splitBodyLines(text);
   rows.forEach((row, index) => {
-    if (row === "") {
-      throw usageError(`--append-file file "${path}" row ${index + 1} is empty.`);
+    if (row === "" && !rows[index + 1]) {
+      throw usageError(
+        `--append-file file "${path}" row ${index + 1} is empty with no non-empty row directly after it, so it separates nothing.`,
+      );
     }
     if (row.includes("\r")) {
       throw usageError(
@@ -333,6 +341,36 @@ async function readAppendFileLines(path) {
 // The body's own line ending. A body with no carriage return keeps LF.
 function bodyLineEnding(body) {
   return body.includes("\r\n") ? "\r\n" : "\n";
+}
+
+/**
+ * The number of appended separators that a re-read still holds. A separator is an empty line of
+ * `written` at or after index `firstAdded`. The re-read is aligned with `written` by their longest
+ * common subsequence, and among the longest ones the one with the fewest separators counts.
+ */
+function survivingSeparators(written, firstAdded, reread) {
+  const isSeparator = (line, index) => index >= firstAdded && line === "";
+  const total = written.filter(isSeparator).length;
+  const unchanged =
+    written.length === reread.length && written.every((line, index) => line === reread[index]);
+  if (total === 0 || unchanged) return total;
+  // A match scores `weight`, a separator match one less. `weight` exceeds the number of separators,
+  // so the best score is matches * weight - separator matches.
+  const weight = total + 1;
+  const best = Array.from({ length: reread.length + 1 }, () => 0);
+  // known-limit: time grows with the product of the line counts; a GitHub body holds 65536 characters.
+  written.forEach((line, index) => {
+    const score = isSeparator(line, index) ? weight - 1 : weight;
+    let diagonal = 0;
+    for (let j = 1; j <= reread.length; j++) {
+      const above = best[j];
+      const matched = line === reread[j - 1] ? diagonal + score : 0;
+      best[j] = Math.max(above, best[j - 1], matched);
+      diagonal = above;
+    }
+  });
+  const top = best[reread.length];
+  return Math.ceil(top / weight) * weight - top;
 }
 
 // Every gh call of the append path passes here, so a cancel that arrives during a preceding await,
@@ -388,8 +426,11 @@ async function writeAppendBody({ repo, number, kind, body, gh, signal, cwd }) {
 /**
  * Appends the given lines to one issue or pull request body under the caller's body lock: read,
  * append only the lines that the body does not already hold, write with `--body-file`, re-read,
- * verify every line, and restore only the missing lines from a valid re-read. A no-op when every
- * line is present writes nothing. A failed, empty, or unparseable first read writes nothing; a
+ * verify every line, and restore only the missing lines from a valid re-read. An empty entry is a
+ * separator of the next non-empty entry: it is written only with that entry, and not after a blank
+ * line. The re-read check, a restore, and `missing` cover non-empty appended entries only, and the
+ * count of the first-read lines leaves out the surviving appended separators. A no-op when every
+ * non-empty line is present writes nothing. A failed, empty, or unparseable first read writes nothing; a
  * failed or empty re-read restores nothing and writes nothing more. The body's own line ending is
  * kept, and a log line never holds a body byte beyond the caller's own line text.
  * @returns {Promise<{ ok: boolean, missing: string[], restored: boolean }>}
@@ -415,10 +456,21 @@ export async function appendSharedBody({
     return { ok: false, missing: [], restored: false };
   }
   const body = first.body;
-  const present = new Set(splitBodyLines(body));
+  const bodyLines = splitBodyLines(body);
+  const present = new Set(bodyLines);
   const missing = [];
+  const added = [];
+  let separator = false;
   for (const line of lines) {
+    if (line === "") {
+      separator = true;
+      continue;
+    }
+    const separated = separator;
+    separator = false;
     if (present.has(line) || missing.includes(line)) continue;
+    if (separated && (added.at(-1) ?? bodyLines.at(-1)).trim() !== "") added.push("");
+    added.push(line);
     missing.push(line);
   }
   if (missing.length === 0) {
@@ -428,7 +480,7 @@ export async function appendSharedBody({
 
   const eol = bodyLineEnding(body);
   const endedWithEol = body.endsWith("\n");
-  let next = body + (endedWithEol ? "" : eol) + missing.map((line) => `${line}${eol}`).join("");
+  let next = body + (endedWithEol ? "" : eol) + added.map((line) => `${line}${eol}`).join("");
   if (!endedWithEol) next = next.slice(0, -eol.length);
   let write;
   if (signal?.aborted) return canceled();
@@ -457,10 +509,14 @@ export async function appendSharedBody({
     return { ok: false, missing, restored: false };
   }
 
+  const rereadLines = splitBodyLines(second.body);
   const rereadCounts = new Map();
-  for (const line of splitBodyLines(second.body)) {
+  for (const line of rereadLines) {
     rereadCounts.set(line, (rereadCounts.get(line) ?? 0) + 1);
   }
+  // An appended separator never stands in for a lost empty line of the first read.
+  const separators = survivingSeparators([...bodyLines, ...added], bodyLines.length, rereadLines);
+  if (separators > 0) rereadCounts.set("", rereadCounts.get("") - separators);
   const firstSeen = new Map();
   const lostFirst = [];
   splitBodyLines(body).forEach((line, index) => {

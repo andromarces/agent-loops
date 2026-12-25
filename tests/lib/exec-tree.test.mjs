@@ -304,8 +304,8 @@ test("killLiveTrees ends a live child that ignores SIGTERM", async () => {
   const dir = await mkdtemp(join(tmpdir(), "exec-tree-force-"));
   const pidFile = join(dir, "child.pid");
   const script =
-    'require("fs").writeFileSync(process.argv[1], String(process.pid));' +
-    'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);';
+    'process.on("SIGTERM", () => {});' +
+    'require("fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);';
   const subprocess = killTreeOnExit(
     execa(process.execPath, ["-e", script, pidFile], {
       reject: false,
@@ -358,6 +358,7 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
   const treePidFile = join(dir, "tree.pid");
   const sleepPidFile = join(dir, "sleep.pid");
   const childPidFile = join(dir, "child.pid");
+  const parentReadyFile = join(dir, "parent.pid");
   const orphanFile = join(dir, "orphan.txt");
   const child = join(dir, "child.mjs");
   const parent = join(dir, "parent.mjs");
@@ -376,8 +377,11 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
   await writeFile(
     parent,
     [
+      'import { writeFileSync } from "node:fs";',
       `import { exec } from ${JSON.stringify(new URL("../../src/lib/exec.mjs", import.meta.url).href)};`,
       `exec(process.execPath, [${JSON.stringify(child)}], ${JSON.stringify(execOptions)}).catch(() => {});`,
+      // `exec` registers its signal handlers before it returns.
+      `writeFileSync(${JSON.stringify(parentReadyFile)}, String(process.pid));`,
     ].join("\n"),
   );
   const runner = spawn(process.execPath, [parent], { stdio: "ignore" });
@@ -389,12 +393,10 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
   let childPid;
   try {
     await waitUntil(async () => {
-      const [tree, sleep, direct] = await Promise.all([
-        readPid(treePidFile),
-        readPid(sleepPidFile),
-        readPid(childPidFile),
-      ]);
-      return tree !== undefined && sleep !== undefined && direct !== undefined;
+      const pids = await Promise.all(
+        [treePidFile, sleepPidFile, childPidFile, parentReadyFile].map(readPid),
+      );
+      return pids.every((pid) => pid !== undefined);
     }, 20_000);
     treePid = Number(await readFile(treePidFile, "utf8"));
     sleepPid = Number(await readFile(sleepPidFile, "utf8"));

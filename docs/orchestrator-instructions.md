@@ -135,7 +135,10 @@ saw no earlier head. A fix turn adds to or corrects that description, and never
 replaces it. No word refers to an earlier head ("now", "back to"). The worker
 adds no revision log to the body or a comment. The body describes only the
 committed or published repository state and names no untracked file, local-only
-change, local probe, or machine-specific path.
+change, local probe, or machine-specific path. A local probe is a throwaway
+script, repository, or input that is not committed. The body may list the result
+of a documented project command, such as the test, format, or lint command, that
+ran on the pushed head.
 
 Apply these parent rules:
 
@@ -497,7 +500,9 @@ The unguarded path is in [Child dispatch](reference/role.md#interactive-child-di
 
 ## Repeated rejects of one finding class
 
-After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use. In `work-first` and `review-first`, after a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. The fixed review scope carries the same bar, as [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md) states.
+After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use. The fixed review scope carries the same bar, as [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md) states.
+
+The rest of this paragraph applies to `work-first` and `review-first` only. After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.
 
 ## Recovery after compaction or restart
 

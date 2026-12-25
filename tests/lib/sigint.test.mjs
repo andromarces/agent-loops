@@ -177,8 +177,8 @@ test.each([
     const dir = await mkdtemp(join(tmpdir(), "sigint-force-"));
     const pidFile = join(dir, "child.pid");
     const script =
-      'require("fs").writeFileSync(process.argv[1], String(process.pid));' +
-      'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);';
+      'process.on("SIGTERM", () => {});' +
+      'require("fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);';
     const subprocess = killTreeOnExit(
       execa(process.execPath, ["-e", script, pidFile], {
         reject: false,
@@ -258,8 +258,8 @@ async function setUpTreeEndChild(resistant) {
   const script = [
     'const { spawn } = require("node:child_process");',
     'const { writeFileSync } = require("node:fs");',
-    `writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));`,
     resistant ? 'process.on("SIGTERM", () => {});' : "",
+    `writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));`,
     `const tree = spawn("/bin/sh", ["-c", ${JSON.stringify(`sleep 1; echo ORPHAN > ${orphanFile}; sleep 60`)}], { detached: true, stdio: "ignore" });`,
     `writeFileSync(${JSON.stringify(treePidFile)}, String(tree.pid));`,
     "setInterval(() => {}, 1000);",

@@ -242,6 +242,9 @@ const MODEL_REFUSAL_RULE =
 const NO_ROUTE_RULE =
   "- A worker turn ended with a no-route failure: send the same turn again at most two times, then abort and name the no-route failure in the reason.";
 
+const QUOTA_RULE =
+  "- A quota stop ended this turn: do not send the turn again, and abort with the quota stop in the reason.";
+
 const TRANSIENT_DIRTY_WORK_TREE_RULE =
   "- A worker turn ended transiently with a dirty work tree: when the turn is sent again, tell the worker to read `git status` and `git diff` first, then keep and finish the uncommitted edits.";
 
@@ -302,6 +305,8 @@ function resultFieldRules(result, mode) {
     !carriesField(result.mainWorkTreeChanged)
   )
     rules.push(NO_ROUTE_RULE);
+  if (result.quotaExhausted === true && !carriesField(result.mainWorkTreeChanged))
+    rules.push(QUOTA_RULE);
   if (
     result.role === "worker" &&
     carriesField(result.transient) &&
@@ -899,7 +904,7 @@ A finish that holds any other key in either object is refused. The refusal names
 
 ${mode === "review-only" ? "The run_reviewer action allows only action and prompt." : "The run_worker and run_reviewer actions allow only action and prompt."} The abort action allows only action and reason. An action that holds any other key is refused, and the refusal names each unknown key. A refused action dispatches no child and charges no step. Resend it with only the allowed keys.
 
-When you dispatch the reviewer, name the guards and contracts that the change puts at risk. The reviewer then traces each changed input through them. Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it. After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.${reviewOnly ? "" : " After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn."}
+When you dispatch the reviewer, name the guards and contracts that the change puts at risk. The reviewer then traces each changed input through them. Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it. After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.${reviewOnly ? "" : " After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change."}
 
 When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are \`conclusion\`, \`why\`, \`blockers\`, \`checks\`, \`notes\`, \`deferred\`, and \`verdict\` last.
 
@@ -1040,6 +1045,7 @@ export function resultPrompt({
       "transient",
       "refusal",
       ...(result.role === "worker" ? ["refusedModel"] : []),
+      "quotaExhausted",
       "reviewed",
       "workTree",
       "prChecks",
