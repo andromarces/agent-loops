@@ -8,6 +8,7 @@ import {
   earlierReportFormat,
   earlierSessionPromptBytes,
   latestChildReportFromTranscript,
+  latestWorkerReportFromTranscript,
   readContinuation,
   resolveMode,
   resolveReportFormat,
@@ -1463,4 +1464,36 @@ test("readContinuation rejects a malformed timeout worker note mark", async () =
   const bad = transcript();
   bad.roles.worker.timeoutWorkerNotePending = "yes";
   await expect(readJson(bad)).rejects.toThrow("invalid worker role");
+});
+
+// Usefulness: verifies the worker report comes from worker events, then the role record, never a reviewer.
+test("latestWorkerReportFromTranscript reads the worker event, then the worker role record", () => {
+  const result = (role, conclusion) => ({
+    type: "result",
+    role,
+    result: { status: "ok", report: { conclusion } },
+  });
+  const record = transcript();
+  record.roles.worker.lastReport = { conclusion: "role record" };
+  record.roles.reviewer.lastReport = { conclusion: "reviewer record" };
+  const events = [result("worker", "worker event"), result("reviewer", "reviewer later")];
+  expect(latestWorkerReportFromTranscript({ ...record, events }).conclusion).toBe("worker event");
+  expect(latestWorkerReportFromTranscript(record).conclusion).toBe("role record");
+  expect(latestWorkerReportFromTranscript(transcript())).toBeNull();
+});
+
+// Usefulness: verifies a continuation restores the orchestrator mark alone, so no stale state marks it again.
+test("restoreSessions marks the orchestrator from conversationReplaced only", () => {
+  const marked = roles();
+  const earlier = transcript();
+  earlier.roles.orchestrator.conversationReplaced = true;
+  restoreSessions(marked, earlier, CWD);
+  expect(marked.orchestrator.conversationReplaced).toBe(true);
+  expect(marked.orchestrator.pendingFullRules).toBeUndefined();
+
+  const stale = roles();
+  const old = transcript();
+  old.roles.orchestrator.pendingFullRules = true;
+  restoreSessions(stale, old, CWD);
+  expect(stale.orchestrator.conversationReplaced).toBeUndefined();
 });

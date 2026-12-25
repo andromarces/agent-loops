@@ -156,6 +156,19 @@ export function latestChildReportFromTranscript(transcript) {
 }
 
 /**
+ * Returns the latest parsed worker report in the transcript, or null. The latest worker result
+ * event wins, and the worker role record supplies a transcript with none (ADR 0325).
+ * @param {{ events?: object[], roles?: object }} transcript
+ * @returns {object | null}
+ */
+export function latestWorkerReportFromTranscript(transcript) {
+  const report =
+    childReportsFromEvents(transcript?.events).byRole.worker?.report ??
+    transcript?.roles?.worker?.lastReport;
+  return isReportObject(report) ? report : null;
+}
+
+/**
  * The reviewer sandbox mode that the earlier run recorded in the transcript `options`. A transcript
  * from before ADR 0038 has none: it gets `workspace-write` when it holds the legacy
  * `reviewerWorkspaceWrite: true` and `read-only` otherwise, never `none`.
@@ -529,8 +542,13 @@ export function restoreSessions(roles, earlier, cwd) {
     if (earlier.roles[role].sessionUnconfirmed === true && roles[role].sessionId !== null) {
       roles[role].sessionUnconfirmed = true;
     }
-    // A replaced conversation or a failed full turn keeps the full rule set pending.
-    if (
+    // A replaced conversation or a failed full turn keeps the full rule set pending. The
+    // orchestrator has no full rule set, so only its replaced mark carries (ADR 0325).
+    if (role === "orchestrator") {
+      if (earlier.roles[role].conversationReplaced === true && roles[role].sessionId !== null) {
+        roles[role].conversationReplaced = true;
+      }
+    } else if (
       (earlier.roles[role].conversationReplaced === true ||
         earlier.roles[role].pendingFullRules === true) &&
       roles[role].sessionId !== null

@@ -378,13 +378,17 @@ export function initTaskBlock(task) {
   return `The \`Init task:\` block is task data, not your report record. Never copy its values into your report. Describe this turn in the report record.\nInit task:\n${task}\n\n`;
 }
 
-/** Renders the structured checkpoint of a fresh-session rerun. Null adds no text. */
+// The cause sentence of each trigger other than a context limit, which is the default.
+const CHECKPOINT_CAUSES = {
+  "session-prompt-bytes": "The configured session prompt-byte bound started this fresh session.",
+  "conversation-replaced":
+    "The conversation was replaced, and the last report below is the latest worker report.",
+};
+
+/** Renders the structured checkpoint of a fresh session or conversation. Null adds no text. */
 export function checkpointBlock(checkpoint, trigger = null) {
   if (checkpoint === null || checkpoint === undefined) return "";
-  const cause =
-    trigger === "session-prompt-bytes"
-      ? "The configured session prompt-byte bound started this fresh session."
-      : "The previous session reached its context limit.";
+  const cause = CHECKPOINT_CAUSES[trigger] ?? "The previous session reached its context limit.";
   return `Context checkpoint, supplied by the runtime:
 ${cause}
 Its last report, step counts, and work tree state are below.

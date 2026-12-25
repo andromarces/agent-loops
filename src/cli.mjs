@@ -263,6 +263,7 @@ async function loadContinuation({
       earlierWorkerNoBrowser,
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
+      latestWorkerReportFromTranscript,
       earlierWorkerNoShell,
       resolveReportFormat,
       resolveReviewerSandbox,
@@ -381,6 +382,7 @@ async function loadContinuation({
     });
     const earlierGate = gateFromTranscript(earlier);
     const earlierChildReport = latestChildReportFromTranscript(earlier);
+    const earlierWorkerReport = latestWorkerReportFromTranscript(earlier);
     // --transcript rewrites its file at exit, so a run that names the file it
     // continues carries the earlier events into the rewrite, then a boundary
     // event that keeps the earlier outcome the rewrite replaces.
@@ -393,6 +395,7 @@ async function loadContinuation({
       reviewerSandbox,
       changes,
       earlierChildReport,
+      earlierWorkerReport,
       earlierStartupFileGuard: loadedStartupFileGuard,
     };
   } catch (err) {
@@ -592,6 +595,7 @@ export async function main(
     let earlierGate = null;
     let earlierPr = null;
     let earlierChildReport = null;
+    let earlierWorkerReport = null;
     let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
@@ -605,8 +609,8 @@ export async function main(
         startHoldSleep,
       });
       if (continuation === null) return;
-      ({ earlierGate, earlierPr, reviewerSandbox, earlierChildReport, earlierStartupFileGuard } =
-        continuation);
+      ({ earlierGate, earlierPr, reviewerSandbox, earlierStartupFileGuard } = continuation);
+      ({ earlierChildReport, earlierWorkerReport } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
@@ -707,6 +711,7 @@ export async function main(
           earlierGate,
           earlierPr,
           earlierChildReport,
+          earlierWorkerReport,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a
