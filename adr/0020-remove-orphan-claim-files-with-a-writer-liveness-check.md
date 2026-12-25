@@ -159,7 +159,8 @@ running process. It also asks to check a reported PID-reuse window.
      gone, then remove the lock file (and any `.reap.<digest>` claim beside it) by
      hand (#512). Superseded in part by
      [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md):
-     the rule and the limit above cover a `linux-pidns` stamp too.
+     the namespace rule, and the limit that such a lock is never taken over, cover a
+     `linux-pidns` stamp too. ADR 0324 states when a person can remove such a record.
    - Cost. A contender queries a pid only for a parsed owner with a live pid and a
      recorded stamp (a `linux-proc` owner costs one `readlink` of the reader
      namespace first, and so does a `linux-pidns` owner, [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md)).
