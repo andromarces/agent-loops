@@ -73,6 +73,7 @@ tree, not the work in it.
   A `mainWorkTreeChanged` stop comes first. Else keep the run active and the edits in place.
   - For a worker, use the `set-model` worker command above with a fallback worker that the invocation names, else stop and ask the user.
   - For a reviewer, stop and ask the user.
+  - After a switch with uncommitted edits, the next worker prompt says so.
 - An error envelope can carry `"refusal": "provider-safety"`. It means the last
   failure event of the turn was a provider safety refusal. The turn charged its step
   and gave no review result. An envelope with this field carries no `transient` field.

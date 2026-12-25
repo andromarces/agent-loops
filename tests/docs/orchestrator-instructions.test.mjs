@@ -2857,6 +2857,7 @@ test("the dispatch error replies state the parent action for a quota stop", asyn
     /ask the user/i,
   );
   expectRule(rule, /reviewer/i, /stop and ask the user/i);
+  expectRule(rule, /after a switch/i, /uncommitted edits/i, /next worker prompt says so/i);
 });
 
 // Usefulness: verifies issue #2543: each copy of the set-model signal list names quotaExhausted on
