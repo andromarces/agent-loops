@@ -2831,3 +2831,15 @@ test("instructions state that a failed or canceled worker turn carries workTree"
     "A failed worker turn carries `pr` too; a canceled worker turn carries none.",
   );
 });
+
+// Usefulness: verifies requirement "each doc copy of the PR body scope defines a local probe" (issue
+// #2539), per file, so that a revert of one copy fails.
+test.each(["orchestrator-instructions.md", "orchestrator/reviewer-evidence.md"])(
+  "%s defines a local probe after the PR body scope",
+  async (name) => {
+    const text = await readFile(join(dirname(instructionsPath), name), "utf8");
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "local probe, or machine-specific path. A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.",
+    );
+  },
+);

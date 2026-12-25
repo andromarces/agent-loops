@@ -135,7 +135,10 @@ saw no earlier head. A fix turn adds to or corrects that description, and never
 replaces it. No word refers to an earlier head ("now", "back to"). The worker
 adds no revision log to the body or a comment. The body describes only the
 committed or published repository state and names no untracked file, local-only
-change, local probe, or machine-specific path.
+change, local probe, or machine-specific path. A local probe is a throwaway
+script, repository, or input that is not committed. The body may list the result
+of a documented project command, such as the test, format, or lint command, that
+ran on the pushed head.
 
 Apply these parent rules:
 
