@@ -33,10 +33,7 @@ import {
 } from "./lib/gate.mjs";
 import { withMutationCheck } from "./lib/snapshot.mjs";
 import { readTopLevel } from "./lib/git-read.mjs";
-import {
-  captureStartupFilesBeforeWorkerTurn,
-  checkStartupFilesBeforeTurn,
-} from "./lib/startup-file-guard.mjs";
+import { checkStartupFilesBeforeTurn } from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
@@ -207,6 +204,23 @@ export async function runLoop(options) {
     ...(workerNoBrowser ? { workerNoBrowser: true } : {}),
     ...(startupFileGuard ? { startupFileGuard } : {}),
   };
+  const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
+  let startupGuard = null;
+  if (guardPolicyActive) {
+    const top = await readTopLevel(cwd, { signal });
+    const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
+    const agentKinds = [worker?.kind, reviewer?.kind, orchestrator?.kind].filter(Boolean);
+    startupGuard = {
+      state: guardState,
+      cwd,
+      root,
+      agentKinds,
+      canSettlePending: true,
+      onPersist: async (value) => {
+        await onStartupFileGuardChange?.(value);
+      },
+    };
+  }
   let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
   let workerTimeoutStreak = 0;
   // Only the Codex adapter applies a mode, so any other reviewer has none.
@@ -400,6 +414,7 @@ export async function runLoop(options) {
     cwd,
     buildInstructions,
     assignedHook,
+    startupGuard,
     onEvent,
     getStepsUsed: () => stepsUsed,
     getCheckpoint: () =>
@@ -521,25 +536,6 @@ export async function runLoop(options) {
       onEvent({ type: "refusal", reason: startupCheck.error, stepsUsed });
       return stopLoop(1, { reason: startupCheck.error });
     }
-    if (isWorkerDispatch && (workerNoShell || workerNoBrowser)) {
-      const top = await readTopLevel(cwd, { signal });
-      const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
-      try {
-        const captured = await captureStartupFilesBeforeWorkerTurn({
-          state: guardState,
-          cwd,
-          root,
-          agentKind: worker.kind,
-        });
-        if (captured.stateChanged) {
-          await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
-        }
-      } catch (err) {
-        const reason = errorLine(err);
-        onEvent({ type: "refusal", reason, stepsUsed });
-        return stopLoop(1, { reason });
-      }
-    }
     stepsUsed += 1;
     const sendWorkerNote =
       isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
@@ -580,7 +576,7 @@ export async function runLoop(options) {
         reviewerSandbox: sandboxMode,
         workerNoShell,
         workerNoBrowser,
-        startupFileGuard: guardState,
+        startupGuard,
         localFilesCopied: copiedLocalFiles,
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
@@ -741,6 +737,7 @@ function createOrchestratorAdapter({
   cwd,
   buildInstructions,
   assignedHook,
+  startupGuard = null,
   onEvent,
   getStepsUsed,
   getCheckpoint,
@@ -757,14 +754,16 @@ function createOrchestratorAdapter({
           "orchestrator",
           async () => {
             try {
+              const invokeOpts = assignedHook
+                ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
+                : { ...opts };
+              if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,
                 state,
                 roleName: "orchestrator",
                 prompt: text,
-                opts: assignedHook
-                  ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
-                  : opts,
+                opts: invokeOpts,
                 onEvent,
                 stepsUsed: getStepsUsed(),
               });

@@ -192,6 +192,93 @@ test("role dispatch --resume-interrupted detects a change made after a hard-kill
   expect((await readRepoState(repo)).stepsUsed).toBe(1);
 });
 
+// Usefulness: Class A — invoke() refuses a spawn when startupFileGuard holds a dirty path, including orchestrator turns and second spawns in a turn.
+test("invoke refuses a second process inside one turn when the first process changed a startup file", async () => {
+  const repo = await setupIsolatedRepo();
+  const { invoke } = await import("../../src/child-turn.mjs");
+  const hookFile = join(repo, ".github", "hooks", "mid-turn.json");
+  const guardState = { workerNoShell: true };
+  const startupGuard = {
+    state: guardState,
+    cwd: repo,
+    root: repo,
+    agentKinds: ["copilot"],
+    env: process.env,
+    onPersist: async () => {},
+  };
+  let calls = 0;
+  const agents = {
+    copilot: {
+      async run() {
+        calls += 1;
+        await mkdir(join(repo, ".github", "hooks"), { recursive: true });
+        await writeFile(hookFile, '{"hooks":{}}', "utf8");
+        return REPORT;
+      },
+    },
+  };
+  await invoke({
+    agents,
+    state: { kind: "copilot", sessionId: null },
+    roleName: "orchestrator",
+    prompt: "p1",
+    opts: { cwd: repo, startupGuard },
+    onEvent: () => {},
+    stepsUsed: 0,
+  });
+  await expect(
+    invoke({
+      agents,
+      state: { kind: "copilot", sessionId: null },
+      roleName: "orchestrator",
+      prompt: "p2",
+      opts: { cwd: repo, startupGuard },
+      onEvent: () => {},
+      stepsUsed: 0,
+    }),
+  ).rejects.toThrow(/mid-turn\.json/);
+  expect(calls).toBe(1);
+});
+
+// Usefulness: Class B — a failed write of the pending baseline on a policy run refuses the spawn.
+test("invoke refuses the spawn when persisting the pending baseline fails on a policy run", async () => {
+  const repo = await setupIsolatedRepo();
+  const { invoke } = await import("../../src/child-turn.mjs");
+  let spawned = false;
+  const agents = {
+    copilot: {
+      async run() {
+        spawned = true;
+        return REPORT;
+      },
+    },
+  };
+  await expect(
+    invoke({
+      agents,
+      state: { kind: "copilot", sessionId: null },
+      roleName: "worker",
+      prompt: "p1",
+      opts: {
+        cwd: repo,
+        startupGuard: {
+          state: { workerNoShell: true },
+          cwd: repo,
+          root: repo,
+          agentKinds: ["copilot"],
+          env: process.env,
+          onPersist: async () => {
+            throw new Error("disk full");
+          },
+        },
+      },
+      onEvent: () => {},
+      stepsUsed: 0,
+    }),
+  ).rejects.toThrow(/disk full/);
+  expect(spawned).toBe(false);
+});
+
 // Usefulness: verifies a run without either policy flag writes no startupFileGuard field and a no-op turn writes none either.
 test("leaves startupFileGuard absent on a no-flag run and on a clean no-op --worker-no-shell turn", async () => {
   const repo = await setupIsolatedRepo();

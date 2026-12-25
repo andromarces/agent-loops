@@ -84,7 +84,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
   };
 
   // A transcript write supersedes the session record of the file, so it removes the record.
-  const writeTranscript = async () => {
+  const writeTranscript = async ({ strict = false } = {}) => {
     if (!options.transcript) return;
     try {
       const text = transcriptText();
@@ -94,6 +94,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
       transcriptDigest = sha256(text);
       await removeSessionRecord(options.transcript);
     } catch (err) {
+      if (strict) throw err;
       logWarnFull(
         redactedText(
           `Failed to write transcript to ${options.transcript}: ${redactedText(readProp(err, "message"))}`,

@@ -344,6 +344,13 @@ async function loadContinuation({
     // Every continuation refusal has passed, so the run may start a process. The sleep helper
     // starts here, before the first child turn, the model probes included (ADR 0247).
     startHoldSleep();
+    const probeGuardState = {
+      ...(options.workerNoShell ? { workerNoShell: true } : {}),
+      ...(options.workerNoBrowser ? { workerNoBrowser: true } : {}),
+      ...(loadedStartupFileGuard ? { startupFileGuard: loadedStartupFileGuard } : {}),
+    };
+    const probeGuardActive =
+      options.workerNoShell || options.workerNoBrowser || Boolean(loadedStartupFileGuard);
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
         runProbeTurn({
@@ -355,13 +362,22 @@ async function loadContinuation({
           signal,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
-          startupFileGuard: earlierStartupFileGuard,
-          onStartupFileGuardChange: async (value) => {
-            setStartupFileGuard(value);
-            if (options.transcript) await writeTranscript();
-          },
+          startupGuard: probeGuardActive
+            ? {
+                state: probeGuardState,
+                cwd: options.cwd,
+                root: options.cwd,
+                agentKinds: [
+                  roles.worker?.kind,
+                  roles.reviewer?.kind,
+                  roles.orchestrator?.kind,
+                ].filter(Boolean),
+                canSettlePending: true,
+              }
+            : null,
         }),
     });
+    loadedStartupFileGuard = probeGuardState.startupFileGuard ?? null;
     const earlierGate = gateFromTranscript(earlier);
     const earlierChildReport = latestChildReportFromTranscript(earlier);
     // --transcript rewrites its file at exit, so a run that names the file it
@@ -682,7 +698,7 @@ export async function main(
           startupFileGuard: earlierStartupFileGuard,
           onStartupFileGuardChange: async (value) => {
             setStartupFileGuard(value);
-            if (options.transcript) await writeTranscript();
+            if (options.transcript) await writeTranscript({ strict: true });
           },
           sessionPromptBytes: options.sessionPromptBytes,
           mode: options.mode,

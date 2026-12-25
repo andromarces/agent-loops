@@ -12,7 +12,12 @@ import { readRequiredChecks } from "./lib/checks/ci-gate.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { clearGitIdentityReads } from "./lib/git-read.mjs";
 import { logError, logInfo, logWarn } from "./lib/log.mjs";
-import { recordStartupFilesAfterWorkerTurn } from "./lib/startup-file-guard.mjs";
+import {
+  captureStartupFilesBeforeWorkerTurn,
+  checkStartupFilesBeforeTurn,
+  recordStartupFilesAfterWorkerTurn,
+  StartupFileGuardError,
+} from "./lib/startup-file-guard.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
@@ -110,9 +115,43 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
     );
     onEvent(event);
   };
+  const { startupGuard, ...agentOpts } = opts ?? {};
+  const guardActive =
+    startupGuard &&
+    (startupGuard.state?.workerNoShell === true ||
+      startupGuard.state?.workerNoBrowser === true ||
+      Boolean(startupGuard.state?.startupFileGuard));
+  if (guardActive) {
+    // Check recorded startup file changes and persist a fresh pending baseline directly before
+    // every agent CLI spawn (ADR 0317). A failed persist on a policy run refuses the spawn.
+    const check = await checkStartupFilesBeforeTurn({
+      state: startupGuard.state,
+      roleName,
+      canSettlePending: startupGuard.canSettlePending !== false,
+      deps: startupGuard.deps,
+    });
+    if (check.stateChanged) {
+      await startupGuard.onPersist?.(startupGuard.state.startupFileGuard ?? null);
+    }
+    if (check.refused) {
+      throw new StartupFileGuardError(check.error);
+    }
+    const captured = await captureStartupFilesBeforeWorkerTurn({
+      state: startupGuard.state,
+      cwd: startupGuard.cwd,
+      root: startupGuard.root,
+      agentKinds: startupGuard.agentKinds,
+      env: startupGuard.env,
+      deps: startupGuard.deps,
+    });
+    if (captured.stateChanged) {
+      await startupGuard.onPersist?.(startupGuard.state.startupFileGuard ?? null);
+    }
+  }
   let response;
+  let startupRecordError = null;
   try {
-    response = await runAgent(state, prompt, { ...opts, role: roleName }, agents);
+    response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents);
   } catch (err) {
     emit("error");
     throw err;
@@ -123,6 +162,21 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
     // An orchestrator turn has no result to carry the flag (ADR 0035), so it keeps none. A child
     // turn leaves it for `runChild`, which reads it and clears it.
     if (roleName === "orchestrator") delete state.shellDenied;
+    if (guardActive && startupGuard.state?.startupFileGuard?.pending) {
+      try {
+        await recordStartupFilesAfterWorkerTurn({
+          state: startupGuard.state,
+          deps: startupGuard.deps,
+        });
+        await startupGuard.onPersist?.(startupGuard.state.startupFileGuard ?? null);
+      } catch (err) {
+        startupRecordError = err;
+        logWarn(`${roleName}: startup file post-turn check failed: ${errorLine(err)}`);
+      }
+    }
+  }
+  if (startupRecordError !== null) {
+    throw startupRecordError;
   }
   emit("ok");
   return response;
@@ -147,6 +201,7 @@ export async function runProbeTurn({
   signal,
   workerNoShell = false,
   workerNoBrowser = false,
+  startupGuard = null,
 }) {
   await withMutationCheck(
     cwd,
@@ -162,6 +217,7 @@ export async function runProbeTurn({
           readOnly: true,
           ...(roleName === "worker" && workerNoShell === true ? { noShell: true } : {}),
           ...(roleName === "worker" && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(startupGuard ? { startupGuard } : {}),
           timeout,
           signal,
           onInitModel: (model) => {
@@ -253,9 +309,9 @@ export async function runChild(options) {
     // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
     // through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
-    // Mutable run-level state carrying `startupFileGuard.pending` when a worker turn holds an
-    // opt-in policy (ADR 0317). Settled after every worker turn outcome, including timeout/cancel.
-    startupFileGuard = null,
+    // Context object passed to `invoke()` so every agent CLI spawn checks and captures startup
+    // files directly before launch (ADR 0317).
+    startupGuard = null,
     requiredCheckSourceUnreadable = false,
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
@@ -377,6 +433,7 @@ export async function runChild(options) {
           readOnly,
           ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
           ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(startupGuard ? { startupGuard } : {}),
           ...(sandbox ? { sandbox } : {}),
           ...(onSessionAssigned
             ? {
@@ -717,7 +774,6 @@ export async function runChild(options) {
     // in its prompt, and a failed removal only warns.
     const scratchDir = isReviewer ? await createReviewerScratch(cwd, { signal }) : null;
     let response;
-    let startupRecordError = null;
     try {
       // The baseline read runs inside this `try`, so a cancel it raises still removes the folder.
       await evidence.beforeTurn();
@@ -757,19 +813,6 @@ export async function runChild(options) {
         : await runFn(buildWorkerPrompt);
     } finally {
       if (scratchDir !== null) await removeReviewerScratch(scratchDir);
-      // Record the post-turn startup file fingerprint on every worker turn outcome (ok, error,
-      // timeout, or cancel) whenever a pre-turn baseline was captured (ADR 0317).
-      if (isWorker && startupFileGuard?.startupFileGuard?.pending) {
-        try {
-          await recordStartupFilesAfterWorkerTurn({ state: startupFileGuard });
-        } catch (err) {
-          startupRecordError = err;
-          logWarn(`worker: startup file post-turn check failed: ${errorLine(err)}`);
-        }
-      }
-    }
-    if (startupRecordError !== null) {
-      throw startupRecordError;
     }
     // A worker may write, so the state after its turn is what the parent needs before a reviewer
     // runs: a PR-work tree with `clean: false` goes back to the worker.

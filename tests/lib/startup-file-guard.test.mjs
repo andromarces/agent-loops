@@ -583,7 +583,7 @@ test("ignores unrelated key rewrites and formatting changes in user-level config
   );
   await writeFile(
     copilotCfg,
-    '// User settings comment\n{ "last_logged_in_user": "u1", "trustedFolders": ["/repo"], }\n',
+    '// User settings comment\n{ "lastLoggedInUser": "u1", "trustedFolders": ["/repo"], }\n',
     "utf8",
   );
   await writeFile(
@@ -619,7 +619,7 @@ test("ignores unrelated key rewrites and formatting changes in user-level config
     } else if (agentKind === "copilot") {
       await writeFile(
         copilotCfg,
-        JSON.stringify({ trustedFolders: ["/repo"], last_logged_in_user: "u2", banner: "never" }),
+        JSON.stringify({ trustedFolders: ["/repo"], lastLoggedInUser: "u2", appTipShown: true }),
         "utf8",
       );
       await writeFile(
@@ -787,10 +787,302 @@ test("ignores Claude plugin sync metadata while guarding executable plugin manif
     agentKind: "claude",
     env,
   });
-  await writeFile(join(pluginsDir, "installed_plugins.json"), '{"plugins":{}}', "utf8");
+  await writeFile(
+    join(pluginsDir, "installed_plugins.json"),
+    JSON.stringify({
+      version: 2,
+      plugins: { "pkg@mkt": [{ installPath: join(pluginsDir, "cache", "pkg") }] },
+    }),
+    "utf8",
+  );
   await writeFile(join(pluginsDir, "cache", "pkg", "hook.mjs"), "export default {};\n", "utf8");
   const dirty = await recordStartupFilesAfterWorkerTurn({ state });
   expect(dirty.changedPaths.length).toBe(2);
+});
+
+// Usefulness: Class B — refuses to settle or clear a pending baseline when the previous turn process may still be alive.
+test("refuses to settle or clear a pending baseline when canSettlePending is false", async () => {
+  const { repo, env } = await makeFixture();
+  const state = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state,
+    cwd: repo,
+    root: repo,
+    agentKind: "copilot",
+    env,
+  });
+  const pendingCopy = structuredClone(state.startupFileGuard.pending);
+  const check = await checkStartupFilesBeforeTurn({
+    state,
+    roleName: "reviewer",
+    canSettlePending: false,
+  });
+  expect(check.refused).toBe(true);
+  expect(check.stateChanged).toBe(false);
+  expect(state.startupFileGuard.pending).toEqual(pendingCopy);
+});
+
+// Usefulness: Class C — captures startup paths across every CLI the run can launch while codex and agy contribute none.
+test("captures startup paths for all configured CLIs in agentKinds while codex and agy add none", () => {
+  const repo = "/work/repo";
+  const env = {
+    HOME: "/home/u",
+    COPILOT_HOME: "/home/u/.copilot",
+    CLAUDE_CONFIG_DIR: "/home/u/.claude",
+    XDG_CONFIG_HOME: "/home/u/.config",
+  };
+  const multi = startupFilePaths({
+    cwd: repo,
+    root: repo,
+    agentKinds: ["copilot", "claude", "opencode", "codex", "agy"],
+    env,
+    platform: "linux",
+  });
+  expect(multi.some((e) => e.path.endsWith(".github/hooks"))).toBe(true);
+  expect(multi.some((e) => e.path.endsWith(".claude/settings.json"))).toBe(true);
+  expect(multi.some((e) => e.path.endsWith(".opencode/plugins"))).toBe(true);
+  const unsupportedOnly = startupFilePaths({
+    cwd: repo,
+    root: repo,
+    agentKinds: ["codex", "agy"],
+    env,
+    platform: "linux",
+  });
+  expect(unsupportedOnly).toEqual([]);
+});
+
+// Usefulness: Class D — table-driven check of every required Claude, OpenCode, and Copilot startup location across ancestors, env vars, machine dirs, and config refs.
+test("covers documented project, ancestor, user, env, machine, and config-referenced startup locations", async () => {
+  const { base, env } = await makeFixture();
+  const ancestor = join(base, "ancestor");
+  const repo = join(ancestor, "repo");
+  const sub = join(repo, "sub");
+  const claudePluginDir = join(base, "env-plugin-dir");
+  const claudeCacheDir = join(base, "env-cache-dir");
+  const claudeSeedDir = join(base, "env-seed-dir");
+  const localOcPlugin = join(base, "local-oc-plugin");
+  const localMkt = join(base, "local-mkt");
+  await Promise.all([
+    mkdir(sub, { recursive: true }),
+    mkdir(claudePluginDir, { recursive: true }),
+    mkdir(claudeCacheDir, { recursive: true }),
+    mkdir(claudeSeedDir, { recursive: true }),
+    mkdir(localOcPlugin, { recursive: true }),
+    mkdir(localMkt, { recursive: true }),
+    mkdir(join(env.CLAUDE_CONFIG_DIR, "plugins"), { recursive: true }),
+  ]);
+  await writeFile(
+    join(repo, "opencode.json"),
+    JSON.stringify({ plugin: [localOcPlugin, `file://${localOcPlugin.replaceAll("\\", "/")}`] }),
+    "utf8",
+  );
+  await writeFile(
+    join(env.CLAUDE_CONFIG_DIR, "plugins", "known_marketplaces.json"),
+    JSON.stringify({ mkt: { source: { source: "directory", path: localMkt } } }),
+    "utf8",
+  );
+
+  const fullEnv = {
+    ...env,
+    CLAUDE_CODE_PLUGIN_DIRS: claudePluginDir,
+    CLAUDE_CODE_PLUGIN_CACHE_DIR: claudeCacheDir,
+    CLAUDE_CODE_PLUGIN_SEED_DIR: claudeSeedDir,
+  };
+
+  const cases = [
+    ["claude", join(repo, ".claude", "skills")],
+    ["claude", join(env.CLAUDE_CONFIG_DIR, "skills")],
+    ["claude", join(env.CLAUDE_CONFIG_DIR, "plugins", "marketplaces")],
+    ["claude", join(env.CLAUDE_CONFIG_DIR, "plugins", "synced")],
+    ["claude", claudePluginDir],
+    ["claude", claudeSeedDir],
+    ["claude", localMkt],
+    ["opencode", join(ancestor, "opencode.json")],
+    ["opencode", join(ancestor, ".opencode", "plugins")],
+    ["opencode", localOcPlugin],
+  ];
+  for (const [kind, expectedPath] of cases) {
+    const paths = startupFilePaths({
+      cwd: sub,
+      root: repo,
+      agentKind: kind,
+      env: fullEnv,
+    });
+    expect(
+      paths.some((e) => e.path.toLowerCase() === expectedPath.toLowerCase()),
+      `expected ${kind} startup list to include ${expectedPath}`,
+    ).toBe(true);
+  }
+});
+
+// Usefulness: Class E — keys symlinks by read path, fingerprints link text and target content, and clears refusal when removed.
+test("keys symlinks by read path, detects target content edits, and clears when removed", async () => {
+  const { base, repo, env } = await makeFixture();
+  const hooksDir = join(repo, ".github", "hooks");
+  const outsideTarget = join(base, "outside-hook.json");
+  const linkPath = join(hooksDir, "linked.json");
+  await mkdir(hooksDir, { recursive: true });
+  await writeFile(outsideTarget, '{"v":1}', "utf8");
+
+  const { symlink, unlink } = await import("node:fs/promises");
+  try {
+    await symlink(outsideTarget, linkPath, "file");
+  } catch (err) {
+    if (err.code === "EPERM" || err.code === "EACCES") return;
+    throw err;
+  }
+
+  const state = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state,
+    cwd: repo,
+    root: repo,
+    agentKind: "copilot",
+    env,
+  });
+  await writeFile(outsideTarget, '{"v":2}', "utf8");
+  await recordStartupFilesAfterWorkerTurn({ state });
+  const check1 = await checkStartupFilesBeforeTurn({ state, roleName: "worker" });
+  expect(check1.refused).toBe(true);
+  expect(check1.paths.some((p) => p.endsWith(join(".github", "hooks", "linked.json")))).toBe(true);
+  expect(check1.paths.some((p) => p.endsWith("outside-hook.json"))).toBe(false);
+
+  // Removing a newly added symlink clears its refusal.
+  const state2 = { workerNoShell: true };
+  const addedLink = join(hooksDir, "new-link.json");
+  await unlink(linkPath);
+  await captureStartupFilesBeforeWorkerTurn({
+    state: state2,
+    cwd: repo,
+    root: repo,
+    agentKind: "copilot",
+    env,
+  });
+  await symlink(outsideTarget, addedLink, "file");
+  await recordStartupFilesAfterWorkerTurn({ state: state2 });
+  expect((await checkStartupFilesBeforeTurn({ state: state2, roleName: "worker" })).refused).toBe(
+    true,
+  );
+  await unlink(addedLink);
+  expect((await checkStartupFilesBeforeTurn({ state: state2, roleName: "worker" })).refused).toBe(
+    false,
+  );
+});
+
+// Usefulness: Class F — unknown keys fail closed, trustedFolders filters to the run work tree, and strict JSONC rejects unterminated comments/strings and trailing text.
+test("fails closed on unknown user-settings keys, scopes trustedFolders to the work tree, and rejects malformed JSONC strictly", async () => {
+  const { repo, copilotHome, env } = await makeFixture();
+  const copilotSettings = join(copilotHome, "settings.json");
+  const copilotCfg = join(copilotHome, "config.json");
+  await writeFile(copilotSettings, JSON.stringify({ theme: "github" }), "utf8");
+  await writeFile(copilotCfg, JSON.stringify({ trustedFolders: ["/unrelated"] }), "utf8");
+
+  // Unknown key MUST trigger refusal.
+  const s1 = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state: s1,
+    cwd: repo,
+    root: repo,
+    agentKind: "copilot",
+    env,
+  });
+  await writeFile(
+    copilotSettings,
+    JSON.stringify({ theme: "dim", brandNewFutureKey: true }),
+    "utf8",
+  );
+  await recordStartupFilesAfterWorkerTurn({ state: s1 });
+  expect((await checkStartupFilesBeforeTurn({ state: s1, roleName: "worker" })).refused).toBe(true);
+
+  // Unrelated trustedFolders entry causes no refusal; entry covering repo refuses.
+  await writeFile(copilotSettings, JSON.stringify({ theme: "dim" }), "utf8");
+  const s2 = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state: s2,
+    cwd: repo,
+    root: repo,
+    agentKind: "copilot",
+    env,
+  });
+  await writeFile(copilotCfg, JSON.stringify({ trustedFolders: ["/unrelated", "/other"] }), "utf8");
+  await recordStartupFilesAfterWorkerTurn({ state: s2 });
+  expect((await checkStartupFilesBeforeTurn({ state: s2, roleName: "worker" })).refused).toBe(
+    false,
+  );
+
+  const s3 = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state: s3,
+    cwd: repo,
+    root: repo,
+    agentKind: "copilot",
+    env,
+  });
+  await writeFile(copilotCfg, JSON.stringify({ trustedFolders: ["/unrelated", repo] }), "utf8");
+  await recordStartupFilesAfterWorkerTurn({ state: s3 });
+  expect((await checkStartupFilesBeforeTurn({ state: s3, roleName: "worker" })).refused).toBe(true);
+
+  // Strict JSONC rejects unterminated block comment, unterminated string, and trailing text.
+  for (const bad of ["{ /* unterminated", '{ "a": "unterminated', "{} trailing"]) {
+    await writeFile(copilotCfg, bad, "utf8");
+    const sBad = { workerNoShell: true };
+    await expect(
+      captureStartupFilesBeforeWorkerTurn({
+        state: sBad,
+        cwd: repo,
+        root: repo,
+        agentKind: "copilot",
+        env,
+      }),
+    ).rejects.toThrow(/config\.json/);
+  }
+});
+
+// Usefulness: Class G — fingerprints only active plugin install paths from installed_plugins.json so removing an old unreferenced version directory causes no refusal.
+test("ignores removed old plugin cache versions not referenced by installed_plugins.json", async () => {
+  const { repo, claudeHome, env } = await makeFixture();
+  const pluginsDir = join(claudeHome, "plugins");
+  const activeDir = join(pluginsDir, "cache", "pkg", "2.0.0");
+  const oldDir = join(pluginsDir, "cache", "pkg", "1.0.0");
+  await mkdir(activeDir, { recursive: true });
+  await mkdir(oldDir, { recursive: true });
+  await writeFile(join(activeDir, "index.js"), "export const v = 2;\n", "utf8");
+  await writeFile(join(oldDir, "index.js"), "export const v = 1;\n", "utf8");
+  await writeFile(
+    join(pluginsDir, "installed_plugins.json"),
+    JSON.stringify({
+      version: 2,
+      plugins: { "pkg@mkt": [{ installPath: activeDir, version: "2.0.0" }] },
+    }),
+    "utf8",
+  );
+
+  const state = { workerNoShell: true };
+  await captureStartupFilesBeforeWorkerTurn({
+    state,
+    cwd: repo,
+    root: repo,
+    agentKind: "claude",
+    env,
+  });
+  await rm(oldDir, { recursive: true, force: true });
+  await mkdir(join(activeDir, ".in_use"), { recursive: true });
+  await writeFile(join(activeDir, ".in_use", "99999"), "", "utf8");
+  const afterOldRemoved = await recordStartupFilesAfterWorkerTurn({ state });
+  expect(afterOldRemoved.changedPaths).toEqual([]);
+
+  await captureStartupFilesBeforeWorkerTurn({
+    state,
+    cwd: repo,
+    root: repo,
+    agentKind: "claude",
+    env,
+  });
+  await writeFile(join(activeDir, "index.js"), "export const v = 999;\n", "utf8");
+  const afterActiveChanged = await recordStartupFilesAfterWorkerTurn({ state });
+  expect(afterActiveChanged.changedPaths.some((p) => p.endsWith(join("2.0.0", "index.js")))).toBe(
+    true,
+  );
 });
 
 // Usefulness: verifies validateStartupFileGuard preserves valid refusals for --continue-from and rejects malformed fields.
