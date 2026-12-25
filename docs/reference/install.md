@@ -63,6 +63,14 @@ change. `agent-loop uninstall` removes only the files and settings entries the
 install recorded, and restores a file that install changed when the file is
 otherwise unchanged.
 
+Probe record of the `PATH` detection, 2026-12-25: macOS 26.7.3 build 25G342 on
+GitHub Actions `macos-latest`, Node v26.15.1, commit `fb722f48`, 23 `PATH`
+entries. After `sudo purge`, the first `detectHarnesses()` call of a new `node`
+process took 0.68 to 27.94 ms (40 samples, median 1.10 ms) and returned all five
+installed CLIs. The code holds no time bound for the detection
+([run 1](https://github.com/andromarces/agent-loops/actions/runs/51817783420),
+[run 2](https://github.com/andromarces/agent-loops/actions/runs/51818085684)).
+
 Install applies a harness guard before its entry point, and
 if a write fails part way through it records the writes that completed, so
 `uninstall` still removes or restores them. It leaves a target in place when it
