@@ -252,7 +252,7 @@ A worker-opened PR is never declared in such a run, because the flag names the P
 start. A run without the flag needs none for a PR that the worker opens (#1111, ADR
 0053): the runtime refuses to declare it, records a `pr-undeclared` event, and
 applies the same compare at finish. The result prompt of that event states the same
-required and all-checks waits as a `--compare-head` run. A finish with `unresolvedCompare` is refused for
+wait rule as a `--compare-head` run. A finish with `unresolvedCompare` is refused for
 it, and a closed or merged PR refuses the finish even when its head is unchanged. A continuation does not restore the undeclared PR and resolves it again after its
 own worker turn, and a continuation with no worker turn keeps the marker path.
 
@@ -262,7 +262,7 @@ The headless `agent-loop` command runs its own orchestrator and renders its own 
 prompt ([ADR 0013](https://github.com/andromarces/agent-loops/blob/main/adr/0013-bound-the-headless-required-check-wait.md)). A `role` parent does not follow that prompt. It follows the wait
 rules in [Waiting for required checks](../orchestrator/waiting-for-checks.md), and it runs the wait itself.
 
-The `--all` wait and the `noCheckSource` field are in [Waiting for required checks](../orchestrator/waiting-for-checks.md#waiting-for-required-checks). The headless orchestrator prompt carries the same rule.
+The `--all` wait and the `noCheckSource` field are in [Waiting for required checks](../orchestrator/waiting-for-checks.md#waiting-for-required-checks). The headless orchestrator prompt carries the same rule when it gives the `--all` command.
 
 ## Work tree and delivery
 

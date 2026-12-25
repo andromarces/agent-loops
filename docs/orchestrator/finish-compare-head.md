@@ -18,4 +18,5 @@ its PR still needs its `--require-ci` gate.
 
 Before a finish with `--compare-head`, run the required wait on the reviewed head first.
 When that wait refuses because no source can state the required checks, run
-`agent-loop role wait-checks --all` on the same head.
+`agent-loop role wait-checks --all` on the same head. A headless turn does so only when
+its prompt gives that command.

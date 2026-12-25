@@ -8,7 +8,7 @@ accepted
 
 This ADR partially supersedes two ADRs, only at a wait count of 1.
 
-- [ADR 0192: Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md): it replaces the statement of decision 1 that all waits together fit in half the turn timeout, and the matching statement of decision 3 that the total bound covers every wait. The count formula, the rest of decisions 1 and 3, decisions 2 and 4 to 7, and the alternatives stay in force.
+- [ADR 0192: Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md): it replaces two statements of decision 1, that `headlessWaitCount` returns the most waits one turn can run and that all waits together fit in half the turn timeout, and the statement of decision 3 that the total bound covers every wait. The count formula, the rest of decisions 1 and 3, decisions 2 and 4 to 7, and the alternatives stay in force.
 - [ADR 0013: Bound the headless required-check wait with the runtime wait](0013-bound-the-headless-required-check-wait.md): it replaces part of decision 5 for the `--all` wait, namely the bound of that wait and the statement that half the turn stays free. The rest of decision 5 stays in force, as do the decisions and alternatives that no other ADR replaces.
 
 ## Date
@@ -23,7 +23,7 @@ At a wait count of 1, which a turn timeout from 12 to 1219 seconds gives, the he
 
 1. **Keep the required bound.** The required wait and the wait count keep their values at every turn timeout.
 2. **Bound the `--all` wait from what is left.** At a wait count of 1, the `--all` bound is `min(required, floor(3 * timeout / 4) - (required + ceiling) - ceiling)`, where `ceiling` is the child-exit ceiling in whole seconds. Both waits and both exit windows then take at most three quarters of the turn. At a wait count above 1, and for an unbounded turn, the `--all` bound equals the required bound.
-3. **Render no command without a positive bound.** When the `--all` bound is under 1, the prompt names no `--all` command and no rule about that wait. The orchestrator dispatches the reviewer, which reads the CI status. A compare-head or undeclared-PR run requires a read of every check on the reviewed head instead. At the five-second ceiling this covers turn timeouts from 12 to 22 seconds.
+3. **Render no command without a positive bound.** When the `--all` bound is under 1, the prompt names no `--all` command and no rule about that wait. The orchestrator dispatches the reviewer, which reads the CI status. A compare-head or undeclared-PR run requires a read of every check on the reviewed head instead. A rule of a dropped line that also governs the required wait stays in the gate rule. At the five-second ceiling this covers turn timeouts from 12 to 22 seconds.
 4. **Add no prompt rule.** The runtime computes both bounds. The stated return time is the required bound plus the ceiling, which is a true upper bound for both commands.
 
 ## Consequences

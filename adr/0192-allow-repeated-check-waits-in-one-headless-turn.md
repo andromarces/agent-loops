@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by [ADR 0326: Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md): decision 1 is replaced in part, only at a wait count of 1. The replaced part is the statement that all waits together fit in half the turn timeout, and the matching statement in decision 3 that the total bound covers every wait. The count formula, the rest of decisions 1 and 3, decisions 2 and 4 to 7, and the alternatives remain in force.
+Superseded by [ADR 0326: Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md): decisions 1 and 3 are replaced in part, only at a wait count of 1. The replaced parts are two statements of decision 1, that `headlessWaitCount` returns the most waits one turn can run and that all waits together fit in half the turn timeout, and the statement of decision 3 that the total bound covers every wait. The count formula, the rest of decisions 1 and 3, decisions 2 and 4 to 7, and the alternatives remain in force.
 
 ## Supersedes
 
@@ -20,7 +20,7 @@ A batch loop waits once for the required checks, and once more with `--all` when
 
 ## Decision
 
-1. **Count the waits from the turn timeout.** `headlessWaitCount` returns the most waits one turn can run. Each wait costs its bound plus the five-second child-exit ceiling. All waits together fit in half the turn timeout; [ADR 0326](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md) replaces this statement at a wait count of 1. The count is `floor(floor(timeout / 2) / (bound + ceiling))`, at least one when a bound exists. A turn that fits no bound returns `null`.
+1. **Count the waits from the turn timeout.** `headlessWaitCount` returns the most waits one turn can run; [ADR 0326](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md) replaces this statement at a wait count of 1. Each wait costs its bound plus the five-second child-exit ceiling. All waits together fit in half the turn timeout; [ADR 0326](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md) replaces this statement at a wait count of 1. The count is `floor(floor(timeout / 2) / (bound + ceiling))`, at least one when a bound exists. A turn that fits no bound returns `null`.
 2. **State the count and total bound.** At the default 3600-second turn the prompt names five waits of 300 seconds, which totals 1500 seconds. The prompt renders the count and the total bound in seconds.
 3. **Repeat the same wait after a timeout.** When a wait returns `timedOut: true`, the orchestrator runs the same command again. The result is never a pass, whatever its check list holds. The rule covers the required wait and the `--all` wait. The gated `--all` fallback repeats that command on a timeout. The count and the total bound cover every wait together; [ADR 0326](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md) replaces this statement at a wait count of 1.
 4. **Stop on a settled outcome.** The orchestrator stops at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. It also stops at `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. It stops when a result names a non-null head that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn. A compare-head run uses the reviewed head as the target.

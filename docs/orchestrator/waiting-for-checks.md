@@ -203,8 +203,9 @@ continues to judge that check:
 
 It is not a read error and not a pass. Do not run the required wait again. On
 `noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer,
-and never record the CI status as passed from the `noRequiredChecks` envelope. In a
-headless turn, repeat that `--all` wait on `timedOut: true` under the rule below.
+and never record the CI status as passed from the `noRequiredChecks` envelope. A
+headless turn runs that `--all` wait only when its prompt gives that command, and
+repeats it on `timedOut: true` under the rule below.
 
 The reviewer reads the CI status of the PR head itself. The `noRequiredChecks`
 envelope is never a pass. The `--require-ci` gate still decides the finish. It
@@ -220,8 +221,8 @@ that case.
 
 Do not run the required wait again. Run the `--all` wait below, as after
 `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
-head itself. In a headless turn, repeat that `--all` wait on `timedOut: true` under the
-rule below.
+head itself. A headless turn runs that `--all` wait only when its prompt gives that
+command, and repeats it on `timedOut: true` under the rule below.
 
 - An `--all` pass is never a required-check pass. Never record the CI status as
   passed from it, from this refusal, or from a `noRequiredChecks` envelope. The
@@ -282,6 +283,7 @@ envelope never comes from `--all`. Use `--all` only after `noRequiredChecks`
 or after the refusal above that no source states the required checks. A
 `--compare-head` run takes the same path, so it runs `--all` after that refusal.
 A run whose worker opened a PR that the runtime refused to declare takes it too.
+A headless turn does so only when its prompt gives that command.
 When the required wait reads a required check, it stays the one to run. `--all` is
 refused on every other role operation, and so is `--head`. `--all` takes `--head`
 as the required wait does.
@@ -361,14 +363,15 @@ error, another head, or the last allowed wait. Stop too at
 when a result names a non-null `head` that differs from the target head. The target
 head is the latest worker result head, or the reviewed head before any worker turn.
 
-A headless turn allows as many waits as fit in half its `--timeout`. Each wait
-costs its bound plus the five-second child-exit ceiling. At the default
-3600-second turn that is five waits of 300 seconds, 1500 seconds in total. A
-count of one repeats no wait, and the one `--all` fallback stays allowed. That
-fallback has its own bound, at most the required one, so both waits and both exit
-windows take at most three quarters of the turn. When no positive bound fits, no
-`--all` command is rendered. A higher count and its total bound cover the required
-wait and any `--all` wait.
+A headless turn's wait count is the number of waits that fit in half its
+`--timeout`. Each wait costs its bound plus the five-second child-exit ceiling. At
+the default 3600-second turn that is five waits of 300 seconds, 1500 seconds in
+total. A higher count than one and its total bound cover the required wait and any
+`--all` wait. A count of one repeats no wait, and one `--all` fallback can follow.
+Its bound is at most the required one, so both waits and both exit windows take at
+most three quarters of the turn. When no positive bound fits, the prompt gives no
+`--all` command: a gated run dispatches the reviewer, and a compare-head or
+undeclared-PR run requires a read of every check on the reviewed head.
 
 After the last allowed wait, dispatch the reviewer again, wait again on a later
 turn, or `abort` with the pending check named in the reason. A finish names

@@ -12,8 +12,8 @@ const WAIT_COMMAND = [
   { shell: "bash or cmd", command: `"/opt/node" "/opt/agent-loops/src/cli.mjs" ${WAIT_PREFIX}` },
 ];
 
-const waitPrompt = (timeout, extra = {}) =>
-  initialPrompt({
+const waitPrompt = (timeout, extra = {}, render = initialPrompt) =>
+  render({
     task: "T",
     maxSteps: 10,
     requireCi: 42,
@@ -23,6 +23,48 @@ const waitPrompt = (timeout, extra = {}) =>
     waitCommand: WAIT_COMMAND,
     ...extra,
   });
+
+// The three prompt surfaces that render a wait. `head` is the flag the surface adds after `--pr`.
+const SURFACES = [
+  {
+    name: "gate",
+    head: "",
+    render: (timeout, prompts = { initialPrompt }) =>
+      waitPrompt(timeout, {}, prompts.initialPrompt),
+  },
+  {
+    name: "compare-head",
+    head: " --head <reviewed.head>",
+    render: (timeout, prompts = { initialPrompt }) =>
+      waitPrompt(timeout, { requireCi: null, compareHead: 42 }, prompts.initialPrompt),
+  },
+  {
+    name: "undeclared PR",
+    head: " --head <reviewed.head>",
+    render: (timeout, prompts = { resultPrompt }) =>
+      prompts.resultPrompt({
+        result: { role: "worker", status: "ok", response: "opened PR #42" },
+        stepsUsed: 1,
+        maxSteps: 5,
+        undeclaredPr: 42,
+        orchestratorKind: "claude",
+        timeout,
+        waitCommand: WAIT_COMMAND,
+      }),
+  },
+];
+
+// The `--timeout` value of every copy that one shell form renders for one of the two waits. The
+// whole token must be a positive whole number, with at most a sentence period after it.
+const renderedBounds = (prompt, { shell, command }, flags, head) =>
+  prompt
+    .split(`${shell}: ${command}${flags} --pr 42${head} --timeout `)
+    .slice(1)
+    .map((rest) => {
+      const [token] = rest.match(/^\S*/);
+      expect(token).toMatch(/^[1-9]\d*\.?$/);
+      return Number.parseInt(token, 10);
+    });
 
 // Usefulness: verifies the headless wait runs through the runtime-owned command with a stated bound
 // below the turn timeout (issue #348). It never runs through an unbounded `gh` watch, so a wait
@@ -99,22 +141,20 @@ test.each([
       CHILD_EXIT_CEILING_MS: ceilingMs,
     }));
     try {
-      const { initialPrompt: render, headlessWaitSeconds } =
-        await import("../../src/prompts/orchestrator.mjs");
-      expect(headlessWaitSeconds(2 * (bound + Math.ceil(ceilingMs / 1000)))).toBe(bound);
-      const prompt = render({
-        task: "T",
-        maxSteps: 10,
-        requireCi: 42,
-        orchestratorKind: "claude",
-        reviewerKind: "claude",
-        timeout: 2 * (bound + Math.ceil(ceilingMs / 1000)),
-        waitCommand: WAIT_COMMAND,
-      }).replace(/\s+/g, " ");
-      expect(prompt).toMatch(new RegExp(`--pr 42 --timeout ${bound}(?!\\.?\\d)`));
-      expect(prompt).toContain(`${bound} seconds plus ${word}, before this turn ends`);
-      expect(prompt).toContain(`${word}-second window expired`);
-      expect(prompt.match(/--all --pr 42 --timeout (\d+)/)?.[1]).toBe(allBound?.toString());
+      const prompts = await import("../../src/prompts/orchestrator.mjs");
+      const timeout = 2 * (bound + Math.ceil(ceilingMs / 1000));
+      expect(prompts.headlessWaitSeconds(timeout)).toBe(bound);
+      for (const { name, head, render } of SURFACES) {
+        const prompt = render(timeout, prompts);
+        expect(prompt, name).toContain(`${bound} seconds plus ${word}, before this turn ends`);
+        for (const form of WAIT_COMMAND) {
+          expect(renderedBounds(prompt, form, "", head), name).toEqual([bound]);
+          expect(renderedBounds(prompt, form, " --all", head), name).toEqual(
+            allBound === null ? [] : [allBound],
+          );
+        }
+      }
+      expect(SURFACES[0].render(timeout, prompts)).toContain(`${word}-second window expired`);
     } finally {
       vi.doUnmock("../../src/lib/checks/check-wait.mjs");
       vi.resetModules();
@@ -441,37 +481,6 @@ test("the headless noRequiredChecks rule states its outcome once, before the --a
   expect(rule).toMatch(/It is no pass\. $/);
 });
 
-// The three prompt surfaces that render a wait. `head` is the flag the surface adds after `--pr`.
-const SURFACES = [
-  { name: "gate", head: "", render: (timeout) => waitPrompt(timeout) },
-  {
-    name: "compare-head",
-    head: " --head <reviewed.head>",
-    render: (timeout) => waitPrompt(timeout, { requireCi: null, compareHead: 42 }),
-  },
-  {
-    name: "undeclared PR",
-    head: " --head <reviewed.head>",
-    render: (timeout) =>
-      resultPrompt({
-        result: { role: "worker", status: "ok", response: "opened PR #42" },
-        stepsUsed: 1,
-        maxSteps: 5,
-        undeclaredPr: 42,
-        orchestratorKind: "claude",
-        timeout,
-        waitCommand: WAIT_COMMAND,
-      }),
-  },
-];
-
-// The `--timeout` values that one shell form renders for one of the two waits.
-const renderedBounds = (prompt, { shell, command }, flags, head) =>
-  prompt
-    .split(`${shell}: ${command}${flags} --pr 42${head} --timeout `)
-    .slice(1)
-    .map((rest) => Number(rest.match(/^\d+/)[0]));
-
 // Usefulness: verifies both waits of a one-wait turn end inside it with time left for the action, at
 // every such timeout and on every surface and shell form (issue #2563).
 test("both waits of a one-wait turn take at most three quarters of it", () => {
@@ -536,6 +545,21 @@ test.each([12, 22])("the gate rule of a %i second turn names no --all wait", (ti
   );
   expect(prompt).toContain("Treat that reply as that refusal. A readable source keeps");
 });
+
+// Usefulness: verifies a gate rule with no `--all` command keeps the rules that also govern the
+// required wait: the exit codes, the commit that `head` names, and `prFailures` (issue #2563).
+test.each([12, 22])(
+  "the gate rule of a %i second turn keeps the required-wait rules",
+  (timeout) => {
+    const prompt = waitPrompt(timeout);
+    expect(prompt).toContain(
+      '\n  - Exit 8 is pending. Any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.\n',
+    );
+    expect(prompt).toContain(
+      '\n  - The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.\n',
+    );
+  },
+);
 
 // Usefulness: verifies the compare-head and undeclared-PR waits replace the `--all` command with the
 // read of every check when no `--all` bound fits (issue #2563).

@@ -85,7 +85,7 @@ export function headlessWaitSeconds(timeout) {
 }
 
 /**
- * The most waits one orchestrator turn can run. Each wait costs its bound plus
+ * The wait count of one orchestrator turn. Each wait costs its bound plus
  * the child-exit ceiling. Above a count of one, every wait together fits in half
  * the turn timeout. At a count of one, one `--all` wait can follow the required
  * wait (`headlessWaitBounds`).
@@ -378,6 +378,14 @@ const FLAKY_CHECK_RULE = [
 const PENDING_CHECK_RULE =
   "\n  - A required check still pending is not a finish condition. The gate refuses the finish. A refusal itself charges no step. The reviewer dispatch that corrects it charges one step. The step budget has to cover those dispatches. Dispatch the reviewer when the gate refuses, or abort with the pending check named in the reason.";
 
+// Rules that the `--all` lines state and that also govern the required wait. A gate rule with no
+// `--all` command states them as its own lines.
+const PENDING_EXIT_RULE = "Exit 8 is pending.";
+const UNRESOLVED_EXIT_RULE =
+  'Any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.';
+const CHECKED_HEAD_RULE =
+  'The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.';
+
 function prGateLines({
   pr,
   requireCi,
@@ -476,20 +484,20 @@ function prGateLines({
       ...(runsAll
         ? [
             `  - A check that a third-party app registers late is absent until it starts. So an --all pass can come before it. When you know such a check by name, such as a deployment check, add --expect "<check name>" to the --all command. Add it once per name. The wait does not pass until each named check has a check run on the head. A name matches the name of a check run exactly: it is trimmed, case-sensitive, and satisfied by a check run from any app. A commit status of that name never matches. A name that never registers ends the wait at the bound with "timedOut": true and the name in "awaiting", which is never a pass.`,
-            `  - The --all wait keeps the same rules. Exit 8 is pending. A listed failing check is settled. The exact no-checks-yet reply keeps waiting. It ends at the bound with "timedOut": true and an empty checks, never a pass. Any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.`,
+            `  - The --all wait keeps the same rules. ${PENDING_EXIT_RULE} A listed failing check is settled. The exact no-checks-yet reply keeps waiting. It ends at the bound with "timedOut": true and an empty checks, never a pass. ${UNRESOLVED_EXIT_RULE}`,
           ]
         : []),
       requiredWaitLine,
       ...(runsAll
         ? [
-            `  - "noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed. The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen. The result's "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.`,
+            `  - "noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed. The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen. ${CHECKED_HEAD_RULE}`,
             `- The --all wait holds a pass while a pull_request workflow of the base branch can run for the PR. It holds while a github-actions check suite on the head is not completed. It also holds while the head has no github-actions suite. A dependent job of that workflow then needs no --expect.`,
             `- The hold skips a workflow only when its text proves that no run starts for the PR. One proof is enough. The text names no pull_request trigger, or a paths list matches no PR file. A paths-ignore list can match every PR file, or a branches list can omit the base branch. A branches-ignore list can name the base branch.`,
             `- A types filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed. The hold ends at the bound with "timedOut": true, never a pass.`,
             `- A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait. The suite read is pinned to the head SHA, like the check-run and status reads. Only a github-actions suite holds the pass, so a suite of another app never holds it. --expect stays needed for a check of a third-party app.`,
             `- The hold covers no workflow that runs only on push. That workflow never holds the pass, whatever its branches or paths filters say. --expect stays needed for its check.`,
           ]
-        : []),
+        : [`  - ${PENDING_EXIT_RULE} ${UNRESOLVED_EXIT_RULE}`, `  - ${CHECKED_HEAD_RULE}`]),
       `- "childExitUnconfirmed": true appears only when the ${CEILING_WORD}-second window expired with the gh child still unaccounted for. The command does not claim an exit it did not observe. A gh process from this wait may still run. Settle that process before you start another wait. If you cannot settle it, do not wait again.`,
     ];
   }
@@ -634,8 +642,8 @@ const PR_HEAD_COMPARE =
 
 /**
  * The wait rule of a finish that compares one PR head instead of gating it: the bounded required
- * wait on the reviewed head, the all-checks wait after a refusal, or the fallback for an
- * orchestrator that cannot wait.
+ * wait on the reviewed head, then after a refusal the all-checks wait, or a read of every check
+ * when no bound fits it. An orchestrator that cannot wait gets a fallback.
  */
 function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitCommand = null }) {
   const { required: bound, all: allBound } = headlessWaitBounds(timeout);
