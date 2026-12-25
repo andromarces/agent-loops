@@ -1,5 +1,5 @@
 import { afterEach, expect, vi } from "vite-plus/test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -876,11 +876,24 @@ test("role dispatch refuses turn 2 and names the full path for added, changed, a
     expect(t1.exitCode).toBe(0);
     expect(worker.calls).toBe(1);
 
+    const realBase = await realpath(c.scope === "project" ? repo : process.env.COPILOT_HOME);
+    const expectedPath = join(
+      realBase,
+      ...(c.kind === "ext"
+        ? c.scope === "project"
+          ? [".github", "extensions", "pkg"]
+          : ["extensions", "pkg"]
+        : c.scope === "project"
+          ? [".github", "hooks"]
+          : ["hooks"]),
+      c.file,
+    );
+
     const t2 = await executeRoleCommand(call(repo, [], "worker"), deps);
     const label = `${c.kind}/${c.scope}/${c.op}/${c.flag}/${c.file}`;
     expect(t2.exitCode, label).toBe(1);
     expect(worker.calls, label).toBe(1);
     expect((await readRepoState(repo)).stepsUsed, label).toBe(1);
-    expect(t2.payload.error, label).toContain(targetFile);
+    expect(t2.payload.error, label).toContain(expectedPath);
   }
 });
