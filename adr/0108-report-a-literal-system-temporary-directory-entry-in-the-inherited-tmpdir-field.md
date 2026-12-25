@@ -56,6 +56,7 @@ The runtime cannot prevent an arbitrary shell command from naming a path. It can
 - A name created and removed around the post-turn read stays unseen. A turn that crashes or is killed carries no field.
 - A root that a turn creates and makes unresolvable, or a read that fails, gives no entry for that root. The inherited read failure keeps the whole snapshot null, so no false change is reported.
 - Tests name the literal roots so the churn of the host's `/tmp` stays out of the assertion.
+- Probe record, 2026-12-25, the literal roots on macOS (issue #708): macOS 26.7.3 build 25G342 on GitHub Actions `macos-latest`, Node v26.15.1, commit `fb722f48`, `TMPDIR=/private/tmp`. The shipped `tests/runtime.test-cmd.test.mjs` passed its three literal-root cases in 3 of 3 runs beside 119 other test files. With probe-only log lines, a delay in the two fatal cases, and 150 small probe test files, each fatal case passed with the `test-tmp-*` root of another file in its window. With the filter off, each failed in every run that had such a root. In one run each, `com.apple.geoanalyticsd` and `com.apple.tipsd` appeared as `literal-tmp/` entries and failed a fatal case. Runs: [1](https://github.com/andromarces/agent-loops/actions/runs/51817876530), [2](https://github.com/andromarces/agent-loops/actions/runs/51822174458). [PR #1970](https://github.com/andromarces/agent-loops/pull/1970) added the filter.
 
 ## Alternatives
 
