@@ -819,7 +819,7 @@ const classesOf = ({ quotaExhausted, transient, refusal, refusedModel, errorKind
 });
 
 // Usefulness: verifies issue #2543: the provider.quota type alone sets quotaExhausted and no other
-// class, also when its message reads as a context limit or a reset, and on a handled shutdown exit.
+// class, also when its message reads as a context limit or a reset.
 test.each([
   ["the recorded quota event", QUOTA_ERROR, {}],
   [
@@ -828,10 +828,34 @@ test.each([
     {},
   ],
   ["reset text", { ...QUOTA_ERROR, message: "read ECONNRESET" }, {}],
-  ["exit 130", QUOTA_ERROR, { exitCode: 130 }],
-  ["exit 143", QUOTA_ERROR, { exitCode: 143 }],
 ])("opencode marks quota exhausted for %s", async (_name, error, overrides) => {
   const caught = await quotaRejection(errorEvent(error), overrides);
+
+  expect(classesOf(caught)).toEqual({ quotaExhausted: true });
+});
+
+// Usefulness: verifies issue #2543: a quota event on a handled shutdown exit sets no class, also when
+// its message reads as a context limit, because the turn ended on a signal.
+test.each([
+  ["exit 130", QUOTA_ERROR, 130],
+  ["exit 143", QUOTA_ERROR, 143],
+  [
+    "exit 143 with context-limit text",
+    { ...QUOTA_ERROR, message: "prompt is too long: 9 tokens > 1 maximum" },
+    143,
+  ],
+])("opencode sets no class for a quota event on %s", async (_name, error, exitCode) => {
+  const caught = await quotaRejection(errorEvent(error), { exitCode });
+
+  expect(classesOf(caught)).toEqual({});
+});
+
+// Usefulness: verifies issue #2543: a quota event on an exit 0 stream carries no exit code and is
+// still marked.
+test("opencode marks quota exhausted for a quota event on an exit 0 stream", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: errorEvent(QUOTA_ERROR), stderr: "" });
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
 
   expect(classesOf(caught)).toEqual({ quotaExhausted: true });
 });

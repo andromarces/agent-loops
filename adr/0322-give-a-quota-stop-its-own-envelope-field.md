@@ -31,7 +31,7 @@ OpenCode reports the same stop as a `provider.quota` event.
 ## Decision
 
 1. **Own field.** A failed worker or reviewer turn can carry `quotaExhausted: true`. It is not a `transient` value, because a retry does not fix it. It never appears with `transient`, `refusal`, `refusedModel`, or `errorKind`. An absent field means only that no covered signal was seen. A turn that timed out, was canceled, or ended on a signal is never marked.
-2. **Structured signals only.** agy sets the field when the last complete `AGY_ERROR` payload has `status` `RESOURCE_EXHAUSTED` and `retryable` equal to the boolean `false`. OpenCode sets it when the terminal `error` event has the type `provider.quota`, checked before every other class. No message text is matched.
+2. **Structured signals only.** agy sets the field when the last complete `AGY_ERROR` payload has `status` `RESOURCE_EXHAUSTED` and `retryable` equal to the boolean `false`. OpenCode sets it when the terminal `error` event has the type `provider.quota`, checked before every other class. OpenCode exits 130 or 143 after it handles a shutdown signal, so such an event on those exits sets no field and no other class. No message text is matched.
 3. **Known gaps.** Codex, Claude Code, and Copilot set no field.
 4. **Keep the record and the charge.** The error envelope, the `turns` entry, and the headless transcript keep the field. The turn charges its step, also on the first turn of a role.
 5. **Model change signal.** `role set-model` accepts a latest worker turn with the field as a signal for a worker CLI change and for a model change on the same CLI, with or without an earlier `ok` turn. The worker starts a new session. A later worker turn without the field closes the signal. The reviewer rules stay unchanged.

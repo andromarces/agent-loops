@@ -294,9 +294,8 @@ Role operations:
                                 change. A same-CLI model change keeps the session when the role
                                 has no ok turn, except a worker whose latest turn has
                                 transient no-route or quotaExhausted and a reviewer whose
-                                latest turn has
-                                refusal provider-safety. Every other allowed change
-                                starts a new session for the changed role.
+                                latest turn has refusal provider-safety. Every other allowed
+                                change starts a new session for the changed role.
                                 A recognized model refusal on the first turn of the
                                 role charges no step.
   wait-checks                   Wait for the required checks on --pr to settle, inside

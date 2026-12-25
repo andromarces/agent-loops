@@ -1166,8 +1166,8 @@ export async function recordUncertainTurn(state, fallbackRole = "worker") {
  * `lastDispatch` and `lastResult`. The entry records the turn's identity, not
  * its text: `role`, `status`, `verdict`, the reviewed `head`, `at`, a
  * provider `refusal` class when the turn failed with one, the `no-route`
- * transient class, and the `quotaExhausted` mark. Report and response text stay out of it, so the state file
- * cannot grow with the text a child returns.
+ * transient class, and the `quotaExhausted` mark. Report and response text stay
+ * out of it, so the state file cannot grow with the text a child returns.
  *
  * Exactly one entry exists per dispatched turn. A first turn that a recognized model refusal ends
  * charges no step but still records one, so a later refusal charges a step. An entry
