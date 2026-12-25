@@ -43,6 +43,7 @@ Andro Marces
 ## Links
 
 - [Issue #2544: State the bound of an open-ended finding class at its first valid reject](https://github.com/andromarces/agent-loops/issues/2544)
+- [Pull request #2551: State the bound of an open-ended finding class at its first valid reject](https://github.com/andromarces/agent-loops/pull/2551)
 - [Pull request #2538](https://github.com/andromarces/agent-loops/pull/2538)
 - [Issue #710: Live evidence for the finding-class rule](https://github.com/andromarces/agent-loops/issues/710)
 - [ADR 0302](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md)
