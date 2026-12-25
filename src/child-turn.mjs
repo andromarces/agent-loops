@@ -12,6 +12,7 @@ import { readRequiredChecks } from "./lib/checks/ci-gate.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { clearGitIdentityReads } from "./lib/git-read.mjs";
 import { logError, logInfo, logWarn } from "./lib/log.mjs";
+import { recordStartupFilesAfterWorkerTurn } from "./lib/startup-file-guard.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
@@ -252,6 +253,9 @@ export async function runChild(options) {
     // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
     // through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // Mutable run-level state carrying `startupFileGuard.pending` when a worker turn holds an
+    // opt-in policy (ADR 0317). Settled after every worker turn outcome, including timeout/cancel.
+    startupFileGuard = null,
     requiredCheckSourceUnreadable = false,
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
@@ -713,6 +717,7 @@ export async function runChild(options) {
     // in its prompt, and a failed removal only warns.
     const scratchDir = isReviewer ? await createReviewerScratch(cwd, { signal }) : null;
     let response;
+    let startupRecordError = null;
     try {
       // The baseline read runs inside this `try`, so a cancel it raises still removes the folder.
       await evidence.beforeTurn();
@@ -752,6 +757,19 @@ export async function runChild(options) {
         : await runFn(buildWorkerPrompt);
     } finally {
       if (scratchDir !== null) await removeReviewerScratch(scratchDir);
+      // Record the post-turn startup file fingerprint on every worker turn outcome (ok, error,
+      // timeout, or cancel) whenever a pre-turn baseline was captured (ADR 0317).
+      if (isWorker && startupFileGuard?.startupFileGuard?.pending) {
+        try {
+          await recordStartupFilesAfterWorkerTurn({ state: startupFileGuard });
+        } catch (err) {
+          startupRecordError = err;
+          logWarn(`worker: startup file post-turn check failed: ${errorLine(err)}`);
+        }
+      }
+    }
+    if (startupRecordError !== null) {
+      throw startupRecordError;
     }
     // A worker may write, so the state after its turn is what the parent needs before a reviewer
     // runs: a PR-work tree with `clean: false` goes back to the worker.

@@ -261,6 +261,7 @@ async function loadContinuation({
       earlierReportFormat,
       earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
+      earlierStartupFileGuard,
       latestChildReportFromTranscript,
       earlierWorkerNoShell,
       resolveReportFormat,
@@ -274,11 +275,13 @@ async function loadContinuation({
     { gateFromTranscript },
     { refuseHeldSessions },
     { runProbeTurn },
+    { checkStartupFilesBeforeTurn },
   ] = await Promise.all([
     import("./lib/continuation.mjs"),
     import("./lib/gate.mjs"),
     import("./lib/command-line.mjs"),
     import("./child-turn.mjs"),
+    import("./lib/startup-file-guard.mjs"),
   ]);
   try {
     const { earlier, earlierPr } = await resolveContinuationMode(options);
@@ -321,6 +324,22 @@ async function loadContinuation({
       earlierSessionPromptBytes(earlier, options.continueFrom),
       options.sessionPromptBytes,
     );
+    let loadedStartupFileGuard = earlierStartupFileGuard(earlier, options.continueFrom);
+    if (loadedStartupFileGuard) {
+      const guardState = {
+        ...(options.workerNoShell ? { workerNoShell: true } : {}),
+        ...(options.workerNoBrowser ? { workerNoBrowser: true } : {}),
+        startupFileGuard: loadedStartupFileGuard,
+      };
+      const startupCheck = await checkStartupFilesBeforeTurn({
+        state: guardState,
+        roleName: "probe",
+      });
+      if (startupCheck.refused) {
+        throw new Error(startupCheck.error);
+      }
+      loadedStartupFileGuard = guardState.startupFileGuard ?? null;
+    }
     await refuseHeldSessions(roles, { signal });
     // Every continuation refusal has passed, so the run may start a process. The sleep helper
     // starts here, before the first child turn, the model probes included (ADR 0247).
@@ -336,6 +355,11 @@ async function loadContinuation({
           signal,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          startupFileGuard: earlierStartupFileGuard,
+          onStartupFileGuardChange: async (value) => {
+            setStartupFileGuard(value);
+            if (options.transcript) await writeTranscript();
+          },
         }),
     });
     const earlierGate = gateFromTranscript(earlier);
@@ -346,7 +370,14 @@ async function loadContinuation({
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
     }
-    return { earlierGate, earlierPr, reviewerSandbox, changes, earlierChildReport };
+    return {
+      earlierGate,
+      earlierPr,
+      reviewerSandbox,
+      changes,
+      earlierChildReport,
+      earlierStartupFileGuard: loadedStartupFileGuard,
+    };
   } catch (err) {
     console.error(`
 ${redactedErrorMessage(err)}`);
@@ -544,6 +575,7 @@ export async function main(
     let earlierGate = null;
     let earlierPr = null;
     let earlierChildReport = null;
+    let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
       const continuation = await loadContinuation({
@@ -556,7 +588,8 @@ export async function main(
         startHoldSleep,
       });
       if (continuation === null) return;
-      ({ earlierGate, earlierPr, reviewerSandbox, earlierChildReport } = continuation);
+      ({ earlierGate, earlierPr, reviewerSandbox, earlierChildReport, earlierStartupFileGuard } =
+        continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
@@ -572,7 +605,8 @@ export async function main(
     // An allowed reviewer change on a continuation is recorded in the same shape as set-model
     // (ADR 0183, ADR 0219).
     if (continuationChanges !== null) Object.assign(transcriptData, continuationChanges);
-    const { writeTranscript, chooseSaveMode, onSessionAssigned } = transcript;
+    const { writeTranscript, chooseSaveMode, onSessionAssigned, setStartupFileGuard } = transcript;
+    if (earlierStartupFileGuard) setStartupFileGuard(earlierStartupFileGuard);
     writeTranscriptOnForceExit = transcript.writeOnForceExit;
 
     // The command result and work tree compare of a turn that ended in a fatal error. The
@@ -645,6 +679,11 @@ export async function main(
           reportFormat: options.reportFormat,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          startupFileGuard: earlierStartupFileGuard,
+          onStartupFileGuardChange: async (value) => {
+            setStartupFileGuard(value);
+            if (options.transcript) await writeTranscript();
+          },
           sessionPromptBytes: options.sessionPromptBytes,
           mode: options.mode,
           continued: Boolean(options.continueFrom),

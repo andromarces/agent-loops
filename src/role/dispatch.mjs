@@ -31,6 +31,11 @@ import {
   writeState,
 } from "../lib/runstate.mjs";
 import { assertGitWorkTree } from "../lib/snapshot.mjs";
+import { readTopLevel } from "../lib/git-read.mjs";
+import {
+  captureStartupFilesBeforeWorkerTurn,
+  checkStartupFilesBeforeTurn,
+} from "../lib/startup-file-guard.mjs";
 import { readSparseCheckout } from "../lib/sparse-checkout.mjs";
 import {
   createTaskIssueTracker,
@@ -350,6 +355,38 @@ async function dispatchLocked(
   // its entry, so a later refusal charges a step.
   const firstRoleTurn = isFirstRoleTurn(state, roleName);
 
+  // Check recorded startup file changes before charging a step or spawning any child (ADR 0317).
+  // Runs with neither policy flag and no recorded guard state perform zero file reads.
+  let startupCheck;
+  try {
+    startupCheck = await checkStartupFilesBeforeTurn({ state, roleName });
+  } catch (err) {
+    throw new RoleError(readableErrorMessage(err));
+  }
+  if (startupCheck.refused) {
+    if (startupCheck.stateChanged) {
+      await writeState(paths.stateFile, state);
+    }
+    throw new RoleError(startupCheck.error);
+  }
+  // On a worker turn of a `--worker-no-shell` or `--worker-no-browser` run, capture the pre-turn
+  // startup file baseline before charging a step so an unreadable path refuses cleanly and a hard
+  // kill mid-turn still leaves `pending` persisted by the state write below.
+  if (roleName === "worker" && (state.workerNoShell === true || state.workerNoBrowser === true)) {
+    const top = await readTopLevel(args.cwd, { signal });
+    const root = top.exitCode === 0 && top.stdout ? top.stdout : args.cwd;
+    try {
+      await captureStartupFilesBeforeWorkerTurn({
+        state,
+        cwd: args.cwd,
+        root,
+        agentKind: state.roles[roleName].kind,
+      });
+    } catch (err) {
+      throw new RoleError(readableErrorMessage(err));
+    }
+  }
+
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
@@ -389,6 +426,7 @@ async function dispatchLocked(
       // only `init` writes it.
       workerNoShell: state.workerNoShell === true,
       workerNoBrowser: state.workerNoBrowser === true,
+      startupFileGuard: state,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       lastReport: role.lastReport ?? null,

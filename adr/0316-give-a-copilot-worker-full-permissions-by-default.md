@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+## Superseded by
+
+[ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md) partially supersedes this ADR. Replaced: the Security effect sentence stating that a later session in the same trusted folder without the exclusion would load a `.github/extensions/` file written during a `--worker-no-shell` or `--worker-no-browser` turn. Exclusion does not stop a startup load when `GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true`, nor a trusted-folder `.github/hooks/` load; ADR 0317 detects startup file changes around policy worker turns and refuses later turns until restored. In force: decisions 1 to 5, the Copilot CLI 1.0.130-9 tool classification table, the dated probe records, all other Security effect bullets, and the alternatives.
 
 ## Supersedes
 
@@ -154,7 +158,7 @@ Each probe ran with `--role worker --worker copilot --worker-model auto --review
 ## Security effect
 
 - An unattended Copilot worker runs with no approval: any command, any path, and any URL. Any deny rule (including `--worker-no-shell`, `--worker-no-browser`, or an operator-configured deny rule), organization policy, or managed policy still overrides `--allow-all`.
-- Under `--worker-no-shell` or `--worker-no-browser`, `apply_patch` stays allowed because file edits stay allowed (ADR 0243, ADR 0244). A worker can write an extension file into `.github/extensions/`, though excluding `extensions_reload` stops the current turn from loading it. A later session in the same trusted folder without the exclusion would load that file.
+- Under `--worker-no-shell` or `--worker-no-browser`, `apply_patch` stays allowed because file edits stay allowed (ADR 0243, ADR 0244). A worker can write an extension file into `.github/extensions/`, though excluding `extensions_reload` stops the current turn from loading it. ~~A later session in the same trusted folder without the exclusion would load that file.~~ (Partially superseded by [ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md): `--excluded-tools` does not stop a startup load when `GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true`, nor a trusted-folder `.github/hooks/` load; the runtime fingerprints startup paths around policy worker turns and refuses later turns until each changed path is restored.)
 - Under `--worker-no-browser` alone, the shell stays allowed (ADR 0244), so a shell command such as `curl` can still fetch a URL.
 - An operator MCP server keeps its access under both flags, except any tool whose model-facing name equals one of the excluded built-in names (6 under `--worker-no-shell`, 14 under `--worker-no-browser`, 15 combined).
 - The classification reflects Copilot CLI 1.0.130-9 on Windows. A future CLI release that adds a process-launch, extension, workflow, desktop-control, or web/browser tool requires re-reading the tool catalog.

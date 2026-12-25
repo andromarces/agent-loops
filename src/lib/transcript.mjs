@@ -170,6 +170,10 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
     writeOnForceExit,
     chooseSaveMode,
     onSessionAssigned,
+    setStartupFileGuard: (value) => {
+      if (value) transcriptData.startupFileGuard = value;
+      else delete transcriptData.startupFileGuard;
+    },
     clearPendingSession: () => {
       pendingSession = null;
     },

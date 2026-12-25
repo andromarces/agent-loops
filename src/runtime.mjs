@@ -32,6 +32,11 @@ import {
   resetGate,
 } from "./lib/gate.mjs";
 import { withMutationCheck } from "./lib/snapshot.mjs";
+import { readTopLevel } from "./lib/git-read.mjs";
+import {
+  captureStartupFilesBeforeWorkerTurn,
+  checkStartupFilesBeforeTurn,
+} from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
@@ -171,6 +176,9 @@ export async function runLoop(options) {
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
     // browser tools through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // Persisted startup file guard state from `--continue-from`, and callback to save updates (ADR 0317).
+    startupFileGuard = null,
+    onStartupFileGuardChange = null,
     // The configured session prompt-byte bound (ADR 0255). Null disables it.
     sessionPromptBytes = null,
     mode = null,
@@ -194,6 +202,11 @@ export async function runLoop(options) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
+  const guardState = {
+    ...(workerNoShell ? { workerNoShell: true } : {}),
+    ...(workerNoBrowser ? { workerNoBrowser: true } : {}),
+    ...(startupFileGuard ? { startupFileGuard } : {}),
+  };
   let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
   let workerTimeoutStreak = 0;
   // Only the Codex adapter applies a mode, so any other reviewer has none.
@@ -492,6 +505,41 @@ export async function runLoop(options) {
       if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
       taskIssueChanged = issueTracker.field();
     }
+    // Check recorded startup file changes before charging a step or spawning any child (ADR 0317).
+    let startupCheck;
+    try {
+      startupCheck = await checkStartupFilesBeforeTurn({ state: guardState, roleName });
+    } catch (err) {
+      const reason = errorLine(err);
+      onEvent({ type: "refusal", reason, stepsUsed });
+      return stopLoop(1, { reason });
+    }
+    if (startupCheck.stateChanged) {
+      await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
+    }
+    if (startupCheck.refused) {
+      onEvent({ type: "refusal", reason: startupCheck.error, stepsUsed });
+      return stopLoop(1, { reason: startupCheck.error });
+    }
+    if (isWorkerDispatch && (workerNoShell || workerNoBrowser)) {
+      const top = await readTopLevel(cwd, { signal });
+      const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
+      try {
+        const captured = await captureStartupFilesBeforeWorkerTurn({
+          state: guardState,
+          cwd,
+          root,
+          agentKind: worker.kind,
+        });
+        if (captured.stateChanged) {
+          await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
+        }
+      } catch (err) {
+        const reason = errorLine(err);
+        onEvent({ type: "refusal", reason, stepsUsed });
+        return stopLoop(1, { reason });
+      }
+    }
     stepsUsed += 1;
     const sendWorkerNote =
       isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
@@ -532,6 +580,7 @@ export async function runLoop(options) {
         reviewerSandbox: sandboxMode,
         workerNoShell,
         workerNoBrowser,
+        startupFileGuard: guardState,
         localFilesCopied: copiedLocalFiles,
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
@@ -552,7 +601,13 @@ export async function runLoop(options) {
           onEvent({ type, role: roleName, [key]: evidence[field], fatal: true, stepsUsed });
         }
       }
+      if (isWorkerDispatch && (workerNoShell || workerNoBrowser || startupFileGuard !== null)) {
+        await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
+      }
       throw err;
+    }
+    if (isWorkerDispatch && (workerNoShell || workerNoBrowser || startupFileGuard !== null)) {
+      await onStartupFileGuardChange?.(guardState.startupFileGuard ?? null);
     }
     if (sendWorkerNote) {
       workerNotePending = false;
