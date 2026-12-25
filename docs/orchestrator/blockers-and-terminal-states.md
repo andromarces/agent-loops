@@ -21,8 +21,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   needs `abort` or `dispatch --resume-interrupted`.
 - `declare-pr` sets the run PR once after init, as the section on declaring a PR
   run states. The caller must pass the stored `--parent-session` id, as for `extend`.
-- A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn. Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` (or `--worker-model`), then dispatch again. It needs an `active` run. On the first turn of that role it needs no `ok` turn. After an `ok` worker turn, a changed `--worker-model` needs a latest worker turn with `refusedModel` or `transient: "no-route"`, or `--user-approved` after the user approved the change. It starts a new worker session with the init task and keeps the reviewer session, step count, turn history, and PR. Ask the user for the valid model.
-- A worker turn that ends `ok` with an unchanged `workTree.head` and a clean work tree is unproven when the prompt asked for a change. After two such turns in a row, ask the user about a model change. Pass `--user-approved` to `set-model --worker-model` only after the user approves.
+- A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn. Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` (or `--worker-model`), then dispatch again. It needs an `active` run. On the first turn of that role it needs no `ok` turn. After an `ok` worker turn, a changed `--worker-model` needs a latest worker turn with `refusedModel` or `transient: "no-route"`, or `--user-approved` after the user approved the change. It starts a new worker session with the init task and keeps the reviewer session, step count, turn history, and PR. Ask the user for the valid model. A fallback worker model named in the invocation for the same worker CLI answers it.
+- A worker turn that ends `ok` with an unchanged `workTree.head` and a clean work tree is unproven when the prompt asked for a change. After two such turns in a row, ask the user about a model change. A fallback worker model named in the invocation for the same worker CLI counts as approval, so pass `--user-approved` and ask nothing. With no named fallback model, pass the flag only after the user approves. `set-model` cannot change the worker CLI; a fallback on another CLI needs `abort` and a new run with the remaining steps.
 - `halted` lifecycle (reviewer mutation or snapshot error): the run is already
   terminal and the subcommand rejects further operations, including `abort`.
   Report the failure and the modified paths from the envelope, then stop.
@@ -54,7 +54,7 @@ tree, not the work in it.
     budget with `extend` when no step is left. An error with no `transient` field is not known to be
     transient. A worker envelope that also carries `mainWorkTreeChanged` is not sent again: its stop
     rule applies. For `no-route`, dispatch the same turn again at most two times, then change the
-    worker model with `set-model` (worker turn only, after the user names a valid model), or abort
+    worker model with `set-model` (worker turn only, after the user names a valid model). A fallback worker model named in the invocation for the same worker CLI answers it. Or abort
     and name the no-route failure in the reason.
   - When the worker turn left uncommitted edits (`workTree.clean: false`), the retry prompt says
     so. It tells the worker to read `git status` and `git diff` first, then keep and finish those

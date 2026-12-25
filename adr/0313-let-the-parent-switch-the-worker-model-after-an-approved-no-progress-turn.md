@@ -42,7 +42,11 @@ The parent aborted the run and lost the reviewer session and turn history.
 4. **Keep run state.** The reviewer session, `stepsUsed`, the turn history, and the declared PR stay unchanged.
 5. **Parent rule.** A worker turn that ends `ok` with an unchanged `workTree.head` and a clean work tree is unproven when the prompt asked for a change.
    After two such turns in a row, the parent asks the user about a model change.
-   The parent passes `--user-approved` only after the user approves.
+   A fallback worker model named in the invocation for the same worker CLI counts as approval.
+   With that fallback, the parent passes `--user-approved` and asks nothing.
+   With no named fallback model, the parent passes the flag only after the user approves.
+   The same fallback rule answers the request for a valid model after a refused model or a no-route failure.
+   `set-model` cannot change the worker CLI; a fallback on another CLI needs `abort` and a new run with the remaining steps.
 
 ## Consequences
 
