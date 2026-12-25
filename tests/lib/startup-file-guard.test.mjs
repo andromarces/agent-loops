@@ -1369,20 +1369,17 @@ test("resolves marketplace plugin source paths per CLI rules including separator
         "utf8",
       );
     }
-    const paths = startupFilePaths({ cwd: repo, root: repo, env, platform: "win32" }).map((e) =>
-      e.path.toLowerCase(),
-    );
-    const expectedRoot = join(mktDir, "plugins", "bslash-p").replaceAll("/", "\\").toLowerCase();
-    const decoyPath = join(mktDir, "root-plugins", "plugins", "bslash-p")
-      .replaceAll("/", "\\")
-      .toLowerCase();
+    const paths = startupFilePaths({ cwd: repo, root: repo, env }).map((e) => e.path.toLowerCase());
+    const tail = process.platform === "win32" ? join("plugins", "bslash-p") : "plugins\\bslash-p";
+    const expectedRoot = join(mktDir, tail).toLowerCase();
+    const decoyPath = join(mktDir, "root-plugins", tail).toLowerCase();
     expect(
       paths.some((p) => p.endsWith(expectedRoot.slice(expectedRoot.indexOf("win-mkt")))),
-      `${cli} win32 backslash source at marketplace root`,
+      `${cli} backslash source at marketplace root`,
     ).toBe(cli === "copilot");
     expect(
       paths.some((p) => p.endsWith(decoyPath.slice(decoyPath.indexOf("win-mkt")))),
-      `${cli} win32 backslash decoy absent`,
+      `${cli} backslash decoy absent`,
     ).toBe(false);
   }
 });
