@@ -126,6 +126,7 @@ Andro Marces
 ## Links
 
 - [Issue #2527: Give a Copilot worker full permissions by default](https://github.com/andromarces/agent-loops/issues/2527)
+- [Pull request #2532](https://github.com/andromarces/agent-loops/pull/2532)
 - [ADR 0035](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md)
 - [ADR 0141](0141-allow-the-copilot-write-tool-on-a-worker-turn.md)
 - [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
