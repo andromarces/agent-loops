@@ -18,6 +18,7 @@ vi.mock("execa", async (importOriginal) => {
 import { main } from "../../src/cli.mjs";
 import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
+import { isolateCliHomes, restoreCliHomes } from "../env-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import {
   cleanup,
@@ -33,35 +34,13 @@ import { createBarrierTest } from "../barrier-helpers.mjs";
 
 const test = createBarrierTest();
 
-const savedEnv = {};
+let savedHomes = null;
 const scratchDirs = [];
-
-function isolateUserEnv(dir) {
-  for (const key of [
-    "HOME",
-    "USERPROFILE",
-    "COPILOT_HOME",
-    "CLAUDE_CONFIG_DIR",
-    "XDG_CONFIG_HOME",
-    "CLAUDE_CODE_PLUGIN_CACHE_DIR",
-  ]) {
-    if (!(key in savedEnv)) savedEnv[key] = process.env[key];
-  }
-  process.env.HOME = join(dir, "home");
-  process.env.USERPROFILE = join(dir, "home");
-  process.env.COPILOT_HOME = join(dir, "copilot-home");
-  process.env.CLAUDE_CONFIG_DIR = join(dir, "claude-home");
-  process.env.XDG_CONFIG_HOME = join(dir, "xdg-config");
-  delete process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
-}
 
 afterEach(async () => {
   gitDouble.answer = null;
-  for (const [key, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-    delete savedEnv[key];
-  }
+  restoreCliHomes(savedHomes);
+  savedHomes = null;
   for (const dir of scratchDirs.splice(0)) await removePath(dir);
   await cleanup();
 });
@@ -69,13 +48,7 @@ afterEach(async () => {
 async function setupIsolatedRepo() {
   const dir = await mkdtemp(join(tmpdir(), "role-sfg-"));
   scratchDirs.push(dir);
-  isolateUserEnv(dir);
-  await Promise.all([
-    mkdir(process.env.HOME, { recursive: true }),
-    mkdir(process.env.COPILOT_HOME, { recursive: true }),
-    mkdir(process.env.CLAUDE_CONFIG_DIR, { recursive: true }),
-    mkdir(process.env.XDG_CONFIG_HOME, { recursive: true }),
-  ]);
+  ({ saved: savedHomes } = await isolateCliHomes(dir));
   const repo = await newCleanRunRepo(gitDouble);
   return { dir, repo };
 }

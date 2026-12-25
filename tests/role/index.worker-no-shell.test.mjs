@@ -1,4 +1,4 @@
-import { afterEach, expect, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ vi.mock("execa", async (importOriginal) => {
 
 import { readState, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
+import { isolateCliHomes, restoreCliHomes } from "../env-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import {
   cleanup,
@@ -58,9 +59,18 @@ function call(repo, flags = [], role = "worker") {
 }
 
 let scratchDirs = [];
+let savedHomes = null;
+
+beforeEach(async () => {
+  const dir = await mkdtemp(join(tmpdir(), "role-no-shell-home-"));
+  scratchDirs.push(dir);
+  ({ saved: savedHomes } = await isolateCliHomes(dir));
+});
 
 afterEach(async () => {
   gitDouble.answer = null;
+  restoreCliHomes(savedHomes);
+  savedHomes = null;
   for (const dir of scratchDirs) await removePath(dir);
   scratchDirs = [];
   await cleanup();

@@ -1,6 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 // Counts the sleep-helper starts, so a refusal can prove it started none.
 const sleepHelpers = vi.hoisted(() => ({ calls: 0 }));
@@ -50,11 +51,27 @@ vi.mock("execa", async (importOriginal) => {
 
 import { main } from "../src/cli.mjs";
 import { captureStartupBaseline } from "../src/lib/startup-file-guard.mjs";
+import { isolateCliHomes, restoreCliHomes } from "./env-helpers.mjs";
+import { removePath } from "./fs-helpers.mjs";
 import { createWithContinueRepo } from "./git-helpers.mjs";
 
-afterEach(() => {
+let savedHomes = null;
+let homeDir = null;
+
+beforeEach(async () => {
+  homeDir = await mkdtemp(join(tmpdir(), "cli-no-browser-home-"));
+  ({ saved: savedHomes } = await isolateCliHomes(homeDir));
+});
+
+afterEach(async () => {
   gitDouble.answer = null;
   heldSessions.refuse = false;
+  restoreCliHomes(savedHomes);
+  savedHomes = null;
+  if (homeDir) {
+    await removePath(homeDir);
+    homeDir = null;
+  }
 });
 
 const withContinueRepo = createWithContinueRepo(gitDouble);

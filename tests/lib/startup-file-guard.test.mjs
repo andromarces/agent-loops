@@ -14,6 +14,7 @@ import {
   startupGuardActive,
   validateStartupFileGuard,
 } from "../../src/lib/startup-file-guard.mjs";
+import { isolateCliHomesEnv } from "../env-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 const tempDirs = [];
@@ -22,25 +23,21 @@ async function makeTempEnv() {
   const base = await mkdtemp(join(tmpdir(), "sfg-test-"));
   tempDirs.push(base);
   const repo = join(base, "repo");
-  const home = join(base, "home");
-  const copilotHome = join(base, "copilot-home");
-  const claudeHome = join(base, "claude-home");
-  const xdgConfig = join(base, "xdg-config");
+  const rawEnv = isolateCliHomesEnv(base);
+  const env = Object.fromEntries(Object.entries(rawEnv).filter(([, v]) => v !== undefined));
   await Promise.all([
     mkdir(repo, { recursive: true }),
-    mkdir(home, { recursive: true }),
-    mkdir(copilotHome, { recursive: true }),
-    mkdir(claudeHome, { recursive: true }),
-    mkdir(xdgConfig, { recursive: true }),
+    ...Object.values(env).map((dir) => mkdir(dir, { recursive: true })),
   ]);
-  const env = {
-    HOME: home,
-    USERPROFILE: home,
-    COPILOT_HOME: copilotHome,
-    CLAUDE_CONFIG_DIR: claudeHome,
-    XDG_CONFIG_HOME: xdgConfig,
+  return {
+    base,
+    repo,
+    home: env.HOME,
+    copilotHome: env.COPILOT_HOME,
+    claudeHome: env.CLAUDE_CONFIG_DIR,
+    xdgConfig: env.XDG_CONFIG_HOME,
+    env,
   };
-  return { base, repo, home, copilotHome, claudeHome, xdgConfig, env };
 }
 
 afterEach(async () => {
