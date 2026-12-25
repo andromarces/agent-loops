@@ -21,20 +21,12 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   needs `abort` or `dispatch --resume-interrupted`.
 - `declare-pr` sets the run PR once after init, as the section on declaring a PR
   run states. The caller must pass the stored `--parent-session` id, as for `extend`.
-- A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn.
-  - Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` or `--worker-model <valid model>`, then dispatch again.
-  - It needs an `active` run. On the first turn of that role it needs no `ok` turn.
-  - After an `ok` worker turn, a changed `--worker-model` needs a latest worker turn with `refusedModel` or `transient: "no-route"`, or `--user-approved`.
-  - A changed worker CLI needs `--worker <cli>` and `--worker-model <model>` together, and one signal: latest `refusedModel`, latest `transient: "no-route"`, or `--user-approved`.
-  - A named fallback on another CLI answers the parent only when the invocation names both its CLI and its model. With no model named, the parent asks for it.
-  - A same-CLI worker model change after a first-turn `refusedModel`, with no `ok` turn of that role, keeps the stored session.
-  - Every worker CLI change, every reviewer change on the provider-safety path, and every other allowed worker model change starts a new session.
-- A worker turn that ends `ok` with an unchanged `workTree.head` and a clean work tree is unproven when the prompt asked for a change. After two such turns in a row, ask the user about a model or CLI change.
-  - A fallback worker model or CLI named in the invocation counts as approval.
-  - For a same-CLI model fallback, pass `--user-approved` with `--worker-model <model>`.
-  - For a fallback on another CLI, pass `--user-approved --worker <cli> --worker-model <model>` when the invocation names both CLI and model.
-  - With no named fallback, or with a named CLI but no model, ask the user and pass `--user-approved` only after approval.
-  - A changed worker CLI needs a supported target that keeps stored worker restrictions.
+- A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn. Run the command that fits, then dispatch again. It needs an `active` run.
+  - Worker on the same CLI: `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --worker-model <model>`. After an `ok` worker turn, it needs a latest worker turn with `refusedModel` or `transient: "no-route"`, or `--user-approved`.
+  - Worker on another CLI: the same command with `--worker <cli> --worker-model <model>`. It needs that latest worker turn or `--user-approved`, with or without an `ok` turn. The target must keep the stored worker restrictions.
+  - Reviewer: the same command with `--reviewer-model <model>`, only while the reviewer has no `ok` turn. After one, only the provider-safety rule in [Dispatch error replies](#dispatch-error-replies) allows a change.
+  - Ask the user for the model, and for the CLI when it changes. A fallback worker named in the invocation answers it: a model for the same CLI, or a CLI with its model for another CLI.
+- A worker turn that ends `ok` with an unchanged `workTree.head` and a clean work tree is unproven when the prompt asked for a change. After two such turns in a row, ask the user about a model or CLI change. A fallback worker named as above counts as approval, so ask nothing. Then run the worker command above that fits, with `--user-approved`.
 - `halted` lifecycle (reviewer mutation or snapshot error): the run is already
   terminal and the subcommand rejects further operations, including `abort`.
   Report the failure and the modified paths from the envelope, then stop.
