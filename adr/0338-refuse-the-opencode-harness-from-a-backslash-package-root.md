@@ -44,6 +44,7 @@ Andro Marces
 ## Links
 
 - [Issue #2586: Load the OpenCode parent guard from a backslash package root on Linux](https://github.com/andromarces/agent-loops/issues/2586)
+- [Pull request #2606](https://github.com/andromarces/agent-loops/pull/2606)
 - [ADR 0254: Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md)
 - Implementation: `src/install/targets.mjs`, `src/install/installer.mjs`, `src/install/commands.mjs`, `src/install/templates/opencode/plugins/parent-guard-bootstrap.ts`
 - Tests: `tests/install/opencode-root-refusal.test.mjs`
