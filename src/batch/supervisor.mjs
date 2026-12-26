@@ -165,12 +165,14 @@ function undeclaredPrOf(loop, data) {
 }
 
 // The declared pull request of one transcript and the undeclared pull request that no declaration
-// leaves. An unreadable declaration throws, and the undeclared pull request of an
-// unreadable required-check source is read beside it.
+// leaves. An unreadable declaration throws. The recorded undeclared pull request stays unless the
+// last attempt records another one, declared or undeclared.
 function pullRequestOf(loop, transcript) {
   const data = transcript.ok ? transcript.data : null;
   const declaredPr = declaredPrFromTranscript(data) ?? loop.pr;
-  return { declaredPr, prUndeclared: declaredPr !== null ? null : undeclaredPrOf(loop, data) };
+  const prUndeclared =
+    declaredPr !== null ? null : (undeclaredPrOf(loop, data) ?? loop.prUndeclared ?? null);
+  return { declaredPr, prUndeclared };
 }
 
 /**
@@ -1722,7 +1724,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
-    let declared = { declaredPr: loop.pr, prUndeclared: null };
+    let declared = { declaredPr: loop.pr, prUndeclared: loop.prUndeclared ?? null };
     try {
       declared = pullRequestOf(loop, transcript);
     } catch (err) {
@@ -2007,8 +2009,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   const readLoopTranscript = (file) => readTranscript(file, deps.readTranscript);
 
-  // The undeclared pull request that a finish writes. An explicit null clears a stale record of an
-  // earlier attempt; an omitted value keeps the stored one (ADR 0131).
+  // The undeclared pull request that a finish writes. An explicit null, which a declaration gives,
+  // clears the stored one; an omitted value keeps it (ADR 0131).
   const recordedUndeclared = (prUndeclared, loop) =>
     prUndeclared === undefined ? (loop.prUndeclared ?? null) : prUndeclared;
 
@@ -2023,7 +2025,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // The success checkpoint carries its report and the closing fact in one write, so the partial
     // marker never depends on a later read
     // (adr/0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md). The delivery check reads
-    // only the final attempt's pull request, never a value that an earlier attempt stored.
+    // the declared pull request of the final attempt, else the undeclared one of the loop.
     const options = { attempts: loop.attempts, reviewOnly: loop.mode === "review-only" };
     const report =
       transcript === undefined

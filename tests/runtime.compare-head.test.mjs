@@ -298,3 +298,61 @@ test("a headless compare-head run refuses a same-PR continuation when the rulese
     runCompare(prGateGh(CLEAN_REPO_HEAD, [], failing), { continued: true, earlierPr: 42 }),
   ).rejects.toThrow("cannot replace PR 42");
 });
+
+// The `gh` state of an unreadable-source repository whose one PR read is changed by `reply`.
+function changedPr(reply) {
+  const read = freePlanGh(CLEAN_REPO_HEAD);
+  return async (args, ...rest) => {
+    const result = await read(args, ...rest);
+    return args[0] === "pr" && args[1] === "view" ? reply(result) : result;
+  };
+}
+
+const prState = (state) =>
+  changedPr((result) => ({
+    ...result,
+    stdout: JSON.stringify({ ...JSON.parse(result.stdout), state }),
+  }));
+
+const WORKER_THEN_FINISH = [
+  JSON.stringify({ action: "run_worker", prompt: "work" }),
+  ...REVIEW_THEN_FINISH,
+];
+
+// Usefulness: issue #2584 — a batch resume passes --compare-head to a continuation of a run that
+// declared no PR, with and without a worker turn. Not redundant: the other continuation cases hold
+// a declared PR.
+test.each([
+  ["no worker turn", REVIEW_THEN_FINISH, []],
+  ["a worker turn", WORKER_THEN_FINISH, ["worker pushed"]],
+])(
+  "a continuation with no declared PR and %s finishes through the head compare",
+  async (_name, orchReplies, workReplies) => {
+    const { result, events } = await runCompare(freePlanGh(CLEAN_REPO_HEAD), {
+      continued: true,
+      orchReplies,
+      workReplies,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(events.filter((e) => e.type === "head-compare")).toMatchObject([{ pr: 42 }]);
+  },
+);
+
+// Usefulness: issue #2584 — a head that moved after the interrupt, a PR closed or merged in the
+// meantime, and an unreadable PR refuse the finish of that continuation. Not redundant: the other
+// refusal cases start a fresh run.
+test.each([
+  ["moved its head", () => freePlanGh(OTHER_HEAD), "the PR head differs from the reviewed commit"],
+  ["is closed", () => prState("CLOSED"), "PR 42 is closed, not open"],
+  ["is merged", () => prState("MERGED"), "PR 42 is merged, not open"],
+  [
+    "cannot be read",
+    () => changedPr(() => ({ status: 1, stdout: "", stderr: "gh: read failed" })),
+    "the PR head compare could not be evaluated",
+  ],
+])("a continuation refuses a PR that %s", async (_name, gh, reason) => {
+  const { result, events } = await runCompare(gh(), { continued: true, maxSteps: 1 });
+  expect(result.exitCode).toBe(1);
+  expect(result.reason).toContain(reason);
+  expect(events.some((e) => e.type === "head-compare")).toBe(false);
+});

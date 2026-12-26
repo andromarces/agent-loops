@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0328: Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md). The replaced part is decision 6 and alternative 1, for a batch resume only. Decisions 1 to 5, every consequence, alternatives 2 and 3, and both earlier supersessions that this ADR makes stay in force. Decision 6 and alternative 1 stay in force for a manual `--continue-from`.
+
+## Superseded by
+
+[adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) partially supersedes this ADR. A batch resume passes `--compare-head` for the undeclared PR that the batch recorded.
+
+## Supersedes
 
 Partially supersedes [ADR 0052: Verify the PR head in a headless run without the required-check gate](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md). This ADR replaces decision 6 (scope) and alternative 1 (apply the compare to the undeclared worker-opened PR, deferred). Decisions 1 to 5 of ADR 0052 hold.
 
@@ -23,7 +31,7 @@ The headless runtime declares the PR that a worker opens and gates the finish on
 3. **Claim.** At finish, the runtime applies the ADR 0052 compare, through the same `checkPrHead`, to the undeclared PR with no operator choice. It refuses unless the PR is open, the PR head equals the reviewed head, and the reviewed tree is clean. `checkPrHead` reads the PR state in the same `gh pr view` read, and a closed or merged PR refuses even when its head is unchanged. The state check applies to every use of `checkPrHead`, so it also covers `--compare-head` and `role finish --compare-head`. It reads no required-check source and claims no check result. A pass emits a `head-compare` event, reports `headCompare: "verified"`, and exits 0.
 4. **Marker.** A finish that also sets `unresolvedCompare` is refused before any GitHub read, as for `--compare-head`.
 5. **Guards unchanged.** A run with `--pr`, `--require-ci`, or `--compare-head` never resolves a worker-opened PR, so it never records one as undeclared. A declared PR still ends through its gate. A later worker turn that declares a PR clears the undeclared PR. A later turn that refuses another PR replaces it.
-6. **Continuation.** A continuation does not restore the undeclared PR. It restores a PR from a `pr-declared` record only, so the transcript record of the earlier run carries no compare into the new run. The continuation resolves the worker-opened PR again after its own worker turn, and a continuation with no worker turn keeps the marker path.
+6. **Continuation.** (Superseded for a batch resume by [ADR 0328](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md).) A continuation does not restore the undeclared PR. It restores a PR from a `pr-declared` record only, so the transcript record of the earlier run carries no compare into the new run. The continuation resolves the worker-opened PR again after its own worker turn, and a continuation with no worker turn keeps the marker path.
 
 ## Consequences
 
@@ -68,7 +76,7 @@ The task text did not mention waits, checks, CI, or how to finish. The runs used
 
 ## Alternatives
 
-1. **Restore the undeclared PR in a continuation**: rejected. The compare reads the PR head against the reviewed state of the current run, so a restored number would claim a PR that no worker turn of the new run opened or confirmed. The continuation resolves it again.
+1. **Restore the undeclared PR in a continuation**: rejected (superseded for a batch resume by [ADR 0328](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md)). The compare reads the PR head against the reviewed state of the current run, so a restored number would claim a PR that no worker turn of the new run opened or confirmed. The continuation resolves it again.
 2. **Declare the PR and relax the gate**: rejected, as in ADR 0051. The gate fails closed on purpose (ADR 0012).
 3. **Keep the marker path and rely on the parent**: rejected. Issue #1111 shows that nothing compares the PR head in that case.
 

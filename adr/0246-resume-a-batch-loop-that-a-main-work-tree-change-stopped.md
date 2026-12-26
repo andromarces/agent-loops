@@ -6,9 +6,13 @@ partially-superseded
 
 Partially superseded by [ADR 0282: Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md). The replaced part is decision 5's continuation for a worker result that carries `refusedModel` and a main work tree change. That continuation uses the fallback worker model, never the refused model, and fails when no usable fallback exists. Every other decision stays in force.
 
+Partially superseded by [ADR 0328: Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md). The replaced part is decision 4's clause that an absent undeclared declaration clears the stored one. The rest of decision 4 stays in force.
+
 ## Superseded by
 
 [adr/0282-order-the-main-work-tree-stop-before-the-worker-fallback.md](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) partially supersedes this ADR for a refused worker result. The owner stop still comes first, and the answered continuation now uses the fallback worker model, or fails naming the refused model.
+
+[adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) partially supersedes this ADR. The checkpoint of the stop keeps the stored undeclared pull request when the attempt records no other one.
 
 ## Supersedes
 
@@ -84,7 +88,8 @@ already owns a stop that needs its owner, with the decision protocol of
    the finished attempt ([ADR 0115](0115-batch-loop-final-report.md)) and the pull request that the
    transcript declares, with an absent undeclared declaration clearing the stored one
    ([ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md)), on the live path and on
-   the recorded-exit path. The report is the one that the `pr-head-unresolved` stop stores, computed
+   the recorded-exit path. (The clause about an absent undeclared declaration is superseded by
+   [ADR 0328](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md).) The report is the one that the `pr-head-unresolved` stop stores, computed
    by the same helper, so a later `abandon` leaves both the pull request and the report in the
    failed checkpoint.
 5. **`resume` reuses the existing continuation.** After `batch answer <item> resume`, `batch resume`

@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0328: Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md). The replaced part is decision 1's rule that a missing, malformed, or non-integer record leaves the field null, for a loop that already holds a recorded number. The rest of decision 1, decisions 2 to 7, every consequence, every alternative, and both supersessions that this ADR makes stay in force.
+
+## Superseded by
+
+[adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) partially supersedes this ADR. A recorded number stays until an attempt records another pull request.
 
 ## Supersedes
 
@@ -40,7 +46,7 @@ The cleanup proof and a resume also have no pull request.
 
 After a child exits, the batch reads the last `pr-undeclared` event of the last attempt.
 A `continued` event starts a new attempt, as the report reader does.
-A missing, malformed, or non-integer record leaves the field null.
+A missing, malformed, or non-integer record leaves the field null. (Superseded for a loop with a recorded number by [ADR 0328](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md).)
 The field is `prUndeclared` and sits beside `pr`.
 The declared `pr` field and its meaning stay unchanged.
 A declared pull request wins, so `prUndeclared` is null when a declaration exists.
