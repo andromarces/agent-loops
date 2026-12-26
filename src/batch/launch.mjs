@@ -5,7 +5,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
-import { ownRecordedStartTime } from "../lib/process-identity.mjs";
+import { ownRecordedStartTime, recordedStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
@@ -311,7 +311,8 @@ export function createLoopLauncher({
             repo: prepared.repo,
             workTree: prepared.workTreeRoot,
             pid: process.pid,
-            startTime: (await ownRecordedStartTime()) ?? null,
+            // A failed kept read is tried again, so that a reused pid can be found.
+            startTime: (await ownRecordedStartTime()) ?? (await recordedStartTime(process.pid)),
           },
           { onStale: staleClaimRule({ runsRoot, batchId, issue, repo: prepared.repo }) },
         );

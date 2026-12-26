@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 
@@ -28,6 +29,7 @@ let createSupervisorLease;
 let supervisorLive;
 let createLoopLauncher;
 let batchPaths;
+let withStateLock;
 let dirs = [];
 
 beforeEach(async () => {
@@ -36,6 +38,7 @@ beforeEach(async () => {
   ({ createSupervisorLease, supervisorLive } = await import("../../src/batch/controls.mjs"));
   ({ createLoopLauncher } = await import("../../src/batch/launch.mjs"));
   ({ batchPaths } = await import("../../src/batch/store.mjs"));
+  ({ withStateLock } = await import("../../src/lib/state-lock.mjs"));
 });
 
 afterEach(async () => {
@@ -105,9 +108,25 @@ test("a lease for another pid reads the start time on each call", async () => {
   expect((await readRecord(second)).startTime).toBe("darwin-lstart:120");
 });
 
-// Usefulness: requirement "a failed own read stores a null stamp in the lease and claim records"; no
-// other test covers the record form of a failed own read, or the query count of the check after it.
-test("a failed own read stores a null stamp in the lease and the claim", async () => {
+// Usefulness: requirement "a lease and a claim store the own stamp once the source recovers from a
+// failed first read", so a reused pid is found; no other test fails the first read and then recovers.
+test("a lease and a claim store the stamp after a failed first own read", async () => {
+  const target = await store();
+
+  lstart = null;
+  await withStateLock(join(target.root, "first.lock"), async () => {});
+  expect(queries).toEqual([process.pid]);
+  lstart = "Thu Jan  1 00:01:00 1970";
+  const lease = await createSupervisorLease({ paths: target.paths, batchId: "b" });
+  const claim = await claimThroughLaunch(target);
+
+  expect(await readRecord(lease)).toHaveProperty("startTime", "darwin-lstart:60");
+  expect(claim).toHaveProperty("startTime", "darwin-lstart:60");
+});
+
+// Usefulness: requirement "an own read that keeps failing is tried again and stores a null stamp";
+// no other test covers the null record form, or that the check of such a lease starts no query.
+test("an unreadable own start time stores a null stamp in the lease and the claim", async () => {
   lstart = null;
   const target = await store();
 
@@ -116,6 +135,8 @@ test("a failed own read stores a null stamp in the lease and the claim", async (
 
   expect(await readRecord(lease)).toHaveProperty("startTime", null);
   expect(claim).toHaveProperty("startTime", null);
+  // The kept first read, then one retry each for the lease and the claim.
+  expect(queries).toEqual([process.pid, process.pid, process.pid]);
   await expect(supervisorLive({ paths: target.paths, batchId: "b" })).resolves.toBe(true);
-  expect(queries).toEqual([process.pid]);
+  expect(queries).toHaveLength(3);
 });

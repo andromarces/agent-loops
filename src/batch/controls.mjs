@@ -133,8 +133,9 @@ export async function withControlGate(
  * dead. Returns the lease path.
  */
 export async function createSupervisorLease({ paths, batchId, pid = process.pid }) {
-  const startTime =
-    pid === process.pid ? ((await ownRecordedStartTime()) ?? null) : await recordedStartTime(pid);
+  // A failed kept read is tried again: a record with no stamp reads as live after its pid is reused.
+  const kept = pid === process.pid ? await ownRecordedStartTime() : undefined;
+  const startTime = kept ?? (await recordedStartTime(pid));
   const file = join(paths.supervisors(batchId), `${pid}.${randomUUID()}.json`);
   await mkdir(paths.supervisors(batchId), { recursive: true });
   await writeFileAtomic(
