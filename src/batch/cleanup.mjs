@@ -132,8 +132,8 @@ function gitReadError(result) {
 
 /**
  * The current `origin/<base>` tip commit, read from the remote rather than a cached tracking ref.
- * The tip object is fetched by ref name when it is missing. Reports the failed read as `error`,
- * with `tip` null, so a caller can name it apart from unpushed work.
+ * The tip object is fetched by ref name when the first check does not confirm it. Reports the failed
+ * read as `error`, with `tip` null, so a caller can name it apart from unpushed work.
  * @returns {Promise<{ tip: string | null, error: string | null }>}
  */
 async function remoteBaseTip(repo, base) {

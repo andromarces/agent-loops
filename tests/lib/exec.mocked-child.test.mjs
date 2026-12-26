@@ -101,7 +101,7 @@ function nativeChild(promise = new Promise(() => {})) {
   return subprocess;
 }
 
-// Settles the outcome of a real `await`, so a test asserts it and never hangs on it.
+// Records the outcome of a real `await`, so a test asserts it and never hangs on it.
 function awaited(value) {
   const seen = {};
   void (async () => {
@@ -178,7 +178,7 @@ function pipedChild() {
   return { subprocess, pipe };
 }
 
-// Another process writes without a pause, until the runtime signals the process group.
+// Another process writes every second, until the runtime signals the process group.
 function keepBusy({ subprocess, pipe }) {
   pipe.push("x");
   const timer = setInterval(() => {

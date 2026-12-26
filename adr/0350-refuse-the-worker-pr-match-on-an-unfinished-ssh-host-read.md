@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0129: Map ssh.github.com to github.com for the worker PR declaration](0129-map-ssh-github-com-to-github-com-for-the-worker-pr-declaration.md). The replaced part is decision 5 for a timed-out or canceled `ssh -G` read of the worker PR match. A nonzero exit of that read keeps the literal host. Every other caller of `repoIdentity` keeps the literal host on any failed read. Every other decision of ADR 0129 stays in force.
+This ADR partially supersedes [ADR 0129: Map ssh.github.com to github.com for the worker PR declaration](0129-map-ssh-github-com-to-github-com-for-the-worker-pr-declaration.md). The replaced part is decision 5 for a timed-out or canceled `ssh -G` read of the worker PR match. A nonzero exit of a read that neither timed out nor was canceled keeps the literal host. Every other caller of `repoIdentity` keeps the literal host on any failed read. Every other decision of ADR 0129 stays in force.
 
 ## Date
 

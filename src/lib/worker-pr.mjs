@@ -244,8 +244,8 @@ const isListEntry = (entry) =>
  * The branch remote is `branch.<branch>.remote`, or `origin` when that value is unset, empty, or
  * `.`. `GH_REPO` never decides the check, because the PR URL host, owner, and repo must match the
  * repository identity of the remote URL, and the function never throws.
- * An SSH remote host, in the scp and `ssh:` forms, resolves through `ssh -G`, and a nonzero exit
- * keeps the literal host.
+ * An SSH remote host, in the scp and `ssh:` forms, resolves through `ssh -G`, and a read that fails
+ * without a timeout or a cancel keeps the literal host.
  * A detached branch, a remote that names no repository, a failed or timed-out Git read, a failed or
  * malformed reply, no match, several matches, or a moving head leaves the run undeclared.
  * A canceled Git or `ssh -G` read gives `the PR read failed: ...`, and a timed-out state read

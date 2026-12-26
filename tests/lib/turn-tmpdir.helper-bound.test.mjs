@@ -273,9 +273,10 @@ test("a killed removal helper only warns", async () => {
   expect(warned()).toBe(true);
 });
 
-// Usefulness: a helper that exits 0 past its bound has removed the directory, so the warning names
-// the passed bound and asks for no delete by hand. Not redundant: the hanging cases exit nonzero.
-test("a removal helper that exits 0 past its bound warns without a delete by hand", async () => {
+// Usefulness: a helper run that passed its bound with exit code 0 leaves no directory, so the
+// warning names the passed bound and asks for no delete by hand. Not redundant: no hanging case
+// exits 0.
+test("a removal helper run past its bound with exit 0 warns without a delete by hand", async () => {
   hook.result = { exitCode: 0, timedOut: true, stdout: "", stderr: "" };
   const collected = [];
   await withRunWarnings(collected, () =>

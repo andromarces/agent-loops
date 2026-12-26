@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0350: Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md). ADR 0350 replaces decision 5 for a timed-out or canceled `ssh -G` read of the worker PR match. In force: decisions 1 to 4, and decision 5 for a nonzero exit and for every other caller of `repoIdentity`.
+Partially superseded by [ADR 0350: Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md). ADR 0350 replaces decision 5 for a timed-out or canceled `ssh -G` read of the worker PR match. In force: decisions 1 to 4, and decision 5 for a nonzero exit of a read that neither timed out nor was canceled, and for every other caller of `repoIdentity`.
 
 ## Supersedes
 

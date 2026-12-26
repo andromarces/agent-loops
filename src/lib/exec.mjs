@@ -132,9 +132,10 @@ function drainGraceOf(value) {
  *   The call then signals the process group it owns (POSIX) and ends that pipe.
  * - `KILL_GRACE_MS` bounds a child that no exit follows after `timeoutMs` or `signal`. The call
  *   settles as timed out or canceled with empty output, and the parent ends its pipe ends.
- *   A child that exited keeps its output. A pipe that another process keeps open and busy at that
- *   time ends as above, and the result is marked timed out or canceled. With no such pipe, the
- *   check repeats after another `KILL_GRACE_MS`. A pipe behind an execa transform is not checked.
+ *   A child that exited keeps its output. When a pipe is still open at that time, and no open pipe
+ *   is paused or holds unread bytes, the open pipes end as above, and the result is marked timed
+ *   out or canceled. Otherwise the check repeats after another `KILL_GRACE_MS`. A pipe behind an
+ *   execa transform is not checked.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
  * of an exited child (ADR 0017).
  */
@@ -196,7 +197,8 @@ function settleWithin(
       stderr: "",
     });
   };
-  // The output of an exited child stays. Only a pipe that another process keeps busy is ended.
+  // The output of an exited child stays. The read is cut only when no open pipe waits for this
+  // process.
   function giveUpExited(reason) {
     const held = heldPipes();
     if (held.length === 0 || awaitsConsumer(held)) {
@@ -204,7 +206,7 @@ function settleWithin(
       return;
     }
     logWarn(
-      `${label}: the child exited, and a process keeps the output open after ${reason}; ending the process group and the read`,
+      `${label}: the child exited, and a process keeps the output open after ${reason}; ending the read`,
     );
     cutFlag = reason === "the timeout" ? "timedOut" : "isCanceled";
     cutRead();

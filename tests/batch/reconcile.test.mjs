@@ -1510,9 +1510,9 @@ test("a timed-out ancestry read of a local-ahead branch stops the loop", async (
   expect(result).toEqual({ status: "needs-owner", reason: UNREAD_ANCESTRY, pr: null });
 });
 
-// Usefulness: a timed-out fetch, remote ref read, or ls-remote never resumes a loop. Not
-// redundant: each case times out another remote read of the file.
-test("a timed-out remote read never resumes a loop", async () => {
+// Usefulness: a fetch or remote ref read that timed out with exit code 0, and a timed-out
+// setup-retry ls-remote, stop the loop. Not redundant: each case times out another remote read.
+test("a timed-out fetch, ref read, or setup-retry ls-remote stops the loop", async () => {
   const pushed = { loop: loop({ kind: "pr", pr: 5, head: HEAD }), gh: viewedPull(HEAD) };
   const unpublished = { loop: loop(), gh: ghReplies() };
   const retry = {
