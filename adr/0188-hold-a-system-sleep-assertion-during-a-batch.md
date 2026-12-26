@@ -69,6 +69,23 @@ Unit tests inject the spawn function and the bounded read. No test starts a real
 - A macOS timeout line gives the asleep figure, so sleep reads apart from slow work.
 - Linux, Windows, and a host without a helper run as before, with one warning and an unknown asleep figure. Superseded for Windows by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper holds the assertion while the parent process runs.
 
+### Linux live probe, 2026-12-25
+
+Item "System sleep assertion on Linux (live)" of [issue #707](https://github.com/andromarces/agent-loops/issues/707), sources #2106 and PR #2112.
+
+- Host: Ubuntu 26.04.1 LTS on GitHub Actions `ubuntu-latest`, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`, Node `v24.24.0`, pnpm `12.21.0`, git `2.56.1`, systemd `259 (259.9-0ubuntu0.1)`, product commit `140133d6464de99512496a5ca3302cba3f6855f1`.
+- Method: `batch start` and a headless run through `src/cli.mjs`, with scripted stand-ins for `claude` and `gh`. The holder was read from `systemd-inhibit --list` and the login manager, and matched to a run by the pid that ends the helper argv.
+- Assertion command: `systemd-inhibit --what=idle:sleep --mode=block '--why=agent-loop keeps the host awake' /bin/sh -c 'while kill -0 "$1" 2>/dev/null; do sleep 1; done' sh <pid>`.
+- Plain runner user, direct command: `systemd-inhibit --what=idle:sleep --mode=block` with `/bin/sh -c 'echo granted'` exited 1 with `Failed to inhibit: Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program.` The product ignores the helper stderr, so this text does not come from the product processes.
+- Plain runner user, product processes: the headless run, the batch process, and its child each logged one warning, `the system sleep assertion could not be held: the helper exited while the run was active (code 1); the run continues`, and ran to exit code 0. No holder was listed.
+- Setup change for the rest: a polkit rule that grants the `runner` user the `org.freedesktop.login1.inhibit-block-*` actions. The probe added the rule, then restarted polkit.
+- Normal end: the headless run held one assertion (`sleep:idle`, `block`), gone 440 ms after its exit. The batch process and its headless child each held one. The batch holder was gone 223 ms after the batch exit, and no holder was listed 345 ms after that exit.
+- `SIGKILL` of the parent: the holder of the headless run was gone 768 ms later, and the holder of the batch process 551 ms later. The batch child kept running with its own holder until the probe sent it `SIGKILL`, and that holder was gone 222 ms later.
+- `systemd-inhibit` hidden (`command -v` exit 0 before and 1 after): the headless run, the batch process, and its child each logged one warning, `the system sleep assertion could not be held: spawn systemd-inhibit ENOENT; the run continues`, and ran to exit code 0. No holder was listed.
+- Timed-out turn: with `--timeout 1`, a run with one worker turn that returned and one that hung logged `the host sleep time during the timed-out turn is not known` once, after `worker timed out after 1 seconds`. A control run with `--timeout 60`, in which no turn timed out, logged no such line.
+- Runs: one, [run 51845879680](https://github.com/andromarces/agent-loops/actions/runs/51845879680), one attempt.
+- Limits: no real agent CLI, a probe-only polkit rule, and no host sleep was caused.
+
 ## Alternatives
 
 1. **Wrap the whole shell command in `caffeinate`.** Rejected. It has no portable form and no assertion per loop process.

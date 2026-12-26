@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { recordBodyLockEvent } from "./body-lock-log.mjs";
 import { sha256 } from "./hash.mjs";
 import { logInfo, logWarn } from "./log.mjs";
-import { ownStartTime } from "./process-identity.mjs";
+import { ownRecordedStartTime } from "./process-identity.mjs";
 import { bodyLocksRoot } from "./root-pins.mjs";
 import { releaseOwnedLock, tryStateLock } from "./state-lock.mjs";
 
@@ -50,14 +50,14 @@ export async function holdBodyLock({
   const deadline = Date.now() + waitSeconds * 1000;
   let waiting = false;
 
-  // The holder fields that the log records. The start time is memoized by `ownStartTime` after the
-  // acquisition already read it, so this costs no extra query.
+  // The holder fields that the log records. The acquisition already read the start time, which
+  // `ownRecordedStartTime` keeps, so this costs no extra query.
   const holder = async (nonce) => ({
     lockFile,
     repo,
     number,
     pid: process.pid,
-    startTime: (await ownStartTime()) ?? null,
+    startTime: (await ownRecordedStartTime()) ?? null,
     nonce,
   });
   const record = (event, identity, rotate = false) => recordEvent(event, identity, { rotate });

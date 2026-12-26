@@ -33,6 +33,17 @@ A shell string crosses two shells on Windows from Git Bash: the child's bash and
 - The rendered rule text is longer. It names both forms, and the vector form is the default for Git Bash on Windows.
 - The slot, wait, kill, nested, and exit-code behavior is one path for both forms, so a vector caller keeps every contract of the one-string caller.
 
+## Ctrl+C probe on Windows (2026-12-25)
+
+UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, PowerShell 7.6.11, Vite+ 1.12.0 with Vitest 5.1.2, product commit 140133d6 ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). PowerShell ran `agent-loop test-slot -- node <vp> test run --root <temp> --globals` in its own console window, and Ctrl+C was sent to that console. Every descendant was listed before the event and checked 8 s after it. `AGENT_LOOP_KILL_LOG` named a new file for each run.
+
+- Suite with no detached work (three test files, one worker and one Node child for each), 3 runs: every process of the suite ended, the wrapper exited 130, and the slot was released. The direct child exited `0xC000013A`, and the kill record holds one `taskkill` attempt on it, with result 128.
+- Arrangement, not normal suite behavior, 1 run: a preload in `NODE_OPTIONS` keeps every `node` process of the same suite alive through Ctrl+C. Every process ended with exit code 1, and the slot was released. The kill record holds one `taskkill` attempt on the direct child, with result 0. Under a Node parent with no tree kill and the same preload, every process stayed alive.
+- An earlier run that held only the Vite+ entry process and the Vitest process ended those two with exit code 1 and the other processes with `0xC000013A` or 0.
+- A detached child outlived a command that Ctrl+C itself ended, in a suite that starts one, 1 run. The kill record holds one `taskkill` attempt on the direct child, with result 128. A parent with no tree kill left the same survivor. This is the approved detached work limit of [ADR 0039](0039-machine-wide-test-slot.md).
+- `node hold.cjs`, which stays alive through Ctrl+C and starts a detached child, 1 run: every process ended, the detached child included. The kill record holds one `taskkill` attempt on the direct child, with result 0. Under a parent with no tree kill, only the detached child stayed alive.
+- Ctrl+Break on the wrapper running the suite with the detached child, 1 run: the wrapper exited `0xC000013A`, the slot file stayed, the kill record is empty, and only the detached child stayed alive.
+
 ## Alternatives
 
 1. **Render a ready-to-run example for the detected shell with the runner path filled in (issue option 2).** Not taken by the maintainer. It depends on the target repository's runner layout and still needs shell quoting.
@@ -47,6 +58,7 @@ Andro Marces
 
 - [Issue #1673](https://github.com/andromarces/agent-loops/issues/1673)
 - [PR #1682](https://github.com/andromarces/agent-loops/pull/1682)
+- [Pull request #2576: docs(adr): record the Windows console event probes](https://github.com/andromarces/agent-loops/pull/2576)
 - Partially supersedes [ADR 0039: Gate full-suite test runs with a machine-wide test slot](0039-machine-wide-test-slot.md) decision 1
 - [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md)
 - [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md)

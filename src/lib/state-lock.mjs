@@ -7,7 +7,7 @@ import { linkExclusive, removeTemp } from "./atomic-write.mjs";
 import { sha256 } from "./hash.mjs";
 import { tryParseJson } from "./json.mjs";
 import { logWarn } from "./log.mjs";
-import { ownStartTime, ownerAlive, pidAlive } from "./process-identity.mjs";
+import { ownRecordedStartTime, ownerAlive, pidAlive } from "./process-identity.mjs";
 
 // An unparseable lock or claim with no live marker (see `hasLiveWriter`) is
 // stale only once it is older than this. A writer of an older version that runs
@@ -465,7 +465,7 @@ async function createLock(lockFile) {
   const owner = JSON.stringify({
     pid: process.pid,
     startedAt: new Date().toISOString(),
-    startTime: await ownStartTime(),
+    startTime: await ownRecordedStartTime(),
     nonce,
   });
   const tempFile = `${lockFile}.${process.pid}.${LOCK_TEMP_TOKEN}.${lockTempCounter++}.tmp`;

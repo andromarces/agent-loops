@@ -24,6 +24,7 @@ import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { removePath } from "../fs-helpers.mjs";
+import { deadPid } from "../process-helpers.mjs";
 import { pollUntil, within } from "../wait-helpers.mjs";
 import {
   BODY,
@@ -634,6 +635,64 @@ test("two simultaneous resumes launch a loop once", async () => {
     expect(resumeChild.calls).toHaveLength(1);
   } finally {
     await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: the loop's resume lock, not its child record, excludes a live loop of another PID
+// namespace, and a loop that the resume skips holds no slot. Not redundant: the other resume-lock
+// cases use an owner of this host and give every loop its own slot.
+test("a loop with a resume lock of another PID namespace is skipped and its sibling launches", async () => {
+  const prepared = await waitPrepared([1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  const resumeController = new AbortController();
+  const resumeChild = childDouble();
+  const deps = { ...fakeGitDeps, notifier: noNotify, installSignal: false };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...deps, spawn: child.spawn, signal: controller.signal },
+    });
+    await waitForLaunch(child);
+    controller.abort();
+    await run;
+    // A container owner: its pid is absent here, and the child record holds no stamp.
+    const absent = await deadPid();
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "running",
+      pid: absent,
+      startTime: null,
+    }));
+    // A host reads any namespace-only stamp as alive here: namespace 1 is not its own, and a
+    // platform with no PID namespace cannot compare one.
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: absent, startedAt: "old", startTime: "linux-pidns:1" }),
+    );
+
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...deps, spawn: resumeChild.spawn, signal: resumeController.signal },
+    });
+
+    expect(resumeChild.calls.map((call) => call.cwd)).toEqual([
+      join(prepared.workTreeRoot, "issue-2"),
+    ]);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "running",
+      pid: absent,
+    });
+    expect(resumed.summary.loops[0].status).toBe("running");
+  } finally {
+    controller.abort();
+    resumeController.abort();
   }
 });
 

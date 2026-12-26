@@ -56,6 +56,18 @@ harness, Up and Down move the highlight, and Enter confirms. Detected harnesses
 start checked, and a terminal that cannot enter raw mode gets the numbered
 prompt instead.
 
+Probe record of the harness prompt, 2026-12-25: Terminal 2.15 on macOS 26.7.3
+build 25G342, GitHub Actions `macos-latest`, Node v26.15.1, commit `140133d6`,
+with only the Codex CLI and Copilot CLI detected. With `TERM=dumb`, the numbered
+prompt ran: menu number 4 selected `copilot`, 1 selected `claude`, on uninstall
+2 removed `codex`, and 6 exited 1 with `No harness at position 6.` and no file
+change. With `TERM=xterm-256color`, the checkbox list ran: the arrows, Space,
+and Enter wrote or removed the checked set, Ctrl+C exited 130, and Ctrl+D exited
+1, both with no file change
+([run](https://github.com/andromarces/agent-loops/actions/runs/51847993026)).
+No iTerm2 3.7.10 case ran, and each captured launch timeout shows the macOS
+first-open dialog on screen.
+
 `install` detects the harness CLIs on `PATH`, preselects them, and writes the
 entry point and guard for each selected harness. It is interactive; pass
 `--harness <list> --yes` for scripts, and `--dry-run` to print the planned
@@ -115,7 +127,8 @@ directory name is preserved: a run of two or more backslashes is doubled in the
 shell commands, and the plugin string escapes each backslash.
 
 A backslash root runs the generated hook commands through a CommonJS bootstrap, and the
-OpenCode plugin loads the package through a backslash-free root alias. See
+OpenCode plugin imports the package through a backslash-free root alias. With OpenCode
+`v2.6.7` on Linux, that plugin did not load from such a root, so it denied no edit. See
 [ADR 0254](https://github.com/andromarces/agent-loops/blob/main/adr/0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md).
 
 ### Preloaded loader in NODE_OPTIONS

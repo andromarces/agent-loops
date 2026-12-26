@@ -55,6 +55,26 @@ const SHARED_GIT_READ_BOUND_MS = 10_000;
 const LOG_KEY_SPECIAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /**
+ * The class marks an adapter set on a failed turn, each only when valid: `transient` (a failure the
+ * provider is expected to clear), `refusal` (the same prompt cannot clear it), `refusedModel` (the
+ * CLI refused the model), `errorKind`, and `quotaExhausted` (a retry cannot clear it).
+ */
+function errorMarks(err) {
+  const transient = readProp(err, "transient");
+  const refusal = readProp(err, "refusal");
+  const refusedModel = readProp(err, "refusedModel");
+  const errorKind = readProp(err, "errorKind");
+  const quotaExhausted = readProp(err, "quotaExhausted") === true;
+  return {
+    ...(typeof transient === "string" ? { transient } : {}),
+    ...(typeof refusal === "string" ? { refusal } : {}),
+    ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+    ...(errorKind === "context-limit" ? { errorKind } : {}),
+    ...(quotaExhausted ? { quotaExhausted } : {}),
+  };
+}
+
+/**
  * Quotes one unknown key for a warning line. JSON.stringify escapes quotes, backslashes, and the
  * ASCII control range; each remaining control, format, line, or paragraph character becomes a
  * visible code-point escape so a name cannot break or forge a log line.
@@ -82,7 +102,16 @@ const TASK_ONLY_REVIEW =
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
  */
-export async function invoke({ agents, state, roleName, prompt, opts, onEvent, stepsUsed }) {
+export async function invoke({
+  agents,
+  state,
+  roleName,
+  prompt,
+  opts,
+  onEvent,
+  stepsUsed,
+  onReturn,
+}) {
   delete state.usage;
   delete state.assistantMessages;
   delete state.shellDenied;
@@ -150,7 +179,7 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
   }
   let response;
   try {
-    response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents);
+    response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents, onReturn);
   } catch (err) {
     emit("error");
     throw err;
@@ -620,9 +649,10 @@ export async function runChild(options) {
       if (isFatalTurnError(err)) {
         throw err;
       }
-      throw new Error(`the task turn in the new conversation failed: ${errorLine(err)}`, {
+      const failure = new Error(`the task turn in the new conversation failed: ${errorLine(err)}`, {
         cause: err,
       });
+      throw Object.assign(failure, errorMarks(err));
     }
     if (role.sessionId !== verdictSession) {
       throw new Error(
@@ -987,17 +1017,6 @@ export async function runChild(options) {
       throw canceled;
     }
     settleFailedTurn(false);
-    // An adapter marks a failure the provider is expected to clear.
-    const transient = readProp(err, "transient");
-    // An adapter marks a provider refusal that the same prompt cannot clear, such as a safety
-    // refusal.
-    const refusal = readProp(err, "refusal");
-    // An adapter marks a model that the CLI refused, so a first turn can be refunded and repaired
-    // with `role set-model`.
-    const refusedModel = readProp(err, "refusedModel");
-    const errorKind = readProp(err, "errorKind");
-    // An adapter marks an account with no quota left, which a retry cannot clear.
-    const quotaExhausted = readProp(err, "quotaExhausted") === true;
     if (role.pendingFullRules === true && carriedReplaced) role.conversationReplaced = true;
     else delete role.conversationReplaced;
     return {
@@ -1005,11 +1024,7 @@ export async function runChild(options) {
       status: "error",
       error: errorMessage,
       ...(timedOut ? { timedOut: true } : {}),
-      ...(typeof transient === "string" ? { transient } : {}),
-      ...(typeof refusal === "string" ? { refusal } : {}),
-      ...(typeof refusedModel === "string" ? { refusedModel } : {}),
-      ...(errorKind === "context-limit" ? { errorKind } : {}),
-      ...(quotaExhausted ? { quotaExhausted } : {}),
+      ...errorMarks(err),
       ...pickTurnEvidence({ ...failedEvidence, testRun }),
     };
   } finally {

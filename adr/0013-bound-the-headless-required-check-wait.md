@@ -4,9 +4,11 @@
 
 partially-superseded
 
-Superseded by [ADR 0024: Supply the required-check status to the reviewer for every run that names a PR](0024-supply-the-required-check-status-for-a-named-pr.md): decision 6 is narrowed. The other decisions remain in force.
+Superseded by [ADR 0024: Supply the required-check status to the reviewer for every run that names a PR](0024-supply-the-required-check-status-for-a-named-pr.md): decision 6 is narrowed. The other decisions remain in force, except as the entries below state.
 
-Superseded by [ADR 0192: Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md): decision 8 and alternative 8 are replaced. Decisions 1 to 7, 9, and 10, and the remaining alternatives remain in force.
+Superseded by [ADR 0192: Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md): decision 8 and alternative 8 are replaced. Decisions 1 to 7, 9, and 10, and the remaining alternatives remain in force, except as the entry below states.
+
+Superseded by [ADR 0326: Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md): decision 5 is replaced in part, only for the `--all` wait at a wait count of 1. The replaced parts are the bound of that wait and the statement that half the turn stays free. The rest of decision 5 remains in force, as do the other parts that the entries above leave in force.
 
 ## Date
 
@@ -59,7 +61,9 @@ run on exit 1 before the turn returns an action (issue #348, deferred from #329)
    `--timeout` less the five-second child-exit ceiling when that is smaller. With
    `--timeout 0` (unbounded) the value is 300. The wait plus its child-exit
    window always ends before the turn does, and half the turn stays free for the
-   orchestrator's own work.
+   orchestrator's own work. At a wait count of 1,
+   [ADR 0326](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md) replaces the bound of the `--all`
+   wait and the statement that half the turn stays free.
 6. A turn `--timeout` under 12 seconds fits no positive bound. The prompt then
    names no wait and tells the orchestrator not to run `gh pr checks` or
    `role wait-checks`. The `--require-ci` gate is the only check read, and a
@@ -156,4 +160,5 @@ Andro Marces
 - [PR #382](https://github.com/andromarces/agent-loops/pull/382)
 - [ADR 0024: Supply the required-check status to the reviewer for every run that names a PR](0024-supply-the-required-check-status-for-a-named-pr.md), which narrows decision 6 and its Consequences statement that only the gate reads the checks
 - [ADR 0010: A runtime-owned bound on the interactive required-check wait](0010-runtime-owned-required-check-wait-bound.md)
+- [ADR 0326: Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md), which replaces part of decision 5
 - [ADR Index](README.md)

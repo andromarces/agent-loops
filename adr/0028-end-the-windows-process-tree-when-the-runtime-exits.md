@@ -34,10 +34,41 @@ A parent that the Vitest runner spawned lost its nested run at once with or with
 ## Consequences
 
 - Cleanup is conditional. A runtime that exits through `process.exit`, a fatal error, or a normal end ends the tree of each recorded run whose root is alive at exit, if `taskkill` runs and succeeds within its 5 s bound. It reports nothing for a descendant of a root that already exited, and it does not check that a tree ended beyond the `taskkill` exit code.
-- A hard kill of the runtime, and a signal that ends it with no `exit` event, can still leave a tree. The operator ends it by hand.
+- A hard kill of the runtime, and a signal that ends it with no `exit` event, can still leave a tree. The operator ends it by hand. In the [console event probe](#console-event-probe-2026-12-25), Ctrl+Break and a console close left 6 processes of a test command tree alive.
 - The exit handler blocks the exit for the length of one `taskkill` per live child, up to 5 s each. No total deadline spans the live runs, so n live runs can delay the exit by up to 5 s times n. The runtime has few concurrent children, so the limit stays unmitigated, and a total deadline is the upgrade if that changes. A run that `taskkill` fails to end, or whose bound expires, can leave its tree, and the `warn` line names it.
 - A run that no wrapped call started has no handler. The `git` calls of `src/lib/local-files.mjs` and the `copilot` launcher set no `killDescendants` and stay out of scope.
 - The repository owner approved the hard-kill limit of decision 4 (issue #635).
+
+## Console event probe (2026-12-25)
+
+UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, PowerShell 7.6.11, pnpm 12.31.0, Claude Code 2.1.358, product commit 140133d6 ([issue #709](https://github.com/andromarces/agent-loops/issues/709), [issue #636](https://github.com/andromarces/agent-loops/issues/636)). The headless runs requested the model `haiku`, and the saved history of each records `claude-sonnet-5-6`.
+
+- Each run used its own `conhost.exe` window with `pwsh` as the shell. A helper process attached to that console sent the event: `GenerateConsoleCtrlEvent` for Ctrl+C and Ctrl+Break, and `WM_CLOSE` to the window for a close.
+- The run held `--test-cmd "pnpm exec node tree.cjs"`, where `tree.cjs` starts three Node children, one of them detached. The test command tree has 7 processes: `cmd.exe` (the direct child), its `conhost.exe`, `pnpm.exe`, and four `node.exe`. None was in the process list of the probe console.
+- Every descendant was listed before the event and checked 8 s after it. `AGENT_LOOP_KILL_LOG` named a new file for each run.
+- The control ran the same command under a Node parent with no `SIGINT` listener and no exit handler.
+
+| Parent          | Event      | Runs | Parent exit code | Test command tree 8 s after | Kill record     |
+| --------------- | ---------- | ---- | ---------------- | --------------------------- | --------------- |
+| `role dispatch` | Ctrl+C     | 1    | 130              | ended                       | `requested`     |
+| headless        | Ctrl+C     | 3    | 130              | ended in 3                  | `requested` (3) |
+| control         | Ctrl+C     | 1    | `0xC000013A`     | 6 alive                     | empty           |
+| `role dispatch` | Ctrl+Break | 1    | `0xC000013A`     | 6 alive                     | empty           |
+| headless        | Ctrl+Break | 1    | `0xC000013A`     | 6 alive                     | empty           |
+| control         | Ctrl+Break | 1    | `0xC000013A`     | 6 alive                     | empty           |
+| `role dispatch` | close      | 4    | 1                | 6 alive in 4                | empty           |
+| headless        | close      | 3    | 1                | 6 alive in 3                | empty           |
+| control         | close      | 1    | `0xC000013A`     | 6 alive                     | empty           |
+
+- After Ctrl+C under the loop, each process of the tree ended with exit code 1. The kill record holds one `requested` line, for the direct `cmd.exe`, and no `taskkill` result line. It does not show which call ended the tree.
+- The 6 survivors are every process of the tree but the direct `cmd.exe`, which ended with exit code 0: `conhost.exe`, `pnpm.exe`, and the four `node.exe`.
+- Earlier `role dispatch` close runs, which have no kill record, differ: the whole tree ended in 1 of 3, and in one more run with no recorded send time.
+
+**Recorded limits.** The operator ends these survivors by hand. No handler is added.
+
+- Ctrl+Break: 6 processes of the tree stayed alive under `role dispatch` and under the headless command.
+- Console close: the same 6 processes stayed alive in all 7 runs under the loop.
+- The test slot file of the run stayed after each Ctrl+Break and close run under the loop. The next wrapper reclaims it as stale ([ADR 0039](0039-machine-wide-test-slot.md)).
 
 ## Alternatives
 
@@ -58,5 +89,6 @@ Andro Marces
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
 - [Pull request #2554: Record the Windows orphan and held-session probes](https://github.com/andromarces/agent-loops/pull/2554)
+- [Pull request #2576: docs(adr): record the Windows console event probes](https://github.com/andromarces/agent-loops/pull/2576)
 - Implementation: `killTreeOnExit` in `src/lib/exec-tree.mjs`, called directly in `src/lib/exec.mjs` (`exec` and `execBounded`), `tests/setup-tmpdir.test.mjs`, and `tests/lib/sigint.test.mjs`. Other modules reach it through `exec` and `execBounded`: `src/lib/checks/gh-api.mjs` (`runGh`), `src/lib/snapshot.mjs`, `src/lib/test-cmd.mjs`, and `src/lib/test-slot.mjs`. The test is in `tests/lib/exec-tree.test.mjs`
 - [ADR Index](README.md)

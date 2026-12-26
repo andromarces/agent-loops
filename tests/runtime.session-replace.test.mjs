@@ -161,6 +161,56 @@ const ORCHESTRATOR_FINISH = JSON.stringify({
   summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
 });
 
+// Usefulness: verifies #2561: a quota stop in the task-only turn of a replaced reviewer
+// conversation reaches the headless result event and the orchestrator quota rule.
+test("a quota stop in the reviewer task turn reaches the headless orchestrator", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const orch = scripted([
+      JSON.stringify({ action: "run_reviewer", prompt: "review the work" }),
+      ORCHESTRATOR_FINISH,
+    ]);
+    let calls = 0;
+    const reviewer = {
+      async run(state) {
+        calls += 1;
+        if (calls === 2) {
+          throw Object.assign(new Error("quota"), { quotaExhausted: true });
+        }
+        state.sessionId = "replacement";
+        state.conversationReplaced = true;
+        return REVIEW_ACCEPT;
+      },
+    };
+    const events = [];
+
+    await runLoop({
+      task: "Task",
+      cwd: repo,
+      maxSteps: 1,
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: { kind: "work", sessionId: null },
+        reviewer: { kind: "rev", sessionId: "gone", taskSentTo: "gone" },
+      },
+      agents: { orch, work: scripted([]), rev: reviewer },
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(calls).toBe(2);
+    expect(events.find((event) => event.type === "result").result).toMatchObject({
+      status: "error",
+      error: "the task turn in the new conversation failed: quota",
+      quotaExhausted: true,
+    });
+    expect(orch.recorded[1].prompt).toContain("A quota stop ended this turn");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
 // Usefulness: verifies a replaced orchestrator conversation on a later turn reruns that read-only
 // turn once with the initial instructions, uses the rerun decision, and clears the mark, because the
 // new conversation never received the instructions (issue #396, ADR 0016).

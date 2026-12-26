@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,9 @@ const hasBash = await execa("bash", ["-c", "exit 0"], { reject: false }).then(
   () => false,
 );
 
+/** A `git fast-import` data command that holds `text`. */
+const data = (text) => `data ${Buffer.byteLength(text)}\n${text}`;
+
 // Usefulness: verifies the copy-back keeps a modified target's mode, gives an added target the
 // reviewed executable mode or the umask default, removes a deleted target, and that the delivery
 // check rejects a wrong executable bit, a remaining deleted target, an unreadable reviewed
@@ -43,67 +46,64 @@ test.skipIf(!hasBash)(
 
     const base = await mkdtemp(join(tmpdir(), "target-outside-git-"));
     try {
-      const git = (args, options = {}) => execa("git", args, { cwd: base, ...options });
-      const gitLines = async (args, input) =>
-        (await git(args, { input })).stdout.trim().split("\n");
-      await git(["init", "-q", "repo"]);
+      await execa("git", ["init", "-q", "repo"], { cwd: base });
       const configPath = join(base, "repo", ".git", "config");
       await writeFile(
         configPath,
-        `${await readFile(configPath, "utf8")}[core]\n\tautocrlf = false\n[user]\n\tname = Tester\n\temail = test@example.com\n`,
+        `${await readFile(configPath, "utf8")}[core]\n\tautocrlf = false\n`,
       );
       await writeFile(join(base, "repo", ".git", "info", "attributes"), "* -text\n");
-      await writeFile(join(base, "repo", "modified.txt"), "modified before\n");
-      await writeFile(join(base, "repo", "modified-exec.txt"), "exec before\n");
-      await writeFile(join(base, "repo", "deleted.txt"), "deleted before\n");
-      await git(["-C", "repo", "add", "--", "modified.txt", "modified-exec.txt", "deleted.txt"]);
-      await git(["-C", "repo", "update-index", "--chmod=+x", "--", "modified-exec.txt"]);
-      await git(["-C", "repo", "commit", "-q", "-m", "import"]);
 
-      await writeFile(join(base, "repo", "modified.txt"), "modified after\n");
-      await writeFile(join(base, "repo", "modified-exec.txt"), "exec after\n");
-      await mkdir(join(base, "repo", "sub"));
-      await writeFile(join(base, "repo", "sub", "added-exec.txt"), "added exec\n");
-      await writeFile(join(base, "repo", "sub", "added-plain.txt"), "added plain\n");
-      await rm(join(base, "repo", "deleted.txt"));
-      await git([
-        "-C",
-        "repo",
-        "add",
-        "--all",
-        "--",
-        "deleted.txt",
-        "modified.txt",
-        "modified-exec.txt",
-        "sub/added-exec.txt",
-        "sub/added-plain.txt",
-      ]);
-      await git([
-        "-C",
-        "repo",
-        "update-index",
-        "--chmod=+x",
-        "--",
-        "modified-exec.txt",
-        "sub/added-exec.txt",
-      ]);
-      await git(["-C", "repo", "commit", "-q", "-m", "reviewed"]);
-      const [reviewed, imported] = await gitLines(["-C", "repo", "rev-parse", "HEAD", "HEAD^"]);
-
-      await writeFile(join(base, "modified.txt"), "modified before\n");
-      await chmod(join(base, "modified.txt"), 0o640);
-      await writeFile(join(base, "modified-exec.txt"), "exec before\n");
-      if (!isWindows) await chmod(join(base, "modified-exec.txt"), 0o755);
-      await writeFile(join(base, "deleted.txt"), "deleted before\n");
-      const [original, originalExec, originalDeleted] = await gitLines(
-        ["hash-object", "--no-filters", "--stdin-paths"],
-        "modified.txt\nmodified-exec.txt\ndeleted.txt\n",
+      const before = {
+        modified: "modified before\n",
+        modifiedExec: "exec before\n",
+        deleted: "deleted before\n",
+      };
+      const after = {
+        modified: "modified after\n",
+        modifiedExec: "exec after\n",
+        addedExec: "added exec\n",
+        addedPlain: "added plain\n",
+      };
+      const committer = "committer Tester <test@example.com> 1700000000 +0000\n";
+      const stream = [
+        `blob\nmark :1\n${data(before.modified)}`,
+        `blob\nmark :2\n${data(before.modifiedExec)}`,
+        `blob\nmark :3\n${data(before.deleted)}`,
+        `commit refs/heads/run\nmark :4\n${committer}${data("import\n")}`,
+        "M 100644 :1 modified.txt\n",
+        "M 100755 :2 modified-exec.txt\n",
+        "M 100644 :3 deleted.txt\n",
+        `commit refs/heads/run\nmark :5\n${committer}${data("reviewed\n")}from :4\n`,
+        `M 100644 inline modified.txt\n${data(after.modified)}`,
+        `M 100755 inline modified-exec.txt\n${data(after.modifiedExec)}`,
+        `M 100755 inline sub/added-exec.txt\n${data(after.addedExec)}`,
+        `M 100644 inline sub/added-plain.txt\n${data(after.addedPlain)}`,
+        "D deleted.txt\n",
+        ...[1, 2, 3, 4, 5].map((mark) => `get-mark :${mark}\n`),
+      ].join("");
+      // The limit of 0 keeps the objects in a pack, so no `unpack-objects` child starts.
+      const imported = await execa(
+        "git",
+        ["-C", "repo", "-c", "fastimport.unpackLimit=0", "fast-import", "--quiet"],
+        { cwd: base, input: stream },
       );
+      const [original, originalExec, originalDeleted, importCommit, reviewed] = imported.stdout
+        .trim()
+        .split("\n");
+
+      await writeFile(join(base, "modified.txt"), before.modified);
+      await chmod(join(base, "modified.txt"), 0o640);
+      await writeFile(join(base, "modified-exec.txt"), before.modifiedExec);
+      if (!isWindows) await chmod(join(base, "modified-exec.txt"), 0o755);
+      await writeFile(join(base, "deleted.txt"), before.deleted);
+      // A target that still exists for the deleted path, apart from the copy-back target.
+      await writeFile(join(base, "remaining.txt"), "remaining\n");
 
       const render = (block, values) =>
         block
           .replaceAll("<throwaway repository>", "repo")
-          .replaceAll("<import commit>", imported)
+          .replaceAll("<import commit>", importCommit)
           .replaceAll("<reviewed.head>", values.reviewed ?? reviewed)
           .replaceAll("<path>", values.file)
           .replaceAll("<target>", values.target)
@@ -115,6 +115,7 @@ test.skipIf(!hasBash)(
           file: "modified.txt",
           target: "modified.txt",
           original,
+          content: after.modified,
           mode: 0o640,
         },
         {
@@ -122,6 +123,7 @@ test.skipIf(!hasBash)(
           file: "sub/added-plain.txt",
           target: "sub/added-plain.txt",
           original: "",
+          content: after.addedPlain,
           mode: 0o644,
         },
       ];
@@ -132,6 +134,7 @@ test.skipIf(!hasBash)(
             file: "modified-exec.txt",
             target: "modified-exec.txt",
             original: originalExec,
+            content: after.modifiedExec,
             mode: 0o755,
           },
           {
@@ -139,116 +142,62 @@ test.skipIf(!hasBash)(
             file: "sub/added-exec.txt",
             target: "sub/added-exec.txt",
             original: "",
+            content: after.addedExec,
             mode: 0o755,
           },
         );
       }
-
-      let script = "umask 022\n";
-      for (const item of cases) {
-        script += `(
-${render(copyBack, item)}
-)
-copy_back_status=$?
-[ "$copy_back_status" -eq 0 ] || {
-  echo "copy-back failed for ${item.label}" >&2
-  exit "$copy_back_status"
-}
-(
-${render(delivery, item)}
-) || {
-  echo "delivery check failed for ${item.label}" >&2
-  exit 1
-}
-`;
-      }
       const deleted = {
+        label: "deleted",
         file: "deleted.txt",
         target: "deleted.txt",
         original: originalDeleted,
       };
-      script += `(
-${render(copyBack, deleted)}
-)
-copy_back_status=$?
-[ "$copy_back_status" -eq 0 ] || {
-  echo "copy-back failed for the deleted target" >&2
-  exit "$copy_back_status"
-}
-(
-${render(delivery, deleted)}
-) || {
-  echo "delivery check failed for the deleted target" >&2
-  exit 1
-}
-printf 'remaining\n' > deleted.txt
-(
-${render(delivery, deleted)}
-)
-delivery_status=$?
-rm -f deleted.txt
-[ "$delivery_status" -eq 1 ] || {
-  echo "delivery check exited $delivery_status with a remaining deleted target" >&2
-  exit 1
-}
-`;
       const rejected = [
+        { ...deleted, label: "remaining deleted target", target: "remaining.txt" },
+        { ...deleted, label: "unreadable revision", reviewed: "0".repeat(40) },
+        { ...deleted, label: "mistyped path", file: "missing.txt", original: "" },
         {
-          label: "unreadable revision",
-          file: "deleted.txt",
-          target: "deleted.txt",
-          original: originalDeleted,
-          reviewed: "0".repeat(40),
-        },
-        {
-          label: "mistyped path",
-          file: "missing.txt",
-          target: "deleted.txt",
-          original: "",
+          label: "wrong executable bit",
+          file: "modified-exec.txt",
+          target: "modified.txt",
+          original: originalExec,
         },
       ];
-      for (const item of rejected) {
-        script += `(
-${render(delivery, item)}
-)
-delivery_status=$?
-[ "$delivery_status" -eq 1 ] || {
-  echo "delivery check exited $delivery_status for the ${item.label}" >&2
-  exit 1
-}
-`;
-      }
-      const negative = {
-        file: "modified-exec.txt",
-        target: "modified.txt",
-        original: originalExec,
-      };
-      script += `(
-${render(delivery, negative)}
-)
-delivery_status=$?
-[ "$delivery_status" -eq 1 ] || {
-  echo "delivery check exited $delivery_status with a wrong executable bit" >&2
-  exit 1
-}
-`;
 
-      await writeFile(join(base, "run.sh"), script);
+      const steps = [
+        ...[...cases, deleted].flatMap((item) => [
+          { name: `copy-back ${item.label}`, block: copyBack, item, status: 0 },
+          { name: `delivery check ${item.label}`, block: delivery, item, status: 0 },
+        ]),
+        ...rejected.map((item) => ({
+          name: `delivery check ${item.label}`,
+          block: delivery,
+          item,
+          status: 1,
+        })),
+      ];
+      // One shell runs every block. A subshell holds the `exit` of a block, and the marker line
+      // after it names the block and its exit code.
+      const script = steps
+        .map(
+          ({ name, block, item }) =>
+            `(\n${render(block, item)}\n)\nprintf '\\n::block %s: %s\\n' '${name}' "$?"\n`,
+        )
+        .join("");
+
+      await writeFile(join(base, "run.sh"), `umask 022\n${script}`);
       const run = await execa("bash", ["run.sh"], { cwd: base, reject: false, all: true });
+      expect(
+        run.stdout.split("\n").filter((line) => line.startsWith("::block ")),
+        run.all,
+      ).toEqual(steps.map(({ name, status }) => `::block ${name}: ${status}`));
       expect(run.exitCode, run.all).toBe(0);
 
-      const blobs = await gitLines([
-        "-C",
-        "repo",
-        "rev-parse",
-        ...cases.map((item) => `${reviewed}:${item.file}`),
-      ]);
-      const delivered = await gitLines(
-        ["hash-object", "--no-filters", "--stdin-paths"],
-        `${cases.map((item) => item.target).join("\n")}\n`,
-      );
-      for (const [index, item] of cases.entries()) {
-        expect(delivered[index], `${item.label} content`).toBe(blobs[index]);
+      for (const item of cases) {
+        expect(await readFile(join(base, item.target)), `${item.label} content`).toEqual(
+          Buffer.from(item.content),
+        );
         if (!isWindows) {
           expect((await stat(join(base, item.target))).mode & 0o777, item.label).toBe(item.mode);
         }

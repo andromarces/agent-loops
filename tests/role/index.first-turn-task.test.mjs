@@ -392,6 +392,40 @@ test("a failed task-only turn is no accept and the next reviewer turn sends the 
   expect(retry.prompt).toContain(TASK_BLOCK);
 });
 
+const CLASS_MARKS = ["transient", "refusal", "refusedModel", "errorKind", "quotaExhausted"];
+const classMarks = (payload) =>
+  Object.fromEntries(CLASS_MARKS.filter((key) => key in payload).map((key) => [key, payload[key]]));
+
+// Usefulness: verifies #2561: a failed task-only turn keeps each class mark of its first error, as a
+// failed review turn does, so the parent can tell a quota stop or a refusal from a plain failure.
+test.each([
+  ["a transient", { transient: "capacity" }],
+  ["a refusal", { refusal: "provider-safety" }],
+  ["a refused model", { refusedModel: "example-model" }],
+  ["a context limit", { errorKind: "context-limit" }],
+  ["a quota stop", { quotaExhausted: true }],
+  ["no", {}],
+])("a failed task-only turn with %s mark gives the envelope of a review turn", async (_, mark) => {
+  const fail = () => {
+    throw Object.assign(new Error("turn failed"), mark);
+  };
+  const failedReviewTurn = async (replies) => {
+    const repo = await newCleanRepo();
+    const agents = { fake1: recordingAdapter([]), fake2: recordingAdapter([ACCEPT, ...replies]) };
+    await workerTurn(repo, agents, INIT_OVERRIDES);
+    await reviewerTurn(repo, agents);
+    return (await reviewerTurn(repo, agents)).payload;
+  };
+
+  // A resumed review turn that fails at the context limit is rerun once, so the rerun fails too.
+  const review = await failedReviewTurn([fail, fail]);
+  const task = await failedReviewTurn([replaceConversation(ACCEPT), fail]);
+
+  expect(classMarks(review)).toStrictEqual(mark);
+  expect(classMarks(task)).toStrictEqual(mark);
+  expect(task.error).toBe("the task turn in the new conversation failed: turn failed");
+});
+
 // Usefulness: a verdict counts toward a finish only when the conversation that gave it had the
 // task. A second replacement during the task-only turn leaves the verdict with a conversation
 // that never got the task, while the task is recorded for the new conversation and not repeated.

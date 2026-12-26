@@ -17,6 +17,7 @@ import {
   STOP_FLAG_WALK,
   TASK_SOURCE_CONFLICT,
 } from "./lib/args.mjs";
+import { checkpointReport } from "./lib/checkpoint.mjs";
 import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
@@ -263,6 +264,7 @@ async function loadContinuation({
       earlierWorkerNoBrowser,
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
+      latestWorkerReportFromTranscript,
       earlierWorkerNoShell,
       resolveReportFormat,
       resolveReviewerSandbox,
@@ -381,11 +383,21 @@ async function loadContinuation({
     });
     const earlierGate = gateFromTranscript(earlier);
     const earlierChildReport = latestChildReportFromTranscript(earlier);
+    const earlierWorkerReport = latestWorkerReportFromTranscript(earlier);
     // --transcript rewrites its file at exit, so a run that names the file it
     // continues carries the earlier events into the rewrite, then a boundary
     // event that keeps the earlier outcome the rewrite replaces.
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
+    }
+    // A model change clears the role record and a separate transcript holds no earlier event, so
+    // the report is recorded here, and a run that fails later still writes it (ADR 0325).
+    if (options.transcript && earlierWorkerReport) {
+      events.push({
+        type: "worker-report",
+        report: checkpointReport(earlierWorkerReport),
+        at: new Date().toISOString(),
+      });
     }
     return {
       earlierGate,
@@ -393,6 +405,7 @@ async function loadContinuation({
       reviewerSandbox,
       changes,
       earlierChildReport,
+      earlierWorkerReport,
       earlierStartupFileGuard: loadedStartupFileGuard,
     };
   } catch (err) {
@@ -592,6 +605,7 @@ export async function main(
     let earlierGate = null;
     let earlierPr = null;
     let earlierChildReport = null;
+    let earlierWorkerReport = null;
     let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
@@ -605,8 +619,8 @@ export async function main(
         startHoldSleep,
       });
       if (continuation === null) return;
-      ({ earlierGate, earlierPr, reviewerSandbox, earlierChildReport, earlierStartupFileGuard } =
-        continuation);
+      ({ earlierGate, earlierPr, reviewerSandbox, earlierStartupFileGuard } = continuation);
+      ({ earlierChildReport, earlierWorkerReport } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
@@ -707,6 +721,7 @@ export async function main(
           earlierGate,
           earlierPr,
           earlierChildReport,
+          earlierWorkerReport,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

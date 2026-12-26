@@ -123,6 +123,23 @@ test("a matching open pull request resumes with --pr and --require-ci", async ()
   expect(result).toEqual({ status: "resume", reason: null, pr: 5 });
 });
 
+// Usefulness: a timed-out HEAD read that printed a commit id never resumes the loop. Not
+// redundant: the read exits 0, so only the timeout refuses it.
+test("a timed-out HEAD read with a printed commit id stops the loop", async () => {
+  const result = await reconcileLoop({
+    loop: loop(),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({ pulls: [openPull] }),
+    deps: deps(baseGit(HEAD, { '["rev-parse","HEAD"]': [0, HEAD, "", true] })),
+  });
+  expect(result).toEqual({
+    status: "needs-owner",
+    reason: "the work tree read failed: a Git read failed",
+    pr: null,
+  });
+});
+
 // Usefulness: another head never resumes as an uncertain write.
 test("an open pull request with another head stops the loop", async () => {
   const result = await reconcileLoop({

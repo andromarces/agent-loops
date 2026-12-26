@@ -85,6 +85,16 @@ function isReportObject(value) {
   return value && typeof value === "object" && !Array.isArray(value);
 }
 
+/** True for a report whose checkpoint fields are each absent, null, or a string. */
+function isCheckpointReport(report) {
+  return (
+    isReportObject(report) &&
+    ["conclusion", "blockers", "deferred"].every(
+      (key) => report[key] === undefined || report[key] === null || typeof report[key] === "string",
+    )
+  );
+}
+
 /**
  * Reads the latest child report for each role from transcript result events. The latest event
  * supplies the overall latest report (ADR 0255).
@@ -153,6 +163,33 @@ export function latestChildReportFromTranscript(transcript) {
     return ordered.sort((left, right) => left.order - right.order).at(-1).report;
   }
   return candidates[0].report;
+}
+
+/**
+ * Returns the latest parsed worker report in the transcript, or null. The later of a worker result
+ * event and a carried `worker-report` event wins, and the worker role record supplies a transcript
+ * with neither. An invalid report counts as no report (ADR 0325).
+ * @param {{ events?: object[], roles?: object }} transcript
+ * @returns {object | null}
+ */
+export function latestWorkerReportFromTranscript(transcript) {
+  const events = Array.isArray(transcript?.events) ? transcript.events : [];
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    let report = null;
+    if (event?.type === "worker-report") {
+      report = event.report;
+    } else if (
+      event?.type === "result" &&
+      event.role === "worker" &&
+      event.result?.status === "ok"
+    ) {
+      report = event.result.report;
+    }
+    if (isCheckpointReport(report)) return report;
+  }
+  const record = transcript?.roles?.worker?.lastReport;
+  return isCheckpointReport(record) ? record : null;
 }
 
 /**
@@ -529,8 +566,13 @@ export function restoreSessions(roles, earlier, cwd) {
     if (earlier.roles[role].sessionUnconfirmed === true && roles[role].sessionId !== null) {
       roles[role].sessionUnconfirmed = true;
     }
-    // A replaced conversation or a failed full turn keeps the full rule set pending.
-    if (
+    // A replaced conversation or a failed full turn keeps the full rule set pending. The
+    // orchestrator has no full rule set, so only its replaced mark carries (ADR 0325).
+    if (role === "orchestrator") {
+      if (earlier.roles[role].conversationReplaced === true && roles[role].sessionId !== null) {
+        roles[role].conversationReplaced = true;
+      }
+    } else if (
       (earlier.roles[role].conversationReplaced === true ||
         earlier.roles[role].pendingFullRules === true) &&
       roles[role].sessionId !== null
@@ -582,15 +624,7 @@ export function restoreSessions(roles, earlier, cwd) {
     const lastReport = eventReport?.report ?? earlier.roles[role].lastReport;
     const lastReportAt = eventReport?.at ?? earlier.roles[role].lastReportAt;
     const lastReportOrder = eventReport?.order ?? earlier.roles[role].lastReportOrder;
-    if (
-      isReportObject(lastReport) &&
-      ["conclusion", "blockers", "deferred"].every(
-        (key) =>
-          lastReport[key] === undefined ||
-          lastReport[key] === null ||
-          typeof lastReport[key] === "string",
-      )
-    ) {
+    if (isCheckpointReport(lastReport)) {
       roles[role].lastReport = lastReport;
       if (typeof lastReportAt === "string" && lastReportAt !== "") {
         roles[role].lastReportAt = lastReportAt;

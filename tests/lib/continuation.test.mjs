@@ -8,6 +8,7 @@ import {
   earlierReportFormat,
   earlierSessionPromptBytes,
   latestChildReportFromTranscript,
+  latestWorkerReportFromTranscript,
   readContinuation,
   resolveMode,
   resolveReportFormat,
@@ -1464,3 +1465,74 @@ test("readContinuation rejects a malformed timeout worker note mark", async () =
   bad.roles.worker.timeoutWorkerNotePending = "yes";
   await expect(readJson(bad)).rejects.toThrow("invalid worker role");
 });
+
+// Usefulness: verifies the worker report comes from worker events, then the role record, never a reviewer.
+test("latestWorkerReportFromTranscript reads the worker event, then the worker role record", () => {
+  const result = (role, conclusion) => ({
+    type: "result",
+    role,
+    result: { status: "ok", report: { conclusion } },
+  });
+  const record = transcript();
+  record.roles.worker.lastReport = { conclusion: "role record" };
+  record.roles.reviewer.lastReport = { conclusion: "reviewer record" };
+  const events = [result("worker", "worker event"), result("reviewer", "reviewer later")];
+  expect(latestWorkerReportFromTranscript({ ...record, events }).conclusion).toBe("worker event");
+  expect(latestWorkerReportFromTranscript(record).conclusion).toBe("role record");
+  expect(latestWorkerReportFromTranscript(transcript())).toBeNull();
+});
+
+// Usefulness: verifies a continuation restores the orchestrator mark alone, so no stale state marks it again.
+test("restoreSessions marks the orchestrator from conversationReplaced only", () => {
+  const marked = roles();
+  const earlier = transcript();
+  earlier.roles.orchestrator.conversationReplaced = true;
+  restoreSessions(marked, earlier, CWD);
+  expect(marked.orchestrator.conversationReplaced).toBe(true);
+  expect(marked.orchestrator.pendingFullRules).toBeUndefined();
+
+  const stale = roles();
+  const old = transcript();
+  old.roles.orchestrator.pendingFullRules = true;
+  restoreSessions(stale, old, CWD);
+  expect(stale.orchestrator.conversationReplaced).toBeUndefined();
+});
+
+// Usefulness: verifies the latest of a worker result and a carried event wins over the role record.
+test("latestWorkerReportFromTranscript takes the later of a result event and a carried event", () => {
+  const result = {
+    type: "result",
+    role: "worker",
+    result: { status: "ok", report: { conclusion: "result event" } },
+  };
+  const carried = { type: "worker-report", report: { conclusion: "carried event" } };
+  const record = transcript();
+  record.roles.worker.lastReport = { conclusion: "role record" };
+  const read = (events) => latestWorkerReportFromTranscript({ ...record, events }).conclusion;
+  expect(read([result, carried])).toBe("carried event");
+  expect(read([carried, result])).toBe("result event");
+  expect(latestChildReportFromTranscript({ ...record, events: [result, carried] }).conclusion).toBe(
+    "result event",
+  );
+});
+
+// Usefulness: verifies each source drops a report that the checkpoint restore would drop.
+test.each(["conclusion", "blockers", "deferred"])(
+  "latestWorkerReportFromTranscript skips a report with an invalid %s",
+  (field) => {
+    const bad = { [field]: 7 };
+    const good = { type: "worker-report", report: { [field]: null, conclusion: "valid" } };
+    const sources = [
+      { type: "result", role: "worker", result: { status: "ok", report: bad } },
+      { type: "worker-report", report: bad },
+    ];
+    for (const source of sources) {
+      const events = [good, source];
+      expect(latestWorkerReportFromTranscript(transcript({ events })).conclusion).toBe("valid");
+      expect(latestWorkerReportFromTranscript(transcript({ events: [source] }))).toBeNull();
+    }
+    const record = transcript();
+    record.roles.worker.lastReport = bad;
+    expect(latestWorkerReportFromTranscript(record)).toBeNull();
+  },
+);

@@ -104,8 +104,8 @@ export function heldSessionIds(command, platform) {
 
 /**
  * Refuses a continuation when a live process passes the id of a claude role session through a
- * session flag in its command line (ADR 0031, ADR 0032, `heldSessionIds`). A
- * `SIGKILL` of the earlier parent leaves its `claude` child
+ * session flag in its command line (ADR 0031, ADR 0032, `heldSessionIds`). On
+ * macOS, a `SIGKILL` of the earlier parent leaves its `claude` child
  * running, and the CLI accepts a resume of that session, so two processes would write one session
  * file. Only a claude id in the UUID form is checked, so a short id cannot match another
  * command line. No other adapter is verified to leave such an orphan. A process table that cannot
