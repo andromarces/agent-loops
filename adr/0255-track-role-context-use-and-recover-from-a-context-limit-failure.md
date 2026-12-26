@@ -10,6 +10,8 @@ Partially supersedes [ADR 0027: Save the session id of an in-tree transcript out
 
 Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's OpenCode context-limit classification, for a terminal `provider.quota` event. Every other error type, the recovery rules, and every other decision, consequence, and alternative stay in force.
 
+Partially superseded by [ADR 0325: Give a replaced headless conversation the latest worker report](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md). The replaced part is decision 8's two sentences about orchestrator replacement sums, as far as they contradict this rule: after a call that lands in another conversation, the sum holds the prompt of that call, and each further call in that conversation adds its prompt. The rest of those sentences, the rest of decision 8, and every other decision, consequence, and alternative, stay in force.
+
 ## Date
 
 2026-12-15
@@ -46,7 +48,7 @@ The CLIs report token use in different ways. Codex and Copilot report cumulative
    - `--continue-from` keeps the stored option and refuses another value. A state update runs only when a stored value changes.
 7. **Turn history.** The role turn record keeps the fixed shape of ADR 0008 and adds `errorKind` on a failed context-limit turn.
 8. **Session prompt-byte accounting.** One helper, `settleSessionPromptBytes`, keeps the sum for the session that the next call resumes. A call that ends with no session id stores zero, a launch failure included. A replacement replaces the old sum with the prompts that ran in the new session, whichever call replaced it. A canceled call that returned a replacement id settles the new bytes before the cancel exit.
-   - A first-call orchestrator replacement stores the bytes of its own prompt. A later replacement stores that prompt plus any replacement rerun prompt.
+   - A first-call orchestrator replacement stores the bytes of its own prompt. A later replacement stores that prompt plus any replacement rerun prompt. _[ADR 0325](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md) supersedes both sentences as far as they contradict this rule: after a call that lands in another conversation, the sum holds the prompt of that call, and each further call in that conversation adds its prompt._
    - Every session set, clear, or replacement in `src/child-turn.mjs`, `src/runtime.mjs`, and `src/role/` goes through the helper or `clearRoleSession`.
    - A continuation restores the latest child report from the older transcript events. A different transcript stores the latest report and its time for each role. A later continuation then selects the true latest report.
    - A result event without a time uses its order. A timestamp tie compares event order after the time. The restored role records carry that order for a later continuation.
@@ -80,4 +82,5 @@ Andro Marces
 - [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
 - Implementation: `src/child-turn.mjs`, `src/runtime.mjs`, `src/role/dispatch.mjs`, `src/lib/checkpoint.mjs`, and the adapters in `src/agents/`.
 - Tests: `tests/child-turn.context-limit.test.mjs`, `tests/runtime.context-limit.test.mjs`, and `tests/role/dispatch.context-limit.test.mjs`.
+- [ADR 0325](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md)
 - [ADR Index](README.md)

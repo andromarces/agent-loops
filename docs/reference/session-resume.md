@@ -72,9 +72,13 @@ A failed preamble turn keeps the mark and does not count the task as sent. The n
 
 The next reviewer turn then carries the block, because `taskSentTo` names the old conversation. A task-only turn that runs in a third conversation delivers the task there and records that conversation, so the next turn does not repeat it. The turn is an error result too, because the conversation that gave the verdict never had the task. A verdict from a conversation without the task never counts toward a finish.
 
-An orchestrator turn is read-only. The runtime reruns it once with the initial instructions before the same prompt. The earlier orchestrator turns are lost. Each of the two calls has its own mutation check, so an edit that the rerun restores is still detected.
+An orchestrator turn is read-only, so the runtime can rerun a replaced turn. The rerun of a later prompt has the initial instructions before that prompt, and a turn has at most one replacement rerun. The earlier orchestrator turns are lost. Each call has its own mutation check, so an edit that the rerun restores is still detected. A context-limit failure of one of these calls has its own single retry in a new conversation ([ADR 0255](https://github.com/andromarces/agent-loops/blob/main/adr/0255-track-role-context-use-and-recover-from-a-context-limit-failure.md)).
 
-A cancel after the replacement ends the turn as canceled. This includes a cancel in the preamble-only turn or the rerun. The turn keeps the id the CLI reported (ADR 0027) and leaves `conversationReplaced` set on the role. The next worker turn then sends the preamble with its task.
+The runtime adds a checkpoint of the latest worker report only when such a report exists and its read succeeds ([ADR 0325](https://github.com/andromarces/agent-loops/blob/main/adr/0325-give-a-replaced-headless-conversation-the-latest-worker-report.md)). The rerun of a prompt that holds no worker result carries it. A first prompt already holds the instructions, so it is rerun only to add the checkpoint. A first prompt goes to a conversation known to be new when the run has no orchestrator session id or carries a replaced mark. It holds the checkpoint under the same condition, is otherwise the instructions alone, and is never rerun as a replacement.
+
+A worker turn canceled after the replacement ends as canceled. This includes a cancel in the preamble-only turn. The turn keeps the id the CLI reported (ADR 0027) and leaves `conversationReplaced` set on the role. The next worker turn then sends the preamble with its task.
+
+An orchestrator role keeps the mark after a cancel or another failure only when it holds a session id whose conversation has not received the replacement text. A call delivers its text when the adapter returns. A plain prompt that another conversation answered is not the replacement text, unless the resumed conversation was known to be new before the call. After a call that lands in another conversation, `sessionPromptBytes` holds the prompt of that call, and each further call in that conversation adds its prompt.
 
 A cancel also keeps the reviewer replacement mark, so its next turn sends the full rule set.
 

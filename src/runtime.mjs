@@ -186,6 +186,8 @@ export async function runLoop(options) {
     earlierGate = null,
     earlierPr = null,
     earlierChildReport = null,
+    // The latest worker report of the earlier run, for a replaced conversation (ADR 0325).
+    earlierWorkerReport = null,
     copyLocalFiles = true,
     // A statement for the first worker turn of this run. The batch uses it to carry the
     // uncommitted state of a work tree that a task replacement stopped.
@@ -330,6 +332,8 @@ export async function runLoop(options) {
   // The latest parsed child report, for a fresh orchestrator checkpoint (ADR 0255).
   let latestChildReport =
     earlierChildReport ?? (continued ? (reviewer?.lastReport ?? worker?.lastReport ?? null) : null);
+  // Held apart from the role record, which a worker model switch clears (ADR 0325).
+  let latestWorkerReport = earlierWorkerReport;
   // Completion gate state. Without `mode`, a worker turn marks work mode,
   // and work mode needs a later reviewer accept. A run with no worker turn maps
   // to review-only and needs at least one reviewer report. `mode: "review-only"`
@@ -413,6 +417,9 @@ export async function runLoop(options) {
     });
   const instructions = buildInstructions();
 
+  const readOrchestratorCheckpoint = (report) =>
+    readCheckpoint({ cwd, signal, report, stepsUsed, maxSteps, roleName: "orchestrator" });
+
   const orchAdapter = createOrchestratorAdapter({
     agents,
     cwd,
@@ -421,18 +428,15 @@ export async function runLoop(options) {
     startupGuard,
     onEvent,
     getStepsUsed: () => stepsUsed,
-    getCheckpoint: () =>
-      readCheckpoint({
-        cwd,
-        signal,
-        report: latestChildReport,
-        stepsUsed,
-        maxSteps,
-        roleName: "orchestrator",
-      }),
+    getCheckpoint: () => readOrchestratorCheckpoint(latestChildReport),
+    hasWorkerReport: () => latestWorkerReport !== null,
+    getWorkerCheckpoint: () =>
+      latestWorkerReport === null ? null : readOrchestratorCheckpoint(latestWorkerReport),
   });
 
   let prompt = instructions;
+  // True when `prompt` carries the result of a worker turn (ADR 0325).
+  let promptHoldsWorkerResult = false;
 
   while (true) {
     let action;
@@ -441,6 +445,7 @@ export async function runLoop(options) {
         agent: orchAdapter,
         state: orchestrator,
         prompt,
+        holdsWorkerResult: promptHoldsWorkerResult,
         options: { cwd, timeout, signal, mode },
       });
     } catch (err) {
@@ -479,6 +484,7 @@ export async function runLoop(options) {
       if (outcome.stop) return outcome.stop;
       finishRefused = true;
       prompt = outcome.prompt;
+      promptHoldsWorkerResult = false;
       continue;
     }
 
@@ -493,6 +499,7 @@ export async function runLoop(options) {
           `retrying the first orchestrator turn after a plan-mode abort: ${errorLine(action.reason)}`,
         );
         prompt = planModeRetryPrompt(action.reason, mode);
+        promptHoldsWorkerResult = false;
         continue;
       }
       return stopLoop(1, { reason: action.reason });
@@ -616,6 +623,7 @@ export async function runLoop(options) {
       targetRole.lastReport = checkpointReport(result.report);
       targetRole.lastReportAt = new Date().toISOString();
       latestChildReport = result.report;
+      if (isWorkerDispatch) latestWorkerReport = result.report;
     }
     // The post-turn read runs before the result event, so the event, the result prompt, and the
     // field agree. A cancel during it writes the event as a plain result and ends the run. A cancel
@@ -716,6 +724,7 @@ export async function runLoop(options) {
       timeout,
       cwd,
     });
+    promptHoldsWorkerResult = isWorkerDispatch;
     // The hash moves only after the result prompt carried the field or the unchanged read.
     issueTracker?.commit();
   }
@@ -728,11 +737,25 @@ export async function runLoop(options) {
  * records no session id.
  *
  * An adapter sets `conversationReplaced` when a resume ran the turn in a new conversation, which
- * never received `instructions`. The turn is read-only, so a rerun repeats no edit: it carries the
- * instructions before the same prompt, and its answer replaces the one the instructionless
- * conversation gave. Each call has its own mutation check, so an edit of the first call is
+ * a later prompt reaches without `instructions`. The turn is read-only, so a rerun repeats no edit:
+ * the rerun of a later prompt carries the instructions before that prompt, and the answer of a rerun
+ * replaces the one that the first call gave. Each call has its own mutation check, so an edit of the first call is
  * detected before the rerun can restore it. The earlier turns of the old conversation are lost.
- * One rerun only, and the mark is cleared on every exit (ADR 0016).
+ * One replacement rerun only (ADR 0016). A context-limit failure of any of these calls has its own
+ * single retry (ADR 0255).
+ *
+ * The checkpoint condition: `getWorkerCheckpoint` has a report, and returns null without one, and
+ * its read succeeds. Under it, the rerun of a prompt that holds no worker result carries the
+ * checkpoint. A first prompt already holds the instructions, so it is rerun only to add the
+ * checkpoint. A first prompt to a session with no id, or with a carried mark, goes to a
+ * conversation known to be new: it holds the checkpoint under the same condition, is otherwise the
+ * instructions alone, and is never rerun as a replacement.
+ *
+ * A failed turn leaves the mark on a state that holds a session id whose conversation has not
+ * received its replacement text, and every other exit leaves none. A call delivers its text when
+ * the adapter returns. A plain prompt that another conversation answered is not delivered, unless
+ * the resumed conversation was known to be new before the call. After a call that lands in another conversation, the
+ * prompt-byte sum holds that call's prompt, and each further call there adds its prompt (ADR 0325).
  * @param {object} options
  */
 function createOrchestratorAdapter({
@@ -744,13 +767,25 @@ function createOrchestratorAdapter({
   onEvent,
   getStepsUsed,
   getCheckpoint,
+  hasWorkerReport,
+  getWorkerCheckpoint,
 }) {
+  // A failed read costs the report and never the run.
+  const workerCheckpoint = async () => {
+    try {
+      return await getWorkerCheckpoint();
+    } catch (err) {
+      if (readProp(err, "isCanceled")) throw err;
+      logWarn(`orchestrator: the worker checkpoint read failed: ${errorLine(err)}`);
+      return null;
+    }
+  };
   return {
-    async run(state, p, opts) {
+    async run(state, p, { holdsWorkerResult = false, ...opts }) {
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
-      const call = (text) => {
+      const call = (text, onReturn) => {
         const resumedUnconfirmed = state.sessionId !== null && state.sessionUnconfirmed === true;
         return withMutationCheck(
           cwd,
@@ -769,6 +804,7 @@ function createOrchestratorAdapter({
                 opts: invokeOpts,
                 onEvent,
                 stepsUsed: getStepsUsed(),
+                onReturn,
               });
             } catch (err) {
               // A refused ownership check clears the mark, and the orchestrator has no first-turn
@@ -789,11 +825,33 @@ function createOrchestratorAdapter({
           { signal: opts.signal },
         ).finally(() => settleSessionPromptBytes(state));
       };
-      // The mark of a canceled run reaches a continued run, whose first prompt is `instructions`,
-      // so no turn needs a carried mark. `instructionsPending` is true while a replaced
-      // conversation has not received the instructions.
-      let instructionsPending = false;
-      let keepReplacedMark = false;
+      // A mark from an earlier run names a conversation that never received its replacement text.
+      // It is read before the call, because an adapter clears it at the start of a turn.
+      const carriedReplaced = state.conversationReplaced === true;
+      delete state.conversationReplaced;
+      // For a conversation known to be new, the first prompt is the replacement text.
+      const knownNew = p === instructions && (carriedReplaced || !state.sessionId);
+      // True while a replaced conversation has not received its replacement text.
+      let pending = carriedReplaced || (knownNew && hasWorkerReport());
+      // True when the last call landed in another conversation.
+      let landed = false;
+      // The one place that reads the outcome of a call for the mark and the byte sum.
+      const send = async (text) => {
+        let returned = false;
+        try {
+          return await call(text, () => {
+            returned = true;
+          });
+        } finally {
+          landed = state.conversationReplaced === true;
+          delete state.conversationReplaced;
+          if (landed) settleSessionPromptBytes(state, byteLength(text));
+          if (returned) pending = landed && text === p && !knownNew;
+          else pending ||= landed;
+        }
+      };
+      const firstPrompt = (checkpoint, trigger) =>
+        `${instructions}\n\n${checkpointBlock(checkpoint, trigger).trim()}`;
       let contextLimitRetryUsed = false;
       const retryAtContextLimit = async (err) => {
         if (readProp(err, "errorKind") !== "context-limit" || contextLimitRetryUsed) {
@@ -802,63 +860,50 @@ function createOrchestratorAdapter({
         contextLimitRetryUsed = true;
         logWarn("orchestrator: context limit reached. Starting a fresh conversation.");
         clearRoleSession(state);
+        pending = true;
         const checkpoint = await getCheckpoint?.();
-        instructionsPending = true;
-        const text =
+        return send(
           p === instructions
-            ? `${instructions}\n\n${checkpointBlock(checkpoint, "context-limit").trim()}`
-            : replacedConversationPrompt(instructions, p, checkpoint, "context-limit");
-        const response = await call(text);
-        instructionsPending = false;
-        return response;
+            ? firstPrompt(checkpoint, "context-limit")
+            : replacedConversationPrompt(instructions, p, checkpoint, "context-limit"),
+        );
       };
-      try {
-        let response;
+      const sendWithRecovery = async (text) => {
         try {
-          response = await call(p);
+          return await send(text);
         } catch (err) {
           const recovered = await retryAtContextLimit(err);
           if (recovered === null) throw err;
-          response = recovered;
+          return recovered;
         }
-        // A cancel in the post-turn snapshot keeps the replaced mark for the next turn.
+      };
+      try {
+        const direct = knownNew ? await workerCheckpoint() : null;
+        let response = await sendWithRecovery(
+          direct === null ? p : firstPrompt(direct, "conversation-replaced"),
+        );
+        // A cancel can land in the post-turn snapshot, after the adapter returned.
         throwIfCanceled(opts.signal, "orchestrator");
-        if (state.conversationReplaced) {
-          delete state.conversationReplaced;
-          if (p === instructions) {
-            settleSessionPromptBytes(state, byteLength(p));
-          } else if (!contextLimitRetryUsed) {
-            settleSessionPromptBytes(state, byteLength(p));
-            instructionsPending = true;
+        if (landed && !contextLimitRetryUsed && !knownNew) {
+          const checkpoint = holdsWorkerResult ? null : await workerCheckpoint();
+          // A first prompt already holds the instructions, so only a checkpoint earns its rerun.
+          if (p !== instructions || checkpoint !== null) {
             logWarn(
               "orchestrator: conversation was replaced; rerunning the turn with its instructions",
             );
-            try {
-              response = await call(replacedConversationPrompt(instructions, p));
-            } catch (err) {
-              const recovered = await retryAtContextLimit(err);
-              if (recovered === null) throw err;
-              response = recovered;
-            }
-            instructionsPending = false;
+            response = await sendWithRecovery(
+              p === instructions
+                ? firstPrompt(checkpoint, "conversation-replaced")
+                : replacedConversationPrompt(instructions, p, checkpoint, "conversation-replaced"),
+            );
           }
+          throwIfCanceled(opts.signal, "orchestrator");
         }
-        // A cancel can land in the post-turn snapshot, after the adapter returned.
-        throwIfCanceled(opts.signal, "orchestrator");
         return response;
       } catch (err) {
-        if (readProp(err, "isCanceled") && state.conversationReplaced) {
-          settleSessionPromptBytes(state, byteLength(p));
-        }
-        // A canceled turn keeps the id the CLI reported, so a replaced conversation that has not
-        // received the instructions keeps its mark (ADR 0027, decision 5).
-        if (readProp(err, "isCanceled") && (instructionsPending || state.conversationReplaced)) {
-          state.conversationReplaced = true;
-          keepReplacedMark = true;
-        }
+        // A failed or canceled turn keeps the id the CLI reported (ADR 0027, decision 5).
+        if (pending && state.sessionId) state.conversationReplaced = true;
         throw err;
-      } finally {
-        if (!keepReplacedMark) delete state.conversationReplaced;
       }
     },
   };

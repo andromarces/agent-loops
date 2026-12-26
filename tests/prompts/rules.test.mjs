@@ -405,6 +405,10 @@ test("the checkpoint names its trigger in POSIX and Windows worker prompts", () 
         "session-prompt-bytes",
         "The configured session prompt-byte bound started this fresh session.",
       ],
+      [
+        "conversation-replaced",
+        "The conversation was replaced, and the last report below is the latest worker report.",
+      ],
     ]) {
       const prompt = workerPrompt(
         "do the task",
@@ -421,9 +425,10 @@ test("the checkpoint names its trigger in POSIX and Windows worker prompts", () 
       expect(start).toBeGreaterThan(-1);
       const block = prompt.slice(start, end).trim();
       expect(block).toContain(sentence);
-      if (trigger === "context-limit") {
+      if (trigger !== "session-prompt-bytes") {
         expect(block).not.toContain("configured session prompt-byte bound");
-      } else {
+      }
+      if (trigger !== "context-limit") {
         expect(block).not.toContain("reached its context limit");
       }
       const sentences = block.split(/(?<=[.!?])\s+/).filter((line) => /[A-Za-z]/.test(line));
