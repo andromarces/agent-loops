@@ -5,6 +5,8 @@ import { errorLine, readProp } from "./error-message.mjs";
 import { logDebug, logInfo, logWarn } from "./log.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { cwdHash } from "./runstate.mjs";
+import { forceCancelSignal } from "./sigint.mjs";
+import { endWindowsTurn } from "./windows-turn-end.mjs";
 
 /**
  * Environment variable that marks a process spawned for a worker or reviewer turn. Its value is
@@ -96,6 +98,9 @@ const STDIO_DRAIN_GRACE_MS = 3000;
 // one stuck in a kernel I/O request, never emits `exit`.
 export const KILL_GRACE_MS = 10_000;
 
+// The force-kill delay of a `windowsTurnEnd` child, after a turn end step of up to 7 s.
+const WINDOWS_FORCE_KILL_MS = 2000;
+
 // The longest delay that a Node timer accepts. A turnEnd child validates its timeout the same way,
 // because execa does not see that value on its own timeout option.
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -132,8 +137,12 @@ function drainGraceOf(value) {
  *   The call then signals the process group it owns (POSIX) and ends that pipe.
  * - `KILL_GRACE_MS` bounds a child that no exit follows after `timeoutMs` or `signal`. The call
  *   settles as timed out or canceled with empty output, and the parent ends its pipe ends.
+ *   A child that exited keeps its output. When a pipe is still open at that time, and no open pipe
+ *   is paused or holds unread bytes, the open pipes end as above, and the result is marked timed
+ *   out or canceled. Otherwise the check repeats after another `KILL_GRACE_MS`. A pipe behind an
+ *   execa transform is not checked.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
- * of an exited child (ADR 0017).
+ * of an exited child (ADR 0017). The Windows turn end step of `exec` runs inside `KILL_GRACE_MS`.
  */
 function settleWithin(
   subprocess,
@@ -158,13 +167,27 @@ function settleWithin(
     clearTimeout(drainTimer);
     drainTimer = setTimeout(onDrainIdle, drainGraceMs);
   };
+  // The give-up flag of an exited child whose pipe this call ended.
+  let cutFlag;
   // Each later read restarts the idle bound, as the child exit does.
   const onRead = () => exited && armDrain();
   // Output already read stays in the result, and a downstream transform or reader still gets every byte.
   const endPipes = () => {
     for (const stream of pipes) stream.push(null);
   };
+  // A pipe that ended is not held.
+  const heldPipes = () => pipes.filter((stream) => !stream.readableEnded && !stream.destroyed);
+  // A paused pipe, or one with unread bytes, waits for the consumer of this process.
+  const awaitsConsumer = (held) =>
+    held.some((stream) => stream.isPaused() || stream.readableLength > 0);
+  // Reaches the process group on POSIX. Nothing reaches a descendant of an exited child on Windows.
+  const cutRead = () => {
+    subprocess.kill?.("SIGKILL");
+    // The descendant no longer holds the call.
+    endPipes();
+  };
   const giveUp = (reason) => {
+    if (exited) return giveUpExited(reason);
     logWarn(`${label}: the child did not exit ${killGraceMs}ms after ${reason}; not waiting`);
     endPipes();
     for (const stream of pipes) stream.destroy();
@@ -179,19 +202,29 @@ function settleWithin(
       stderr: "",
     });
   };
-  // A pipe that ended is not held. One that is paused or holds unread bytes waits for the consumer
-  // of this process, which ends on its own. Any other idle pipe is held by another process.
+  // The output of an exited child stays. The read is cut only when no open pipe waits for this
+  // process.
+  function giveUpExited(reason) {
+    const held = heldPipes();
+    if (held.length === 0 || awaitsConsumer(held)) {
+      after(killGraceMs, () => giveUpExited(reason));
+      return;
+    }
+    logWarn(
+      `${label}: the child exited, and a process keeps the output open after ${reason}; ending the read`,
+    );
+    cutFlag = reason === "the timeout" ? "timedOut" : "isCanceled";
+    cutRead();
+  }
+  // A consumer of this process ends on its own. Any other idle pipe is held by another process.
   function onDrainIdle() {
-    const held = pipes.filter((stream) => !stream.readableEnded && !stream.destroyed);
+    const held = heldPipes();
     if (held.length === 0) return;
-    if (held.some((stream) => stream.isPaused() || stream.readableLength > 0)) return armDrain();
+    if (awaitsConsumer(held)) return armDrain();
     logWarn(
       `${label}: a process holds the output open ${drainGraceMs}ms after the child exit; ending the process group and the read`,
     );
-    // Reaches the process group on POSIX. Nothing reaches a descendant of an exited child on Windows.
-    subprocess.kill?.("SIGKILL");
-    // The descendant no longer holds the call.
-    endPipes();
+    cutRead();
   }
   const onExit = () => {
     exited = true;
@@ -213,7 +246,12 @@ function settleWithin(
       ? new Promise((resolve, reject) => subprocess.then(resolve, reject))
       : Promise.resolve(subprocess);
   // Neither Node nor execa can reach a descendant that survives both bounds (ADR 0017).
-  return Promise.race([finished, gaveUp]).finally(() => {
+  // Execa reports no flag for a bound that it does not hold, such as `killBound`.
+  const marked = finished.then((result) => {
+    if (cutFlag && !result.timedOut && !result.isCanceled) result[cutFlag] = true;
+    return result;
+  });
+  return Promise.race([marked, gaveUp]).finally(() => {
     timers.forEach(clearTimeout);
     clearTimeout(drainTimer);
     for (const stream of pipes) stream.off("data", onRead);
@@ -292,6 +330,10 @@ export function execFailureCause(command, failure, timeout) {
  * output past `maxBuffer`.
  * The option comments below state the contracts of `role`, `onSpawn`, `treeEnd`, `turnEnd`,
  * `onTurnEndSurvivors`, and `drainGraceMs`.
+ * With `windowsTurnEnd` on Windows, the first `timeout` or `signal` trigger of a live child runs
+ * `endWindowsTurn`, which has a 7 s deadline, before the abort. The call settles after that step and
+ * classifies the result from the trigger. An absent `forceKillAfterDelay` is 2000 ms there. A forced
+ * cancel, or a `signal` that is aborted at the start, skips the step (ADR 0352).
  */
 export async function exec(command, args = [], options = {}) {
   const {
@@ -305,6 +347,7 @@ export async function exec(command, args = [], options = {}) {
     onSpawn,
     treeEnd,
     turnEnd,
+    windowsTurnEnd,
     onTurnEndSurvivors,
     forceKillAfterDelay,
     drainGraceMs,
@@ -358,7 +401,12 @@ export async function exec(command, args = [], options = {}) {
   // child's descendants while it is alive. It then aborts the controller that execa holds, so no
   // signal from that trigger reaches the child before the record (ADR 0239).
   // turnEnd installs no parent-signal walk, so the origin parent-signal behavior stays.
-  const ownsTurnEnd = Boolean(turnEnd) && process.platform !== "win32";
+  // A windowsTurnEnd child is owned the same way on Windows: the turn end step runs before the
+  // abort, and ends before the call settles (ADR 0352). A call that is canceled already takes the
+  // path of a plain child, so that child does no work while a step reads.
+  const ownsWindowsEnd =
+    Boolean(windowsTurnEnd) && process.platform === "win32" && !signal?.aborted;
+  const ownsTurnEnd = ownsWindowsEnd || (Boolean(turnEnd) && process.platform !== "win32");
   // The same values that execa validates on the origin path, rejected before the child starts.
   if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
   if (ownsTurnEnd && signal) validateTurnEndSignal(signal);
@@ -367,9 +415,15 @@ export async function exec(command, args = [], options = {}) {
     execaOptions.timeout = timeoutMs;
   }
 
-  // Injectable so a test can shorten the delay; production keeps execa's 5000 ms default.
-  if (forceKillAfterDelay !== undefined) {
-    execaOptions.forceKillAfterDelay = forceKillAfterDelay;
+  // Injectable so a test can shorten the delay; production keeps execa's 5000 ms default. A full
+  // turn end step takes 7 s of `KILL_GRACE_MS`, so its force kill follows the abort sooner.
+  // Every given value, `null` included, reaches execa, which validates it.
+  const killDelay =
+    forceKillAfterDelay === undefined && ownsWindowsEnd
+      ? WINDOWS_FORCE_KILL_MS
+      : forceKillAfterDelay;
+  if (killDelay !== undefined) {
+    execaOptions.forceKillAfterDelay = killDelay;
   }
 
   if (turnEndController) {
@@ -385,11 +439,12 @@ export async function exec(command, args = [], options = {}) {
   const subprocess = killTreeOnExit(execa(command, args, execaOptions), { treeEnd });
   const { pid } = subprocess;
   // The timeout and the cancel record the child's descendants before the abort that execa sees.
-  const recorded = turnEndController === null ? null : { pids: null };
+  const recorded = turnEndController === null || ownsWindowsEnd ? null : { pids: null };
+  let windowsStep;
   let turnEndTrigger = null;
   let triggerTimer;
   let onCallerAbort;
-  if (recorded !== null) {
+  if (turnEndController !== null) {
     let recordAttempted = false;
     // The first trigger makes the only read, before its signal. A failed read is not retried.
     const takeRecord = () => {
@@ -400,19 +455,37 @@ export async function exec(command, args = [], options = {}) {
         logWarn(`${label}: the process table read failed; descendants of pid ${pid} not recorded`);
       }
     };
-    if (timeoutMs > 0) {
-      triggerTimer = setTimeout(() => {
-        turnEndTrigger ??= "timeout";
-        takeRecord();
+    const endOnPosix = (trigger) => {
+      turnEndTrigger ??= trigger;
+      takeRecord();
+      turnEndController.abort();
+    };
+    const endOnWindows = (trigger) => {
+      if (windowsStep) return;
+      const child = subprocess.nodeChildProcess ?? subprocess;
+      const isLive = () => child.exitCode === null && child.signalCode === null;
+      // A timeout stands whatever the child state, as on POSIX. A cancel of an exited child leaves
+      // the classification to execa. An exited child gets no step.
+      if (trigger === "timeout" || isLive()) turnEndTrigger ??= trigger;
+      if (!isLive()) {
         turnEndController.abort();
-      }, timeoutMs);
+        return;
+      }
+      // A forced exit is under way, and it does not wait for a step.
+      if (forceCancelSignal(signal)?.aborted) {
+        turnEndController.abort();
+        return;
+      }
+      windowsStep = Promise.resolve(endWindowsTurn({ rootPid: pid, cwd, label, isLive })).finally(
+        () => turnEndController.abort(),
+      );
+    };
+    const end = ownsWindowsEnd ? endOnWindows : endOnPosix;
+    if (timeoutMs > 0) {
+      triggerTimer = setTimeout(end, timeoutMs, "timeout");
     }
     if (signal) {
-      onCallerAbort = () => {
-        turnEndTrigger ??= "cancel";
-        takeRecord();
-        turnEndController.abort();
-      };
+      onCallerAbort = () => end("cancel");
       if (signal.aborted) onCallerAbort();
       else signal.addEventListener("abort", onCallerAbort, { once: true });
     }
@@ -437,6 +510,8 @@ export async function exec(command, args = [], options = {}) {
   // turns an exited child into a timeout.
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
+  // The call settles only after the step, so no caller runs beside a step that still ends processes.
+  await windowsStep;
   // The cleanup hands over each pid it did not end, with the stamp of its read, for the next turn.
   const survivors = [];
   if (turnEndTrigger !== null && recorded?.pids && recorded.pids.size > 0) {
@@ -465,7 +540,10 @@ export async function exec(command, args = [], options = {}) {
   await hook;
 
   const timedOut = Boolean(result.timedOut) || turnEndTrigger === "timeout";
-  const isCanceled = Boolean(result.isCanceled) && turnEndTrigger !== "timeout";
+  // On Windows the step can end the child before execa sees the abort, so the trigger decides.
+  const isCanceled =
+    turnEndTrigger !== "timeout" &&
+    (Boolean(result.isCanceled) || (ownsWindowsEnd && turnEndTrigger === "cancel"));
   const isTerminated = Boolean(result.isTerminated);
   // execa can report an overflow with exit code 0 and a cut stream.
   const isMaxBuffer = Boolean(result.isMaxBuffer);
@@ -565,5 +643,8 @@ export function execBounded(
   for (const method of ["then", "catch", "finally"]) {
     subprocess[method] = (...callbacks) => settled[method](...callbacks);
   }
+  // `await` and `Promise.resolve` take a native Promise as it is, and skip its own `then`, while its
+  // `constructor` is `Promise`. `undefined` makes them call that `then`.
+  subprocess.constructor = undefined;
   return subprocess;
 }

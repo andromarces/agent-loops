@@ -592,6 +592,7 @@ export async function workTreeEntries(repo, readText = gitOrThrow) {
     );
     return parseWorkTreeList(stdout);
   } catch (err) {
+    if (err.timedOut === true) throw usage("The work tree list read of --repo timed out.");
     throw usage(err.isOldGit ? err.message : `--repo is not a Git work tree: ${err.message}`);
   }
 }

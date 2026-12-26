@@ -9,9 +9,9 @@ import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
 import { isJsonObject, tryParseJson } from "./json.mjs";
 import { logError, logInfo, logWarn, setLogsToStderr } from "./log.mjs";
-import { withCallerLookup } from "./program-lookup.mjs";
 import { DEFAULT_BODY_LOCK_WAIT_SECONDS, holdBodyLock } from "./body-lock.mjs";
 import { usageError, waitSeconds } from "./test-slot.mjs";
+import { NO_SYSTEM_SHELL, startUserCommand } from "./user-command.mjs";
 
 const BODY_LOCK_USAGE_EXIT = 64;
 const BODY_LOCK_TIMEOUT_EXIT = 75;
@@ -595,16 +595,23 @@ async function runCommand({ command, args }, { env, ownGroup }) {
   // killDescendants is set, and a read from a terminal in a background group stops it with
   // SIGTTIN. A piped or redirected stdin is inherited, so the command reads the caller's bytes.
   const stdin = process.stdin.isTTY ? "ignore" : "inherit";
-  const result = await withCallerLookup(() =>
-    execBounded(command, args ?? [], {
-      shell: args === undefined,
-      stdin,
-      stdout: "inherit",
-      stderr: "inherit",
-      env,
-      killDescendants: ownGroup,
-    }),
-  );
+  let result;
+  try {
+    result = await startUserCommand(() =>
+      execBounded(command, args ?? [], {
+        shell: args === undefined,
+        stdin,
+        stdout: "inherit",
+        stderr: "inherit",
+        env,
+        killDescendants: ownGroup,
+      }),
+    );
+  } catch (err) {
+    if (err.code !== NO_SYSTEM_SHELL) throw err;
+    logError(`body lock command did not start: ${err.message}`);
+    return 1;
+  }
   if (typeof result.exitCode === "number") {
     logInfo(`body lock command finished: exit ${result.exitCode}`);
     return result.exitCode;

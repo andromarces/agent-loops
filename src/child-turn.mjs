@@ -116,7 +116,8 @@ const TASK_ONLY_REVIEW =
  * The prompt bytes join `state.sessionPromptBytes` when the adapter is about to start, or before
  * `opts.onTurnTmpdir` for its write to hold them. A call that fails before that, or in that
  * callback, adds none. `onSend(true)` reports the count, and `onSend(false)` withdraws it. A call
- * that sent its prompt into a replaced conversation stores only its own bytes.
+ * that sent its prompt into a replaced conversation stores only its own bytes. `onAdapterCall` runs
+ * directly before the adapter call, so only a prompt that reached the adapter reports it.
  */
 export async function invoke({
   agents,
@@ -128,6 +129,7 @@ export async function invoke({
   stepsUsed,
   onReturn,
   onSend,
+  onAdapterCall,
 }) {
   delete state.usage;
   delete state.assistantMessages;
@@ -229,7 +231,10 @@ export async function invoke({
       { ...agentOpts, role: roleName },
       agents,
       onReturn,
-      send,
+      () => {
+        send();
+        onAdapterCall?.();
+      },
     );
   } catch (err) {
     emit("error");
@@ -452,6 +457,8 @@ export async function runChild(options) {
   let failedTurn = null;
   // Whether a call since the last reset reached its adapter.
   let promptSent = false;
+  // Whether the prompt of the latest `invokeWithTask` call reached the adapter call.
+  let taskPromptReachedAdapter = false;
   // The init task goes to each conversation once, except after a plain failure that saved the
   // prompt without a signal, such as a Codex failure. Recovery can resend the task after that
   // exception. `taskSentTo` names only a conversation that a task-carrying prompt ran in. One
@@ -468,11 +475,11 @@ export async function runChild(options) {
   // A failed turn settles against the session its turn ran in. A saved-prompt signal counts a
   // carried task sent. In the same current session it also clears pending full rules, clears the
   // replacement mark, and marks the prompt delivered. Otherwise a cancel counts a carried task
-  // sent. A plain failure changes neither pending full rules nor task delivery. A different current
-  // session keeps pending full rules set and the replacement mark.
+  // sent only when the prompt reached the adapter call, and a plain failure changes neither pending
+  // full rules nor task delivery.
   const settleFailedTurn = (canceled) => {
     if (failedTurn === null) return;
-    const { turnTask, savedPrompt, sessionId } = failedTurn;
+    const { turnTask, savedPrompt, sessionId, reachedAdapter } = failedTurn;
     delete role.failedTurnSavedPrompt;
     const sameSession = role.sessionId === sessionId;
     if (savedPrompt) {
@@ -482,7 +489,7 @@ export async function runChild(options) {
         delete role.conversationReplaced;
         savedPromptDelivered = true;
       }
-    } else if (canceled && turnTask !== null) {
+    } else if (canceled && reachedAdapter && turnTask !== null) {
       recordTaskSent(sessionId);
     }
   };
@@ -544,6 +551,9 @@ export async function runChild(options) {
         onSend: (sent) => {
           promptSent = sent;
         },
+        onAdapterCall: () => {
+          taskPromptReachedAdapter = true;
+        },
       });
     } finally {
       if (!recorded) turnDirUnknown = true;
@@ -577,6 +587,7 @@ export async function runChild(options) {
     }
     savedPromptDelivered = false;
     failedTurn = null;
+    taskPromptReachedAdapter = false;
     delete role.failedTurnSavedPrompt;
     const turnTask = taskFor(first);
     try {
@@ -594,6 +605,7 @@ export async function runChild(options) {
         turnTask,
         savedPrompt: role.failedTurnSavedPrompt === true,
         sessionId: role.sessionId ?? null,
+        reachedAdapter: taskPromptReachedAdapter,
       };
       throw err;
     }
@@ -716,10 +728,10 @@ export async function runChild(options) {
   // A reviewer has no preamble, so a replacement conversation would get the init task only on the
   // next dispatch, and a run can finish first. A task-only turn delivers it before the
   // verdict counts. It runs under its own mutation check, so a write in either turn is seen alone.
-  // A failed turn records no delivery and throws, so the verdict of an undelivered conversation never
-  // becomes an ok result. A cancel counts as delivered and keeps the replacement mark. A turn that
-  // runs in a third conversation delivers the task there, and the verdict of the conversation that
-  // gave it never counts, because that conversation did not get the task.
+  // A failed turn throws, so the verdict of an undelivered conversation never becomes an ok result.
+  // A cancel counts the task delivered only when its prompt reached the adapter call. A turn that runs
+  // in a third conversation delivers the task there, and the verdict of the conversation that gave it
+  // never counts, because that conversation did not get the task.
   const sendTaskToReplacement = async () => {
     if (!taskNeeded()) return;
     const verdictSession = role.sessionId;

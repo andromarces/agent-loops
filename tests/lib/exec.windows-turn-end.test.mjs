@@ -1,0 +1,174 @@
+import { EventEmitter } from "node:events";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+
+vi.mock("execa", () => ({ execa: vi.fn() }));
+vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  endWindowsTurn: vi.fn(),
+}));
+
+import { execa } from "execa";
+import { exec, KILL_GRACE_MS } from "../../src/lib/exec.mjs";
+import { forceCancelSignal, cancelOnSigInt } from "../../src/lib/sigint.mjs";
+import { endWindowsTurn, TURN_END_DEADLINE_MS } from "../../src/lib/windows-turn-end.mjs";
+
+const platform = process.platform;
+beforeEach(() => Object.defineProperty(process, "platform", { value: "win32" }));
+afterEach(() => {
+  Object.defineProperty(process, "platform", { value: platform });
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+// A live child that the test ends with `finish`. An abort of `cancelSignal` is visible to the test.
+function child() {
+  const { promise, resolve } = Promise.withResolvers();
+  const node = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const state = { aborted: false };
+  execa.mockImplementation((_command, _args, options) => {
+    options.cancelSignal?.addEventListener("abort", () => (state.aborted = true));
+    state.options = options;
+    return {
+      pid: 4242,
+      kill: () => true,
+      nodeChildProcess: node,
+      // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
+      then: (...callbacks) => promise.then(...callbacks),
+    };
+  });
+  const finish = (result) => {
+    node.exitCode = result.exitCode;
+    resolve({ stdout: "", stderr: "", ...result });
+  };
+  // A failed assertion leaves no unsettled child, which the exit handler of the runtime would end by
+  // its pid.
+  onTestFinished(() => finish({ exitCode: 1 }));
+  return { state, node, finish };
+}
+
+const turn = (options) => exec("claude", [], { windowsTurnEnd: true, ...options }).catch((e) => e);
+
+// Usefulness: a turn with no cancel and no timeout pays nothing.
+test("runs no step for a turn that ends on its own", async () => {
+  const { finish } = child();
+  const outcome = turn({ signal: new AbortController().signal, timeout: 60 });
+  finish({ exitCode: 0 });
+  await outcome;
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Usefulness: the classification comes from the trigger, also when the step ends the child with a
+// plain exit code before execa sees the abort, and exec waits for the step.
+test.each([
+  ["cancel", { isCanceled: true, timedOut: false }, "claude was canceled."],
+  ["timeout", { isCanceled: false, timedOut: true }, "claude timed out after 5 seconds."],
+])("reports a %s from the trigger after the step ends", async (kind, fields, message) => {
+  vi.useFakeTimers();
+  const { state, finish } = child();
+  const step = Promise.withResolvers();
+  endWindowsTurn.mockReturnValue(step.promise);
+  onTestFinished(() => step.resolve());
+  const controller = new AbortController();
+  let settled = false;
+  const outcome = turn({ signal: controller.signal, timeout: 5 }).finally(() => (settled = true));
+  if (kind === "cancel") controller.abort();
+  else await vi.advanceTimersByTimeAsync(5000);
+  expect(state.aborted).toBe(false);
+  finish({ exitCode: 0 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(settled).toBe(false);
+  step.resolve();
+  const error = await outcome;
+  expect(state.aborted).toBe(true);
+  expect(error).toMatchObject(fields);
+  expect(error.message).toContain(message);
+  expect(endWindowsTurn).toHaveBeenCalledOnce();
+});
+
+// Usefulness: a console close aborts after its kill pass, and must not start a step there.
+test("takes the present kill at once when the forced signal is aborted", async () => {
+  const { state, finish } = child();
+  const controller = new AbortController();
+  const remove = cancelOnSigInt(controller, { cancelFile: "" });
+  onTestFinished(() => remove());
+  // Only the forced signal of this controller is needed, so no real signal is sent.
+  const force = forceCancelSignal(controller.signal);
+  Object.defineProperty(force, "aborted", { value: true });
+  const outcome = turn({ signal: controller.signal });
+  controller.abort();
+  expect(state.aborted).toBe(true);
+  finish({ exitCode: 1 });
+  expect((await outcome).isCanceled).toBe(true);
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Usefulness: an exited child can leave a reused pid, so it gets no step.
+test("runs no step for a child that already ended at the trigger", async () => {
+  const { node, finish } = child();
+  const controller = new AbortController();
+  const outcome = turn({ signal: controller.signal });
+  node.exitCode = 0;
+  controller.abort();
+  finish({ exitCode: 0 });
+  await outcome;
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Usefulness: the POSIX path already rejects these before a child starts; Windows now owns the
+// trigger too and keeps the same error.
+test("rejects a bad timeout before the child starts", async () => {
+  await expect(
+    exec("claude", [], { windowsTurnEnd: true, timeout: 1.5e7 + 0.0001 }),
+  ).rejects.toThrow("`timeout`");
+  expect(execa).not.toHaveBeenCalled();
+});
+
+// Usefulness: a timeout stays a timeout when the child ended but another process holds its output.
+test("reports a timeout without a step for a child that already ended", async () => {
+  vi.useFakeTimers();
+  const { node, finish } = child();
+  const outcome = turn({ timeout: 5 });
+  node.exitCode = 0;
+  await vi.advanceTimersByTimeAsync(5000);
+  finish({ exitCode: 0 });
+  expect(await outcome).toMatchObject({ timedOut: true, isCanceled: false });
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Usefulness: the force kill that follows a full step must still land before the call gives up.
+test("fits the force-kill delay after a full step inside the give-up bound", async () => {
+  const first = child();
+  const own = turn({ signal: new AbortController().signal });
+  first.finish({ exitCode: 0 });
+  await own;
+  expect(TURN_END_DEADLINE_MS + first.state.options.forceKillAfterDelay).toBeLessThan(
+    KILL_GRACE_MS,
+  );
+  const second = child();
+  const caller = turn({ signal: new AbortController().signal, forceKillAfterDelay: 100 });
+  second.finish({ exitCode: 0 });
+  await caller;
+  expect(second.state.options.forceKillAfterDelay).toBe(100);
+});
+
+// Usefulness: the child of a call that is canceled already must do no work while a step reads.
+test("runs no step when the signal is aborted at the start", async () => {
+  const { state, finish } = child();
+  const controller = new AbortController();
+  controller.abort();
+  const outcome = turn({ signal: controller.signal });
+  expect(state.options.cancelSignal.aborted).toBe(true);
+  finish({ exitCode: 1, isCanceled: true });
+  expect((await outcome).isCanceled).toBe(true);
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Usefulness: execa rejects a `null` delay, so the default of the step must not replace it.
+test.each(["win32", "linux"])("hands a null forceKillAfterDelay to execa on %s", async (host) => {
+  Object.defineProperty(process, "platform", { value: host });
+  const { state, finish } = child();
+  const outcome = turn({ signal: new AbortController().signal, forceKillAfterDelay: null });
+  finish({ exitCode: 0 });
+  await outcome;
+  expect(state.options.forceKillAfterDelay).toBeNull();
+});

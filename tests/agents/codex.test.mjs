@@ -59,6 +59,7 @@ test("codex sends correct argv for initial turn with readOnly", async () => {
     {
       cwd: "/dir",
       input: "prompt text",
+      windowsTurnEnd: true,
       timeout: undefined,
       signal: undefined,
       role: undefined,
@@ -114,6 +115,7 @@ test("codex resumes session with readOnly", async () => {
     {
       cwd: "/dir",
       input: "resume prompt",
+      windowsTurnEnd: true,
       timeout: undefined,
       signal: undefined,
       role: undefined,

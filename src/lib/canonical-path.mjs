@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import * as hostPath from "node:path";
+import { resolve } from "node:path";
 
 /**
  * The real path of `path`, or its resolved form when `realpath` fails, for example because the
@@ -14,11 +15,14 @@ export async function canonicalPath(path) {
 }
 
 /**
- * True when `child` is `parent` or lies below it, judged on the path text.
+ * True when `child` is `parent` or lies below it, judged on the path text. `paths` is the path
+ * flavor of both paths, for Windows paths that another host also judges.
  */
-export function isInside(parent, child) {
-  const rel = relative(parent, child);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+export function isInside(parent, child, paths = hostPath) {
+  const rel = paths.relative(parent, child);
+  return (
+    rel === "" || (rel !== ".." && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel))
+  );
 }
 
 /** True when the two paths are equal, ignoring only case on Windows. */

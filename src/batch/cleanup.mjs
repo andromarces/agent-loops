@@ -119,8 +119,12 @@ function maskRemoteUrls(line) {
   return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
 }
 
-/** The first non-empty stderr line of a failed Git read, or its exit status, masked and redacted. */
+/**
+ * `timed out` for a timed-out Git read. Otherwise the first non-empty stderr line of the failed
+ * read, or its exit status, masked and redacted.
+ */
 function gitReadError(result) {
+  if (result.timedOut === true) return "timed out";
   const line = result.stderr.split(/\r?\n/).find((entry) => entry.trim() !== "");
   const text = line === undefined ? `exit status ${result.exitCode}` : maskRemoteUrls(line);
   return redactAndClean(text);
@@ -128,23 +132,23 @@ function gitReadError(result) {
 
 /**
  * The current `origin/<base>` tip commit, read from the remote rather than a cached tracking ref.
- * The tip object is fetched by ref name when it is missing. Reports the failed read as `error`,
- * with `tip` null, so a caller can name it apart from unpushed work.
+ * The tip object is fetched by ref name when the first check does not confirm it. Reports the failed
+ * read as `error`, with `tip` null, so a caller can name it apart from unpushed work.
  * @returns {Promise<{ tip: string | null, error: string | null }>}
  */
 async function remoteBaseTip(repo, base) {
   const listed = await git(["ls-remote", "--exit-code", "origin", `refs/heads/${base}`], repo);
   const tip = listed.stdout.split(/\s+/)[0] ?? "";
-  if (listed.exitCode !== 0 || !COMMIT_SHA.test(tip)) {
+  if (isFailedRead(listed) || !COMMIT_SHA.test(tip)) {
     return { tip: null, error: gitReadError(listed) };
   }
   let checked = await git(["cat-file", "-e", `${tip}^{commit}`], repo);
-  if (checked.exitCode !== 0) {
+  if (isFailedRead(checked)) {
     const fetched = await git(["fetch", "origin", `refs/heads/${base}`], repo);
-    if (fetched.exitCode !== 0) return { tip: null, error: gitReadError(fetched) };
+    if (isFailedRead(fetched)) return { tip: null, error: gitReadError(fetched) };
     checked = await git(["cat-file", "-e", `${tip}^{commit}`], repo);
   }
-  if (checked.exitCode !== 0) return { tip: null, error: gitReadError(checked) };
+  if (isFailedRead(checked)) return { tip: null, error: gitReadError(checked) };
   return { tip, error: null };
 }
 

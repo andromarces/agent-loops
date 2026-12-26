@@ -16,6 +16,7 @@ import {
   readWorkTreeGitState,
   removeWorkTree,
   sameRecordedWorkTree,
+  withWorkTreeLeftover,
 } from "./git.mjs";
 import { parseObject, readStoreText } from "./store.mjs";
 import { newBatchId, progress } from "./loop-records.mjs";
@@ -166,19 +167,25 @@ export function auditSummary(state) {
     issues,
   };
 }
-/** Creates the one linked work tree of an audit at its frozen revision. */
-export async function createAuditWorkTree({ repo, revision, workTree }) {
+/**
+ * Creates the one linked work tree of an audit at its frozen revision. An error at or after
+ * `git worktree add` holds `leftover`. `runner` is a test seam.
+ */
+export async function createAuditWorkTree({ repo, revision, workTree }, { runner } = {}) {
   await mkdir(dirname(workTree), { recursive: true });
-  await gitOrThrow(["worktree", "add", "--detach", workTree, revision], repo);
-  const identity = await pathIdentity(workTree);
-  if (identity === null) throw new Error("The audit work tree is missing after git worktree add.");
-  return {
-    path: resolve(workTree),
-    canonicalPath: await canonicalPath(workTree),
-    dev: String(identity.dev),
-    ino: String(identity.ino),
-    revision,
-  };
+  return withWorkTreeLeftover(workTree, null, async () => {
+    await gitOrThrow(["worktree", "add", "--detach", workTree, revision], repo, { runner });
+    const identity = await pathIdentity(workTree);
+    if (identity === null)
+      throw new Error("The audit work tree is missing after git worktree add.");
+    return {
+      path: resolve(workTree),
+      canonicalPath: await canonicalPath(workTree),
+      dev: String(identity.dev),
+      ino: String(identity.ino),
+      revision,
+    };
+  });
 }
 
 /**

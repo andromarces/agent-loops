@@ -14,6 +14,8 @@ Partially superseded by [ADR 0325: Give a replaced headless conversation the lat
 
 Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) in part: decision 6's fresh session and sum reset, decision 8's zero for a call with no session id, and decision 8's rule that every session set goes through the helper or `clearRoleSession`, each only for a byte-bound fresh call that reaches no adapter. The rest of decisions 6 and 8 and every other decision stay in force.
 
+Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decision 6's list of the places that hold the sum, as far as it names only the role state and the transcript role record. The session record can hold it too. The rest of decision 6 and every other decision stay in force.
+
 ## Date
 
 2026-12-15
@@ -45,7 +47,7 @@ The CLIs report token use in different ways. Codex and Copilot report cumulative
 5. **Headless orchestrator recovery.** A headless orchestrator context-limit failure starts a fresh orchestrator conversation through the replaced-conversation path in `src/runtime.mjs`. It gets a checkpoint seeded from the latest child report, including one restored by `--continue-from`. A second context-limit failure fails the run.
 6. **Configured bound.** The optional init flag `--session-prompt-bytes <n>` is accepted by `role` init and the headless command. The value is a positive integer, and the default is off.
    - The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint. A fresh session resets the sum. _[ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) keeps the earlier session and sum when the fresh call of the bound reaches no adapter._
-   - The sum lives in the role state and the transcript role record as `sessionPromptBytes`. It survives a separation of `role dispatch` processes and `--continue-from`.
+   - The sum lives in the role state and the transcript role record as `sessionPromptBytes`. It survives a separation of `role dispatch` processes and `--continue-from`. _As far as this sentence leaves out the session record, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)._
    - The sum resets to zero when a role session is cleared or replaced. This covers a replaced conversation, a model or CLI change, a provider-safety switch, and a fresh-session rerun.
    - `--continue-from` keeps the stored option and refuses another value. A state update runs only when a stored value changes.
 7. **Turn history.** The role turn record keeps the fixed shape of ADR 0008 and adds `errorKind` on a failed context-limit turn.
@@ -61,7 +63,7 @@ The CLIs report token use in different ways. Codex and Copilot report cumulative
 - Every invocation exposes prompt size, so a parent can audit growth per role and per session.
 - A context-limit failure of a worker, reviewer, or orchestrator has one recovery attempt with enough state to continue the task.
 - Codex, Copilot, and Antigravity report null context tokens. Claude Code, Copilot, and Antigravity report no context-limit error kind.
-- The role state and the transcript role record gain `sessionPromptBytes` and `lastReport`. A state or transcript from before this change reads those fields as absent.
+- The role state and the transcript role record gain `sessionPromptBytes` and `lastReport`. A state or transcript without these fields reads them as absent. _As far as this sentence leaves out the session record, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)._
 - A run with `--session-prompt-bytes` starts fresh sessions more often than its step budget alone requires. The step budget stays unchanged.
 - The live context-limit behavior of each CLI is still unverified. Issue #710 tracks that live check.
 

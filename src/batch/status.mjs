@@ -82,6 +82,62 @@ function nextActionOf(loop) {
   return `compare pull request ${pr} head with the reviewed commit, then merge or resume`;
 }
 
+/**
+ * The status view of one item of a batch, without the live GitHub reads, or null when the manifest
+ * names no record for the item. A running loop whose owner is gone reads `stale`. With
+ * `supervisorGone`, a running loop with no pid reads `stale` too, because the supervisor was its
+ * only owner.
+ */
+export async function readLoopView({
+  runsRoot,
+  id,
+  manifest,
+  issue,
+  runnable,
+  skipped,
+  alive = ownerAlive,
+  supervisorGone = false,
+}) {
+  if (!runnable.has(issue)) {
+    const skippedLoop = skipped.get(issue);
+    if (skippedLoop === undefined) return null;
+    return {
+      ...loopEntry(skippedLoop),
+      decision: null,
+      blockingIssues: [],
+      requiredMerges: [],
+      nextAction: null,
+    };
+  }
+  const loop = await readLoop(runsRoot, id, issue);
+  if (loop === null) {
+    const item = (manifest.items ?? []).find((entry) => entry.key === issue);
+    if (item === undefined) return null;
+    return {
+      ...loopEntry(queuedLoop(batchPaths(runsRoot), id, item, manifest.settings?.maxSteps ?? 0)),
+      decision: null,
+      blockingIssues: [],
+      requiredMerges: [],
+      nextAction: "batch resume",
+    };
+  }
+  const waitDetails = {
+    decision: await decisionView(runsRoot, id, loop),
+    blockingIssues: Array.isArray(loop.blockingIssues) ? loop.blockingIssues : [],
+    requiredMerges: loop.status === "waiting" ? (loop.blockingIssues ?? []) : [],
+  };
+  if (loop.status === "running" && (loop.pid != null || supervisorGone)) {
+    const live = loop.pid != null && (await alive({ pid: loop.pid, startTime: loop.startTime }));
+    return {
+      ...loopEntry(loop),
+      ...waitDetails,
+      status: live ? "running" : "stale",
+      nextAction: live ? null : "batch resume",
+    };
+  }
+  return { ...loopEntry(loop), ...waitDetails, nextAction: nextActionOf(loop) };
+}
+
 /** Reads one batch for `batch status`. A live-owner checkpoint that is gone reads `stale`. */
 export async function readBatchStatus({ runsRoot, id, gh = null }) {
   const manifest = await readManifest(runsRoot, id);
@@ -93,45 +149,8 @@ export async function readBatchStatus({ runsRoot, id, gh = null }) {
     : manifest.issues;
   const runnable = new Set(manifest.issues);
   for (const issue of keys) {
-    if (!runnable.has(issue)) {
-      const skippedLoop = skipped.get(issue);
-      if (skippedLoop === undefined) continue;
-      loops.push({
-        ...loopEntry(skippedLoop),
-        decision: null,
-        blockingIssues: [],
-        requiredMerges: [],
-        nextAction: null,
-      });
-      continue;
-    }
-    const loop = await readLoop(runsRoot, id, issue);
-    if (loop === null) {
-      const item = (manifest.items ?? []).find((entry) => entry.key === issue);
-      if (item === undefined) continue;
-      loops.push({
-        ...loopEntry(queuedLoop(batchPaths(runsRoot), id, item, manifest.settings?.maxSteps ?? 0)),
-        decision: null,
-        blockingIssues: [],
-        requiredMerges: [],
-        nextAction: "batch resume",
-      });
-      continue;
-    }
-    const waitDetails = {
-      decision: await decisionView(runsRoot, id, loop),
-      blockingIssues: Array.isArray(loop.blockingIssues) ? loop.blockingIssues : [],
-      requiredMerges: loop.status === "waiting" ? (loop.blockingIssues ?? []) : [],
-    };
-    if (loop.status === "running" && loop.pid != null) {
-      const live = await ownerAlive({ pid: loop.pid, startTime: loop.startTime });
-      loops.push({
-        ...loopEntry(loop),
-        ...waitDetails,
-        status: live ? "running" : "stale",
-        nextAction: live ? null : "batch resume",
-      });
-    } else loops.push({ ...loopEntry(loop), ...waitDetails, nextAction: nextActionOf(loop) });
+    const view = await readLoopView({ runsRoot, id, manifest, issue, runnable, skipped });
+    if (view !== null) loops.push(view);
   }
   if (gh !== null) await addBaseAdvances(loops, { gh, repo: manifest.repo });
   const trialMergeNotRun = trialMergeNotRunOf({

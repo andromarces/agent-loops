@@ -11,8 +11,11 @@ export const NO_CWD_MARKER = "AGENT_LOOP_SET_NO_CWD";
 // The one value that the runtime sets. Any other value of the variable is the caller's.
 const RUNTIME_VALUE = "1";
 
-// Windows environment names are case-insensitive, and a copy of `process.env` is not.
-const spellings = (env, name) =>
+/**
+ * The names in `env` that spell `name` in any case. Windows environment names are case-insensitive,
+ * and a copy of `process.env` is not.
+ */
+export const envSpellings = (env, name) =>
   Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
 
 /**
@@ -21,7 +24,7 @@ const spellings = (env, name) =>
  * before its first start. A module that runs inside another program never calls it.
  */
 export function protectProgramLookup({ platform = process.platform, env = process.env } = {}) {
-  if (platform !== "win32" || spellings(env, NO_CWD_VARIABLE).length > 0) return;
+  if (platform !== "win32" || envSpellings(env, NO_CWD_VARIABLE).length > 0) return;
   env[NO_CWD_VARIABLE] = RUNTIME_VALUE;
   env[NO_CWD_MARKER] = "1";
 }
@@ -35,9 +38,9 @@ export function protectProgramLookup({ platform = process.platform, env = proces
  * environment of this process, so a child environment alone does not restore the caller's lookup.
  */
 export function withCallerLookup(start, { platform = process.platform, env = process.env } = {}) {
-  const markers = platform === "win32" ? spellings(env, NO_CWD_MARKER) : [];
+  const markers = platform === "win32" ? envSpellings(env, NO_CWD_MARKER) : [];
   if (markers.length === 0) return start();
-  const runtime = spellings(env, NO_CWD_VARIABLE).filter((key) => env[key] === RUNTIME_VALUE);
+  const runtime = envSpellings(env, NO_CWD_VARIABLE).filter((key) => env[key] === RUNTIME_VALUE);
   const held = [...runtime, ...markers].map((key) => [key, env[key]]);
   for (const [key] of held) delete env[key];
   try {
@@ -59,7 +62,7 @@ export function programOnPath(
   { platform = process.platform, env = process.env, exists = isFile } = {},
 ) {
   if (platform !== "win32") return name;
-  const path = env[spellings(env, "PATH").sort()[0]] ?? "";
+  const path = env[envSpellings(env, "PATH").sort()[0]] ?? "";
   for (const entry of path.split(";")) {
     const directory = entry.replace(/^"(.*)"$/, "$1");
     if (directory === "") continue;

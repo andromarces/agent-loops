@@ -8,6 +8,7 @@ import { logError, logWarn } from "../lib/log.mjs";
 import { supervisorStartTime } from "../lib/process-identity.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
+import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
@@ -388,13 +389,10 @@ export function createLoopLauncher({
         });
         return null;
       }
-      await changeLoop(issue, {
-        status: "failed",
-        reason: `work-tree-failed: ${err.message}`,
-        workTree: null,
-      });
+      const reason = `work-tree-failed: ${workTreeFailureText(err)}`;
+      await changeLoop(issue, { status: "failed", reason, workTree: null });
       await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      logError(`issue ${issue}: failed (work-tree-failed: ${err.message})`);
+      logError(`issue ${issue}: failed (${reason})`);
       return null;
     }
     loop = { ...loop, task, workTree };

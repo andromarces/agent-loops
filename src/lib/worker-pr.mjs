@@ -132,6 +132,13 @@ function failedRead(args, result) {
   return error;
 }
 
+/** The error of a timed-out `ssh -G` read. Its message is the whole refusal reason. */
+function timedOutSshRead() {
+  const error = new Error("the work tree read failed: ssh -G timed out");
+  readFailures.add(error);
+  return error;
+}
+
 /** `gitRead` for one state read. A timeout throws a `failedRead` error. */
 const boundedRead = (cwd, args, options) =>
   gitRead(cwd, args, {
@@ -165,8 +172,8 @@ async function readHead(cwd, result, signal) {
  * identity, and the settled `HEAD` read. An SSH remote host resolves through `ssh`. The resolver
  * reads this state before and after the `gh` read and compares the two.
  *
- * A cancel or a timeout of a branch, config, or URL read throws ahead of the `HEAD` read, and so
- * does a failed branch read. A detached head returns a null `branch`. A failed branch read and a
+ * A cancel or a timeout of a branch, config, URL, or `ssh -G` read throws ahead of the `HEAD` read,
+ * and so does a failed branch read. A detached head returns a null `branch`. A failed branch read and a
  * detached head do not judge the `HEAD` read. In every other case, a cancel or a timeout of the
  * `HEAD` read throws. A config or URL read that fails in another way does not throw: `failure` holds
  * the reason of the first one. A URL that names no repository or a missing remote gives a null
@@ -204,10 +211,22 @@ async function readRunState(cwd, signal, { ssh = runSsh, timeoutMs } = {}) {
     const remote = configured === "" || configured === "." ? "origin" : configured;
     // Exit 2 is a missing remote.
     const urlRead = await chainRead(["remote", "get-url", remote], [0, 2]);
+    // `repoIdentity` keeps the literal host for any failed `ssh -G` read, so a timeout or a cancel
+    // is recorded here.
+    let sshRan = false;
+    let sshTimedOut = false;
+    const stateSsh = async (...args) => {
+      sshRan = true;
+      const result = await ssh(...args);
+      sshTimedOut ||= Boolean(result?.timedOut);
+      return result;
+    };
     const repo =
       failure === null && urlRead.exitCode === 0
-        ? await repoIdentity(urlRead.stdout.trim(), { ssh, cwd, signal, timeoutMs })
+        ? await repoIdentity(urlRead.stdout.trim(), { ssh: stateSsh, cwd, signal, timeoutMs })
         : null;
+    if (sshRan && signal?.aborted) throw new Error("ssh -G was canceled");
+    if (sshTimedOut) throw timedOutSshRead();
     return { branch, remote, repo, failure, headResult: await headRead };
   } finally {
     await headRead.catch(() => {});
@@ -225,12 +244,13 @@ const isListEntry = (entry) =>
  * The branch remote is `branch.<branch>.remote`, or `origin` when that value is unset, empty, or
  * `.`. `GH_REPO` never decides the check, because the PR URL host, owner, and repo must match the
  * repository identity of the remote URL, and the function never throws.
- * An SSH remote host, in the scp and `ssh:` forms, resolves through `ssh -G`, and a failed read
- * keeps the literal host.
+ * An SSH remote host, in the scp and `ssh:` forms, resolves through `ssh -G`, and a read that fails
+ * without a timeout or a cancel keeps the literal host.
  * A detached branch, a remote that names no repository, a failed or timed-out Git read, a failed or
  * malformed reply, no match, several matches, or a moving head leaves the run undeclared.
- * A canceled Git read gives `the PR read failed: ...`, and a timed-out state read (branch, config,
- * URL, or `HEAD`) names that read. Both win over every Git fact, except that a detached head or a
+ * A canceled Git or `ssh -G` read gives `the PR read failed: ...`, and a timed-out state read
+ * (branch, config, URL, `ssh -G`, or `HEAD`) names that read. Both win over every Git fact, except
+ * that a detached head or a
  * failed branch read does not judge the `HEAD` read. An unborn confirmation that fails, times out,
  * or gives a commit id keeps the failure of the `HEAD` read, and a canceled one is a canceled Git
  * read. A Git read that fails in another way names that read only when no earlier fact settles the

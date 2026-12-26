@@ -4,9 +4,9 @@ import { constants } from "node:os";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
 import { logError, logInfo, setLogsToStderr } from "./log.mjs";
-import { withCallerLookup } from "./program-lookup.mjs";
 import { recordSlotInterval } from "./test-slot-log.mjs";
 import { holdTestSlot, slotCount, testSlotOptions, usageError, waitSeconds } from "./test-slot.mjs";
+import { NO_SYSTEM_SHELL, startUserCommand } from "./user-command.mjs";
 
 const TEST_SLOT_USAGE_EXIT = 64;
 const TEST_SLOT_TIMEOUT_EXIT = 75;
@@ -147,16 +147,23 @@ const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
 // own command text.
 async function runCommand({ command, args }, { env, ownGroup }) {
   logInfo("test slot command started");
-  const result = await withCallerLookup(() =>
-    execBounded(command, args ?? [], {
-      shell: args === undefined,
-      stdin: "ignore",
-      stdout: "inherit",
-      stderr: "inherit",
-      env,
-      killDescendants: ownGroup,
-    }),
-  );
+  let result;
+  try {
+    result = await startUserCommand(() =>
+      execBounded(command, args ?? [], {
+        shell: args === undefined,
+        stdin: "ignore",
+        stdout: "inherit",
+        stderr: "inherit",
+        env,
+        killDescendants: ownGroup,
+      }),
+    );
+  } catch (err) {
+    if (err.code !== NO_SYSTEM_SHELL) throw err;
+    logError(`test slot command did not start: ${err.message}`);
+    return 1;
+  }
   if (typeof result.exitCode === "number") {
     logInfo(`test slot command finished: exit ${result.exitCode}`);
     return result.exitCode;

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test"
 import { runAudit } from "../../src/batch/audit.mjs";
 import {
   auditPaths,
+  createAuditWorkTree,
   readAudit,
   readAuditStatus,
   writeAudit,
@@ -221,6 +222,73 @@ const depsWith = (workTree) => ({ createWorkTree: async () => workTree });
 // A faked failed read must not start the real system reads where the CI step sets the opt-in.
 // A real read keeps the record, so that a recurrence on CI is recorded.
 const noRecord = async () => {};
+
+// Usefulness: issue #2642 names the work tree that a failed or timed-out audit `worktree add` can
+// leave, with no branch. Not redundant: no other test reaches the audit creation report.
+test("a failed audit work tree add names the path that can remain", async () => {
+  for (const [outcome, error] of [
+    [{ exitCode: 128, stderr: "boom" }, "boom"],
+    [{ exitCode: 0, timedOut: true }, "timed out"],
+  ]) {
+    const prepared = await preparedAudit();
+    const workTree = join(prepared.workTreeRoot, "revision");
+    const calls = [];
+    const runner = async (_file, args) => {
+      calls.push(args.slice(0, 2).join(" "));
+      await mkdir(workTree);
+      return { stdout: "", stderr: "", timedOut: false, ...outcome };
+    };
+
+    const { summary } = await runAuditCaptured({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh().gh,
+      deps: {
+        createWorkTree: (options) => createAuditWorkTree(options, { runner }),
+        runTurn: fakeTurns().runTurn,
+      },
+    });
+
+    expect(summary).toMatchObject({
+      pauseReason: "work-tree-failed",
+      reason: `the audit work tree was not created: the work tree ${workTree} can remain: git worktree failed: ${error}`,
+    });
+    expect(calls).toEqual(["worktree add"]);
+    expect(await pathIdentity(workTree)).not.toBe(null);
+  }
+});
+
+// Usefulness: issue #2642 keeps the leftover of a work tree add that SIGINT ends. Not redundant: the
+// interrupted stop replaces the reason of the failed step.
+test("an audit interrupted during a failed work tree add keeps the leftover path", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const workTree = join(prepared.workTreeRoot, "revision");
+  const abort = new AbortController();
+  const calls = [];
+  const runner = async (_file, args) => {
+    calls.push(args.slice(0, 2).join(" "));
+    await mkdir(workTree);
+    abort.abort(new Error("stopped in the add"));
+    return { exitCode: 130, stdout: "", stderr: "", timedOut: false };
+  };
+
+  const result = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: fakeGh().gh,
+    signal: abort.signal,
+    deps: { createWorkTree: (options) => createAuditWorkTree(options, { runner }) },
+  });
+
+  const reason = `interrupted by SIGINT: the work tree ${workTree} can remain`;
+  expect(result.exitCode, failureMessage(result.summary, result.stderr)).toBe(130);
+  const expected = { status: "interrupted", pauseReason: "interrupted", reason };
+  expect(result.summary).toMatchObject(expected);
+  expect(await readAudit(runsRoot, prepared.id)).toMatchObject(expected);
+  expect(calls).toEqual(["worktree add"]);
+  expect(await pathIdentity(workTree)).not.toBe(null);
+});
 
 // Usefulness: an audit reviewer receives the audit prompt with safety rules, and Codex defaults to no sandbox (ADR 0038).
 test("an audit reviewer receives the reviewer prompt and codex defaults to no sandbox", async () => {
@@ -883,6 +951,7 @@ test("a cancel during a failed read keeps saved findings and approval", async ()
 
   expect(result.exitCode, failureMessage(result.summary, result.stderr)).toBe(130);
   expect(result.summary.status).toBe("interrupted");
+  expect(result.summary.reason).toBe("interrupted by SIGINT");
   const stored = await readAudit(runsRoot, prepared.id);
   expect(stored.approvedPartial).toBe(true);
   expect(stored.reviewers[0].findings).toHaveLength(1);

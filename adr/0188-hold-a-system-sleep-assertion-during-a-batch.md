@@ -86,6 +86,20 @@ Item "System sleep assertion on Linux (live)" of [issue #707](https://github.com
 - Runs: one, [run 51845879680](https://github.com/andromarces/agent-loops/actions/runs/51845879680), one attempt.
 - Limits: no real agent CLI, a probe-only polkit rule, and no host sleep was caused.
 
+### Windows live probe, 2026-12-26
+
+Item "System sleep assertion on Windows (live)" of [issue #709](https://github.com/andromarces/agent-loops/issues/709), sources #2106 and PR #2112. UTC date.
+
+- Host: Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, Windows PowerShell 5.1.26100.10270, Git 2.56.1.windows.2, Python 3.14.3 (probe driver), product commit 2ed5176d.
+- Method: the headless command through `src/cli.mjs`, with a scripted stand-in for `claude`. The driver read the process table (pid, parent pid, creation time, and command line), took the `cmd.exe` child of the CLI pid and the `powershell.exe` child of that process, and followed both by process handle while the parent ran and after it exited.
+- Helper command: `cmd.exe /d /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "<script>"`, the form of [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md), with `Get-Process -Id <pid>` naming the CLI.
+- Parent lifetime, 5 runs: both helpers were live in every sample after both were identified and while the parent ran. Earlier samples of those runs had not found both helpers yet. Neither was live in any sample after the parent exited. `cmd.exe` exited 0.9 to 29.0 ms after the parent, and `powershell.exe` 14.6 to 114.4 ms after it. No run logged a sleep assertion warning. Each run exited 1: in 4 runs from the `abort` action of the stand-in, and in 1 run because the driver ended the parent with `TerminateProcess`.
+- Timed-out turn, 3 runs with `--timeout 10` and one hanging worker turn: each logged `worker timed out after 10 seconds` once and then `the host sleep time during the timed-out turn is not known` once. A control run with `--timeout 60`, in which no turn timed out, logged neither line.
+- Helper control, 1 run: with a `PATH` that held only the stand-in, Node, and Git directories, the run logged one warning, `the system sleep assertion could not be held: spawn cmd.exe ENOENT; the run continues`, and ran to its `abort` action. No sample found a helper process.
+- No step of the probe puts the host to sleep. The not-known line needs no sleep: the read of the asleep time is for macOS only (decision 3).
+- Batch: not repeated. The earlier evidence is the result of 2026-12-02 in issue #709, measured with the helper form of that date. ADR 0273 changed the helper command later.
+- Limits: no real agent CLI, and the OS list of power requests was not read.
+
 ## Alternatives
 
 1. **Wrap the whole shell command in `caffeinate`.** Rejected. It has no portable form and no assertion per loop process.
@@ -98,6 +112,7 @@ Item "System sleep assertion on Linux (live)" of [issue #707](https://github.com
 
 - [Issue #2106: A batch on macOS lets the host sleep](https://github.com/andromarces/agent-loops/issues/2106)
 - [PR #2112: Hold a system sleep assertion during batch and headless runs](https://github.com/andromarces/agent-loops/pull/2112)
+- [PR #2656: Record Windows live checks](https://github.com/andromarces/agent-loops/pull/2656)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) (decision 1)
 - Implementation: `src/lib/sleep-assertion.mjs`, `src/child-turn.mjs`, `src/cli.mjs`, `src/batch/cli.mjs`
 - Tests: `tests/lib/sleep-assertion.test.mjs`, `tests/child-turn.asleep.test.mjs`

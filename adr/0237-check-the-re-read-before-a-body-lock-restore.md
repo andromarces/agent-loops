@@ -81,6 +81,10 @@ a lock fault. That cause is unconfirmed, and it would need no concurrent writer.
   read; that part is superseded by
   [ADR 0238](0238-add-an-append-mode-to-body-lock.md).
 
+## Live probe (2026-12-27)
+
+In a live batch of three appends to one issue body, every re-read was valid, no restore ran, and no write re-added a line that the body held. The run did not reach the failed re-read path. See the [record in ADR 0234](0234-trace-each-body-lock-event-in-a-log-under-the-lock-root.md#live-probe-2026-12-27) (issue #710).
+
 ## Alternatives
 
 1. **Retry the re-read when it is empty.** Not taken. A retry loop is more worker logic than one

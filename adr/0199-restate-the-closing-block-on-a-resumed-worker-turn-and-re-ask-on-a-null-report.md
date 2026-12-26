@@ -38,6 +38,19 @@ The later worker prompt already carried the closing-block rules, but the turn st
 - The repair matcher can still reject a restatement that moves or invents content, and an absent label still cannot gain a real value from a repair.
 - The label order is a heuristic aid for the model. A resumed child can still omit a label, and the parent then takes the block-only turn.
 
+## Live probe (2026-12-27)
+
+The restatement of decision 3 was checked on a live headless run with a resumed Claude worker (issue #710). Source `2ed5176d`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, agent-loop 0.10.0, Claude Code 2.1.358, Git 2.56.1.windows.2. Every role requested `haiku`. The workers ran `claude-haiku-5-5`. The orchestrators and reviewers ran `claude-sonnet-5-6`, as plan mode does for `haiku`. The times are 2026-12-26 18:56 to 19:03 UTC.
+
+- Setup: one `work-first` run in a throwaway repository, with a task of four one-line commits, one worker turn each. The task did not mention the report record. Exit 0, the reviewer accepted.
+- Four worker turns in one session, three of them resumed: the same session id, and the resumed prompt form. All four carried a tagged record. A second parse of each raw response with `parseReportRecord` gave the stored report. No turn returned `report: null`, so no `reportMissingLabels` exists and the parent re-ask of decision 5 did not apply.
+- In each resumed turn, the orchestrator's own step prompt also asked for the record. So the run does not show that the runtime restatement alone keeps the record.
+- Control, two arms (19:19 to 19:21 UTC): a plain script ran the Claude CLI with the worker adapter flags and `claude-haiku-5-5`, one session and one throwaway repository per arm. Both arms got the same first prompt, a one-line commit step that did not name the record. Arm 1 then resumed twice with the worker prompt that `workerPrompt` renders. Arm 2 resumed with the same prompts without the lead sentence and the record block, the only difference. No step text named the record. Arm 1 gave a parseable record in 2 of 2 resumed turns. Arm 2 parsed to a null report in 2 of 2.
+- Observation from an earlier replay: the four worker prompts of the live run, without the resumed lead sentence, the record block, and the orchestrator's line, in a session whose first turn held the record rule. All three resumed responses still parsed. A later resumed turn that asked for a plain sentence only parsed to a null report.
+- Control, parser and count: with the record removed from one resumed response in a copy of the transcript, the parser returned null and the count reported that turn as null.
+- Re-ask path: a second live run told one resumed worker turn to answer with a plain sentence only. The worker still wrote a record, so no null report and no re-ask occurred. The parent re-ask stays unverified live.
+- Attempts: two live runs, one replay, one two-arm control, and one two-call model check.
+
 ## Alternatives
 
 1. **Let the repair fill `Conclusion` and `Why` from the leading prose.** Not taken. The repair matcher has no reliable boundary between the prose and a label, and the accepted change keeps the matcher unchanged.

@@ -89,6 +89,8 @@ The parent rule ("the orchestrator never edits files") is prompt-only, so a drif
 
 ## Pre-tool hook availability by harness
 
+On Windows, a hook command starts `node` by name, so in some setups a `node` file in the current directory of the hook can run in place of Node ([ADR 0354](https://github.com/andromarces/agent-loops/blob/main/adr/0354-keep-the-hook-commands-and-name-cmd-exe-by-its-system-path.md)).
+
 A session-keyed guard needs both a pre-tool hook and a way for the parent to learn its own session id at init time. The guard ships only where both exist. The survey of all five harnesses and its dated results are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#parent-guard-hook-survey).
 
 | Harness            | Pre-tool hook                                                                                                                       | Guard                     |

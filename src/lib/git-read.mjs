@@ -164,13 +164,14 @@ function versionBelowWorkTreeListZ(stdout) {
  * and an older Git refuses it with the usage exit code 129. So an error of `list` with that
  * `exitCode` calls `readVersion`, which returns the `git version` output. For an older version, the
  * error that names it replaces the list error and sets `isOldGit`. The list error stays when the
- * version read fails or gives no older version. A canceled version read throws its own error.
+ * version read fails or gives no older version. A canceled version read throws its own error. A
+ * list error with `timedOut: true` is no answer: it is thrown unchanged, with no version read.
  */
 export async function readWorkTreeList(list, readVersion) {
   try {
     return await list();
   } catch (err) {
-    if (err.exitCode !== 129) throw err;
+    if (err.timedOut === true || err.exitCode !== 129) throw err;
     let version;
     try {
       version = versionBelowWorkTreeListZ(await readVersion());

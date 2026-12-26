@@ -717,9 +717,8 @@ test("a refused worker turn with an unreadable open-PR ancestry is needs-owner",
   expect(result.reason).toBe("the ancestry of the work tree head could not be read");
 });
 
-// Usefulness: a failed explicit status read without the refusal flag keeps the main resume, so the
-// flag's stricter handling is the only change. Not redundant: the flagged case above asserts the
-// needs-owner result.
+// Usefulness: a pushed branch with no refusal flag resumes although the explicit status read would
+// fail. Not redundant: the flagged case above asserts the needs-owner result.
 test("a failed explicit status read without the flag keeps the resume", async () => {
   const result = await reconcileLoop({
     loop: loopWithBase(HEAD, { attempts: 1 }),
@@ -1132,7 +1131,7 @@ test("one explicit status read decides the kept-edits tag", async () => {
 });
 
 // Usefulness: a pushed branch with a dirty tree resumes the same with and without the flag, so the
-// wrapper adds no tag or gate where main already resumes. Not redundant: it compares both results.
+// wrapper adds no tag or gate to that resume. Not redundant: it compares both results.
 test("a pushed branch with a dirty tree resumes the same with and without the flag", async () => {
   const run = (extra) =>
     reconcileLoop({
@@ -1458,4 +1457,122 @@ test("a pull request item resumes on a pushed branch in a single-branch clone", 
     deps: { git },
   });
   expect(result).toEqual({ status: "resume", reason: null, pr: 5 });
+});
+
+const LS_REMOTE = '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]';
+const REMOTE_HEAD = '["rev-parse","--verify","--quiet","refs/remotes/origin/batch/1/7"]';
+const UNREAD = { status: "needs-owner", reason: "the remote branch could not be read", pr: null };
+const UNREAD_ANCESTRY = {
+  ...UNREAD,
+  reason: "the ancestry of the work tree head could not be read",
+};
+const RESUMED = { status: "resume", reason: null, pr: null };
+
+// Usefulness: issue #2640 never counts a timed-out ancestry read, with exit 0 or 1, as the loop's
+// own push of a moved pull request head.
+test.each([0, 1])(
+  "a timed-out own-push ancestry read with exit %i names the unread ancestry",
+  async (code) => {
+    const result = await reconcileLoop({
+      loop: prLoop(),
+      repo: "C:\\repo",
+      base: "main",
+      gh: ghReplies({ details: { 5: { state: "OPEN", headRefOid: NEW, mergeCommit: null } } }),
+      deps: {
+        ...deps({
+          '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+          '["rev-parse","HEAD"]': [0, NEW],
+          '["status","--porcelain"]': [0, ""],
+          [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [code, "", "", true],
+        }),
+        recordedHeads: async () => [NEW],
+      },
+    });
+    expect(result).toEqual(UNREAD_ANCESTRY);
+  },
+);
+
+const PR_REMOTE_HEAD = '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]';
+const PR_ANCESTOR = `["merge-base","--is-ancestor","${OTHER}","${NEW}"]`;
+
+// Usefulness: issue #2640 resumes an open pull request only when the fetch, the remote head read,
+// and the ancestry read all completed. The last row keeps the resume of completed reads.
+test.each([
+  ["a timed-out fetch", { [fetchKey("feature")]: [0, "", "", true] }, UNREAD],
+  ["a timed-out remote head read", { [PR_REMOTE_HEAD]: [0, OTHER, "", true] }, UNREAD],
+  ["a timed-out ancestry read with exit 0", { [PR_ANCESTOR]: [0, "", "", true] }, UNREAD_ANCESTRY],
+  ["a timed-out ancestry read with exit 1", { [PR_ANCESTOR]: [1, "", "", true] }, UNREAD_ANCESTRY],
+  ["completed reads", {}, { status: "resume", reason: null, pr: 5 }],
+])("an open pull request resume after %s", async (_name, replies, expected) => {
+  const result = await reconcileLoop({
+    loop: prLoop(),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: { 5: { state: "OPEN", headRefOid: HEAD, headRefName: "feature" } },
+    }),
+    deps: deps({
+      '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+      '["rev-parse","HEAD"]': [0, NEW],
+      '["status","--porcelain"]': [0, ""],
+      [fetchKey("feature")]: [0, ""],
+      [PR_REMOTE_HEAD]: [0, OTHER],
+      [PR_ANCESTOR]: [0, ""],
+      ...replies,
+    }),
+  });
+  expect(result).toEqual(expected);
+});
+
+const resumeWithoutPr = (overrides, replies) =>
+  reconcileLoop({
+    loop: loopWithBase(HEAD, overrides),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(baseGit(HEAD, replies)),
+  });
+
+// Usefulness: issue #2640 marks a timed-out fetch or head read of a resume with no pull request as
+// a failed remote read, also after an attempt (ADR 0228).
+test.each([
+  ["a timed-out fetch", {}, { [fetchKey(BRANCH)]: [0, "", "", true] }],
+  ["a timed-out head read", {}, { [REMOTE_HEAD]: [0, HEAD, "", true] }],
+  [
+    "a timed-out fetch after an attempt",
+    { attempts: 1 },
+    { [fetchKey(BRANCH)]: [0, "", "", true], [LS_REMOTE]: [2, ""] },
+  ],
+])("a resume with no pull request stops on %s", async (_name, overrides, replies) => {
+  expect(await resumeWithoutPr(overrides, replies)).toEqual(UNREAD);
+});
+
+const TIMED_OUT_FETCH = { [fetchKey(BRANCH)]: [0, "", "", true], [REMOTE_HEAD]: [1, ""] };
+
+// Usefulness: issue #2640 accepts an absent branch on a setup retry only from a completed
+// `ls-remote`, also after a timed-out fetch that reports exit 0 (ADR 0200, ADR 0228 decision 4).
+test.each([
+  [
+    "a timed-out absence read",
+    { [fetchKey(BRANCH)]: [1, "", "network down"], [LS_REMOTE]: [2, "", "", true] },
+    UNREAD,
+  ],
+  [
+    "a timed-out fetch and a timed-out absence read",
+    { ...TIMED_OUT_FETCH, [LS_REMOTE]: [2, "", "", true] },
+    UNREAD,
+  ],
+  [
+    "a timed-out fetch and a present branch",
+    { ...TIMED_OUT_FETCH, [LS_REMOTE]: [0, `${HEAD}\trefs/heads/${BRANCH}`] },
+    UNREAD,
+  ],
+  [
+    "a timed-out fetch and a confirmed absence",
+    { ...TIMED_OUT_FETCH, [LS_REMOTE]: [2, ""] },
+    RESUMED,
+  ],
+])("a setup retry after %s", async (_name, replies, expected) => {
+  const setup = { status: "failed", reason: "setup-failed", attempts: 0 };
+  expect(await resumeWithoutPr(setup, replies)).toEqual(expected);
 });

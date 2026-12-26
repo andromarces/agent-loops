@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { symlinkOrSkip } from "../fs-helpers.mjs";
 import {
   isInsideByIdentity,
@@ -135,4 +135,47 @@ test("a record written through a link is not accepted once the link is retargete
   await symlinkOrSkip(ctx, join(dir, "second.json"), path);
   expect(await readSessionRecord(path, bound)).toBeNull();
   await removeSessionRecord(join(dir, "first.json"));
+});
+
+const bound = () => ({ digest: "a".repeat(64), cwd: dir, runNonce: NONCE });
+
+// Usefulness: verifies #2644: the record gives back the prompt byte sum it was written with, and a
+// record with no sum stays valid and returns no sum.
+test("a record round-trips the prompt byte sum, and a record without one stays valid", async () => {
+  for (const sessionPromptBytes of [0, 4321]) {
+    await writeSessionRecord(transcript, fields({ sessionPromptBytes }));
+    expect(await readSessionRecord(transcript, bound())).toEqual({
+      role: "reviewer",
+      sessionId: ID,
+      sessionPromptBytes,
+    });
+  }
+  for (const sessionPromptBytes of [undefined, -1, 1.5, "10", null, 2 ** 53]) {
+    await writeSessionRecord(transcript, fields({ sessionPromptBytes }));
+    expect(await readSessionRecord(transcript, bound())).toEqual({
+      role: "reviewer",
+      sessionId: ID,
+    });
+  }
+});
+
+// Usefulness: verifies #2644: a record whose sum has an invalid value is refused like any other bad
+// shape, so it gives no id either.
+test("a record with an invalid prompt byte sum is refused", async () => {
+  await writeSessionRecord(transcript, fields());
+  const path = await sessionRecordPath(transcript);
+  const record = JSON.parse(await readFile(path, "utf8"));
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const value of ["-1", "1.5", '"10"', "null", "9007199254740992"]) {
+      await writeFile(
+        path,
+        `${JSON.stringify(record).slice(0, -1)},"sessionPromptBytes":${value}}`,
+      );
+      expect(await readSessionRecord(transcript, bound()), value).toBeNull();
+      expect(warn.mock.lastCall.join(" "), value).toContain("has an unexpected shape");
+    }
+  } finally {
+    warn.mockRestore();
+  }
 });

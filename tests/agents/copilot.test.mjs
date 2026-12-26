@@ -74,6 +74,7 @@ test("copilot sends --output-format json and returns assistant text", async () =
     {
       cwd: "/dir",
       input: "copilot prompt",
+      windowsTurnEnd: true,
       timeout: undefined,
       signal: undefined,
       role: undefined,
@@ -133,6 +134,7 @@ test("copilot reads response text from JSONL events", async () => {
     {
       cwd: "/dir",
       input: "copilot prompt 3",
+      windowsTurnEnd: true,
       timeout: undefined,
       signal: undefined,
       role: undefined,
@@ -283,6 +285,7 @@ test("copilot initializes session and runs with readOnly false", async () => {
     {
       cwd: "/dir",
       input: "copilot prompt 2",
+      windowsTurnEnd: true,
       timeout: undefined,
       signal: undefined,
       role: undefined,

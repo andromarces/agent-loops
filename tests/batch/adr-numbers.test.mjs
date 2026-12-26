@@ -1193,13 +1193,14 @@ test("a cancel with a failed ref removal exits 130 and warns the ref", async () 
 });
 
 /** A reservation served in process. `late` names the one Git read that reports a timeout. */
-function timedOutReservation(late) {
+function timedOutReservation(late, { abort = null } = {}) {
   const gitRun = async (args) => {
     const [command] = args;
     let key = command;
     if (command === "fetch") {
       key = args.at(-1).startsWith("refs/pull/") ? "fork-fetch" : "fetch";
     }
+    if (key === "fork-fetch") abort?.abort();
     const stdout = {
       "ls-tree": "adr/0003-third.md\0",
       "for-each-ref": "refs/remotes/origin/main\n",
@@ -1213,6 +1214,7 @@ function timedOutReservation(late) {
     items: [issueItem],
     gitRun,
     gh: pullsGh([[[forkPull(7)]], [[forkPull(7)]]]),
+    ...(abort === null ? {} : { signal: abort.signal }),
   });
 }
 
@@ -1231,4 +1233,37 @@ test.each([
 // Usefulness: issue #2614 keeps the number of a reservation whose reads all completed.
 test("completed reservation reads give the next number", async () => {
   await expect(timedOutReservation(null)).resolves.toEqual(new Map([[1, 4]]));
+});
+
+// Usefulness: issue #2640 refuses a reservation on a timed-out temporary-ref delete that reports
+// exit 0, names the leftover ref and the timeout, and holds no stderr (ADR 0220).
+test("a timed-out temporary-ref delete refuses the reservation", async () => {
+  await expect(timedOutReservation("update-ref")).rejects.toMatchObject({
+    message: expect.stringMatching(
+      /^The ADR temporary ref refs\/batch-adr-fork\/\S+\/7 could not be removed: timed out$/,
+    ),
+    usage: true,
+  });
+});
+
+// Usefulness: issue #2640 keeps the cancel of a reservation and warns the leftover ref of a
+// timed-out delete. The second row keeps a completed delete silent.
+test.each([
+  ["update-ref", 1],
+  [null, 0],
+])("a canceled reservation with a late %s read warns %i times", async (late, count) => {
+  const lines = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+    lines.push(args.map(String).join(" "));
+  });
+  try {
+    await expect(timedOutReservation(late, { abort: new AbortController() })).rejects.toMatchObject(
+      { name: "AbortError", isCanceled: true },
+    );
+  } finally {
+    spy.mockRestore();
+  }
+  const warnings = lines.filter((line) => line.includes("was left behind after a canceled read"));
+  expect(warnings).toHaveLength(count);
+  if (count > 0) expect(warnings[0]).toMatch(/canceled read: timed out/);
 });

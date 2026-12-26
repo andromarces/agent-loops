@@ -126,7 +126,7 @@ export async function lockHeld(lockFile, cache) {
  * `lockHeld` with the owner record of the same read: `{ held, owner }`, where `owner` is null for
  * a record that cannot be read or parsed.
  */
-export async function readLockHolder(lockFile, cache) {
+export async function readLockHolder(lockFile, cache, alive = ownerAlive) {
   let text;
   try {
     text = await readFile(lockFile, "utf8");
@@ -134,7 +134,7 @@ export async function readLockHolder(lockFile, cache) {
     return { held: err?.code !== "ENOENT", owner: null };
   }
   const owner = parseLockOwner(text);
-  const held = owner ? await ownerAlive(owner, cache) : !(await ownerless(lockFile));
+  const held = owner ? await alive(owner, cache) : !(await ownerless(lockFile));
   return { held, owner };
 }
 

@@ -552,7 +552,8 @@ async function restoreDisk(transcript, files) {
 
 // Usefulness: verifies the acceptance of issue #581: a parent that dies during a Claude orchestrator
 // or reviewer first turn, with the transcript inside the work tree, leaves a record that
-// --continue-from resumes after the ownership check, and no turn fails its mutation check.
+// --continue-from resumes after the ownership check, and no turn fails its mutation check. It also
+// verifies #2644: the continued role holds the prompt byte sum of the crashed first turn.
 test.each(["orchestrator", "reviewer"])(
   "--continue-from resumes a %s turn that a parent crash left with an in-tree transcript",
   async (role) => {
@@ -570,9 +571,15 @@ test.each(["orchestrator", "reviewer"])(
       agentsFor([REVIEW, FINISH]),
     );
     expect(killedId).toMatch(UUID);
-    expect((await readJson(transcript)).error ?? "").not.toContain("Mutation detected");
+    const crashed = await readJson(transcript);
+    expect(crashed.error ?? "").not.toContain("Mutation detected");
 
     await restoreDisk(transcript, disk);
+    const { promptBytes } = crashed.events.find(
+      (event) => event.type === "invocation" && event.role === role,
+    );
+    const restored = await readContinuation(transcript);
+    expect(restored.roles[role].sessionPromptBytes).toBe(promptBytes);
     await saveSession(killedId, role);
     vi.mocked(exec).mockReset();
     vi.mocked(exec).mockImplementation(async (_command, args) => {
@@ -706,6 +713,7 @@ test("the session record holds no transcript content", async () => {
     "role",
     "runNonce",
     "sessionId",
+    "sessionPromptBytes",
     "sessionUnconfirmed",
     "transcript",
     "transcriptSha256",

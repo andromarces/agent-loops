@@ -13,9 +13,9 @@ import { execBounded } from "../lib/exec.mjs";
 import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "../lib/checks/ci-gate.mjs";
 import { runnableEntry } from "../lib/entrypoint.mjs";
 import { logWarn } from "../lib/log.mjs";
-import { withCallerLookup } from "../lib/program-lookup.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import { TAIL_CHARS } from "../lib/test-cmd.mjs";
+import { NO_SYSTEM_SHELL, startUserCommand } from "../lib/user-command.mjs";
 
 /**
  * The worker model and any overridden reviewer selection configured in one transcript. A reviewer
@@ -156,9 +156,10 @@ export function childArguments({
   return args;
 }
 
-function shellCommand(command) {
-  return process.platform === "win32"
-    ? [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command]]
+// Read inside `startUserCommand`, which names the system `cmd.exe` in an unset or empty `ComSpec`.
+function shellCommand(command, platform) {
+  return platform === "win32"
+    ? [process.env.ComSpec, ["/d", "/s", "/c", command]]
     : ["/bin/sh", ["-c", command]];
 }
 
@@ -166,22 +167,28 @@ function shellCommand(command) {
  * Runs `--setup-cmd` once in the new work tree through the platform shell, within its bound.
  * Returns `{ ok: true }`, or `{ ok: false, exitCode, timedOut, isCanceled, stderrTail }` with the
  * cause. The tail is redacted and bounded to the captured-output tail of a test command, in UTF-8
- * bytes.
+ * bytes. A Windows start with no shell to name returns the failure with its message in the tail.
  */
 export async function runSetup({ command, workTree, timeoutSeconds, signal = null, deps = {} }) {
   if (signal?.aborted) return setupFailure({ isCanceled: true });
   const run = deps.execBounded ?? execBounded;
-  const [file, args] = shellCommand(command);
-  const result = await withCallerLookup(() =>
-    run(file, args, {
-      cwd: workTree,
-      timeoutMs: timeoutSeconds * 1000,
-      signal,
-      // Execa strips one final newline by default. A secret value that ends in a newline matches the
-      // exact-value redaction (ADR 0017) only verbatim, so the newline stays until redaction runs.
-      stripFinalNewline: false,
-    }),
-  );
+  let result;
+  try {
+    result = await startUserCommand(() => {
+      const [file, args] = shellCommand(command, deps.platform ?? process.platform);
+      return run(file, args, {
+        cwd: workTree,
+        timeoutMs: timeoutSeconds * 1000,
+        signal,
+        // Execa strips one final newline by default. A secret value that ends in a newline matches
+        // the exact-value redaction (ADR 0017) only verbatim, so it stays until redaction runs.
+        stripFinalNewline: false,
+      });
+    });
+  } catch (err) {
+    if (err.code !== NO_SYSTEM_SHELL) throw err;
+    return setupFailure({ stderr: err.message });
+  }
   const ok = result.exitCode === 0 && !result.isCanceled && !result.timedOut && !signal?.aborted;
   if (ok) return { ok: true };
   return setupFailure({
