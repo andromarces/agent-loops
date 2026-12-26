@@ -146,13 +146,27 @@ export function createLoopLauncher({
     }
   };
 
-  // Whether an owner request of the loop waits to be applied. An unreadable file counts as one.
-  const controlRequestPending = async (issue) => {
+  // Releases the claim of this batch unless `keeps` needs it for the pending request or the stored
+  // record, which `loops` then holds. The request is read first: a control pass writes the record
+  // before it removes the request. An unread record keeps the claim.
+  const releaseUnneededClaim = async (issue, keeps) => {
+    let request;
     try {
-      return (await readControlRequest({ paths, batchId, item: issue })) !== null;
+      request = await readControlRequest({ paths, batchId, item: issue });
     } catch (err) {
       logWarn(`issue ${issue}: the control request could not be read: ${err?.message ?? err}`);
-      return true;
+      request = { ok: false };
+    }
+    let record = null;
+    try {
+      record = await readLoop(runsRoot, batchId, issue);
+    } catch (err) {
+      logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
+    }
+    if (record === null) return;
+    loops.set(issue, record);
+    if (!keeps(request, record)) {
+      await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
     }
   };
 
@@ -265,15 +279,33 @@ export function createLoopLauncher({
       if (preserveFailed) return null;
       if (eligibility.reason === "blocked") {
         waiting.add(issue);
-        const changed = await changeLoop(issue, {
-          status: "waiting",
-          skipReason: "blocked",
-          reason: eligibility.evidence,
-          blockingIssues: eligibility.blocking ?? [],
-          remainingSteps: loop.remainingSteps,
-          pid: null,
-          startTime: null,
-        });
+        const changed = await changeLoop(
+          issue,
+          {
+            status: "waiting",
+            skipReason: "blocked",
+            reason: eligibility.evidence,
+            blockingIssues: eligibility.blocking ?? [],
+            remainingSteps: loop.remainingSteps,
+            pid: null,
+            startTime: null,
+          },
+          // A stored `stopped` record of a setup retry takes no write.
+          retrySetup ? { when: (record) => record.status !== "stopped" } : {},
+        );
+        // A waiting setup retry holds no claim, except for an owner stop, which the next control
+        // pass applies (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        if (retrySetup) {
+          await releaseUnneededClaim(
+            issue,
+            (request, record) =>
+              record.status === "stopped" || (request?.ok && request.request.kind === "stop"),
+          );
+          if (loops.get(issue).status === "stopped") {
+            waiting.delete(issue);
+            return null;
+          }
+        }
         progress(`issue ${issue}: waiting (${eligibility.evidence})`);
         if (changed) {
           await notify({
@@ -599,12 +631,12 @@ export function createLoopLauncher({
       // A retry-eligible loop started no child and releases its claim. A queued one with a pending
       // request keeps it for the resume that applies the request
       // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      const ended = loops.get(issue);
-      if (
-        isSetupRetry(ended) &&
-        (ended.status === "failed" || !(await controlRequestPending(issue)))
-      ) {
-        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      if (isSetupRetry(loops.get(issue))) {
+        await releaseUnneededClaim(
+          issue,
+          (request, record) =>
+            !isSetupRetry(record) || (record.status !== "failed" && request !== null),
+        );
       }
       return;
     }

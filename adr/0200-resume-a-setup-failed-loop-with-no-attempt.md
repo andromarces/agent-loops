@@ -72,20 +72,24 @@ the same kept work tree is enough.
    `setupDone: false`, and `attempts: 0`. A stop after the setup succeeded leaves the recorded
    queued retry state, so the next resume starts the child without rerunning setup.
    - A retry that ends retry-eligible starts no child and releases its claim, at each interrupt
-     point before the child start. The next sub-item states the one exception.
-   - A `queued` retry with a pending owner request keeps its claim until the next resume applies
-     it. An earlier release can record a kept claim with no claim file. It can also let another
+     point before the child start. The release reads the pending request first, and then the stored
+     loop record. The claim stays when that record cannot be read or shows another state. The next
+     sub-item states the pending-request exception.
+   - An interrupted `queued` retry with a pending owner request keeps its claim until the next
+     resume applies it. An earlier release can record a kept claim with no claim file. It can also let another
      batch take the item before the request applies. A malformed or unreadable request also keeps
      the claim. A `failed` retry releases its claim, because a resume drops a request for a
      `failed` loop. A request that arrives after this check is an accepted limit.
    - A launch that ends a `queued` retry `skipped` releases its claim, because a `skipped` loop is
-     terminal. A `queued` retry that goes to `waiting` keeps any claim that it holds. A wait poll
-     that ends it `skipped` leaves that claim, because the poll does not hold the loop lock.
+     terminal. A retry that goes to `waiting` releases its claim, except when a valid stop request
+     is pending. A stored `stopped` record takes no `waiting` write and keeps its claim. A wait poll
+     can end a retry with a pending stop `skipped` before the stop applies. The poll leaves that
+     claim, because it does not hold the loop lock.
    - An applied owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an
      interrupt follows it. A stop request that no child settles writes nothing over a terminal
      record, so a `skipped` loop stays `skipped`.
-   - A replaced task ends the retry. Its queued loop keeps the claim, also when an interrupt
-     follows the replacement.
+   - A task replacement during a launch ends the retry. Its queued loop keeps the claim, also when
+     an interrupt follows the replacement.
    - A failed GitHub or work tree read during an interrupt can end a queued retry `needs-owner`.
      That loop keeps its claim by ADR 0106.
 5. **Launch after a successful setup.** A successful setup records `setupDone` and starts the

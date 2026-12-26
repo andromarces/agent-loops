@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -54,8 +55,9 @@ import {
 const lockHook = vi.hoisted(() => ({ current: null }));
 const controlListHook = vi.hoisted(() => ({ current: null }));
 const stopWriteHook = vi.hoisted(() => ({ current: null }));
+const requestReadHook = vi.hoisted(() => ({ current: null }));
 
-// Lets one case act at the directory read of one control pass, or between a stop check and its write.
+// Lets one case act at a control pass read, a request read, or between a stop check and its write.
 vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -63,6 +65,10 @@ vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
     listControlRequests: async (options) => {
       await controlListHook.current?.();
       return actual.listControlRequests(options);
+    },
+    readControlRequest: async (options) => {
+      await requestReadHook.current?.();
+      return actual.readControlRequest(options);
     },
     applyStopControl: async (options) => {
       await stopWriteHook.current?.();
@@ -3109,6 +3115,229 @@ test("an interrupt at the last admission flush of a setup retry leaves a queued 
     expect(await resumeAgain(run)).toMatchObject({ setups: 0, children: 1 });
   } finally {
     controlListHook.current = null;
+    await cleanupRepo();
+  }
+});
+
+// Stands in for another resume that applies and consumes a `--keep-claim` stop.
+const peerStop = (prepared, runsRoot) =>
+  updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+    ...loop,
+    status: "stopped",
+    claimState: "kept",
+  }));
+
+// Runs `act` once, at the next control request read.
+function atRequestRead(act) {
+  requestReadHook.current = async () => {
+    requestReadHook.current = null;
+    await act();
+  };
+}
+
+const claimOwner = async ({ runsRoot, prepared }) =>
+  (await readClaim(runsRoot, prepared.repoKey, 1)).record?.batchId ?? null;
+
+// Usefulness: the release reads the stored record after the request. Not redundant: the other stops stay pending or apply in this run.
+test("a stop that another resume applies before the release keeps the claim", async () => {
+  try {
+    const run = await interruptedAfterSetup((prepared, runsRoot) =>
+      atRequestRead(() => peerStop(prepared, runsRoot)),
+    );
+    expect(run.child.calls).toHaveLength(0);
+    expect(run.summary.loops[0].status).toBe("stopped");
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "stopped",
+      claimState: "kept",
+    });
+    expect(await claimOwner(run)).toBe(run.prepared.id);
+  } finally {
+    requestReadHook.current = null;
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an unread loop record keeps the claim. Not redundant: the other releases read the record.
+test("a release that cannot read the loop record keeps the claim", async () => {
+  const lines = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((line) => lines.push(String(line)));
+  try {
+    const run = await interruptedAfterSetup((prepared, runsRoot) =>
+      atRequestRead(() => writeFile(batchPaths(runsRoot).loop(prepared.id, 1), "not json")),
+    );
+    expect(await claimOwner(run)).toBe(run.prepared.id);
+    expect(lines.join("\n")).toContain("the loop record could not be read");
+  } finally {
+    requestReadHook.current = null;
+    spy.mockRestore();
+    await cleanupRepo();
+  }
+});
+
+// Resumes on a blocked issue. `atRead` runs at the launch read, and `reply` answers the wait poll.
+async function resumeBlocked(run, reply, atRead) {
+  const open = fakeGh();
+  const blocked = fakeGh({ blocked: [{ number: 2, state: "OPEN" }] });
+  const child = childDouble();
+  const seen = { setups: 0, ownersAtSpawn: [], waiting: null };
+  let now = 0;
+  const gh = async (args, ...rest) => {
+    if (args.includes("state,blockedBy")) {
+      seen.waiting ??= {
+        status: (await readLoop(run.runsRoot, run.prepared.id, 1)).status,
+        owner: await claimOwner(run),
+      };
+      return { status: 0, stdout: JSON.stringify(reply), stderr: "" };
+    }
+    if (args.includes("state,blockedBy,body,title") && seen.waiting === null) {
+      await atRead?.();
+      return blocked(args, ...rest);
+    }
+    return open(args, ...rest);
+  };
+  const { summary } = await run.resume(gh, {
+    ...run.base,
+    pollIntervalMs: 1000,
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+    execBounded: async () => {
+      seen.setups += 1;
+      return setupOk();
+    },
+    spawn: (...call) => {
+      const claim = existsSync(run.claimFile)
+        ? JSON.parse(readFileSync(run.claimFile, "utf8"))
+        : null;
+      seen.ownersAtSpawn.push(claim?.batchId ?? null);
+      return child.spawn(...call);
+    },
+  });
+  return { ...seen, loop: summary.loops[0] };
+}
+
+const closedIssue = { state: "CLOSED", blockedBy: { nodes: [] } };
+
+// Usefulness: a waiting setup retry holds no claim and takes it again to launch. Not redundant: no other release ends at `waiting`.
+test.each([
+  { name: "the issue closes", reply: closedIssue, status: "skipped", launches: 0 },
+  {
+    name: "the blocker closes",
+    reply: { state: "OPEN", blockedBy: { nodes: [] } },
+    status: "succeeded",
+    launches: 1,
+  },
+])("a blocked setup retry releases its claim before $name", async ({ reply, status, launches }) => {
+  try {
+    const run = await interruptedAfterSetup((prepared, runsRoot) =>
+      requestControl(prepared, runsRoot, replacement()),
+    );
+    await endClaimOwner(run.claimFile);
+    const later = await resumeBlocked(run, reply);
+    expect(later.waiting).toEqual({ status: "waiting", owner: null });
+    expect(later.loop.status).toBe(status);
+    expect(later.setups).toBe(0);
+    expect(later.ownersAtSpawn).toEqual(launches === 0 ? [] : [run.prepared.id]);
+    if (launches === 0) {
+      const next = { batchId: "next-batch", pid: process.pid };
+      const claim = await acquireClaim(run.runsRoot, run.prepared.repoKey, 1, next);
+      expect(claim.acquired).toBe(true);
+    }
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+const pendingAtRead = (fields) => (prepared, runsRoot) =>
+  requestControl(prepared, runsRoot, fields);
+
+// Usefulness: only an owner stop keeps the claim at the `waiting` transition. Not redundant: the poll cases send nothing there.
+test.each([
+  {
+    name: "a pending keep-claim stop",
+    act: pendingAtRead({ kind: "stop", reason: "probe", keepClaim: true }),
+    // An open blocker lets the control pass apply the stop before the poll ends the loop.
+    reply: { state: "OPEN", blockedBy: { nodes: [{ number: 2, state: "OPEN" }] } },
+    stopped: true,
+    polls: true,
+  },
+  { name: "a stop applied before the write", act: peerStop, stopped: true, polls: false },
+  {
+    name: "a stop applied after the write",
+    act: (prepared, runsRoot) => atRequestRead(() => peerStop(prepared, runsRoot)),
+    stopped: true,
+    polls: false,
+  },
+  { name: "a pending task replacement", act: pendingAtRead(replacement()), polls: true },
+  { name: "a malformed request", act: malformedRequest, polls: true },
+  {
+    name: "an unreadable request",
+    act: () =>
+      atRequestRead(() => {
+        throw new Error("unreadable");
+      }),
+    polls: true,
+  },
+])(
+  "a setup retry that turns waiting with $name settles its claim",
+  async ({ act, stopped = false, polls, reply = closedIssue }) => {
+    const lines = [];
+    const spies = [];
+    try {
+      const run = await interruptedAfterSetup((prepared, runsRoot) =>
+        requestControl(prepared, runsRoot, replacement()),
+      );
+      await endClaimOwner(run.claimFile);
+      spies.push(vi.spyOn(console, "log").mockImplementation((line) => lines.push(String(line))));
+      const later = await resumeBlocked(run, reply, () => act(run.prepared, run.runsRoot));
+      expect(lines.join("").includes("waiting poll started")).toBe(polls);
+      if (stopped) {
+        expect(later.loop.status).toBe("stopped");
+        expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+          status: "stopped",
+          claimState: "kept",
+        });
+        expect(await claimOwner(run)).toBe(run.prepared.id);
+      } else {
+        expect(later.waiting).toEqual({ status: "waiting", owner: null });
+      }
+    } finally {
+      requestReadHook.current = null;
+      for (const spy of spies) spy.mockRestore();
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: the release at `waiting` belongs to a setup retry. Not redundant: the other waiting cases retry a setup.
+test("a blocked launch that is no setup retry keeps its claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const base = { ...fakeGitDeps, notifier: noNotify, installSignal: false };
+  const resume = (gh, deps) =>
+    runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh, deps });
+  const controller = new AbortController();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...base,
+        signal: controller.signal,
+        execBounded: async () => {
+          controller.abort();
+          return setupOk();
+        },
+      },
+    });
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await endClaimOwner(claimFile);
+    const later = await resumeBlocked({ prepared, runsRoot, base, resume, claimFile }, closedIssue);
+    expect(later.waiting).toEqual({ status: "waiting", owner: prepared.id });
+  } finally {
     await cleanupRepo();
   }
 });
