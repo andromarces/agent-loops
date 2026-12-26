@@ -234,6 +234,7 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null, runner 
   if (status.stdout !== "") {
     return keep("the work tree is not clean");
   }
+  if (isFailedRead(reads.head)) return failed("head");
   const head = reads.head.stdout;
 
   const claim = await readClaim(runsRoot, manifest.repoKey, loop.issue);

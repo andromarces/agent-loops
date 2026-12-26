@@ -12,6 +12,7 @@ import {
   git as gitRead,
   identityEqual,
   isAncestor,
+  isFailedRead,
   pathIdentity,
   readWorkTreeGitState,
 } from "./git.mjs";
@@ -222,7 +223,7 @@ async function reconcileLoopCore({
   try {
     const reads = await readWorkTreeGitState(workTree.path, { runner: git });
     const { branch, head, status } = reads;
-    if (branch.exitCode !== 0 || head.exitCode !== 0 || status.exitCode !== 0) {
+    if ([branch, head, status].some(isFailedRead)) {
       throw new Error(branch.stderr || head.stderr || status.stderr || "a Git read failed");
     }
     state = { branch: branch.stdout, head: head.stdout, clean: status.stdout === "" };
