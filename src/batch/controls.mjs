@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { isJsonObject } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { declaredPrFromTranscript, undeclaredPrFromTranscript } from "../lib/gate.mjs";
-import { ownRecordedStartTime, ownerAlive, recordedStartTime } from "../lib/process-identity.mjs";
+import { ownerAlive, recordedStartTime, supervisorStartTime } from "../lib/process-identity.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
@@ -133,9 +133,8 @@ export async function withControlGate(
  * dead. Returns the lease path.
  */
 export async function createSupervisorLease({ paths, batchId, pid = process.pid }) {
-  // A failed kept read is tried again: a record with no stamp reads as live after its pid is reused.
-  const kept = pid === process.pid ? await ownRecordedStartTime() : undefined;
-  const startTime = kept ?? (await recordedStartTime(pid));
+  const startTime =
+    pid === process.pid ? await supervisorStartTime() : await recordedStartTime(pid);
   const file = join(paths.supervisors(batchId), `${pid}.${randomUUID()}.json`);
   await mkdir(paths.supervisors(batchId), { recursive: true });
   await writeFileAtomic(

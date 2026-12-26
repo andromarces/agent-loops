@@ -58,22 +58,22 @@ async function readRecord(file) {
 }
 
 /** Launches one item up to its claim and returns the claim record. */
-async function claimThroughLaunch({ root, paths }) {
+async function claimThroughLaunch({ root, paths }, issue = 1) {
   let claim;
   const { launchIssue } = createLoopLauncher({
     runsRoot: root,
     batchId: "b",
     paths,
     prepared: { repoKey: "rk", repo: root, workTreeRoot: root },
-    loops: new Map([[1, { issue: 1, kind: "task", text: "t", attempts: 0 }]]),
+    loops: new Map([[issue, { issue, kind: "task", text: "t", attempts: 0 }]]),
     changeLoop: async () => true,
     // The claim is held here. The throw ends the launch before any child.
     createWorkTree: async () => {
-      claim = await readRecord(paths.claim("rk", 1));
+      claim = await readRecord(paths.claim("rk", issue));
       throw new Error("stop after the claim");
     },
   });
-  await launchIssue(1);
+  await launchIssue(issue);
   return claim;
 }
 
@@ -108,20 +108,23 @@ test("a lease for another pid reads the start time on each call", async () => {
   expect((await readRecord(second)).startTime).toBe("darwin-lstart:120");
 });
 
-// Usefulness: requirement "a lease and a claim store the own stamp once the source recovers from a
-// failed first read", so a reused pid is found; no other test fails the first read and then recovers.
-test("a lease and a claim store the stamp after a failed first own read", async () => {
+// Usefulness: requirement "the first good retry of a failed own read is kept for each later lease and
+// claim", so a reused pid is found; no other test fails a read after a good retry.
+test("a good retry of a failed first own read is kept for later leases and claims", async () => {
   const target = await store();
 
   lstart = null;
   await withStateLock(join(target.root, "first.lock"), async () => {});
-  expect(queries).toEqual([process.pid]);
   lstart = "Thu Jan  1 00:01:00 1970";
+  const claim = await claimThroughLaunch(target, 1);
+  lstart = null;
   const lease = await createSupervisorLease({ paths: target.paths, batchId: "b" });
-  const claim = await claimThroughLaunch(target);
+  const later = await claimThroughLaunch(target, 2);
 
-  expect(await readRecord(lease)).toHaveProperty("startTime", "darwin-lstart:60");
-  expect(claim).toHaveProperty("startTime", "darwin-lstart:60");
+  for (const record of [claim, await readRecord(lease), later]) {
+    expect(record).toHaveProperty("startTime", "darwin-lstart:60");
+  }
+  expect(queries).toEqual([process.pid, process.pid]);
 });
 
 // Usefulness: requirement "an own read that keeps failing is tried again and stores a null stamp";
@@ -135,7 +138,7 @@ test("an unreadable own start time stores a null stamp in the lease and the clai
 
   expect(await readRecord(lease)).toHaveProperty("startTime", null);
   expect(claim).toHaveProperty("startTime", null);
-  // The kept first read, then one retry each for the lease and the claim.
+  // The first lease reads twice, and the claim reads again.
   expect(queries).toEqual([process.pid, process.pid, process.pid]);
   await expect(supervisorLive({ paths: target.paths, batchId: "b" })).resolves.toBe(true);
   expect(queries).toHaveLength(3);
