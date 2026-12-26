@@ -4621,6 +4621,11 @@ test.each([
     let summary;
     if (key === 1) {
       await interruptedRun({ prepared, runsRoot, child: first, gh, deps });
+      // A later attempt starts and records nothing, so only the merge vouches for the number.
+      const { transcript } = await readLoop(runsRoot, prepared.id, 1);
+      const data = JSON.parse(await readFile(transcript, "utf8"));
+      data.events.push({ type: "continued", exitCode: 130 });
+      await writeFile(transcript, JSON.stringify(data));
       merge();
       ({ summary } = await resumeRun({ prepared, runsRoot, child: later, gh, deps }));
     } else {
