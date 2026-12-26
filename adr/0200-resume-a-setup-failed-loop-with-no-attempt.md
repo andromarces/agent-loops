@@ -77,7 +77,7 @@ the same kept work tree is enough.
    - A retry that ends retry-eligible starts no child and releases its claim once, at the end of
      the launch. This covers each interrupt before the child start. It also covers a failed or
      canceled setup. The release reads the pending request, and then the stored loop record. The
-     claim stays when that record cannot be read. The next sub-item states the other exception.
+     claim stays when that record cannot be read. The next sub-items state the other exceptions.
    - A `queued` retry with a pending owner request keeps its claim until the next resume applies
      it. An earlier release can record a kept claim with no claim file. It can also let another
      batch take the item before the request applies. A malformed or unreadable request also keeps
@@ -85,8 +85,10 @@ the same kept work tree is enough.
      `failed` loop. A request that arrives after this check is an accepted limit.
    - An applied owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an
      interrupt follows it.
-   - A task replacement during a launch ends the retry. Its queued loop keeps the claim, also when
-     an interrupt follows the replacement.
+   - A task replacement during a launch keeps the claim of a queued loop, also when an interrupt
+     follows it. A replacement that this supervisor applies clears the `setup-failed` reason, so
+     the retry ends. A replacement that another resume applies keeps that reason. The claim then
+     stays, because the stored task differs from the task at the launch start.
    - A failed GitHub or work tree read during an interrupt can end a queued retry `needs-owner`.
      That loop keeps its claim by ADR 0106.
 5. **Launch after a successful setup.** A successful setup records `setupDone` and starts the

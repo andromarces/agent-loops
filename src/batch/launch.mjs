@@ -84,6 +84,10 @@ function clearUndeclared(pr) {
   return pr === null || pr === undefined ? {} : { prUndeclared: null };
 }
 
+// The identity of the task fields that `batch set-task` writes. `task` is not one, because a
+// launch writes it.
+const ownerTask = ({ taskText, taskSource }) => taskIdentityDigest({ taskText, taskSource });
+
 /**
  * The loop launch of one batch. `loops`, `slots`, `waiting`, `children`, and `active` belong to the
  * running batch. `isStopped` reads its interruption state and `setPausedReason` records a batch-wide
@@ -534,6 +538,7 @@ export function createLoopLauncher({
 
   const launchIssue = async (issue, { recovery = null, retrySetup = false } = {}) => {
     let loop = loops.get(issue);
+    const startTask = ownerTask(loop);
     const item = {
       kind: loop.kind ?? "issue",
       key: loop.issue,
@@ -582,8 +587,8 @@ export function createLoopLauncher({
         recovery: null,
         retrySetup,
       });
-      // A retry-eligible loop started no child and releases its claim. A queued one with a pending
-      // request keeps it for the resume that applies the request
+      // A retry-eligible loop started no child and releases its claim. A queued one keeps it for a
+      // pending request, or for a task that another resume replaced during the launch
       // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
       if (!isSetupRetry(loops.get(issue))) return;
       // The request is read first: a control pass writes the record before it removes the request.
@@ -602,7 +607,8 @@ export function createLoopLauncher({
       // An unread record keeps the claim.
       if (record === null) return;
       loops.set(issue, record);
-      if (isSetupRetry(record) && (record.status === "failed" || !pending)) {
+      const unchanged = !pending && ownerTask(record) === startTask;
+      if (isSetupRetry(record) && (record.status === "failed" || unchanged)) {
         await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       }
       return;

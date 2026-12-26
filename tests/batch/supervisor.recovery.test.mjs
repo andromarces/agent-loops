@@ -2502,23 +2502,26 @@ test("a cancel during re-setup keeps the loop retryable and releases its claim",
 const setupOk = async () => ({ exitCode: 0, isCanceled: false });
 const resumedDecision = (pr = null) => ({ status: "resume", reason: null, pr, requireCi: null });
 
-// Fails the setup of one loop, then resumes it with the deps and gh that `arrange` returns.
-async function resumeFailedSetup(arrange) {
+// Fails the setup of one loop, then resumes it with the deps and gh that `arrange` returns. The
+// fixture replaces issue 1 with another item.
+async function resumeFailedSetup(arrange, { item = null, itemDeps = {}, itemGh = fakeGh() } = {}) {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const issueBatch = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const prepared =
+    item === null ? issueBatch : { ...issueBatch, issues: [], items: [item], loops: 1 };
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  const base = { ...fakeGitDeps, notifier: noNotify, installSignal: false };
+  const base = { ...fakeGitDeps, notifier: noNotify, installSignal: false, ...itemDeps };
   const resume = (gh, deps) =>
     runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh, deps });
   await runBatch({
     prepared,
     runsRoot,
-    gh: fakeGh(),
+    gh: itemGh,
     deps: { ...base, execBounded: async () => ({ exitCode: 1, isCanceled: false }) },
   });
   const controller = new AbortController();
   const child = childDouble();
-  const { gh = fakeGh(), deps = {} } = await arrange({
+  const { gh = itemGh, deps = {} } = await arrange({
     prepared,
     runsRoot,
     abort: () => controller.abort(),
@@ -2530,15 +2533,15 @@ async function resumeFailedSetup(arrange) {
     execBounded: setupOk,
     ...deps,
   });
-  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
-  return { prepared, runsRoot, base, resume, child, summary, claimFile };
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, item?.key ?? 1);
+  return { prepared, runsRoot, base, resume, child, summary, claimFile, itemGh };
 }
 
 // Resumes again with no interrupt and returns the setup and child counts with the loop entry.
-async function resumeAgain({ base, resume }) {
+async function resumeAgain({ base, resume, itemGh }) {
   let setups = 0;
   const child = childDouble();
-  const { summary } = await resume(fakeGh(), {
+  const { summary } = await resume(itemGh, {
     ...base,
     spawn: child.spawn,
     execBounded: async () => {
@@ -2946,8 +2949,8 @@ function atRequestRead(act) {
   };
 }
 
-const claimOwner = async ({ runsRoot, prepared }) =>
-  (await readClaim(runsRoot, prepared.repoKey, 1)).record?.batchId ?? null;
+const claimOwner = async ({ runsRoot, prepared }, key = 1) =>
+  (await readClaim(runsRoot, prepared.repoKey, key)).record?.batchId ?? null;
 
 // Usefulness: the release reads the stored record after the request. Not redundant: the other stops stay pending or apply in this run.
 test("a stop that another resume applies before the release keeps the claim", async () => {
@@ -2967,6 +2970,106 @@ test("a stop that another resume applies before the release keeps the claim", as
     await cleanupRepo();
   }
 });
+
+const taskAt = (task, day) => ({
+  kind: "set-task",
+  task,
+  source: { kind: "inline", name: null, at: `2026-01-0${day}T00:00:00.000Z` },
+});
+
+// Stands in for another resume that applies and consumes a `set-task` request with no relaunch.
+const peerTask = async (prepared, runsRoot, item, request) =>
+  applyTaskControl({
+    runsRoot,
+    manifest: await readManifest(runsRoot, prepared.id),
+    item,
+    request,
+    initial: await readLoop(runsRoot, prepared.id, item),
+  });
+
+const prRetry = () => {
+  const view = { state: "OPEN", headRefOid: "pr-head", headRefName: "fix-5" };
+  return {
+    item: {
+      kind: "pr",
+      number: 5,
+      key: "pr-5",
+      mode: "review-first",
+      task: null,
+      head: "pr-head",
+      headRefName: "fix-5",
+      foreign: false,
+    },
+    itemDeps: {
+      git: scriptedGitReads(),
+      planPrWorkTree: async () => ({ fetched: "pr-head", localHead: null }),
+    },
+    itemGh: (args) =>
+      args[0] === "pr" && args[1] === "view"
+        ? { status: 0, stdout: JSON.stringify(view), stderr: "" }
+        : fakeGh()(args),
+  };
+};
+
+const taskRetry = () => ({
+  item: {
+    kind: "task",
+    number: null,
+    key: "task-b",
+    text: "do it",
+    mode: "work-first",
+    task: null,
+  },
+});
+
+// Usefulness: a replacement that another resume applies keeps the claim. Not redundant: only this case changes the task of a setup retry.
+test.each([
+  { name: "an issue", key: 1 },
+  { name: "a pull request", key: "pr-5", fixture: prRetry },
+  { name: "a task item", key: "task-b", fixture: taskRetry },
+  { name: "an issue with the same task text", key: 1, held: "Replacement task." },
+])(
+  "a task replacement of $name that another resume applies keeps the claim",
+  async ({ key, fixture, held }) => {
+    const request = taskAt("Replacement task.", 2);
+    try {
+      const run = await resumeFailedSetup(async ({ prepared, runsRoot, abort }) => {
+        if (held !== undefined) {
+          await requestControl(prepared, runsRoot, { item: key, ...taskAt(held, 1) });
+        }
+        return {
+          deps: {
+            execBounded: async () => {
+              atRequestRead(() => peerTask(prepared, runsRoot, key, request));
+              setImmediate(abort);
+              return setupOk();
+            },
+          },
+        };
+      }, fixture?.());
+      expect(run.child.calls).toHaveLength(0);
+      expect(await readLoop(run.runsRoot, run.prepared.id, key)).toMatchObject({
+        status: "queued",
+        reason: "setup-failed",
+        setupDone: true,
+        taskText: "Replacement task.",
+        taskSource: request.source,
+      });
+      expect(await claimOwner(run, key)).toBe(run.prepared.id);
+
+      await endClaimOwner(run.claimFile);
+      expect(await resumeAgain(run)).toMatchObject({
+        setups: 0,
+        children: 1,
+        args: expect.arrayContaining([expect.stringContaining("Replacement task.")]),
+        loop: { status: "succeeded" },
+      });
+    } finally {
+      requestReadHook.current = null;
+      await cleanupRepo();
+    }
+  },
+);
 
 // Usefulness: an unread loop record keeps the claim. Not redundant: the other releases read the record.
 test("a release that cannot read the loop record keeps the claim", async () => {
