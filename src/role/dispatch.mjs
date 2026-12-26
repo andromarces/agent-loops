@@ -466,6 +466,8 @@ async function dispatchLocked(
       onSessionAssigned: async (id) => {
         recordRoleSession(state.roles[roleName], {
           sessionId: id,
+          // The bytes of the prompt that the CLI is about to receive under this id.
+          sessionPromptBytes: role.sessionPromptBytes,
           ...pickUnconfirmed(role, id),
           pendingFullRules: role.pendingFullRules === true,
           bodyEditRulesPending: role.bodyEditRulesPending === true,
@@ -473,17 +475,26 @@ async function dispatchLocked(
         await writeState(paths.stateFile, state);
       },
       // The record of the private turn directory is written before the CLI starts. A dispatch
-      // that dies mid-turn leaves it for the call that marks the run `interrupted`.
+      // that dies mid-turn leaves it for the call that marks the run `interrupted`. The same write
+      // holds the prompt bytes of a turn that resumes the stored id. A fresh or replaced
+      // conversation leaves the sum of the stored id unchanged.
       // The write is a precondition of the spawn: a failure starts no child and removes the turn
       // directory. `runChild` then handles it as any failed turn, so the run returns to `active`
       // with the step charged and an error result.
       onTurnTmpdir: async (record) => {
         state.lastDispatch.turnTmpdir = record;
+        const stored = state.roles[roleName];
+        const earlierBytes = stored.sessionPromptBytes;
+        if (role.sessionId && role.sessionId === stored.sessionId) {
+          stored.sessionPromptBytes = role.sessionPromptBytes;
+        }
         try {
           await writeState(paths.stateFile, state);
         } catch (err) {
           // The turn directory is removed on this failure, so no later write can save its record.
           delete state.lastDispatch.turnTmpdir;
+          stored.sessionPromptBytes = earlierBytes;
+          if (earlierBytes === undefined) delete stored.sessionPromptBytes;
           throw err;
         }
       },

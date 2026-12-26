@@ -14,6 +14,13 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+// The turn directory removal is answered in this process, so no removal child starts per turn.
+vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { turnTmpdirRemovalDouble } = await import("../turn-tmpdir-removal-helpers.mjs");
+  return { ...actual, execBounded: turnTmpdirRemovalDouble(actual.execBounded) };
+});
+
 import { statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { createBarrierTest } from "../barrier-helpers.mjs";
@@ -195,4 +202,94 @@ test("a second role context-limit error records errorKind on the envelope and tu
   const state = await readRepoState(repo);
   const turn = state.turns.at(-1);
   expect(turn).toMatchObject({ role: "worker", status: "error", errorKind: "context-limit" });
+});
+
+/**
+ * A worker adapter that reads the state file during each turn, which is what a dispatcher crash
+ * leaves behind. `assigns` pre-assigns the session id of a first turn, as the Claude adapter does.
+ */
+function crashProbe(repo, { assigns = false } = {}) {
+  let count = 0;
+  return {
+    privateTmpdir: true,
+    seen: [],
+    async run(state, prompt, options) {
+      if (!state.sessionId && assigns) {
+        state.sessionId = `sess-${++count}`;
+        await options.onSessionAssigned(state.sessionId);
+      }
+      const { sessionId, sessionPromptBytes = 0 } = (await readRepoState(repo)).roles.worker;
+      this.seen.push({ prompt, sessionId, sessionPromptBytes });
+      state.sessionId ??= `sess-${++count}`;
+      return PRIOR_REPORT;
+    },
+  };
+}
+
+const bytesOf = ({ prompt }) => Buffer.byteLength(prompt, "utf8");
+
+async function twoTurns(initFlags, options) {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = crashProbe(repo, options);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  await executeRoleCommand(withRepo(dispatchArgv([...INIT_OVERRIDES, ...initFlags]), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  await executeRoleCommand(withRepo(dispatchArgv(), repo), { agents, stdin: stdinPrompt });
+  return worker.seen;
+}
+
+// Usefulness: verifies a dispatcher crash in a resumed turn keeps the bytes of its prompt.
+test("the state during a resumed turn holds the bytes of its prompt", async () => {
+  const [first, second] = await twoTurns([]);
+  expect(second.sessionId).toBe("sess-1");
+  expect(second.sessionPromptBytes).toBe(bytesOf(first) + bytesOf(second));
+});
+
+// Usefulness: verifies a crash in a first Claude turn keeps the new id with the bytes of its prompt.
+test("the state during a fresh pre-assigned turn holds the new id with its prompt bytes", async () => {
+  const [first] = await twoTurns([], { assigns: true });
+  expect(first.sessionId).toBe("sess-1");
+  expect(first.sessionPromptBytes).toBe(bytesOf(first));
+});
+
+// Usefulness: verifies a fresh conversation with no stored id adds nothing to the stored sum.
+test("the state during a fresh turn with no assigned id holds no prompt bytes", async () => {
+  const [first] = await twoTurns([]);
+  expect(first).toMatchObject({ sessionId: null, sessionPromptBytes: 0 });
+});
+
+// Usefulness: verifies a fresh conversation leaves the sum of the earlier stored id unchanged.
+test("the state during a bound-started fresh turn keeps the earlier id and its sum", async () => {
+  const [first, second] = await twoTurns(["--session-prompt-bytes", "1"]);
+  expect(second.sessionId).toBe("sess-1");
+  expect(second.sessionPromptBytes).toBe(bytesOf(first));
+});
+
+// Usefulness: verifies role dispatch keeps the session and sum when the bound's fresh call never runs.
+test("a dispatch that sends nothing after the byte bound keeps the session and its sum", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([PRIOR_REPORT]);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--session-prompt-bytes", "1"]), repo),
+    { agents, stdin: stdinPrompt },
+  );
+  const before = (await readRepoState(repo)).roles.worker;
+
+  const unsent = await executeRoleCommand(withRepo(dispatchArgv(), repo), {
+    agents: { fake2: agents.fake2 },
+    stdin: stdinPrompt,
+  });
+  expect(unsent.exitCode).toBe(1);
+  const after = (await readRepoState(repo)).roles.worker;
+  expect(after.sessionId).toBe(before.sessionId);
+  expect(after.sessionPromptBytes).toBe(before.sessionPromptBytes);
+
+  await executeRoleCommand(withRepo(dispatchArgv(), repo), { agents, stdin: stdinPrompt });
+  expect(worker.recorded[1].incomingSessionId).toBeNull();
+  expect(worker.recorded[1].prompt).toContain(
+    "The configured session prompt-byte bound started this fresh session.",
+  );
 });

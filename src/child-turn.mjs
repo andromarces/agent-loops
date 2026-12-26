@@ -91,6 +91,17 @@ function logQuotedUnknownKey(key) {
   });
 }
 
+// The role fields that a session clear and a first turn change.
+const SESSION_FIELDS = [
+  "sessionId",
+  "sessionUnconfirmed",
+  "conversationReplaced",
+  "bodyEditRulesPending",
+  "taskSentTo",
+  "pendingFullRules",
+  "sessionPromptBytes",
+];
+
 // Task of the preamble-only worker turn that follows a replaced conversation.
 const PREAMBLE_ONLY_TASK =
   "No task this turn. Reply with the single word OK and change nothing. The rules above apply to every later turn.";
@@ -102,8 +113,10 @@ const TASK_ONLY_REVIEW =
 /**
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
- * The prompt bytes join `state.sessionPromptBytes`, and `onSend` runs, only after the startup-file
- * check admits the call.
+ * The prompt bytes join `state.sessionPromptBytes` when the adapter is about to start, or before
+ * `opts.onTurnTmpdir` for its write to hold them. A call that fails before that, or in that
+ * callback, adds none. `onSend(true)` reports the count, and `onSend(false)` withdraws it. A call
+ * that sent its prompt into a replaced conversation stores only its own bytes.
  */
 export async function invoke({
   agents,
@@ -179,19 +192,54 @@ export async function invoke({
         deps: startupGuard.deps,
       });
   }
-  const priorBytes = Number.isSafeInteger(state.sessionPromptBytes) ? state.sessionPromptBytes : 0;
-  state.sessionPromptBytes = priorBytes + promptBytes;
-  onSend?.();
+  // The state before the count, or null while the call has sent nothing.
+  let unsent = null;
+  const send = () => {
+    if (unsent !== null) return;
+    unsent = { bytes: state.sessionPromptBytes, replaced: state.conversationReplaced };
+    // The mark then names only a replacement by this call.
+    delete state.conversationReplaced;
+    const prior = Number.isSafeInteger(unsent.bytes) ? unsent.bytes : 0;
+    state.sessionPromptBytes = prior + promptBytes;
+    onSend?.(true);
+  };
+  const withdraw = () => {
+    state.sessionPromptBytes = unsent.bytes;
+    if (unsent.bytes === undefined) delete state.sessionPromptBytes;
+    if (unsent.replaced !== undefined) state.conversationReplaced = unsent.replaced;
+    unsent = null;
+    onSend?.(false);
+  };
+  const { onTurnTmpdir } = agentOpts;
+  // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
+  agentOpts.onTurnTmpdir = async (record) => {
+    send();
+    try {
+      await onTurnTmpdir?.(record);
+    } catch (err) {
+      withdraw();
+      throw err;
+    }
+  };
   let response;
   try {
-    response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents, onReturn);
+    response = await runAgent(
+      state,
+      prompt,
+      { ...agentOpts, role: roleName },
+      agents,
+      onReturn,
+      send,
+    );
   } catch (err) {
     emit("error");
     throw err;
   } finally {
     // The child turn ended, so the identity reads that follow start fresh.
     clearGitIdentityReads();
-    settleSessionPromptBytes(state);
+    // An unsent call can hold the mark of an earlier call, so it settles no replacement.
+    const replaced = unsent !== null && state.conversationReplaced === true;
+    settleSessionPromptBytes(state, replaced ? promptBytes : null);
     // An orchestrator turn has no result to carry the flag (ADR 0035), so it keeps none. A child
     // turn leaves it for `runChild`, which reads it and clears it.
     if (roleName === "orchestrator") delete state.shellDenied;
@@ -399,8 +447,8 @@ export async function runChild(options) {
   let bodyEditRulesCarried = false;
   let savedPromptDelivered = false;
   let failedTurn = null;
-  // The byte length of the last prompt sent, which seeds the sum of a replaced conversation.
-  let lastPromptBytes = 0;
+  // Whether a call since the last reset reached its adapter.
+  let promptSent = false;
   // The init task goes to each conversation once, except after a plain failure that saved the
   // prompt without a signal, such as a Codex failure. Recovery can resend the task after that
   // exception. `taskSentTo` names only a conversation that a task-carrying prompt ran in. One
@@ -490,8 +538,8 @@ export async function runChild(options) {
         },
         onEvent,
         stepsUsed,
-        onSend: () => {
-          lastPromptBytes = byteLength(finalPrompt);
+        onSend: (sent) => {
+          promptSent = sent;
         },
       });
     } finally {
@@ -561,6 +609,15 @@ export async function runChild(options) {
 
   const runTurn = async (buildPrompt, before = null) => {
     let boundCheckpoint = null;
+    // The session fields from before the byte bound cleared them. An absent field stays absent.
+    let boundCleared = null;
+    // A fresh session that received no prompt leaves the earlier one in use.
+    const restoreUnsent = () => {
+      if (boundCleared === null || promptSent) return;
+      for (const field of SESSION_FIELDS) delete role[field];
+      Object.assign(role, boundCleared);
+      failedTurn = null;
+    };
     if (sessionPromptBytes !== null && role.sessionId !== null) {
       const candidate = buildPrompt(false, taskFor(false), null);
       const sum = Number.isSafeInteger(role.sessionPromptBytes) ? role.sessionPromptBytes : 0;
@@ -569,8 +626,15 @@ export async function runChild(options) {
         logWarn(
           `${roleName}: session prompt bytes exceed the bound. Starting a fresh session (${sum + bytes} > ${sessionPromptBytes}).`,
         );
+        boundCleared = Object.fromEntries(
+          SESSION_FIELDS.filter((field) => field in role).map((field) => [field, role[field]]),
+        );
+        promptSent = false;
         clearRoleSession(role);
-        boundCheckpoint = await freshCheckpoint();
+        boundCheckpoint = await freshCheckpoint().catch((err) => {
+          restoreUnsent();
+          throw err;
+        });
       }
     }
     const resumedId = role.sessionId;
@@ -588,6 +652,7 @@ export async function runChild(options) {
         boundCheckpoint !== null,
       );
     } catch (err) {
+      restoreUnsent();
       if (readProp(err, "errorKind") === "context-limit" && !rerunUsed) {
         await assertReviewerUnchanged(before);
         rerunUsed = true;
@@ -609,12 +674,8 @@ export async function runChild(options) {
   // An adapter sets `conversationReplaced` when a resume ran the turn in a new conversation. The
   // turn already ran, so a rerun repeats its edits. A worker preamble turn gives the new
   // conversation the full rules. A failed preamble turn keeps the pending full-rules state.
-  // The prompt byte sum of the new conversation restarts from the turn's prompt (ADR 0255).
   const runFn = async (buildPrompt, before = null) => {
     const response = await runTurn(buildPrompt, before);
-    if (role.conversationReplaced) {
-      settleSessionPromptBytes(role, lastPromptBytes);
-    }
     if (role.conversationReplaced && isWorker) {
       const beforePreamble = replacementSeen;
       try {
@@ -988,14 +1049,9 @@ export async function runChild(options) {
   } catch (err) {
     const isCanceled = readProp(err, "isCanceled");
     if (isFatalTurnError(err)) {
-      // The settle below can clear the replacement mark, so the byte reset reads it first.
-      const replacedBeforeSettle = role.conversationReplaced === true;
       settleFailedTurn(Boolean(isCanceled));
       if (isCanceled) {
         logError(`${roleName} canceled by signal`);
-        if (replacedBeforeSettle) {
-          settleSessionPromptBytes(role, lastPromptBytes);
-        }
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
       }
