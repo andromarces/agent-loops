@@ -4146,12 +4146,14 @@ function branchGit(branch, { pushed }) {
   };
 }
 
-// Usefulness: issue #2584 — the reconciliation of a resumed undeclared loop launches a compare only
-// for a pushed branch whose open pull request holds the local head. A moved head, a closed or
-// unread pull request, and an absent branch stop it with the record kept. Not redundant: the
+// Usefulness: issue #2584 — the reconciliation of a resumed undeclared loop launches a compare for
+// a pushed branch whose open or merged pull request the finish then judges. A moved head, a closed
+// or unread pull request, and an absent branch stop it with the record kept. Not redundant: the
 // reconciliation unit tests start no child and cover no undeclared record in these states.
 test.each([
   ["an open pull request at the head", {}, null],
+  // The open issue resumes, and the head compare of the child refuses the merged pull request.
+  ["a merged pull request on an open issue", { state: "MERGED" }, null],
   ["a moved head", { headRefOid: "d0d0" }, "pull request 42 names another head"],
   ["a closed pull request", { state: "CLOSED" }, "pull request 42 is closed without a merge"],
   ["an unread pull request", { unreadable: true }, "the pull request list read failed"],
