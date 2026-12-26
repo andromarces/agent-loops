@@ -1267,8 +1267,8 @@ test("the first-read check leaves out the appended separators", async () => {
   }
 });
 
-// Usefulness: issue #2592 — a blank line that a restore added back counts as the first-read line, so
-// a recheck of the restored body reports no loss, and a repeated append writes nothing.
+// Usefulness: issue #2592 — for each re-read below, pins the restored body, a recheck of that body
+// with no report, and a repeated append with no write.
 test("a restored blank line passes the recheck and a repeated append", async () => {
   const cases = [
     {
@@ -1323,8 +1323,8 @@ test("a restored blank line passes the recheck and a repeated append", async () 
   }
 });
 
-// Usefulness: issue #2592 — a lost blank line is reported while its separator stays before its row,
-// loses its row, or has a line of another writer after it.
+// Usefulness: issue #2592 — for each re-read below, pins the first-read lines and the appended rows
+// that the check reports as lost.
 test("a lost blank line is reported when only an appended separator remains", async () => {
   const short = ["Intro", "", "Old"];
   const long = ["A", "", "B", "", "C"];

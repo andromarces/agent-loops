@@ -347,8 +347,9 @@ function bodyLineEnding(body) {
  * The number of appended separators that a re-read still holds. A separator is an empty line of
  * `written` at or after index `firstAdded`, and its row is the next line of `written`. The re-read
  * is aligned with `written` by their longest common subsequence, and among the longest alignments
- * the one with the fewest separators counts. A separator cannot match an empty line that follows
- * every copy of its row and every line that `written` lacks: a restore writes only at the end.
+ * the one with the fewest separators counts. A separator cannot match an empty line when its row
+ * occurs in the re-read and neither a copy of that row nor a line that `written` lacks follows the
+ * empty line.
  */
 function survivingSeparators(written, firstAdded, reread) {
   const isSeparator = (line, index) => index >= firstAdded && line === "";
