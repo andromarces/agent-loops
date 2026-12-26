@@ -396,6 +396,9 @@ export async function runChild(options) {
     // for an adapter of any kind (ADR 0068). A dispatcher persists the record, and a later call
     // removes the directory of a dispatch that died mid-turn. A failed call fails the turn.
     onTurnTmpdir,
+    // Called when the stored session of this call did not receive its prompt: another conversation
+    // ran it, or the CLI has no such session. A dispatcher corrects its copy before the next write.
+    onResumeMissed,
     // Called once the CLI has started, so the dispatcher can record which process the directory
     // belongs to. A rejection warns and never changes the turn.
     onTurnChild,
@@ -544,7 +547,10 @@ export async function runChild(options) {
       });
     } finally {
       if (!recorded) turnDirUnknown = true;
-      if (role.conversationReplaced === true) markPendingFullRules();
+      if (role.conversationReplaced === true) {
+        markPendingFullRules();
+        onResumeMissed?.();
+      }
     }
   };
 
@@ -666,6 +672,7 @@ export async function runChild(options) {
       }
       rerunUsed = true;
       logWarn(`${roleName}: session ${resumedId} is missing; rerunning the turn as a first turn`);
+      onResumeMissed?.();
       clearRoleSession(role);
       return invokeAttempt(true, null, null, true);
     }

@@ -832,7 +832,7 @@ function createOrchestratorAdapter({
       let pending = carriedReplaced || (knownNew && hasWorkerReport());
       // True when the last call landed in another conversation.
       let landed = false;
-      // The one place that reads the outcome of a call for the mark and the byte sum.
+      // The one place that reads the outcome of a call for the mark. `invoke()` settles the byte sum.
       const send = async (text) => {
         let returned = false;
         try {

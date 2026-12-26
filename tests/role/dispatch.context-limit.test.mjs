@@ -293,3 +293,67 @@ test("a dispatch that sends nothing after the byte bound keeps the session and i
     "The configured session prompt-byte bound started this fresh session.",
   );
 });
+
+/**
+ * An adapter that records the stored record of `roleName` during each call, then runs the step of
+ * that call. A call with no step keeps its conversation and returns the prior report.
+ */
+function stateProbe(repo, roleName, steps) {
+  return {
+    privateTmpdir: true,
+    seen: [],
+    async run(state, prompt) {
+      const { sessionId, sessionPromptBytes } = (await readRepoState(repo)).roles[roleName] ?? {};
+      const step = steps[this.seen.push({ prompt, sessionId, sessionPromptBytes }) - 1];
+      state.sessionId ??= `sess-${this.seen.length}`;
+      return step ? step(state) : PRIOR_REPORT;
+    },
+  };
+}
+
+/** Runs the calls of the role: a first turn, then a resumed turn whose first call runs `step`. */
+async function resumedTurn(roleName, step) {
+  const repo = await newCleanRunRepo(gitDouble);
+  const probe = stateProbe(repo, roleName, [undefined, step]);
+  const agents = {
+    fake1: recordingAdapter([]),
+    fake2: recordingAdapter([]),
+    [roleName === "worker" ? "fake1" : "fake2"]: probe,
+  };
+  const dispatch = (flags, role) =>
+    executeRoleCommand(withRepo(dispatchArgv(flags, role), repo), { agents, stdin: stdinPrompt });
+  await dispatch(INIT_OVERRIDES, "worker");
+  if (roleName === "reviewer") await dispatch([], roleName);
+  await dispatch([], roleName);
+  return probe.seen;
+}
+
+const replaced = (state) => {
+  state.sessionId = "new-sess";
+  state.conversationReplaced = true;
+  return PRIOR_REPORT;
+};
+const missingSession = () => {
+  throw Object.assign(new Error("missing session"), { sessionMissing: true });
+};
+
+// Each row: the role, what the resumed call does, and the calls whose prompts the stored id received.
+const LATER_CALLS = [
+  ["a worker preamble turn after a replacement", "worker", replaced, [0]],
+  ["a reviewer task-only turn after a replacement", "reviewer", replaced, [0]],
+  ["a missing-session rerun", "worker", missingSession, [0]],
+  ["a context-limit rerun", "worker", limitError, [0, 1]],
+];
+
+// Usefulness: verifies a crash in a later call keeps the stored id with only the prompts it received.
+test.each(LATER_CALLS)(
+  "the state during %s holds the sum of the stored id",
+  async (_name, roleName, step, received) => {
+    const seen = await resumedTurn(roleName, step);
+    expect(seen).toHaveLength(3);
+    expect(seen[2].sessionId).toBe("sess-1");
+    expect(seen[2].sessionPromptBytes).toBe(
+      received.reduce((sum, call) => sum + bytesOf(seen[call]), 0),
+    );
+  },
+);
