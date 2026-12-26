@@ -39,15 +39,17 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 
 | Command | Trigger | Next step before | Next step after | Settled before | Settled after |
 | ------- | ------- | ---------------- | --------------- | -------------- | ------------- |
-| test    | timeout | ran              | did not run     | 13184 ms       | 11295 ms      |
-| test    | cancel  | ran              | did not run     | 3212 ms        | 838 ms        |
-| setup   | timeout | ran              | did not run     | 12971 ms       | 10668 ms      |
-| setup   | cancel  | ran              | did not run     | 3059 ms        | 874 ms        |
+| test    | timeout | ran              | did not run     | 13184 ms       | 11516 ms      |
+| test    | cancel  | ran              | did not run     | 3212 ms        | 3863 ms       |
+| setup   | timeout | ran              | did not run     | 12971 ms       | 10690 ms      |
+| setup   | cancel  | ran              | did not run     | 3059 ms        | 870 ms        |
 
-- "Before" is commit `cdb85944` ([run 52015901772](https://github.com/andromarces/agent-loops/actions/runs/52015901772)). "After" is commit `e3fdae7c` of this change ([run 52019776345](https://github.com/andromarces/agent-loops/actions/runs/52019776345)).
+- "Before" is commit `cdb85944` ([run 52015901772](https://github.com/andromarces/agent-loops/actions/runs/52015901772)). "After" is commit `5c39af3c` of this change ([run 52023565056](https://github.com/andromarces/agent-loops/actions/runs/52023565056)).
 - Each result kept its status and its trigger fields, before and after. The unrelated command finished in all 8 cases.
 - Before, the surviving shell held the output open, and each call ended its read 3000 ms after the child exit.
-- After, the timeout of each command logged one warning that named one pid that the step did not end by its link. Each next step did not run.
+- After, the setup timeout logged one warning that named one pid that the step did not end by its link. Its next step did not run.
+- After, the test cancel ended its read 3000 ms after the child exit, so a process held the output open. Its next step did not run. The cause was not determined.
+- The same run passed the table test of the result flags, 17 event orders in `tests/lib/exec.windows-turn-end.test.mjs`.
 
 ## Consequences
 
