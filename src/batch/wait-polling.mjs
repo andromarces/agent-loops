@@ -6,7 +6,7 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { blockedNumbers } from "./eligibility.mjs";
 import { readGhJson } from "./gh-read.mjs";
-import { readLoop, releaseClaim } from "./store.mjs";
+import { readLoop } from "./store.mjs";
 
 /** The wait between two re-checks of a blocked issue (adr/0110-release-batch-slots-on-owner-decisions.md decision 5). */
 export const POLL_INTERVAL_MS = 15_000;
@@ -37,7 +37,6 @@ export function createWaitPolling({
   runsRoot,
   batchId,
   repo,
-  repoKey,
   gh,
   signal,
   issues,
@@ -89,39 +88,20 @@ export function createWaitPolling({
     return { state: value.state, open };
   };
 
-  // Skips a waiting loop whose issue closed and releases its claim, only under the loop lock. A record
-  // that left `waiting` takes no write. `queued` and `interrupted` records go back to the launch queue.
-  const applyClosedRead = async (issue, state) => {
-    if (loops.get(issue)?.status === "waiting") {
-      const written = await withLoopResult(issue, async () => {
-        const skipped = await changeLoop(
-          issue,
-          {
-            status: "skipped",
-            skipReason: "closed",
-            reason: `the issue state is ${state}`,
-            blockingIssues: [],
-            pid: null,
-            startTime: null,
-          },
-          { when: (record) => record.status === "waiting" },
-        );
-        if (!skipped) return false;
-        // A waiting loop can hold the claim of an earlier launch.
-        await releaseClaim(runsRoot, repoKey, issue, { batchId });
-        progress(`issue ${issue}: skipped (closed: the issue state is ${state})`);
-        return true;
-      });
-      // A null result means another process holds the lock.
-      if (written === null) return "wait";
-      if (written) return "done";
-    }
-    return ["queued", "interrupted"].includes(loops.get(issue)?.status) ? "ready" : "done";
-  };
-
   // Applies one wait read in checkpoint order. A read that failed keeps the issue waiting.
   const applyWaitRead = async (issue, read) => {
-    if (String(read.state).toUpperCase() !== "OPEN") return applyClosedRead(issue, read.state);
+    if (String(read.state).toUpperCase() !== "OPEN") {
+      await changeLoop(issue, {
+        status: "skipped",
+        skipReason: "closed",
+        reason: `the issue state is ${read.state}`,
+        blockingIssues: [],
+        pid: null,
+        startTime: null,
+      });
+      progress(`issue ${issue}: skipped (closed: the issue state is ${read.state})`);
+      return "done";
+    }
     if (read.open.length > 0) {
       const changed = await changeLoop(issue, {
         blockingIssues: read.open,

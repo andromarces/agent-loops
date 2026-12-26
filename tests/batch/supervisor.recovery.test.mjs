@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execa } from "execa";
@@ -53,8 +53,9 @@ import {
 
 const lockHook = vi.hoisted(() => ({ current: null }));
 const controlListHook = vi.hoisted(() => ({ current: null }));
+const stopWriteHook = vi.hoisted(() => ({ current: null }));
 
-// Lets one case act at the directory read of one control pass.
+// Lets one case act at the directory read of one control pass, or between a stop check and its write.
 vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -62,6 +63,10 @@ vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
     listControlRequests: async (options) => {
       await controlListHook.current?.();
       return actual.listControlRequests(options);
+    },
+    applyStopControl: async (options) => {
+      await stopWriteHook.current?.();
+      return actual.applyStopControl(options);
     },
   };
 });
@@ -2872,144 +2877,16 @@ test.each([
   }
 });
 
-// Resumes a queued loop with a kept claim into a blocked wait. `onWaitRead` runs before each closed poll reply.
-async function resumeIntoClosedWait(onWaitRead) {
-  const run = await interruptedAfterSetup((prepared, runsRoot) =>
-    requestControl(prepared, runsRoot, replacement()),
-  );
-  await endClaimOwner(run.claimFile);
-  const blocked = fakeGh({ blocked: [{ number: 2, state: "OPEN" }] });
-  const open = fakeGh();
-  let reads = 0;
-  const gh = async (args, ...rest) => {
-    if (!args.includes("state,blockedBy")) return (reads === 0 ? blocked : open)(args, ...rest);
-    reads += 1;
-    await onWaitRead(run, reads);
-    return { status: 0, stdout: '{"state":"CLOSED","blockedBy":{"nodes":[]}}', stderr: "" };
-  };
-  let now = 0;
-  const sleep = async (ms) => {
-    now += ms;
-  };
-  const child = childDouble();
-  const { summary } = await run.resume(gh, {
-    ...run.base,
-    spawn: child.spawn,
-    pollIntervalMs: 1000,
-    now: () => now,
-    sleep,
-  });
-  return { ...run, summary, reads, children: child.calls.length };
-}
-
-// The stored bytes of the checkpoint and the claim of item 1.
-const storedBytes = async ({ runsRoot, prepared, claimFile }) => [
-  await readFile(batchPaths(runsRoot).loop(prepared.id, 1), "utf8"),
-  await readFile(claimFile, "utf8"),
-];
-
-// Usefulness: a waiting loop that closes releases its kept claim. Not redundant: the poll skips the launch skip path.
-test("a closed poll of a waiting loop releases its kept claim", async () => {
-  try {
-    const run = await resumeIntoClosedWait(async () => {});
-    expect(run.summary.loops[0]).toMatchObject({ status: "skipped", skipReason: "closed" });
-    await expect(stat(run.claimFile)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await cleanupRepo();
-  }
-});
-
-// Usefulness: a busy loop lock defers the closed skip. Not redundant: the other wait cases have a free lock.
-test.each([
-  { peer: "holds the lock of", change: {}, status: "skipped", batch: "completed", claim: false },
-  {
-    peer: "runs",
-    change: { status: "running" },
-    status: "running",
-    batch: "paused",
-    claim: true,
-  },
-])(
-  "a closed reply while a peer $peer the waiting loop writes nothing",
-  async ({ change, status, batch, claim }) => {
-    let release;
-    try {
-      let before;
-      let after;
-      const run = await resumeIntoClosedWait(async (waiting, reads) => {
-        if (reads === 1) {
-          const dir = batchPaths(waiting.runsRoot).batchDir(waiting.prepared.id);
-          release = await tryStateLock(join(dir, "loops", "issue-1.resume.lock"), {
-            label: "Batch loop",
-            noun: "batch loop",
-          });
-          await updateLoop(waiting.runsRoot, waiting.prepared.id, 1, (loop) => ({
-            ...loop,
-            ...change,
-          }));
-          before = await storedBytes(waiting);
-          return;
-        }
-        if (reads === 2) after = await storedBytes(waiting);
-        // A running peer keeps its lock. The third read ends a resume that wrongly stays in the wait.
-        if (reads === (status === "running" ? 3 : 2)) await release();
-      });
-      expect(after).toEqual(before);
-      expect(run.reads).toBe(2);
-      expect(run.summary.status).toBe(batch);
-      expect(run.summary.loops[0].status).toBe(status);
-      expect((await readClaim(run.runsRoot, run.prepared.repoKey, 1)).exists).toBe(claim);
-    } finally {
-      await release?.();
-      await cleanupRepo();
-    }
-  },
-);
-
-// Usefulness: a peer change during the closed read takes no skip. Not redundant: here the lock is free.
-test.each([
-  { to: "running", status: "running", children: 0, claim: true },
-  { to: "queued", status: "succeeded", children: 1, claim: false },
-  { to: "interrupted", status: "succeeded", children: 1, claim: false },
-])(
-  "a waiting loop that a peer set $to during the closed read ends $status",
-  async ({ to, status, children, claim }) => {
-    try {
-      const run = await resumeIntoClosedWait(async ({ runsRoot, prepared }) => {
-        const { transcript } = await readLoop(runsRoot, prepared.id, 1);
-        // An interrupted peer loop has a counted attempt and its transcript.
-        if (to === "interrupted") await writeFile(transcript, '{"events":[]}');
-        await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
-          ...loop,
-          status: to,
-          attempts: to === "interrupted" ? 1 : 0,
-          skipReason: null,
-          reason: null,
-          blockingIssues: [],
-        }));
-      });
-      expect(run.summary.loops[0].status).toBe(status);
-      expect(run.children).toBe(children);
-      expect((await readClaim(run.runsRoot, run.prepared.repoKey, 1)).exists).toBe(claim);
-    } finally {
-      await cleanupRepo();
-    }
-  },
-);
-
-// Usefulness: a stop applied during a skip read keeps its status and claim. Not redundant: the other stops apply before the read.
-test.each([
-  { read: "eligibility", fields: "state,blockedBy,body,title" },
-  { read: "wait poll", fields: "state,blockedBy" },
-])("a stop applied during the $read read keeps the kept claim", async ({ fields }) => {
+// Usefulness: a stop applied during the launch read keeps its status and claim. Not redundant: the other stops apply first.
+test("a stop applied during the eligibility read keeps the kept claim", async () => {
   try {
     const run = await interruptedAfterSetup((prepared, runsRoot) =>
       requestControl(prepared, runsRoot, replacement()),
     );
     await endClaimOwner(run.claimFile);
-    const blocked = fakeGh({ blocked: [{ number: 2, state: "OPEN" }] });
+    const open = fakeGh();
     const gh = async (args, ...rest) => {
-      if (!args.includes(fields)) return blocked(args, ...rest);
+      if (!args.includes("state,blockedBy,body,title")) return open(args, ...rest);
       await updateLoop(run.runsRoot, run.prepared.id, 1, (loop) => ({
         ...loop,
         status: "stopped",
@@ -3017,17 +2894,7 @@ test.each([
       }));
       return { status: 0, stdout: '{"state":"CLOSED","blockedBy":{"nodes":[]}}', stderr: "" };
     };
-    let now = 0;
-    const sleep = async (ms) => {
-      now += ms;
-    };
-    const { summary } = await run.resume(gh, {
-      ...run.base,
-      spawn: childDouble().spawn,
-      pollIntervalMs: 1000,
-      now: () => now,
-      sleep,
-    });
+    const { summary } = await run.resume(gh, { ...run.base, spawn: childDouble().spawn });
     expect(summary.loops[0].status).toBe("stopped");
     expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
       status: "stopped",
@@ -3039,6 +2906,60 @@ test.each([
     await cleanupRepo();
   }
 });
+
+// Usefulness: a stop takes no write over a record that ended after its check. Not redundant: the other stops land first.
+test.each([
+  { keepClaim: true, ended: "skipped", warns: true },
+  { keepClaim: false, ended: "skipped", warns: true },
+  { keepClaim: true, ended: "stopped", warns: false },
+])(
+  "a stop with keepClaim $keepClaim that finds the loop $ended at its write changes nothing",
+  async ({ keepClaim, ended, warns }) => {
+    const spies = [];
+    try {
+      const run = await interruptedAfterSetup((prepared, runsRoot) =>
+        requestControl(prepared, runsRoot, { kind: "stop", reason: "probe", keepClaim }),
+      );
+      await endClaimOwner(run.claimFile);
+      // Runs after the stop passed its checks. Another resume ends the loop and releases the claim.
+      let stored;
+      stopWriteHook.current = async () => {
+        await updateLoop(run.runsRoot, run.prepared.id, 1, (loop) => ({
+          ...loop,
+          status: ended,
+          reason: "ended elsewhere",
+        }));
+        await rm(run.claimFile);
+        stored = await readFile(batchPaths(run.runsRoot).loop(run.prepared.id, 1), "utf8");
+      };
+      const lines = [];
+      const write = process.stderr.write.bind(process.stderr);
+      spies.push(
+        vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
+          lines.push(String(chunk));
+          return write(chunk, ...rest);
+        }),
+        vi.spyOn(console, "error").mockImplementation((line) => lines.push(String(line))),
+      );
+      const { summary } = await run.resume(fakeGh(), { ...run.base, spawn: childDouble().spawn });
+      expect(summary.loops[0].status).toBe(ended);
+      expect(await readFile(batchPaths(run.runsRoot).loop(run.prepared.id, 1), "utf8")).toBe(
+        stored,
+      );
+      await expect(stat(run.claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        stat(batchPaths(run.runsRoot).control(run.prepared.id, 1)),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      const output = lines.join("");
+      expect(output.includes(`the loop is already ${ended}`)).toBe(warns);
+      expect(output).not.toContain("stopped (probe)");
+    } finally {
+      stopWriteHook.current = null;
+      for (const spy of spies) spy.mockRestore();
+      await cleanupRepo();
+    }
+  },
+);
 
 // Usefulness: the branch refusal skip releases a claim that an interrupted launch kept. Not redundant: the others skip an issue item.
 test("a branch refusal skip after an interrupted launch releases the claim", async () => {

@@ -1272,13 +1272,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return loop;
   };
 
-  const applyStopRequest = async (issue, request, patch = {}, { transcript } = {}) => {
-    await applyStopControl({
+  // `when` tests the stored record at the stop write. A refused stop writes nothing to that record.
+  const applyStopRequest = async (issue, request, patch = {}, { transcript, when = null } = {}) => {
+    const written = await applyStopControl({
       runsRoot,
       manifest,
       item: issue,
       request,
-      changeLoop,
+      changeLoop: (item, next, options) => changeLoop(item, next, { ...options, when }),
       initial: loops.get(issue) ?? null,
       patch,
       transcript,
@@ -1287,7 +1288,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     pendingDecisions.delete(issue);
     remaining.delete(issue);
     slots.delete(issue);
-    progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
+    if (when === null || written) {
+      progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
+      return;
+    }
+    const { status } = loops.get(issue);
+    if (status !== "stopped") {
+      logWarn(`control request for item ${issue}: the loop is already ${status}`);
+    }
   };
 
   const applyTaskRequest = async (issue, request, { relaunch = false, patch = {} } = {}) => {
@@ -1317,7 +1325,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (request.kind === "stop") {
       // Only a loop with no recorded child for the current attempt stores no report.
       const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
-      await applyStopRequest(issue, request, patch);
+      // A skip can end the loop after the caller checked it.
+      await applyStopRequest(issue, request, patch, {
+        when: (record) => !terminal(record.status),
+      });
     } else {
       await applyTaskRequest(issue, request, { relaunch, patch: ended ?? {} });
     }
@@ -2644,7 +2655,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     runsRoot,
     batchId: id,
     repo: prepared.repo,
-    repoKey: prepared.repoKey,
     gh,
     signal: controller.signal,
     issues: () => manifest.issues,

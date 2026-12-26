@@ -78,10 +78,12 @@ the same kept work tree is enough.
      batch take the item before the request applies. A malformed or unreadable request also keeps
      the claim. A `failed` retry releases its claim, because a resume drops a request for a
      `failed` loop. A request that arrives after this check is an accepted limit.
-   - A resume that ends a `queued` retry `skipped` releases its claim, because a `skipped` loop is
-     terminal.
+   - A launch that ends a `queued` retry `skipped` releases its claim, because a `skipped` loop is
+     terminal. A `queued` retry that goes to `waiting` keeps any claim that it holds. A wait poll
+     that ends it `skipped` leaves that claim, because the poll does not hold the loop lock.
    - An applied owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an
-     interrupt follows it.
+     interrupt follows it. A stop request that no child settles writes nothing over a terminal
+     record, so a `skipped` loop stays `skipped`.
    - A replaced task ends the retry. Its queued loop keeps the claim, also when an interrupt
      follows the replacement.
    - A failed GitHub or work tree read during an interrupt can end a queued retry `needs-owner`.
