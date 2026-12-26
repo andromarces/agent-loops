@@ -24,7 +24,7 @@ On Windows, Ctrl+Break and a closed console window ended `role dispatch` and the
 1. **Callers.** `role dispatch` and the headless command opt in with `consoleEvents`. `batch`, `test-slot`, `body-lock`, `harness-check`, and the other `role` operations register no listener for these events.
 2. **Platform.** The listeners exist on `win32` only. On POSIX, this decision registers no `SIGHUP` listener.
 3. **Ctrl+Break.** `SIGBREAK` counts as a SIGINT. The first of either event cancels the run, and a later one forces the exit, with the deferral of ADR 0036 while an evidence read runs. Ctrl+Break has no close deadline. The result and exit code are those of a SIGINT.
-4. **Console close.** `SIGHUP` runs the forced steps of ADR 0033 at once, also while an evidence read runs or an exit is deferred. It waits for no graceful cancel. The run signal aborts after the tree end and before the forced write. The abort starts a kill by execa of the same trees, so it follows the tree end. The write that the exit can wait for then sees an aborted run. Exit code 130.
+4. **Console close.** `SIGHUP` runs the forced steps of ADR 0033 at once, also while an evidence read runs or an exit is deferred. It waits for no graceful cancel. The run signal aborts after the tree end and before the forced write. The abort starts a kill by execa of the same trees, so it follows the tree end. While the exit waits for a write in flight, the run signal is already aborted. Exit code 130.
 5. **One path.** The events add no cleanup path. The function that removes the SIGINT listener removes these listeners too.
 6. **Text.** The log line of a forced exit names its event (`SIGBREAK` or `SIGHUP`). The forced steps write the error `Interrupted by SIGINT` for every event. A cancel reports the error of the canceled step: a `role dispatch` envelope of a canceled test command holds `test command canceled`, on Ctrl+Break as on Ctrl+C.
 7. SIGINT keeps its result, exit code, and log text on every platform.
@@ -37,7 +37,7 @@ UTC date. Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, PowerShell 7.6.
 
 - Each run used its own `conhost.exe` window with `pwsh` as the shell. A helper process attached to that console sent the event: `GenerateConsoleCtrlEvent` for Ctrl+C and Ctrl+Break, and `WM_CLOSE` to the window for a close.
 - The run held `--test-cmd "pnpm exec node tree.cjs"`, where `tree.cjs` starts three Node children, one of them detached. The test command tree has 7 processes: `cmd.exe` (the direct child), its `conhost.exe`, `pnpm.exe`, and four `node.exe`. None was in the process list of the probe console.
-- The driver recorded the pid, creation time, and command line of each process that it started and of each process under the probe console. It checked the tree 8 s after the event. The parent exit code and exit time came from a process handle. `AGENT_LOOP_KILL_LOG` named a new file for each run.
+- The driver recorded the pid, creation time, and command line of each process that it started and of each process that its snapshots found under the probe console, before and after the event. A process that ended before the first snapshot has no record. It checked the tree 8 s after the event. The parent exit code and exit time came from a process handle. `AGENT_LOOP_KILL_LOG` named a new file for each run.
 - The event under test was sent once, while the tree was live. `dispatch` means a `role dispatch --role reviewer` turn.
 
 | Product  | Entry    | Event      | Runs | Exit code    | Tree alive 8 s after | Longest event to exit | Test slot file |
