@@ -2,8 +2,15 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
-import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
+import {
+  batchPaths,
+  readLoop,
+  readManifest,
+  updateLoop,
+  updateManifest,
+} from "../../src/batch/store.mjs";
 import { resumeBatch } from "../../src/batch/cli.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
 import {
@@ -439,7 +446,11 @@ test("a missing or blank issue title falls back to the issue number", async () =
 // (ADR 0247, ADR 0249).
 test("a --worker-no-shell --worker-no-browser start stores both policies and passes them to the worker child", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { workerNoShell: true, workerNoBrowser: true });
+  const prepared = await preparedFor(repo, [1], {
+    workerNoShell: true,
+    workerNoBrowser: true,
+    noCopyLocalFiles: true,
+  });
   const child = childDouble();
   try {
     const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -452,9 +463,13 @@ test("a --worker-no-shell --worker-no-browser start stores both policies and pas
     expect(exitCode).toBe(0);
     expect(child.calls[0].args).toContain("--worker-no-shell");
     expect(child.calls[0].args).toContain("--worker-no-browser");
+    expect(child.calls[0].args).toContain("--no-copy-local-files");
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.settings.workerNoShell).toBe(true);
     expect(manifest.settings.workerNoBrowser).toBe(true);
+    expect(manifest.settings.noCopyLocalFiles).toBe(true);
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.settings.noCopyLocalFiles).toBe(true);
   } finally {
     await cleanupRepo();
   }
@@ -466,7 +481,11 @@ test("a --worker-no-shell --worker-no-browser start stores both policies and pas
 // (ADR 0247, ADR 0249).
 test("a resumed batch child receives the stored worker shell and browser policies", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { workerNoShell: true, workerNoBrowser: true });
+  const prepared = await preparedFor(repo, [1], {
+    workerNoShell: true,
+    workerNoBrowser: true,
+    noCopyLocalFiles: true,
+  });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const first = childDouble({ hold: true });
   const controller = new AbortController();
@@ -499,9 +518,11 @@ test("a resumed batch child receives the stored worker shell and browser policie
     expect(resumed.calls).toHaveLength(1);
     expect(resumed.calls[0].args).toContain("--worker-no-shell");
     expect(resumed.calls[0].args).toContain("--worker-no-browser");
+    expect(resumed.calls[0].args).toContain("--no-copy-local-files");
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.settings.workerNoShell).toBe(true);
     expect(manifest.settings.workerNoBrowser).toBe(true);
+    expect(manifest.settings.noCopyLocalFiles).toBe(true);
   } finally {
     await cleanupRepo();
   }
@@ -521,6 +542,7 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
     items,
     workerNoShell: true,
     workerNoBrowser: true,
+    noCopyLocalFiles: true,
   });
   const child = childDouble();
   try {
@@ -540,6 +562,50 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
     expect(reviewOnly.args).not.toContain("--worker-no-browser");
     expect(work.args).toContain("--worker-no-shell");
     expect(work.args).toContain("--worker-no-browser");
+    expect(reviewOnly.args).toContain("--no-copy-local-files");
+    expect(work.args).toContain("--no-copy-local-files");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: verifies a stored batch without the copy setting resumes with the copy on.
+test("a resume of a stored batch without the copy setting passes no flag", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { noCopyLocalFiles: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    await run;
+    await updateManifest(runsRoot, prepared.id, (manifest) => {
+      const { noCopyLocalFiles: _, ...settings } = manifest.settings;
+      return { ...manifest, settings };
+    });
+
+    const resumed = childDouble();
+    await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(resumed.calls[0].args).not.toContain("--no-copy-local-files");
   } finally {
     await cleanupRepo();
   }

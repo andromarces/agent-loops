@@ -68,8 +68,15 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 [adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced parts are decision 12's rule that a loop which ends on a nonzero headless exit gets no automatic retry, and alternative 6's rejection of automatic retry, for one loop whose last reviewer turn ends with a provider-safety refusal, a fallback reviewer is set, and that loop has not used it yet. Every other failed loop keeps decision 12, and every other decision, consequence, and alternative stays in force.
 
+Decision 2's accepted flag list and decision 4's optional child flag list are also partially
+superseded by
+[ADR 0332](0332-let-a-batch-turn-off-the-copy-of-local-files.md): each gains
+`--no-copy-local-files`.
+
 Every other decision, consequence, and acceptance check stays in force. The batch still never
 merges, approves, comments on, labels, force-pushes, resets, or deletes a branch.
+
+[adr/0332-let-a-batch-turn-off-the-copy-of-local-files.md](0332-let-a-batch-turn-off-the-copy-of-local-files.md) partially supersedes this ADR. The replaced parts are decision 2's list of accepted `batch start` flags and decision 4's optional child flag list, which each gain `--no-copy-local-files`. Every other decision, consequence, and acceptance check stays in force.
 
 ## Supersedes
 

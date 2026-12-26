@@ -272,6 +272,7 @@ export function parseBatchArgs(argv) {
     maxSteps: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    noCopyLocalFiles: false,
   };
   for (const role of ROLE_KINDS) {
     options[role] = null;
@@ -366,6 +367,9 @@ export function parseBatchArgs(argv) {
           break;
         case "--worker-no-browser":
           options.workerNoBrowser = true;
+          break;
+        case "--no-copy-local-files":
+          options.noCopyLocalFiles = true;
           break;
         default:
           return false;

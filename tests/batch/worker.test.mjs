@@ -586,3 +586,45 @@ test("parseWorkerTimeoutReport validates the IPC report shape", () => {
     expect(parseWorkerTimeoutReport(message), JSON.stringify(message)).toBeNull();
   }
 });
+
+// Usefulness: verifies the copy opt-out adds exactly one flag to the child of every item kind and
+// mode, review-only included, because a review-only child copies local files too.
+test("every child receives --no-copy-local-files and no other change", () => {
+  for (const kind of ["issue", "pr", "task"]) {
+    for (const mode of ["work-first", "review-first", "review-only"]) {
+      const options = {
+        loop: { remainingSteps: 5, kind, mode, pr: kind === "pr" ? 7 : null, head: "a" },
+        workTree: "C:/work",
+        transcript: "run.json",
+        maxSteps: 9,
+        resume: { continueFrom: null, pr: null },
+      };
+      const without = childArguments({ ...options, prepared });
+      const withFlag = childArguments({
+        ...options,
+        prepared: { ...prepared, noCopyLocalFiles: true },
+      });
+      expect(withFlag.filter((arg) => arg !== "--no-copy-local-files")).toEqual(without);
+      expect(withFlag).toHaveLength(without.length + 1);
+    }
+  }
+});
+
+// Usefulness: verifies a child without the copy opt-out keeps its exact arguments and order.
+test("a child without the copy opt-out keeps its exact arguments", () => {
+  for (const setting of [{}, { noCopyLocalFiles: false }]) {
+    const args = childArguments({
+      prepared: { ...prepared, workerNoShell: true, workerNoBrowser: true, ...setting },
+      loop: { remainingSteps: 5, kind: "issue", task: "work" },
+      workTree: "C:/work",
+      transcript: "run.json",
+      maxSteps: 9,
+      resume: { continueFrom: "run.json", pr: 7 },
+    });
+    const expected =
+      "--orchestrator codex --worker claude --reviewer agy --cwd C:/work --task work " +
+      "--max-steps 9 --transcript run.json --require-accept --timeout 60 --worker-no-shell " +
+      "--worker-no-browser --continue-from run.json --pr 7 --require-ci 7";
+    expect(args).toEqual(expected.split(" "));
+  }
+});

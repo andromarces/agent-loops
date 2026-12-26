@@ -135,6 +135,8 @@ export function childArguments({
   if (mode !== "review-only" && prepared.workerNoBrowser === true) {
     args.push("--worker-no-browser");
   }
+  // Every child copies local files, a review-only child included (ADR 0332).
+  if (prepared.noCopyLocalFiles === true) args.push("--no-copy-local-files");
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
   if (
     mode !== "review-only" &&

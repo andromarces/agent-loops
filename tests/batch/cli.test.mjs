@@ -1582,6 +1582,19 @@ test("a resume takes no --worker-no-shell", async () => {
   expect(code).toBe(2);
 });
 
+// Usefulness: verifies a resume keeps the stored copy opt-out, reads a state without it as copy on,
+// and takes no settings flag for it.
+test("a resume keeps the stored copy opt-out and takes no --no-copy-local-files", async () => {
+  const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
+  const settings = { loops: 1, maxSteps: 5 };
+  const stored = { settings: { ...settings, noCopyLocalFiles: true } };
+  expect(storedBatchSettings(stored).noCopyLocalFiles).toBe(true);
+  expect(storedBatchSettings({ settings }).noCopyLocalFiles).toBe(false);
+  const { code, err } = await runQuiet(["resume", "--batch", "known", "--no-copy-local-files"]);
+  expect(code).toBe(2);
+  expect(err.flat().join("\n")).toContain("Unknown argument: --no-copy-local-files");
+});
+
 // Usefulness: verifies a resume rebuilds the worker browser policy from the stored batch settings
 // and refuses a settings flag, so a resumed batch keeps the stored value and cannot change it
 // (ADR 0249).
