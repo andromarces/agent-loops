@@ -7,6 +7,7 @@ import {
   assertWritableDirectory,
   parseBatchArgs,
   prepareBatch,
+  prepareRepository,
   refuseRootInGitWorkTree,
   workTreeEntries,
 } from "../../src/batch/args.mjs";
@@ -868,12 +869,25 @@ function baseRunner({ symbolic = {}, revision = {} }) {
   };
 }
 
+/** The shared base reads with the string-returning reader of a batch, with no Git process. */
 async function preparedWith(replies) {
-  const { main } = await sharedBatchRepo();
+  const repo = await canonicalPath(await mkdtemp(join(tmpdir(), "batch-base-read-")));
   const runner = baseRunner(replies);
-  return prepareBatch(args({ repo: main }), {
-    gitRun: (command, cwd) => gitOrThrow(command, cwd, { runner }),
-  });
+  const gitRun = (command, cwd) => gitOrThrow(command, cwd, { runner });
+  try {
+    return await prepareRepository({
+      options: {},
+      repo,
+      entries: [{ path: repo, bare: false }],
+      readText: gitRun,
+      gitRun,
+      noun: "batch",
+      defaultRoot: `${repo}-batch`,
+      rootError: "throw",
+    });
+  } finally {
+    await removePath(repo);
+  }
 }
 
 // Usefulness: issue #2614 refuses a batch start whose default-branch read gave no answer, so no
@@ -890,7 +904,8 @@ test.each([
   });
 });
 
-// Usefulness: issue #2614 keeps the named default branch, and `main` for a completed missing ref.
+// Usefulness: issue #2614 keeps the named default branch, and `main` when a completed read reports
+// no symbolic `refs/remotes/origin/HEAD`.
 test("a completed default-branch read selects the base", async () => {
   await expect(preparedWith({})).resolves.toMatchObject({ base: "trunk" });
   await expect(preparedWith({ symbolic: { exitCode: 1, stdout: "" } })).resolves.toMatchObject({
@@ -898,7 +913,8 @@ test("a completed default-branch read selects the base", async () => {
   });
 });
 
-// Usefulness: issue #2614 proves that Git's own missing `origin/HEAD` reply still selects `main`.
+// Usefulness: issue #2614 keeps `main` for a repository with no `origin/HEAD`. One real
+// end-to-end run, because only Git shows the exit code of its quiet read.
 test("a repository with no origin HEAD uses the base main", async () => {
   const repo = await createTempRepo();
   try {

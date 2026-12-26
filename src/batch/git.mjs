@@ -80,9 +80,19 @@ export async function gitOrThrow(args, cwd, { signal = null, runner } = {}) {
   return result.stdout;
 }
 
-/** The registered work trees of the repository at `repo`. `runner` is a test seam. */
-export async function readRegisteredWorkTrees(repo, { runner } = {}) {
-  const read = (args) => gitOrThrow(args, repo, { runner });
+/**
+ * The registered work trees of the repository at `repo`. `run` executes each Git command and
+ * returns its result. `runner` is a test seam of the default `run`.
+ */
+export async function readRegisteredWorkTrees(
+  repo,
+  { runner, run = (args, cwd) => git(args, cwd, { runner }) } = {},
+) {
+  const read = async (args) => {
+    const result = await run(args, repo);
+    if (isFailedRead(result)) throw gitExitError(args, result);
+    return result.stdout;
+  };
   const stdout = await readWorkTreeList(
     () => read(["worktree", "list", "--porcelain", "-z"]),
     () => read(["version"]),
@@ -209,9 +219,9 @@ export async function branchCheckedOutElsewhere(
  * is created later; an existing branch at the head or behind it is used, with a fast-forward in the
  * second case. A branch with commits the frozen head lacks, or one checked out in another work
  * tree, is refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the
- * loop's kept checkout, which a setup retry accepts as its own. `run` executes every command but
- * the work tree list read and returns its result, so a caller can interleave another command
- * between the fetch and the head read. A timed-out command, also with exit 0 or 1, or an exit code
+ * loop's kept checkout, which a setup retry accepts as its own. `run` executes every command and
+ * returns its result, so a caller can interleave another command between the fetch and the head
+ * read. A timed-out command, also with exit 0 or 1, or an exit code
  * that answers nothing throws a read failure without a skip code. The delete waits for the packed-refs lock within `core.packedRefsTimeout`; a delete that
  * still fails logs one warning that names the ref and its exit code, and leaves the plan outcome
  * unchanged.
@@ -274,7 +284,7 @@ export async function planPrWorkTree({
     throw error;
   }
   const target = `refs/heads/${branch}`;
-  const entries = await readRegisteredWorkTrees(repo);
+  const entries = await readRegisteredWorkTrees(repo, { run });
   if (await branchCheckedOutElsewhere(entries, branch, ownWorkTree)) {
     throw prBranchError(
       "pr-branch-checked-out",

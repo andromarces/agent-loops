@@ -158,15 +158,22 @@ function gitError(noun, result) {
  * merged cleanly. A conflict aborts its merge and continues with the next head. A failed or
  * timed-out fetch or head read records an error for that head and merges nothing for it. A
  * timed-out merge is not a conflict: it is aborted and recorded as an error, as is a failed read
- * of the conflicted paths.
+ * of the conflicted paths. After a timed-out merge or merge abort, which can leave a commit, a
+ * lock, or a half-merged index, each later head records an error and is not merged.
  */
 async function mergeHeads({ workTree, order, signal, label, runner, headRunner }) {
   const merges = [];
   let clean = true;
+  let blocked = null;
   for (const pr of order) {
     if (signal?.aborted) {
       clean = false;
       break;
+    }
+    if (blocked !== null) {
+      merges.push({ pr, head: null, conflicts: [], error: blocked });
+      logWarn("trial merge " + label + ": pull request " + pr + ": " + blocked);
+      continue;
     }
     const ref = "refs/pull/" + pr + "/head";
     const fetched = await git(["fetch", "--no-tags", "--refmap=", "origin", ref], workTree, {
@@ -205,8 +212,12 @@ async function mergeHeads({ workTree, order, signal, label, runner, headRunner }
     const unmerged = merged.timedOut
       ? { paths: [], error: null }
       : await conflictedPaths(workTree, runner);
-    await git(["merge", "--abort"], workTree, { runner });
+    const aborted = await git(["merge", "--abort"], workTree, { runner });
     clean = false;
+    if (merged.timedOut || aborted.timedOut) {
+      const step = merged.timedOut ? "merge" : "merge abort";
+      blocked = "not merged because the " + step + " of pull request " + pr + " timed out";
+    }
     const conflicts = unmerged.paths;
     if (conflicts.length > 0) {
       merges.push({ pr, head, conflicts });
@@ -265,11 +276,12 @@ async function runTests(options) {
 
 /** The folder and registration state. A failed read reports an error and counts as remaining. */
 async function trialWorkTreeState(repo, workTree, deps) {
+  const runner = deps?.gitRunner;
   try {
     const identity = await pathIdentity(workTree);
     const list = deps?.listWorkTrees
       ? await deps.listWorkTrees(repo)
-      : await git(["worktree", "list", "--porcelain"], repo);
+      : await git(["worktree", "list", "--porcelain"], repo, { runner });
     if (list.timedOut || list.exitCode !== 0 || list.stdout.trim() === "") {
       const reason = list.timedOut
         ? "git worktree list timed out"
@@ -330,9 +342,10 @@ async function addOwnerWrite(path) {
  */
 async function removeTrialWorkTree(repo, workTree, deps) {
   let cleanupError = null;
+  const runner = deps?.gitRunner;
   try {
-    await git(["worktree", "remove", "--force", workTree], repo);
-    await git(["worktree", "prune"], repo);
+    await git(["worktree", "remove", "--force", workTree], repo, { runner });
+    await git(["worktree", "prune"], repo, { runner });
   } catch (err) {
     logWarn("trial merge: the work tree removal failed: " + (err?.message ?? err));
   }
@@ -346,7 +359,7 @@ async function removeTrialWorkTree(repo, workTree, deps) {
       logWarn("trial merge: the directory removal failed: " + (err?.message ?? err));
     }
     try {
-      await git(["worktree", "prune"], repo);
+      await git(["worktree", "prune"], repo, { runner });
     } catch (err) {
       logWarn("trial merge: the work tree prune failed: " + (err?.message ?? err));
     }

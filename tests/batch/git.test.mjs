@@ -690,15 +690,20 @@ test("a timed-out call of gitOrThrow throws with its timeout state", async () =>
   await expect(run({ stdout: "clean" })).resolves.toBe("clean");
 });
 
+const HEAD = "a".repeat(40);
+const LOCAL = "b".repeat(40);
+
 /** A `planPrWorkTree` runner that answers every command in process, with `late` replies on top. */
 function planRunner(late = {}) {
   const replies = {
-    head: { stdout: headB },
-    local: { stdout: mainHead },
+    head: { stdout: HEAD },
+    local: { stdout: LOCAL },
+    list: { stdout: "worktree /repo\0branch refs/heads/main\0\0" },
   };
   return async (args) => {
     let key = "head";
     if (args[0] === "fetch") key = "fetch";
+    else if (args[0] === "worktree") key = "list";
     else if (args[0] === "merge-base") key = "ancestor";
     else if (args.includes("update-ref")) key = "delete";
     else if (args.includes("--quiet")) key = "local";
@@ -708,9 +713,9 @@ function planRunner(late = {}) {
 
 const plan = (late) =>
   planPrWorkTree({
-    repo: seedRepo,
-    branch: "no-such-branch",
-    head: headB,
+    repo: "repo",
+    branch: "feature",
+    head: HEAD,
     number: 2,
     run: planRunner(late),
   });
@@ -719,16 +724,14 @@ const plan = (late) =>
 // timed-out ancestor read from reading as `pr-branch-diverged`, also when either reports exit 1.
 test.each([
   ["fetch", { exitCode: 0 }],
-  ["head", { exitCode: 0, stdout: "HEAD" }],
+  ["head", { exitCode: 0 }],
+  ["list", { exitCode: 0 }],
   ["local", { exitCode: 0 }],
   ["local", { exitCode: 1 }],
   ["ancestor", { exitCode: 0 }],
   ["ancestor", { exitCode: 1 }],
 ])("a timed-out pull request plan %s read throws, %o", async (key, reply) => {
-  const stdout = reply.stdout === "HEAD" ? { stdout: headB } : {};
-  const error = await plan({ [key]: { ...reply, ...stdout, timedOut: true } }).catch(
-    (caught) => caught,
-  );
+  const error = await plan({ [key]: { ...reply, timedOut: true } }).catch((caught) => caught);
 
   expect(error.message).toMatch(/^git [a-z-]+ failed: timed out$/);
   expect(error.code).toBeUndefined();
@@ -738,8 +741,8 @@ test.each([
 // read failure for any other exit code.
 test("a completed pull request plan read keeps its answer", async () => {
   await expect(plan()).resolves.toEqual({
-    fetched: headB,
-    localHead: mainHead,
+    fetched: HEAD,
+    localHead: LOCAL,
     fastForward: true,
   });
   await expect(plan({ local: { exitCode: 1, stdout: "" } })).resolves.toMatchObject({
@@ -796,4 +799,26 @@ test("a timed-out work tree removal keeps the directory", async () => {
   await expect(remove(true)).resolves.toMatchObject({ removed: false });
   expect(await pathIdentity(root)).not.toBe(null);
   await expect(remove(false)).resolves.toEqual({ removed: true, reason: null });
+});
+
+// Usefulness: issue #2614 fails a loop work tree creation whose `worktree add` wrote the tree and
+// then reported a timeout with exit 0.
+test("a timed-out work tree add fails a loop work tree creation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-loop-add-"));
+  scenarioDirs.push(root);
+  const workTree = join(root, "tree");
+
+  const created = createLoopWorkTree(
+    { repo: root, base: "main", workTree, branch: "loop" },
+    {
+      runner: async (_file, args) => {
+        if (args[0] !== "worktree") return { ...GOOD, stdout: HEAD };
+        await mkdir(workTree);
+        return { ...GOOD, timedOut: true };
+      },
+    },
+  );
+
+  await expect(created).rejects.toThrow("git worktree failed: timed out");
+  expect(await pathIdentity(workTree)).not.toBe(null);
 });

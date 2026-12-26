@@ -357,7 +357,8 @@ test.each([
   await expect(auditWith({ [command]: reply })).rejects.toMatchObject({ message, usage: true });
 });
 
-// Usefulness: issue #2614 keeps the named default branch, and `main` for a completed missing ref.
+// Usefulness: issue #2614 keeps the named default branch, and `main` when a completed read reports
+// no symbolic `refs/remotes/origin/HEAD`.
 test("a completed default-branch read selects the audit base", async () => {
   await expect(auditWith()).resolves.toMatchObject({ base: "trunk" });
   await expect(auditWith({ "symbolic-ref": { exitCode: 1, stdout: "" } })).resolves.toMatchObject({
