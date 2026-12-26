@@ -630,10 +630,10 @@ export function repoKey(repo) {
 /**
  * Resolves the main work tree, base branch, base revision, work-tree root, and key shared by a
  * batch and an audit. `readText` returns stdout, and `gitRun` runs the work-tree-root check. Both
- * keep each caller's runner. A `readText` error holds `exitCode` and `timedOut`. With no
- * `options.base`, the base is the branch of `origin/HEAD`, or `main` only when a completed read
- * reports no symbolic `refs/remotes/origin/HEAD`. Any other failure of that read is a usage
- * refusal.
+ * keep each caller's runner. A `readText` error holds `exitCode`, and `timedOut` after a timeout.
+ * With no `options.base`, the base is the branch of `origin/HEAD`, or `main` only when a
+ * completed read reports no symbolic `refs/remotes/origin/HEAD`. Any other failure of that read is
+ * a usage refusal.
  */
 export async function prepareRepository({
   options,

@@ -621,8 +621,8 @@ test("a timed-out merge abort stops the group", async () => {
   expect(result.commands.filter((line) => /(refs\/pull\/|head-)12/.test(line))).toEqual([]);
 });
 
-// Usefulness: a completed conflict with a completed abort still tries the next head, so only a
-// timeout stops a group.
+// Usefulness: a completed conflict with a completed abort still tries the next head, so a
+// completed conflict stops no later head.
 test("a completed conflict still merges the next head", async () => {
   const result = await fakeTrialMerge([11, 12], onMerge(11, { exitCode: 1 }));
 

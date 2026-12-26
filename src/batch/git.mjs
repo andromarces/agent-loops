@@ -221,10 +221,11 @@ export async function branchCheckedOutElsewhere(
  * tree, is refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the
  * loop's kept checkout, which a setup retry accepts as its own. `run` executes every command and
  * returns its result, so a caller can interleave another command between the fetch and the head
- * read. A timed-out command, also with exit 0 or 1, or an exit code
- * that answers nothing throws a read failure without a skip code. The delete waits for the packed-refs lock within `core.packedRefsTimeout`; a delete that
- * still fails logs one warning that names the ref and its exit code, and leaves the plan outcome
- * unchanged.
+ * read. A fetch or read (the ref read, the work tree list, the local head, and the ancestor read)
+ * that times out, also with exit 0 or 1, or that ends with an exit code that answers nothing throws
+ * a read failure without a skip code. The delete waits for the packed-refs lock within
+ * `core.packedRefsTimeout`. It logs one warning that names the ref and its exit code when that code
+ * is not 0, and leaves the plan outcome unchanged.
  * @returns {Promise<{ fetched: string, localHead: string | null, fastForward: boolean }>}
  */
 export async function planPrWorkTree({

@@ -290,11 +290,12 @@ async function forkAdrFiles(gh, repo, gitRun, signal) {
  * `skipAdr` list holds numbers to leave unused: each assigned number advances past every listed
  * number, consecutive ones included, without raising the highest; a number at or below the highest
  * has no effect. A failed fetch, ref
- * list, tree read, repository location, list read, or temporary-ref removal, or a timed-out Git
- * read or fetch, also with exit 0, throws a usage error that names the read, before any state write, and holds no raw stderr or absolute path. A failed
- * removal after a cancel logs one warning that names the leftover ref and keeps the cancel. A
- * `gh` runner is required for the fork read; a direct caller that passes none keeps the
- * remote-branch reading only.
+ * list, tree read, repository location, or list read, a timed-out Git read or fetch, also with
+ * exit 0, or a nonzero or absent exit code of a temporary-ref removal throws a usage error that
+ * names the failed read or the leftover ref, before any state write, and holds no raw stderr or
+ * absolute path. Such a removal failure after a cancel logs one warning that names the leftover
+ * ref and keeps the cancel. A `gh` runner is required for the fork read; a direct caller that
+ * passes none keeps the remote-branch reading only.
  * @returns {Promise<Map<number|string, number>>}
  */
 export async function reserveAdrNumbers({

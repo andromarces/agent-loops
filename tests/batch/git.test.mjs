@@ -738,7 +738,7 @@ test.each([
 });
 
 // Usefulness: issue #2614 keeps exit 1 as the missing-branch and diverged answers, and throws a
-// read failure for any other exit code.
+// read failure for any other nonzero exit code.
 test("a completed pull request plan read keeps its answer", async () => {
   await expect(plan()).resolves.toEqual({
     fetched: HEAD,
