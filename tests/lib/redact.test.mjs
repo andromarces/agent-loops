@@ -708,6 +708,12 @@ test.each([
     `${TRIMMED}\n`,
     "[redacted:B_TOKEN]",
   ],
+  [
+    "a later value trims to the same text",
+    { A_TOKEN: `${TRIMMED}\n`, B_TOKEN: `  ${TRIMMED}\n` },
+    TRIMMED,
+    "[redacted:A_TOKEN]",
+  ],
 ])("another variable keeps its marker when %s", (_name, env, text, expected) => {
   expect(redactEnvSecrets(`x ${text} y`, env) === `x ${expected} y`).toBe(true);
 });

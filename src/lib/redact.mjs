@@ -129,15 +129,15 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
     }
   }
   // ADR 0361: a caller can trim text, so a value that ends in a line break also matches without its
-  // outer white space. These forms follow every complete form, so no variable loses a form that it
-  // owns. A form that a marker holds is not added.
+  // outer white space. `findRuns` gives such a hit inside a complete value no name, so no variable
+  // loses its marker. A form that a marker holds is not added.
   const markerNames = [...new Set(owners.values())];
   const trimmedOwners = new Map();
   for (const [name, value] of endsInBreak) {
     if (value.length < MIN_SECRET_LENGTH) continue;
     for (const form of formsOf(value)) {
-      const taken = owners.has(form) || trimmedOwners.has(form);
-      if (!taken && !markerNames.some((other) => `[redacted:${other}]`.includes(form))) {
+      const held = markerNames.some((other) => `[redacted:${other}]`.includes(form));
+      if (!held && !trimmedOwners.has(form)) {
         trimmedOwners.set(form, name);
       }
     }

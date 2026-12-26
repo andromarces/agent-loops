@@ -24,7 +24,7 @@ A caller can trim a child text before it redacts it. The batch `git()` call trim
 
 1. **A second form.** For a secret-named value that ends in LF or CR, the redaction also matches the value without its leading and trailing white space. The JSON-escaped form of that text matches too. The complete value still matches.
 2. **The minimum applies to the matched text.** A second form shorter than 8 characters is not matched.
-3. **Complete values come first.** A second form is added only when no variable owns that text. A second form inside a complete value adds no name to its marker.
+3. **Complete values come first.** A second form inside a complete value adds no name to its marker. The first variable in the environment owns a second form that two values share.
 4. **A marker is not a secret.** A second form that the marker of a secret-named variable holds is not added.
 
 ## Consequences
