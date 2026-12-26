@@ -423,6 +423,38 @@ test.each([
   });
 });
 
+// Usefulness: acceptance (#2588) — a close ends the live trees before the abort, so the kill of the
+// abort does not compete with the tree end, and aborts before the write. Not redundant: no other test
+// observes the order of the forced steps.
+test("SIGHUP ends the live trees before it aborts the run and writes", async () => {
+  const order = [];
+  let release;
+  const run = new Promise((resolve) => {
+    release = resolve;
+  });
+  // A live run without a process: the tree end reads `nodeChildProcess` on Windows and calls `kill`
+  // on POSIX, and the exit state keeps Windows from a real `taskkill`.
+  const nodeChildProcess = () => {
+    order.push("tree end");
+    return { pid: 4242, exitCode: 0, signalCode: null };
+  };
+  Object.defineProperty(run, "nodeChildProcess", { get: nodeChildProcess });
+  killTreeOnExit(Object.assign(run, { pid: 4242, kill: () => order.push("tree end") > 0 }));
+  try {
+    const onForceExit = () => {
+      order.push("write");
+    };
+    await withConsoleEvents({ onForceExit }, ({ controller }) => {
+      controller.signal.addEventListener("abort", () => order.push("abort"));
+      process.emit("SIGHUP");
+      expect(order).toEqual(["tree end", "abort", "write"]);
+    });
+  } finally {
+    release();
+    await run;
+  }
+});
+
 // Usefulness: acceptance (#2588) — a close after a cancel, also during a deferred exit, runs the
 // forced steps once. Not redundant: it covers the deferred-exit timer, which must not run them again.
 test.each([
@@ -437,10 +469,12 @@ test.each([
       for (let sent = 0; sent < interrupts; sent += 1) process.emit("SIGINT");
       expect(exit).not.toHaveBeenCalled();
       process.emit("SIGHUP");
-      await vi.advanceTimersByTimeAsync(6000);
-      end();
       expect(onForceExit).toHaveBeenCalledTimes(1);
       expect(exit).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(onForceExit).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledTimes(1);
+      end();
     });
   } finally {
     vi.useRealTimers();

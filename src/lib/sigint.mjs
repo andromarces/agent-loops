@@ -105,6 +105,9 @@ export function cancelOnSigInt(
     force.abort();
     endCommandTrees();
     killLiveTrees();
+    // Only a close arrives with a live signal. The abort follows the tree end, because it starts an
+    // asynchronous kill of the same trees, and precedes the write, so a waited write starts no child.
+    controller.abort();
     let pending;
     try {
       pending = onForceExit?.();
@@ -145,10 +148,7 @@ export function cancelOnSigInt(
   const listeners = { SIGINT: () => interrupt("second SIGINT") };
   if (consoleEvents && platform === "win32") {
     listeners.SIGBREAK = () => interrupt("SIGBREAK");
-    listeners.SIGHUP = () => {
-      cancel();
-      forceExit("SIGHUP");
-    };
+    listeners.SIGHUP = () => forceExit("SIGHUP");
   }
   for (const [name, listener] of Object.entries(listeners)) process.on(name, listener);
   let cancelTimer = null;
