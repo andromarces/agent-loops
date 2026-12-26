@@ -522,7 +522,8 @@ export async function appendSharedBody({
   for (const line of rereadLines) {
     rereadCounts.set(line, (rereadCounts.get(line) ?? 0) + 1);
   }
-  // An appended separator never stands in for a lost empty line of the first read.
+  // When the re-read holds the row of an appended separator, the separator matches no empty line
+  // after both the last copy of that row and the last line that the written lines lack (ADR 0335).
   const separators = survivingSeparators([...bodyLines, ...added], bodyLines.length, rereadLines);
   if (separators > 0) rereadCounts.set("", rereadCounts.get("") - separators);
   const firstSeen = new Map();

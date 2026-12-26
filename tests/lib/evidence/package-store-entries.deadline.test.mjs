@@ -136,7 +136,7 @@ afterEach(async () => {
 });
 
 // Usefulness: verifies requirement "the read stops at its time bound" (issue #1045): after the
-// bound the traversal itself ends, so no file system call starts once the snapshot has returned.
+// bound the traversal itself ends, so only a handle close can start once the snapshot has returned.
 test("the traversal starts no file system call after the time bound", async () => {
   expect(await snapshotPackageStore({ cwd, boundMs: 0 })).toBeNull();
   const atReturn = calls.count;
@@ -165,8 +165,8 @@ test("a read inside the bound lists every version directory", async () => {
 });
 
 // Usefulness: verifies requirement "no file system call may start after the bound" (issue #1045)
-// for the call that resolves the store: a call that is slow past the bound must not be followed
-// by another call.
+// for the call that resolves the store: a call that is slow past the bound must be followed
+// by no call but its handle close.
 test("no call starts after a slow read of the recorded store file outlasts the bound", async () => {
   calls.slowPath = join(cwd, "node_modules", ".modules.yaml");
   await snapshotPackageStore({ cwd, boundMs: 20 });

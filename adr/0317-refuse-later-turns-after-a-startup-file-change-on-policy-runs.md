@@ -29,8 +29,8 @@ ADR 0243 leaves operator-installed hooks out of the policy. Switching off all op
 ## Decision
 
 1. **One immutable baseline per policy run.** A run that sets `--worker-no-shell` or `--worker-no-browser` captures one SHA-256 fingerprint of the startup paths after the runtime finishes its own start-time work-tree writes (such as copying ignored local files into a linked work tree) and before its first agent process, then stores it once in `startupFileGuard`:
-   - Interactive (`role dispatch`): inside `applyInitSideEffects` after copying ignored local files and before archiving the prior state, publishing the session entry, writing `state.json`, or charging a step.
-   - Headless and batch (`src/cli.mjs` and `src/runtime.mjs`): inside `runLoop()` after `copyIntoWorkTree` and before the first agent process, persisted strictly via `onStartupFileGuardInit` into the transcript write before the first agent process (outside every mutation check) only when `--transcript` is set. Without `--transcript` the baseline stays in memory, and such a run cannot be continued.
+   - Interactive (`role dispatch`): inside `applyInitSideEffects` after any copy of ignored local files and before archiving the prior state, publishing the session entry, writing `state.json`, or charging a step.
+   - Headless and batch (`src/cli.mjs` and `src/runtime.mjs`): inside `runLoop()` after any `copyIntoWorkTree` call and before the first agent process, persisted strictly via `onStartupFileGuardInit` into the transcript write before the first agent process (outside every mutation check) only when `--transcript` is set. Without `--transcript` the baseline stays in memory, and such a run cannot be continued.
    - When that initial read or write fails, the run does not start and no step is charged.
    - The baseline never changes and is never cleared.
 2. **Compare directly before every agent process.**

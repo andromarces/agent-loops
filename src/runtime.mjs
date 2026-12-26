@@ -294,7 +294,7 @@ export async function runLoop(options) {
     }
   }
 
-  // Capture the immutable startup-file baseline after copying ignored local files and before the
+  // Capture the immutable startup-file baseline after any copy of ignored local files and before the
   // first agent process, outside every mutation check (ADR 0317).
   const getCopilotSessionIds = () =>
     [orchestrator, worker, reviewer]

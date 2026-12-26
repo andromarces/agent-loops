@@ -4,13 +4,13 @@
 
 partially-superseded
 
-The superseded parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable` ([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)), and decision 5's sentence that a `task` field "replaces the task template for that item only", which read as verbatim text ([ADR 0165](0165-render-task-placeholders-in-a-per-item-task-text.md)). Every other part of decisions 4 and 5, and every other decision, consequence, and acceptance check stays in force.
+The superseded parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable` ([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)), and decision 5's sentence that a `task` field "replaces the task template for that item only", which read as verbatim text ([ADR 0165](0165-render-task-placeholders-in-a-per-item-task-text.md)). They also include the `--require-ci` end of a task item in decision 5, acceptance check 12, and owner decision 3, on a resumed attempt that gets its pull request from the batch, only when the gate read returns `rulesets-unreadable` ([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)). Every other part of decisions 4 and 5, and every other decision, consequence, and acceptance check stays in force.
 
 ## Superseded by
 
-[adr/0165-render-task-placeholders-in-a-per-item-task-text.md](0165-render-task-placeholders-in-a-per-item-task-text.md) partially supersedes this ADR. The replaced part is decision 5's sentence that a `task` field "replaces the task template for that item only", which `taskTextFor` read as verbatim text. A per-item `task` now renders `{issue}`, `{title}`, `{branch}`, and `{repo}`, and refuses an unknown placeholder before any state write. Every other sentence of decision 5 stays in force.
+[adr/0165-render-task-placeholders-in-a-per-item-task-text.md](0165-render-task-placeholders-in-a-per-item-task-text.md) partially supersedes this ADR. The replaced part is decision 5's sentence that a `task` field "replaces the task template for that item only", which `taskTextFor` read as verbatim text. A per-item `task` now renders `{issue}`, `{title}`, `{branch}`, and `{repo}`, and refuses an unknown placeholder before any state write. This entry replaces no other part.
 
-[adr/0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) partially supersedes this ADR. The replaced parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable`: the child gets `--compare-head <n>`, with no `--pr` and no `--require-ci`. Both flags stay on every other result of the gate read. This entry replaces no other part.
+[adr/0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) partially supersedes this ADR. The replaced parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable`: the child gets `--compare-head <n>`, with no `--pr` and no `--require-ci`. Both flags stay on every other result of the gate read. The replaced parts also include the `--require-ci` end of a task item in decision 5, acceptance check 12, and owner decision 3, for a resumed attempt that gets its pull request from the batch, only on `rulesets-unreadable`: the child gets `--compare-head <n>` and ends through the head compare. This entry replaces no other part.
 
 ## Supersedes
 
@@ -146,7 +146,7 @@ A task item carries its own text. In `work-first` and `review-first`, it runs on
 `batch/<batch id>/task-<id>` in `task-<id>`, pushes that branch, and opens one pull request whose
 body states the task and holds no closing keyword. The loop is gated with `--pr` and
 `--require-ci` once that pull request exists, so reconciliation, resume, and cleanup work as for
-an issue. A `task` field on any item replaces the task template for that item only.
+an issue. Partially superseded by [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) when the gate read returns `rulesets-unreadable`: a resumed attempt that gets the pull request from the batch gets `--compare-head <n>` in place of both flags. Exception: a pull request that the runtime leaves undeclared on that result is compared at finish ([ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)). A `task` field on any item replaces the task template for that item only.
 
 ### 6. Eligibility is per item kind
 
@@ -205,7 +205,7 @@ identity, and how a parent turns a mixed request into items.
 11. A task item runs on branch `batch/<batch id>/task-<id>` in work tree `task-<id>`. A missing,
     malformed, or duplicate id exits 2 before any state write.
 12. A task item in `work-first` opens a pull request with no closing keyword and ends through
-    `--require-ci` for that pull request.
+    `--require-ci` for that pull request. Partially superseded by [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) when the gate read returns `rulesets-unreadable`: a resumed attempt that gets the pull request from the batch gets `--compare-head <n>` in place of that gate. Exception: a pull request that the runtime leaves undeclared on that result is compared at finish ([ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)).
 13. A `review-only` item ends `succeeded` after its reviewer turn, and its report names the
     verdict, including a `reject`.
 14. A pull request item whose head is in another repository runs in `review-only`, and is skipped
@@ -258,7 +258,7 @@ identity, and how a parent turns a mixed request into items.
 2. **Free-text task identity.** The skill makes a short unique slug `id`. A missing, malformed, or
    duplicate id exits 2 before any state write.
 3. **Free-text task delivery.** In `work-first` and `review-first`, a task pushes its branch and
-   opens a pull request with no closing keyword, then ends through `--require-ci`.
+   opens a pull request with no closing keyword, then ends through `--require-ci`. Partially superseded by [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) when the gate read returns `rulesets-unreadable`: a resumed attempt that gets the pull request from the batch gets `--compare-head <n>` in place of that gate. Exception: a pull request that the runtime leaves undeclared on that result is compared at finish ([ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)).
 4. **`review-only` result.** It ends `succeeded` after the reviewer turn, and the report records
    the verdict and findings. A `reject` is information, not a failure.
 5. **A pull request head in another repository.** It runs in `review-only`, and is skipped as
@@ -284,4 +284,5 @@ Andro Marces
 - [Implementation: batch eligibility](../src/batch/eligibility.mjs)
 - [Implementation: batch command and settings](../src/batch/cli.mjs)
 - [ADR 0186: Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)
+- [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
 - [ADR Index](README.md)

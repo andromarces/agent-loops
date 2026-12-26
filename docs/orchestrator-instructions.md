@@ -52,8 +52,7 @@ the reference sections [Install](reference/install.md#install) and
 [From a clone](reference/development.md#from-a-clone-development).
 
 If `agent-loop` does not resolve on PATH, replace it with
-`node "<repo>/src/cli.mjs"` and quote the repository path. Or run
-`pnpm agent-loop` from the repository root.
+`node "<repo>/src/cli.mjs"` and quote the repository path.
 
 ## Dispatch
 

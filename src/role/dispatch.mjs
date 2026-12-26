@@ -911,7 +911,7 @@ async function applyInitSideEffects(
       onEvent({ type: "local-files", ...localFiles });
     }
   }
-  // Capture the startup-file baseline after copying ignored local files and before archiving the
+  // Capture the startup-file baseline after any copy of ignored local files and before archiving the
   // prior state or publishing the session entry (ADR 0317).
   if (afterLocalFilesCopy) {
     await afterLocalFilesCopy();
