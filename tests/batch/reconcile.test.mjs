@@ -1280,6 +1280,91 @@ test("a setup retry resumes when a remote read confirms the branch is absent", a
   expect(result).toEqual({ status: "resume", reason: null, pr: null });
 });
 
+// SHA-256 repositories name a commit with 64 hex characters.
+const LONG_BASE = "d".repeat(64);
+const LONG_HEAD = "e".repeat(64);
+const LONG_NEW = "f".repeat(64);
+
+// Usefulness: a recorded SHA-256 base proves the descent of a head on an absent remote branch. Not
+// redundant: the other base proofs use 40-character names.
+test("an absent branch resumes a head that descends from a 64-character base", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(LONG_BASE, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(LONG_HEAD, {
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${LONG_BASE}","${LONG_HEAD}"]`]: [0, ""],
+      }),
+    ),
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});
+
+// Usefulness: a PR item with kept edits resumes a local head ahead of a SHA-256 frozen head. Not
+// redundant: it covers the ancestry proof from a 64-character frozen head.
+test("a pull request item with kept edits resumes ahead of a 64-character frozen head", async () => {
+  const result = await reconcileLoop({
+    loop: { ...prLoop({ head: LONG_HEAD }), workerRefusalEditsKept: true, attempts: 1 },
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: {
+        5: {
+          state: "OPEN",
+          headRefOid: LONG_HEAD,
+          headRefName: "feature",
+          isCrossRepository: false,
+        },
+      },
+    }),
+    deps: deps({
+      '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+      '["rev-parse","HEAD"]': [0, LONG_NEW],
+      '["status","--porcelain"]': [0, " M file.txt"],
+      '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+      [`["merge-base","--is-ancestor","${LONG_HEAD}","${LONG_NEW}"]`]: [0, ""],
+      [fetchKey("feature")]: [0, ""],
+      '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, LONG_HEAD],
+    }),
+  });
+  expect(result).toMatchObject({ status: "resume", pr: 5, uncommittedSource: "worker-refusal" });
+});
+
+// Usefulness: a moved SHA-256 pull request head never uses the kept-edits exception. Not
+// redundant: the 40-character case does not prove that the refusal reads a 64-character head.
+test("a pull request item with kept edits and a moved 64-character head is needs-owner", async () => {
+  const base = deps({
+    '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+    '["rev-parse","HEAD"]': [0, LONG_NEW],
+    '["status","--porcelain"]': [0, " M file.txt"],
+    '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+    [`["merge-base","--is-ancestor","${LONG_HEAD}","${LONG_NEW}"]`]: [0, ""],
+    [fetchKey("feature")]: [0, ""],
+    '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, LONG_NEW],
+  });
+  const result = await reconcileLoop({
+    loop: { ...prLoop({ head: LONG_HEAD }), workerRefusalEditsKept: true, attempts: 1 },
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: {
+        5: {
+          state: "OPEN",
+          headRefOid: LONG_NEW,
+          headRefName: "feature",
+          isCrossRepository: false,
+        },
+      },
+    }),
+    deps: { ...base, recordedHeads: async () => [LONG_NEW] },
+  });
+  expect(result).toMatchObject({ status: "needs-owner", reason: "the work tree is not clean" });
+});
+
 // Distinct branches and work trees keep the two real clone cases independent of each other.
 const ISSUE_BRANCH = "batch/issue/7";
 const PR_BRANCH = "batch/pr/5";
