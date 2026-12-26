@@ -39,6 +39,16 @@ A batch loop records `prUndeclared` when the runtime refuses to declare the pull
 - A pull request that the worker of a resumed attempt opens is not recorded.
 - A no-op resume writes no store file.
 
+## Windows live probe (2026-12-26)
+
+The runs used live agent CLIs (issue #710) and checked, on a batch resume with an undeclared pull request, the flag of decision 1 and that `prUndeclared` stays (part of decision 3). They did not exercise the queued or fallback relaunch of decision 1, decision 2, the manual `--continue-from` of decision 4, decision 5, or the other rules of decision 3. Product commit `9326cac3`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, gh 2.108.0, agent-loop 0.10.0, Claude Code 2.1.358. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. The remote was the private Free-plan repository `andromarces/agent-loops-live-tests`, whose rulesets read answers HTTP 403, so each pull request that a loop opened stayed undeclared. Times are UTC.
+
+Each run was one batch with one task item: `--items-file <path> --loops 1 --max-steps 10 --timeout 600 --work-tree-root <dir>`. The task asked for two worker turns with a reviewer turn between them. One real Ctrl+C interrupted the batch during the reviewer turn that followed the first worker turn: exit 130, loop `interrupted`, `pr: null`, `prUndeclared` set, `stepsUsed: 2`, `remainingSteps: 8`, and no finish action. `batch resume` followed.
+
+- run1, batch `20261226-100344-36913311`, PR 57, Ctrl+C 10:05:06, resume 10:05:37 to 10:10:08, exit 0. The resumed child got `--max-steps 8`, `--continue-from`, and `--compare-head 57`, with no `--pr` and no `--require-ci`. The resumed attempt ran a reviewer turn, a worker turn, and a reviewer turn. The transcript holds one `continued` event and one `head-compare` event. The reviewed commit and the pull request head were `9604d3f5`. The loop ended `succeeded` with `prUndeclared: 57`, `stepsUsed: 5`, `remainingSteps: 5`, and no `partial` field.
+- run4, control with a moved head, batch `20261226-101925-67efbd8c`, PR 60, Ctrl+C 10:20:53, resume from 10:21:17. The resumed child got `--max-steps 8`, `--continue-from`, and `--compare-head 60`. After the resumed worker turn and the reviewer turn that reviewed `31030ade`, commit `cb7519b8` was pushed to the pull request branch from a separate clone (10:24:09 to 10:24:13), with the child live and no finish action yet. The one finish action (10:29:19) was refused with `the PR head differs from the reviewed commit`. The transcript holds no `head-compare` event. A reviewer turn followed, and then an abort (10:30:14). Exit 1, loop `failed` with `aborted`, `prUndeclared: 60`, `stepsUsed: 6`, `remainingSteps: 4`.
+- run2 (batch `20261226-100546-466a4edc`, PR 58) and run3 (batch `20261226-101344-f7202295`, PR 59) were intended as controls. Their push script pushed nothing, so they count only as two more passing resumes: each resume exited 0 after one worker turn, with one `head-compare` event, `succeeded`, `stepsUsed: 5`, and `remainingSteps: 5`, at heads `088cb67e` and `6827ccd4`.
+
 ## Alternatives
 
 1. **Restore the number in the runtime from the transcript.** Rejected. A manual continuation would claim a pull request that the caller did not name.
