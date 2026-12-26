@@ -425,7 +425,7 @@ export function createLoopLauncher({
           await finishSuccess(issue, loop, {
             stepsUsed: loop.stepsUsed,
             remainingSteps: loop.remainingSteps,
-            pr: decision.pr ?? loop.pr,
+            mergedPr: decision.pr,
           });
           return null;
         }
@@ -594,13 +594,18 @@ export function createLoopLauncher({
   };
 
   const startChild = async (issue, loop, { resume, retrySetup = false }) => {
-    // A child that declares a PR whose rulesets cannot be read compares that head instead.
-    const compareHead = await compareHeadFallback({
-      pr: childPr({ loop, resume }),
-      mode: loop.mode ?? "work-first",
-      cwd: loop.workTree.path,
-      gh,
-    });
+    // A child that declares a PR whose rulesets cannot be read compares that head instead. A child
+    // that declares none compares the recorded undeclared PR, which needs no gate read.
+    const pr = childPr({ loop, resume });
+    const compareHead =
+      pr === null
+        ? (loop.prUndeclared ?? null)
+        : await compareHeadFallback({
+            pr,
+            mode: loop.mode ?? "work-first",
+            cwd: loop.workTree.path,
+            gh,
+          });
     // A cancel here records no attempt, so a resume starts the loop again.
     if (isStopped()) {
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });

@@ -24,6 +24,32 @@ import {
   updateManifest,
 } from "./store.mjs";
 
+/**
+ * The declared pull request of one loop after an attempt, else its undeclared one. A transcript
+ * declaration or a stored declared pull request wins, and a `pr` item and a `review-only` loop hold
+ * no undeclared number. The stored undeclared number stays unless the last attempt records another
+ * one. An unreadable declaration throws.
+ */
+export function pullRequestOf(loop, transcript) {
+  const data = transcript.ok ? transcript.data : null;
+  const declaredPr = declaredPrFromTranscript(data) ?? loop.pr;
+  const prUndeclared =
+    declaredPr !== null || loop.kind === "pr" || loop.mode === "review-only"
+      ? null
+      : (undeclaredPrFromTranscript(data) ?? loop.prUndeclared ?? null);
+  return { declaredPr, prUndeclared };
+}
+
+/** The checkpoint fields of `pullRequestOf`. An unreadable declaration keeps the stored ones. */
+export function endedPullRequest(loop, transcript) {
+  try {
+    const { declaredPr, prUndeclared } = pullRequestOf(loop, transcript);
+    return { pr: declaredPr, prUndeclared };
+  } catch {
+    return { pr: loop.pr, prUndeclared: loop.prUndeclared ?? null };
+  }
+}
+
 /** The end reason of a stopped loop when the owner gives none. */
 export const STOP_REASON = "stopped by owner";
 /** The control kinds that a request file holds. */
@@ -327,20 +353,6 @@ export async function applyStopControl({
   if (report?.state === "unread") {
     logWarn(`item ${item}: the stop report could not be read: ${report.transcriptRead.reason}`);
   }
-  let transcriptPr = {};
-  if (runningAttempt && read.ok) {
-    try {
-      const declared = declaredPrFromTranscript(read.data);
-      if (declared !== null) {
-        transcriptPr = { pr: declared, prUndeclared: null };
-      } else {
-        const undeclared = undeclaredPrFromTranscript(read.data);
-        if (undeclared !== null) transcriptPr = { prUndeclared: undeclared };
-      }
-    } catch {
-      // A malformed declaration keeps the stored pull request.
-    }
-  }
   // A read failure never replaces a report that the checkpoint already holds. A stop with no
   // stored report keeps the unread state, so the failure stays visible.
   const storedReport =
@@ -357,7 +369,7 @@ export async function applyStopControl({
     decision: null,
     decisionAnswer: null,
     blockingIssues: [],
-    ...transcriptPr,
+    ...(runningAttempt ? endedPullRequest(initial, read) : {}),
     ...(report === undefined ? {} : { report: storedReport }),
     ...patch,
   };
@@ -384,17 +396,21 @@ export async function applyTaskControl({
   initial = null,
   relaunch = false,
   patch = {},
+  readTranscriptFile = readTranscript,
 }) {
   const batchId = manifest.id;
   // A new task never inherits the kept-edits exception of a refused turn, and an absent flag
   // writes nothing (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
   const clearKeptEdits =
     initial?.workerRefusalEditsKept === true ? { workerRefusalEditsKept: false } : {};
+  // Offline, no settlement follows, so an unsettled attempt records its pull request here.
+  const unsettled = changeLoop === null && initial?.status === "running" && initial.pid != null;
   const next = {
     task: request.task,
     taskText: request.task,
     taskSource: request.source,
     ...clearKeptEdits,
+    ...(unsettled ? endedPullRequest(initial, await readTranscriptFile(initial.transcript)) : {}),
     ...patch,
     ...(relaunch
       ? {

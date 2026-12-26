@@ -4770,55 +4770,6 @@ test("a body keyword on a non-default base counts as delivery evidence", async (
   });
 });
 
-// Usefulness: issue #2049 review — the delivery check reads only the final attempt's pull request,
-// so an undeclared pull request that the final attempt cleared is no delivery evidence. Not
-// redundant: it covers a resumed loop with a stale checkpoint value.
-test("a resumed loop reads no cleared undeclared pull request for delivery", async () => {
-  const prepared = await waitPrepared([1]);
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const first = childDouble({ steps: 1, undeclared: 42, hold: true });
-  const second = childDouble({ steps: 1, summary: summaryOf("none") });
-  const closingCalls = [];
-  const gh = fakeGh({ closingReferences: new Map([[42, [1]]]), closingCalls });
-  try {
-    const controller = new AbortController();
-    const run = runBatch({
-      prepared,
-      runsRoot,
-      gh,
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn: first.spawn,
-        installSignal: false,
-        signal: controller.signal,
-      },
-    });
-    await waitForLaunch(first);
-    controller.abort();
-    await run;
-    expect((await readLoop(runsRoot, prepared.id, 1)).prUndeclared).toBe(42);
-
-    const resumed = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh,
-      deps: { ...fakeGitDeps, notifier: noNotify, spawn: second.spawn, installSignal: false },
-    });
-
-    expect(resumed.summary.loops[0]).toMatchObject({
-      status: "succeeded",
-      pr: null,
-      prUndeclared: null,
-      partial: true,
-      partialReasons: ["no-pull-request"],
-    });
-    expect(closingCalls).not.toContain(42);
-  } finally {
-    await cleanupRepo();
-  }
-});
-
 // Usefulness: issue #2049 review — a legacy issue checkpoint without a kind still gets the closing
 // read, as the rest of the batch code treats a missing kind as an issue item. Not redundant: it
 // covers the legacy checkpoint shape.

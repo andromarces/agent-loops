@@ -219,6 +219,23 @@ export function undeclaredPrFromTranscript(earlier) {
 }
 
 /**
+ * True when the last attempt of a transcript compared or recorded the PR: a `head-compare` or a
+ * `pr-undeclared` event for it follows the last `continued` event.
+ * @param {{ events?: object[] } | null | undefined} earlier
+ * @param {number | null} pr
+ */
+export function lastAttemptVouches(earlier, pr) {
+  const events = Array.isArray(earlier?.events) ? earlier.events : [];
+  const start = events.findLastIndex((event) => event?.type === "continued") + 1;
+  return events
+    .slice(start)
+    .some(
+      (event) =>
+        (event?.type === "head-compare" || event?.type === "pr-undeclared") && event.pr === pr,
+    );
+}
+
+/**
  * Refuses a `--continue-from` flag that changes or conflicts with the declared PR. The declared PR
  * is an init field of the continued run. A `--pr` or `--require-ci` for another PR is refused, as a
  * changed init field is. A flag for the same PR is accepted. The `review-only` mode refuses a
