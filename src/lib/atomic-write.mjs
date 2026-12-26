@@ -142,8 +142,11 @@ export async function resolveWriteTarget(file) {
  * rename removes the temp on a best-effort basis and rethrows the original error.
  * With `mode`, the temp is created with those permission bits and chmod-ed
  * to them before the rename, so the destination is never briefly more open.
+ * With `superseded`, each rename attempt is synchronous and runs only while it returns false, in the
+ * same tick as that check, so no rename is pending while other code runs. Once it returns true, the
+ * temp is removed and the call resolves false.
  */
-export async function writeFileAtomic(file, text, { mode, exclusive = false } = {}) {
+export async function writeFileAtomic(file, text, { mode, exclusive = false, superseded } = {}) {
   const destination = await resolveWriteTarget(file);
   // `mode` as a function receives the resolved destination, so a caller reads the mode of the
   // replaced file. The mode is not read from a path that a link can retarget, and the function
@@ -164,7 +167,10 @@ export async function writeFileAtomic(file, text, { mode, exclusive = false } = 
     if (targetMode !== undefined && process.platform !== "win32") {
       await chmod(temp, targetMode);
     }
-    await renameWithRetry(temp, destination);
+    if (!(await renameWithRetry(temp, destination, superseded))) {
+      await removeTemp(temp);
+      return false;
+    }
   } catch (err) {
     // `removeTemp` retries once on `EPERM`, `EACCES`, and `EBUSY`, and it can leave the temp in place.
     if (!(exclusive && err.code === "EEXIST" && err.syscall === "open")) {
@@ -221,10 +227,18 @@ export function writeFileAtomicSync(file, text) {
 // and the batch store read share the schedule.
 export const RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
 
-async function renameWithRetry(from, to) {
+/** Resolves false, with no rename, when `superseded` returns true before an attempt. */
+async function renameWithRetry(from, to, superseded) {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await rename(from, to);
+      if (!superseded) {
+        await rename(from, to);
+      } else if (superseded()) {
+        return false;
+      } else {
+        renameSync(from, to);
+      }
+      return true;
     } catch (err) {
       if (!RETRY_CODES.has(err.code) || attempt >= RETRY_DELAYS_MS.length) {
         throw err;

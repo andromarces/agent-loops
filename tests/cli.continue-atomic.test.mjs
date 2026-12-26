@@ -6,21 +6,21 @@ import { continueAgents } from "./agent-doubles.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import { createTempRepo } from "./git-helpers.mjs";
 
-// A partial mock keeps the real filesystem and fails `rename` on demand. It lives
-// in its own file because the mock applies to the whole module (see
+// A partial mock keeps the real filesystem and fails `renameSync`, the transcript rename, on demand.
+// It lives in its own file because the mock applies to the whole module (see
 // state-lock.link-fallback.test.mjs).
 const control = vi.hoisted(() => ({ failRename: false }));
-vi.mock("node:fs/promises", async (importOriginal) => {
+vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
-    rename: vi.fn(async (...args) => {
+    renameSync: vi.fn((...args) => {
       if (control.failRename) {
         const err = new Error("rename failed");
         err.code = "EIO";
         throw err;
       }
-      return real.rename(...args);
+      return real.renameSync(...args);
     }),
   };
 });

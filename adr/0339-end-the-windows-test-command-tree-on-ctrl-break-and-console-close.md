@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0345: Skip a pending transcript rename after the forced write](0345-skip-a-pending-transcript-rename-after-the-forced-write.md): the known limit on a late asynchronous rename of the headless transcript no longer holds. In force: decisions 1 to 7, the rest of the consequences, the alternatives, the dated probe records, and the partial supersession of ADR 0028.
 
 ## Supersedes
 
@@ -95,6 +97,7 @@ Andro Marces
 
 ## Links
 
+- Partially superseded by [ADR 0345](0345-skip-a-pending-transcript-rename-after-the-forced-write.md) (the late-rename known limit)
 - [Issue #2588: End the test command tree on Ctrl+Break and console close on Windows](https://github.com/andromarces/agent-loops/issues/2588)
 - [Pull request #2608](https://github.com/andromarces/agent-loops/pull/2608)
 - [ADR 0028: End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
