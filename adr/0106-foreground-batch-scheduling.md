@@ -378,7 +378,7 @@ waits up to 30 seconds for each child to exit, so each headless run writes its t
 and records its exit code. A child still live at that bound has its process tree ended, as
 the runtime ends the tree of its own child ([ADR 0028](0028-end-the-windows-process-tree-when-the-runtime-exits.md),
 [ADR 0033](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)). The batch then
-writes every loop checkpoint, marks each loop with a running child `interrupted` (a loop that never launched stays `queued`), marks the batch
+writes the changed loop checkpoints, marks each loop with a running child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), marks the batch
 `interrupted`, keeps every work tree and every claim, and exits 130.
 
 A second SIGINT ends the batch without waiting, with the same exit code. A child tree may
@@ -599,7 +599,7 @@ The implementation passes these checks without milestone 2 or 3:
    exits, the third starts. With `AGENT_LOOP_TEST_SLOTS=1`, two loops can run while their
    full suites serialize in the test slot.
 9. **Interruption.** SIGINT stops new launches, forwards the signal, writes transcripts and
-   checkpoints, marks each loop with a running child `interrupted` (a loop that never launched stays `queued`), keeps every work tree and claim,
+   checkpoints, marks each loop with a running child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), keeps every work tree and claim,
    and exits 130. No child survives a normal interruption.
 10. **Recovery.** A loop interrupted after 3 charged steps of a budget of 10 resumes with
     `--max-steps 7`; the two transcripts show a total of at most 10 charged steps and the
