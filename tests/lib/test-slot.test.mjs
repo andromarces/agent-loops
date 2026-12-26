@@ -1336,21 +1336,17 @@ test("the slot text drops the value of a braced PowerShell env name", () => {
     ["pwsh -c '${env:A}=' 's3c'", null, "pwsh -c '${env:A}=..."],
     ["pwsh -c '${Env:A}' '=' 's3c'", null, "pwsh -c '${Env:A}' '=..."],
     ["bash -c \"pwsh -c '\\${env:A}=' 's3c'\"", null, "bash -c \"pwsh -c '\\${env:A}=..."],
-    // An unquoted name with brackets is one script word.
-    [
-      "pwsh -Command ${env:ProgramFiles(x86)}= s3c",
-      null,
-      "pwsh -Command ${env:ProgramFiles(x86)}= ...",
-    ],
+    // An unquoted name with a space keeps the later-word rule. A `)` ends the script words.
+    ["pwsh -Command ${env:My Var} '=' 's3c'", null, "pwsh -Command ${env:My Var} '=..."],
     [
       "pwsh -Command ${env:ProgramFiles(x86)}= s3c r3t",
       null,
-      "pwsh -Command ${env:ProgramFiles(x86)}= ...",
+      "pwsh -Command ${env:ProgramFiles(x86)}= ... r3t",
     ],
     [
       "pwsh -Command ${env:ProgramFiles(x86)} '=' 's3c'",
       null,
-      "pwsh -Command ${env:ProgramFiles(x86)} '=...",
+      "pwsh -Command ${env:ProgramFiles(x86)} '=' 's3c'",
     ],
     // Argument vectors: one script argument, several script arguments, and no script.
     [
@@ -1386,10 +1382,56 @@ test("the slot text reads a quoted command flag in a shell text", () => {
       null,
       `bash -c "pwsh \\"-Command\\" '$env:A=...`,
     ],
-    [`bash "-c" 'A="s3c r3t"; npm test'`, null, `bash "-c" 'A=...; npm test'`],
-    [`cmd "/c" "set A=s3c r3t && npm test"`, null, `cmd "/c" "set A=...&& npm test"`],
+    [
+      `bash "-c" "pwsh -Command '$env:A=' 'plainvalue9'"`,
+      null,
+      `bash "-c" "pwsh -Command '$env:A=...`,
+    ],
+    // The quoted flag adds later-word cuts only, so value ends stay as quoted text.
+    ...["=", "+="].map((sign) => [
+      `pwsh "-Command" '$env:A ${sign} "marker1" + "marker2"; npm test'`,
+      null,
+      `pwsh "-Command" '$env:A ${sign} ...'`,
+    ]),
+    ...['"marker1" -replace "1","marker2"', "Get-Secret marker1"].map((value) => [
+      `pwsh "-Command" '$env:A = ${value}; npm test'`,
+      null,
+      `pwsh "-Command" '$env:A = ...'`,
+    ]),
+    [
+      `pwsh "-Command" '\${env:A} = "marker1" + "marker2"; npm test'`,
+      null,
+      `pwsh "-Command" '\${env:A} = ...'`,
+    ],
+    [
+      "bash",
+      ["-c", `pwsh "-Command" '$env:A = "marker1" + "marker2"; npm test'`],
+      `bash -c "pwsh \\"-Command\\" '$env:A = ...'"`,
+    ],
+    [`bash "-c" 'A=marker1; npm test'`, null, `bash "-c" 'A=...'`],
+    [`cmd "/c" "echo A=marker1 marker2 && npm test"`, null, `cmd "/c" "echo A=..."`],
+    [`pwsh "-Command" "/Users/Jo Doe/x"`, null, `pwsh "-Command" "~/x"`],
+    // A bare flag after a quoted option keeps the base text.
+    ...[
+      `pwsh "-NoProfile" -Command '$env:A=' 'marker1'`,
+      `pwsh "-ExecutionPolicy" Bypass -Command '$env:A=' 'marker1'`,
+    ].map((command) => [command, null, command]),
+    [`bash "--noprofile" -c 'A=marker1; npm test'`, null, `bash "--noprofile" -c 'A=...'`],
+    [`cmd "/d" /c "set A=marker1 marker2 && npm test"`, null, `cmd "/d" /c "set A=..."`],
+    // An added script quote hides no cut of the first reading.
+    [
+      `pwsh "-c" "x 'y"; pwsh -c '$env:A=' 'marker1'`,
+      null,
+      `pwsh "-c" "x 'y"; pwsh -c '$env:A=...`,
+    ],
     // A literal quote is part of a vector argument, so the flag is none.
     ["pwsh", ['"-Command"', "$env:A=", "s3c"], 'pwsh "-Command" $env:A= s3c'],
+    // A raw vector argument reads no later-word rule.
+    [
+      "echo",
+      [`pwsh "-Command" '$env:A=marker1' after`],
+      `echo "pwsh \\"-Command\\" '$env:A=...' after"`,
+    ],
   ]);
   expect(written).toEqual(expected);
 });
@@ -1407,6 +1449,25 @@ test("the slot text reads a shell path in escaped quotes", () => {
       `sh -c "\\"pwsh\\" \\"-c\\" '\\$env:A' '=' 's3c'"`,
       null,
       `sh -c "\\"pwsh\\" \\"-c\\" '\\$env:A' '=...`,
+    ],
+    // Outside a script, an escaped shell path or flag keeps the base text.
+    ...[`\\"pwsh\\" -Command`, `pwsh \\"-Command\\"`].flatMap((call) => [
+      [
+        `printf '%s\\n' ${call} '$env:A=marker1 marker2'`,
+        null,
+        `printf '%s\\n' ${call} '$env:A=...'`,
+      ],
+      [
+        `printf '%s\\n' ${call} '$env:A=' 'marker1'`,
+        null,
+        `printf '%s\\n' ${call} '$env:A=' 'marker1'`,
+      ],
+    ]),
+    // An escaped name outside a script opens none, so a nested one inside its words counts for none.
+    [
+      `echo \\"pwsh\\" -c '\\"pwsh\\" -c "$env:A=" marker1'`,
+      null,
+      `echo \\"pwsh\\" -c '\\"pwsh\\" -c "$env:A=...'`,
     ],
     // A call inside a quote that is no script keeps its present text.
     [

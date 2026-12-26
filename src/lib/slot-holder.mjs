@@ -43,17 +43,14 @@ const SHELLS = [
   },
   { names: "cmd", command: /^\/[ck]$/i, flag: /^\/[a-z](?::\w+)?$/i },
 ].map((shell) => ({ ...shell, name: new RegExp(`^(?:${shell.names})(?:\\.exe)?$`, "i") }));
-// A shell name in a shell text, a path or a quoted path included.
+// A shell name in a shell text, a path or a quoted path included. The second group is the quote or
+// escaped quote that closes the name.
 const SHELL_IN_TEXT = new RegExp(
-  `(?<![^\\s"'\\\\/;&|(])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)(?:\\\\?["'])?(?=\\s)`,
+  `(?<![^\\s"'\\\\/;&|(])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)(\\\\?["'])?(?=\\s)`,
   "gi",
 );
-// The next word of a shell text, quoted parts and braced names included. An operator or a lone
-// quote is its own word.
-const WORD = new RegExp(
-  String.raw`\s*((?:"[^"]*"|'[^']*'|\$${BRACED_ENV}|\$|[^\s"';&|<>()$]+)+|\S)`,
-  "gy",
-);
+// The next word of a shell text, quoted parts included. An operator or a lone quote is its own word.
+const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
 // A word in quotes or in escaped quotes. The second group is its text.
 const QUOTED_WORD = /^(\\?["'])([^]*)\1$/;
 const SPACE = /\s+/y;
@@ -68,13 +65,14 @@ const before = (text, end) => text.slice(Math.max(0, end - PREFIX_CHARS), end);
 
 const shellOf = (word) => SHELLS.find((shell) => shell.name.test(word.split(/[\\/]/).at(-1)));
 
-// The position of the command flag of `shell` in `words` that follow the shell name, or null. Each
-// entry is `[position, word, name]`: `name` is the word that the flag tests read, and defaults to
-// `word`. Only options of the shell can stand before that flag. `walked` holds the positions that
-// an earlier call for the same shell passed, so their result is already known.
-function commandFlag(shell, words, walked = new Set()) {
+// The position of the command flag of `shell` in `words`, the `[position, word]` pairs that follow
+// the shell name, or null. Only options of the shell can stand before that flag. The flag tests read
+// each word through `read`. `walked` holds the positions that an earlier call for the same shell
+// and `read` passed, so their result is already known.
+function commandFlag(shell, words, walked = new Set(), read = (word) => word) {
   let isValue = false;
-  for (const [at, word, name = word] of words) {
+  for (const [at, word] of words) {
+    const name = read(word);
     if (isValue) {
       if (/^[;&|<>()"']$/.test(word)) return null;
       isValue = false;
@@ -89,39 +87,54 @@ function commandFlag(shell, words, walked = new Set()) {
   return null;
 }
 
-// The words of a shell text from `from`, each with the position after it and its text without the
-// quotes around it.
+// The words of a shell text from `from`, each with the position after it.
 function* wordsFrom(text, from) {
   WORD.lastIndex = from;
-  for (const match of text.matchAll(WORD)) {
-    const [all, word] = match;
-    yield [match.index + all.length, word, word.replace(QUOTED_WORD, "$2")];
-  }
+  for (const match of text.matchAll(WORD)) yield [match.index + match[0].length, match[1]];
 }
 
-// The positions of a shell text where the script of a known shell starts, each with its shell.
-function scriptStarts(text) {
+const unquoted = (word) => word.replace(QUOTED_WORD, "$2");
+
+// The positions of a shell text where the script of a known shell starts, each with its shell. An
+// `extended` read also takes a quoted command flag, and a shell name that an escaped quote closes.
+// The start of an escaped spelling is `nested`: it counts only inside another script.
+function scriptStarts(text, extended) {
   const starts = new Map();
-  const walked = new Map(SHELLS.map((shell) => [shell, new Set()]));
+  const walkedBy = () => new Map(SHELLS.map((shell) => [shell, new Set()]));
+  const walked = walkedBy();
+  const walkedUnquoted = walkedBy();
   for (const match of text.matchAll(SHELL_IN_TEXT)) {
     const from = match.index + match[0].length;
     const shell = shellOf(match[1]);
-    const flagEnd = commandFlag(shell, wordsFrom(text, from), walked.get(shell));
+    const escapedName = match[2]?.startsWith("\\") === true;
+    let nested = false;
+    let flagEnd = escapedName ? null : commandFlag(shell, wordsFrom(text, from), walked.get(shell));
+    if (flagEnd === null && extended) {
+      const words = wordsFrom(text, from);
+      flagEnd = commandFlag(shell, words, walkedUnquoted.get(shell), unquoted);
+      if (flagEnd === null) continue;
+      const flagTail = text.slice(flagEnd - 2, flagEnd);
+      // A bare flag counts only after a shell name in escaped quotes.
+      if (!escapedName && !/["']$/.test(flagTail)) continue;
+      nested = escapedName || /\\["']$/.test(flagTail);
+    }
     if (flagEnd === null) continue;
     SPACE.lastIndex = flagEnd;
     // A shell name in an option value reaches the same script, so the first shell keeps it.
-    if (SPACE.test(text) && !starts.has(SPACE.lastIndex)) starts.set(SPACE.lastIndex, shell);
+    if (SPACE.test(text) && !starts.has(SPACE.lastIndex)) {
+      starts.set(SPACE.lastIndex, nested ? { ...shell, nested } : shell);
+    }
   }
   return starts;
 }
 
 // For each position of a shell text: `open` holds the quote around it as `{ mark, at }`, or null,
 // and `script` holds the quote that opens the shell script around it, or "". A script quote does not
-// count as open, so the script reads as shell text.
-function shellQuotes(text) {
+// count as open, so the script reads as shell text. `extended` is that of `scriptStarts`.
+function shellQuotes(text, extended) {
   const open = [];
   const script = [];
-  const starts = scriptStarts(text);
+  const starts = scriptStarts(text, extended);
   let quote = null;
   let outer = "";
   for (const match of text.matchAll(/\\["']|[\s\S]/g)) {
@@ -135,7 +148,8 @@ function shellQuotes(text) {
     } else if (token === outer && SCRIPT_CLOSED.test(text.slice(match.index + token.length))) {
       outer = "";
     } else if (/["']$/.test(token)) {
-      if (!outer && starts.has(match.index)) outer = token;
+      const start = starts.get(match.index);
+      if (!outer && start && !start.nested) outer = token;
       else quote = { mark: token, at: match.index };
     }
   }
@@ -181,7 +195,8 @@ function splitAssignments(text, { open, script, starts }) {
   let closing = 0;
   for (const [from, shell] of starts) {
     const mark = script[from];
-    if (!shell.joins || open[from] || from < (read.get(mark) ?? 0)) continue;
+    if (!shell.joins || open[from] || (shell.nested && !mark)) continue;
+    if (from < (read.get(mark) ?? 0)) continue;
     if (mark && from >= closing) closing = script.indexOf("", from) - mark.length;
     if (closing < 0) closing = text.length;
     const words = scriptWords(mark ? text.slice(0, closing) : text, from);
@@ -254,7 +269,13 @@ function setEnd(text, from) {
 function dropAssignedValues(text, raw) {
   const quotes = shellQuotes(text);
   const { open, script } = quotes;
-  const splits = raw ? [] : splitAssignments(text, quotes);
+  // The extended read adds later-word cuts only. Value ends and home paths keep the first read, and
+  // its cuts stay, because an added script quote can hide one of them.
+  const splits = raw
+    ? []
+    : [quotes, shellQuotes(text, true)]
+        .flatMap((reading) => splitAssignments(text, reading))
+        .sort((a, b) => a.at - b.at);
   let next = 0;
   let out = "";
   let done = 0;
