@@ -71,22 +71,33 @@ describe("bounded batch reads", () => {
     expect(summary.loops[0].reason).toContain("timed out after 20ms");
   });
 
-  // Runs one batch with a held child and calls `during` while that child runs.
-  const runWithHeldChild = async (name, platform, during) => {
-    const one = { ...prepared, id: newBatchId() };
+  // Runs one batch with a held child and calls `during` while that child runs. `holdSpawn` calls it
+  // while the child is still in its spawn, until `release` runs. The `finally` ends the batch also
+  // after a failed assertion.
+  const runWithHeldChild = async (name, platform, during, { holdSpawn = false, batch } = {}) => {
+    const one = batch ?? { ...prepared, id: newBatchId() };
     const stops = [];
     const exited = deferred();
-    const spawn = async () => ({
-      pid: process.pid,
-      startTime: null,
-      done: exited.promise,
-      kill: (signal) => stops.push(signal),
-      hardKill: () => {
-        stops.push("SIGKILL");
-        exited.resolve({ exitCode: 130 });
-      },
-      close: () => {},
-    });
+    const spawnGate = deferred();
+    let spawning = false;
+    if (!holdSpawn) spawnGate.resolve();
+    const spawn = async () => {
+      spawning = true;
+      await spawnGate.promise;
+      return {
+        pid: process.pid,
+        startTime: null,
+        done: exited.promise,
+        kill: (signal) => stops.push(signal),
+        hardKill: () => {
+          stops.push("SIGKILL");
+          exited.resolve({ exitCode: 130 });
+        },
+        close: () => {},
+      };
+    };
+    const sighup = process.listeners("SIGHUP");
+    const added = () => process.listeners("SIGHUP").filter((entry) => !sighup.includes(entry));
     const runsRoot = runsRootFor(name);
     const run = runBatch({
       prepared: one,
@@ -94,10 +105,29 @@ describe("bounded batch reads", () => {
       gh: fakeGh(),
       deps: { ...fakeGitDeps, notifier: noNotify, spawn, platform },
     });
-    // The child is registered before its PID checkpoint is written.
-    await pollUntil(async () => (await readLoop(runsRoot, one.id, 1))?.pid ?? undefined, 10_000);
-    during(stops);
-    exited.resolve({ exitCode: 0 });
+    try {
+      // The child is registered before its PID checkpoint is written.
+      await pollUntil(
+        async () =>
+          holdSpawn
+            ? spawning || undefined
+            : ((await readLoop(runsRoot, one.id, 1))?.pid ?? undefined),
+        10_000,
+      );
+      await during(stops, {
+        // Only the batch listeners run, so no listener of the test runner sees the event.
+        close: () => {
+          for (const listener of added()) listener("SIGHUP");
+        },
+        release: () => spawnGate.resolve(),
+      });
+    } finally {
+      spawnGate.resolve();
+      exited.resolve({ exitCode: 0 });
+      // The assertion error of `during` stays the failure of the test.
+      await run.catch(() => {});
+    }
+    expect(added()).toEqual([]);
     return run;
   };
 
@@ -117,16 +147,79 @@ describe("bounded batch reads", () => {
 
   // Usefulness: issue #2664, a console close on Windows ends the child trees of a batch at once.
   test("a console close on Windows acts as both SIGINT presses of a batch", async () => {
-    const before = process.listeners("SIGHUP");
-    const added = () => process.listeners("SIGHUP").filter((entry) => !before.includes(entry));
-    const { exitCode, summary } = await runWithHeldChild("close", "win32", (stops) => {
-      // Only the batch listeners run, so no listener of the test runner sees the event.
-      for (const listener of added()) listener("SIGHUP");
+    const { exitCode, summary } = await runWithHeldChild("close", "win32", (stops, { close }) => {
+      close();
       expect(stops).toEqual(["SIGINT", "SIGKILL"]);
     });
     expect(exitCode).toBe(130);
     expect(summary.status).toBe("interrupted");
-    expect(added()).toEqual([]);
+  });
+
+  // Usefulness: issue #2664, a child still in its spawn at a close is ended when it registers.
+  test("a close during a child spawn hard-kills that child when it registers", async () => {
+    const { exitCode, summary } = await runWithHeldChild(
+      "close-spawn",
+      "win32",
+      async (stops, { close, release }) => {
+        close();
+        expect(stops).toEqual([]);
+        release();
+        await pollUntil(() => (stops.length > 0 ? true : undefined), 10_000);
+        expect(stops[0]).toBe("SIGKILL");
+      },
+      { holdSpawn: true },
+    );
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+  });
+
+  // Usefulness: issue #2664, one press during a spawn keeps the graceful cancel of that child.
+  test("one SIGBREAK during a child spawn cancels that child with no hard kill", async () => {
+    const { exitCode } = await runWithHeldChild(
+      "break-spawn",
+      "win32",
+      async (stops, { release }) => {
+        process.emit("SIGBREAK");
+        release();
+        await pollUntil(() => (stops.length > 0 ? true : undefined), 10_000);
+        expect(stops).toEqual(["SIGINT"]);
+      },
+      { holdSpawn: true },
+    );
+    expect(exitCode).toBe(130);
+  });
+
+  // Usefulness: issue #2664, a console close ends a resumed batch as it ends a started one.
+  test("a console close ends a resumed batch as interrupted", async () => {
+    const one = { ...prepared, id: newBatchId() };
+    const first = childDouble({ hold: true });
+    const abort = new AbortController();
+    const started = runBatch({
+      prepared: one,
+      runsRoot: runsRootFor("close-resume"),
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: abort.signal,
+      },
+    });
+    await waitForLaunch(first);
+    abort.abort();
+    await started;
+    const { exitCode, summary } = await runWithHeldChild(
+      "close-resume",
+      "win32",
+      (stops, { close }) => {
+        close();
+        expect(stops).toEqual(["SIGINT", "SIGKILL"]);
+      },
+      { batch: { ...one, resume: true } },
+    );
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
   });
 
   // Usefulness: issue #2664, a batch on POSIX registers no listener beyond SIGINT.
