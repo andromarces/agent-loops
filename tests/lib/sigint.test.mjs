@@ -370,3 +370,98 @@ test.skipIf(IS_WINDOWS)(
   },
   40_000,
 );
+
+/** Runs `body` with `process.exit` and `console.error` mocked and a Windows console-event opt-in. */
+async function withConsoleEvents(options, body) {
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => {});
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const controller = new AbortController();
+  const remove = cancelOnSigInt(controller, { consoleEvents: true, platform: "win32", ...options });
+  const logged = () => errorSpy.mock.calls.flat().join("\n");
+  try {
+    await body({ controller, exit, logged, remove });
+  } finally {
+    remove();
+    exit.mockRestore();
+    errorSpy.mockRestore();
+  }
+}
+
+// Usefulness: acceptance (#2588) — Ctrl+Break cancels like the first SIGINT and forces on the second
+// event with exit 130. Not redundant: no other test emits SIGBREAK.
+test("SIGBREAK cancels on the first event and forces the exit on the second", async () => {
+  const onForceExit = vi.fn();
+  await withConsoleEvents({ onForceExit }, ({ controller, exit, logged }) => {
+    process.emit("SIGBREAK");
+    expect(controller.signal.aborted).toBe(true);
+    expect(exit).not.toHaveBeenCalled();
+    process.emit("SIGBREAK");
+    expect(onForceExit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(130);
+    expect(logged()).toContain("SIGBREAK: ending the child processes");
+    expect(logged()).not.toContain("second SIGINT");
+  });
+});
+
+// Usefulness: acceptance (#2588) — a console close has a deadline, so its first event runs the
+// forced steps, also while an evidence read runs. Not redundant: no other event forces on the first.
+test.each([
+  ["with no read", () => () => {}],
+  ["while an evidence read runs", beginEvidenceRead],
+])("SIGHUP runs the forced steps at once with exit 130 (%s)", async (_, begin) => {
+  const onForceExit = vi.fn();
+  await withConsoleEvents({ onForceExit }, ({ controller, exit, logged }) => {
+    const end = begin(forceCancelSignal(controller.signal));
+    process.emit("SIGHUP");
+    end();
+    expect(controller.signal.aborted).toBe(true);
+    expect(forceCancelSignal(controller.signal).aborted).toBe(true);
+    expect(onForceExit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(130);
+    expect(logged()).toContain("SIGHUP: ending the child processes");
+    expect(logged()).not.toContain("second SIGINT");
+  });
+});
+
+// Usefulness: acceptance (#2588) — a close after a cancel, also during a deferred exit, runs the
+// forced steps once. Not redundant: it covers the deferred-exit timer, which must not run them again.
+test.each([
+  ["after a first Ctrl+C", 1],
+  ["during a deferred exit", 2],
+])("SIGHUP runs the forced steps once %s", async (_, interrupts) => {
+  vi.useFakeTimers();
+  const onForceExit = vi.fn();
+  try {
+    await withConsoleEvents({ onForceExit }, async ({ controller, exit }) => {
+      const end = beginEvidenceRead(forceCancelSignal(controller.signal));
+      for (let sent = 0; sent < interrupts; sent += 1) process.emit("SIGINT");
+      expect(exit).not.toHaveBeenCalled();
+      process.emit("SIGHUP");
+      await vi.advanceTimersByTimeAsync(6000);
+      end();
+      expect(onForceExit).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledTimes(1);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// Usefulness: acceptance (#2588) — only an opted-in caller on Windows listens for the console
+// events, and the one remover removes every listener. Not redundant: no other test counts them.
+test.each([
+  ["an opted-in caller on Windows", { consoleEvents: true, platform: "win32" }, 1],
+  ["an opted-in caller on Linux", { consoleEvents: true, platform: "linux" }, 0],
+  ["an opted-in caller on macOS", { consoleEvents: true, platform: "darwin" }, 0],
+  ["a caller with no opt-in", { platform: "win32" }, 0],
+])("console event listeners for %s", (_, options, added) => {
+  const counts = () => ["SIGBREAK", "SIGHUP"].map((name) => process.listenerCount(name));
+  const before = counts();
+  const remove = cancelOnSigInt(new AbortController(), options);
+  try {
+    expect(counts()).toEqual(before.map((count) => count + added));
+  } finally {
+    remove();
+  }
+  expect(counts()).toEqual(before);
+});

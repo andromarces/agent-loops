@@ -783,7 +783,18 @@ export async function main(argv, { agents = defaultAgents, gh } = {}) {
       settle();
     });
   };
+  // Parsed before the listeners, because only `dispatch` opts in to the Windows console events. No
+  // signal reaches a listener during this synchronous parse.
+  let args;
+  let parseError;
+  try {
+    args = parseRoleArgs(argv);
+    setVerbose(args.verbose);
+  } catch (err) {
+    parseError = err;
+  }
   const removeSigIntListener = cancelOnSigInt(controller, {
+    consoleEvents: args?.operation === "dispatch" && !args.help,
     onForceExit: () => {
       // A write in flight finishes first, so the exit never cuts it.
       if (envelope.state === "writing") return envelope.done;
@@ -798,12 +809,8 @@ export async function main(argv, { agents = defaultAgents, gh } = {}) {
   });
 
   try {
-    let args;
-    try {
-      args = parseRoleArgs(argv);
-      setVerbose(args.verbose);
-    } catch (err) {
-      const { payload } = errorResult(err);
+    if (!args) {
+      const { payload } = errorResult(parseError);
       await emitEnvelope(payload, 1);
       return;
     }

@@ -635,3 +635,30 @@ barrierTest("a canceled reviewer mutation halts the run and refuses a resume", a
     await removePath(scratch);
   }
 });
+
+// Usefulness: acceptance (#2588) — `role dispatch` listens for Ctrl+Break on Windows, and another
+// role operation does not. Not redundant: the unit tests cover the listener, not which operation
+// opts in.
+test("only role dispatch opts in to the Windows console events", async () => {
+  const stdout = spyStdoutWrite();
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const savedExitCode = process.exitCode;
+  const dispatch = await dispatchInProcess({
+    fake1: recordingAdapter([]),
+    fake2: recordingAdapter([]),
+  });
+  const on = vi.spyOn(process, "on");
+  const registered = () => on.mock.calls.filter(([name]) => name === "SIGBREAK").length;
+  try {
+    await main(["status", "--cwd", dispatch.repo]);
+    expect(registered()).toBe(0);
+    await dispatch.run();
+    expect(registered()).toBe(process.platform === "win32" ? 1 : 0);
+  } finally {
+    process.exitCode = savedExitCode;
+    on.mockRestore();
+    stdout.mockRestore();
+    errorSpy.mockRestore();
+    await dispatch.cleanup();
+  }
+});
