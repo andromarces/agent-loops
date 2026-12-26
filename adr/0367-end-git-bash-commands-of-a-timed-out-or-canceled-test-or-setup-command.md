@@ -39,15 +39,15 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 
 | Command | Trigger | Next step before | Next step after | Settled before | Settled after |
 | ------- | ------- | ---------------- | --------------- | -------------- | ------------- |
-| test    | timeout | ran              | did not run     | 13184 ms       | 11215 ms      |
-| test    | cancel  | ran              | did not run     | 3212 ms        | 765 ms        |
-| setup   | timeout | ran              | did not run     | 12971 ms       | 10398 ms      |
-| setup   | cancel  | ran              | did not run     | 3059 ms        | 619 ms        |
+| test    | timeout | ran              | did not run     | 13184 ms       | 11295 ms      |
+| test    | cancel  | ran              | did not run     | 3212 ms        | 838 ms        |
+| setup   | timeout | ran              | did not run     | 12971 ms       | 10668 ms      |
+| setup   | cancel  | ran              | did not run     | 3059 ms        | 874 ms        |
 
-- "Before" is commit `cdb85944` ([run 52015901772](https://github.com/andromarces/agent-loops/actions/runs/52015901772)). "After" is this change ([run 52016216235](https://github.com/andromarces/agent-loops/actions/runs/52016216235)).
+- "Before" is commit `cdb85944` ([run 52015901772](https://github.com/andromarces/agent-loops/actions/runs/52015901772)). "After" is commit `e3fdae7c` of this change ([run 52019776345](https://github.com/andromarces/agent-loops/actions/runs/52019776345)).
 - Each result kept its status and its trigger fields, before and after. The unrelated command finished in all 8 cases.
 - Before, the surviving shell held the output open, and each call ended its read 3000 ms after the child exit.
-- After, the setup cancel logged one warning that named one pid as not taken. Its next step did not run.
+- After, the timeout of each command logged one warning that named one pid that the step did not end by its link. Each next step did not run.
 
 ## Consequences
 
