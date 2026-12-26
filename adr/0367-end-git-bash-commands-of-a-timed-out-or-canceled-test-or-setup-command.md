@@ -1,0 +1,86 @@
+# 0367. End the Git Bash commands of a timed-out or canceled test or setup command on Windows
+
+## Status
+
+accepted
+
+Partially supersedes [ADR 0017](0017-run-a-test-command-before-each-reviewer-turn.md): the Windows part of the approved limit of decision 4, for an orphan that the turn end step reaches.
+
+Partially supersedes [ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md): decision 1, which limits the step to agent turns.
+
+## Date
+
+2026-12-26
+
+## Context
+
+`--test-cmd` and `--setup-cmd` run through `execBounded()`. At a timeout or a cancel, Windows ended their trees with `taskkill /T /F` alone. A nested Git Bash shell then ran its next step, for both commands and both triggers ([measured](#measured-2026-12-26), [issue #2666](https://github.com/andromarces/agent-loops/issues/2666)).
+
+ADR 0017 approved the limit that a Windows orphan whose parent exited survives, because no installed mechanism reached it. The step of ADR 0352 reaches such an orphan through its MSYS parent link.
+
+## Decision
+
+1. **Two commands.** `execBounded()` takes the option `windowsEndLabel`. Only `runTestCmd` and `runSetup` set it, so the trial merge and `batch audit` get the step through them. Every other bounded call keeps its present kill.
+2. **Test command.** `runTestCmd` keeps its timer, its cancel listener, its `requested` record, and its SIGKILL. The first `kill` of a live child runs the step and then that kill. The result comes from `runTestCmd` as before, so a cancel during the step of a timeout gives `canceled`.
+3. **Setup command.** execa would kill the child before the step, so `execBounded()` holds the timeout and the cancel. It gives execa a signal that it aborts after the step, as `exec` does. The first trigger classifies the result: a timeout gives `timedOut`, and a cancel of a live child gives `isCanceled`.
+4. **Skips.** The present kill runs at once for an exited child and for an aborted forced signal. A call whose signal is aborted at its start gets no step. `exec` and `execBounded()` share this rule in one function.
+5. **Bound.** The call settles only after the step ended or gave up. The give-up bound of 10 s from the trigger stays. The step has a 7 s deadline, and the force kill of a setup command follows its abort by 1 s.
+6. **Warnings.** The label is `test command` or `setup command`, never the command line (ADR 0352 decision 12). Where ADR 0352 says "turn", read the command.
+
+The rest of ADR 0352 applies unchanged: the helper, the trusted `ps`, the links, the end order, the deadline, and the warnings. The `ps` lookup takes the work tree of the command. POSIX behavior, result fields, and exit codes stay.
+
+After the step, the kill is that of execa. It runs no `taskkill` for a child whose exit Node has reported. An execa source comment states that Windows reserves a pid while a handle is open, and that Node closes its handle at the child exit. So the later kill adds no `taskkill` on a reassigned pid. This rests on that comment and was not measured.
+
+## Measured (2026-12-26)
+
+UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.15.1, Git 2.56.1.windows.2, execa 10.2.1.
+
+`cmd.exe` ran a batch file that ran `<root>\bin\bash.exe` on a script: `bash -c "...; echo x > next"; true`. The inner shell waited for a release file, which the test wrote after the call settled. An unrelated Git Bash command ran beside each case. Times run from the sight of the ready file, so a timeout row includes the rest of its 10 s bound.
+
+| Command | Trigger | Next step before | Next step after | Settled before | Settled after |
+| ------- | ------- | ---------------- | --------------- | -------------- | ------------- |
+| test    | timeout | ran              | did not run     | 13184 ms       | 11215 ms      |
+| test    | cancel  | ran              | did not run     | 3212 ms        | 765 ms        |
+| setup   | timeout | ran              | did not run     | 12971 ms       | 10398 ms      |
+| setup   | cancel  | ran              | did not run     | 3059 ms        | 619 ms        |
+
+- "Before" is commit `cdb85944` ([run 52015901772](https://github.com/andromarces/agent-loops/actions/runs/52015901772)). "After" is this change ([run 52016216235](https://github.com/andromarces/agent-loops/actions/runs/52016216235)).
+- Each result kept its status and its trigger fields, before and after. The unrelated command finished in all 8 cases.
+- Before, the surviving shell held the output open, and each call ended its read 3000 ms after the child exit.
+- After, the setup cancel logged one warning that named one pid as not taken. Its next step did not run.
+
+## Consequences
+
+- A canceled or timed-out test or setup command ends the Git Bash commands that ADR 0352 reaches. Each such trigger pays the step time, which ADR 0352 measured. A command that ends on its own starts no helper and reads no process table.
+- The known limits of ADR 0352 apply to both commands. So a group-only link, a `setsid` or `set -m` orphan, a late process, or a second MSYS install can keep its next step.
+- known-limit: a step that passes its 7 s deadline leaves the orphans to the present kill, and their next step can run.
+- known-limit: a command whose direct child exited at the trigger gets no step, also when a background process holds its output.
+- A forced exit does not wait for the step.
+
+Not measured, and held by the Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)):
+
+- A loaded host.
+- A real console event during the step of a test or setup command.
+- A live `batch` setup cancel.
+- A live `role dispatch` with `--test-cmd`.
+- A Windows host outside GitHub runners.
+
+## Alternatives
+
+1. **Keep the limit.** Not taken. The step fits inside the present kill bound.
+2. **Run the step for every bounded call.** Rejected. A runtime read, such as `git` or `gh`, starts no nested shell, and a timeout there would pay the step.
+3. **A new method on the subprocess for the test command.** Not taken. The wrapped `kill` keeps `runTestCmd` and its kill as they were.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2666](https://github.com/andromarces/agent-loops/issues/2666)
+- [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
+- [ADR 0301: Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md)
+- [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
+- [ADR 0352: End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md)
+- Implementation: `execBounded` and `windowsEnd` in `src/lib/exec.mjs`, `runTestCmd` in `src/lib/test-cmd.mjs`, `runSetup` in `src/batch/worker.mjs`. Tests: `tests/lib/windows-turn-end.test.mjs`, `tests/lib/exec.windows-turn-end.test.mjs`, `tests/lib/test-cmd.kill-bound.test.mjs`, and `tests/batch/worker.test.mjs`
+- [ADR Index](README.md)

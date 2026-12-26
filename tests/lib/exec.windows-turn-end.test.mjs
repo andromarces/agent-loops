@@ -8,7 +8,7 @@ vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
 }));
 
 import { execa } from "execa";
-import { exec, KILL_GRACE_MS } from "../../src/lib/exec.mjs";
+import { exec, execBounded, KILL_GRACE_MS } from "../../src/lib/exec.mjs";
 import { forceCancelSignal, cancelOnSigInt } from "../../src/lib/sigint.mjs";
 import { endWindowsTurn, TURN_END_DEADLINE_MS } from "../../src/lib/windows-turn-end.mjs";
 
@@ -171,4 +171,119 @@ test.each(["win32", "linux"])("hands a null forceKillAfterDelay to execa on %s",
   finish({ exitCode: 0 });
   await outcome;
   expect(state.options.forceKillAfterDelay).toBeNull();
+});
+
+// The options that turn the step on for a bounded call with its own timeout and cancel (ADR 0367).
+const bounded = (options) =>
+  execBounded("cmd.exe", [], { windowsEndLabel: "setup command", ...options });
+
+// Requirement: a bounded call names its result by the trigger and settles after the step, which execa alone cannot do.
+test.each([
+  // The step ends the child before execa sees the abort.
+  ["cancel", { isCanceled: true, timedOut: false }, { exitCode: 1, isCanceled: false }],
+  // The result of execa reports the abort of its own signal as a cancel.
+  ["timeout", { isCanceled: false, timedOut: true }, { exitCode: 1, isCanceled: true }],
+])("classifies a bounded call by its %s after the step ends", async (kind, fields, raw) => {
+  vi.useFakeTimers();
+  const { state, finish } = child();
+  const step = Promise.withResolvers();
+  endWindowsTurn.mockReturnValue(step.promise);
+  onTestFinished(() => step.resolve());
+  const controller = new AbortController();
+  let settled = false;
+  const outcome = bounded({ timeoutMs: 5000, signal: controller.signal }).then((result) => {
+    settled = true;
+    return result;
+  });
+  expect(state.options.timeout).toBeUndefined();
+  if (kind === "cancel") controller.abort();
+  else await vi.advanceTimersByTimeAsync(5000);
+  expect(state.aborted).toBe(false);
+  finish({ timedOut: false, ...raw });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(settled).toBe(false);
+  step.resolve();
+  expect(await outcome).toMatchObject(fields);
+  expect(state.aborted).toBe(true);
+  expect(endWindowsTurn).toHaveBeenCalledOnce();
+  expect(endWindowsTurn.mock.calls[0][0]).toMatchObject({ rootPid: 4242, label: "setup command" });
+});
+
+// Requirement: a command that ends on its own pays nothing, and the settle bounds clear only their own timers.
+test("leaves no timer or step after a bounded call that ends on its own", async () => {
+  vi.useFakeTimers();
+  const { finish } = child();
+  const outcome = bounded({ timeoutMs: 60_000, signal: new AbortController().signal });
+  finish({ exitCode: 0 });
+  await vi.advanceTimersByTimeAsync(0);
+  await outcome;
+  expect(vi.getTimerCount()).toBe(0);
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Requirement: the force kill after a full step lands inside the give-up bound, for a bounded call.
+test("fits the bounded force-kill delay after a full step inside the give-up bound", async () => {
+  const { state, finish } = child();
+  const outcome = bounded({ timeoutMs: 60_000 });
+  finish({ exitCode: 0 });
+  await outcome;
+  expect(TURN_END_DEADLINE_MS + state.options.forceKillAfterDelay).toBeLessThan(KILL_GRACE_MS);
+});
+
+// Requirement: only the opt-in on Windows changes a call, so other callers and POSIX keep the triggers of execa.
+test.each([
+  ["no label", { windowsEndLabel: undefined }],
+  ["linux", { platform: "linux" }],
+])("leaves the triggers to execa with %s", async (_name, options) => {
+  const { state, finish } = child();
+  const controller = new AbortController();
+  const outcome = bounded({ timeoutMs: 5000, signal: controller.signal, ...options });
+  controller.abort();
+  finish({ exitCode: 1, isCanceled: true });
+  await outcome;
+  expect(state.options).toMatchObject({ timeout: 5000, cancelSignal: controller.signal });
+  expect(state.options).not.toHaveProperty("windowsEndLabel");
+  expect(state.options).not.toHaveProperty("platform");
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Requirement: an exited child or a forced cancel takes the present kill at once, with no step.
+test.each([
+  ["a child that already ended", ({ node }) => (node.exitCode = 0), false],
+  ["an aborted forced signal", () => {}, true],
+])("takes the present kill of a bounded call at once for %s", async (_name, arrange, forced) => {
+  const doubles = child();
+  const controller = new AbortController();
+  onTestFinished(cancelOnSigInt(controller, { cancelFile: "" }));
+  if (forced) {
+    Object.defineProperty(forceCancelSignal(controller.signal), "aborted", { value: true });
+  }
+  const outcome = bounded({ signal: controller.signal });
+  arrange(doubles);
+  controller.abort();
+  expect(doubles.state.aborted).toBe(true);
+  doubles.finish({ exitCode: 1 });
+  await outcome;
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Requirement: a bounded call canceled at its start gets no step, so its child does no work meanwhile.
+test("hands a bounded call with an aborted signal to execa", async () => {
+  const { state, finish } = child();
+  const controller = new AbortController();
+  controller.abort();
+  const outcome = bounded({ timeoutMs: 5000, signal: controller.signal });
+  expect(state.options).toMatchObject({ timeout: 5000, cancelSignal: controller.signal });
+  finish({ exitCode: 1, isCanceled: true });
+  await outcome;
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Requirement: a bounded call that owns the triggers keeps the option refusal of execa.
+test.each([
+  [{ timeoutMs: 0.5 }, "`timeout`"],
+  [{ signal: {} }, "`cancelSignal`"],
+])("rejects the bad bounded option %o before the child starts", (options, message) => {
+  expect(() => bounded(options)).toThrow(message);
+  expect(execa).not.toHaveBeenCalled();
 });

@@ -1,7 +1,24 @@
+import { EventEmitter } from "node:events";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+
+// Only the shell of a setup-step case below is a double. Every other call reaches the real execa.
+const setupChild = vi.hoisted(() => ({ spawn: null }));
+vi.mock("execa", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    execa: (file, args, options) =>
+      setupChild.spawn ? setupChild.spawn(options) : actual.execa(file, args, options),
+  };
+});
+vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  endWindowsTurn: vi.fn(),
+}));
+
 import { parseArgs } from "../../src/cli.mjs";
 import { ROLE_KINDS, roleState } from "../../src/lib/args.mjs";
 import {
@@ -16,6 +33,7 @@ import {
   spawnHeadless,
 } from "../../src/batch/worker.mjs";
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
+import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
 import { parseWorkerTimeoutReport } from "../../src/lib/worker-timeout-report.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -645,4 +663,67 @@ test("a child without the copy opt-out keeps its exact arguments", () => {
       expect(args).toEqual(`${roles} ${middle} ${tail}`.trim().split(" "));
     }
   }
+});
+
+// Runs `runSetup` on the Windows path of `execBounded`, over a running shell that `finish` ends.
+function windowsSetup({ timeoutSeconds = 60, signal } = {}) {
+  const { promise, resolve } = Promise.withResolvers();
+  const node = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  setupChild.spawn = () => ({
+    pid: 4242,
+    kill: () => true,
+    nodeChildProcess: node,
+    // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
+    then: (...callbacks) => promise.then(...callbacks),
+  });
+  vi.stubEnv("ComSpec", "C:\\Windows\\System32\\cmd.exe");
+  const finish = (exitCode) => {
+    node.exitCode = exitCode;
+    resolve({ exitCode, timedOut: false, isCanceled: false, stderr: "" });
+  };
+  onTestFinished(() => {
+    finish(1);
+    setupChild.spawn = null;
+    vi.unstubAllEnvs();
+    vi.mocked(endWindowsTurn).mockReset();
+  });
+  const run = runSetup({
+    command: "setup",
+    workTree: process.cwd(),
+    timeoutSeconds,
+    signal,
+    deps: { platform: "win32" },
+  });
+  return { run, finish };
+}
+
+// Requirement: a setup command that ends on its own starts no step, so no helper and no process-table read.
+test("runs no turn end step for a setup command that ends on its own", async () => {
+  const { run, finish } = windowsSetup({ signal: new AbortController().signal });
+  finish(0);
+  expect(await run).toEqual({ ok: true });
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Requirement: `runSetup` turns the step on, and its result keeps the trigger when the step ends the shell.
+test.each([
+  ["timeout", { timedOut: true, isCanceled: false }],
+  ["cancel", { timedOut: false, isCanceled: true }],
+])("runs the turn end step at the %s of a setup command", async (kind, fields) => {
+  const controller = new AbortController();
+  const step = Promise.withResolvers();
+  vi.mocked(endWindowsTurn).mockReturnValue(step.promise);
+  const { run, finish } = windowsSetup({
+    timeoutSeconds: kind === "timeout" ? 0.05 : 60,
+    signal: controller.signal,
+  });
+  if (kind === "cancel") controller.abort();
+  await vi.waitFor(() => expect(endWindowsTurn).toHaveBeenCalledOnce());
+  expect(vi.mocked(endWindowsTurn).mock.calls[0][0]).toMatchObject({
+    rootPid: 4242,
+    label: "setup command",
+  });
+  finish(0);
+  step.resolve();
+  expect(await run).toMatchObject({ ok: false, ...fields });
 });

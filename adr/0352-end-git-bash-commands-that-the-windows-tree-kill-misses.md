@@ -2,7 +2,10 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+- Superseded by [ADR 0367](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md): decision 1, the limit of the step to agent turns. `--test-cmd` and `--setup-cmd` run it too.
+- In force: decision 1 for agent turns and for every other read, and decisions 2 to 13.
 
 Partially supersedes [ADR 0239](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md): decision 9, "Windows behavior is unchanged", for the timeout and the cancel of an agent turn.
 

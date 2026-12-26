@@ -7,12 +7,16 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 
+import { runSetup } from "../../src/batch/worker.mjs";
 import { exec } from "../../src/lib/exec.mjs";
+import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import {
   endWindowsTurn,
   spawnTurnEndHelper,
   trustedMsysInstall,
 } from "../../src/lib/windows-turn-end.mjs";
+import { removePath } from "../fs-helpers.mjs";
+import { createTempRepo } from "../git-helpers.mjs";
 
 const OWNER = process.pid;
 const ROOT = 100;
@@ -511,4 +515,88 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree", () => {
     expect(existsSync(other)).toBe(true);
     expect(existsSync(next)).toBe(false);
   });
+});
+
+// The two runtime commands that run the step through `execBounded` (ADR 0367). The release file
+// stays under test control, so a shell that survives writes its next step only after the call
+// settled.
+describe.skipIf(process.platform !== "win32")("real Git Bash tree of a runtime command", () => {
+  // Usefulness: only a real `cmd.exe` tree proves the step for both commands. No double builds it.
+  test.each([
+    ["test command", "timeout"],
+    ["setup command", "cancel"],
+  ])(
+    "a %s runs no next step of a nested shell after a %s",
+    async (kind, trigger) => {
+      const install = await trustedMsysInstall({ cwd: process.cwd() });
+      const bash = join(install.root, "bin", "bash.exe");
+      const cwd = await createTempRepo();
+      const dir = await mkdtemp(join(tmpdir(), "command-end-"));
+      const [fixture, ready, release, next, other, script] = [
+        "",
+        "ready",
+        "release",
+        "next",
+        "other",
+        "turn.sh",
+      ].map((name) => join(dir, name).replaceAll("\\", "/"));
+      const controller = new AbortController();
+      let settledCall;
+      let bystanderDone;
+      // Runs after a pass, a failed assertion, or a test timeout. A shell that survived leaves its
+      // loop, and every command ends before its directories go.
+      onTestFinished(async () => {
+        try {
+          await writeFile(release, "");
+        } finally {
+          controller.abort();
+          await settledCall;
+          await bystanderDone;
+          await removePath(dir);
+          await removePath(cwd);
+          vi.unstubAllEnvs();
+        }
+      }, 60_000);
+      vi.stubEnv("AGENT_LOOP_TEST_SLOTS_ROOT", join(dir, "slots"));
+      vi.stubEnv("AGENT_LOOP_TEST_SLOTS", "1");
+      vi.stubEnv("AGENT_LOOP_TEST_SLOT_HELD", undefined);
+      // Waits until the release file exists or the directory is gone, for at most 300 rounds of 0.2 s.
+      const untilReleased = `for i in {1..300}; do [ -e '${release}' ] || ! [ -d '${fixture}' ] && break; sleep 0.2; done`;
+      await writeFile(
+        script,
+        `bash -c "echo x > '${ready}'; ${untilReleased}; echo x > '${next}'"; true\n`,
+      );
+      // A batch file holds the quoted Git Bash path, so both commands get the same `cmd.exe` text.
+      await writeFile(join(cwd, "turn.cmd"), `@"${bash}" "${script}"\r\n`);
+      const command = ".\\turn.cmd";
+      const timeoutSeconds = trigger === "timeout" ? 10 : 60;
+      const { signal } = controller;
+      settledCall =
+        kind === "test command"
+          ? runTestCmd({ command, cwd, timeoutSeconds, signal }).catch((error) => error.testRun)
+          : runSetup({ command, workTree: cwd, timeoutSeconds, signal });
+      const bystander = spawn(bash, ["-c", `${untilReleased}; sleep 1; echo x > '${other}'`], {
+        stdio: "ignore",
+      });
+      // `close` also follows a failed spawn, and `once` rejects with the error of that spawn.
+      bystanderDone = new Promise((resolve) => bystander.once("close", resolve));
+      await once(bystander, "spawn");
+      for (let round = 0; round < 400 && !existsSync(ready); round += 1) await settled(50);
+      expect(existsSync(ready)).toBe(true);
+      if (trigger === "cancel") controller.abort();
+      const result = await settledCall;
+      const timedOut = trigger === "timeout";
+      expect(result).toMatchObject(
+        kind === "test command"
+          ? { status: timedOut ? "timed-out" : "canceled", exitCode: null, timedOut }
+          : { ok: false, timedOut, isCanceled: !timedOut },
+      );
+      // The bystander writes 1 s after the release, so a surviving command has written first.
+      await writeFile(release, "");
+      await bystanderDone;
+      expect(existsSync(other)).toBe(true);
+      expect(existsSync(next)).toBe(false);
+    },
+    45_000,
+  );
 });
