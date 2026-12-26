@@ -4,6 +4,7 @@
 import { isJsonObject } from "../lib/json.mjs";
 import { isFullSha } from "../lib/git-sha.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
 import { readGhJson } from "./gh-read.mjs";
 import { isSetupRetry } from "./loop-records.mjs";
 import { readFile } from "node:fs/promises";
@@ -44,7 +45,7 @@ async function baseAncestryReason(workTree, head, git) {
   if (!isFullSha(baseCommit)) return "the ancestry of the work tree head could not be read";
   if (head === baseCommit) return null;
   const ancestry = await git(["merge-base", "--is-ancestor", baseCommit, head], workTree.path);
-  if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
+  if (ancestry.timedOut === true || (ancestry.exitCode !== 1 && isFailedRead(ancestry))) {
     return "the ancestry of the work tree head could not be read";
   }
   if (ancestry.exitCode !== 0) {
@@ -143,7 +144,7 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
   if (loop.workerRefusalEditsKept === true) {
     // The explicit read decides dirtiness, so a hidden untracked file still runs the proof.
     const status = await readExplicitStatus(loop.workTree?.path ?? repo);
-    if (status.timedOut === true || status.exitCode !== 0) {
+    if (isFailedRead(status)) {
       return owner("the work tree status could not be read");
     }
     if (!state.clean || status.stdout !== "") {
@@ -156,7 +157,7 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
           return owner("the ancestry of the work tree head could not be read");
         }
         const ancestry = await git(["merge-base", "--is-ancestor", loop.head, state.head], repo);
-        if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
+        if (ancestry.timedOut === true || (ancestry.exitCode !== 1 && isFailedRead(ancestry))) {
           return owner("the ancestry of the work tree head could not be read");
         }
         if (ancestry.exitCode !== 0) {
@@ -236,7 +237,8 @@ async function reconcileLoopCore({
     }
     state = { branch: branch.stdout, head: head.stdout, clean: status.stdout === "" };
   } catch (err) {
-    return owner(`the work tree read failed: ${err.message}`);
+    // The message holds trimmed Git stderr, and the reason reaches the batch report.
+    return owner(redactEnvSecrets(`the work tree read failed: ${err.message}`));
   }
   const detached = loop.workTree?.detached === true;
   if (detached ? state.branch !== "HEAD" : state.branch !== workTree.branch) {
@@ -399,7 +401,7 @@ async function reconcileLoopCore({
     }
     if (resume) {
       const status = await readExplicitStatus(workTree.path);
-      if (status.timedOut === true || status.exitCode !== 0) {
+      if (isFailedRead(status)) {
         reason = "the work tree status could not be read";
       } else if (!state.clean || status.stdout !== "") {
         if (!keptEdits) reason = "the work tree holds uncommitted changes";
@@ -443,7 +445,7 @@ async function reconcileLoopCore({
     let keptEditsMark = {};
     if (loop.workerRefusalEditsKept === true) {
       const status = await readExplicitStatus(workTree.path);
-      if (status.timedOut === true || status.exitCode !== 0) {
+      if (isFailedRead(status)) {
         return owner("the work tree status could not be read");
       }
       if (!state.clean || status.stdout !== "") {
@@ -499,6 +501,6 @@ export async function reconcileLoop(options) {
   const workTree = options.loop.workTree;
   if (!workTree?.path || typeof workTree.path !== "string") return result;
   const status = await readExplicitStatus(workTree.path);
-  if (status.timedOut === true || status.exitCode !== 0) return result;
+  if (isFailedRead(status)) return result;
   return status.stdout === "" ? result : { ...result, uncommitted: true };
 }

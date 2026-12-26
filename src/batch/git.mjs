@@ -22,8 +22,9 @@ const PACKED_REFS_TIMEOUT_MS = 5000;
 
 /**
  * Runs one Git command and returns its exit code and trimmed output. `env` adds to the inherited
- * environment, so a caller can pass `GIT_OPTIONAL_LOCKS=0` to stop a read that writes no Git state
- * from refreshing the index. `raw` keeps stdout untrimmed for a NUL-delimited list.
+ * environment. A caller can pass `GIT_OPTIONAL_LOCKS=0`, so a read that writes no Git state does
+ * not refresh the index. `raw` keeps stdout untrimmed for a NUL-delimited list. `isCanceled` marks a
+ * call that `signal` ended, which can report exit 0.
  */
 export async function git(
   args,
@@ -50,6 +51,7 @@ export async function git(
     stdout: raw ? stdout : stdout.trim(),
     stderr: stderr.trim(),
     timedOut: Boolean(result.timedOut),
+    isCanceled: Boolean(result.isCanceled),
     pid,
     durationMs: Number.isFinite(duration) && duration >= 0 ? Math.round(duration) : undefined,
     // Bytes of the stderr that execa returned: it strips one final newline, so this count
@@ -58,23 +60,30 @@ export async function git(
   };
 }
 
-/** The cause of a failed Git call. A timed-out call never names exit 0 or a missing exit code. */
-export function gitFailureDetail({ exitCode, stderr, timedOut }) {
+/**
+ * The cause of a failed Git call. A timed-out or canceled call never names exit 0 or a missing exit
+ * code. A timeout wins over a cancel.
+ */
+export function gitFailureDetail({ exitCode, stderr, timedOut, isCanceled }) {
   if (timedOut === true && (exitCode === 0 || !stderr)) return "timed out";
+  if (isCanceled === true && (exitCode === 0 || !stderr)) return "canceled";
   return stderr || `exit ${exitCode}`;
 }
 
-/** The error of a failed Git call, with the `exitCode` and `timedOut` of its result. */
+/**
+ * The error of a failed Git call, with the `exitCode`, `timedOut`, and `isCanceled` of its result.
+ */
 export function gitExitError(args, result) {
   return Object.assign(new Error(`git ${args[0]} failed: ${gitFailureDetail(result)}`), {
     exitCode: result.exitCode,
     timedOut: result.timedOut === true,
+    isCanceled: result.isCanceled === true,
   });
 }
 
 /**
- * Runs one Git command and throws on a timeout, also with exit 0, or on any nonzero exit. The
- * error holds the `exitCode` and `timedOut` of the call.
+ * Runs one Git command and throws on a timeout or a cancel, also with exit 0, or on any nonzero
+ * exit. The error holds the `exitCode`, `timedOut`, and `isCanceled` of the call.
  */
 export async function gitOrThrow(args, cwd, { signal = null, runner } = {}) {
   const result = await git(args, cwd, { signal, runner });
@@ -386,7 +395,8 @@ export const WORK_TREE_READ_ARGS = {
 };
 
 /** True for a work tree state read that gave no answer. */
-export const isFailedRead = (result) => result.timedOut === true || result.exitCode !== 0;
+export const isFailedRead = (result) =>
+  result.timedOut === true || result.isCanceled === true || result.exitCode !== 0;
 
 /**
  * True when a failed `HEAD` read comes from an unborn branch. Only a read that failed with an exit
@@ -397,11 +407,7 @@ export async function isUnbornHeadRead(result, workTree, { runner = git } = {}) 
     return false;
   }
   const confirmation = await runner(CONFIRM_HEAD_ARGS, workTree);
-  return (
-    confirmation.timedOut !== true &&
-    confirmation.exitCode === 0 &&
-    parseConfirmedHead(confirmation.stdout) === "unborn"
-  );
+  return !isFailedRead(confirmation) && parseConfirmedHead(confirmation.stdout) === "unborn";
 }
 
 /**
@@ -428,14 +434,14 @@ export async function readWorkTreeGitState(workTree, { runner = git, env, now = 
 export async function isWorkTreeCleanAndPushed(workTree, repo, { runner = git } = {}) {
   if (!workTree?.path || typeof workTree.branch !== "string") return false;
   const status = await runner(["status", "--porcelain", "--untracked-files=all"], workTree.path);
-  if (status.timedOut === true || status.exitCode !== 0 || status.stdout !== "") return false;
+  if (isFailedRead(status) || status.stdout !== "") return false;
   const head = await runner(["rev-parse", "HEAD"], workTree.path);
-  if (head.timedOut === true || head.exitCode !== 0 || head.stdout === "") return false;
+  if (isFailedRead(head) || head.stdout === "") return false;
   const remote = await runner(
     ["ls-remote", "--heads", "origin", `refs/heads/${workTree.branch}`],
     repo,
   );
-  if (remote.timedOut === true || remote.exitCode !== 0 || remote.stdout === "") return false;
+  if (isFailedRead(remote) || remote.stdout === "") return false;
   return remote.stdout.split(/\s+/)[0] === head.stdout;
 }
 

@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -49,6 +49,7 @@ function gitReplies(map) {
       stdout: reply[1] ?? "",
       stderr: reply[2] ?? "",
       ...(reply[3] === undefined ? {} : { timedOut: reply[3] }),
+      ...(reply[4] === undefined ? {} : { isCanceled: reply[4] }),
     };
   };
 }
@@ -1575,4 +1576,119 @@ test.each([
 ])("a setup retry after %s", async (_name, replies, expected) => {
   const setup = { status: "failed", reason: "setup-failed", attempts: 0 };
   expect(await resumeWithoutPr(setup, replies)).toEqual(expected);
+});
+
+// A canceled reply with exit 0.
+const canceledReply = (stdout = "") => [0, stdout, "", false, true];
+const UNREADABLE_ANCESTRY = "the ancestry of the work tree head could not be read";
+const UNREADABLE_STATUS = "the work tree status could not be read";
+const EXPLICIT_STATUS = '["status","--porcelain","--untracked-files=all"]';
+const ANCESTRY = `["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`;
+const ABSENT = {
+  [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
+  '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+};
+const prReads = (head, extra) => ({
+  '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+  '["rev-parse","HEAD"]': [0, head],
+  '["status","--porcelain"]': [0, " M file.txt"],
+  [EXPLICIT_STATUS]: [0, " M file.txt"],
+  [fetchKey("feature")]: [0, ""],
+  '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, head],
+  ...extra,
+});
+const prView = {
+  details: {
+    5: { state: "OPEN", headRefOid: HEAD, headRefName: "feature", isCrossRepository: false },
+  },
+};
+
+// Issue #2662: each reconcile read refuses a canceled reply. The timeout cases set no cancel.
+test.each([
+  [
+    "base ancestry",
+    {
+      gh: { pulls: [{ ...openPull, headRefOid: OTHER }] },
+      git: baseGit(OTHER, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+        [EXPLICIT_STATUS]: [0, " M file.txt"],
+        [ANCESTRY]: canceledReply(),
+      }),
+    },
+    UNREADABLE_ANCESTRY,
+  ],
+  [
+    "absent branch status",
+    { git: baseGit(HEAD, { ...ABSENT, [EXPLICIT_STATUS]: canceledReply() }) },
+    UNREADABLE_STATUS,
+  ],
+  [
+    "open pull request status",
+    { gh: { pulls: [openPull] }, git: baseGit(HEAD, { [EXPLICIT_STATUS]: canceledReply() }) },
+    UNREADABLE_STATUS,
+  ],
+  [
+    "pull request item status",
+    {
+      loop: prLoop(),
+      gh: prView,
+      git: prReads(HEAD, { [EXPLICIT_STATUS]: canceledReply() }),
+    },
+    UNREADABLE_STATUS,
+  ],
+  [
+    "pull request item ancestry",
+    { loop: prLoop(), gh: prView, git: prReads(OTHER, { [ANCESTRY]: canceledReply() }) },
+    UNREADABLE_ANCESTRY,
+  ],
+])("a canceled %s read needs the owner", async (_name, setup, reason) => {
+  const result = await reconcileLoop({
+    loop: {
+      ...(setup.loop ?? loopWithBase(HEAD)),
+      attempts: 1,
+      workerRefusalEditsKept: true,
+    },
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(setup.gh),
+    deps: deps(setup.git),
+  });
+
+  expect(result).toMatchObject({ status: "needs-owner", reason });
+});
+
+// Issue #2662: a canceled status read proves no uncommitted edit. It covers the warning site.
+test("a canceled status read adds no uncommitted warning", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(baseGit(HEAD, { [EXPLICIT_STATUS]: canceledReply(" M file.txt") })),
+  });
+
+  expect(result.status).toBe("resume");
+  expect(result.uncommitted).toBeUndefined();
+});
+
+// Issue #2662: the read reason holds no trimmed secret. No other test reads a secret there.
+test("a failed read reason holds no secret that ends in a line break", async () => {
+  const secret = "synthetic-2662-reconcile-value";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
+  try {
+    const result = await reconcileLoop({
+      loop: loop(),
+      repo: "C:\\repo",
+      base: "main",
+      gh: ghReplies(),
+      deps: deps(baseGit(HEAD, { '["rev-parse","HEAD"]': [128, "", `fatal: ${secret}`] })),
+    });
+
+    expect(result.reason.includes(secret)).toBe(false);
+    expect(
+      result.reason === "the work tree read failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]",
+    ).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

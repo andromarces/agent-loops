@@ -183,6 +183,9 @@ test.each([
   [{ exitCode: 128, stderr: "fatal: bad\n" }, "exit 128: fatal: bad"],
   [{ exitCode: 0, timedOut: true, stderr: "" }, "timed out"],
   [{ exitCode: undefined, stderr: "" }, "ended with no exit code"],
+  [{ exitCode: 0, isCanceled: true, stderr: "" }, "was canceled"],
+  [{ exitCode: undefined, isCanceled: true, stderr: "" }, "was canceled"],
+  [{ exitCode: 0, isCanceled: true, timedOut: true, stderr: "" }, "timed out"],
 ])("workTreeReadFailure names the read and its end %o", (result, end) => {
   expect(workTreeReadFailure(BRANCH_READ, result)).toBe(`${BRANCH_FAILURE} ${end}`);
 });

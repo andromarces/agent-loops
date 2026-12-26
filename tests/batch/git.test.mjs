@@ -14,6 +14,8 @@ import {
   gitOrThrow,
   identityEqual,
   isAncestor,
+  isUnbornHeadRead,
+  isWorkTreeCleanAndPushed,
   pathIdentity,
   planPrWorkTree,
   readRegisteredWorkTrees,
@@ -1249,3 +1251,113 @@ test.each([
   if (cause !== null) expect(warnings[0]).toContain(cause);
   expect(lines.join("\n")).not.toContain("packed-refs");
 });
+
+// Issue #2662: a call that ends on its own keeps its result. No other test reads the whole result.
+test("a completed Git call keeps its result and reports no cancel", async () => {
+  const result = await git(["status"], "work-tree", {
+    runner: async () => ({ exitCode: 0, stdout: " out \n", stderr: " note \n", durationMs: 2 }),
+  });
+
+  expect(result).toEqual({
+    exitCode: 0,
+    stdout: "out",
+    stderr: "note",
+    timedOut: false,
+    isCanceled: false,
+    pid: undefined,
+    durationMs: 2,
+    stderrBytesStripped: Buffer.byteLength(" note \n"),
+  });
+});
+
+const canceled = (reply = {}) => ({ ...GOOD, isCanceled: true, ...reply });
+
+// Issue #2662: a canceled call fails with every exit code. No other test cancels `gitOrThrow`.
+test.each([0, 128, undefined])("a canceled call with exit %s throws as a cancel", async (code) => {
+  const runner = async () => canceled({ exitCode: code, stdout: "clean" });
+
+  await expect(git(["status"], "work-tree", { runner })).resolves.toMatchObject({
+    isCanceled: true,
+  });
+  await expect(gitOrThrow(["status"], "work-tree", { runner })).rejects.toMatchObject({
+    message: "git status failed: canceled",
+    isCanceled: true,
+    exitCode: code,
+  });
+});
+
+// Issue #2662: stderr and a timeout outrank the cancel text. No other test sets both.
+test("a canceled call keeps its stderr and yields to a timeout", async () => {
+  const run = (reply) =>
+    gitOrThrow(["status"], "work-tree", { runner: async () => canceled(reply) });
+
+  await expect(run({ exitCode: 128, stderr: "fatal: injected" })).rejects.toMatchObject({
+    message: "git status failed: fatal: injected",
+    isCanceled: true,
+  });
+  await expect(run({ timedOut: true })).rejects.toThrow("git status failed: timed out");
+});
+
+// Issue #2662: a canceled read proves no pushed work tree. No other test cancels this proof.
+test("a canceled read gives no clean and pushed proof", async () => {
+  const workTree = { path: "work-tree", branch: "topic" };
+  const proofWith = (canceledCommand) => async (args) => ({
+    ...GOOD,
+    stdout: args[0] === "status" ? "" : HEAD,
+    isCanceled: args[0] === canceledCommand,
+  });
+
+  await expect(isWorkTreeCleanAndPushed(workTree, "repo", { runner: proofWith() })).resolves.toBe(
+    true,
+  );
+  for (const command of ["status", "rev-parse", "ls-remote"]) {
+    await expect(
+      isWorkTreeCleanAndPushed(workTree, "repo", { runner: proofWith(command) }),
+    ).resolves.toBe(false);
+  }
+});
+
+// Issue #2662: a canceled confirmation never proves an unborn branch. No other case cancels it.
+test("a canceled confirmation read is no unborn branch", async () => {
+  const stdout = "# branch.oid (initial)";
+  const failed = { ...GOOD, exitCode: 128 };
+  const confirm = (isCanceled) => async () => ({ ...GOOD, stdout, isCanceled });
+
+  await expect(isUnbornHeadRead(failed, "work-tree", { runner: confirm(false) })).resolves.toBe(
+    true,
+  );
+  await expect(isUnbornHeadRead(failed, "work-tree", { runner: confirm(true) })).resolves.toBe(
+    false,
+  );
+});
+
+// Issue #2662: a secret as last stderr text stays out of a report. No other test joins both.
+test.each(["\n", "\r\n", "\n\n\n"])(
+  "a secret that ends in %j stays out of a work tree removal reason",
+  async (ending) => {
+    const secret = "synthetic-2662-stderr-value";
+    vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}${ending}`);
+    try {
+      const runner = (args, cwd) =>
+        git(args, cwd, {
+          // Execa strips one final newline, so the reply lacks the last one of the value.
+          runner: async () => ({
+            ...GOOD,
+            exitCode: 128,
+            stderr: `fatal: ${secret}${ending}`.replace(/\r?\n$/, ""),
+          }),
+        });
+      const { reason } = await removeWorkTree(
+        "repo",
+        "gone-work-tree",
+        { dev: "1", ino: "2" },
+        { runner, readRegistrations: async () => [{ path: "gone-work-tree" }] },
+      );
+
+      expect(reason.includes(secret)).toBe(false);
+      expect(reason.includes("fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]")).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);

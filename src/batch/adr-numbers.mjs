@@ -21,6 +21,7 @@ const LIST_ATTEMPTS = 3;
 // How a Git call ended, without its stderr. An absent result has no exit code.
 function callEnd(result) {
   if (result?.timedOut === true) return "timed out";
+  if (result?.isCanceled === true && result.exitCode === 0) return "canceled";
   if (result?.exitCode === null || result?.exitCode === undefined) return "no exit code";
   return `exit ${result.exitCode}`;
 }
