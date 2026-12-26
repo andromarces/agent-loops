@@ -53,8 +53,9 @@ agent-loop install
 
 The prompt lists every harness as a checkbox. Space toggles the highlighted
 harness, Up and Down move the highlight, and Enter confirms. Detected harnesses
-start checked, and a terminal that cannot enter raw mode gets the numbered
-prompt instead.
+start checked. `TERM=dumb`, a standard output that is not a terminal, or a
+terminal that cannot switch raw mode on and off selects the numbered prompt
+instead.
 
 Probe record of the harness prompt, 2026-12-25: Terminal 2.15 on macOS 26.7.3
 build 25G342, GitHub Actions `macos-latest`, Node v26.15.1, commit `140133d6`,
