@@ -10,7 +10,7 @@ The superseded parts are decision 4's sentence that a `pr` item child in `work-f
 
 [adr/0165-render-task-placeholders-in-a-per-item-task-text.md](0165-render-task-placeholders-in-a-per-item-task-text.md) partially supersedes this ADR. The replaced part is decision 5's sentence that a `task` field "replaces the task template for that item only", which `taskTextFor` read as verbatim text. A per-item `task` now renders `{issue}`, `{title}`, `{branch}`, and `{repo}`, and refuses an unknown placeholder before any state write. Every other sentence of decision 5 stays in force.
 
-[adr/0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) partially supersedes this ADR. The replaced parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable`: the child gets `--compare-head <n>`, with no `--pr` and no `--require-ci`. Both flags stay on every other result of the gate read, and every other decision, consequence, and acceptance check stays in force.
+[adr/0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) partially supersedes this ADR. The replaced parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable`: the child gets `--compare-head <n>`, with no `--pr` and no `--require-ci`. Both flags stay on every other result of the gate read. This entry replaces no other part.
 
 ## Supersedes
 
@@ -25,7 +25,11 @@ This ADR partially supersedes
 - Decision 4's rule that every loop gets a new branch from the base branch. A pull request item
   runs on its head branch, and a task item gets `batch/<batch id>/task-<id>`.
 - Decision 4's sentence that the batch does not pass `--pr` or `--require-ci` on a first launch,
-  for a `pr` item in `work-first` or `review-first` only. That child gets both flags.
+  for a `pr` item in `work-first` or `review-first` only. That child gets both flags, or
+  `--compare-head <n>` alone on `rulesets-unreadable` ([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)).
+- For a `review-only` item only: the two flags of a resumed attempt in decision 10 step 5, decision 11, and acceptance check 11,
+  and decision 4's completion sentence with the matching consequence. The child gets neither flag,
+  and the item finishes after its reviewer turn (decision 7).
 - Decision 6's fixed issue eligibility. Each kind has its own checks, and the `not-specified`
   heading check is opt-in with `--require-specification`.
 - Decision 7's issue-keyed claims, checkpoints, reconciliation, resume, owner decisions,
