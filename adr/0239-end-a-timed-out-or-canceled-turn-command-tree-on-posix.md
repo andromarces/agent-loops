@@ -2,7 +2,10 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+- Superseded by [ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md): decision 9, "Windows behavior is unchanged", for the timeout and the cancel of an agent turn on Windows.
+- In force: decisions 1 to 8 and 10, decision 9 for every other Windows path, the consequences, the alternatives, and the dated probe record.
 
 ## Extends
 
@@ -28,7 +31,7 @@ ADR 0071 added `treeEnd` for the Codex reviewer, but its walk runs only on a par
 6. Every process-table read is bounded. One set holds every pid the cleanup knows: the snapshot pids and every pid a read discovered. On every exit path, it names each known pid it did not end and resumes each stopped pid it did not end. The warnings split the pid list, so the log bound never cuts a pid. No signal reaches pid 1 or lower, the runtime's own pid, or a pid outside the recorded tree. No process is matched by name or command line.
 7. Codex sets both `treeEnd` and `turnEnd`. Its parent-signal walk and root signal sequence stay unchanged.
 8. The OpenCode parent-signal behavior stays as in origin/main. A parent SIGINT or SIGTERM does not run the ADR 0071 walk for a child that sets only `turnEnd`.
-9. Windows behavior is unchanged.
+9. Windows behavior is unchanged. Superseded for the timeout and the cancel of an agent turn on Windows by [ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md).
 10. A real POSIX process test runs a `turnEnd` child that starts a detached grandchild and a great-grandchild. It covers a timeout and a cancel. In-process tests inject the table reads for the record, the stamp guard, the failed-read warning, and the failed stop. One test sends a parent SIGTERM to a `turnEnd`-only child and checks that no walk runs.
 
 ## Consequences
@@ -86,4 +89,5 @@ Andro Marces
 - [ADR 0028: End the Windows process tree when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - Implementation: [`src/lib/exec.mjs`](../src/lib/exec.mjs), [`src/lib/exec-tree.mjs`](../src/lib/exec-tree.mjs), [`src/agents/opencode.mjs`](../src/agents/opencode.mjs), and [`src/agents/codex.mjs`](../src/agents/codex.mjs).
 - Tests: [`tests/lib/exec.test.mjs`](../tests/lib/exec.test.mjs) and [`tests/lib/exec-tree.test.mjs`](../tests/lib/exec-tree.test.mjs).
+- [ADR 0352: End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md)
 - [ADR Index](README.md)

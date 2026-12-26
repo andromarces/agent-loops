@@ -67,6 +67,7 @@ test("claude sends correct argv for initial turn with readOnly", async () => {
     {
       cwd: "/path",
       input: expect.stringMatching(/^test prompt\n\n\[agent-loop session [0-9a-f-]{36} role \]$/),
+      windowsTurnEnd: true,
       timeout: undefined,
       signal: undefined,
       role: undefined,
@@ -101,6 +102,7 @@ test("claude runs a worker probe with the plan-mode arguments", async () => {
     {
       cwd: "/path",
       input: expect.stringMatching(/^p\n\n\[agent-loop session [0-9a-f-]{36} role worker\]$/),
+      windowsTurnEnd: true,
       timeout: undefined,
       signal: undefined,
       role: "worker",
@@ -141,7 +143,14 @@ test("claude resumes session with effort and readOnly false", async () => {
   expect(exec).toHaveBeenCalledWith(
     "claude",
     ["-p", "--resume", "s1", "--effort", "high", "--output-format", "json", "--verbose"],
-    { cwd: "/path", input: "follow up", timeout: undefined, signal: undefined, role: undefined },
+    {
+      cwd: "/path",
+      input: "follow up",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+      windowsTurnEnd: true,
+    },
   );
 });
 

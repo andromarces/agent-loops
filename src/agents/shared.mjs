@@ -36,6 +36,8 @@ export function turnExecOptions(
     timeout,
     signal,
     role,
+    // On Windows, a timeout or a cancel of the turn runs the turn end step of `exec` (ADR 0352).
+    windowsTurnEnd: true,
     ...(env && { env }),
     ...(onTurnChild && { onSpawn: onTurnChild }),
     ...(onTurnEndSurvivors && { onTurnEndSurvivors }),

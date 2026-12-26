@@ -5,6 +5,8 @@ import { errorLine, readProp } from "./error-message.mjs";
 import { logDebug, logInfo, logWarn } from "./log.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { cwdHash } from "./runstate.mjs";
+import { forceCancelSignal } from "./sigint.mjs";
+import { endWindowsTurn } from "./windows-turn-end.mjs";
 
 /**
  * Environment variable that marks a process spawned for a worker or reviewer turn. Its value is
@@ -133,7 +135,7 @@ function drainGraceOf(value) {
  * - `KILL_GRACE_MS` bounds a child that no exit follows after `timeoutMs` or `signal`. The call
  *   settles as timed out or canceled with empty output, and the parent ends its pipe ends.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
- * of an exited child (ADR 0017).
+ * of an exited child (ADR 0017). The Windows turn end step of `exec` runs inside `KILL_GRACE_MS`.
  */
 function settleWithin(
   subprocess,
@@ -292,6 +294,9 @@ export function execFailureCause(command, failure, timeout) {
  * output past `maxBuffer`.
  * The option comments below state the contracts of `role`, `onSpawn`, `treeEnd`, `turnEnd`,
  * `onTurnEndSurvivors`, and `drainGraceMs`.
+ * With `windowsTurnEnd` on Windows, the first `timeout` or `signal` trigger of a live child runs
+ * `endWindowsTurn` before the abort. The call settles after that step, at most 7 s later, and
+ * classifies the result from the trigger. A forced cancel skips the step (ADR 0352).
  */
 export async function exec(command, args = [], options = {}) {
   const {
@@ -305,6 +310,7 @@ export async function exec(command, args = [], options = {}) {
     onSpawn,
     treeEnd,
     turnEnd,
+    windowsTurnEnd,
     onTurnEndSurvivors,
     forceKillAfterDelay,
     drainGraceMs,
@@ -358,7 +364,10 @@ export async function exec(command, args = [], options = {}) {
   // child's descendants while it is alive. It then aborts the controller that execa holds, so no
   // signal from that trigger reaches the child before the record (ADR 0239).
   // turnEnd installs no parent-signal walk, so the origin parent-signal behavior stays.
-  const ownsTurnEnd = Boolean(turnEnd) && process.platform !== "win32";
+  // A windowsTurnEnd child is owned the same way on Windows: the turn end step runs before the
+  // abort, and ends before the call settles (ADR 0352).
+  const ownsWindowsEnd = Boolean(windowsTurnEnd) && process.platform === "win32";
+  const ownsTurnEnd = ownsWindowsEnd || (Boolean(turnEnd) && process.platform !== "win32");
   // The same values that execa validates on the origin path, rejected before the child starts.
   if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
   if (ownsTurnEnd && signal) validateTurnEndSignal(signal);
@@ -385,11 +394,12 @@ export async function exec(command, args = [], options = {}) {
   const subprocess = killTreeOnExit(execa(command, args, execaOptions), { treeEnd });
   const { pid } = subprocess;
   // The timeout and the cancel record the child's descendants before the abort that execa sees.
-  const recorded = turnEndController === null ? null : { pids: null };
+  const recorded = turnEndController === null || ownsWindowsEnd ? null : { pids: null };
+  let windowsStep;
   let turnEndTrigger = null;
   let triggerTimer;
   let onCallerAbort;
-  if (recorded !== null) {
+  if (turnEndController !== null) {
     let recordAttempted = false;
     // The first trigger makes the only read, before its signal. A failed read is not retried.
     const takeRecord = () => {
@@ -400,19 +410,37 @@ export async function exec(command, args = [], options = {}) {
         logWarn(`${label}: the process table read failed; descendants of pid ${pid} not recorded`);
       }
     };
-    if (timeoutMs > 0) {
-      triggerTimer = setTimeout(() => {
-        turnEndTrigger ??= "timeout";
-        takeRecord();
+    const endOnPosix = (trigger) => {
+      turnEndTrigger ??= trigger;
+      takeRecord();
+      turnEndController.abort();
+    };
+    const endOnWindows = (trigger) => {
+      if (windowsStep) return;
+      const child = subprocess.nodeChildProcess ?? subprocess;
+      const isLive = () => child.exitCode === null && child.signalCode === null;
+      // A timeout stands whatever the child state, as on POSIX. A cancel of an exited child leaves
+      // the classification to execa. An exited child gets no step.
+      if (trigger === "timeout" || isLive()) turnEndTrigger ??= trigger;
+      if (!isLive()) {
         turnEndController.abort();
-      }, timeoutMs);
+        return;
+      }
+      // A forced exit is under way, and it does not wait for a step.
+      if (forceCancelSignal(signal)?.aborted) {
+        turnEndController.abort();
+        return;
+      }
+      windowsStep = Promise.resolve(endWindowsTurn({ rootPid: pid, cwd, label, isLive })).finally(
+        () => turnEndController.abort(),
+      );
+    };
+    const end = ownsWindowsEnd ? endOnWindows : endOnPosix;
+    if (timeoutMs > 0) {
+      triggerTimer = setTimeout(end, timeoutMs, "timeout");
     }
     if (signal) {
-      onCallerAbort = () => {
-        turnEndTrigger ??= "cancel";
-        takeRecord();
-        turnEndController.abort();
-      };
+      onCallerAbort = () => end("cancel");
       if (signal.aborted) onCallerAbort();
       else signal.addEventListener("abort", onCallerAbort, { once: true });
     }
@@ -437,6 +465,8 @@ export async function exec(command, args = [], options = {}) {
   // turns an exited child into a timeout.
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
+  // The call settles only after the step, so no caller runs beside a step that still ends processes.
+  await windowsStep;
   // The cleanup hands over each pid it did not end, with the stamp of its read, for the next turn.
   const survivors = [];
   if (turnEndTrigger !== null && recorded?.pids && recorded.pids.size > 0) {
@@ -465,7 +495,10 @@ export async function exec(command, args = [], options = {}) {
   await hook;
 
   const timedOut = Boolean(result.timedOut) || turnEndTrigger === "timeout";
-  const isCanceled = Boolean(result.isCanceled) && turnEndTrigger !== "timeout";
+  // On Windows the step can end the child before execa sees the abort, so the trigger decides.
+  const isCanceled =
+    turnEndTrigger !== "timeout" &&
+    (Boolean(result.isCanceled) || (ownsWindowsEnd && turnEndTrigger === "cancel"));
   const isTerminated = Boolean(result.isTerminated);
   // execa can report an overflow with exit code 0 and a cut stream.
   const isMaxBuffer = Boolean(result.isMaxBuffer);

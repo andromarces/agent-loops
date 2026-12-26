@@ -84,6 +84,8 @@ test("turnExecOptions maps turn options to exec options and omits an absent env 
     role: "worker",
     env,
     onSpawn: onTurnChild,
+    // Every adapter turn asks for the Windows turn end step, through this one builder.
+    windowsTurnEnd: true,
   });
 
   const bare = turnExecOptions({ cwd: "/dir" }, "prompt");
@@ -98,6 +100,7 @@ test("turnExecOptions passes the turn-end survivor callback to exec", () => {
   expect(turnExecOptions({ cwd: "/dir", onTurnEndSurvivors }, "prompt")).toEqual({
     cwd: "/dir",
     input: "prompt",
+    windowsTurnEnd: true,
     onTurnEndSurvivors,
   });
 });
