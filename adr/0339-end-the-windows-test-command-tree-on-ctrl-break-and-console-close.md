@@ -4,7 +4,11 @@
 
 partially-superseded
 
-Superseded by [ADR 0345: Skip a pending transcript rename after the forced write](0345-skip-a-pending-transcript-rename-after-the-forced-write.md): the known limit on a late asynchronous rename of the headless transcript no longer holds. In force: decisions 1 to 7, the rest of the consequences, the alternatives, the dated probe records, and the partial supersession of ADR 0028.
+Superseded by [ADR 0345](0345-skip-a-pending-transcript-rename-after-the-forced-write.md): the known limit on a late asynchronous rename of the headless transcript no longer holds.
+
+Superseded by [ADR 0366](0366-handle-ctrl-break-and-console-close-in-batch-commands.md): the statements of decision 1 and the last consequence that `batch` handles neither event.
+
+In force: decision 1 for the other commands, decisions 2 to 7, and the alternatives. The rest of the consequences, the dated probe records, and the partial supersession of ADR 0028 also stay in force.
 
 ## Supersedes
 
@@ -156,6 +160,7 @@ Andro Marces
 ## Links
 
 - Partially superseded by [ADR 0345](0345-skip-a-pending-transcript-rename-after-the-forced-write.md) (the late-rename known limit)
+- Partially superseded by [ADR 0366](0366-handle-ctrl-break-and-console-close-in-batch-commands.md) (the `batch` statements)
 - [Issue #2588: End the test command tree on Ctrl+Break and console close on Windows](https://github.com/andromarces/agent-loops/issues/2588)
 - [Pull request #2608](https://github.com/andromarces/agent-loops/pull/2608)
 - [Pull request #2634](https://github.com/andromarces/agent-loops/pull/2634)
