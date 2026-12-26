@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { oneLine } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
 import { isFullSha } from "./git-sha.mjs";
-import { redactAndClean } from "./redact.mjs";
+import { redactAndClean, stripControl } from "./redact.mjs";
 
 // Milliseconds that one snapshot `git` read waits before it ends the child.
 export const GIT_READ_TIMEOUT_MS = 120_000;
@@ -15,25 +15,36 @@ export const WORK_TREE_READ_TIMEOUT_MS = 60_000;
 // Characters of Git stderr that the reason of a failed work tree read keeps.
 const REASON_STDERR_LIMIT = 200;
 
+// A redaction marker, or the text that a `mask` writes. Each one hides the text that it replaces.
+const HIDDEN_TEXT = /\[redacted:[^\]]*\]|\[\*\]|<remote>/g;
+
 /**
  * The reason of a failed, timed-out, or canceled work tree read. It names the command, how it
  * ended, and its stderr. The stderr is one redacted line of at most 200 characters. `mask` rewrites
- * each redacted stderr line before the cut.
+ * each stderr line before the cut, and writes `<remote>` for what it hides. With a secret match, a
+ * masked stderr is left out when masking first shows other text, markers aside.
  */
 export function workTreeReadFailure(
   args,
   { exitCode, timedOut, isCanceled, stderr },
-  { mask = (line) => line } = {},
+  { mask } = {},
 ) {
   let end = `exit ${exitCode}`;
   if (timedOut) end = "timed out";
   else if (isCanceled) end = "was canceled";
   else if (!Number.isInteger(exitCode)) end = "ended with no exit code";
-  const lines = redactAndClean(String(stderr ?? ""))
-    .split("\n")
-    .map(mask);
+  const raw = String(stderr ?? "");
+  const whole = redactAndClean(raw);
+  let shown = whole;
+  if (mask) {
+    const masked = (source) => source.split("\n").map(mask).join("\n");
+    const visible = (value) => redactAndClean(value).replace(HIDDEN_TEXT, "<remote>");
+    shown = masked(whole);
+    // A marker can hide the start of a URL from the mask, which leaves the rest of that URL.
+    if (whole !== stripControl(raw) && visible(shown) !== visible(masked(raw))) shown = "";
+  }
   // The line join can form a secret value, so a second redaction runs before the cut.
-  const text = redactAndClean(oneLine(lines.join("\n"))).slice(0, REASON_STDERR_LIMIT);
+  const text = redactAndClean(oneLine(shown)).slice(0, REASON_STDERR_LIMIT);
   return `the work tree read failed: git ${args.join(" ")} ${end}${text && `: ${text}`}`;
 }
 

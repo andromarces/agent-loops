@@ -663,3 +663,64 @@ test("a canceled read with a split secret value shows no stderr", async () => {
     vi.unstubAllEnvs();
   }
 });
+
+const URL_REST = "fatal: unable to access 'https://host.example/r?key=synthetic-2662-cred': 403";
+const DSN = "https://synthetic-2662-dsn@host.example/1";
+const BESIDE = "fatal: synthetic-2662-plain at 'https://host.example/r': 403";
+const marked = (name) => `: fatal: [redacted:${name}]`;
+
+// Issue #2662: a marker that hides a URL start leaves no URL rest in the work tree read reason. No
+// other test sends a secret environment value through this mask. The other rows keep their text.
+test.each([
+  ["a URL start", { AUTH_BASE_URL: "https://host.example" }, URL_REST, "cred", ""],
+  ["a URL start and a break", { AUTH_BASE_URL: "https://host.example\n" }, URL_REST, "cred", ""],
+  [
+    "a secret beside a masked URL",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-plain\n" },
+    BESIDE,
+    "plain",
+    ": fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN] at '<remote>': 403",
+  ],
+  [
+    "a secret inside a masked URL",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-cred" },
+    URL_REST,
+    "cred",
+    ": fatal: unable to access '<remote>': 403",
+  ],
+  [
+    "a two-line value",
+    { CREDENTIALS: `${TWO_LINES}\n` },
+    `fatal: ${TWO_LINES.replace("\n", "\r\n")}`,
+    "first",
+    marked("CREDENTIALS"),
+  ],
+  ["a URL value", { SENTRY_DSN: DSN }, `fatal: ${DSN}`, "dsn", marked("SENTRY_DSN")],
+  [
+    "a URL value with a short marker",
+    { SENTRY_DSN: DSN, AGENT_LOOP_DUMMY_TOKEN: "SENTRY_DSN" },
+    `fatal: ${DSN}`,
+    "dsn",
+    ": fatal: [*]",
+  ],
+  [
+    "no secret and a lone CR",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-unused" },
+    "fatal: https://host.example/a\rdone",
+    "unused",
+    ": fatal: <remote>",
+  ],
+])("the work tree read reason of %s", async (_name, env, stderr, hidden, text) => {
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  remoteRead.registered = true;
+  try {
+    const runner = stateRunner([[STATUS_ARGS, ended(128, { stderr })]]);
+    const { reason } = await runCleanup({ runner });
+
+    expect(reason.includes(`synthetic-2662-${hidden}`)).toBe(false);
+    expect(reason === `${failureOf(STATUS_ARGS)} exit 128${text}`).toBe(true);
+  } finally {
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
+  }
+});

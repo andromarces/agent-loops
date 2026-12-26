@@ -220,3 +220,34 @@ test("workTreeReadFailure redacts a secret and then bounds the stderr", () => {
     vi.unstubAllEnvs();
   }
 });
+
+// Issue #2662: the rule for a masked call leaves a call with no mask alone. No other test pins that.
+test.each([
+  [
+    "AUTH_BASE_URL",
+    "https://host.example\n",
+    "fatal: https://host.example/r",
+    "fatal: [redacted:AUTH_BASE_URL]/r",
+  ],
+  [
+    "CREDENTIALS",
+    "synthetic-2662-first\nsynthetic-2662-second\n",
+    "fatal: synthetic-2662-first\nsynthetic-2662-second",
+    "fatal: [redacted:CREDENTIALS]",
+  ],
+  [
+    "AGENT_LOOP_DUMMY_TOKEN",
+    "token=[redacted:token]",
+    "fatal: https://raw.githubusercontent.com/o/r/f?token=synthetic-2662",
+    "fatal: https://raw.githubusercontent.com/o/r/f?[redacted:AGENT_LOOP_DUMMY_TOKEN]",
+  ],
+])("workTreeReadFailure with no mask keeps the %s marker", (name, value, stderr, text) => {
+  vi.stubEnv(name, value);
+  try {
+    const reason = workTreeReadFailure(BRANCH_READ, { exitCode: 128, stderr });
+
+    expect(reason === `${BRANCH_FAILURE} exit 128: ${text}`).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
