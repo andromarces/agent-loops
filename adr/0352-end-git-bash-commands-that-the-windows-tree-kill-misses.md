@@ -88,7 +88,7 @@ The added time of a cancel, step median less `taskkill` median, is 1.0 s idle an
 
 UTC date, same host and versions, with Claude Code 2.1.358. Scripts outside the repository called the implementation.
 
-- **Through `exec`, `node` root, nested shell and marker.** 10 cancels and 10 timeouts: 0 markers written, 0 survivors, the unrelated Git Bash command finished in 20, and each result was classified by its trigger. Two ran at once. The call settled 2.0 to 4.3 s after the trigger.
+- **Through `exec`, `node` root, nested shell and marker.** 15 cancels and 15 timeouts: 0 markers written, 0 survivors, the unrelated Git Bash command finished in 30, and each result was classified by its trigger. Two ran at once. The call settled 1.0 to 4.3 s after the trigger.
 - **End order.** With members of a process group ended in `ps` row order, 2 of 10 runs wrote the marker. Decision 10 orders by parent.
 - **Claude Code, model `haiku`.** One cancel and one timeout while the command ran in its shell: no marker, 0 survivors, the unrelated command finished. The call settled 2286 ms after the cancel and 827 ms after the timeout.
 - **Second cancel during the step.** The time from a second `SIGINT`, raised in process 60 ms after the first, to the exit, 6 runs each (median / maximum): 1109 / 1387 ms with the step, 1075 / 1177 ms without. Every run of both left 2 survivors: the forced exit ends the same processes with and without the step.
@@ -129,6 +129,7 @@ Andro Marces
 ## Links
 
 - [Issue #2641](https://github.com/andromarces/agent-loops/issues/2641)
+- [Pull request #2655](https://github.com/andromarces/agent-loops/pull/2655)
 - [ADR 0028: End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md)
 - [ADR 0239: End a timed-out or canceled turn command tree on POSIX](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md)
