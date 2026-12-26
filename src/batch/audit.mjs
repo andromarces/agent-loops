@@ -441,7 +441,8 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
   }
 
   // The system state record of a failed checkout read. It never settles the outcome: its faults are
-  // swallowed, and it is awaited after the stop is saved and the lock is released.
+  // swallowed, and it is awaited after the stop is saved and the lock is released, also when the
+  // release fails.
   const record = deps.recordSystemState ?? recordSystemState;
   let systemState;
   const startRecord = (options) => {
@@ -962,8 +963,11 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     await writeState(runsRoot, paused);
     return { exitCode: 1, summary: auditSummary(paused) };
   } finally {
-    await release();
-    await systemState;
+    try {
+      await release();
+    } finally {
+      await systemState;
+    }
   }
 }
 

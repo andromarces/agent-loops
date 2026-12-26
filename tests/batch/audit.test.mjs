@@ -1,3 +1,4 @@
+import { mkdirSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -692,6 +693,45 @@ describe.each(["entry", "post-reviewer"])(
     });
   },
 );
+
+// Usefulness: a lock release that rejects neither skips the wait for the record nor loses its own
+// error. Not redundant: the record tests above release the lock. One caller, as both share the path.
+test("waits for the record when the lock release rejects, and returns the release error", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const lock = auditPaths(runsRoot).lock(prepared.id);
+  const { promise: recorded, resolve: endRecord } = Promise.withResolvers();
+  let settled = false;
+  const outcome = runAudit({
+    prepared,
+    runsRoot,
+    gh: fakeGh().gh,
+    deps: {
+      ...depsWith(prepared.workTree),
+      runTurn: fakeTurns().runTurn,
+      ...failedReadAt("entry"),
+      // A directory at the lock path makes the removal of the lock reject.
+      recordSystemState: () => {
+        rmSync(lock);
+        mkdirSync(lock);
+        return recorded;
+      },
+    },
+  })
+    .then(
+      () => null,
+      (error) => error,
+    )
+    .finally(() => (settled = true));
+  try {
+    await until("the saved stop", () => savedStop(runsRoot, prepared.id));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(settled).toBe(false);
+  } finally {
+    endRecord();
+  }
+  expect(await outcome).toMatchObject({ code: "ERR_FS_EISDIR" });
+});
 
 // Usefulness: only a failed read starts the record, never a frozen, dirty, or moved checkout. Not
 // redundant: the module tests do not choose the checkout kind.

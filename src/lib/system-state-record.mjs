@@ -12,8 +12,9 @@ import { logWarn } from "./log.mjs";
 
 export const SYSTEM_STATE_ENV = "AGENT_LOOP_SYSTEM_STATE";
 
-// One deadline for the whole record. A child that still runs `EXIT_WAIT_MS` before it is killed,
-// and its exit is awaited for the rest of the time, or for `EXIT_WAIT_MS` at most after a cancel.
+// One deadline for the whole record, from its entry. A child that still runs `EXIT_WAIT_MS` before
+// it is killed, and its end is awaited for the rest of the time, or for `EXIT_WAIT_MS` at most after
+// a cancel.
 const DEADLINE_MS = 5000;
 const EXIT_WAIT_MS = 500;
 const MAX_OUTPUT_BYTES = 262_144;
@@ -53,7 +54,7 @@ function errorCode(error) {
   }
 }
 
-// A request, not a wait: the exit of the child arrives as its `close` event.
+// A request, not a wait: the `close` event of the child follows its exit and the end of its output.
 function kill(child) {
   try {
     child.kill();
@@ -110,6 +111,7 @@ export async function recordSystemState({
   runtime = process,
 }) {
   if (platform !== "win32" || !env[SYSTEM_STATE_ENV]) return;
+  const deadline = Date.now() + DEADLINE_MS;
   const write = (text) => {
     try {
       log(`${label}: system state ${text}`);
@@ -126,7 +128,14 @@ export async function recordSystemState({
   }
   if (signal?.aborted) return;
 
-  const deadline = Date.now() + DEADLINE_MS;
+  // Built before any timer or listener, so that a fault here leaves none behind.
+  const since = new Date(startedAt - EVENTS_BEFORE_MS).toISOString();
+  const until = new Date(failedAt + EVENTS_AFTER_MS).toISOString();
+  const pairs = EVENTS.map(
+    ({ provider, id }) => `(Provider[@Name='${provider}'] and EventID=${id})`,
+  ).join(" or ");
+  const query = `*[System[(${pairs}) and TimeCreated[@SystemTime>='${since}' and @SystemTime<='${until}']]]`;
+
   const live = new Set();
   const killLive = () => live.forEach(kill);
   // `stopped` names why the reads end. `gaveUp` settles when the wait for the killed children ends.
@@ -141,7 +150,7 @@ export async function recordSystemState({
     onStop();
     exitTimer = setTimeout(giveUp, Math.max(0, Math.min(EXIT_WAIT_MS, deadline - Date.now())));
   };
-  const killTimer = setTimeout(end, DEADLINE_MS - EXIT_WAIT_MS, "timeout");
+  const killTimer = setTimeout(end, Math.max(0, deadline - EXIT_WAIT_MS - Date.now()), "timeout");
   const onAbort = () => end("aborted");
   signal?.addEventListener("abort", onAbort, { once: true });
   runtime.on("exit", killLive);
@@ -151,7 +160,8 @@ export async function recordSystemState({
     // Never a `PATH` or working-directory lookup: the audit runs in a repository.
     if (file === undefined) return failed("no system root");
     // The remaining time counts, not the timer: a blocked event loop delays both timers.
-    if (stopped || Date.now() >= deadline - EXIT_WAIT_MS) return failed(stopped ?? "timeout");
+    if (stopped || Date.now() >= deadline - EXIT_WAIT_MS)
+      return failed(`${stopped ?? "timeout"} before start`);
     let child;
     try {
       child = start(file, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
@@ -185,7 +195,12 @@ export async function recordSystemState({
     else {
       child.stdout?.destroy();
       child.unref();
-      write(`${name} child did not exit: handles released`);
+      // An exited child can leave only its output pipe open.
+      const exited = child.exitCode !== null || child.signalCode !== null;
+      const held = exited
+        ? "output stayed open after the exit: pipe released"
+        : "child did not exit: handles released";
+      write(`${name} ${held}`);
     }
     const failure =
       broken ??
@@ -198,12 +213,6 @@ export async function recordSystemState({
     for (const line of lines ?? [`${name} read failed: unparseable output`]) write(line);
   };
 
-  const since = new Date(startedAt - EVENTS_BEFORE_MS).toISOString();
-  const until = new Date(failedAt + EVENTS_AFTER_MS).toISOString();
-  const pairs = EVENTS.map(
-    ({ provider, id }) => `(Provider[@Name='${provider}'] and EventID=${id})`,
-  ).join(" or ");
-  const query = `*[System[(${pairs}) and TimeCreated[@SystemTime>='${since}' and @SystemTime<='${until}']]]`;
   const readEvents = async () => {
     let wait;
     await Promise.race([new Promise((done) => (wait = setTimeout(done, EVENTS_WAIT_MS))), stop]);

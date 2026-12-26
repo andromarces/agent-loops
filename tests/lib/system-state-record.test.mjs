@@ -20,7 +20,8 @@ const isCommit = (file) => file.endsWith("powershell.exe");
 
 /**
  * A direct child that answers on the next microtask. `hang` stays until it is killed, and
- * `ignoreKill` stays for good.
+ * `ignoreKill` stays for good. `heldOutput` holds the exit fields of a child that has exited by the
+ * time of its kill and whose output pipe stays open.
  */
 function fakeChild({
   stdout = "",
@@ -30,21 +31,25 @@ function fakeChild({
   ignoreKill = false,
   outputError,
   errorEvent,
+  heldOutput,
 } = {}) {
   const child = new EventEmitter();
   child.pid = errorEvent ? undefined : 1;
   child.stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
   child.unref = vi.fn();
   child.open = true;
+  child.exitCode = null;
+  child.signalCode = null;
   const close = (exitCode, exitSignal) => {
-    child.open = false;
+    Object.assign(child, { open: false, exitCode, signalCode: exitSignal });
     child.emit("close", exitCode, exitSignal);
   };
   child.kill = vi.fn(() => {
-    if (!ignoreKill) queueMicrotask(() => close(null, "SIGTERM"));
+    if (heldOutput) Object.assign(child, heldOutput);
+    else if (!ignoreKill) queueMicrotask(() => close(null, "SIGTERM"));
     return true;
   });
-  if (hang || ignoreKill) return child;
+  if (hang || ignoreKill || heldOutput) return child;
   queueMicrotask(() => {
     if (errorEvent) return child.emit("error", errorEvent);
     if (outputError) child.stdout.emit("error", outputError);
@@ -265,6 +270,65 @@ test("releases a child that never exits and returns at the deadline", async () =
   expect(lines.returnedAt).toBe(5000);
 });
 
+// Usefulness: an exited child whose pipe stays open is not reported as a child that did not exit.
+test.each([
+  ["on its own", { exitCode: 0 }],
+  ["on the kill", { signalCode: "SIGTERM" }],
+])("releases the pipe of a child that exited %s", async (_name, heldOutput) => {
+  const { calls, start } = fakeStart({ events: { heldOutput } });
+  const lines = await record({ start });
+  expect(calls[1].child.stdout.destroy).toHaveBeenCalled();
+  expect(lines).toContain("events read failed: timeout");
+  expect(lines).toContain("events output stayed open after the exit: pipe released");
+  expect(lines.join()).not.toContain("did not exit");
+  expect(lines.returnedAt).toBe(5000);
+});
+
+/** A memory read that takes `ms` of the wall clock. */
+const slowMemory = (ms) => ({
+  ...MEMORY,
+  freemem: () => {
+    vi.setSystemTime(Date.now() + ms);
+    return MEMORY.freemem();
+  },
+});
+
+// Usefulness: the deadline counts from the entry of the record, so a slow memory read takes its time
+// from the kill and the exit wait.
+test("returns 5 s after its start when the memory read is slow", async () => {
+  const { start } = fakeStart({ commit: { ignoreKill: true } });
+  const lines = await record({ start, memory: slowMemory(3000) });
+  expect(lines).toContain("commit child did not exit: handles released");
+  expect(lines.returnedAt).toBe(5000);
+});
+
+// Usefulness: the start check of each read counts the time of the memory read.
+test("starts no process when the memory read leaves no time for a read", async () => {
+  const { calls, start } = fakeStart();
+  const lines = await record({ start, memory: slowMemory(4600) });
+  expect(calls).toHaveLength(0);
+  expect(failures(lines)).toEqual(both("timeout before start"));
+  expect(lines.returnedAt).toBeLessThanOrEqual(5000);
+});
+
+// Usefulness: a record that cannot build its query leaves no timer and no listener behind.
+test("arms nothing when the query window is no date", async () => {
+  vi.useFakeTimers();
+  const runtime = new EventEmitter();
+  await recordSystemState({
+    label: "audit 1",
+    startedAt: 9e15,
+    platform: "win32",
+    env: ENV,
+    memory: MEMORY,
+    log: () => {},
+    runtime,
+    start: fakeStart().start,
+  }).catch(() => {});
+  expect(vi.getTimerCount()).toBe(0);
+  expect(runtime.listenerCount("exit")).toBe(0);
+});
+
 // Usefulness: a late event timer starts no query that the deadline leaves no time for.
 test("starts no event query when the wait ends after the time to read it", async () => {
   const { calls, start } = fakeStart();
@@ -276,7 +340,7 @@ test("starts no event query when the wait ends after the time to read it", async
     },
   });
   expect(calls).toHaveLength(1);
-  expect(lines).toContain("events read failed: timeout");
+  expect(lines).toContain("events read failed: timeout before start");
 });
 
 describe("the audit abort signal", () => {
@@ -302,7 +366,7 @@ describe("the audit abort signal", () => {
       },
     });
     expect(calls).toHaveLength(1);
-    expect(lines).toContain("events read failed: aborted");
+    expect(lines).toContain("events read failed: aborted before start");
     expect(lines.returnedAt).toBe(500);
   });
 
