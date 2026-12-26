@@ -126,7 +126,8 @@ function parentPid(rows, pid, fallback) {
   return parent ? parent.w : fallback;
 }
 
-// A Git Bash shell of another install lists its processes in a table that the trusted `ps` does not read.
+// A Git Bash shell of another install lists its processes in a table that the trusted `ps` does not
+// read.
 async function foreignShells(pids, windows, root, canonical) {
   const shells = [];
   for (const pid of pids) {
@@ -193,7 +194,7 @@ async function pinTree({ helper, rootPid, windows, rows, open, inTime }) {
       if (entry.g === m && (!known || known >= created)) unproven.add(entry.w);
     }
   }
-  return { held, reached, unproven: [...unproven].filter((pid) => !seen.has(pid)) };
+  return { held, unproven: [...unproven].filter((pid) => !seen.has(pid)) };
 }
 
 // The held processes that the tree kill can still reach: the root, and each one with a chain of
@@ -234,7 +235,7 @@ async function endTree({
   if (windows.get(rootPid)?.ppid !== ownerPid) throw new StepError("no root row of this runtime");
   const rows = await helper.msys();
   inTime();
-  const { held, reached, unproven } = await pinTree({
+  const { held, unproven } = await pinTree({
     helper,
     rootPid,
     windows,
@@ -246,7 +247,7 @@ async function endTree({
     "may belong to the turn, not ended by its link (process group, no creation time, or a parent that is not held), pids",
     unproven,
   );
-  const shells = await foreignShells(reached, windows, install.root, canonical);
+  const shells = await foreignShells(held, windows, install.root, canonical);
   inTime();
   warnPids("shell of another MSYS install, its commands are not covered, pids", shells);
   let spared = new Set();

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -200,10 +200,16 @@ test("names a held pid that the end call did not end", async () => {
 });
 
 // Usefulness: a shell of another MSYS install is outside the step, so the operator must learn of it.
-test("names a shell whose image is outside the trusted install", async () => {
-  const windows = nested().set(200, win(200, ROOT, 2, "D:\\msys64\\usr\\bin\\bash.exe"));
-  await run(fakeHelper({ windows }));
-  expect(warned()).toEqual([expect.stringContaining("another MSYS install")]);
+// A pid whose pin found no process or another creation time can name a different process by now.
+test("names only a held shell whose image is outside the trusted install", async () => {
+  const image = "D:\\msys64\\usr\\bin\\bash.exe";
+  const [held, gone, changed] = [200, 300, 400].map((pid) => win(pid, ROOT, 2, image));
+  const helper = fakeHelper({ windows: table(win(ROOT, OWNER, 1), held, gone, changed), msys: [] });
+  const { pin } = helper;
+  const answers = { 300: { state: "gone" }, 400: { state: "held", start: at(99) } };
+  helper.pin = async (pid) => answers[pid] ?? pin(pid);
+  await run(helper);
+  expect(warned()).toEqual([expect.stringMatching(/another MSYS install.*: 200$/)]);
 });
 
 // Usefulness: a step that gives up leaves the orphans to nobody, so the operator must get one line
@@ -463,18 +469,21 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree", () => {
     );
     const controller = new AbortController();
     let turn;
-    let bystander;
     let bystanderDone;
     // Runs after a pass, a failed assertion, or a test timeout. A shell that survived leaves its
-    // loop, and both commands end before their directory goes.
+    // loop, and both commands end before their directory goes. No shell is killed, because a kill
+    // leaves its `sleep` alive. The time limit covers the 10 s give-up of `exec` and the whole loop
+    // of the unrelated shell, which runs when the release write fails.
     onTestFinished(async () => {
-      await writeFile(release, "");
-      controller.abort();
-      await turn;
-      bystander?.kill();
-      await bystanderDone;
-      await rm(dir, { recursive: true, force: true });
-    });
+      try {
+        await writeFile(release, "");
+      } finally {
+        controller.abort();
+        await turn;
+        await bystanderDone;
+        await rm(dir, { recursive: true, force: true });
+      }
+    }, 60_000);
     // Waits for the release file while the directory stays, for at most 100 rounds of 0.2 s.
     const untilReleased = `for i in {1..100}; do [ -e '${release}' ] || ! [ -d '${fixture}' ] && break; sleep 0.2; done`;
     const script = `require("child_process").spawn(${JSON.stringify(bash)}, ["-c", process.argv[1]], { stdio: "ignore" }); setTimeout(() => {}, 30000)`;
@@ -485,11 +494,12 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree", () => {
     ];
     const options = { signal: controller.signal, windowsTurnEnd: true, cwd: dir };
     turn = exec(process.execPath, turnArgs, options).catch((error) => error);
-    // The shell itself, not the launcher in `bin`, so that the child handle ends it.
-    const shell = join(install.root, "usr", "bin", "bash.exe");
-    const unrelated = `PATH="/usr/bin:$PATH"; ${untilReleased}; sleep 1; echo x > '${other}'`;
-    bystander = spawn(shell, ["-c", unrelated], { stdio: "ignore" });
+    const bystander = spawn(bash, ["-c", `${untilReleased}; sleep 1; echo x > '${other}'`], {
+      stdio: "ignore",
+    });
+    // `close` also follows a failed spawn, and `once` rejects with the error of that spawn.
     bystanderDone = new Promise((resolve) => bystander.once("close", resolve));
+    await once(bystander, "spawn");
     // The cancel follows the start of the nested shell, so the orphan case is in place.
     for (let round = 0; round < 200 && !existsSync(ready); round += 1) await settled(50);
     expect(existsSync(ready)).toBe(true);
