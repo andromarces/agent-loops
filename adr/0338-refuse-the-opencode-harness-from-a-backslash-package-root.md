@@ -29,7 +29,7 @@ The reason for the refusal is the cost of a third load form for a rare root.
 
 - A user with a backslash package root on Linux or on another platform with no alias form gets no OpenCode guard and a clear error.
 - The other harnesses install from such a root.
-- A plugin file that an earlier install wrote from such a root on those platforms stays until `uninstall` removes it, or until a later OpenCode install from a package root with no backslash replaces it. That install replaces the file only when the manifest owns it and it is unchanged. On Linux, the file does not load while it stays.
+- The refusal changes no existing file. A plugin file from an earlier install from such a root stays in place, and later `install` and `uninstall` commands treat it by their usual rules. On Linux, OpenCode does not load the plugin from that file.
 - A root with no backslash, macOS, and Windows render the same targets, except that the macOS bootstrap plugin holds no Linux branch.
 
 ## Alternatives
