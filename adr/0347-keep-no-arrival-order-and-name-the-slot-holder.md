@@ -47,6 +47,7 @@ Andro Marces
 ## Links
 
 - [Issue #2611](https://github.com/andromarces/agent-loops/issues/2611)
+- [Pull request #2628](https://github.com/andromarces/agent-loops/pull/2628)
 - Partially supersedes [ADR 0039](0039-machine-wide-test-slot.md) and [ADR 0104](0104-accept-a-test-slot-command-as-an-argument-vector.md)
 - [ADR 0017: Run a test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md)
