@@ -1,0 +1,121 @@
+import { readFile } from "node:fs/promises";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
+import { removePath, trackedTempDir } from "../fs-helpers.mjs";
+
+// Every start-time query goes through `execBounded`, so this stub counts the queries per pid and no
+// `ps` or PowerShell starts. A null line stands for a failed query.
+const queries = [];
+let lstart = null;
+vi.mock("../../src/lib/exec.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  execBounded: vi.fn(async (command, args) => {
+    queries.push(Number(args.at(-1)));
+    return { exitCode: lstart === null ? 1 : 0, stdout: lstart ?? "", timedOut: false };
+  }),
+}));
+
+// The darwin query path gives one stamp form on every test platform.
+const realPlatform = process.platform;
+beforeAll(() => {
+  Object.defineProperty(process, "platform", { value: "darwin" });
+});
+afterAll(() => {
+  Object.defineProperty(process, "platform", { value: realPlatform });
+});
+
+// The own stamp is module state, so each test loads fresh modules.
+let createSupervisorLease;
+let supervisorLive;
+let createLoopLauncher;
+let batchPaths;
+let dirs = [];
+
+beforeEach(async () => {
+  queries.length = 0;
+  vi.resetModules();
+  ({ createSupervisorLease, supervisorLive } = await import("../../src/batch/controls.mjs"));
+  ({ createLoopLauncher } = await import("../../src/batch/launch.mjs"));
+  ({ batchPaths } = await import("../../src/batch/store.mjs"));
+});
+
+afterEach(async () => {
+  for (const dir of dirs) {
+    await removePath(dir);
+  }
+  dirs = [];
+});
+
+async function store() {
+  const root = await trackedTempDir("own-start-time-", dirs);
+  return { root, paths: batchPaths(root) };
+}
+
+async function readRecord(file) {
+  return JSON.parse(await readFile(file, "utf8"));
+}
+
+/** Launches one item up to its claim and returns the claim record. */
+async function claimThroughLaunch({ root, paths }) {
+  let claim;
+  const { launchIssue } = createLoopLauncher({
+    runsRoot: root,
+    batchId: "b",
+    paths,
+    prepared: { repoKey: "rk", repo: root, workTreeRoot: root },
+    loops: new Map([[1, { issue: 1, kind: "task", text: "t", attempts: 0 }]]),
+    changeLoop: async () => true,
+    // The claim is held here. The throw ends the launch before any child.
+    createWorkTree: async () => {
+      claim = await readRecord(paths.claim("rk", 1));
+      throw new Error("stop after the claim");
+    },
+  });
+  await launchIssue(1);
+  return claim;
+}
+
+// Usefulness: requirement "a supervisor reads its own start time at most once per process"; no other
+// test counts the queries across the lease and claim writers.
+test("several leases and a claim of one process cause one own start-time query", async () => {
+  lstart = "Thu Jan  1 00:01:00 1970";
+  const target = await store();
+
+  const first = await createSupervisorLease({ paths: target.paths, batchId: "b" });
+  const second = await createSupervisorLease({ paths: target.paths, batchId: "b" });
+  const claim = await claimThroughLaunch(target);
+
+  expect(queries).toEqual([process.pid]);
+  for (const record of [await readRecord(first), await readRecord(second), claim]) {
+    expect(record).toMatchObject({ pid: process.pid, startTime: "darwin-lstart:60" });
+  }
+});
+
+// Usefulness: requirement "a read of another process stays uncached, so a reused pid is found"; no
+// other test reads one foreign pid twice through the lease writer.
+test("a lease for another pid reads the start time on each call", async () => {
+  const { paths } = await store();
+
+  lstart = "Thu Jan  1 00:01:00 1970";
+  const first = await createSupervisorLease({ paths, batchId: "b", pid: process.ppid });
+  lstart = "Thu Jan  1 00:02:00 1970";
+  const second = await createSupervisorLease({ paths, batchId: "b", pid: process.ppid });
+
+  expect(queries).toEqual([process.ppid, process.ppid]);
+  expect((await readRecord(first)).startTime).toBe("darwin-lstart:60");
+  expect((await readRecord(second)).startTime).toBe("darwin-lstart:120");
+});
+
+// Usefulness: requirement "a failed own read stores a null stamp in the lease and claim records"; no
+// other test covers the record form of a failed own read, or the query count of the check after it.
+test("a failed own read stores a null stamp in the lease and the claim", async () => {
+  lstart = null;
+  const target = await store();
+
+  const lease = await createSupervisorLease({ paths: target.paths, batchId: "b" });
+  const claim = await claimThroughLaunch(target);
+
+  expect(await readRecord(lease)).toHaveProperty("startTime", null);
+  expect(claim).toHaveProperty("startTime", null);
+  await expect(supervisorLive({ paths: target.paths, batchId: "b" })).resolves.toBe(true);
+  expect(queries).toEqual([process.pid]);
+});
