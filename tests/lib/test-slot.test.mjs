@@ -1148,6 +1148,67 @@ test("the slot record drops the value of each inline assignment form", async () 
   expect(written).toEqual(expected);
 });
 
+// Usefulness: issue #2646 — a PowerShell `$env:` value in a later script word leaves the record in
+// each command form, and an assignment with no such word keeps its text.
+test("the slot record drops a PowerShell value split into several words", async () => {
+  const ctx = await setup();
+  // Rows of a shell string: the command and its record.
+  const strings = [
+    // Quote styles, operators, and the place of `=`.
+    ["pwsh -Command '$env:A=' 'plainvalue9'", "pwsh -Command '$env:A=..."],
+    ['pwsh -Command "$env:A=" "s3c"', 'pwsh -Command "$env:A=...'],
+    ["pwsh -Command $env:A= s3c", "pwsh -Command $env:A= ..."],
+    ["pwsh -c '$env:A+=' 's3c'", "pwsh -c '$env:A+=..."],
+    ["pwsh -c '$env:A =' 's3c'", "pwsh -c '$env:A =..."],
+    ["pwsh -c '$env:A= ' 's3c'", "pwsh -c '$env:A= ..."],
+    ["pwsh -Command '$env:A' '=' 's3c'", "pwsh -Command '$env:A' '=..."],
+    ["pwsh -c '$env:A' '= s3c'", "pwsh -c '$env:A' '= ..."],
+    ["pwsh -c '$env:A' '+=s3c'", "pwsh -c '$env:A' '+=..."],
+    ["pwsh -Command $env:A = s3c r3t", "pwsh -Command $env:A = ..."],
+    ["pwsh -c \"\\$env:A=\" 's3c'", 'pwsh -c "\\$env:A=...'],
+    // A call in a script of another shell.
+    ["bash -c \"pwsh -c '\\$env:A=' 's3c'\"", "bash -c \"pwsh -c '\\$env:A=..."],
+    ["bash -c \"pwsh -c '\\$env:A' '=' 's3c'\"", "bash -c \"pwsh -c '\\$env:A' '=..."],
+    // Shell names, options, and command flags.
+    ...[
+      "powershell -c",
+      "powershell.exe -Command",
+      "pwsh.exe -cwa",
+      "C:/tools/pwsh.exe -NoProfile -ep Bypass -CommandWithArgs",
+      "pwsh /c",
+      "pwsh --command",
+    ].map((call) => [`${call} '$env:A=' 's3c'`, `${call} '$env:A=...`]),
+    // Later script words, earlier values, several value words, and a continued line.
+    ["pwsh -c 'npm test;' '$env:A=' 's3c'", "pwsh -c 'npm test;' '$env:A=..."],
+    ["pwsh -c '$env:B=r3t;' '$env:A=' 's3c'", "pwsh -c '$env:B=...;' '$env:A=..."],
+    ["pwsh -c '$env:A=' 's3c' 'r3t' && npm test", "pwsh -c '$env:A=..."],
+    ["pwsh -c '$env:A=' \\\n 's3c'", "pwsh -c '$env:A=..."],
+    // No value in a later word of the same script.
+    ["A= npm test", "A= npm test"],
+    ["bash -c 'A= npm test'", "bash -c 'A= npm test'"],
+    ["env 'A=' npm test", "env 'A=' npm test"],
+    ["pwsh -c 'A=' x", "pwsh -c 'A=' x"],
+    ["pwsh -Command '$env:A='", "pwsh -Command '$env:A='"],
+    ["pwsh -Command '$env:A=' && npm test", "pwsh -Command '$env:A=' && npm test"],
+    ["pwsh -Command '$env:A=; npm test'", "pwsh -Command '$env:A=; npm test'"],
+    ["pwsh -c '$env:A='\nnpm test", "pwsh -c '$env:A=' npm test"],
+    ["bash -c \"pwsh -c '\\$env:A='\" && npm test", "bash -c \"pwsh -c '\\$env:A='\" && npm test"],
+    ["ssh host \"pwsh -c '$env:A='\" && npm test", 'ssh host "pwsh -c \'$env:A=..." && npm test'],
+    ["pwsh -c '$env:A=s3c; npm test' x", "pwsh -c '$env:A=...; npm test' x"],
+    ["pwsh -File run.ps1 '$env:A=' x", "pwsh -File run.ps1 '$env:A=' x"],
+  ].map(([command, expected]) => [command, null, expected]);
+  const vectors = [
+    ["pwsh", ["-c", "$env:A+=", "s3c"], 'pwsh -c "$env:A+= ..."'],
+    ["bash", ["-c", "pwsh -Command '$env:A=' 's3c'"], 'bash -c "pwsh -Command \'$env:A=..."'],
+    ["bash", ["-c", "pwsh -c '$env:A' '=' 's3c'", "r3t"], "bash -c \"pwsh -c '$env:A' '=...\""],
+    ["ssh", ["host", "pwsh -Command '$env:A=' 's3c'"], 'ssh host "pwsh -Command \'$env:A=..."'],
+    ["ssh", ["host", "pwsh -c '$env:A' '=' 's3c'", "r3t"], "ssh host \"pwsh -c '$env:A' '=...\""],
+  ];
+
+  const [written, expected] = await recordedRows(ctx, [...strings, ...vectors]);
+  expect(written).toEqual(expected);
+});
+
 // Usefulness: issue #2611 — the written record holds the exact text for each clause of the home
 // path bound: each shape, slash, and drive case, the end of the name in a raw argument, inside
 // quotes, and unquoted, and a path outside the shapes stays whole.

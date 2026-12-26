@@ -12,6 +12,10 @@ const MAX_COMMAND_CHARS = 200;
 // alone cannot identify it.
 const ASSIGNMENT =
   /\$[Ee][Nn][Vv]:[A-Za-z_]\w*[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=/gu;
+// A PowerShell `$env:` assignment over several words of a script: quotes and escapes can stand
+// between the name and its `=`. `NO_VALUE` is what follows the name in a word that holds no value.
+const SPLIT_ASSIGNMENT = /(\$env:[A-Za-z_]\w*)[\s"'\\`]*\+?=[^\S\r\n]*/gi;
+const NO_VALUE = /^[\s"'\\`]*(?:\+?=[\s"'\\`]*)?$/;
 // Each shell family: its names, its command flag, a flag of its own, and the options that take one
 // separate argument. Any other word before the command flag means that no script follows.
 const SHELLS = [
@@ -78,9 +82,9 @@ function* wordsFrom(text, from) {
   for (const match of text.matchAll(WORD)) yield [match.index + match[0].length, match[1]];
 }
 
-// The positions of a shell text where the script of a known shell starts.
+// The positions of a shell text where the script of a known shell starts, each with its shell.
 function scriptStarts(text) {
-  const starts = new Set();
+  const starts = new Map();
   const walked = new Map(SHELLS.map((shell) => [shell, new Set()]));
   for (const match of text.matchAll(SHELL_IN_TEXT)) {
     const from = match.index + match[0].length;
@@ -88,7 +92,7 @@ function scriptStarts(text) {
     const flagEnd = commandFlag(shell, wordsFrom(text, from), walked.get(shell));
     if (flagEnd === null) continue;
     SPACE.lastIndex = flagEnd;
-    if (SPACE.test(text)) starts.add(SPACE.lastIndex);
+    if (SPACE.test(text)) starts.set(SPACE.lastIndex, shell);
   }
   return starts;
 }
@@ -117,7 +121,62 @@ function shellQuotes(text) {
       else quote = { mark: token, at: match.index };
     }
   }
-  return { open, script };
+  return { open, script, starts };
+}
+
+// The end of the quote or shell script around `from`, or the end of the text when none is around it.
+function enclosingEnd(text, from, { open, script }) {
+  const quote = open[from];
+  const mark = quote?.mark ?? script[from];
+  if (!mark) return text.length;
+  let end = from;
+  while (end < text.length && (quote ? open[end]?.at === quote.at : script[end] === mark)) end++;
+  return text.slice(0, end).endsWith(mark) ? end - mark.length : end;
+}
+
+// The words of the script at `from`, as `[start, end]` pairs, up to the operator or the line break
+// that ends its command.
+function scriptWords(text, from) {
+  const words = [];
+  let last = from;
+  for (const [end, word] of wordsFrom(text, from)) {
+    const start = end - word.length;
+    if (/^[;&|)]$/.test(word)) break;
+    if (/[\r\n]/.test(text.slice(last, start)) && !/[\\`^]/.test(text[last - 1])) break;
+    words.push([start, end]);
+    last = end;
+  }
+  return words;
+}
+
+// The position after the `=` of the first PowerShell `$env:` assignment whose value is in a later
+// word of its script, or the length of the text when there is none. A script inside the words of an
+// earlier one, in the same quote, is not read again.
+function splitValueStart(text, quotes) {
+  let cut = text.length;
+  const walked = new Map();
+  const ends = new Map();
+  for (const [from, shell] of quotes.starts) {
+    const mark = quotes.open[from]?.mark ?? quotes.script[from];
+    if (!shell.joins || from < (walked.get(mark) ?? 0)) continue;
+    // One scan to the end of a quote serves each script inside it.
+    if (!(from < ends.get(mark))) ends.set(mark, enclosingEnd(text, from, quotes));
+    const words = scriptWords(text.slice(0, ends.get(mark)), from);
+    if (words.length === 0) continue;
+    const scope = text.slice(0, words.at(-1)[1]);
+    walked.set(mark, scope.length);
+    SPLIT_ASSIGNMENT.lastIndex = from;
+    let at = 0;
+    for (const match of scope.matchAll(SPLIT_ASSIGNMENT)) {
+      while (words[at][1] <= match.index) at++;
+      if (at === words.length - 1) break;
+      if (NO_VALUE.test(text.slice(match.index + match[1].length, words[at][1]))) {
+        cut = Math.min(cut, match.index + match[0].length);
+        break;
+      }
+    }
+  }
+  return cut;
 }
 
 // The end of a value inside an open quote: the closing quote, or the end of the text when that
@@ -167,14 +226,18 @@ function setEnd(text, from) {
 // Keeps the name of each `ASSIGNMENT` match and drops its value. A `raw` text is a vector argument
 // that is no script: no shell reads it, so an unquoted value runs to its end. `openSet` is true when
 // a `set` value reaches the end of the text, so that the words after it belong to the value too.
+// `cut` is true when a value in a later script word drops all that follows its `=`.
 function dropAssignedValues(text, raw) {
-  const { open, script } = shellQuotes(text);
+  const quotes = shellQuotes(text);
+  const { open, script } = quotes;
+  const limit = splitValueStart(text, quotes);
   let out = "";
   let done = 0;
   let openSet = false;
   for (const match of text.matchAll(ASSIGNMENT)) {
     if (match.index < done) continue;
     const from = match.index + match[0].length;
+    if (from >= limit) break;
     const quote = open[match.index];
     let end;
     if (quote) {
@@ -193,7 +256,10 @@ function dropAssignedValues(text, raw) {
       done = end;
     }
   }
-  return { text: out + text.slice(done), openSet };
+  const cut = limit < text.length;
+  if (!cut) out += text.slice(done);
+  else if (done < limit) out += `${text.slice(done, limit)}...`;
+  return { text: out, openSet, cut };
 }
 
 // The home paths that become `~`: the home directory of the current user in either slash form and
@@ -309,6 +375,7 @@ function vectorLine(command, args) {
     const dropped = dropAssignedValues(word, raw);
     inSet = dropped.openSet || (/^set$/i.test(words[index - 1] ?? "") && word.includes("="));
     parts.push(quoted(replaceHomes(dropped.text, raw)));
+    if (dropped.cut) break;
   }
   return parts.join(" ");
 }
