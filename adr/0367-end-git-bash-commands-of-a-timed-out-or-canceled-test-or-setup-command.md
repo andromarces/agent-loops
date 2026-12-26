@@ -78,6 +78,7 @@ Andro Marces
 ## Links
 
 - [Issue #2666](https://github.com/andromarces/agent-loops/issues/2666)
+- [Pull request #2674](https://github.com/andromarces/agent-loops/pull/2674)
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0301: Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md)
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
