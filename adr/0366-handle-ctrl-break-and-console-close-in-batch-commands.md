@@ -98,6 +98,7 @@ Andro Marces
 ## Links
 
 - [Issue #2664: Handle Ctrl+Break and a console close in batch commands on Windows](https://github.com/andromarces/agent-loops/issues/2664)
+- [Pull request #2675](https://github.com/andromarces/agent-loops/pull/2675)
 - [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [ADR 0028: End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - [ADR 0032: Detect a live session holder on interactive init, keep the headless gap](0032-detect-a-live-session-holder-on-interactive-init.md)
