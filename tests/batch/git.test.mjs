@@ -830,6 +830,45 @@ test("a timed-out work tree add fails a loop work tree creation", async () => {
   expect(await pathIdentity(workTree)).not.toBe(null);
 });
 
+// Usefulness: issue #2642 names the directory that stays after a `worktree remove` that exits 0, for
+// each link-safe removal outcome. Not redundant: the #2616 tests cover a failed command only.
+test("a successful removal names a directory that stays as a leftover", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-git-left-"));
+  scenarioDirs.push(root);
+  const workTree = join(root, "tree");
+  await mkdir(workTree);
+  await writeFile(join(workTree, "real.txt"), "kept\n");
+  const identity = await pathIdentity(workTree);
+  const calls = [];
+  const remove = (seams = {}) =>
+    removeWorkTree(root, workTree, identity, {
+      runner: async (args) => {
+        calls.push(args);
+        return { ...GOOD };
+      },
+      ...seams,
+    });
+  const left = `leftover directory ${workTree}: Git no longer lists the work tree`;
+
+  expect(await remove()).toEqual({ removed: false, reason: `${left}: a real file remains` });
+  expect(await pathIdentity(join(workTree, "real.txt"))).not.toBe(null);
+  expect(calls).toEqual([["worktree", "remove", "--force", workTree]]);
+
+  const secret = "dummy-leftover-secret-2642";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  try {
+    const removeDirectory = async () => {
+      throw new Error(`EBUSY: ${secret}`);
+    };
+    expect(await remove({ removeDirectory })).toEqual({
+      removed: false,
+      reason: `${left}: EBUSY: [redacted:AGENT_LOOP_DUMMY_TOKEN]`,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 const GIT_ERROR = "git worktree remove failed: error: failed to delete: Permission denied";
 
 // A work tree directory whose removal command fails, with a registration read that lists only the

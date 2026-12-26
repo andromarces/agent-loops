@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test"
 import { runAudit } from "../../src/batch/audit.mjs";
 import {
   auditPaths,
+  createAuditWorkTree,
   readAudit,
   readAuditStatus,
   writeAudit,
@@ -221,6 +222,41 @@ const depsWith = (workTree) => ({ createWorkTree: async () => workTree });
 // A faked failed read must not start the real system reads where the CI step sets the opt-in.
 // A real read keeps the record, so that a recurrence on CI is recorded.
 const noRecord = async () => {};
+
+// Usefulness: issue #2642 names the work tree that a failed or timed-out audit `worktree add` can
+// leave, with no branch. Not redundant: no other test reaches the audit creation report.
+test("a failed audit work tree add names the path that can remain", async () => {
+  for (const [outcome, error] of [
+    [{ exitCode: 128, stderr: "boom" }, "boom"],
+    [{ exitCode: 0, timedOut: true }, "timed out"],
+  ]) {
+    const prepared = await preparedAudit();
+    const workTree = join(prepared.workTreeRoot, "revision");
+    const calls = [];
+    const runner = async (_file, args) => {
+      calls.push(args.slice(0, 2).join(" "));
+      await mkdir(workTree);
+      return { stdout: "", stderr: "", timedOut: false, ...outcome };
+    };
+
+    const { summary } = await runAuditCaptured({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh().gh,
+      deps: {
+        createWorkTree: (options) => createAuditWorkTree(options, { runner }),
+        runTurn: fakeTurns().runTurn,
+      },
+    });
+
+    expect(summary).toMatchObject({
+      pauseReason: "work-tree-failed",
+      reason: `the audit work tree was not created: the work tree ${workTree} can remain: git worktree failed: ${error}`,
+    });
+    expect(calls).toEqual(["worktree add"]);
+    expect(await pathIdentity(workTree)).not.toBe(null);
+  }
+});
 
 // Usefulness: an audit reviewer receives the audit prompt with safety rules, and Codex defaults to no sandbox (ADR 0038).
 test("an audit reviewer receives the reviewer prompt and codex defaults to no sandbox", async () => {

@@ -152,35 +152,56 @@ export function identityEqual(current, recorded) {
 }
 
 /**
+ * Runs `step`, which starts with `git worktree add`. A thrown error gets `leftover`, which names the
+ * work tree and the branch that can remain. A null `branch` names a detached work tree. Nothing is
+ * checked or removed.
+ */
+export async function withWorkTreeLeftover(workTree, branch, step) {
+  try {
+    return await step();
+  } catch (err) {
+    const named = branch === null ? "" : ` and the branch ${branch}`;
+    throw Object.assign(err, { leftover: `the work tree ${workTree}${named} can remain` });
+  }
+}
+
+/** The report text of a failed work tree step: any leftover first, then the error, redacted. */
+export function workTreeFailureText(err) {
+  return redactEnvSecrets(err.leftover ? `${err.leftover}: ${err.message}` : err.message);
+}
+
+/**
  * Creates the linked work tree of one loop from `origin/<base>` and records its identity and the
- * base commit it checked out. A timed-out base commit read throws, also with exit 0. `runner` is a
- * test seam.
+ * base commit it checked out. A timed-out base commit read throws, also with exit 0. An error at or
+ * after `git worktree add` holds `leftover`. `runner` is a test seam.
  * @returns {Promise<{ path: string, canonicalPath: string, dev: string, ino: string, branch: string, base: string }>}
  */
 export async function createLoopWorkTree({ repo, base, workTree, branch }, { runner } = {}) {
   await mkdir(dirname(workTree), { recursive: true });
-  await gitOrThrow(
-    ["worktree", "add", "--no-track", "-b", branch, workTree, `origin/${base}`],
-    repo,
-    { runner },
-  );
-  const identity = await pathIdentity(workTree);
-  if (identity === null) throw new Error("The new work tree is missing after git worktree add.");
-  const baseArgs = ["rev-parse", "--verify", "HEAD"];
-  const baseRead = await git(baseArgs, workTree, { runner });
-  if (isFailedRead(baseRead)) {
-    throw Number.isInteger(baseRead.exitCode) && baseRead.exitCode !== 0
-      ? gitExitError(baseArgs, baseRead)
-      : new Error(workTreeReadFailure(baseArgs, baseRead));
-  }
-  return {
-    path: resolve(workTree),
-    canonicalPath: await canonicalPath(workTree),
-    dev: String(identity.dev),
-    ino: String(identity.ino),
-    branch,
-    base: baseRead.stdout,
-  };
+  return withWorkTreeLeftover(workTree, branch, async () => {
+    await gitOrThrow(
+      ["worktree", "add", "--no-track", "-b", branch, workTree, `origin/${base}`],
+      repo,
+      { runner },
+    );
+    const identity = await pathIdentity(workTree);
+    if (identity === null) throw new Error("The new work tree is missing after git worktree add.");
+    const baseArgs = ["rev-parse", "--verify", "HEAD"];
+    const baseRead = await git(baseArgs, workTree, { runner });
+    if (isFailedRead(baseRead)) {
+      throw Number.isInteger(baseRead.exitCode) && baseRead.exitCode !== 0
+        ? gitExitError(baseArgs, baseRead)
+        : new Error(workTreeReadFailure(baseArgs, baseRead));
+    }
+    return {
+      path: resolve(workTree),
+      canonicalPath: await canonicalPath(workTree),
+      dev: String(identity.dev),
+      ino: String(identity.ino),
+      branch,
+      base: baseRead.stdout,
+    };
+  });
 }
 
 function prBranchError(code, message) {
@@ -309,30 +330,38 @@ export async function planPrWorkTree({
  * Creates the linked work tree of one pull request item on its named head branch at the frozen
  * head. No branch is forced or reset: a missing branch is created at the fetched head, a branch at
  * the head is used, and a branch behind it is fast-forwarded. A fetched commit that differs from
- * the frozen head is refused before checkout.
+ * the frozen head is refused before checkout. An error at or after `git worktree add` holds
+ * `leftover`. `runner` is a test seam.
  * @returns {Promise<{ path: string, canonicalPath: string, dev: string, ino: string, branch: string, head: string }>}
  */
-export async function createPrWorkTree({ repo, workTree, branch, head, number }) {
-  const plan = await planPrWorkTree({ repo, branch, head, number });
+export async function createPrWorkTree({ repo, workTree, branch, head, number }, { runner } = {}) {
+  const run = (args, cwd) => git(args, cwd, { runner });
+  const plan = await planPrWorkTree({ repo, branch, head, number, run });
   await mkdir(dirname(workTree), { recursive: true });
-  if (plan.localHead === null) {
-    await gitOrThrow(["worktree", "add", "--no-track", "-b", branch, workTree, plan.fetched], repo);
-  } else {
-    await gitOrThrow(["worktree", "add", workTree, branch], repo);
-    if (plan.fastForward) {
-      await gitOrThrow(["merge", "--ff-only", plan.fetched], workTree);
+  return withWorkTreeLeftover(workTree, branch, async () => {
+    if (plan.localHead === null) {
+      await gitOrThrow(
+        ["worktree", "add", "--no-track", "-b", branch, workTree, plan.fetched],
+        repo,
+        { runner },
+      );
+    } else {
+      await gitOrThrow(["worktree", "add", workTree, branch], repo, { runner });
+      if (plan.fastForward) {
+        await gitOrThrow(["merge", "--ff-only", plan.fetched], workTree, { runner });
+      }
     }
-  }
-  const identity = await pathIdentity(workTree);
-  if (identity === null) throw new Error("The new work tree is missing after git worktree add.");
-  return {
-    path: resolve(workTree),
-    canonicalPath: await canonicalPath(workTree),
-    dev: String(identity.dev),
-    ino: String(identity.ino),
-    branch,
-    head: plan.fetched,
-  };
+    const identity = await pathIdentity(workTree);
+    if (identity === null) throw new Error("The new work tree is missing after git worktree add.");
+    return {
+      path: resolve(workTree),
+      canonicalPath: await canonicalPath(workTree),
+      dev: String(identity.dev),
+      ino: String(identity.ino),
+      branch,
+      head: plan.fetched,
+    };
+  });
 }
 
 /** The argument list of each `readWorkTreeGitState` read. */
@@ -464,8 +493,9 @@ export async function sameRecordedWorkTree(entryPath, candidates) {
  * behind is removed only when it holds no real file and still has `identity`. After a failed
  * or timed-out command, the registration is read, also when the directory is gone. The result is
  * `removed` only when the directory is gone and Git no longer lists it. A listed work tree and an
- * unknown registration state delete nothing. The reason states the result first and the Git error last,
- * with secret environment values redacted. `identity.canonicalPath` is the canonical path recorded
+ * unknown registration state delete nothing. A directory that stays and that Git no longer lists is
+ * named as a leftover. The reason states the result first and any Git error last, with secret
+ * environment values redacted. `identity.canonicalPath` is the canonical path recorded
  * while the folder existed. `runner`, `readRegistrations`, and `removeDirectory` are test seams.
  * @returns {Promise<{ removed: boolean, reason: string | null }>}
  */
@@ -490,7 +520,24 @@ export async function removeWorkTree(
   if ((await pathIdentity(workTree)) === null) {
     return { removed: true, reason: null };
   }
-  return removeDirectoryWithoutLinks(workTree, identity);
+  const removal = await removeLeftover(workTree, identity, removeDirectory);
+  return removal.removed ? removal : { removed: false, reason: redactEnvSecrets(removal.reason) };
+}
+
+// The link-safe removal of a directory that Git no longer lists. A refusal or a throw of the removal
+// names the directory as a leftover.
+async function removeLeftover(workTree, identity, removeDirectory) {
+  let removal;
+  try {
+    removal = await removeDirectory(workTree, identity);
+  } catch (err) {
+    removal = { removed: false, reason: err.message };
+  }
+  if (removal.removed) return removal;
+  return {
+    removed: false,
+    reason: `leftover directory ${workTree}: Git no longer lists the work tree: ${removal.reason}`,
+  };
 }
 
 // What is left after a failed `git worktree remove`, without the Git error. A directory is deleted
@@ -522,19 +569,11 @@ async function removeAfterFailure(repo, workTree, identity, seams) {
     return left(`Git still lists the work tree ${workTree}${gone}`);
   }
   if (missing) return { removed: true, reason: null };
-  let removal;
-  try {
-    removal = await seams.removeDirectory(workTree, identity);
-  } catch (err) {
-    removal = left(err.message);
-  }
+  const removal = await removeLeftover(workTree, identity, seams.removeDirectory);
   if (removal.removed) {
     logWarn(`git worktree remove failed; removed the unlisted directory ${workTree}`);
-    return removal;
   }
-  return left(
-    `leftover directory ${workTree}: Git no longer lists the work tree: ${removal.reason}`,
-  );
+  return removal;
 }
 
 /**

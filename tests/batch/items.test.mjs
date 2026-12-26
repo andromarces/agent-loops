@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -24,6 +24,7 @@ vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
 
 import { parseBatchArgs, renderTask } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
+import { createLoopWorkTree, createPrWorkTree } from "../../src/batch/git.mjs";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
@@ -1397,6 +1398,105 @@ test("a refused pull request item leaves no batch store", async () => {
     } finally {
       await removePath(runsRoot);
     }
+  }
+});
+
+// Usefulness: issue #2642 names what a failed loop or pull request work tree step can leave, and
+// names nothing for a failure before `worktree add`. Not redundant: no other test asserts the report
+// of a failed add or fast-forward, or the absence of a removal call.
+test("a failed work tree step reports what can remain", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const root = await mkdtemp(join(tmpdir(), "batch-items-left-"));
+  const secret = "dummy-leftover-secret-2642";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const head = "a".repeat(40);
+  const failed = { exitCode: 128, stderr: "boom" };
+  const late = { exitCode: 0, timedOut: true };
+  const cases = {
+    1: { fail: "add", outcome: failed, error: "git worktree failed: boom" },
+    2: { fail: "add", outcome: late, error: "git worktree failed: timed out" },
+    "pr-3": { fail: "add", outcome: failed, error: "git worktree failed: boom" },
+    "pr-4": { fail: "add", outcome: late, local: head, error: "git worktree failed: timed out" },
+    "pr-5": {
+      fail: "merge",
+      outcome: failed,
+      local: "b".repeat(40),
+      error: "git merge failed: boom",
+    },
+    "pr-6": { fail: "fetch", outcome: failed, error: "git fetch failed: boom", before: true },
+    7: {
+      fail: "add",
+      outcome: { exitCode: 128, stderr: `boom ${secret}` },
+      // A text path past 300 characters. No directory has this name.
+      name: `${secret}-${"held".repeat(80)}`,
+      error: "git worktree failed: boom [redacted:AGENT_LOOP_DUMMY_TOKEN]",
+    },
+  };
+  const calls = [];
+  const seen = {};
+  const create = (key, options, make) => {
+    const { fail, outcome, local, name = `tree-${key}` } = cases[key];
+    const workTree = join(root, name);
+    seen[key] = { workTree, branch: options.branch };
+    const runner = async (_file, args) => {
+      calls.push(args.join(" "));
+      const good = { exitCode: 0, stdout: head, stderr: "", timedOut: false };
+      if (args[0] === "worktree" && args[1] === "list") return { ...good, stdout: "" };
+      if (args[0] === "worktree" && args[1] === "add") {
+        if (name === `tree-${key}`) await mkdir(workTree);
+        return fail === "add" ? { ...good, ...outcome } : good;
+      }
+      if (args.includes("--quiet")) {
+        return local ? { ...good, stdout: local } : { ...good, exitCode: 1 };
+      }
+      return args[0] === fail ? { ...good, ...outcome } : good;
+    };
+    return make({ ...options, head: options.head && head, workTree }, { runner });
+  };
+  const items = Object.keys(cases).map((key) =>
+    key.startsWith("pr-")
+      ? { kind: "pr", number: Number(key.slice(3)), key, mode: "review-first", task: null, head }
+      : { kind: "issue", number: Number(key), key: Number(key), mode: "work-first", task: null },
+  );
+  try {
+    const { summary } = await runBatch({
+      prepared: preparedWith(items),
+      runsRoot,
+      gh: mixedGh({ prHead: head }),
+      deps: {
+        ...workTreeDeps,
+        createWorkTree: (options) =>
+          create(Number(options.workTree.split("-").at(-1)), options, createLoopWorkTree),
+        createPrWorkTree: (options) => create(`pr-${options.number}`, options, createPrWorkTree),
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+
+    const logged = errorSpy.mock.calls.map(([text]) => String(text)).join("\n");
+    for (const [key, { error, before }] of Object.entries(cases)) {
+      const { workTree, branch } = seen[key];
+      const left = `the work tree ${workTree} and the branch ${branch} can remain: `;
+      const reason = `work-tree-failed: ${before ? "" : left}${error}`.replaceAll(
+        secret,
+        "[redacted:AGENT_LOOP_DUMMY_TOKEN]",
+      );
+      const loop = summary.loops.find((entry) => String(entry.issue) === key);
+      expect(loop).toMatchObject({ status: "failed", reason });
+      expect(logged).toContain(`failed (${reason})`);
+    }
+    expect(logged).not.toContain(secret);
+    expect(calls.filter((call) => /^worktree (remove|prune)|^branch /.test(call))).toEqual([]);
+    for (const key of [1, 2, "pr-3", "pr-4", "pr-5"]) {
+      await expect(stat(seen[key].workTree)).resolves.toBeDefined();
+    }
+  } finally {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+    await removePath(runsRoot);
+    await removePath(root);
   }
 });
 

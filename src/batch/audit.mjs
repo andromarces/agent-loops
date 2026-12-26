@@ -39,7 +39,7 @@ import {
   validateMergedFindings,
 } from "./audit-prompts.mjs";
 import { readGhJson } from "./gh-read.mjs";
-import { identityEqual, pathIdentity } from "./git.mjs";
+import { identityEqual, pathIdentity, workTreeFailureText } from "./git.mjs";
 import { progress } from "./loop-records.mjs";
 import { runSetup, setupFailureLine } from "./worker.mjs";
 
@@ -488,7 +488,10 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           workTree: join(prepared.workTreeRoot, "revision"),
         });
       } catch (err) {
-        throw new Pause("work-tree-failed", `the audit work tree was not created: ${err.message}`);
+        throw new Pause(
+          "work-tree-failed",
+          `the audit work tree was not created: ${workTreeFailureText(err)}`,
+        );
       }
       state = { ...state, workTree };
       await writeState(runsRoot, state);

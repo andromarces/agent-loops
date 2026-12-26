@@ -249,11 +249,23 @@ Cleanup removes a work tree only for a `succeeded` loop, and only after every ch
 
 A failed, interrupted, `needs-owner`, or live loop keeps its tree, and so does a success whose proof fails. A removal that fails can leave a registered work tree, a directory, or both. When cleanup succeeds, the work tree and claim are removed. The branch, pull request, transcript, log, and checkpoint stay.
 
+A failure at or after the start of `git worktree add` is reported as `work-tree-failed`, and the report states what can remain before the error:
+
+| Caller             | The report names                                                                  |
+| ------------------ | --------------------------------------------------------------------------------- |
+| Issue or task loop | The work tree path and the branch                                                 |
+| Pull request item  | The work tree path and the head branch, also when the local branch already exists |
+| Audit              | The work tree path. The work tree is detached, so it has no branch.               |
+
+A loop report starts `work-tree-failed: the work tree <path> and the branch <branch> can remain:`. An audit pauses with `work-tree-failed`, and its reason holds `the work tree <path> can remain:`. The runtime does not check or remove what it names. The owner checks `git worktree list` and the branch, and removes a leftover before a retry of the same path or branch. A failure before `git worktree add` starts names nothing.
+
 After every failed `git worktree remove`, also when the directory is gone, cleanup reads the registration again. A reason states one of three results first and keeps the Git error last, with secret environment values redacted:
 
 - Git still lists the work tree. Cleanup deletes nothing. The reason also says when the directory is gone.
 - The registration state is not known, with the read error. Cleanup deletes nothing. A failed or empty list, and a failed read of the directory, give this state.
 - Git no longer lists the work tree. A missing directory counts as removed. For a present directory, cleanup attempts one link-safe removal, which refuses a changed directory and a real file. A directory that remains is named with its path as a leftover directory.
+
+A directory that stays after a successful `git worktree remove` gets the same link-safe removal. If it remains, the reason is `leftover directory <path>: Git no longer lists the work tree:` and the cause, with secret environment values redacted.
 
 The batch runs no later removal of a leftover directory. The owner removes it by hand after the process that holds it ends. Cleanup runs no `git worktree prune`. For a listed work tree whose directory is gone, the owner runs `git worktree prune`, after `git worktree unlock <path>` when it is locked.
 
