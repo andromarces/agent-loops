@@ -14,6 +14,7 @@ import { within } from "../wait-helpers.mjs";
 const hook = vi.hoisted(() => ({
   helperArgs: null,
   reject: false,
+  result: null,
   hanging: null,
   child: null,
   settled: null,
@@ -33,6 +34,7 @@ vi.mock("../../src/lib/exec.mjs", async (importActual) => {
     ...actual,
     execBounded: (command, args, options) => {
       if (hook.reject) return Promise.reject(new Error("the removal failed"));
+      if (hook.result) return Promise.resolve(hook.result);
       if (!hook.hanging) return actual.execBounded(command, hook.helperArgs ?? args, options);
       // Only the helper arguments change. The original options, the removal bound included, go
       // to the real `execBounded`, whose timeout and forced end do the kill; this double sends
@@ -118,6 +120,7 @@ afterEach(async () => {
   }
   hook.helperArgs = null;
   hook.reject = false;
+  hook.result = null;
   hook.hanging = null;
   hook.child = null;
   hook.settled = null;
@@ -268,4 +271,18 @@ test("a killed removal helper only warns", async () => {
   hook.helperArgs = [script];
   await expect(withTurnTmpdir(async () => "turn result")).resolves.toBe("turn result");
   expect(warned()).toBe(true);
+});
+
+// Usefulness: a helper that exits 0 past its bound has removed the directory, so the warning names
+// the passed bound and asks for no delete by hand. Not redundant: the hanging cases exit nonzero.
+test("a removal helper that exits 0 past its bound warns without a delete by hand", async () => {
+  hook.result = { exitCode: 0, timedOut: true, stdout: "", stderr: "" };
+  const collected = [];
+  await withRunWarnings(collected, () =>
+    withTurnTmpdir(async () => "turn result", { removalBoundMs: BOUND_MS }),
+  );
+  expect(collected).toEqual([]);
+  const lines = warnings.mock.calls.map(([line]) => String(line));
+  expect(lines.some((line) => line.includes("passed its bound"))).toBe(true);
+  expect(warned()).toBe(false);
 });

@@ -11,7 +11,12 @@ import { removePath } from "../fs-helpers.mjs";
 
 const SECRET = "user:secret";
 const TOKEN = "token=secret";
-const remoteRead = vi.hoisted(() => ({ stderr: "", registered: false, removals: 0 }));
+const remoteRead = vi.hoisted(() => ({
+  stderr: "",
+  registered: false,
+  removals: 0,
+  replies: new Map(),
+}));
 
 // The stub keeps the remote base read failing with the current credential-bearing URL, while every
 // other Git call of the cleanup checks stays real unless a case replaces it.
@@ -31,6 +36,8 @@ vi.mock("../../src/batch/git.mjs", async (importOriginal) => {
       return real.removeWorkTree(...args);
     },
     git: async (args, cwd, options) => {
+      const queued = remoteRead.replies.get(args[0]);
+      if (queued?.length) return queued.shift();
       if (args[0] === "ls-remote") {
         return { exitCode: 128, stdout: "", stderr: remoteRead.stderr, timedOut: false };
       }
@@ -459,4 +466,32 @@ test("the cleanup state reads name a failed read and keep the work tree", async 
   }
   expect(remoteRead.removals).toBe(0);
   expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: a timed-out base tip read that exited 0 gives the read error, so it never serves as
+// the pushed proof of a removal. Not redundant: the state read cases never reach the base tip.
+test("a timed-out base tip read gives the read error and removes nothing", async () => {
+  const tip = (await execa("git", ["rev-parse", "HEAD"], { cwd: workTree })).stdout;
+  const listed = ended(0, { stdout: `${tip}\trefs/heads/${repo.base}` });
+  const late = ended(0, { timedOut: true });
+  const cases = [
+    { "ls-remote": [{ ...listed, timedOut: true }] },
+    { "ls-remote": [listed], "cat-file": [late, late] },
+    { "ls-remote": [listed], "cat-file": [ended(1), ended(0)], fetch: [late] },
+  ];
+  remoteRead.registered = true;
+  remoteRead.removals = 0;
+  try {
+    for (const replies of cases) {
+      remoteRead.replies = new Map(Object.entries(replies));
+      expect(await runCleanup()).toEqual({
+        removed: false,
+        reason: "the remote read failed: timed out",
+      });
+    }
+  } finally {
+    remoteRead.registered = false;
+    remoteRead.replies = new Map();
+  }
+  expect(remoteRead.removals).toBe(0);
 });

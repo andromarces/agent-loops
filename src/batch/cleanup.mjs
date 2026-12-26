@@ -119,9 +119,13 @@ function maskRemoteUrls(line) {
   return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
 }
 
-/** The first non-empty stderr line of a failed Git read, or its exit status, masked and redacted. */
+/**
+ * The first non-empty stderr line of a failed Git read, or its exit status, masked and redacted. A
+ * timed-out read with exit code 0 or no stderr line reads as timed out.
+ */
 function gitReadError(result) {
   const line = result.stderr.split(/\r?\n/).find((entry) => entry.trim() !== "");
+  if (result.timedOut === true && (result.exitCode === 0 || line === undefined)) return "timed out";
   const text = line === undefined ? `exit status ${result.exitCode}` : maskRemoteUrls(line);
   return redactAndClean(text);
 }
@@ -135,16 +139,16 @@ function gitReadError(result) {
 async function remoteBaseTip(repo, base) {
   const listed = await git(["ls-remote", "--exit-code", "origin", `refs/heads/${base}`], repo);
   const tip = listed.stdout.split(/\s+/)[0] ?? "";
-  if (listed.exitCode !== 0 || !COMMIT_SHA.test(tip)) {
+  if (isFailedRead(listed) || !COMMIT_SHA.test(tip)) {
     return { tip: null, error: gitReadError(listed) };
   }
   let checked = await git(["cat-file", "-e", `${tip}^{commit}`], repo);
-  if (checked.exitCode !== 0) {
+  if (isFailedRead(checked)) {
     const fetched = await git(["fetch", "origin", `refs/heads/${base}`], repo);
-    if (fetched.exitCode !== 0) return { tip: null, error: gitReadError(fetched) };
+    if (isFailedRead(fetched)) return { tip: null, error: gitReadError(fetched) };
     checked = await git(["cat-file", "-e", `${tip}^{commit}`], repo);
   }
-  if (checked.exitCode !== 0) return { tip: null, error: gitReadError(checked) };
+  if (isFailedRead(checked)) return { tip: null, error: gitReadError(checked) };
   return { tip, error: null };
 }
 

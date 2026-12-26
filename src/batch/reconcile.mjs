@@ -122,13 +122,18 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
   const moved = typeof loop.head === "string" && view.headRefOid !== loop.head;
   if (moved) {
     const recorded = loop.mode === "review-only" ? [] : await headsOf(loop);
-    const ownPush =
+    const recordedPush =
       loop.mode !== "review-only" &&
       state.head === view.headRefOid &&
       typeof loop.head === "string" &&
-      recorded.includes(view.headRefOid) &&
-      (await git(["merge-base", "--is-ancestor", loop.head, state.head], repo)).exitCode === 0;
-    if (!ownPush) {
+      recorded.includes(view.headRefOid);
+    const ancestry = recordedPush
+      ? await git(["merge-base", "--is-ancestor", loop.head, state.head], repo)
+      : null;
+    if (ancestry?.timedOut === true) {
+      return owner("the ancestry of the work tree head could not be read");
+    }
+    if (ancestry === null || isFailedRead(ancestry)) {
       return owner(
         `pull request ${loop.pr} head moved: the frozen head is ${loop.head}, the current head is ${view.headRefOid}`,
       );
@@ -173,17 +178,20 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
   }
   const branch = view.headRefName ?? loop.branch;
   const fetched = await git(fetchBranchArgs(branch), repo);
-  if (fetched.exitCode !== 0) return owner("the remote branch could not be read");
+  if (isFailedRead(fetched)) return owner("the remote branch could not be read");
   const remote = await git(
     ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`],
     repo,
   );
-  if (remote.exitCode !== 0 || remote.stdout === "") {
+  if (isFailedRead(remote) || remote.stdout === "") {
     return owner("the remote branch could not be read");
   }
   if (state.head !== remote.stdout) {
     const ancestor = await git(["merge-base", "--is-ancestor", remote.stdout, state.head], repo);
-    if (ancestor.exitCode !== 0) return owner("the remote branch head differs from the local head");
+    if (ancestor.timedOut === true) {
+      return owner("the ancestry of the work tree head could not be read");
+    }
+    if (isFailedRead(ancestor)) return owner("the remote branch head differs from the local head");
   }
   return { status: "resume", reason: null, pr: loop.pr, ...keptEditsMark };
 }
@@ -252,17 +260,17 @@ async function reconcileLoopCore({
     loop.pr == null &&
     loop.prUndeclared == null;
   const fetched = await git(fetchBranchArgs(workTree.branch), repo);
-  let remoteReadFailed = fetched.exitCode !== 0;
+  let remoteReadFailed = isFailedRead(fetched);
   let retryAbsent = false;
   let remoteHead = null;
   let absenceConfirmed = false;
   const readRemoteRef = () =>
     git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${workTree.branch}`], repo);
   if (retrySetup) {
-    // The setup retry keeps its original read handling, including a timed-out fetch.
+    // A completed ls-remote that confirms the branch absent overrides a failed or timed-out fetch.
     if (remoteReadFailed) {
       const remote = await readRemoteRef();
-      if (remote.exitCode === 2 && remote.stdout === "") {
+      if (remote.timedOut !== true && remote.exitCode === 2 && remote.stdout === "") {
         remoteReadFailed = false;
         retryAbsent = true;
       }
@@ -283,7 +291,7 @@ async function reconcileLoopCore({
     );
     // A fetch that succeeded proves the ref should resolve, so a failed read is not an absent
     // branch.
-    if (head.exitCode !== 0) remoteReadFailed = true;
+    if (isFailedRead(head)) remoteReadFailed = true;
     else remoteHead = head.stdout === "" ? null : head.stdout;
   }
 

@@ -1459,3 +1459,84 @@ test("a pull request item resumes on a pushed branch in a single-branch clone", 
   });
   expect(result).toEqual({ status: "resume", reason: null, pr: 5 });
 });
+
+const UNREAD_ANCESTRY = "the ancestry of the work tree head could not be read";
+const REMOTE_REF = '["rev-parse","--verify","--quiet","refs/remotes/origin/batch/1/7"]';
+const LS_REMOTE = '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]';
+
+const viewedPull = (headRefOid) =>
+  ghReplies({
+    details: {
+      5: { state: "OPEN", headRefOid, headRefName: BRANCH, isCrossRepository: false },
+    },
+  });
+
+// A timed-out read can exit 0, so each case below differs from a resume only in the timeout flag.
+// Usefulness: a recorded push whose ancestry read timed out never resumes and names the unread
+// ancestry. Not redundant: the other recorded-push cases complete the read.
+test("a timed-out ancestry read of a recorded push stops the loop", async () => {
+  const result = await reconcileLoop({
+    loop: loop({ kind: "pr", pr: 5, head: HEAD }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: viewedPull(OTHER),
+    deps: {
+      ...deps(
+        baseGit(OTHER, {
+          [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [0, "", "", true],
+        }),
+      ),
+      recordedHeads: async () => [OTHER],
+    },
+  });
+  expect(result).toEqual({ status: "needs-owner", reason: UNREAD_ANCESTRY, pr: null });
+});
+
+// Usefulness: a local-ahead pull request branch whose ancestry read timed out never resumes. Not
+// redundant: it is the ancestry read of the unmoved head.
+test("a timed-out ancestry read of a local-ahead branch stops the loop", async () => {
+  const result = await reconcileLoop({
+    loop: loop({ kind: "pr", pr: 5, head: HEAD }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: viewedPull(HEAD),
+    deps: deps(
+      baseGit(OTHER, {
+        [REMOTE_REF]: [0, HEAD],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [0, "", "", true],
+      }),
+    ),
+  });
+  expect(result).toEqual({ status: "needs-owner", reason: UNREAD_ANCESTRY, pr: null });
+});
+
+// Usefulness: a timed-out fetch, remote ref read, or ls-remote never resumes a loop. Not
+// redundant: each case times out another remote read of the file.
+test("a timed-out remote read never resumes a loop", async () => {
+  const pushed = { loop: loop({ kind: "pr", pr: 5, head: HEAD }), gh: viewedPull(HEAD) };
+  const unpublished = { loop: loop(), gh: ghReplies() };
+  const retry = {
+    loop: loop({ status: "failed", reason: "setup-failed", attempts: 0 }),
+    gh: ghReplies(),
+  };
+  const cases = [
+    [pushed, { [fetchKey(BRANCH)]: [0, "", "", true] }],
+    [pushed, { [REMOTE_REF]: [0, HEAD, "", true] }],
+    [unpublished, { [fetchKey(BRANCH)]: [0, "", "", true] }],
+    [unpublished, { [REMOTE_REF]: [0, HEAD, "", true] }],
+    [retry, { [fetchKey(BRANCH)]: [1, "", "network down"], [LS_REMOTE]: [2, "", "", true] }],
+  ];
+  for (const [item, replies] of cases) {
+    const result = await reconcileLoop({
+      ...item,
+      repo: "C:\\repo",
+      base: "main",
+      deps: deps(baseGit(HEAD, replies)),
+    });
+    expect([JSON.stringify(replies), result.status]).toEqual([
+      JSON.stringify(replies),
+      "needs-owner",
+    ]);
+    expect(result.reason).toContain("remote branch");
+  }
+});
