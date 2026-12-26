@@ -11,8 +11,14 @@ import { deadPid, processExists } from "../process-helpers.mjs";
 // Delays each in-process lock attempt by `ms`, so a test can make one acquisition pass end
 // after the wait bound. With `failTableRelease`, the release of the short acquisition lock
 // removes the lock and then throws. With `failSlotLock`, an attempt on a slot file throws.
-// Every spawned wrapper uses the real module.
-const slowLock = vi.hoisted(() => ({ ms: 0, failTableRelease: false, failSlotLock: false }));
+// With `tableQueue` set to a promise, in-process passes take the acquisition lock in turn, so none
+// finds it busy. Every spawned wrapper uses the real module.
+const slowLock = vi.hoisted(() => ({
+  ms: 0,
+  failTableRelease: false,
+  failSlotLock: false,
+  tableQueue: null,
+}));
 vi.mock("../../src/lib/state-lock.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -21,6 +27,17 @@ vi.mock("../../src/lib/state-lock.mjs", async (importOriginal) => {
       await new Promise((resolve) => setTimeout(resolve, slowLock.ms));
       if (slowLock.failSlotLock && !lockFile.endsWith("acquire.lock")) {
         throw new Error("slot lock failed");
+      }
+      if (slowLock.tableQueue && lockFile.endsWith("acquire.lock")) {
+        const turn = slowLock.tableQueue;
+        let done;
+        slowLock.tableQueue = new Promise((resolve) => (done = resolve));
+        await turn;
+        const release = await real.tryStateLock(lockFile, ...rest);
+        return async () => {
+          await release();
+          done();
+        };
       }
       const release = await real.tryStateLock(lockFile, ...rest);
       if (release && slowLock.failTableRelease && lockFile.endsWith("acquire.lock")) {
@@ -86,6 +103,7 @@ afterEach(async () => {
   slowLock.ms = 0;
   slowLock.failTableRelease = false;
   slowLock.failSlotLock = false;
+  slowLock.tableQueue = null;
   gate.order.length = 0;
   gate.pending.clear();
   vi.restoreAllMocks();
@@ -767,9 +785,9 @@ test("each waiter behind one held slot names the holder and its own wait time", 
   const ctx = await setup();
   const holder = await holdWithCommand(ctx, { command: "node suite.mjs --reporter=dot" });
   const lines = captureErrors();
-  // Each wait is long enough for two passes, so a pass that meets the busy table lock of another
-  // waiter leaves a second pass that sees the holder.
-  const waits = [1, 1.5, 2];
+  // No pass of one waiter meets the busy table lock of another, so each first pass sees the holder.
+  slowLock.tableQueue = Promise.resolve();
+  const waits = [0, 0.2, 1.2];
 
   const results = await Promise.all(
     waits.map(async (wait) => {
@@ -834,7 +852,7 @@ test("a later pass with no holder in sight keeps the last seen holder", async ()
   for (const name of ["log", "error"]) {
     vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line)));
   }
-  const miss = missOf(ctx, { waitSeconds: 2 });
+  const miss = missOf(ctx, { waitSeconds: 5 });
   await vi.waitFor(() => expect(logs.join("\n")).toMatch(/waiting for a test slot/), {
     timeout: 10_000,
   });
