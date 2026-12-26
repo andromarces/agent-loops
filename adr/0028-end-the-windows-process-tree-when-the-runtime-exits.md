@@ -2,7 +2,10 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+- Superseded by [ADR 0339](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md): the recorded limit that Ctrl+Break and a console close leave the test command tree alive under `role dispatch` and the headless command, with no handler.
+- In force: decisions 1 to 4, the rest of the consequences, the alternatives, and the dated probe records.
 
 ## Date
 
@@ -34,7 +37,7 @@ A parent that the Vitest runner spawned lost its nested run at once with or with
 ## Consequences
 
 - Cleanup is conditional. A runtime that exits through `process.exit`, a fatal error, or a normal end ends the tree of each recorded run whose root is alive at exit, if `taskkill` runs and succeeds within its 5 s bound. It reports nothing for a descendant of a root that already exited, and it does not check that a tree ended beyond the `taskkill` exit code.
-- A hard kill of the runtime, and a signal that ends it with no `exit` event, can still leave a tree. The operator ends it by hand. In the [console event probe](#console-event-probe-2026-12-25), Ctrl+Break and a console close left 6 processes of a test command tree alive.
+- A hard kill of the runtime, and a signal that ends it with no `exit` event, can still leave a tree. The operator ends it by hand. In the [console event probe](#console-event-probe-2026-12-25), Ctrl+Break and a console close left 6 processes of a test command tree alive. Superseded by [ADR 0339](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md) for `role dispatch` and the headless command, which handle both events.
 - The exit handler blocks the exit for the length of one `taskkill` per live child, up to 5 s each. No total deadline spans the live runs, so n live runs can delay the exit by up to 5 s times n. The runtime has few concurrent children, so the limit stays unmitigated, and a total deadline is the upgrade if that changes. A run that `taskkill` fails to end, or whose bound expires, can leave its tree, and the `warn` line names it.
 - A run that no wrapped call started has no handler. The `git` calls of `src/lib/local-files.mjs` and the `copilot` launcher set no `killDescendants` and stay out of scope.
 - The repository owner approved the hard-kill limit of decision 4 (issue #635).
@@ -91,4 +94,5 @@ Andro Marces
 - [Pull request #2554: Record the Windows orphan and held-session probes](https://github.com/andromarces/agent-loops/pull/2554)
 - [Pull request #2576: docs(adr): record the Windows console event probes](https://github.com/andromarces/agent-loops/pull/2576)
 - Implementation: `killTreeOnExit` in `src/lib/exec-tree.mjs`, called directly in `src/lib/exec.mjs` (`exec` and `execBounded`), `tests/setup-tmpdir.test.mjs`, and `tests/lib/sigint.test.mjs`. Other modules reach it through `exec` and `execBounded`: `src/lib/checks/gh-api.mjs` (`runGh`), `src/lib/snapshot.mjs`, `src/lib/test-cmd.mjs`, and `src/lib/test-slot.mjs`. The test is in `tests/lib/exec-tree.test.mjs`
+- [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - [ADR Index](README.md)
