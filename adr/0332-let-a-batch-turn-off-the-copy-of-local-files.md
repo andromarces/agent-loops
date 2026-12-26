@@ -30,9 +30,9 @@ tree, `.env` included ([issue #2585](https://github.com/andromarces/agent-loops/
 1. `agent-loop batch start` accepts `--no-copy-local-files`. The default keeps the copy on.
 2. The batch settings store `noCopyLocalFiles`. `batch resume` keeps the stored value and takes
    no settings flag. A state without the field reads as copy on.
-3. Every child of the batch receives the flag, in every item kind and mode. A review-only child
-   gets it too, unlike `--worker-no-shell` and `--worker-no-browser`, because it copies local
-   files by default.
+3. When the batch setting is on, every child of the batch receives the flag, in every item kind
+   and mode. Without the setting, no child receives it. A review-only child is included, unlike
+   with `--worker-no-shell` and `--worker-no-browser`, because it copies local files by default.
 
 ## Alternatives
 

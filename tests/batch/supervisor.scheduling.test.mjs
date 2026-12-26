@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import {
   batchPaths,
@@ -10,7 +10,7 @@ import {
   updateLoop,
 } from "../../src/batch/store.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
-import { resumeBatch } from "../../src/batch/cli.mjs";
+import { resumeBatch, storedBatchSettings } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
@@ -26,6 +26,17 @@ import {
   waitForLaunch,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
+
+// A case sets `stubbed` so that a process start-time query starts no PowerShell or `ps` process.
+const processQueries = vi.hoisted(() => ({ stubbed: false }));
+vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    execBounded: (...args) =>
+      processQueries.stubbed ? Promise.resolve({ exitCode: 1 }) : actual.execBounded(...args),
+  };
+});
 
 /** The complete arguments of a fresh default launch of an issue loop with these stored paths. */
 function defaultArgs(loop, task) {
@@ -620,23 +631,44 @@ test("a resume of a stored batch without the copy setting passes no flag", async
     items: [item],
     skipped: [],
     status: "interrupted",
+    completionNotified: false,
     settings: {
       loops: 1,
       maxSteps: 10,
       taskTemplate: "Work {issue} on {branch}",
+      requireSpecification: false,
+      trialMerge: false,
+      setupCmd: null,
       setupTimeout: 600,
+      testCmd: null,
+      testCmdTimeout: null,
       timeout: 3600,
+      reviewerSandbox: null,
+      reportFormat: "json",
+      workerNoShell: false,
+      workerNoBrowser: false,
       roles,
     },
   };
   await createBatchStore(runsRoot, manifest, [queuedLoop(batchPaths(runsRoot), id, item, 10)]);
 
   const resumed = childDouble();
-  await resumeBatch({
+  const settings = storedBatchSettings(await readManifest(runsRoot, id));
+  processQueries.stubbed = true;
+  onTestFinished(() => {
+    processQueries.stubbed = false;
+  });
+  await runBatch({
+    prepared: { ...prepared, ...settings, resume: true },
     runsRoot,
-    id,
     gh: fakeGh(),
-    deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: resumed.spawn,
+      installSignal: false,
+      processStartTime: async () => null,
+    },
   });
   expect(resumed.calls).toHaveLength(1);
   const stored = await readLoop(runsRoot, id, 1);
