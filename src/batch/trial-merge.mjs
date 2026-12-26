@@ -149,19 +149,21 @@ async function conflictedPaths(workTree, runner) {
     : { paths: result.stdout.split("\0").filter(Boolean), error: null };
 }
 
-/** The failure text of one Git result. */
+/** The failure text of one Git result, redacted, because a batch report holds it. */
 function gitError(noun, result) {
-  return "git " + noun + " failed: " + gitFailureDetail(result);
+  return redactEnvSecrets("git " + noun + " failed: " + gitFailureDetail(result));
 }
 
 /**
  * Merges the group heads in manifest order. Returns the merge entries and whether every head merged
  * cleanly. A conflict runs `merge --abort` and continues with the next head, unless that abort
- * timed out. A failed or timed-out fetch or head read records an error for that head and merges
- * nothing for it. A timed-out merge is not a conflict: it is recorded as an error, as is a failed
- * read of the conflicted paths, and `merge --abort` runs after each. The abort does not undo a
- * merge that committed. After a timed-out merge or merge abort, which can leave a commit, a lock,
- * or a half-merged index, each later head records an error and is not merged.
+ * timed out. A failed, timed-out, or canceled fetch or head read records an error for that head and
+ * merges nothing for it.
+ *
+ * A timed-out or canceled merge is not a conflict. It is recorded as an error, as is a failed read
+ * of the conflicted paths, and `merge --abort` runs after each. The abort does not undo a merge
+ * that committed. A timed-out or canceled merge or a timed-out merge abort can leave a commit, a
+ * lock, or a half-merged index. After one, each later head records an error and is not merged.
  */
 async function mergeHeads({ workTree, order, signal, label, runner, headRunner }) {
   const merges = [];
@@ -210,15 +212,17 @@ async function mergeHeads({ workTree, order, signal, label, runner, headRunner }
       merges.push({ pr, head, conflicts: [] });
       continue;
     }
-    // The index of a timed-out merge does not prove a conflict, so it is not read.
-    const unmerged = merged.timedOut
-      ? { paths: [], error: null }
-      : await conflictedPaths(workTree, runner);
+    // The index of a timed-out or canceled merge does not prove a conflict, so it is not read.
+    let stopped = null;
+    if (merged.timedOut) stopped = "timed out";
+    else if (merged.isCanceled) stopped = "was canceled";
+    const unmerged = stopped ? { paths: [], error: null } : await conflictedPaths(workTree, runner);
     const aborted = await git(["merge", "--abort"], workTree, { runner });
     clean = false;
-    if (merged.timedOut || aborted.timedOut) {
-      const step = merged.timedOut ? "merge" : "merge abort";
-      blocked = "not merged because the " + step + " of pull request " + pr + " timed out";
+    if (stopped !== null || aborted.timedOut) {
+      const step = stopped === null ? "merge abort" : "merge";
+      const end = stopped ?? "timed out";
+      blocked = "not merged because the " + step + " of pull request " + pr + " " + end;
     }
     const conflicts = unmerged.paths;
     if (conflicts.length > 0) {
@@ -286,11 +290,11 @@ async function trialWorkTreeState(repo, workTree, canonical, deps) {
     const list = deps?.listWorkTrees
       ? await deps.listWorkTrees(repo)
       : await git(["worktree", "list", "--porcelain"], repo, { runner: deps?.gitRunner });
-    if (list.timedOut || list.exitCode !== 0 || list.stdout.trim() === "") {
+    if (isFailedRead(list) || list.stdout.trim() === "") {
       const reason = list.timedOut
         ? "git worktree list timed out"
-        : list.exitCode !== 0
-          ? "git worktree list failed: " + (list.stderr || "exit " + list.exitCode)
+        : isFailedRead(list)
+          ? gitError("worktree list", list)
           : "git worktree list named no work tree";
       logWarn("trial merge: " + reason);
       return { remains: true, error: reason };

@@ -638,3 +638,96 @@ test.each(["MYPASSWORDS", "MONKEYS", "XCREDENTIALSX", "XOAUTHX"])(
     expect(redactOne(name)).toBe(`a [redacted:${name}] b`);
   },
 );
+
+const TRIMMED = "synthetic-2662-value";
+
+// ADR 0361, issue #2662: a secret that ends in a line break is masked in trimmed text. No other test ends a value that way.
+test.each([
+  ["a line feed", `${TRIMMED}\n`],
+  ["a carriage return and line feed", `${TRIMMED}\r\n`],
+  ["several line breaks", `${TRIMMED}\r\n\n\n`],
+  ["spaces before the line break", `${TRIMMED}  \t\n`],
+  ["leading spaces", `  ${TRIMMED}\n`],
+])("a secret value that ends in %s is masked in trimmed text", (_name, value) => {
+  const env = { SYNTH_TOKEN: value };
+  const out = redactEnvSecrets(`fatal: ${TRIMMED}`, env);
+  expect(out.includes(TRIMMED)).toBe(false);
+  expect(out === "fatal: [redacted:SYNTH_TOKEN]").toBe(true);
+  expect(redactEnvSecrets(out, env) === out).toBe(true);
+});
+
+// ADR 0361: a complete value keeps its present marker. No other test ends a complete value with a break.
+test("a complete value that ends in a line break keeps one marker", () => {
+  const env = { SYNTH_TOKEN: `${TRIMMED}\n` };
+  const escaped = JSON.stringify(`${TRIMMED}\n`).slice(1, -1);
+  const out = redactEnvSecrets(`a ${TRIMMED}\n b ${escaped} c`, env);
+  expect(out === "a [redacted:SYNTH_TOKEN] b [redacted:SYNTH_TOKEN] c").toBe(true);
+});
+
+// ADR 0361: the escaped trimmed text is masked. Not redundant: the raw trimmed form misses it.
+test("the escaped form of a trimmed secret value is masked", () => {
+  const value = 'synthetic"2662\\probe-value';
+  const escaped = JSON.stringify(value).slice(1, -1);
+  const out = redactEnvSecrets(`json ${escaped}`, { SYNTH_TOKEN: `${value}\n` });
+  expect(out.includes(escaped)).toBe(false);
+  expect(out === "json [redacted:SYNTH_TOKEN]").toBe(true);
+});
+
+// ADR 0361: the minimum applies to the trimmed text. No other test trims below 8 characters.
+test("a trimmed secret value below the minimum length is not masked alone", () => {
+  const env = { SYNTH_TOKEN: "short12\n" };
+  expect(redactEnvSecrets("x short12 y", env) === "x short12 y").toBe(true);
+  expect(redactEnvSecrets("x short12\n y", env) === "x [redacted:SYNTH_TOKEN] y").toBe(true);
+  const eight = redactEnvSecrets("x eight888 y", { SYNTH_TOKEN: "eight888\n" });
+  expect(eight === "x [redacted:SYNTH_TOKEN] y").toBe(true);
+});
+
+// ADR 0361: a trimmed form takes no marker from another variable. No other test crosses the forms.
+test.each([
+  [
+    "the trimmed text is its own value",
+    { A_TOKEN: `${TRIMMED}\n`, B_TOKEN: TRIMMED },
+    TRIMMED,
+    "[redacted:B_TOKEN]",
+  ],
+  [
+    "both values hold a complete value",
+    { A_TOKEN: `${TRIMMED}\n`, B_TOKEN: TRIMMED },
+    `${TRIMMED}\n`,
+    "[redacted:A_TOKEN][redacted:B_TOKEN]",
+  ],
+  [
+    "the trimmed text lies inside its value",
+    { A_TOKEN: `${TRIMMED}\n`, B_TOKEN: `head-${TRIMMED}-tail` },
+    `head-${TRIMMED}-tail`,
+    "[redacted:B_TOKEN]",
+  ],
+  [
+    "both values trim to one text",
+    { A_TOKEN: `  ${TRIMMED}\n`, B_TOKEN: `${TRIMMED}\n` },
+    `${TRIMMED}\n`,
+    "[redacted:B_TOKEN]",
+  ],
+  [
+    "a later value trims to the same text",
+    { A_TOKEN: `${TRIMMED}\n`, B_TOKEN: `  ${TRIMMED}\n` },
+    TRIMMED,
+    "[redacted:A_TOKEN]",
+  ],
+])("another variable keeps its marker when %s", (_name, env, text, expected) => {
+  expect(redactEnvSecrets(`x ${text} y`, env) === `x ${expected} y`).toBe(true);
+});
+
+// ADR 0361: a form that a marker holds is not added. No other test trims to marker text.
+test("a trimmed secret value that a marker holds leaves the markers unchanged", () => {
+  const env = { A_TOKEN: "redacted\n", B_TOKEN: TRIMMED };
+  const out = redactEnvSecrets(`x ${TRIMMED} y`, env);
+  expect(out === "x [redacted:B_TOKEN] y").toBe(true);
+  expect(redactEnvSecrets(out, env) === out).toBe(true);
+});
+
+// ADR 0361: a value with no final break gains no form. No other test trims such a value.
+test("a value with no final line break is not trimmed", () => {
+  const env = { SYNTH_TOKEN: `  ${TRIMMED}  ` };
+  expect(redactEnvSecrets(`x ${TRIMMED} y`, env) === `x ${TRIMMED} y`).toBe(true);
+});

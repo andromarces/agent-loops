@@ -513,3 +513,42 @@ test.each([
     remoteRead.registered = false;
   }
 });
+
+// Issue #2662: a canceled base read is no pushed proof. The timed-out rows set no cancel.
+test.each(["ls-remote", "cat-file"])("a canceled %s read keeps the work tree", async (command) => {
+  remoteRead.replies = {
+    "ls-remote": [ended(0, { stdout: TIP })],
+    "cat-file": [ended(0), ended(0)],
+    fetch: [ended(0)],
+  };
+  Object.assign(remoteRead.replies[command][0], { isCanceled: true });
+  if (command === "cat-file") remoteRead.replies.fetch[0].isCanceled = true;
+  remoteRead.registered = true;
+  remoteRead.removals = 0;
+  try {
+    expect(await runCleanup({ runner: stateRunner([]) })).toEqual({
+      removed: false,
+      reason: "the remote read failed: canceled",
+    });
+    expect(remoteRead.removals).toBe(0);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+  }
+});
+
+// Issue #2662: the remote read reason holds no trimmed secret. No other test reads one there.
+test("the remote read reason holds no secret that ends in a line break", async () => {
+  const secret = "synthetic-2662-remote-value";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
+  remoteRead.stderr = `fatal: ${secret}`;
+  remoteRead.registered = true;
+  try {
+    const { reason } = await runCleanup({ runner: stateRunner([]) });
+    expect(reason.includes(secret)).toBe(false);
+    expect(reason.includes("fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]")).toBe(true);
+  } finally {
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
+  }
+});

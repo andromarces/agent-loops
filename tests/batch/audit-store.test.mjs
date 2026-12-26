@@ -678,3 +678,24 @@ test("an audit of another repository is refused", async () => {
     readFrozenIssueSet({ runsRoot, id: state.id, repo: `${repo}-other` }),
   ).rejects.toThrow(`Audit ${state.id} belongs to ${repo}.`);
 });
+
+// Issue #2662: a canceled checkout read is never frozen. No other test cancels an audit read.
+test.each(["rev-parse", "status"])("a canceled %s read is a failed checkout", async (command) => {
+  const revision = "a".repeat(40);
+  const checkout = await readAuditCheckout("work-tree", revision, {
+    runner: async (args) => ({
+      exitCode: 0,
+      stdout: args.includes("--abbrev-ref") ? "HEAD" : args[0] === "rev-parse" ? revision : "",
+      stderr: "",
+      timedOut: false,
+      isCanceled: args[0] === command && !args.includes("--abbrev-ref"),
+    }),
+  });
+
+  expect(checkout.kind).toBe("failed");
+  const reason = checkoutStopReason(checkout);
+  expect(reason).toContain(
+    command === "status" ? "--porcelain canceled" : "rev-parse HEAD canceled",
+  );
+  expect(reason).not.toContain("undefined");
+});

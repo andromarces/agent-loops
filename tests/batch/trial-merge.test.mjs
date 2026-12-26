@@ -362,6 +362,10 @@ test("a failed listing records a cleanup error", async () => {
     ],
     [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: true }), "timed out"],
     [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }), "named no work tree"],
+    [
+      async () => ({ exitCode: 0, stdout: "worktree /repo\n", stderr: "", isCanceled: true }),
+      "git worktree list failed: canceled",
+    ],
   ];
   for (const [listWorkTrees, reason] of cases) {
     const root = await workTreeRoot();
@@ -766,4 +770,75 @@ test("a timed-out conflicted paths read is that step's error", async () => {
     error: "git diff failed: timed out",
   });
   expect(result.commands).toContain("merge --abort");
+});
+
+// Issue #2662: a canceled `worktree add` fails the group. The timed-out case sets no cancel.
+test.each([0, 1, undefined])("a canceled work tree add with exit %s fails", async (exitCode) => {
+  const result = await fakeTrialMerge([11, 12], (line) =>
+    line.startsWith("worktree add") ? { exitCode, isCanceled: true } : {},
+  );
+
+  expect(result.error).toBe("git worktree add failed: canceled");
+  expect(result.merges).toEqual([]);
+});
+
+// Issue #2662: a canceled head fetch merges nothing for that head. No other test cancels it.
+test.each([0, 1, undefined])("a canceled head fetch with exit %s fails", async (exitCode) => {
+  const result = await fakeTrialMerge([11, 12], (line) =>
+    line.startsWith("fetch") && line.endsWith("refs/pull/11/head")
+      ? { exitCode, isCanceled: true }
+      : {},
+  );
+
+  expect(result.merges).toEqual([
+    { pr: 11, head: null, conflicts: [], error: "git fetch failed: canceled" },
+    { pr: 12, head: "head-12", conflicts: [] },
+  ]);
+});
+
+// Issue #2662: a canceled `FETCH_HEAD` read gives no head and no `exit 0` text. No duplicate.
+test.each([
+  [0, "the work tree read failed: git rev-parse FETCH_HEAD was canceled"],
+  [1, "git rev-parse failed: canceled"],
+  [undefined, "the work tree read failed: git rev-parse FETCH_HEAD was canceled"],
+])("a canceled head read with exit %s gives no head", async (exitCode, error) => {
+  const late = (line) => (line.startsWith("rev-parse") ? { exitCode, isCanceled: true } : {});
+  const result = await fakeTrialMerge([11], late);
+
+  expect(result.merges).toEqual([{ pr: 11, head: null, conflicts: [], error }]);
+  expect(result.commands.filter((line) => line.includes("--no-ff"))).toEqual([]);
+});
+
+// Issue #2662: a canceled merge is neither clean nor a conflict. The timed-out case differs.
+test.each([0, 1, undefined])("a canceled merge with exit %s stops the group", async (exitCode) => {
+  const result = await fakeTrialMerge([11, 12], onMerge(11, { exitCode, isCanceled: true }));
+
+  expect(result.merges).toEqual([
+    { pr: 11, head: "head-11", conflicts: [], error: "git merge failed: canceled" },
+    {
+      pr: 12,
+      head: null,
+      conflicts: [],
+      error: "not merged because the merge of pull request 11 was canceled",
+    },
+  ]);
+  expect(result.commands).toContain("merge --abort");
+  expect(result.commands.filter((line) => line.startsWith("diff"))).toEqual([]);
+});
+
+// Issue #2662: a merge error holds no trimmed secret. No other test reads a merge error secret.
+test("a trial merge error holds no secret that ends in a line break", async () => {
+  const secret = "synthetic-2662-merge-value";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
+  try {
+    const result = await fakeTrialMerge([11], (line) =>
+      line.startsWith("fetch") ? { exitCode: 128, stderr: `fatal: ${secret}` } : {},
+    );
+    const { error } = result.merges[0];
+
+    expect(error.includes(secret)).toBe(false);
+    expect(error === "git fetch failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]").toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

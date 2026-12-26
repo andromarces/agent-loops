@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0361: Mask a secret value without its final line break](0361-mask-a-secret-value-without-its-final-line-break.md). ADR 0361 replaces the consequence that the rule masks the complete value only. Every other part stays in force.
 
 ## Supersedes
 
@@ -46,7 +48,7 @@ These names are left out:
 - A password in a name such as `MYSQL_PWD` stays unmatched.
 - A segment ends only at a character that is not a letter or a digit, so names such as `GITHUBPAT` and `PAT2` stay unmatched.
 - A setting with an added segment and a value of 8 or more characters is also masked, for example `COOKIE_DOMAIN`, a Playwright `PW_` setting, or a Sentry `SENTRY_DSN` that holds only a public key. This is the over-redaction trade-off that ADR 0017 accepts for `APP_AUTH_MODE`.
-- The rule masks the complete value only. A password inside a connection string is not masked when it appears alone.
+- The rule masks the complete value only. [ADR 0361](0361-mask-a-secret-value-without-its-final-line-break.md) supersedes the preceding sentence. A password inside a connection string is not masked when it appears alone.
 
 ## Alternatives
 
@@ -64,4 +66,5 @@ Andro Marces
 - Implementation: `redactEnvSecrets` in `src/lib/redact.mjs`
 - Test: `tests/lib/redact.test.mjs`
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
+- Partially superseded by [ADR 0361: Mask a secret value without its final line break](0361-mask-a-secret-value-without-its-final-line-break.md)
 - [ADR Index](README.md)

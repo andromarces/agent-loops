@@ -121,11 +121,14 @@ function maskRemoteUrls(line) {
 
 /**
  * `timed out` for a timed-out Git read. Otherwise the first non-empty stderr line of the failed
- * read, or its exit status, masked and redacted.
+ * read, or its exit status, masked and redacted. A canceled read with exit 0 or no line is `canceled`.
  */
 function gitReadError(result) {
   if (result.timedOut === true) return "timed out";
   const line = result.stderr.split(/\r?\n/).find((entry) => entry.trim() !== "");
+  if (result.isCanceled === true && (result.exitCode === 0 || line === undefined)) {
+    return "canceled";
+  }
   const text = line === undefined ? `exit status ${result.exitCode}` : maskRemoteUrls(line);
   return redactAndClean(text);
 }

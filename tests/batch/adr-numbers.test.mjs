@@ -1267,3 +1267,57 @@ test.each([
   expect(warnings).toHaveLength(count);
   if (count > 0) expect(warnings[0]).toMatch(/canceled read: timed out/);
 });
+
+// A reservation through the real `git()`. Each command in `canceled` exits 0 after a cancel.
+function canceledReservation(canceled, { abort = new AbortController() } = {}) {
+  const gitRun = (args, cwd, options) =>
+    git(args, cwd, {
+      ...options,
+      runner: async () => {
+        const [command] = args;
+        const key =
+          command === "fetch" && args.at(-1).startsWith("refs/pull/") ? "fork-fetch" : command;
+        if (key === "fork-fetch") abort.abort();
+        const stdout = {
+          "ls-tree": "adr/0003-third.md\0",
+          "for-each-ref": "refs/remotes/origin/main\n",
+          remote: ORIGIN_URL,
+        }[command];
+        const isCanceled = canceled.includes(key);
+        return { exitCode: 0, stdout: stdout ?? "", stderr: "", isCanceled };
+      },
+    });
+  return reserveAdrNumbers({
+    repo: "/repo",
+    base: "main",
+    items: [issueItem],
+    gitRun,
+    gh: pullsGh([[[forkPull(7)]], [[forkPull(7)]]]),
+  });
+}
+
+// Issue #2662: a canceled read through `git()` stays a cancel. Other tests inject a thrown cancel.
+test("a canceled reservation read through git() stays a cancel", async () => {
+  const error = await canceledReservation(["for-each-ref"]).catch((caught) => caught);
+
+  expect(error).toMatchObject({ name: "AbortError", isCanceled: true });
+  expect(error.usage).toBeUndefined();
+});
+
+// Issue #2662: a canceled ref delete warns `canceled`. The late-read case covers only a timeout.
+test("a canceled temporary ref delete is warned as canceled", async () => {
+  const lines = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+    lines.push(args.map(String).join(" "));
+  });
+  try {
+    await expect(canceledReservation(["fork-fetch", "update-ref"])).rejects.toMatchObject({
+      isCanceled: true,
+    });
+  } finally {
+    spy.mockRestore();
+  }
+  const warnings = lines.filter((line) => line.includes("was left behind after a canceled read"));
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toMatch(/canceled read: canceled$/);
+});

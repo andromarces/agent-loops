@@ -10,6 +10,7 @@ import {
   findRegisteredWorkTrees,
   git,
   gitOrThrow,
+  isFailedRead,
   identityEqual,
   pathIdentity,
   readRegisteredWorkTrees,
@@ -231,8 +232,8 @@ function checkoutState(state, revision) {
   if (statusExit && state.status.stdout !== "") {
     return { kind: "dirty", paths: countPorcelainPaths(state.status.stdout) };
   }
-  const timedOut = state.head.timedOut === true || state.status.timedOut === true;
-  if (!headOk || !statusOk || timedOut) {
+  // A timed-out or canceled read can report exit 0.
+  if (!headOk || !statusOk || [state.head, state.status].some(isFailedRead)) {
     return {
       kind: "failed",
       // The start of the read's first Git command, for the capture window of the caller.
@@ -252,6 +253,7 @@ function readResult(read) {
   return {
     exitCode: Number.isInteger(read.exitCode) ? read.exitCode : null,
     timedOut: read.timedOut === true,
+    ...(read.isCanceled === true ? { isCanceled: true } : {}),
     // The capture fields are kept only when the read supplied them, so a record stays the same
     // text when they are absent.
     ...(Number.isInteger(read.pid) && read.pid > 0 ? { pid: read.pid } : {}),
@@ -298,10 +300,9 @@ export function checkoutStopReason(checkout) {
 }
 
 function describeRead(command, read) {
-  const code =
-    read?.exitCode === null || read?.exitCode === undefined
-      ? "no exit code"
-      : `exit ${read.exitCode}`;
+  let code = `exit ${read?.exitCode}`;
+  if (read?.isCanceled && !read.timedOut) code = "canceled";
+  else if (read?.exitCode === null || read?.exitCode === undefined) code = "no exit code";
   const notes = [];
   if (read?.timedOut) notes.push("timeout");
   if (read?.empty) notes.push("no commit id");

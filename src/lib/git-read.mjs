@@ -16,17 +16,18 @@ export const WORK_TREE_READ_TIMEOUT_MS = 60_000;
 const REASON_STDERR_LIMIT = 200;
 
 /**
- * The reason of a failed or timed-out work tree read: the command, how it ended, and its stderr as
- * one redacted line of at most 200 characters. `mask` rewrites each redacted stderr line before the
- * cut.
+ * The reason of a failed, timed-out, or canceled work tree read. It names the command, how it
+ * ended, and its stderr. The stderr is one redacted line of at most 200 characters. `mask` rewrites
+ * each redacted stderr line before the cut.
  */
 export function workTreeReadFailure(
   args,
-  { exitCode, timedOut, stderr },
+  { exitCode, timedOut, isCanceled, stderr },
   { mask = (line) => line } = {},
 ) {
   let end = `exit ${exitCode}`;
   if (timedOut) end = "timed out";
+  else if (isCanceled) end = "was canceled";
   else if (!Number.isInteger(exitCode)) end = "ended with no exit code";
   const lines = redactAndClean(String(stderr ?? ""))
     .split("\n")
