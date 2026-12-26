@@ -536,9 +536,15 @@ first prove that it holds only directories and links, then delete without follow
 with the same identity check. A real file that remains stops the removal and is reported.
 The batch never removes the main work tree or any work tree outside its own root.
 
+When the command fails and the directory remains, the batch reads the registration again. The
+reason keeps the Git error and says one of three things: Git still lists the work tree, the
+registration state is not known, or Git no longer lists it. The first two delete nothing. The
+third gets one link-safe removal with the same identity check, and a directory that remains is
+named with its path as a leftover directory. The batch runs no later cleanup of it.
+
 A `failed`, `interrupted`, `needs-owner`, or live loop keeps its work tree. A `succeeded`
-loop whose push, identity, or lock proof fails, or whose removal fails, also keeps its work
-tree and reports why. When cleanup succeeds, the work tree and the claim are removed; the
+loop whose push, identity, or lock proof fails also keeps its work tree and reports why. A
+removal that fails reports why. When cleanup succeeds, the work tree and the claim are removed; the
 local branch, pull request, transcript, log, and checkpoint are kept. The checkpoint
 directory is the inspection record and is not deleted by the batch.
 
@@ -783,6 +789,7 @@ Andro Marces
 - [PR #1727: Implement foreground batch scheduling](https://github.com/andromarces/agent-loops/pull/1727)
 - [Issue #1728: Report paused when another resume holds the lock of a needs-owner batch loop](https://github.com/andromarces/agent-loops/issues/1728)
 - [PR #1730: Report paused when a held lock skips a needs-owner loop](https://github.com/andromarces/agent-loops/pull/1730)
+- [Issue #2616: Report a held batch work tree that Git no longer lists as a leftover directory](https://github.com/andromarces/agent-loops/issues/2616)
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [Issue #1735: State the held-lock paused rule of batch resume in the ADR and link PR #1730](https://github.com/andromarces/agent-loops/issues/1735)
 - [Implementation: batch supervisor](../src/batch/supervisor.mjs)

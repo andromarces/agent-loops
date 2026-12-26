@@ -1,7 +1,7 @@
 // Trial-merges each batch overlap group in a detached work tree
 // (adr/0191-trial-merge-and-test-each-batch-overlap-group.md). It pushes nothing.
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { runTestCmd } from "../lib/test-cmd.mjs";
@@ -252,7 +252,15 @@ async function runTests(options) {
   }
 }
 
-/** The folder and registration state. A failed read reports an error and counts as remaining. */
+/** The canonical path through the parent, so it holds after the folder is gone. */
+async function canonicalFolder(path) {
+  return join(await canonicalPath(dirname(path)), basename(path));
+}
+
+/**
+ * The folder and registration state: whether either remains, and whether Git lists the work tree.
+ * A failed read reports an error and counts as remaining.
+ */
 async function trialWorkTreeState(repo, workTree, deps) {
   try {
     const identity = await pathIdentity(workTree);
@@ -272,13 +280,13 @@ async function trialWorkTreeState(repo, workTree, deps) {
       .split("\n")
       .filter((line) => line.startsWith("worktree "))
       .map((line) => line.slice("worktree ".length));
-    const wanted = await canonicalPath(workTree);
+    const wanted = await canonicalFolder(workTree);
     for (const path of listed) {
-      if (samePath(await canonicalPath(path), wanted)) {
-        return { remains: true, error: null };
+      if (samePath(await canonicalFolder(path), wanted)) {
+        return { remains: true, listed: true, error: null };
       }
     }
-    return { remains: identity !== null, error: null };
+    return { remains: identity !== null, listed: false, error: null };
   } catch (err) {
     const reason = "the work tree check failed: " + (err?.message ?? err);
     logWarn("trial merge: " + reason);
@@ -315,12 +323,15 @@ async function addOwnerWrite(path) {
 /**
  * Removes the detached work tree, its registration, and the allocated directory. A read-only
  * leftover gets owner write permission on its directories, then node removes it. A failed listing
- * fails closed. Returns a cleanup error or null.
+ * fails closed. Returns a cleanup error or null. The error for a work tree that remains says
+ * whether Git still lists it, names its path, and adds a failed `git worktree remove`.
  */
 async function removeTrialWorkTree(repo, workTree, deps) {
   let cleanupError = null;
+  let removeFailure = "";
   try {
-    await git(["worktree", "remove", "--force", workTree], repo);
+    const removed = await git(["worktree", "remove", "--force", workTree], repo);
+    if (removed.exitCode !== 0) removeFailure = "; " + gitError("worktree remove", removed);
     await git(["worktree", "prune"], repo);
   } catch (err) {
     logWarn("trial merge: the work tree removal failed: " + (err?.message ?? err));
@@ -330,7 +341,8 @@ async function removeTrialWorkTree(repo, workTree, deps) {
   if (state.remains) {
     await addOwnerWrite(workTree);
     try {
-      await rm(workTree, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      const remove = deps?.rm ?? rm;
+      await remove(workTree, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     } catch (err) {
       logWarn("trial merge: the directory removal failed: " + (err?.message ?? err));
     }
@@ -341,7 +353,13 @@ async function removeTrialWorkTree(repo, workTree, deps) {
     }
     state = await trialWorkTreeState(repo, workTree, deps);
     if (state.error !== null) cleanupError = state.error;
-    else if (state.remains) cleanupError = "the temporary work tree remains after cleanup";
+    else if (state.remains) {
+      cleanupError =
+        (state.listed
+          ? `Git still lists the temporary work tree ${workTree} after cleanup`
+          : `the temporary work tree remains as the leftover directory ${workTree}: Git no longer lists it`) +
+        removeFailure;
+    }
   }
   if (cleanupError !== null) {
     logWarn("trial merge: " + cleanupError);

@@ -1,7 +1,7 @@
 // Git and work-tree operations of one batch loop. Every call is a bounded Git process, and a
 // work tree is created from `origin/<base>` on a deterministic branch.
 import { randomUUID } from "node:crypto";
-import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
+import { lstat as lstatRaw, mkdir, readdir, realpath, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import {
@@ -411,18 +411,63 @@ export async function commitsAhead(from, to, cwd, { runner = git } = {}) {
 
 /**
  * Removes a linked work tree with `git worktree remove --force`. A directory that Git leaves
- * behind is removed only when it holds no real file and still has `identity`.
+ * behind is removed only when it holds no real file and still has `identity`. After a failed
+ * command, that removal runs only when a new registration read no longer lists the directory, and
+ * the reason says what is left. `runner`, `readRegistrations`, and `removeDirectory` are test
+ * seams.
  * @returns {Promise<{ removed: boolean, reason: string | null }>}
  */
-export async function removeWorkTree(repo, workTree, identity) {
-  const result = await git(["worktree", "remove", "--force", workTree], repo);
+export async function removeWorkTree(
+  repo,
+  workTree,
+  identity,
+  {
+    runner = git,
+    readRegistrations = readRegisteredWorkTrees,
+    removeDirectory = removeDirectoryWithoutLinks,
+  } = {},
+) {
+  const result = await runner(["worktree", "remove", "--force", workTree], repo);
   if ((await pathIdentity(workTree)) === null) {
     return { removed: true, reason: null };
   }
   if (result.exitCode !== 0) {
-    return { removed: false, reason: `git worktree remove failed: ${result.stderr}` };
+    const failure = `git worktree remove failed: ${result.stderr}`;
+    const seams = { readRegistrations, removeDirectory };
+    return afterFailedRemoval(repo, workTree, identity, failure, seams);
   }
   return removeDirectoryWithoutLinks(workTree, identity);
+}
+
+// Reports a failed `git worktree remove`. A directory is deleted only when a successful read no
+// longer lists it, and then only through the link-safe removal. No error of these steps escapes.
+async function afterFailedRemoval(repo, workTree, identity, failure, seams) {
+  const kept = (state) => ({ removed: false, reason: `${failure}; ${state}` });
+  const unknown = (error) => kept(`the registration state is not known: ${error}`);
+  let found;
+  try {
+    // `realpath` throws, so an unresolved path never reads as an unlisted one.
+    found = await findRegisteredWorkTrees(repo, await realpath(workTree), seams);
+  } catch (err) {
+    return unknown(err.message);
+  }
+  if (found.reason !== null) return unknown(found.reason);
+  // Git always lists the main work tree, so an empty list is a failed read.
+  if (found.entries.length === 0) return unknown("the work tree list named no work tree");
+  if (found.own.length > 0) return kept("Git still lists the work tree");
+  let removal;
+  try {
+    removal = await seams.removeDirectory(workTree, identity);
+  } catch (err) {
+    removal = { removed: false, reason: err.message };
+  }
+  if (removal.removed) {
+    logWarn(`${failure}; removed the directory that Git no longer lists`);
+    return removal;
+  }
+  return kept(
+    `Git no longer lists the work tree; leftover directory ${workTree}: ${removal.reason}`,
+  );
 }
 
 /**

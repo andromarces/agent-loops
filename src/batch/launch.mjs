@@ -4,7 +4,7 @@
 // closure. It reads no manifest and writes one loop checkpoint per step, as before.
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { logError, logWarn } from "../lib/log.mjs";
+import { logError, logWarn, logWarnFull } from "../lib/log.mjs";
 import { recordedStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
@@ -168,7 +168,10 @@ export function createLoopLauncher({
       try {
         cleanup = await cleanupSkippedWorkTree({ ...loop, status: "succeeded" });
         if (!cleanup.removed) {
-          logWarn(`issue ${issue}: skipped work tree kept: ${cleanup.reason ?? "not removed"}`);
+          // Printed in full, because the reason can name a leftover directory to remove by hand.
+          logWarnFull(
+            `issue ${issue}: skipped work tree not removed: ${cleanup.reason ?? "not removed"}`,
+          );
         }
       } catch (err) {
         cleanup = { removed: false, reason: err?.message ?? String(err) };

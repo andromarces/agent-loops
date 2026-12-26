@@ -16,6 +16,7 @@ import {
   readRegisteredWorkTrees,
   removeDirectoryTree,
   removeDirectoryWithoutLinks,
+  removeWorkTree,
 } from "../../src/batch/git.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -662,4 +663,133 @@ test("a loop work tree takes its base commit only from a read that did not fail"
     create("nonzero", { timedOut: true, exitCode: 128, stderr: "fatal: injected" }),
   ).rejects.toMatchObject({ message: "git rev-parse failed: fatal: injected", exitCode: 128 });
   expect((await create("good")).base).toBe(commit);
+});
+
+const HELD = "git worktree remove failed: error: failed to delete: Permission denied";
+
+// A work tree directory whose removal command fails, with a registration read that lists only the
+// main work tree unless `listed` is set. No Git process runs.
+async function failedRemoval(run, { listed = false, seams = {}, identity } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "batch-git-held-"));
+  try {
+    const workTree = join(root, "tree");
+    await mkdir(join(workTree, "nested"), { recursive: true });
+    const remove = async () =>
+      removeWorkTree(root, workTree, identity ?? (await pathIdentity(workTree)), {
+        runner: async () => ({
+          exitCode: 255,
+          stdout: "",
+          stderr: "error: failed to delete: Permission denied",
+        }),
+        readRegistrations: async () => [{ path: root }, ...(listed ? [{ path: workTree }] : [])],
+        ...seams,
+      });
+    await run({ root, workTree, remove });
+  } finally {
+    await removePath(root);
+  }
+}
+
+// Usefulness: issue #2616 requires a failed removal to say that Git still lists the work tree, and
+// to delete nothing then, also when the directory holds no real file.
+test("a failed removal of a listed work tree says so and deletes nothing", async () => {
+  await failedRemoval(
+    async ({ workTree, remove }) => {
+      expect(await remove()).toEqual({
+        removed: false,
+        reason: `${HELD}; Git still lists the work tree`,
+      });
+      expect(await pathIdentity(join(workTree, "nested"))).not.toBe(null);
+    },
+    { listed: true },
+  );
+});
+
+// Usefulness: issue #2616 requires a failed or empty registration read to report an unknown state
+// with the read error, and to delete nothing.
+test("a failed removal with a failed registration read reports an unknown state", async () => {
+  const cases = [
+    [
+      async () => {
+        throw new Error("simulated list failure");
+      },
+      "the work tree list read failed: simulated list failure",
+    ],
+    [async () => [], "the work tree list named no work tree"],
+  ];
+  for (const [readRegistrations, error] of cases) {
+    await failedRemoval(
+      async ({ workTree, remove }) => {
+        expect(await remove()).toEqual({
+          removed: false,
+          reason: `${HELD}; the registration state is not known: ${error}`,
+        });
+        expect(await pathIdentity(join(workTree, "nested"))).not.toBe(null);
+      },
+      { seams: { readRegistrations } },
+    );
+  }
+});
+
+// Usefulness: issue #2616 requires a directory that Git no longer lists to be named as a leftover
+// with its path, and a real file in it to stay.
+test("a failed removal names an unlisted directory with a real file as a leftover", async () => {
+  await failedRemoval(async ({ workTree, remove }) => {
+    await writeFile(join(workTree, "nested", "real.txt"), "kept\n");
+    expect(await remove()).toEqual({
+      removed: false,
+      reason: `${HELD}; Git no longer lists the work tree; leftover directory ${workTree}: a real file remains`,
+    });
+    expect(await pathIdentity(join(workTree, "nested", "real.txt"))).not.toBe(null);
+  });
+});
+
+// Usefulness: issue #2616 keeps the identity check, so a replaced leftover directory stays.
+test("a failed removal keeps an unlisted directory whose identity changed", async () => {
+  await failedRemoval(
+    async ({ workTree, remove }) => {
+      expect((await remove()).reason).toContain(
+        `leftover directory ${workTree}: the directory identity changed`,
+      );
+      expect(await pathIdentity(join(workTree, "nested"))).not.toBe(null);
+    },
+    { identity: { dev: "0", ino: "0" } },
+  );
+});
+
+// Usefulness: issue #2616 allows one link-safe removal of a leftover, which never follows a link.
+test("a failed removal removes an unlisted directory of only directories and links", async () => {
+  await failedRemoval(async ({ root, workTree, remove }) => {
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "keep.txt"), "kept\n");
+    await symlink(
+      outside,
+      join(workTree, "nested", "link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(await remove()).toEqual({ removed: true, reason: null });
+    expect(await pathIdentity(workTree)).toBe(null);
+    expect(await pathIdentity(join(outside, "keep.txt"))).not.toBe(null);
+  });
+});
+
+// Usefulness: issue #2616 requires a throw of the leftover removal, such as EBUSY of a held
+// directory, to become the leftover result instead of reaching the caller.
+test("a throwing leftover removal becomes the leftover result", async () => {
+  await failedRemoval(
+    async ({ workTree, remove }) => {
+      expect(await remove()).toEqual({
+        removed: false,
+        reason: `${HELD}; Git no longer lists the work tree; leftover directory ${workTree}: EBUSY: resource busy`,
+      });
+    },
+    {
+      seams: {
+        removeDirectory: async () => {
+          throw new Error("EBUSY: resource busy");
+        },
+      },
+    },
+  );
 });
