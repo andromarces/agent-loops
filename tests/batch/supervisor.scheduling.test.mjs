@@ -6,6 +6,7 @@ import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/
 import { resumeBatch } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
+import { execBounded } from "../../src/lib/exec.mjs";
 import {
   BODY,
   batchRepo,
@@ -58,6 +59,38 @@ test("a real spawn failure fails the loop with its code and no started line", as
     await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     spy.mockRestore();
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: issue #2591 starts no loop on a work tree whose base commit read timed out.
+test("a timed-out base commit read fails the loop and spawns no child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const child = childDouble();
+  const runner = async (command, args, options) => {
+    const result = await execBounded(command, args, options);
+    return args[0] === "rev-parse" ? { ...result, timedOut: true } : result;
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh(),
+      deps: {
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: (options) => createLoopWorkTree(options, { runner }),
+      },
+    });
+    expect(exitCode).toBe(1);
+    expect(summary.loops[0].status).toBe("failed");
+    expect(summary.loops[0].reason).toMatch(
+      /^work-tree-failed: .*git rev-parse --verify HEAD timed out/,
+    );
+    expect(child.calls).toHaveLength(0);
+  } finally {
     await cleanupRepo(repo);
   }
 });
