@@ -1,6 +1,6 @@
-import { appendFile, cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { execa } from "execa";
 import { afterAll } from "vite-plus/test";
@@ -592,7 +592,7 @@ export async function waitForRunningChild(runsRoot, batchId, issue) {
   throw timeout();
 }
 
-// Entries of `.git` that a bare remote does not hold.
+// Top-level entries of `.git` that a bare remote does not hold.
 const NOT_IN_BARE = new Set(["COMMIT_EDITMSG", "index", "logs"]);
 
 // One immutable repository and bare remote for the file. Each case gets its own work-tree root
@@ -606,28 +606,37 @@ export async function batchRepo() {
   const gitDir = join(main, ".git");
   const headRef = await readFile(join(gitDir, "HEAD"), "utf8");
   const base = headRef.trim().replace("ref: refs/heads/", "");
-  // known-limit: files ref backend only. Another backend has no loose ref file, so this read throws.
+  // known-limit: files ref backend only, which the global setup selects for the template. Another
+  // backend has no loose ref file, so this read throws.
   const head = await readFile(join(gitDir, "refs", "heads", base), "utf8");
   const remote = await mkdtemp(join(tmpdir(), "batch-it-remote-"));
-  await cp(gitDir, remote, {
-    recursive: true,
-    filter: (source) => !NOT_IN_BARE.has(basename(source)),
-  });
-  // A bare repository holds only the `[core]` section, with no reflog setting.
+  // Entry by entry, so a ref that has the name of an excluded entry stays.
+  for (const entry of await readdir(gitDir)) {
+    if (!NOT_IN_BARE.has(entry)) {
+      await cp(join(gitDir, entry), join(remote, entry), { recursive: true });
+    }
+  }
+  // A bare repository holds no user or maintenance settings and no reflog setting. `[extensions]`
+  // names the object format.
   const config = await readFile(join(gitDir, "config"), "utf8");
-  const core = config.split(/^(?=\[)/m).find((section) => section.startsWith("[core]"));
+  const kept = config
+    .split(/^(?=\[)/m)
+    .filter((section) => /^\[(core|extensions)\]/.test(section))
+    .join("");
   await writeFile(
     join(remote, "config"),
-    core.replace(/^\s*logallrefupdates.*\n/m, "").replace("bare = false", "bare = true"),
+    kept.replace(/^\s*logallrefupdates.*\n/m, "").replace("bare = false", "bare = true"),
   );
-  // The quoted JSON form of a path is a valid Git config value: it escapes `\` and `"`.
+  // The quoted JSON form is a valid Git config value and subsection name: it escapes `\` and `"`,
+  // and a `#` or `;` inside it starts no comment.
   await appendFile(
     join(gitDir, "config"),
     `[remote "origin"]\n\turl = ${JSON.stringify(remote)}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n` +
-      `[branch "${base}"]\n\tremote = origin\n\tmerge = refs/heads/${base}\n`,
+      `[branch ${JSON.stringify(base)}]\n\tremote = origin\n\tmerge = ${JSON.stringify(`refs/heads/${base}`)}\n`,
   );
   const tracking = join(gitDir, "refs", "remotes", "origin");
-  await mkdir(tracking, { recursive: true });
+  // A base name with `/` needs its parent directory.
+  await mkdir(dirname(join(tracking, base)), { recursive: true });
   await writeFile(join(tracking, base), head);
   await writeFile(join(tracking, "HEAD"), `ref: refs/remotes/origin/${base}\n`);
   sharedRepo = { main, remote, base };

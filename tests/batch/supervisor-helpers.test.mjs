@@ -23,12 +23,15 @@ test("the shared batch pair is ready to use and its setup starts no Git process"
   const saved = process.env.GIT_TRACE2_EVENT;
   process.env.GIT_TRACE2_EVENT = trace;
   try {
-    const { main, base } = await batchRepo();
+    const { main, remote: bare, base } = await batchRepo();
     expect(await tracedSessions(trace)).toEqual([]);
 
     // The control: one traced command, which also reads the remote through `origin`.
     const remote = await execa("git", ["ls-remote", "--symref", "origin"], { cwd: main });
     expect((await tracedSessions(trace)).filter((sid) => !sid.includes("/"))).toHaveLength(1);
+
+    const isBare = await execa("git", ["rev-parse", "--is-bare-repository"], { cwd: bare });
+    expect(isBare.stdout).toBe("true");
 
     const local = await execa(
       "git",
