@@ -76,7 +76,7 @@ test("each Git hook protects the program lookup on Windows only and keeps a call
   );
 });
 
-// Commits four staged shapes through the real `pre-commit` file. `reference-transaction` records
+// Commits three staged shapes through the real `pre-commit` file. `reference-transaction` records
 // each write of `refs/stash`, so one commit shows a stash write without a parallel commit.
 const STAGED_COMMITS = `
 PATH="$(pwd)/bin:$(cd "$VP_BIN" && pwd):$PATH"
@@ -94,8 +94,9 @@ git config core.hooksPath hooks
 
 name=full
 git mv old.js renamed.js
-lines 'const   a   =   1;' > 'a b.js' && git add 'a b.js'
-commit -m "$name"
+lines 'const a = 0;' > 'a b.js' && git add 'a b.js'
+lines 'const   a   =   1;' > 'a b.js'
+commit -a -m "$name"
 git show 'HEAD:a b.js'
 
 name=refused
@@ -115,19 +116,12 @@ commit -m "$name"
 git show HEAD:part.js
 cat part.js
 
-name=all
-git reset -q --hard
-lines 'const c = 1;' > part.js && git add part.js
-lines 'const   c   =   2;' > part.js
-commit -a -m "$name"
-git show HEAD:part.js
-
 git stash list --format='stash: %gs'
 echo "stash writes: $(cat "$STASH_LOG" 2>/dev/null | wc -l | tr -d ' ')"
 `;
 
 // Process: the hook runs under `git commit`, so one shell run makes every commit.
-// Usefulness: parallel loop commits share one stash, and a commit must take no unstaged change.
+// Usefulness: parallel commits share one stash, and take no unstaged change; no other test commits.
 test("the pre-commit hook writes no stash entry and takes no unstaged change", async () => {
   const root = await createTempRepo();
   dirs.push(root);
@@ -165,8 +159,6 @@ test("the pre-commit hook writes no stash entry and takes no unstaged change", a
     "const b = 2;",
     "const a = 10;",
     "const b = 20;",
-    "all: exit=0",
-    "const c = 2;",
     "stash: On main: owner-entry",
     "stash writes: 0",
   ]);
