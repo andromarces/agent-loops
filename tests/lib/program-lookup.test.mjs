@@ -14,19 +14,21 @@ import {
   withCallerLookup,
 } from "../../src/lib/program-lookup.mjs";
 
-// The names of the lookup variable and the marker that `env` holds, in upper case.
-const lookupNames = (env) =>
-  Object.keys(env)
-    .map((name) => name.toUpperCase())
-    .filter((name) => [NO_CWD_VARIABLE.toUpperCase(), NO_CWD_MARKER].includes(name))
-    .sort();
 const BOTH = [NO_CWD_MARKER, NO_CWD_VARIABLE.toUpperCase()].sort();
+// The lookup names that `env` holds, in upper case, with their values.
+const lookupOf = (env) =>
+  Object.fromEntries(
+    Object.entries(env)
+      .map(([name, value]) => [name.toUpperCase(), value])
+      .filter(([name]) => BOTH.includes(name)),
+  );
+const win32 = { platform: "win32" };
 
 const seen = vi.hoisted(() => ({ calls: [] }));
 vi.mock("../../src/lib/exec.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   execBounded: (command) => {
-    seen.calls.push({ command, names: Object.keys(process.env) });
+    seen.calls.push({ command, env: { ...process.env } });
     const result = Promise.resolve({ exitCode: 0 });
     return Object.assign(result, { all: new PassThrough(), kill() {} });
   },
@@ -34,11 +36,20 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => ({
 vi.mock("../../src/lib/snapshot.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   snapshot: async () => {
-    seen.calls.push({ command: "snapshot", names: Object.keys(process.env) });
+    seen.calls.push({ command: "snapshot", env: { ...process.env } });
     return {};
   },
   diffSnapshots: () => [],
 }));
+
+// The user command starts pass no platform, so the mock gives them Windows on every host.
+vi.mock("../../src/lib/program-lookup.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    withCallerLookup: (start, options) => real.withCallerLookup(start, { ...win32, ...options }),
+  };
+});
 
 const dirs = [];
 const ENV = ["AGENT_LOOP_TEST_SLOTS_ROOT", "AGENT_LOOP_BODY_LOCKS_ROOT"];
@@ -104,14 +115,14 @@ describe("withCallerLookup", () => {
     const before = { ...env };
     protectProgramLookup({ platform: "win32", env });
     expect(env).toEqual(before);
-    expect(withCallerLookup(() => ({ ...env }), { env })).toEqual({ OTHER: "x" });
+    expect(withCallerLookup(() => ({ ...env }), { ...win32, env })).toEqual({ OTHER: "x" });
     expect(env).toEqual(before);
     expect(() =>
       withCallerLookup(
         () => {
           throw new Error("start failed");
         },
-        { env },
+        { ...win32, env },
       ),
     ).toThrow("start failed");
     expect(env).toEqual(before);
@@ -120,18 +131,42 @@ describe("withCallerLookup", () => {
   // Usefulness: a caller value reaches the user command unchanged.
   test("leaves a caller value in place", () => {
     const env = { [NO_CWD_VARIABLE]: "caller" };
-    expect(withCallerLookup(() => ({ ...env }), { env })).toEqual(env);
+    expect(withCallerLookup(() => ({ ...env }), { ...win32, env })).toEqual(env);
+  });
+
+  // Usefulness: a value that a shell set under an inherited marker is the caller's, not the runtime's.
+  test.each(["0", ""])("keeps the changed value %o under an inherited marker", (value) => {
+    const env = { nodefaultcurrentdirectoryinexepath: value, [NO_CWD_MARKER]: "1" };
+    const before = { ...env };
+    expect(withCallerLookup(() => ({ ...env }), { ...win32, env })).toEqual({
+      nodefaultcurrentdirectoryinexepath: value,
+    });
+    expect(env).toEqual(before);
+  });
+
+  // Usefulness: macOS and Linux starts do not change, also with both names inherited.
+  test.each(["darwin", "linux"])("changes nothing on %s", (platform) => {
+    const env = { [NO_CWD_VARIABLE]: "1", [NO_CWD_MARKER]: "1" };
+    const before = { ...env };
+    expect(withCallerLookup(() => ({ ...env }), { platform, env })).toEqual(before);
+    expect(env).toEqual(before);
   });
 });
 
-describe("each user command starts without a runtime value", () => {
+const VARIABLE = NO_CWD_VARIABLE.toUpperCase();
+
+describe.each([
+  { held: "the runtime value", value: "1", command: {} },
+  { held: "a changed caller value", value: "caller", command: { [VARIABLE]: "caller" } },
+])("each user command starts with the caller lookup under $held", ({ value, command }) => {
   const userCall = () => seen.calls.find((call) => call.command === "user-command");
-  const runtimeNames = (names) => lookupNames(Object.fromEntries(names.map((name) => [name, ""])));
+  const runtime = { [VARIABLE]: value, [NO_CWD_MARKER]: "1" };
 
   async function protectedEnv() {
     const root = await trackedTempDir("program-lookup-", dirs);
     for (const name of ENV) process.env[name] = root;
     protectProgramLookup({ platform: "win32" });
+    process.env[NO_CWD_VARIABLE] = value;
     return root;
   }
 
@@ -140,30 +175,30 @@ describe("each user command starts without a runtime value", () => {
     const cwd = await protectedEnv();
     const { runTestCmd } = await import("../../src/lib/test-cmd.mjs");
     await runTestCmd({ command: "user-command", cwd });
-    expect(runtimeNames(userCall().names)).toEqual([]);
+    expect(lookupOf(userCall().env)).toEqual(command);
     const snapshots = seen.calls.filter((call) => call.command === "snapshot");
-    expect(snapshots.map((call) => runtimeNames(call.names))).toEqual([BOTH, BOTH]);
-    expect(lookupNames(process.env)).toEqual(BOTH);
+    expect(snapshots.map((call) => lookupOf(call.env))).toEqual([runtime, runtime]);
+    expect(lookupOf(process.env)).toEqual(runtime);
   });
 
   // Usefulness: --setup-cmd has its own start, so a revert there fails only here.
   test("--setup-cmd", async () => {
     const workTree = await protectedEnv();
     const { runSetup } = await import("../../src/batch/worker.mjs");
-    let names;
+    let held;
     await runSetup({
       command: "user-command",
       workTree,
       timeoutSeconds: 5,
       deps: {
         execBounded: async () => {
-          names = Object.keys(process.env);
+          held = lookupOf(process.env);
           return { exitCode: 0 };
         },
       },
     });
-    expect(runtimeNames(names)).toEqual([]);
-    expect(lookupNames(process.env)).toEqual(BOTH);
+    expect(held).toEqual(command);
+    expect(lookupOf(process.env)).toEqual(runtime);
   });
 
   // Usefulness: test-slot and body-lock start their commands on separate paths.
@@ -183,8 +218,8 @@ describe("each user command starts without a runtime value", () => {
     } finally {
       setLogsToStderr(false);
     }
-    expect(runtimeNames(userCall().names)).toEqual([]);
-    expect(lookupNames(process.env)).toEqual(BOTH);
+    expect(lookupOf(userCall().env)).toEqual(command);
+    expect(lookupOf(process.env)).toEqual(runtime);
   });
 });
 
@@ -249,13 +284,26 @@ test.skipIf(process.platform !== "win32")(
       await writeFile(join(poison.bat, `${name}.bat`), script);
     }
     for (const dir of [bin, poison.cmd]) await writeFile(join(dir, "copilot.cmd"), script);
-    // The Windows sleep helper starts `cmd.exe`, which then looks up `powershell.exe`.
-    await link(stand, join(poison.exe, "cmd.exe"));
+    // The Windows sleep helper starts `cmd.exe`, which then looks up `powershell.exe`. The helper
+    // ignores its output, so the exit code tells the programs apart: Node refuses the PowerShell
+    // options with code 9, the poison `cmd.exe` exits 0, and the poison `powershell.exe`, a copy
+    // of `whoami.exe`, exits with another code.
+    const poisonHelper = join(root, "poison-helper");
+    await mkdir(poisonHelper);
+    await link(stand, join(poisonHelper, "cmd.exe"));
+    await copyFile(
+      join(process.env.SystemRoot, "System32", "whoami.exe"),
+      join(poisonHelper, "powershell.exe"),
+    );
 
     const driver = join(root, "driver.mjs");
     await writeFile(
       driver,
-      `import { exec, execBounded } from ${JSON.stringify(pathToFileURL(source("lib/exec.mjs")).href)};
+      `import { once } from "node:events";
+import { exec, execBounded } from ${JSON.stringify(pathToFileURL(source("lib/exec.mjs")).href)};
+import { holdSleepAssertion } from ${JSON.stringify(
+        pathToFileURL(source("lib/sleep-assertion.mjs")).href,
+      )};
 import { protectProgramLookup, withCallerLookup } from ${JSON.stringify(
         pathToFileURL(source("lib/program-lookup.mjs")).href,
       )};
@@ -267,8 +315,16 @@ for (const form of ${JSON.stringify(forms)}) {
     ran[form + " " + name] = (await exec(name, [], { cwd: poison[form] })).stdout;
   }
 }
-ran.helper = (await exec("cmd.exe", ["/d", "/c", "powershell.exe"], { cwd: poison.exe })).stdout;
 ran.userCommand = (await withCallerLookup(() => execBounded("git", [], { cwd: poison.exe }))).stdout;
+process.env.NoDefaultCurrentDirectoryInExePath = "caller";
+ran.changed = (await withCallerLookup(() => execBounded(process.execPath, ["-p",
+  "JSON.stringify([process.env.NoDefaultCurrentDirectoryInExePath, process.env.AGENT_LOOP_SET_NO_CWD ?? null])",
+]))).stdout;
+process.env.NoDefaultCurrentDirectoryInExePath = "1";
+process.chdir(${JSON.stringify(poisonHelper)});
+const helper = holdSleepAssertion();
+helper.ref();
+ran.helper = (await once(helper, "exit"))[0];
 process.stdout.write("\\n" + JSON.stringify(ran));\n`,
     );
 
@@ -293,10 +349,12 @@ process.stdout.write("\\n" + JSON.stringify(ran));\n`,
     // The log lines of the starts share stdout, so the result is the last line.
     const ran = JSON.parse((await node([driver], poison.exe)).stdout.split("\n").at(-1));
     const userCommand = from(ran.userCommand);
-    const helper = from(ran.helper);
+    const { helper, changed } = ran;
     delete ran.userCommand;
+    delete ran.changed;
     delete ran.helper;
-    expect(helper).toBe("bin/powershell.exe");
+    expect(helper).toBe(9);
+    expect(JSON.parse(changed)).toEqual(["caller", null]);
     expect(Object.values(ran).map(from)).toEqual(
       forms.flatMap(() => names.map((name) => `bin/${name}.exe`)),
     );

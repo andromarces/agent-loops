@@ -38,10 +38,17 @@ async function setup({ vpScript = "process.exit(0);" } = {}) {
   // `git` process runs.
   await mkdir(join(repo, ".git"), { recursive: true });
   // Process: the guard starts the stub `vp` as a child, so its exit code and signal surface here.
+  // The test shell can hold the lookup variable, so the guard inherits neither of its names.
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !/^(NoDefaultCurrentDirectoryInExePath|AGENT_LOOP_SET_NO_CWD)$/i.test(name),
+    ),
+  );
   const prepare = (extraEnv = {}) =>
     execa(process.execPath, [join(".vite-hooks", "install.mjs")], {
       cwd: repo,
-      env: { ...env, CI: "", NODE_ENV: "", VP_GIT_HOOKS: "", ...extraEnv },
+      env: { ...inherited, ...env, CI: "", NODE_ENV: "", VP_GIT_HOOKS: "", ...extraEnv },
+      extendEnv: false,
       reject: false,
     });
   return { repo, prepare };
@@ -50,7 +57,9 @@ async function setup({ vpScript = "process.exit(0);" } = {}) {
 const failures = [
   {
     name: "vp config exits non-zero",
-    vpScript: 'console.log("child stdout"); console.error("child stderr"); process.exit(3);',
+    vpScript:
+      'console.log("child stdout"); console.error("child stderr"); console.error(`lookup=${process.env.NoDefaultCurrentDirectoryInExePath ?? "unset"}`); process.exit(3);',
+    lookup: process.platform === "win32" ? "lookup=1" : "lookup=unset",
   },
   { name: "vp config is missing", vpScript: null },
   { name: "vp config ends on a signal", vpScript: 'process.kill(process.pid, "SIGTERM");' },
@@ -60,7 +69,8 @@ const failures = [
 // Usefulness: verifies the warning-only `prepare` contract on every failure path
 // (exit 0, no stdout, one warning line of its own, no stack), which keeps a
 // consumer install clean; no other test checks the output streams.
-test.each(failures)("prepare only warns when $name", async ({ vpScript, env }) => {
+// The first case also verifies that `vp` gets the lookup variable on Windows only.
+test.each(failures)("prepare only warns when $name", async ({ vpScript, env, lookup }) => {
   const { prepare } = await setup({ vpScript });
 
   const result = await prepare(env);
@@ -70,6 +80,7 @@ test.each(failures)("prepare only warns when $name", async ({ vpScript, env }) =
   const lines = result.stderr.split(/\r?\n/);
   expect(lines.filter((line) => line.startsWith("prepare:"))).toHaveLength(1);
   expect(lines.filter((line) => /^\s+at\s/.test(line))).toEqual([]);
+  if (lookup) expect(lines).toContain(lookup);
 });
 
 // Process: the case reads the exit code and output streams of a new process, an allowed exception.

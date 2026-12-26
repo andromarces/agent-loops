@@ -8,6 +8,8 @@ import { win32 } from "node:path";
 export const NO_CWD_VARIABLE = "NoDefaultCurrentDirectoryInExePath";
 /** Set beside `NO_CWD_VARIABLE` when the runtime set that variable, and inherited with it. */
 export const NO_CWD_MARKER = "AGENT_LOOP_SET_NO_CWD";
+// The one value that the runtime sets. Any other value of the variable is the caller's.
+const RUNTIME_VALUE = "1";
 
 // Windows environment names are case-insensitive, and a copy of `process.env` is not.
 const spellings = (env, name) =>
@@ -20,21 +22,23 @@ const spellings = (env, name) =>
  */
 export function protectProgramLookup({ platform = process.platform, env = process.env } = {}) {
   if (platform !== "win32" || spellings(env, NO_CWD_VARIABLE).length > 0) return;
-  env[NO_CWD_VARIABLE] = "1";
+  env[NO_CWD_VARIABLE] = RUNTIME_VALUE;
   env[NO_CWD_MARKER] = "1";
 }
 
 /**
  * Runs `start`, the start of a user command, with the lookup environment of the caller, and
- * returns its result. A value that this process or an outer one set is absent from `env` while
- * `start` runs. `start` must spawn before it returns. The lookup of Node and of execa reads the
+ * returns its result. On Windows with the marker in `env`, the marker is absent from `env` while
+ * `start` runs, and so is a variable whose value is exactly `1`, the runtime's. A variable of any
+ * other value is the caller's and stays. Without the marker, and off Windows, `env` does not
+ * change. `start` must spawn before it returns. The lookup of Node and of execa reads the
  * environment of this process, so a child environment alone does not restore the caller's lookup.
  */
-export function withCallerLookup(start, { env = process.env } = {}) {
-  if (spellings(env, NO_CWD_MARKER).length === 0) return start();
-  const held = [NO_CWD_VARIABLE, NO_CWD_MARKER]
-    .flatMap((name) => spellings(env, name))
-    .map((key) => [key, env[key]]);
+export function withCallerLookup(start, { platform = process.platform, env = process.env } = {}) {
+  const markers = platform === "win32" ? spellings(env, NO_CWD_MARKER) : [];
+  if (markers.length === 0) return start();
+  const runtime = spellings(env, NO_CWD_VARIABLE).filter((key) => env[key] === RUNTIME_VALUE);
+  const held = [...runtime, ...markers].map((key) => [key, env[key]]);
   for (const [key] of held) delete env[key];
   try {
     return start();
