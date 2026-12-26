@@ -8,11 +8,7 @@ import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
-import {
-  declaredPrFromTranscript,
-  lastAttemptVouches,
-  undeclaredPrFromTranscript,
-} from "../lib/gate.mjs";
+import { lastAttemptVouches } from "../lib/gate.mjs";
 import { lockHeld, readLockOwner, releaseOwnedLock, tryStateLock } from "../lib/state-lock.mjs";
 import {
   pidAlive,
@@ -102,6 +98,8 @@ import {
 import {
   applyStopControl,
   applyTaskControl,
+  endedPullRequest,
+  pullRequestOf,
   createSupervisorLease,
   isTransientRemoveError,
   listControlRequests,
@@ -160,30 +158,6 @@ const resumeActsOn = (loop) =>
 const loopEnded = (status) => terminal(status) || status === "interrupted";
 // The failed line of an aborted loop carries the first line of the abort reason.
 const abortDetail = (line) => (line ? `aborted: ${line}` : "aborted");
-
-// The declared pull request of one transcript and the undeclared pull request that no declaration
-// leaves. An unreadable declaration throws. The recorded undeclared pull request stays unless the
-// last attempt records another one, declared or undeclared.
-function pullRequestOf(loop, transcript) {
-  const data = transcript.ok ? transcript.data : null;
-  const declaredPr = declaredPrFromTranscript(data) ?? loop.pr;
-  const prUndeclared =
-    declaredPr !== null || loop.kind === "pr" || loop.mode === "review-only"
-      ? null
-      : (undeclaredPrFromTranscript(data) ?? loop.prUndeclared ?? null);
-  return { declaredPr, prUndeclared };
-}
-
-// The pull request fields of an ended attempt for a path that judges no declaration: the stored
-// ones stay when the transcript declaration is unreadable.
-function endedPullRequest(loop, transcript) {
-  try {
-    const { declaredPr, prUndeclared } = pullRequestOf(loop, transcript);
-    return { pr: declaredPr, prUndeclared };
-  } catch {
-    return { pr: loop.pr, prUndeclared: loop.prUndeclared ?? null };
-  }
-}
 
 /**
  * The trial-merge plan of a batch, or null when no trial merge is requested. It names the groups
@@ -1289,13 +1263,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return loop;
   };
 
-  // The patch of a stop with no settlement. A recorded child may leave a pull request that no
-  // settlement stored.
-  const unsettledStopPatch = async (loop) =>
-    loop.pid == null
-      ? { report: null }
-      : endedPullRequest(loop, await readLoopTranscript(loop.transcript));
-
   const applyStopRequest = async (issue, request, patch = {}, { transcript } = {}) => {
     await applyStopControl({
       runsRoot,
@@ -1331,6 +1298,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       requeueReplacement(issue);
     }
     progress(`issue ${issue}: task replaced (${request.source.kind})`);
+  };
+
+  // A control request that no settlement applies. One write clears the recorded child and stores
+  // the pull request of its attempt.
+  const applyUnsettledRequest = async (issue, loop, request, relaunch) => {
+    const ended =
+      loop.pid == null ? null : endedPullRequest(loop, await readLoopTranscript(loop.transcript));
+    if (request.kind === "stop") {
+      // Only a loop with no recorded child for the current attempt stores no report.
+      await applyStopRequest(issue, request, ended ?? { report: null });
+    } else {
+      await applyTaskRequest(issue, request, { relaunch, patch: ended ?? {} });
+    }
   };
 
   const startControlIntent = (issue, request, child) => {
@@ -1540,14 +1520,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           continue;
         }
         try {
-          if (request.kind === "stop") {
-            // A stop that settles an attempt with a recorded child stores that attempt's report.
-            // Only a loop with no recorded child for the current attempt stores no report.
-            await applyStopRequest(issue, request, await unsettledStopPatch(loop));
-          } else
-            await applyTaskRequest(issue, request, {
-              relaunch: loop.status === "running" || launching.has(issue),
-            });
+          const relaunch = loop.status === "running" || launching.has(issue);
+          await applyUnsettledRequest(issue, loop, request, relaunch);
         } catch (err) {
           logWarn(
             `control request for item ${issue}: ${err?.message ?? err}. The request stays pending`,
@@ -1940,13 +1914,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   attempts: loop.attempts,
                 });
           const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
-          const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
           // Each branch records the pull request of the ended attempt.
-          if (loop !== null) Object.assign(patch, endedPullRequest(loop, transcript));
+          const ended = loop === null ? {} : endedPullRequest(loop, transcript);
+          const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
+          const patch = { stepsUsed, remainingSteps, ...ended };
           if (intent.kind === "stop") {
             await applyStopRequest(issue, intent, patch, transcript === null ? {} : { transcript });
           } else if (!steps.ok) {
-            await applyTaskRequest(issue, intent, { relaunch: false });
+            await applyTaskRequest(issue, intent, { relaunch: false, patch: ended });
             const report =
               loop === null || transcript === null
                 ? undefined
@@ -1961,8 +1936,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                 remainingSteps: patch.remainingSteps,
                 pid: null,
                 startTime: null,
-                pr: patch.pr ?? null,
-                prUndeclared: patch.prUndeclared ?? null,
                 ...(report === undefined ? {} : { report }),
               },
             });
@@ -2220,6 +2193,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       return;
     }
     loop = { ...loop, pr: declared.declaredPr, prUndeclared: declared.prUndeclared };
+    // The one write of the transcript's pull request, so no later exit drops it. The store skips
+    // an unchanged record.
+    await changeLoop(issue, { pr: loop.pr, prUndeclared: loop.prUndeclared });
 
     const recordedExit = transcript.ok
       ? transcriptExitFromData(transcript.data)
@@ -2231,13 +2207,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
     if (recordedExit.ok && recordedExit.proven && recordedExit.exitCode === 0) {
-      await finishSuccess(issue, loop, {
-        stepsUsed,
-        remainingSteps,
-        pr: declared.declaredPr,
-        prUndeclared: declared.prUndeclared,
-        transcript,
-      });
+      await finishSuccess(issue, loop, { stepsUsed, remainingSteps, transcript });
       return;
     }
     if (
@@ -2319,8 +2289,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   ready,
                   accounted,
                   transcript,
-                  pr: declared.declaredPr,
-                  prUndeclared: declared.prUndeclared,
                 }),
             });
       if (step === "stopped") return;
@@ -2376,8 +2344,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           ready,
           accounted,
           transcript,
-          pr: declared.declaredPr,
-          prUndeclared: declared.prUndeclared,
         });
         if (stopped) return;
         await finishFailure(issue, loop, "aborted", {
@@ -2400,7 +2366,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!steps.ok) {
       await markNeedsOwner(issue, "unverified-steps", {
         evidence: steps.reason ?? "the step count is unreadable",
-        extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+        extra: { stepsUsed, remainingSteps },
       });
       return;
     }
@@ -2424,8 +2390,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       await finishSuccess(issue, loop, {
         stepsUsed,
         remainingSteps,
-        pr: declared.declaredPr,
-        prUndeclared: declared.prUndeclared,
         mergedPr: decision.pr,
         transcript,
       });
@@ -2434,7 +2398,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (decision.status === "needs-owner") {
       await markNeedsOwner(issue, decision.reason, {
         evidence: decision.reason,
-        extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+        extra: { stepsUsed, remainingSteps },
       });
       return;
     }
@@ -2447,7 +2411,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (claimReason !== null) {
         await markNeedsOwner(issue, claimReason, {
           evidence: claimReason,
-          extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+          extra: { stepsUsed, remainingSteps },
         });
         return;
       }
@@ -2635,12 +2599,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       logWarn(`issue ${issue}: the control request is unreadable: ${control.reason}`);
     }
     if (control !== null && control.ok) {
-      if (control.request.kind === "stop") {
-        await applyStopRequest(issue, control.request, await unsettledStopPatch(loop));
-        await removeControl({ paths, batchId: id, item: issue });
-        return;
-      }
-      await applyTaskRequest(issue, control.request, { relaunch: true });
+      await applyUnsettledRequest(issue, loop, control.request, true);
       await removeControl({ paths, batchId: id, item: issue });
       return;
     }
