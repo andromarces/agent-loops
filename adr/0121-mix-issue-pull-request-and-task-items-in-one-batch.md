@@ -28,7 +28,7 @@ This ADR partially supersedes
   for a `pr` item in `work-first` or `review-first` only. That child gets both flags, or
   `--compare-head <n>` alone on `rulesets-unreadable` ([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)).
 - For a `review-only` item only: the two flags of a resumed attempt in decision 10 step 5, decision 11, and acceptance check 11,
-  and decision 4's completion sentence with the matching consequence. The child gets neither flag,
+  and decision 4's completion rule with the matching consequence. The child gets neither flag,
   and the item finishes after its reviewer turn (decision 7).
 - Decision 6's fixed issue eligibility. Each kind has its own checks, and the `not-specified`
   heading check is opt-in with `--require-specification`.
