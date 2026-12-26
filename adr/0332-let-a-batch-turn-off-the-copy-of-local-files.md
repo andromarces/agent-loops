@@ -9,8 +9,10 @@ accepted
 This ADR partially supersedes
 [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md).
 The replaced parts are decision 2's list of accepted `batch start` flags and decision 4's
-optional child flag list. Each list gains `--no-copy-local-files`. Every other decision,
-consequence, and acceptance check of ADR 0106 stays in force.
+optional child flag list. Each list gains `--no-copy-local-files`. They also include decision 4's
+sentence that the headless run copies the ignored local files of the main work tree, which holds
+only without that flag. Every other decision, consequence, and acceptance check of ADR 0106 stays
+in force.
 
 ## Date
 
@@ -30,7 +32,7 @@ tree, `.env` included ([issue #2585](https://github.com/andromarces/agent-loops/
    no settings flag. A state without the field reads as copy on.
 3. Every child of the batch receives the flag, in every item kind and mode. A review-only child
    gets it too, unlike `--worker-no-shell` and `--worker-no-browser`, because it copies local
-   files.
+   files by default.
 
 ## Alternatives
 
@@ -40,8 +42,8 @@ tree, `.env` included ([issue #2585](https://github.com/andromarces/agent-loops/
 
 - With the flag, a loop work tree lacks the local files of the main work tree. A setup command,
   a test command, or a child that needs one of them must get it another way.
-- Decision 4 of ADR 0106 names the copy as the headless default, which this setting can turn off.
-  `--setup-cmd` stays the install step.
+- The sentence of ADR 0106 decision 4 about the copy of local files holds only without the flag.
+  The copy stays the default, and `--setup-cmd` stays the install step.
 
 ## Authors
 

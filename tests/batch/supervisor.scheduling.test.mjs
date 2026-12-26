@@ -4,11 +4,12 @@ import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import {
   batchPaths,
+  createBatchStore,
   readLoop,
   readManifest,
   updateLoop,
-  updateManifest,
 } from "../../src/batch/store.mjs";
+import { queuedLoop } from "../../src/batch/loop-records.mjs";
 import { resumeBatch } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
@@ -25,6 +26,31 @@ import {
   waitForLaunch,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
+
+/** The complete arguments of a fresh default launch of an issue loop with these stored paths. */
+function defaultArgs(loop, task) {
+  return [
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--cwd",
+    loop.workTree.path,
+    "--task",
+    task,
+    "--max-steps",
+    "10",
+    "--transcript",
+    loop.transcript,
+    "--require-accept",
+    "--timeout",
+    "3600",
+    "--report-format",
+    "json",
+  ];
+}
 
 // Usefulness: a real spawn failure fails the loop with its code and no started line.
 test("a real spawn failure fails the loop with its code and no started line", async () => {
@@ -69,15 +95,20 @@ test("a real spawn failure fails the loop with its code and no started line", as
   }
 });
 
-// Usefulness: three issues get three work trees, three branches, and one child each.
+// Usefulness: three issues get three work trees, three branches, and one child each, and a fresh
+// default launch passes exactly these arguments.
 test("three selected issues create three work trees and one child each", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1, 2, 3]);
+  const prepared = await preparedFor(repo, [1, 2, 3], {
+    taskTemplate: "Work {issue} on {branch}",
+    reportFormat: "json",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
   const child = childDouble();
   try {
     const { exitCode, summary } = await runBatch({
       prepared,
-      runsRoot: join(prepared.workTreeRoot, "runs"),
+      runsRoot,
       gh: fakeGh(),
       deps: {
         notifier: noNotify,
@@ -99,7 +130,10 @@ test("three selected issues create three work trees and one child each", async (
       expect(call.maxSteps).toBe("10");
       expect((await stat(call.transcript)).isFile()).toBe(true);
       const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"], call.cwd)).stdout;
-      expect(branch).toBe(`batch/${prepared.id}/${call.cwd.split("issue-")[1]}`);
+      const issue = Number(call.cwd.split("issue-")[1]);
+      expect(branch).toBe(`batch/${prepared.id}/${issue}`);
+      const stored = await readLoop(runsRoot, prepared.id, issue);
+      expect(call.args).toEqual(defaultArgs(stored, `Work ${issue} on ${branch}`));
     }
   } finally {
     await cleanupRepo(repo);
@@ -571,42 +605,40 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
 
 // Usefulness: verifies a stored batch without the copy setting resumes with the copy on.
 test("a resume of a stored batch without the copy setting passes no flag", async () => {
-  const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { noCopyLocalFiles: true });
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const first = childDouble({ hold: true });
-  const controller = new AbortController();
-  try {
-    const run = runBatch({
-      prepared,
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn: first.spawn,
-        installSignal: false,
-        signal: controller.signal,
-      },
-    });
-    await waitForLaunch(first);
-    controller.abort();
-    await run;
-    await updateManifest(runsRoot, prepared.id, (manifest) => {
-      const { noCopyLocalFiles: _, ...settings } = manifest.settings;
-      return { ...manifest, settings };
-    });
+  const prepared = await waitPrepared([1]);
+  const { id, repo, repoKey, base, workTreeRoot, roles } = prepared;
+  const runsRoot = join(workTreeRoot, "runs");
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = {
+    id,
+    repo,
+    repoKey,
+    base,
+    workTreeRoot,
+    createdAt: new Date().toISOString(),
+    issues: [1],
+    items: [item],
+    skipped: [],
+    status: "interrupted",
+    settings: {
+      loops: 1,
+      maxSteps: 10,
+      taskTemplate: "Work {issue} on {branch}",
+      setupTimeout: 600,
+      timeout: 3600,
+      roles,
+    },
+  };
+  await createBatchStore(runsRoot, manifest, [queuedLoop(batchPaths(runsRoot), id, item, 10)]);
 
-    const resumed = childDouble();
-    await resumeBatch({
-      runsRoot,
-      id: prepared.id,
-      gh: fakeGh(),
-      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
-    });
-    expect(resumed.calls).toHaveLength(1);
-    expect(resumed.calls[0].args).not.toContain("--no-copy-local-files");
-  } finally {
-    await cleanupRepo();
-  }
+  const resumed = childDouble();
+  await resumeBatch({
+    runsRoot,
+    id,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+  });
+  expect(resumed.calls).toHaveLength(1);
+  const stored = await readLoop(runsRoot, id, 1);
+  expect(resumed.calls[0].args).toEqual(defaultArgs(stored, `Work 1 on batch/${id}/1`));
 });
