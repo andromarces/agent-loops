@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "vite-plus/test";
 import { removePath } from "../fs-helpers.mjs";
 
 const GUARD = fileURLToPath(new URL("../../.vite-hooks/install.mjs", import.meta.url));
+const LOOKUP = fileURLToPath(new URL("../../src/lib/program-lookup.mjs", import.meta.url));
 
 let dir;
 afterEach(async () => {
@@ -28,6 +29,8 @@ async function setup({ vpScript = "process.exit(0);" } = {}) {
   await writeFile(join(vitePlus, "package.json"), '{ "name": "vite-plus" }\n');
   if (vpScript !== null) await writeFile(join(vitePlus, "bin", "vp"), `${vpScript}\n`);
   await copyFile(GUARD, join(repo, ".vite-hooks", "install.mjs"));
+  await mkdir(join(repo, "src", "lib"), { recursive: true });
+  await copyFile(LOOKUP, join(repo, "src", "lib", "program-lookup.mjs"));
   const globalConfig = join(dir, "global.gitconfig");
   await writeFile(globalConfig, "");
   const env = { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };

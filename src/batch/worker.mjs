@@ -13,6 +13,7 @@ import { execBounded } from "../lib/exec.mjs";
 import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "../lib/checks/ci-gate.mjs";
 import { runnableEntry } from "../lib/entrypoint.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { withCallerLookup } from "../lib/program-lookup.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import { TAIL_CHARS } from "../lib/test-cmd.mjs";
 
@@ -171,14 +172,16 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
   if (signal?.aborted) return setupFailure({ isCanceled: true });
   const run = deps.execBounded ?? execBounded;
   const [file, args] = shellCommand(command);
-  const result = await run(file, args, {
-    cwd: workTree,
-    timeoutMs: timeoutSeconds * 1000,
-    signal,
-    // Execa strips one final newline by default. A secret value that ends in a newline matches the
-    // exact-value redaction (ADR 0017) only verbatim, so the newline stays until redaction runs.
-    stripFinalNewline: false,
-  });
+  const result = await withCallerLookup(() =>
+    run(file, args, {
+      cwd: workTree,
+      timeoutMs: timeoutSeconds * 1000,
+      signal,
+      // Execa strips one final newline by default. A secret value that ends in a newline matches the
+      // exact-value redaction (ADR 0017) only verbatim, so the newline stays until redaction runs.
+      stripFinalNewline: false,
+    }),
+  );
   const ok = result.exitCode === 0 && !result.isCanceled && !result.timedOut && !signal?.aborted;
   if (ok) return { ok: true };
   return setupFailure({

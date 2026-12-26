@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
+import { programOnPath } from "./src/lib/program-lookup.mjs";
 
 // Git supplies tracked files and untracked files that no exclude source ignores.
 // A failed Git call throws, so the lint fails instead of linting zero files.
+// This file runs inside markdownlint-cli2, so it changes no environment variable.
 const gitFiles = execFileSync(
-  "git",
+  programOnPath("git"),
   ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
   { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
 ).split("\0");

@@ -7,11 +7,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { protectProgramLookup } from "../src/lib/program-lookup.mjs";
 
 const { CI, NODE_ENV, VP_GIT_HOOKS } = process.env;
 if (CI === "true" || NODE_ENV === "production" || VP_GIT_HOOKS === "0") process.exit(0);
 // `.git` is a directory, or a file in a linked work tree.
 if (!existsSync(".git")) process.exit(0);
+
+// `vp config` inherits it and starts `git` by name in this work tree.
+protectProgramLookup();
 
 class StepError extends Error {}
 const fail = (step, detail) => {

@@ -22,6 +22,7 @@ import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-re
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
 import { setVerbose } from "./lib/log.mjs";
+import { protectProgramLookup } from "./lib/program-lookup.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
 import { workerNoBrowserRefusal } from "./lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "./lib/worker-no-shell.mjs";
@@ -775,6 +776,7 @@ export async function main(
 }
 
 if (isEntryPoint(import.meta.filename)) {
+  protectProgramLookup();
   main().catch((error) => {
     console.error(
       `\n${redactedText(readProp(error, "stack") ?? readProp(error, "message") ?? error)}`,
