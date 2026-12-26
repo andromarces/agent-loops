@@ -213,15 +213,21 @@ async function acquireLock(
   const staleOwner = owner
     ? { pid: owner.pid, startTime: owner.startTime ?? null, nonce: owner.nonce ?? null }
     : { pid: null, startTime: null, nonce: null };
-  logWarn(`removing stale ${noun} lock (dead pid ${owner?.pid ?? "unknown"})`);
-  // The event is written by the waiter that wins the removal claim, after the stale content is
-  // confirmed and before the unlink, so a loser writes no line and no acquired line precedes it.
-  // Traceability must never fail or delay the acquisition.
+  // The waiter that wins the removal claim writes the warn line and the event. Both follow the
+  // content confirm and precede the unlink, so a loser writes neither. No acquired line precedes
+  // the event. `finally` keeps the event after a failed log write, and `removeStaleFile` swallows
+  // the throw. Traceability must never fail or delay the acquisition.
   await removeStaleFile(lockFile, lockText, {
     label,
     depth,
     rootLockFile,
-    beforeUnlink: () => onStaleRemoving?.(staleOwner),
+    beforeUnlink: async () => {
+      try {
+        logWarn(`removing stale ${noun} lock (dead pid ${owner?.pid ?? "unknown"})`);
+      } finally {
+        await onStaleRemoving?.(staleOwner);
+      }
+    },
   });
   return acquireLock(lockFile, {
     retry: false,
