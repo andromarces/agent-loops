@@ -844,6 +844,60 @@ test("a CRLF body restores with CRLF after a terminator-less re-read", async () 
   expect(body()).not.toMatch(/(?<!\r)\n/);
 });
 
+// Usefulness: issue #2560 — a restore that ends in a lost blank line brings the blank line back in
+// every body form, and a restore that ends in a text line keeps its bytes.
+test("a restore keeps a lost blank line with and without a final line ending", async () => {
+  const cases = [
+    {
+      label: "one blank line",
+      initial: "kept\n\nold\n",
+      reread: "kept\nold\nadded",
+      ended: "kept\nold\nadded\n\n",
+      unended: "kept\nold\nadded\n\n",
+    },
+    {
+      label: "lines that end in a blank line",
+      initial: "kept\nlost\n\nold\n",
+      reread: "kept\nold\nadded",
+      ended: "kept\nold\nadded\nlost\n\n",
+      unended: "kept\nold\nadded\nlost\n\n",
+    },
+    {
+      label: "a text line",
+      initial: "kept\nlost\n\nold\n",
+      reread: "kept\n\nold\nadded",
+      ended: "kept\n\nold\nadded\nlost\n",
+      unended: "kept\n\nold\nadded\nlost",
+    },
+  ];
+  for (const eol of ["\n", "\r\n"]) {
+    const form = (text) => text.replaceAll("\n", eol);
+    for (const { label, initial, reread, ended, unended } of cases) {
+      for (const [final, expected] of [
+        [eol, form(ended)],
+        ["", form(unended)],
+      ]) {
+        const name = `${label} ${JSON.stringify({ eol, final })}`;
+        const first = fakeGh(form(initial), { edits: [() => form(reread) + final] });
+        captureErrors();
+        const result = await appendSharedBody({ ...APPEND_OPTIONS, gh: first.gh });
+        expect.soft(result, name).toMatchObject({ ok: true, restored: true });
+        expect.soft(first.body(), name).toBe(expected);
+        vi.restoreAllMocks();
+
+        const restored = first.body();
+        const check = fakeGh(form(initial), { edits: [() => restored] });
+        const log = captureErrors();
+        const checked = await appendSharedBody({ ...APPEND_OPTIONS, gh: check.gh });
+        expect.soft(checked, name).toMatchObject({ ok: true, restored: false });
+        expect.soft(check.editCalls(), name).toHaveLength(1);
+        expect.soft(log.join("\n"), name).not.toContain("re-read is missing");
+        vi.restoreAllMocks();
+      }
+    }
+  }
+});
+
 // Usefulness: acceptance #2280 — the legacy command form keeps its exact diagnostic when it has no
 // command, so an operator of `body-lock --` still learns how to pass one.
 test("body-lock -- keeps the command-form diagnostic", () => {

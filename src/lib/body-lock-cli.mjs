@@ -548,7 +548,10 @@ export async function appendSharedBody({
   const restoreEndedWithEol = second.body.endsWith("\n");
   let restored = second.body + (restoreEndedWithEol ? "" : restoreEol);
   restored += toRestore.map((line) => `${line}${restoreEol}`).join("");
-  if (!restoreEndedWithEol) restored = restored.slice(0, -restoreEol.length);
+  // A last restored line that is empty exists only through its own line ending, so that ending stays.
+  if (!restoreEndedWithEol && toRestore.at(-1) !== "") {
+    restored = restored.slice(0, -restoreEol.length);
+  }
   try {
     write = await writeAppendBody({ repo, number, kind, body: restored, gh, signal, cwd });
   } catch (err) {
