@@ -263,5 +263,6 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0338 — [Refuse the OpenCode harness from a backslash package root](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md) — accepted
 - 0339 — [End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md) — partially-superseded — Partially superseded by [ADR 0345](0345-skip-a-pending-transcript-rename-after-the-forced-write.md).
 - 0341 — [Record the system state at a failed audit checkout read on Windows CI](0341-record-the-system-state-at-a-failed-audit-checkout-read.md) — accepted
+- 0342 — [Leave the current directory out of Windows program lookup](0342-leave-the-current-directory-out-of-windows-program-lookup.md) — accepted
 - 0343 — [Keep the session when the bound-started call sends no prompt](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) — accepted
 - 0345 — [Skip a pending transcript rename after the forced write](0345-skip-a-pending-transcript-rename-after-the-forced-write.md) — accepted

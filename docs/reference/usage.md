@@ -35,6 +35,10 @@ A headless run, `agent-loop role dispatch` (also the default operation), and `ag
 
 On macOS, a timed-out child turn logs the part of its window that the host spent asleep, read from `pmset -g log`. Other platforms log that the asleep time is not known.
 
+## Program lookup on Windows
+
+`agent-loop` and `agent-loop-copilot` set `NoDefaultCurrentDirectoryInExePath=1` unless it is already set. A file in the current directory then does not run in place of a program that is started by name, such as `git`, `gh`, `powershell.exe`, or an agent CLI. Agent CLIs inherit the variable, so their `cmd.exe` shells run a script of the current directory only by a path such as `.\build.cmd`. The runtime marks a value that it sets with `AGENT_LOOP_SET_NO_CWD`. A `--test-cmd`, `--setup-cmd`, `test-slot`, or `body-lock` command does not receive the marker, and does not receive the variable when the marker is present and its value is exactly `1`. A value of the caller stays: a value that differs from `1`, or any value with no marker. In a shell that inherits the marker, a `1` that the caller sets counts as the value of the runtime. macOS and Linux do not change ([ADR 0342](https://github.com/andromarces/agent-loops/blob/main/adr/0342-leave-the-current-directory-out-of-windows-program-lookup.md)).
+
 ## Continue a run
 
 A headless run that ends on exit 2 (step limit) keeps its work tree, but a new invocation starts every role in a new session. `--continue-from <transcript>` resumes the earlier orchestrator, worker, and reviewer sessions instead, so each keeps its conversation history and provider prompt cache, and gives the run a new `--max-steps` budget:

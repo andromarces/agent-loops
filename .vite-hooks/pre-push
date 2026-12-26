@@ -1,3 +1,4 @@
+[ "$OS" != Windows_NT ] || env | grep -qi ^NoDefaultCurrentDirectoryInExePath= || export NoDefaultCurrentDirectoryInExePath=1
 # Each check is repo-wide, matches CI, and reads the checkout.
 pnpm exec vp fmt --check || exit 1
 pnpm exec vp lint || exit 1
