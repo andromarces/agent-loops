@@ -39,7 +39,7 @@ The work trees of one repository share one Git stash. `vp staged` stores a backu
 - The hook writes no stash entry, so parallel commits cannot drop an entry through it.
 - A commit with a partly staged file is not formatted. It is refused when a staged file is not formatted. To recover, format the file, stage it, and commit again.
 - A failed format run with no partly staged file can leave formatter changes of the other staged files. The work tree and the index hold them. Review them with `git diff --cached`.
-- A staged change that the formatter removes in full is gone, and the runner refuses the empty commit. No backup holds that change.
+- A staged change that the formatter removes in full is gone, and no backup holds it. When nothing else is staged, the runner refuses the empty commit.
 - A killed hook can leave the hidden edits only in `lint-staged/<id>/unstaged.patch` under the directory that `git rev-parse --git-dir` prints. Run `git apply <patch>` to restore them.
 - A batch on a repository that keeps the default backup can still drop or leave an entry. The parent rule reports a leftover entry. It does not detect a dropped entry that the owner made.
 
