@@ -53,6 +53,7 @@ Andro Marces
 - [Issue #2618: Keep the cancel result when an earlier transcript write finishes late](https://github.com/andromarces/agent-loops/issues/2618)
 - [Issue #2588: End the test command tree on Ctrl+Break and console close on Windows](https://github.com/andromarces/agent-loops/issues/2588)
 - [Pull request #2608](https://github.com/andromarces/agent-loops/pull/2608)
+- [Pull request #2624](https://github.com/andromarces/agent-loops/pull/2624)
 - [ADR 0033: Cancel a run on SIGINT and escalate on a second SIGINT](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - Implementation: `createTranscriptWriter` in `src/lib/transcript.mjs` and `writeFileAtomic` in `src/lib/atomic-write.mjs`. Tests: `tests/lib/transcript.forced-write.test.mjs`
