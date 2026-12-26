@@ -565,3 +565,75 @@ test("redactTokenUrls scans many token-only URLs in bounded time", () => {
   expect(performance.now() - start).toBeLessThan(15_000);
   expect(out).not.toContain("SYNTHETICTOKEN123");
 });
+
+const PLACEHOLDER = "synthetic-value-9a8b";
+const redactOne = (name) => redactEnvSecrets(`a ${PLACEHOLDER} b`, { [name]: PLACEHOLDER });
+
+// Usefulness: verifies PAT as a whole name segment is secret at each position, in any case, with any
+// non-alphanumeric separator (issue #2583, ADR 0327).
+test.each([
+  "PAT",
+  "pat",
+  "PAT_GITHUB",
+  "GITHUB_PAT_VALUE",
+  "GITHUB_MCP_PAT",
+  "azure_devops_ext_pat",
+  "Gh_Pat",
+  "GITHUB-PAT",
+  "github.pat.value",
+])("a value named with a PAT segment is redacted: %s", (name) => {
+  expect(redactOne(name)).toBe(`a [redacted:${name}] b`);
+});
+
+// Usefulness: verifies each other added segment name is secret. The names share no substring with
+// the older words (issue #2583, ADR 0327).
+test.each([
+  "DB_PASS",
+  "GPG_PASSPHRASE",
+  "db_pw",
+  "REGISTRY_CREDS",
+  "CI_JWT",
+  "HTTP_BEARER",
+  "Session_Cookie",
+  "SENTRY_DSN",
+  "AZURE_CONNECTION_STRING",
+  "CONNECTION_STRING_MAIN",
+])("a value named with an added secret segment is redacted: %s", (name) => {
+  expect(redactOne(name)).toBe(`a [redacted:${name}] b`);
+});
+
+// Usefulness: verifies path, identifier, and partial-segment names are not secret, so their values
+// stay in the text (issue #2583, ADR 0327).
+test.each([
+  "PATH",
+  "Path",
+  "PATHEXT",
+  "NODE_PATH",
+  "PWD",
+  "OLDPWD",
+  "GIT_ASKPASS",
+  "SSH_ASKPASS",
+  "XDG_SESSION_ID",
+  "DESKTOP_SESSION",
+  "SAS_HOME",
+  "DATABASE_URL",
+  "COMPAT_MODE",
+  "PATTERN",
+  "BYPASS_MODE",
+  "PAT2",
+  "2PAT",
+  "PWR_MODE",
+  "COOKIEJAR",
+  "DSNAME",
+])("a value named without a secret word or segment stays: %s", (name) => {
+  expect(redactOne(name)).toBe(`a ${PLACEHOLDER} b`);
+});
+
+// Usefulness: verifies the words that no other test places inside a longer segment still match as
+// substrings (issue #2583, ADR 0017).
+test.each(["MYPASSWORDS", "MONKEYS", "XCREDENTIALSX", "XOAUTHX"])(
+  "a secret word inside a longer segment is redacted: %s",
+  (name) => {
+    expect(redactOne(name)).toBe(`a [redacted:${name}] b`);
+  },
+);
