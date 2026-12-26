@@ -87,6 +87,33 @@ A no-op run adds no loop record write.
 - A declared pull request keeps its field and its meaning.
 - A no-op run keeps the write cadence of [adr/0106-foreground-batch-scheduling.md](0106-foreground-batch-scheduling.md) decision 8.
 
+## Live probes (2026-12-26)
+
+Issue batches on the private Free-plan repository `andromarces/agent-loops-live-tests` (the test repository), whose rulesets read answered HTTP 403 (issue #710). Source `140133d6`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, gh 2.108.0, agent-loop 0.10.0, Claude Code 2.1.358. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. Times are UTC. One attempt for each probe.
+
+### Pending check at finish
+
+The task template was the default issue template plus one line of rules on environment values, tokens, and `.env` files. No issue text mentioned waits, checks, CI results, or how to finish.
+
+- Batch `20261225-235539-e97b0bfb`, three `--issue` items, `--loops 2 --max-steps 6 --timeout 360 --work-tree-root <dir> --task-template <text>`, 2026-12-25 23:55:39 to 2026-12-26 00:01:15, exit 1, because the third loop failed.
+- Issue 37 of the test repository asked for a `pull_request` workflow with one job that sleeps 1500 seconds, and a pull request. The summary entry held `pr: null`, `prUndeclared: 40`, and `partial: true` with `not-done`. `notDone` held `The probe-slow check on PR #40 is still pending, so its final result (the 25-minute sleep within the 35-minute timeout) has not been observed.`
+- `batch status`, 2026-12-26 00:01:19 to 00:01:28, showed the same `pr: null`, `prUndeclared: 40`, and report. It prints JSON and no separate line for the pull request.
+- The `probe-slow` check on head `70a534f559c49d8fa5efe35a97abe1de6c7373a3` was `in_progress` before the status read (00:01:15 to 00:01:17) and after it (00:01:28 to 00:01:30).
+- The transcript holds a `pr-undeclared` event, the finish action at 00:01:06, and a `head-compare` event at 00:01:07. The required wait refused, and the `--all` wait returned `timedOut: true` with the check `IN_PROGRESS`.
+- Control, a job that ends at once (issue 38 of the test repository): `pr: null`, `prUndeclared: 41`, `notDone` `none`, the check `success` before and after the status read.
+- Control, an aborted loop (issue 39 of the test repository, which forbids a pull request while the template asks for one): `failed` with `aborted`, `prUndeclared: null`.
+- Control, a succeeded loop with no pull request: batch `20261226-001014-30926f8f`, a task template that asks for no commit, push, or pull request, `--loops 2 --max-steps 8 --timeout 360 --work-tree-root <dir>`, 2026-12-26 00:10:13 to 00:11:32, exit 0, `succeeded`, `prUndeclared: null`.
+
+### Resume of an interrupted loop
+
+Batch `20261226-000555-6c03e9ac` is the interrupt probe of [ADR 0106](0106-foreground-batch-scheduling.md#live-probes-2026-12-26). Two loops opened PR 44 and PR 45 of the test repository.
+
+- After the interrupt, the checkpoints held `prUndeclared` 44 and 45.
+- Each resumed child got no `--compare-head`, no `--pr`, and no `--require-ci`. The resumed attempt ran a reviewer turn and no worker turn.
+- Both loops ended `succeeded` with `prUndeclared: null`, `partial: true` with `no-pull-request`, and no `head-compare` or `unresolved-compare` event. Both pull requests were open, each with its reviewed head.
+- This differs from decision 4 (`The finish then keeps the head compare`), from the first consequence, and from [Interruption and resume](../docs/reference/batch.md#interruption-and-resume) and [GitHub reconciliation](../docs/reference/batch.md#github-reconciliation) in the batch reference. Decision 6 of [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) states that a continuation does not restore the undeclared PR, and that a continuation with no worker turn keeps the marker path.
+- The probe moved no head after the interrupt, so it does not show whether a changed head passes. No cause is proven here.
+
 ## Alternatives
 
 1. **Search GitHub by branch to fill the number.** Rejected. A branch search can return a pull request from another repository, and the build adds a read.
