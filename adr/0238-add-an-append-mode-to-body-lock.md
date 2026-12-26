@@ -78,6 +78,10 @@ worker script holds the restore logic.
 - A cancel at any phase, including the body-file preparation, exits 130, starts no further call, and logs no success. A write that already ran can stay.
 - The lock covers only writers on this machine that take it. A human edit or an edit from another machine still races.
 
+## Live probe (2026-12-27)
+
+In a live headless batch, each of three workers ran the rendered append form for a shared issue-body edit, and every line stayed. See the [record in ADR 0234](0234-trace-each-body-lock-event-in-a-log-under-the-lock-root.md#live-probe-2026-12-27) (issue #710).
+
 ## Alternatives
 
 1. **Keep the append steps in a worker script.** Not taken. It is the defect this ADR fixes: each worker writes the same restore logic, and one step can be wrong.
