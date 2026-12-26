@@ -98,6 +98,9 @@ const STDIO_DRAIN_GRACE_MS = 3000;
 // one stuck in a kernel I/O request, never emits `exit`.
 export const KILL_GRACE_MS = 10_000;
 
+// The force-kill delay of a `windowsTurnEnd` child, after a turn end step of up to 7 s.
+const WINDOWS_FORCE_KILL_MS = 2000;
+
 // The longest delay that a Node timer accepts. A turnEnd child validates its timeout the same way,
 // because execa does not see that value on its own timeout option.
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -296,7 +299,8 @@ export function execFailureCause(command, failure, timeout) {
  * `onTurnEndSurvivors`, and `drainGraceMs`.
  * With `windowsTurnEnd` on Windows, the first `timeout` or `signal` trigger of a live child runs
  * `endWindowsTurn` before the abort. The call settles after that step, at most 7 s later, and
- * classifies the result from the trigger. A forced cancel skips the step (ADR 0352).
+ * classifies the result from the trigger. Its `forceKillAfterDelay` defaults to 2000 ms. A forced
+ * cancel, or a `signal` that is aborted at the start, skips the step (ADR 0352).
  */
 export async function exec(command, args = [], options = {}) {
   const {
@@ -365,8 +369,10 @@ export async function exec(command, args = [], options = {}) {
   // signal from that trigger reaches the child before the record (ADR 0239).
   // turnEnd installs no parent-signal walk, so the origin parent-signal behavior stays.
   // A windowsTurnEnd child is owned the same way on Windows: the turn end step runs before the
-  // abort, and ends before the call settles (ADR 0352).
-  const ownsWindowsEnd = Boolean(windowsTurnEnd) && process.platform === "win32";
+  // abort, and ends before the call settles (ADR 0352). A call that is canceled already takes the
+  // path of a plain child, so that child does no work while a step reads.
+  const ownsWindowsEnd =
+    Boolean(windowsTurnEnd) && process.platform === "win32" && !signal?.aborted;
   const ownsTurnEnd = ownsWindowsEnd || (Boolean(turnEnd) && process.platform !== "win32");
   // The same values that execa validates on the origin path, rejected before the child starts.
   if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
@@ -376,9 +382,11 @@ export async function exec(command, args = [], options = {}) {
     execaOptions.timeout = timeoutMs;
   }
 
-  // Injectable so a test can shorten the delay; production keeps execa's 5000 ms default.
-  if (forceKillAfterDelay !== undefined) {
-    execaOptions.forceKillAfterDelay = forceKillAfterDelay;
+  // Injectable so a test can shorten the delay; production keeps execa's 5000 ms default. A full
+  // turn end step takes 7 s of `KILL_GRACE_MS`, so its force kill follows the abort sooner.
+  const killDelay = forceKillAfterDelay ?? (ownsWindowsEnd ? WINDOWS_FORCE_KILL_MS : undefined);
+  if (killDelay !== undefined) {
+    execaOptions.forceKillAfterDelay = killDelay;
   }
 
   if (turnEndController) {

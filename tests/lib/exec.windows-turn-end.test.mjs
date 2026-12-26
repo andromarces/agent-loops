@@ -2,12 +2,15 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 vi.mock("execa", () => ({ execa: vi.fn() }));
-vi.mock("../../src/lib/windows-turn-end.mjs", () => ({ endWindowsTurn: vi.fn() }));
+vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  endWindowsTurn: vi.fn(),
+}));
 
 import { execa } from "execa";
-import { exec } from "../../src/lib/exec.mjs";
+import { exec, KILL_GRACE_MS } from "../../src/lib/exec.mjs";
 import { forceCancelSignal, cancelOnSigInt } from "../../src/lib/sigint.mjs";
-import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
+import { endWindowsTurn, TURN_END_DEADLINE_MS } from "../../src/lib/windows-turn-end.mjs";
 
 const platform = process.platform;
 beforeEach(() => Object.defineProperty(process, "platform", { value: "win32" }));
@@ -125,5 +128,33 @@ test("reports a timeout without a step for a child that already ended", async ()
   await vi.advanceTimersByTimeAsync(5000);
   finish({ exitCode: 0 });
   expect(await outcome).toMatchObject({ timedOut: true, isCanceled: false });
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Usefulness: the force kill that follows a full step must still land before the call gives up.
+test("fits the force-kill delay after a full step inside the give-up bound", async () => {
+  const first = child();
+  const own = turn({ signal: new AbortController().signal });
+  first.finish({ exitCode: 0 });
+  await own;
+  expect(TURN_END_DEADLINE_MS + first.state.options.forceKillAfterDelay).toBeLessThan(
+    KILL_GRACE_MS,
+  );
+  const second = child();
+  const caller = turn({ signal: new AbortController().signal, forceKillAfterDelay: 100 });
+  second.finish({ exitCode: 0 });
+  await caller;
+  expect(second.state.options.forceKillAfterDelay).toBe(100);
+});
+
+// Usefulness: the child of a call that is canceled already must do no work while a step reads.
+test("runs no step when the signal is aborted at the start", async () => {
+  const { state, finish } = child();
+  const controller = new AbortController();
+  controller.abort();
+  const outcome = turn({ signal: controller.signal });
+  expect(state.options.cancelSignal.aborted).toBe(true);
+  finish({ exitCode: 1, isCanceled: true });
+  expect((await outcome).isCanceled).toBe(true);
   expect(endWindowsTurn).not.toHaveBeenCalled();
 });
