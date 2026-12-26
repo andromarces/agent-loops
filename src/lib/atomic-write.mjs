@@ -144,7 +144,7 @@ export async function resolveWriteTarget(file) {
  * to them before the rename, so the destination is never briefly more open.
  * With `superseded`, each rename attempt is synchronous and runs only while it returns false, in the
  * same tick as that check, so no rename is pending while other code runs. Once it returns true, the
- * temp is removed and the call resolves false.
+ * call removes the temp on the same best-effort basis and resolves false.
  */
 export async function writeFileAtomic(file, text, { mode, exclusive = false, superseded } = {}) {
   const destination = await resolveWriteTarget(file);

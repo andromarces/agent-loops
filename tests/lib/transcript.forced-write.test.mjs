@@ -16,14 +16,15 @@ vi.mock("node:fs/promises", async (importActual) => {
   const actual = await importActual();
   return { ...actual, rename: vi.fn(actual.rename), writeFile: vi.fn(actual.writeFile) };
 });
-vi.mock("../../src/lib/session-record.mjs", async (importActual) => ({
-  ...(await importActual()),
-  removeSessionRecord: vi.fn(),
-}));
+vi.mock("../../src/lib/session-record.mjs", async (importActual) => {
+  const actual = await importActual();
+  return { ...actual, removeSessionRecord: vi.fn(actual.removeSessionRecord) };
+});
 
 const realRename = vi.mocked(rename).getMockImplementation();
 const realWriteFile = vi.mocked(writeFile).getMockImplementation();
 const realRenameSync = vi.mocked(renameSync).getMockImplementation();
+const realRemoveSessionRecord = vi.mocked(removeSessionRecord).getMockImplementation();
 
 let dir;
 let path;
@@ -43,10 +44,11 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.mocked(rename).mockImplementation(realRename);
-  vi.mocked(writeFile).mockImplementation(realWriteFile);
+  // `mockReset` also drops a one-shot implementation that no call used.
+  vi.mocked(rename).mockReset().mockImplementation(realRename);
+  vi.mocked(writeFile).mockReset().mockImplementation(realWriteFile);
   vi.mocked(renameSync).mockReset().mockImplementation(realRenameSync);
-  vi.mocked(removeSessionRecord).mockClear();
+  vi.mocked(removeSessionRecord).mockReset().mockImplementation(realRemoveSessionRecord);
   for (const log of logs) log.mockRestore();
   await removePath(dir);
 });
@@ -61,6 +63,14 @@ const expectForcedContent = async () => {
   expect(await readdir(dir)).toEqual(["t.json"]);
 };
 
+/** Waits for a mock to reach `gate`. Fails when `pending` settles first. */
+const reach = (gate, pending) => {
+  const missed = (cause) => {
+    throw new Error("the write settled before it reached the gate", { cause });
+  };
+  return Promise.race([gate, pending.then(() => missed(), missed)]);
+};
+
 /** Makes the next synchronous rename fail with `code`, then runs `after` on a later turn. */
 const refuseNextRename = (code, after = () => {}) => {
   vi.mocked(renameSync).mockImplementationOnce(() => {
@@ -70,7 +80,7 @@ const refuseNextRename = (code, after = () => {}) => {
 };
 
 // Usefulness: verifies a write held before its rename leaves the cancel result, removes its temp
-// file, reports no failure, and leaves the session record alone (#2618).
+// file where the removal succeeds, reports no failure, and leaves the session record alone (#2618).
 test("a write that reaches its rename after the forced write is skipped", async () => {
   const written = Promise.withResolvers();
   const gate = Promise.withResolvers();
@@ -81,7 +91,7 @@ test("a write that reaches its rename after the forced write is skipped", async 
   });
   const pending = writer.writeTranscript();
   try {
-    await written.promise;
+    await reach(written.promise, pending);
     writer.writeOnForceExit();
   } finally {
     gate.resolve();
@@ -104,6 +114,7 @@ test("no transcript rename is in flight when the forced write runs", async () =>
   });
   const pending = writer.writeTranscript();
   try {
+    // Not reaching the gate is the pass case, so the settled write ends this wait with no failure.
     await Promise.race([pending, called.promise]);
     writer.writeOnForceExit();
   } finally {
