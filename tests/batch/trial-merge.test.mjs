@@ -602,7 +602,7 @@ test.each([0, 1])("a timed-out merge with exit %i stops the group", async (exitC
 });
 
 // Usefulness: issue #2614 keeps the conflict of a head whose abort timed out, and merges no later
-// head onto the merge that the abort left.
+// head after it.
 test("a timed-out merge abort stops the group", async () => {
   const conflict = onMerge(11, { exitCode: 1 });
   const result = await fakeTrialMerge([11, 12], (line) =>
@@ -621,8 +621,8 @@ test("a timed-out merge abort stops the group", async () => {
   expect(result.commands.filter((line) => /(refs\/pull\/|head-)12/.test(line))).toEqual([]);
 });
 
-// Usefulness: a completed conflict with a completed abort still tries the next head, so a
-// completed conflict stops no later head.
+// Usefulness: a completed conflict whose abort did not time out still tries the next head, so the
+// stop does not reach every conflict.
 test("a completed conflict still merges the next head", async () => {
   const result = await fakeTrialMerge([11, 12], onMerge(11, { exitCode: 1 }));
 
