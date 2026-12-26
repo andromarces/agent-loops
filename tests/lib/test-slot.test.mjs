@@ -1038,6 +1038,93 @@ test("the slot record drops the value of each inline assignment form", async () 
     ["tool", ["x)MODE=s3c r3t"], "tool x)MODE=..."],
     ["tool", ['run "A=s3c r3t" now'], 'tool "run \\"A=...\\" now"'],
     ["tool", ["run 'A=s3c r3t' now"], "tool \"run 'A=...' now\""],
+    // Shell options before the command flag, each POSIX option that takes an argument included.
+    ...[
+      "-o pipefail",
+      "+o posix",
+      "-O extglob",
+      "+O extglob",
+      "--rcfile ./tests/bashrc",
+      "--init-file ./rc",
+      "-eo pipefail",
+      "-euo pipefail",
+    ].flatMap((options) => [
+      [`bash ${options} -c 'CI=1 npm test'`, null, `bash ${options} -c 'CI=... npm test'`],
+      [
+        "bash",
+        [...options.split(" "), "-c", "CI=1 npm test"],
+        `bash ${options} -c "CI=... npm test"`,
+      ],
+    ]),
+    [
+      "bash --rcfile ./tests/bashrc -ic 'CI=1 npm test'",
+      null,
+      "bash --rcfile ./tests/bashrc -ic 'CI=... npm test'",
+    ],
+    ["bash", ["-lc", "CI=1 npm test"], 'bash -lc "CI=... npm test"'],
+    ["bash -ce 'CI=1 npm test'", null, "bash -ce 'CI=... npm test'"],
+    // A quoted option argument with a space.
+    [
+      "bash --rcfile 'my dir/rc' -c 'CI=1 npm test'",
+      null,
+      "bash --rcfile 'my dir/rc' -c 'CI=... npm test'",
+    ],
+    [
+      "pwsh -WorkingDirectory \"packages/my web\" -c 'A=1; npm test'",
+      null,
+      "pwsh -WorkingDirectory \"packages/my web\" -c 'A=...; npm test'",
+    ],
+    [
+      "pwsh",
+      ["-wd", "packages/my web", "-c", "A=1; npm test"],
+      'pwsh -wd "packages/my web" -c "A=...; npm test"',
+    ],
+    // PowerShell parameters that take a value, with aliases, in any letter case.
+    [
+      "pwsh -WorkingDirectory packages/web -Command '$env:CI = 1; npm test'",
+      null,
+      "pwsh -WorkingDirectory packages/web -Command '$env:CI = ...; npm test'",
+    ],
+    [
+      "pwsh",
+      ["-WorkingDirectory", "packages/web", "-Command", "$env:CI = 1; npm test"],
+      'pwsh -WorkingDirectory packages/web -Command "$env:CI = ...; npm test"',
+    ],
+    [
+      "powershell.exe",
+      ["-NoProfile", "-EP", "Bypass", "-OutputFormat", "Text", "-COMMAND", "A=1; npm test"],
+      'powershell.exe -NoProfile -EP Bypass -OutputFormat Text -COMMAND "A=...; npm test"',
+    ],
+    ...[
+      "-wd d -ex v -ep v -ExecutionPolicy v -o v -of v -OutputFormat v -inp v -if v",
+      "-InputFormat v -w v -WindowStyle v -config v -ConfigurationName v",
+      "-ConfigurationFile v -CustomPipeName v -settings v -SettingsFile v -e v -ec v",
+      "-EncodedCommand v -v v -Version v -PSConsoleFile v /nop --NoLogo",
+    ].map((options) => [
+      `pwsh ${options} -C 'A=1; npm test'`,
+      null,
+      `pwsh ${options} -C 'A=...; npm test'`,
+    ]),
+    ["pwsh -cwa 'A=1; npm test'", null, "pwsh -cwa 'A=...; npm test'"],
+    // cmd.exe switches take no separate argument.
+    ['cmd /v:on /d /c "set A=1&& npm test"', null, 'cmd /v:on /d /c "set A=...&& npm test"'],
+    // No script: `-File`, a script file before the flag, and an unknown option argument.
+    ['pwsh -File run.ps1 -Command "A=s3c r3t"', null, 'pwsh -File run.ps1 -Command "A=..."'],
+    ["pwsh", ["-f", "run.ps1", "-c", "A=s3c r3t"], "pwsh -f run.ps1 -c A=..."],
+    ['bash run.sh -c "A=s3c r3t"', null, 'bash run.sh -c "A=..."'],
+    ["bash", ["run.sh", "-c", "A=s3c r3t"], "bash run.sh -c A=..."],
+    ['bash -x run.sh -c "A=s3c r3t"', null, 'bash -x run.sh -c "A=..."'],
+    ["bash", ["-x", "run.sh", "-c", "A=s3c r3t"], "bash -x run.sh -c A=..."],
+    ["bash", ["--unknown", "v", "-c", "A=s3c r3t"], "bash --unknown v -c A=..."],
+    // A PowerShell script in several vector arguments.
+    ["pwsh", ["-Command", "$env:A", "=", "s3c", "r3t"], 'pwsh -Command "$env:A = ..."'],
+    ["pwsh", ["-c", "$env:A=", "s3c r3t"], 'pwsh -c "$env:A= ..."'],
+    [
+      "pwsh",
+      ["-wd", "d", "-Command", "$env:A = 's3c", "r3t';", "npm", "test"],
+      'pwsh -wd d -Command "$env:A = ..."',
+    ],
+    ["pwsh", ["-Command", "npm", "test"], "pwsh -Command npm test"],
     // Ordinary commands stay whole.
     [
       "node node_modules/vite-plus/bin/vp test run",

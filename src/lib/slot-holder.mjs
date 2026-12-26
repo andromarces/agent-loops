@@ -12,15 +12,35 @@ const MAX_COMMAND_CHARS = 200;
 // alone cannot identify it.
 const ASSIGNMENT =
   /\$[Ee][Nn][Vv]:[A-Za-z_]\w*[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=/gu;
-const SHELL = "(?:sh|bash|dash|zsh|ksh|cmd|powershell|pwsh)(?:\\.exe)?";
-const COMMAND_FLAG = "(?:-[a-z]*c|/[ck]|-command)";
-// The text before a quote that opens the script of a known shell.
-const SCRIPT_OPENER = new RegExp(
-  `(?:^|[\\s"'\\\\/;&|(])${SHELL}["']?(?:\\s+[-/][\\w-]+)*\\s+${COMMAND_FLAG}\\s+$`,
-  "i",
+// Each shell family: its names, its command flag, a flag of its own, and the options that take one
+// separate argument. Any other word before the command flag means that no script follows.
+const SHELLS = [
+  {
+    names: "sh|bash|dash|zsh|ksh",
+    command: /^-(?![A-Za-z]*[oO])[A-Za-z]*c[A-Za-z]*$/,
+    flag: /^(?:[-+][A-Za-z]+|--[\w-]+)$/,
+    valued: /^(?:[-+][A-Za-z]*[oO]|--rcfile|--init-file)$/,
+  },
+  {
+    names: "powershell|pwsh",
+    command: /^(?:--?|\/)(?:c|command|cwa|commandwithargs)$/i,
+    // `-File` ends the options.
+    flag: /^(?:--?|\/)(?!(?:f|file)$)[a-z]+$/i,
+    valued:
+      /^(?:--?|\/)(?:wd|workingdirectory|ex|ep|executionpolicy|o|of|outputformat|inp|if|inputformat|w|windowstyle|config|configurationname|configurationfile|custompipename|settings|settingsfile|e|ec|encodedcommand|v|version|psconsolefile)$/i,
+    // The words after the command flag are one script.
+    joins: true,
+  },
+  { names: "cmd", command: /^\/[ck]$/i, flag: /^\/[a-z](?::\w+)?$/i },
+].map((shell) => ({ ...shell, name: new RegExp(`^(?:${shell.names})(?:\\.exe)?$`, "i") }));
+// A shell name in a shell text, a path or a quoted path included.
+const SHELL_IN_TEXT = new RegExp(
+  `(?<![^\\s"'\\\\/;&|(])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)["']?(?=\\s)`,
+  "gi",
 );
-const SHELL_WORD = new RegExp(`(?:^|[\\\\/])${SHELL}$`, "i");
-const FLAG_WORD = new RegExp(`^${COMMAND_FLAG}$`, "i");
+// The next word of a shell text, quoted parts included. An operator or a lone quote is its own word.
+const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
+const SPACE = /\s+/y;
 const SET_PREFIX = /(?:^|[\s&|()@"'])set\s+$/i;
 const PREFIX_CHARS = 200;
 // What can follow the quote that closes a script, a value, and a `set "NAME=value"`.
@@ -30,12 +50,56 @@ const SET_CLOSED = /^["']?[^\S\r\n]*(?:$|[&|)\r\n])/;
 
 const before = (text, end) => text.slice(Math.max(0, end - PREFIX_CHARS), end);
 
+const shellOf = (word) => SHELLS.find((shell) => shell.name.test(word.split(/[\\/]/).at(-1)));
+
+// The position of the command flag of `shell` in `words`, the `[position, word]` pairs that follow
+// the shell name, or null. Only options of the shell can stand before that flag. `walked` holds the
+// positions that an earlier call for the same shell passed, so their result is already known.
+function commandFlag(shell, words, walked = new Set()) {
+  let isValue = false;
+  for (const [at, word] of words) {
+    if (isValue) {
+      if (/^[;&|<>()"']$/.test(word)) return null;
+      isValue = false;
+    } else if (shell.valued?.test(word)) isValue = true;
+    else if (shell.command.test(word)) return at;
+    else if (!shell.flag.test(word)) return null;
+    if (!isValue) {
+      if (walked.has(at)) return null;
+      walked.add(at);
+    }
+  }
+  return null;
+}
+
+// The words of a shell text from `from`, each with the position after it.
+function* wordsFrom(text, from) {
+  WORD.lastIndex = from;
+  for (const match of text.matchAll(WORD)) yield [match.index + match[0].length, match[1]];
+}
+
+// The positions of a shell text where the script of a known shell starts.
+function scriptStarts(text) {
+  const starts = new Set();
+  const walked = new Map(SHELLS.map((shell) => [shell, new Set()]));
+  for (const match of text.matchAll(SHELL_IN_TEXT)) {
+    const from = match.index + match[0].length;
+    const shell = shellOf(match[1]);
+    const flagEnd = commandFlag(shell, wordsFrom(text, from), walked.get(shell));
+    if (flagEnd === null) continue;
+    SPACE.lastIndex = flagEnd;
+    if (SPACE.test(text)) starts.add(SPACE.lastIndex);
+  }
+  return starts;
+}
+
 // For each position of a shell text: `open` holds the quote around it as `{ mark, at }`, or null,
 // and `script` holds the quote that opens the shell script around it, or "". A script quote does not
 // count as open, so the script reads as shell text.
 function shellQuotes(text) {
   const open = [];
   const script = [];
+  const starts = scriptStarts(text);
   let quote = null;
   let outer = "";
   for (const match of text.matchAll(/\\["']|[\s\S]/g)) {
@@ -49,7 +113,7 @@ function shellQuotes(text) {
     } else if (token === outer && SCRIPT_CLOSED.test(text.slice(match.index + token.length))) {
       outer = "";
     } else if (/["']$/.test(token)) {
-      if (!outer && SCRIPT_OPENER.test(before(text, match.index))) outer = token;
+      if (!outer && starts.has(match.index)) outer = token;
       else quote = { mark: token, at: match.index };
     }
   }
@@ -203,29 +267,48 @@ function replaceHomes(text, raw) {
   return out + text.slice(done);
 }
 
-// True when `words[index]` is the script of a known shell: a command flag stands before it, and only
-// flags stand between the shell and that flag.
-function isScript(words, index) {
-  if (!FLAG_WORD.test(words[index - 1] ?? "")) return false;
-  let at = index - 2;
-  while (at >= 0 && !SHELL_WORD.test(words[at]) && /^[-/][\w-]+$/.test(words[at])) at--;
-  return at >= 0 && SHELL_WORD.test(words[at]);
+// The vector words that are the script of a known shell, as a map from index to shell.
+function vectorScripts(words) {
+  const scripts = new Map();
+  for (const [at, word] of words.entries()) {
+    const shell = shellOf(word);
+    if (!shell) continue;
+    const flag = commandFlag(shell, words.slice(at + 1).entries());
+    if (flag !== null) scripts.set(at + flag + 2, shell);
+  }
+  return scripts;
 }
+
+const quoted = (text) =>
+  /\s/.test(text) || text === "" ? `"${text.replaceAll('"', '\\"')}"` : text;
 
 // One readable line for an argument vector. The assignment and home path rules run on each argument
 // before the join quotes it, so no added quote reaches them.
 function vectorLine(command, args) {
   const words = [command, ...args].map((arg) => redactAndClean(String(arg)));
+  const scripts = vectorScripts(words);
   const parts = [];
   let inSet = false;
   for (const [index, word] of words.entries()) {
     // The words after an open `set` value belong to it, up to an operator.
     if (inSet && !/^[&|]+$/.test(word)) continue;
-    const raw = !isScript(words, index);
+    const shell = scripts.get(index);
+    // A PowerShell script in several words: all that follows the first assignment drops.
+    if (shell?.joins && index < words.length - 1) {
+      const joined = words
+        .slice(index)
+        .map((part, offset) => replaceHomes(part, offset > 0))
+        .join(" ");
+      const first = joined.matchAll(ASSIGNMENT).next().value;
+      if (first) {
+        parts.push(quoted(`${joined.slice(0, first.index + first[0].length)}...`));
+        break;
+      }
+    }
+    const raw = !shell;
     const dropped = dropAssignedValues(word, raw);
     inSet = dropped.openSet || (/^set$/i.test(words[index - 1] ?? "") && word.includes("="));
-    const text = replaceHomes(dropped.text, raw);
-    parts.push(/\s/.test(text) || text === "" ? `"${text.replaceAll('"', '\\"')}"` : text);
+    parts.push(quoted(replaceHomes(dropped.text, raw)));
   }
   return parts.join(" ");
 }
