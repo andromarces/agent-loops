@@ -187,7 +187,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0236 — [Name the body-lock release outcome on stderr from the outcome channel](0236-name-the-body-lock-release-outcome-on-stderr-from-the-outcome-channel.md) — accepted
 - 0237 — [Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md) — partially-superseded — Partially superseded by [ADR 0238](0238-add-an-append-mode-to-body-lock.md). Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md).
 - 0238 — [Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md) — partially-superseded — Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md). Partially superseded by [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md). Partially superseded by [ADR 0271](0271-add-a-file-input-to-the-body-lock-append-form.md).
-- 0239 — [End a timed-out or canceled turn command tree on POSIX](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md) — accepted
+- 0239 — [End a timed-out or canceled turn command tree on POSIX](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md) — partially-superseded — Partially superseded by [ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md).
 - 0240 — [Warn for a kept pid of an earlier turn end on POSIX](0240-warn-for-a-kept-pid-of-an-earlier-turn-end-on-posix.md) — accepted
 - 0241 — [Serialize session entry publication and removal](0241-serialize-session-entry-publication-and-removal.md) — accepted
 - 0242 — [Report a fast-forward that keeps unchanged local edits as mainWorkTreeFastForward](0242-report-a-fast-forward-that-keeps-unchanged-local-edits.md) — accepted
@@ -269,5 +269,6 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0347 — [Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md) — accepted
 - 0349 — [Find the package store from the Git work tree root](0349-find-the-package-store-from-the-git-work-tree-root.md) — accepted
 - 0350 — [Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md) — accepted
+- 0352 — [End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) — accepted
 - 0354 — [Keep the hook commands and name `cmd.exe` by its system path for user commands](0354-keep-the-hook-commands-and-name-cmd-exe-by-its-system-path.md) — accepted
 - 0355 — [Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) — accepted

@@ -113,7 +113,7 @@ const PID_WARNING_LIMIT = 240;
  * @param {string} text
  * @param {number[]} pids
  */
-function warnPids(text, pids) {
+export function warnPids(text, pids) {
   if (pids.length === 0) return;
   const prefix = `process tree end: ${text}: `;
   let line = prefix;
