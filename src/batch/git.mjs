@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { lstat as lstatRaw, mkdir, readdir, realpath, rmdir, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
+import { oneLine } from "../lib/error-message.mjs";
 import {
   CONFIRM_HEAD_ARGS,
   parseConfirmedHead,
@@ -165,9 +166,21 @@ export async function withWorkTreeLeftover(workTree, branch, step) {
   }
 }
 
-/** The report text of a failed work tree step: any leftover first, then the error, redacted. */
+// Error text for a report: redacted, and on one line. The redaction runs on the raw text, so it
+// matches a secret value that holds a line break. Single-line text is not flattened, so a path with
+// two spaces in it stays.
+function reportError(text) {
+  const redacted = redactEnvSecrets(text);
+  return /[\r\n]/.test(redacted) ? oneLine(redacted) : redacted;
+}
+
+/**
+ * The report text of a failed work tree step: any leftover first, then the error on one line,
+ * redacted. The leftover is not flattened, so its path stays unchanged.
+ */
 export function workTreeFailureText(err) {
-  return redactEnvSecrets(err.leftover ? `${err.leftover}: ${err.message}` : err.message);
+  const error = reportError(err.message);
+  return redactEnvSecrets(err.leftover ? `${err.leftover}: ${error}` : error);
 }
 
 /**
@@ -494,8 +507,8 @@ export async function sameRecordedWorkTree(entryPath, candidates) {
  * or timed-out command, the registration is read, also when the directory is gone. The result is
  * `removed` only when the directory is gone and Git no longer lists it. A listed work tree and an
  * unknown registration state delete nothing. A directory that stays and that Git no longer lists is
- * named as a leftover. The reason states the result first and any Git error last, with secret
- * environment values redacted. `identity.canonicalPath` is the canonical path recorded
+ * named as a leftover. The reason states the result first and any Git error last, with each error
+ * on one line and secret environment values redacted. `identity.canonicalPath` is the canonical path recorded
  * while the folder existed. `runner`, `readRegistrations`, and `removeDirectory` are test seams.
  * @returns {Promise<{ removed: boolean, reason: string | null }>}
  */
@@ -511,7 +524,7 @@ export async function removeWorkTree(
 ) {
   const result = await runner(["worktree", "remove", "--force", workTree], repo);
   if (isFailedRead(result)) {
-    const failure = `git worktree remove failed: ${gitFailureDetail(result)}`;
+    const failure = `git worktree remove failed: ${reportError(gitFailureDetail(result))}`;
     const seams = { readRegistrations, removeDirectory };
     const left = await removeAfterFailure(repo, workTree, identity, seams);
     if (left.removed) return left;
@@ -536,7 +549,7 @@ async function removeLeftover(workTree, identity, removeDirectory) {
   if (removal.removed) return removal;
   return {
     removed: false,
-    reason: `leftover directory ${workTree}: Git no longer lists the work tree: ${removal.reason}`,
+    reason: `leftover directory ${workTree}: Git no longer lists the work tree: ${reportError(removal.reason)}`,
   };
 }
 
@@ -546,7 +559,7 @@ async function removeLeftover(workTree, identity, removeDirectory) {
 async function removeAfterFailure(repo, workTree, identity, seams) {
   const left = (reason) => ({ removed: false, reason });
   const unknown = (error) =>
-    left(`the registration state of the work tree ${workTree} is not known: ${error}`);
+    left(`the registration state of the work tree ${workTree} is not known: ${reportError(error)}`);
   let missing;
   let listed;
   try {

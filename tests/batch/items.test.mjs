@@ -1401,20 +1401,27 @@ test("a refused pull request item leaves no batch store", async () => {
   }
 });
 
-// Usefulness: issue #2642 names what a failed loop or pull request work tree step can leave, and
-// names nothing for a failure before `worktree add`. Not redundant: no other test asserts the report
-// of a failed add or fast-forward, or the absence of a removal call.
+// Usefulness: issue #2642 names what a failed loop or pull request work tree step can leave, on one
+// line, and names no leftover for a failure before `worktree add`. Not redundant: no other test
+// asserts the report of a failed add or fast-forward, or the absence of a removal call.
 test("a failed work tree step reports what can remain", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
   const root = await mkdtemp(join(tmpdir(), "batch-items-left-"));
   const secret = "dummy-leftover-secret-2642";
   vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  vi.stubEnv("AGENT_LOOP_DUMMY_KEY", "dummy-first-2642\ndummy-second-2642");
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   const head = "a".repeat(40);
   const failed = { exitCode: 128, stderr: "boom" };
   const late = { exitCode: 0, timedOut: true };
   const cases = {
-    1: { fail: "add", outcome: failed, error: "git worktree failed: boom" },
+    1: {
+      fail: "add",
+      outcome: { exitCode: 128, stderr: "Preparing worktree (new branch 'x')\nfatal: simulated" },
+      // Two spaces, which a flattened path would lose.
+      name: "tree  1",
+      error: "git worktree failed: Preparing worktree (new branch 'x') fatal: simulated",
+    },
     2: { fail: "add", outcome: late, error: "git worktree failed: timed out" },
     "pr-3": { fail: "add", outcome: failed, error: "git worktree failed: boom" },
     "pr-4": { fail: "add", outcome: late, local: head, error: "git worktree failed: timed out" },
@@ -1427,10 +1434,11 @@ test("a failed work tree step reports what can remain", async () => {
     "pr-6": { fail: "fetch", outcome: failed, error: "git fetch failed: boom", before: true },
     7: {
       fail: "add",
-      outcome: { exitCode: 128, stderr: `boom ${secret}` },
+      outcome: { exitCode: 128, stderr: `boom ${secret} dummy-first-2642\ndummy-second-2642` },
       // A text path past 300 characters. No directory has this name.
       name: `${secret}-${"held".repeat(80)}`,
-      error: "git worktree failed: boom [redacted:AGENT_LOOP_DUMMY_TOKEN]",
+      error:
+        "git worktree failed: boom [redacted:AGENT_LOOP_DUMMY_TOKEN] [redacted:AGENT_LOOP_DUMMY_KEY]",
     },
   };
   const calls = [];
@@ -1444,7 +1452,7 @@ test("a failed work tree step reports what can remain", async () => {
       const good = { exitCode: 0, stdout: head, stderr: "", timedOut: false };
       if (args[0] === "worktree" && args[1] === "list") return { ...good, stdout: "" };
       if (args[0] === "worktree" && args[1] === "add") {
-        if (name === `tree-${key}`) await mkdir(workTree);
+        if (name.length < 100) await mkdir(workTree);
         return fail === "add" ? { ...good, ...outcome } : good;
       }
       if (args.includes("--quiet")) {
@@ -1488,6 +1496,7 @@ test("a failed work tree step reports what can remain", async () => {
       expect(logged).toContain(`failed (${reason})`);
     }
     expect(logged).not.toContain(secret);
+    expect(logged).not.toContain("dummy-second-2642");
     expect(calls.filter((call) => /^worktree (remove|prune)|^branch /.test(call))).toEqual([]);
     for (const key of [1, 2, "pr-3", "pr-4", "pr-5"]) {
       await expect(stat(seen[key].workTree)).resolves.toBeDefined();

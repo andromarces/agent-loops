@@ -831,7 +831,8 @@ test("a timed-out work tree add fails a loop work tree creation", async () => {
 });
 
 // Usefulness: issue #2642 names the directory that stays after a `worktree remove` that exits 0, for
-// each link-safe removal outcome. Not redundant: the #2616 tests cover a failed command only.
+// each link-safe removal outcome, on one line. Not redundant: the #2616 tests cover a failed command
+// with a single-line error only.
 test("a successful removal names a directory that stays as a leftover", async () => {
   const root = await mkdtemp(join(tmpdir(), "batch-git-left-"));
   scenarioDirs.push(root);
@@ -854,15 +855,35 @@ test("a successful removal names a directory that stays as a leftover", async ()
   expect(await pathIdentity(join(workTree, "real.txt"))).not.toBe(null);
   expect(calls).toEqual([["worktree", "remove", "--force", workTree]]);
 
-  const secret = "dummy-leftover-secret-2642";
+  const secret = "dummy-first-2642\ndummy-second-2642";
   vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
   try {
     const removeDirectory = async () => {
-      throw new Error(`EBUSY: ${secret}`);
+      throw new Error(`EBUSY: ${secret}\n  held`);
     };
+    const cause = "EBUSY: [redacted:AGENT_LOOP_DUMMY_TOKEN] held";
     expect(await remove({ removeDirectory })).toEqual({
       removed: false,
-      reason: `${left}: EBUSY: [redacted:AGENT_LOOP_DUMMY_TOKEN]`,
+      reason: `${left}: ${cause}`,
+    });
+
+    const runner = async () => ({
+      exitCode: 128,
+      stdout: "",
+      stderr: `error: ${secret}\nfatal: x`,
+    });
+    const failure = "git worktree remove failed: error: [redacted:AGENT_LOOP_DUMMY_TOKEN] fatal: x";
+    const listed = async () => [{ path: root }];
+    expect(await remove({ runner, removeDirectory, readRegistrations: listed })).toEqual({
+      removed: false,
+      reason: `${left}: ${cause}; ${failure}`,
+    });
+    const unread = async () => {
+      throw new Error("fatal: a\nfatal: b");
+    };
+    expect(await remove({ runner, readRegistrations: unread })).toEqual({
+      removed: false,
+      reason: `the registration state of the work tree ${workTree} is not known: the work tree list read failed: fatal: a fatal: b; ${failure}`,
     });
   } finally {
     vi.unstubAllEnvs();

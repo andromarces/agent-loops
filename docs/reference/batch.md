@@ -257,7 +257,7 @@ A failure at or after the start of `git worktree add` is reported as `work-tree-
 | Pull request item  | The work tree path and the head branch, also when the local branch already exists |
 | Audit              | The work tree path. The work tree is detached, so it has no branch.               |
 
-A loop report starts `work-tree-failed: the work tree <path> and the branch <branch> can remain:`. An audit pauses with `work-tree-failed`, and its reason holds `the work tree <path> can remain:`. The runtime does not check or remove what it names. The owner checks `git worktree list` and the branch, and removes a leftover before a retry of the same path or branch. A failure before `git worktree add` starts names nothing.
+A loop report starts `work-tree-failed: the work tree <path> and the branch <branch> can remain:`. An audit pauses with `work-tree-failed`, and its reason holds `the work tree <path> can remain:`. The runtime does not check or remove what it names. The owner checks `git worktree list` and the branch, and removes a leftover before a retry of the same path or branch. A failure before `git worktree add` starts reports no leftover. An audit that SIGINT interrupts during a failed `git worktree add` reports `interrupted by SIGINT: the work tree <path> can remain`.
 
 After every failed `git worktree remove`, also when the directory is gone, cleanup reads the registration again. A reason states one of three results first and keeps the Git error last, with secret environment values redacted:
 
