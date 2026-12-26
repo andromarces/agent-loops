@@ -229,7 +229,10 @@ export async function changedInPackageStore(
   for (const [name, signature] of after.entries) {
     if (before.entries.get(name) !== signature) names.add(name);
   }
-  const added = [...names].filter((name) => PROJECT_ENTRY.test(name) && !before.entries.has(name));
+  // Sorted, so the entries that a short bound proves do not depend on the directory order.
+  const added = [...names]
+    .filter((name) => PROJECT_ENTRY.test(name) && !before.entries.has(name))
+    .sort();
   for (const name of before.entries.keys()) if (!after.entries.has(name)) names.add(name);
   const leftMs = deadlineMs - Date.now();
   if (turnDirs !== null && added.length > 0 && leftMs > 0) {
