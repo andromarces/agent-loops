@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter, getEventListeners, once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -400,6 +400,35 @@ test("kills nothing after a stage that answers past the deadline", async () => {
   expect([...helper.calls, ...helper.ended]).toEqual([]);
 });
 
+// Requirement: a forced cancel ends a running step at once, and a late stage then ends nothing.
+test("gives up on a forced signal and kills nothing after a late stage", async () => {
+  const pinned = Promise.withResolvers();
+  onTestFinished(() => pinned.resolve());
+  const helper = fakeHelper();
+  const { pin } = helper;
+  helper.pin = async (pid) => {
+    await pinned.promise;
+    return pin(pid);
+  };
+  const force = new AbortController();
+  const step = run(helper, { forceSignal: force.signal }).then(() => "gave up");
+  await settled(20);
+  force.abort();
+  expect(await Promise.race([step, settled(500)])).toBe("gave up");
+  expect(helper.close).toHaveBeenCalled();
+  pinned.resolve();
+  await settled(20);
+  expect([...helper.calls, ...helper.ended]).toEqual([]);
+  expect(warned()).toEqual([expect.stringContaining("(a forced cancel ended it)")]);
+});
+
+// Requirement: a step that ends leaves no listener on the forced signal, which outlives many steps.
+test("removes its listener of the forced signal", async () => {
+  const force = new AbortController();
+  await run(fakeHelper(), { forceSignal: force.signal });
+  expect(getEventListeners(force.signal, "abort")).toEqual([]);
+});
+
 // Usefulness: every failure must reach the present kill at once, with one line for the operator.
 test.each([
   ["a failed read", { windows: async () => Promise.reject(new Error("read failed")) }, undefined],
@@ -550,11 +579,11 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree of a runtime c
           await writeFile(release, "");
         } finally {
           controller.abort();
-          await settledCall;
-          await bystanderDone;
+          // A rejected call must not skip the other waits or the restore.
+          await Promise.allSettled([settledCall, bystanderDone]);
+          vi.unstubAllEnvs();
           await removePath(dir);
           await removePath(cwd);
-          vi.unstubAllEnvs();
         }
       }, 60_000);
       vi.stubEnv("AGENT_LOOP_TEST_SLOTS_ROOT", join(dir, "slots"));

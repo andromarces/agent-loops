@@ -34,6 +34,18 @@ export function forceCancelSignal(signal) {
 }
 
 /**
+ * Gives `signal` a forced cancel that no SIGINT listener of this module drives, for an owner of its
+ * own listener. Returns the function that aborts `forceCancelSignal(signal)`.
+ * @param {AbortSignal} signal
+ * @returns {() => void}
+ */
+export function ownForceCancel(signal) {
+  const force = new AbortController();
+  forceSignals.set(signal, force.signal);
+  return () => force.abort();
+}
+
+/**
  * Marks an evidence read as running, for the force-cancel signal `forceSignal`. A second SIGINT that
  * arrives while one runs ends the read and lets the run write its canceled result before the exit.
  * Returns the function that ends the mark. With no signal, it returns a no-op.

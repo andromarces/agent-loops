@@ -283,7 +283,7 @@ async function runInSlot({
     if (platform === "win32" && Number.isInteger(subprocess.pid)) {
       recordProcessEnd({ pid: subprocess.pid, status: "requested" });
     }
-    subprocess.kill("SIGKILL");
+    subprocess.killAfterStep("SIGKILL");
   };
   const timer = setTimeout(() => {
     timedOut = true;

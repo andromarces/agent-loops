@@ -9,7 +9,7 @@ vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
 
 import { execa } from "execa";
 import { exec, execBounded, KILL_GRACE_MS } from "../../src/lib/exec.mjs";
-import { forceCancelSignal, cancelOnSigInt } from "../../src/lib/sigint.mjs";
+import { cancelOnSigInt, forceCancelSignal, ownForceCancel } from "../../src/lib/sigint.mjs";
 import { endWindowsTurn, TURN_END_DEADLINE_MS } from "../../src/lib/windows-turn-end.mjs";
 
 const platform = process.platform;
@@ -25,12 +25,13 @@ function child() {
   const { promise, resolve } = Promise.withResolvers();
   const node = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
   const state = { aborted: false };
+  const kill = vi.fn(() => true);
   execa.mockImplementation((_command, _args, options) => {
     options.cancelSignal?.addEventListener("abort", () => (state.aborted = true));
     state.options = options;
     return {
       pid: 4242,
-      kill: () => true,
+      kill,
       nodeChildProcess: node,
       // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
       then: (...callbacks) => promise.then(...callbacks),
@@ -43,7 +44,7 @@ function child() {
   // A failed assertion leaves no unsettled child, which the exit handler of the runtime would end by
   // its pid.
   onTestFinished(() => finish({ exitCode: 1 }));
-  return { state, node, finish };
+  return { state, node, kill, finish };
 }
 
 const turn = (options) => exec("claude", [], { windowsTurnEnd: true, ...options }).catch((e) => e);
@@ -286,4 +287,63 @@ test.each([
 ])("rejects the bad bounded option %o before the child starts", (options, message) => {
   expect(() => bounded(options)).toThrow(message);
   expect(execa).not.toHaveBeenCalled();
+});
+
+// Requirement: forced cleanup calls `kill` itself, so no step delays or swallows that kill.
+test("keeps `kill` immediate beside the step of a `killBound` call", async () => {
+  const { kill, finish } = child();
+  const step = Promise.withResolvers();
+  endWindowsTurn.mockReturnValueOnce(step.promise);
+  onTestFinished(() => step.resolve());
+  const outcome = bounded({ killBound: { timeoutMs: 60_000 } });
+  outcome.kill();
+  expect(kill.mock.calls).toEqual([[]]);
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+  outcome.killAfterStep("SIGKILL");
+  expect(kill.mock.calls).toEqual([[]]);
+  outcome.kill("SIGTERM");
+  expect(kill.mock.calls).toEqual([[], ["SIGTERM"]]);
+  step.resolve();
+  finish({ exitCode: 1 });
+  await outcome;
+  expect(kill.mock.calls).toEqual([[], ["SIGTERM"], ["SIGKILL"]]);
+});
+
+// Requirement: a forced cancel during the step of a bounded call ends the step, so the kill runs at once.
+test("runs the bounded kill at once when the forced signal aborts during the step", async () => {
+  const { state, finish } = child();
+  const controller = new AbortController();
+  const force = ownForceCancel(controller.signal);
+  endWindowsTurn.mockImplementationOnce(
+    ({ forceSignal }) =>
+      new Promise((resolve) => forceSignal?.addEventListener("abort", () => resolve())),
+  );
+  const outcome = bounded({ signal: controller.signal });
+  controller.abort();
+  expect(state.aborted).toBe(false);
+  force();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(state.aborted).toBe(true);
+  finish({ exitCode: 1 });
+  await outcome;
+});
+
+// Requirement: the first trigger of a bounded call decides its result, for a live and an exited child.
+test.each([
+  ["live", "cancel", { isCanceled: true, timedOut: false }],
+  ["live", "timeout", { isCanceled: false, timedOut: true }],
+  ["exited", "cancel", { isCanceled: true, timedOut: false }],
+  ["exited", "timeout", { isCanceled: false, timedOut: true }],
+])("names a bounded call of a %s child by its first trigger, a %s", async (life, first, fields) => {
+  vi.useFakeTimers();
+  const { node, finish } = child();
+  endWindowsTurn.mockResolvedValueOnce();
+  if (life === "exited") node.exitCode = 0;
+  const controller = new AbortController();
+  const outcome = bounded({ timeoutMs: 5000, signal: controller.signal });
+  if (first === "cancel") controller.abort();
+  await vi.advanceTimersByTimeAsync(5000);
+  controller.abort();
+  finish({ exitCode: 0, timedOut: false, isCanceled: false });
+  expect(await outcome).toMatchObject(fields);
 });

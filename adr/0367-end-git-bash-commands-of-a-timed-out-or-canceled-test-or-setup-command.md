@@ -21,13 +21,13 @@ ADR 0017 approved the limit that a Windows orphan whose parent exited survives, 
 ## Decision
 
 1. **Two commands.** `execBounded()` takes the option `windowsEndLabel`. Only `runTestCmd` and `runSetup` set it, so the trial merge and `batch audit` get the step through them. Every other bounded call keeps its present kill.
-2. **Test command.** `runTestCmd` keeps its timer, its cancel listener, its `requested` record, and its SIGKILL. The first `kill` of a live child runs the step and then that kill. The result comes from `runTestCmd` as before, so a cancel during the step of a timeout gives `canceled`.
-3. **Setup command.** execa would kill the child before the step, so `execBounded()` holds the timeout and the cancel. It gives execa a signal that it aborts after the step, as `exec` does. The first trigger classifies the result: a timeout gives `timedOut`, and a cancel of a live child gives `isCanceled`.
-4. **Skips.** The present kill runs at once for an exited child and for an aborted forced signal. A call whose signal is aborted at its start gets no step. `exec` and `execBounded()` share this rule in one function.
+2. **Test command.** `runTestCmd` keeps its timer, its cancel listener, its `requested` record, and its SIGKILL. It sends that SIGKILL through `killAfterStep`, which first runs the step for a live child. `kill` stays immediate, so forced cleanup reaches the child at once. The result comes from `runTestCmd` as before, so a cancel during the step of a timeout gives `canceled`.
+3. **Setup command.** execa's own triggers kill the child before any step. So `execBounded()` holds the timeout and the cancel, and aborts the signal of execa after the step, as `exec` does. The first trigger classifies the result and disarms the other one, also for an exited child. A timeout gives `timedOut`, and a cancel gives `isCanceled`.
+4. **Skips and forced cancel.** The present kill runs at once for an exited child and for an aborted forced signal. A call whose signal is aborted at its start gets no step. In `execBounded()`, an abort of the forced signal during the step ends the step, and the kill runs. A second Ctrl+C of `batch` aborts that signal (ADR 0352 decision 13). `exec` and `execBounded()` share the skip rule in one function.
 5. **Bound.** The call settles only after the step ended or gave up. The give-up bound of 10 s from the trigger stays. The step has a 7 s deadline, and the force kill of a setup command follows its abort by 1 s.
 6. **Warnings.** The label is `test command` or `setup command`, never the command line (ADR 0352 decision 12). Where ADR 0352 says "turn", read the command.
 
-The rest of ADR 0352 applies unchanged: the helper, the trusted `ps`, the links, the end order, the deadline, and the warnings. The `ps` lookup takes the work tree of the command. POSIX behavior, result fields, and exit codes stay.
+The rest of ADR 0352 applies unchanged: the helper, the trusted `ps`, the links, the end order, the deadline, and the warnings. The `ps` lookup takes the work tree of the command. POSIX behavior and the result fields stay.
 
 After the step, the kill is that of execa. It runs no `taskkill` for a child whose exit Node has reported. An execa source comment states that Windows reserves a pid while a handle is open, and that Node closes its handle at the child exit. So the later kill adds no `taskkill` on a reassigned pid. This rests on that comment and was not measured.
 
@@ -56,6 +56,9 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 - known-limit: a step that passes its 7 s deadline leaves the orphans to the present kill, and their next step can run.
 - known-limit: a command whose direct child exited at the trigger gets no step, also when a background process holds its output.
 - A forced exit does not wait for the step.
+- A command that completes during the read of the step can still run its next step, as ADR 0352 accepts for a turn.
+- A command that ends by itself during the step keeps the status and cause of its trigger. A setup command then returns its own exit code and its late output. A test command still reports `exitCode: null`.
+- known-limit: `batch` registers no console close handler (ADR 0339 decision 1), so a close aborts no forced signal.
 
 Not measured, and held by the Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)):
 
@@ -68,8 +71,8 @@ Not measured, and held by the Windows verification checklist ([issue #709](https
 ## Alternatives
 
 1. **Keep the limit.** Not taken. The step fits inside the present kill bound.
-2. **Run the step for every bounded call.** Rejected. A runtime read, such as `git` or `gh`, starts no nested shell, and a timeout there would pay the step.
-3. **A new method on the subprocess for the test command.** Not taken. The wrapped `kill` keeps `runTestCmd` and its kill as they were.
+2. **Run the step for every bounded call.** Rejected. A runtime read, such as `git` or `gh`, starts no nested shell, so a timeout there pays the step for nothing.
+3. **Replace `subprocess.kill` for the test command.** Rejected. `killTree` and the exit handler call `kill` too, so a replaced `kill` delays or swallows that forced kill.
 
 ## Authors
 
@@ -83,5 +86,5 @@ Andro Marces
 - [ADR 0301: Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md)
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - [ADR 0352: End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md)
-- Implementation: `execBounded` and `windowsEnd` in `src/lib/exec.mjs`, `runTestCmd` in `src/lib/test-cmd.mjs`, `runSetup` in `src/batch/worker.mjs`. Tests: `tests/lib/windows-turn-end.test.mjs`, `tests/lib/exec.windows-turn-end.test.mjs`, `tests/lib/test-cmd.kill-bound.test.mjs`, and `tests/batch/worker.test.mjs`
+- Implementation: `execBounded` and `windowsEnd` in `src/lib/exec.mjs`, `runTestCmd` in `src/lib/test-cmd.mjs`, `runSetup` in `src/batch/worker.mjs`, `endWindowsTurn` in `src/lib/windows-turn-end.mjs`, `ownForceCancel` in `src/lib/sigint.mjs`, and `runBatch` in `src/batch/supervisor.mjs`. Tests: `tests/lib/windows-turn-end.test.mjs`, `tests/lib/exec.windows-turn-end.test.mjs`, `tests/lib/test-cmd.kill-bound.test.mjs`, `tests/batch/worker.test.mjs`, and `tests/batch/supervisor.outcomes.test.mjs`
 - [ADR Index](README.md)
