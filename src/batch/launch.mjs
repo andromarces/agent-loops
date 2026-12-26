@@ -5,7 +5,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
-import { recordedStartTime } from "../lib/process-identity.mjs";
+import { supervisorStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
@@ -34,12 +34,6 @@ export const PR_BRANCH_REFUSALS = new Set([
   "pr-branch-diverged",
   "pr-branch-checked-out",
 ]);
-
-let ownStamp;
-function ownStartTimeOnce() {
-  ownStamp ??= recordedStartTime(process.pid);
-  return ownStamp;
-}
 
 /**
  * Returns the stale-claim rule of one batch and item: this batch's own dead claim, a dead claim
@@ -317,7 +311,7 @@ export function createLoopLauncher({
             repo: prepared.repo,
             workTree: prepared.workTreeRoot,
             pid: process.pid,
-            startTime: await ownStartTimeOnce(),
+            startTime: await supervisorStartTime(),
           },
           { onStale: staleClaimRule({ runsRoot, batchId, issue, repo: prepared.repo }) },
         );
