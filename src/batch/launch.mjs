@@ -157,10 +157,14 @@ export function createLoopLauncher({
   };
 
   // A skipped loop is terminal, so it releases the claim of this batch. A claim of another batch stays.
-  // A stop applied during the launch reads keeps its status and claim.
+  // A stored `stopped` record takes no write, so it keeps its status and claim.
   const skipLoop = async (issue, { skipReason, reason, detail = null, extra = {} }) => {
-    if ((await readLoop(runsRoot, batchId, issue))?.status === "stopped") return;
-    await changeLoop(issue, { status: "skipped", skipReason, reason, ...extra });
+    const written = await changeLoop(
+      issue,
+      { status: "skipped", skipReason, reason, ...extra },
+      { when: (record) => record.status !== "stopped" },
+    );
+    if (!written) return;
     await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
     progress(`issue ${issue}: skipped (${detail ?? `${skipReason}: ${reason}`})`);
   };

@@ -77,8 +77,9 @@ the same kept work tree is enough.
      it. An earlier release can record a kept claim with no claim file. It can also let another
      batch take the item before the request applies. A malformed or unreadable request also keeps
      the claim. A `failed` retry releases its claim, because a resume drops a request for a
-     `failed` loop. A request that arrives after this check is an accepted limit. A resume that ends
-     the loop `skipped` releases that claim, because a `skipped` loop is terminal.
+     `failed` loop. A request that arrives after this check is an accepted limit.
+   - A resume that ends a `queued` retry `skipped` releases its claim, because a `skipped` loop is
+     terminal.
    - An applied owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an
      interrupt follows it.
    - A replaced task ends the retry. Its queued loop keeps the claim, also when an interrupt

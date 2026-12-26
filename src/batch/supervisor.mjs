@@ -1179,7 +1179,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // read. A terminal write of a loop with no running attempt builds no report, and the shared loop
   // transition clears the stored report on every write that ends no attempt
   // (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
-  const changeLoop = async (issue, patch, { transcript, skipReport = false } = {}) => {
+  const changeLoop = async (issue, patch, { transcript, skipReport = false, when = null } = {}) => {
     let nextPatch = patch;
     if (
       !skipReport &&
@@ -1208,8 +1208,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       id,
       issue,
       (current) => {
-        next = { ...current, ...nextPatch };
-        return next;
+        // `when` tests the stored record under the store lock. A refusal writes nothing and keeps that record.
+        const refused = when !== null && !when(current);
+        next = refused ? current : { ...current, ...nextPatch };
+        return refused ? undefined : next;
       },
       { initial: loops.get(issue) ?? null },
     );
