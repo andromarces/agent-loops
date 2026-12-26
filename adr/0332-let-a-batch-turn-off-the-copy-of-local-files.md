@@ -50,6 +50,7 @@ Andro Marces
 ## Links
 
 - [Issue #2585: Let a batch turn off the copy of local files](https://github.com/andromarces/agent-loops/issues/2585)
+- [PR #2600: Let a batch turn off the copy of local files](https://github.com/andromarces/agent-loops/pull/2600)
 - [ADR 0018: Copy untracked local files into a linked run work tree](0018-copy-local-files-into-a-linked-run-work-tree.md)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [Implementation: batch child arguments](../src/batch/worker.mjs)
