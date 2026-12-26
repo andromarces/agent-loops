@@ -1,11 +1,10 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { execa } from "execa";
 import { afterAll } from "vite-plus/test";
 import { prepareBatch } from "../../src/batch/args.mjs";
-import { git } from "../../src/batch/git.mjs";
 import { readLoop } from "../../src/batch/store.mjs";
 import { newBatchId } from "../../src/batch/supervisor.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -593,22 +592,44 @@ export async function waitForRunningChild(runsRoot, batchId, issue) {
   throw timeout();
 }
 
+// Entries of `.git` that a bare remote does not hold.
+const NOT_IN_BARE = new Set(["COMMIT_EDITMSG", "index", "logs"]);
+
 // One immutable repository and bare remote for the file. Each case gets its own work-tree root
-// and batch id. No case runs git init or an initial push, so mutable state is per test.
+// and batch id. The setup starts no Git process: the bare remote is a copy of the `.git` of the
+// template copy, and the remote state is written by file.
 export const roots = [];
 let sharedRepo;
 export async function batchRepo() {
   if (sharedRepo) return sharedRepo;
   const main = await createTempRepo();
-  const base = (await git(["rev-parse", "--abbrev-ref", "HEAD"], main)).stdout;
+  const gitDir = join(main, ".git");
+  const headRef = await readFile(join(gitDir, "HEAD"), "utf8");
+  const base = headRef.trim().replace("ref: refs/heads/", "");
+  // known-limit: files ref backend only. Another backend has no loose ref file, so this read throws.
+  const head = await readFile(join(gitDir, "refs", "heads", base), "utf8");
   const remote = await mkdtemp(join(tmpdir(), "batch-it-remote-"));
-  await execa("git", ["init", "--bare"], { cwd: remote });
-  await execa("git", ["remote", "add", "origin", remote], { cwd: main });
-  await execa("git", ["push", "-u", "origin", base], { cwd: main });
-  await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: main });
-  await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`], {
-    cwd: main,
+  await cp(gitDir, remote, {
+    recursive: true,
+    filter: (source) => !NOT_IN_BARE.has(basename(source)),
   });
+  // A bare repository holds only the `[core]` section, with no reflog setting.
+  const config = await readFile(join(gitDir, "config"), "utf8");
+  const core = config.split(/^(?=\[)/m).find((section) => section.startsWith("[core]"));
+  await writeFile(
+    join(remote, "config"),
+    core.replace(/^\s*logallrefupdates.*\n/m, "").replace("bare = false", "bare = true"),
+  );
+  // The quoted JSON form of a path is a valid Git config value: it escapes `\` and `"`.
+  await appendFile(
+    join(gitDir, "config"),
+    `[remote "origin"]\n\turl = ${JSON.stringify(remote)}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n` +
+      `[branch "${base}"]\n\tremote = origin\n\tmerge = refs/heads/${base}\n`,
+  );
+  const tracking = join(gitDir, "refs", "remotes", "origin");
+  await mkdir(tracking, { recursive: true });
+  await writeFile(join(tracking, base), head);
+  await writeFile(join(tracking, "HEAD"), `ref: refs/remotes/origin/${base}\n`);
   sharedRepo = { main, remote, base };
   return sharedRepo;
 }
