@@ -165,7 +165,7 @@ async function claimSlot(root, slots, cache, command) {
 // check. Returns the slot, or null at the bound or on an abort. The caller starts the command
 // with no further await, so the bound check is the last step before the start. At the bound, and
 // never on an abort, `onMiss` gets the `describeSlotMiss` text. It names the holder of the latest
-// pass that won no slot and saw one, or else `seen`.
+// pass that saw one, a pass that won a slot too late included, or else `seen`.
 async function acquireSlot({ root, slots, waitMs, signal, command, seen, onMiss }) {
   const startedAt = Date.now();
   const deadline = startedAt + waitMs;
@@ -181,6 +181,7 @@ async function acquireSlot({ root, slots, waitMs, signal, command, seen, onMiss 
   };
   for (;;) {
     const { slot, holder } = await tryAcquireSlot(root, slots, cache, command);
+    lastSeen = holder ?? lastSeen;
     if (slot && ((waitMs > 0 && Date.now() >= deadline) || signal.aborted)) {
       await slot.release();
       return miss();
@@ -188,7 +189,6 @@ async function acquireSlot({ root, slots, waitMs, signal, command, seen, onMiss 
     if (slot) {
       return slot;
     }
-    lastSeen = holder ?? lastSeen;
     const left = deadline - Date.now();
     if (left <= 0 || signal.aborted) {
       return miss();

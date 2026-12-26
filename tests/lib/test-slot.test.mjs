@@ -80,6 +80,7 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
 
 import { parseTestSlotArgs, runTestSlot } from "../../src/lib/test-slot-cli.mjs";
 import { SLOT_LOG_ENV } from "../../src/lib/test-slot-log.mjs";
+import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { holdTestSlot } from "../../src/lib/test-slot.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 
@@ -861,6 +862,39 @@ test("a later pass with no holder in sight keeps the last seen holder", async ()
   expect(await miss).toContain("command: node earlier.mjs");
 }, 30_000);
 
+// Usefulness: issue #2611 — a pass that wins a slot at or after the bound frees it, and the report
+// of each caller still names the holder that this pass saw.
+test.each([
+  [
+    "test-slot",
+    async (ctx, lines) => {
+      const code = await runInProcess(ctx, ["--slots", "2", "--wait", "0.05", "--", "x"]);
+      expect(code).toBe(75);
+      return missLines(lines)[0];
+    },
+  ],
+  [
+    "--test-cmd",
+    async (ctx) => {
+      await runInProcess(ctx, ["--help"]);
+      process.env.AGENT_LOOP_TEST_SLOTS = "2";
+      process.env.AGENT_LOOP_TEST_SLOT_WAIT = "0.05";
+      return (await runTestCmd({ command: "x", cwd: ctx.cwd })).summary;
+    },
+  ],
+])("a late win of a second slot keeps the holder in the %s report", async (_caller, report) => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { ...liveOwner(), command: "node first.mjs" });
+  const lines = captureErrors();
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  slowLock.ms = 120;
+
+  expect(await report(ctx, lines)).toContain(
+    `last seen holder: slot 0, pid ${process.pid}, command: node first.mjs`,
+  );
+  expect(existsSync(join(ctx.root, "slot-1.lock"))).toBe(false);
+});
+
 // Usefulness: issue #2611 — with several held slots the report names the lowest index and counts
 // the others.
 test("several held slots name the lowest index and count the others", async () => {
@@ -889,25 +923,6 @@ test.each([
     { command: "deploy s3cr3t-value-123" },
     "deploy [redacted:SLOT_TEST_TOKEN]",
   ],
-  ["a leading assignment", { command: "CI=hidden npm test" }, "CI=... npm test"],
-  ["a quoted env value", { command: 'env A="x y" cmd' }, "env A=... cmd"],
-  ["a quoted set assignment", { command: 'set "A=x y" && cmd' }, 'set "A=..." && cmd'],
-  ["an unquoted set assignment", { command: "set A=x y&& cmd" }, "set A=...&& cmd"],
-  [
-    "several value forms",
-    { command: "B='p q' C=$(echo hidden) D=a\\ b cmd --reporter=dot;E=z" },
-    "B=... C=... D=... cmd --reporter=dot;E=...",
-  ],
-  [
-    "a script argument",
-    { command: "bash", args: ["-c", "CI=hidden pnpm test"] },
-    'bash -c "CI=... pnpm test"',
-  ],
-  [
-    "a vector with an assignment and a spaced argument",
-    { command: "env", args: ["D=two words", "node", "--reporter=dot", "a b"] },
-    'env D=... node --reporter=dot "a b"',
-  ],
   ["control characters", { command: "a\u0007b\r\nc\u009fd\te" }, "ab cd e"],
   ["a long command", { command: "x".repeat(500) }, `${"x".repeat(200)}...`],
 ])("the slot record keeps %s safe", async (_name, options, expected) => {
@@ -916,29 +931,136 @@ test.each([
   expect(await recordedCommand(ctx, options)).toBe(expected);
 });
 
-// Usefulness: issue #2611 — the record holds no home path, in any slash form or per-user shape,
-// and a path that only starts like the home stays whole.
+// Usefulness: issue #2611 — the written record holds the name of each inline assignment and no part
+// of its value, for each string or vector form, quote style, shell script or not, and `set`.
+test("the slot record drops the value of each inline assignment form", async () => {
+  const ctx = await setup();
+  // Each row is the command, its vector arguments or null, and the expected record.
+  const rows = [
+    // Shell string.
+    ["A=s3c cmd", null, "A=... cmd"],
+    ['A="s3c r3t" cmd', null, "A=... cmd"],
+    ["A='s3c r3t' cmd", null, "A=... cmd"],
+    ['A=pre"s3c r3t"post cmd', null, "A=... cmd"],
+    ['env A="s3c r3t" cmd', null, "env A=... cmd"],
+    ['env "A=s3c r3t" cmd', null, 'env "A=..." cmd'],
+    ["env 'A=s3c r3t' cmd", null, "env 'A=...' cmd"],
+    ['tool -c "A=s3c r3t" x', null, 'tool -c "A=..." x'],
+    ["B=s3c C=r3t cmd --reporter=dot;E=s3c", null, "B=... C=... cmd --reporter=dot;E=..."],
+    ["A=C:\\s3c\\r3t cmd", null, "A=... cmd"],
+    // Shell string, an end in doubt.
+    ["A=$(echo s3c r3t) cmd", null, "A=..."],
+    ["A=${X:-s3c r3t} cmd", null, "A=..."],
+    ["A=`echo s3c r3t` cmd", null, "A=..."],
+    ["A=s3c\\ r3t cmd", null, "A=..."],
+    ["A=s3c^ r3t cmd", null, "A=..."],
+    ['A="s3c \\" r3t" cmd', null, "A=..."],
+    ['A="s3c r3t', null, "A=..."],
+    ['env "A=s3c""r3t" x', null, 'env "A=...'],
+    // Shell string with a shell script.
+    ['bash -c "CI=s3c npm test"', null, 'bash -c "CI=... npm test"'],
+    ["sh -c 'A=\"s3c r3t\" npm test'", null, "sh -c 'A=... npm test'"],
+    ["/usr/bin/bash -lc \"A='s3c r3t' npm test\"", null, '/usr/bin/bash -lc "A=... npm test"'],
+    [
+      'pwsh -NoProfile -Command "A=s3c npm test"',
+      null,
+      'pwsh -NoProfile -Command "A=... npm test"',
+    ],
+    ['bash -c "A=\\"s3c r3t\\" npm test"', null, 'bash -c "A=...'],
+    // cmd.exe `set`.
+    ["set A=s3c r3t&& cmd", null, "set A=...&& cmd"],
+    ['set "A=s3c r3t" && cmd', null, 'set "A=..." && cmd'],
+    ['cmd /c "set A=s3c r3t && npm test"', null, 'cmd /c "set A=...&& npm test"'],
+    ['cmd /c "set "A=s3c r3t" && npm test"', null, 'cmd /c "set "A=..." && npm test"'],
+    ['cmd.exe /d /s /c "set A=s3c r3t"', null, 'cmd.exe /d /s /c "set A=...'],
+    ["(set A=s3c r3t) & cmd", null, "(set A=...& cmd"],
+    ['echo "set A=s3c r3t"', null, 'echo "set A=...'],
+    ['set "A=s3c" r3t" && cmd', null, 'set "A=...'],
+    ['set A="s3c&r3t" && cmd', null, "set A=...&& cmd"],
+    ["set A=s3c^&r3t && cmd", null, "set A=..."],
+    // Argument vector with a shell script.
+    ["bash", ["-c", 'A="s3c r3t" npm test'], 'bash -c "A=... npm test"'],
+    ["bash", ["-c", "A='s3c r3t' npm test"], 'bash -c "A=... npm test"'],
+    ["bash", ["-c", "CI=s3c npm test"], 'bash -c "CI=... npm test"'],
+    ["env", ["bash", "-c", "CI=s3c npm test"], 'env bash -c "CI=... npm test"'],
+    ["C:\\Git\\bin\\sh.exe", ["-e", "-c", "A=s3c x"], 'C:\\Git\\bin\\sh.exe -e -c "A=... x"'],
+    ["cmd", ["/c", "set A=s3c r3t && npm test"], 'cmd /c "set A=...&& npm test"'],
+    ["cmd", ["/c", 'set "A=s3c r3t" && npm test'], 'cmd /c "set \\"A=...\\" && npm test"'],
+    ["cmd", ["/c", "set A=s3c", "r3t"], 'cmd /c "set A=..."'],
+    ["cmd", ["/c", "set", "A=s3c", "r3t", "&&", "npm"], "cmd /c set A=... && npm"],
+    // Argument vector with no shell script.
+    ["env", ["A=s3c r3t", "node", "--reporter=dot", "a b"], 'env A=... node --reporter=dot "a b"'],
+    ["tool", ["-c", "A=s3c r3t"], "tool -c A=..."],
+    ["ssh", ["host", "A=s3c r3t"], "ssh host A=..."],
+    ["tool", ['run "A=s3c r3t" now'], 'tool "run \\"A=...\\" now"'],
+    ["tool", ["run 'A=s3c r3t' now"], "tool \"run 'A=...' now\""],
+  ];
+
+  const written = [];
+  for (const [command, args] of rows) {
+    written.push(await recordedCommand(ctx, { command, args: args ?? undefined }));
+  }
+
+  expect(written).toEqual(rows.map((row) => row[2]));
+});
+
+// Usefulness: issue #2611 — the record holds no home path, in each shape, slash, and drive case,
+// quoted or not, and a path outside the shapes stays whole.
 test("the slot record replaces each home path form with ~", async () => {
   const ctx = await setup();
   vi.stubEnv("HOME", "/srv/al");
   vi.stubEnv("USERPROFILE", "D:\\people\\Jo Doe");
-  const forms = [
-    ["D:\\people\\Jo Doe\\a", "~\\a"],
-    ["D:/people/Jo Doe/b", "~/b"],
-    ["/d/people/Jo Doe/c", "~/c"],
-    ["/srv/al/d", "~/d"],
-    ["/srv/alice/d", "/srv/alice/d"],
-    ["C:\\Users\\RUNNER~1\\AppData", "~\\AppData"],
-    ['"c:\\users\\Two Words\\e"', '"~\\e"'],
-    ["/c/Users/other/f", "~/f"],
-    ["/Users/mac/g", "~/g"],
-    ["--dir=/home/other/h", "--dir=~/h"],
-    ["-I/home/other/i", "-I~/i"],
+  const rows = [
+    // The home of the current user, with a drive.
+    ["D:\\people\\Jo Doe", "~"],
+    ["D:/people/Jo Doe/x", "~/x"],
+    ["d:\\PEOPLE\\jo doe\\x", "~\\x"],
+    ["d:/people/JO DOE", "~"],
+    ["/d/people/Jo Doe/x", "~/x"],
+    ["/D/People/jo doe", "~"],
+    ['"D:\\people\\Jo Doe"', '"~"'],
+    // The home of the current user, with no drive.
+    ["/srv/al", "~"],
+    ["\\srv\\al\\x", "~\\x"],
+    ['"/srv/al"', '"~"'],
+    // <drive>:\Users\<name>
+    ["C:\\Users\\bob", "~"],
+    ["c:/users/bob/x", "~/x"],
+    ["C:\\Users\\RUNNER~1\\x", "~\\x"],
+    ["C:\\Users\\Two Words\\x", "~\\x"],
+    ['"C:\\Users\\Two Words"', '"~"'],
+    ["'c:/Users/Two Words'", "'~'"],
+    ['"--dir=C:\\Users\\Two Words"', '"--dir=~"'],
+    ['cd \\"C:\\Users\\Two Words\\"', 'cd \\"~\\"'],
+    // /<drive>/Users/<name>
+    ["/c/Users/bob", "~"],
+    ["/C/users/Two Words/x", "~/x"],
+    ['"/c/Users/Two Words"', '"~"'],
+    ["'/C/Users/Two Words'", "'~'"],
+    // /Users/<name>
+    ["/Users/bob", "~"],
+    ["\\Users\\bob\\x", "~\\x"],
+    ["/Users/Two Words/x", "~/x"],
+    ['"/Users/Two Words"', '"~"'],
+    ["--dir=/Users/RUNNER~1/x", "--dir=~/x"],
+    // /home/<name>
+    ["/home/bob", "~"],
+    ["-I/home/bob/x", "-I~/x"],
+    ["/home/Two Words/x", "~/x"],
+    ['"/home/Two Words"', '"~"'],
+    ["'/home/srv al'", "'~'"],
+    // Outside the shapes.
+    ["/srv/alice/x", "/srv/alice/x"],
     ["tests/home/foo.test.mjs", "tests/home/foo.test.mjs"],
+    ["src/Users/foo", "src/Users/foo"],
   ];
-  if (process.platform === "win32") forms.push(["d:\\PEOPLE\\jo doe\\j", "~\\j"]);
-  const command = await recordedCommand(ctx, { command: forms.map(([from]) => from).join(" ; ") });
-  expect(command).toBe(forms.map(([, to]) => to).join(" ; "));
+
+  const written = [];
+  for (const [command] of rows) written.push(await recordedCommand(ctx, { command }));
+  // A vector argument with a space is quoted, so its name ends at the closing quote.
+  written.push(await recordedCommand(ctx, { command: "ls", args: ["/home/Two Words"] }));
+
+  expect(written).toEqual([...rows.map((row) => row[1]), 'ls "~"']);
 });
 
 // Usefulness: issue #2611 — a record comes from another process with another environment, so the

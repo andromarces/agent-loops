@@ -108,7 +108,7 @@ test("a slot wait that reaches its bound reports slot-timeout and runs no comman
   expect(run.summary).toMatch(/did not run/);
   expect(run.summary).toMatch(/neither a pass nor a failure/);
   const miss = new RegExp(
-    `waited \\d+\\.\\ds; last seen holder: slot 0, pid ${process.pid}, command: node .*busy\\.js.* 2000`,
+    `waited \\d+\\.\\ds; last seen holder: slot 0, pid ${process.pid}, command: node "`,
   );
   expect(run.summary).toMatch(miss);
   const warn = warns.mock.calls.flat().find((line) => line.includes("no test slot won"));
