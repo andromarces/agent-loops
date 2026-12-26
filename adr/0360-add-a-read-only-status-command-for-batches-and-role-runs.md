@@ -22,6 +22,15 @@ accepted
 6. **One unreadable record hides nothing.** An unreadable manifest, loop, or role state shows as `unreadable`, a damaged decision or answer, or a decision of another item, shows as `malformed`, and the other entries still show. Each item key (a positive integer, its digit string, or a `pr-` or `task-` id) that `items`, `issues`, or `skipped` of a manifest names stays visible, and any other value names no item.
 7. **Newest first.** A batch is as new as `createdAt`. A role run is as new as `lastDispatch.at`, the time of its latest dispatch. No start time is stored.
 8. **Terminal bound.** On a terminal of at least 40 columns by 10 rows, each list line, loop line, and detail header shows its state symbol and word, a command and a next step are never cut, and the screen never takes more rows than the terminal has. The headline of a batch screen shows the state as an uppercase word, as the example of issue #2647 does, and an unknown stored state as stored. Names, other text, and an unknown stored state can be cut. Automatic wrap is off except around a command or a next step, and row counts use no width table. A smaller terminal only does not throw and is restored.
+9. **Leave the screen before raw mode ends.** Every way out of the session writes the sequence that leaves the alternate screen, and ends raw mode after that write. In the other order, the Windows console host crashed and took the shell with it (see the live check).
+
+## Live check on Windows (2026-12-27)
+
+Windows 11 10.0.26320, in-box console host, Node v27.0.0-alpha.0.5.0, `cmd.exe` in a hidden console window of its own. A helper process sent the keys as console input records and read the console mode and the screen text. This is not Windows Terminal, and no person typed.
+
+- **Defect found.** With raw mode ended before the leave, `q` and Ctrl+C crashed `conhost.exe` with `c0000005` in 18 of 18 runs, and the shell ended. With one change at a time in 3 runs each, the crash stayed without the line-wrap, cursor, or clear sequences and without the pause of the input. It did not occur without the alternate screen, with raw mode left on, or with 800 ms between the end of raw mode and the leave. `less` survived 3 of 3 runs with the same key input.
+- **With decision 9.** 12 of 12 runs kept the shell, six with `q` and six with Ctrl+C.
+- **Full sequence.** The list, a batch, a loop, a role run, `r`, and a resize from 100x30 to 57x19 each drew the expected screen. `q` gave exit 0 and Ctrl+C gave exit 130. After each, the input and output modes were equal to the modes before the start, with echo, line input, and wrap on, and the earlier screen text was back. The probe read the cursor as visible also while the view was open, so it does not prove the cursor part.
 
 ## Consequences
 
@@ -44,6 +53,7 @@ Andro Marces
 
 - [Issue #2647](https://github.com/andromarces/agent-loops/issues/2647)
 - [Pull request #2658](https://github.com/andromarces/agent-loops/pull/2658)
+- [Pull request #2659](https://github.com/andromarces/agent-loops/pull/2659): decision 9 and the live check
 - [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0106](0106-foreground-batch-scheduling.md)
 - [ADR 0110](0110-release-batch-slots-on-owner-decisions.md)

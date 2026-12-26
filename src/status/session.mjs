@@ -86,6 +86,9 @@ export function runStatusSession({ input, output, signals = process, read, onEmp
       output.off("resize", onResize);
       signals.off("SIGINT", onSigint);
       signals.off("SIGTERM", onSigterm);
+      // The screen is left before raw mode ends. In the other order, the Windows console host crashes
+      // and takes the shell with it (ADR 0360).
+      const writeError = await writeSettled(output, LEAVE_SCREEN);
       let failure = error;
       for (const restore of [() => input.setRawMode(false), () => input.pause()]) {
         try {
@@ -94,7 +97,6 @@ export function runStatusSession({ input, output, signals = process, read, onEmp
           failure ??= err;
         }
       }
-      const writeError = await writeSettled(output, LEAVE_SCREEN);
       output.off("error", onError);
       guardLateOutputError(output);
       failure ??= writeError;

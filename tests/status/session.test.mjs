@@ -187,6 +187,22 @@ test.each([
   expectRestored(session);
 });
 
+// Usefulness: the Windows console host crashes when raw mode ends just before the alternate screen is
+// left. Not redundant: the other cases check the end state only.
+test("raw mode ends only after the alternate screen is left", async () => {
+  const session = await start();
+  const rawAtLeave = [];
+  const write = session.output.write.bind(session.output);
+  session.output.write = (text, callback) => {
+    if (text === LEAVE) rawAtLeave.push(session.input.rawMode);
+    return write(text, callback);
+  };
+  await session.press("q");
+  expect(await session.done).toBe(0);
+  expect(rawAtLeave).toEqual([true]);
+  expectRestored(session);
+});
+
 // Usefulness: an output error ends the session, restores raw mode, and reaches the caller.
 test("an output error restores the terminal and rejects", async () => {
   const session = await start();
