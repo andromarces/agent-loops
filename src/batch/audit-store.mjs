@@ -1,7 +1,7 @@
 // The audit store, the frozen issue set, the audit work tree, and audit removal.
 import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import { canonicalPath, isInside, samePath } from "../lib/canonical-path.mjs";
+import { dirname, join, resolve } from "node:path";
+import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { logError, logWarn } from "../lib/log.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
@@ -15,6 +15,7 @@ import {
   readRegisteredWorkTrees,
   readWorkTreeGitState,
   removeWorkTree,
+  sameRecordedWorkTree,
 } from "./git.mjs";
 import { parseObject, readStoreText } from "./store.mjs";
 import { newBatchId, progress } from "./loop-records.mjs";
@@ -314,22 +315,6 @@ function removalBlocker(state) {
   return null;
 }
 
-// Git can report a registered path in another form than the recorded one. An example is a
-// resolved /private/var path on macOS or a long temp path on Windows. The direct forms are
-// compared, then the canonical parent plus the folder name, because the leaf itself is missing.
-async function sameRecordedWorkTree(entryPath, candidates) {
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string") continue;
-    if (samePath(resolve(entryPath), resolve(candidate))) return true;
-    const entryParent = await canonicalPath(dirname(entryPath));
-    const candidateParent = await canonicalPath(dirname(candidate));
-    const entryReal = join(entryParent, basename(entryPath));
-    const candidateReal = join(candidateParent, basename(candidate));
-    if (samePath(entryReal, candidateReal)) return true;
-  }
-  return false;
-}
-
 // The ADR 0106 decision 13 identity, registration, revision, and cleanliness checks, applied to
 // the detached audit work tree. A null return means remove.
 async function auditWorkTreeBlocker(
@@ -469,6 +454,7 @@ export async function removeAudit({ runsRoot, id, deps = {} }) {
     const removal = await removeTree(state.repo, state.workTree.path, {
       dev: state.workTree.dev,
       ino: state.workTree.ino,
+      canonicalPath: state.workTree.canonicalPath,
     });
     if (!removal.removed) {
       return keep(removal.reason ?? "the work tree removal failed", "error");

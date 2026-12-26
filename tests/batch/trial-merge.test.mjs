@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -382,40 +383,47 @@ test("a failed listing records a cleanup error", async () => {
 
 // Removes a temporary folder through `removeTrialWorkTree` with a failing Git removal. Git, the
 // listing, and `rm` are injected, so no process starts. `listings` answers each list read in turn,
-// and its last entry repeats. `link` reaches the folder through a linked parent in the listing.
-async function failedTrialRemoval({
-  listings,
-  keepFolder = false,
-  dropRoot = false,
-  stderr = "simulated",
-}) {
+// and its last entry repeats. The `listed` reply names the folder through a linked parent, and the
+// `canonical` reply names the recorded canonical path. `gone` selects a folder that no longer
+// resolves: `alias` passes a path that never resolves, and `link` a root link without a target.
+async function failedTrialRemoval({ listings, keepFolder = false, gone, stderr = "simulated" }) {
   const base = await workTreeRoot();
   const root = join(base, "real");
   const alias = join(base, "alias");
   await mkdir(root);
   await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
-  const workTree = join(root, "trial-merge-case");
-  await mkdir(workTree);
-  if (dropRoot) await removePath(root);
+  const canonical = join(await realpath(root), "trial-merge-case");
+  let workTree = join(root, "trial-merge-case");
+  if (gone === "alias") workTree = join(base, "SHORTN~1", "trial-merge-case");
+  else if (gone === "link") {
+    workTree = join(alias, "trial-merge-case");
+    await removePath(root);
+  } else await mkdir(workTree);
   const main = `worktree ${base}\n`;
   const replies = {
     main,
     listed: `${main}worktree ${join(alias, "trial-merge-case")}\n`,
+    canonical: `${main}worktree ${canonical}\n`,
   };
   let reads = 0;
-  const { error } = await removeTrialWorkTree(base, workTree, {
-    gitRunner: async (_command, args) =>
-      args[1] === "remove"
-        ? { exitCode: 255, stdout: "", stderr }
-        : { exitCode: 0, stdout: "", stderr: "" },
-    listWorkTrees: async () => {
-      const reply = listings[Math.min(reads++, listings.length - 1)];
-      return reply in replies
-        ? { exitCode: 0, stdout: replies[reply], stderr: "" }
-        : { exitCode: 1, stdout: "", stderr: reply };
+  const { error } = await removeTrialWorkTree(
+    base,
+    workTree,
+    {
+      gitRunner: async (_command, args) =>
+        args[1] === "remove"
+          ? { exitCode: 255, stdout: "", stderr }
+          : { exitCode: 0, stdout: "", stderr: "" },
+      listWorkTrees: async () => {
+        const reply = listings[Math.min(reads++, listings.length - 1)];
+        return reply in replies
+          ? { exitCode: 0, stdout: replies[reply], stderr: "" }
+          : { exitCode: 1, stdout: "", stderr: reply };
+      },
+      ...(keepFolder ? { rm: async () => {} } : {}),
     },
-    ...(keepFolder ? { rm: async () => {} } : {}),
-  });
+    canonical,
+  );
   return { error, workTree };
 }
 
@@ -449,10 +457,19 @@ test("a failed listing after a failed trial removal keeps both errors", async ()
 });
 
 // Usefulness: issue #2616 gives a trial with nothing left no cleanup error, also when its work tree
-// root is gone.
-test("a failed trial removal with a missing root and no registration has no error", async () => {
-  const { error } = await failedTrialRemoval({ listings: ["main"], dropRoot: true });
+// root was a link whose target is gone.
+test("a failed trial removal below a link without a target has no error", async () => {
+  const { error } = await failedTrialRemoval({ listings: ["main"], gone: "link" });
   expect(error).toBe(null);
+});
+
+// Usefulness: issue #2616 requires a retained registration to be found by the canonical path
+// recorded at creation when the folder path no longer resolves.
+test("a trial work tree with an unresolvable alias is listed by its canonical path", async () => {
+  const { error, workTree } = await failedTrialRemoval({ listings: ["canonical"], gone: "alias" });
+  expect(error).toBe(
+    `Git still lists the temporary work tree ${workTree} after cleanup; git worktree remove failed: simulated`,
+  );
 });
 
 // Usefulness: the trial cleanup error reaches stored batch state and JSON output, so secret values

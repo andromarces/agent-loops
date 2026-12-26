@@ -186,6 +186,7 @@ export function createLoopLauncher({
         skipReason: "worker-model-unavailable",
         reason,
         workTree: cleanup.removed ? null : (loop.workTree ?? null),
+        cleanup,
       },
       { skipReport: true },
     );

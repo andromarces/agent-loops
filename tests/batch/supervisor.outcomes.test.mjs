@@ -2691,15 +2691,15 @@ test("a refusal stored by another supervisor during launch preparation skips the
   }
 });
 
-// Usefulness: issue #2616 keeps an ordinary late-refusal cleanup line bounded, and requires a
-// leftover line to name the path and not to say `work tree kept`.
-test("a late refusal skip line is bounded and names a leftover path", async () => {
-  const leftover = "leftover directory held/tree: Git no longer lists the work tree";
+// Usefulness: issue #2616 keeps the late-refusal cleanup line bounded without `work tree kept`, and
+// keeps the whole reason, with a leftover path past the warning bound, in the skipped checkpoint.
+test("a late refusal skip bounds its line and records the whole reason", async () => {
+  const leftover = `leftover directory ${"held/".repeat(80)}tree: Git no longer lists the work tree`;
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     for (const reason of [
       `the work tree is not clean ${"x".repeat(400)}`,
-      `${leftover}: a real file remains; git worktree remove failed: ${"y".repeat(400)}`,
+      `${leftover}: a real file remains; git worktree remove failed: simulated`,
     ]) {
       const prepared = await waitPrepared([1]);
       prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
@@ -2730,6 +2730,11 @@ test("a late refusal skip line is bounded and names a leftover path", async () =
       expect(line.length).toBeLessThan(340);
       expect(line).toContain(reason.slice(0, 60));
       expect(line).not.toContain("work tree kept");
+      expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+        status: "skipped",
+        skipReason: "worker-model-unavailable",
+        cleanup: { removed: false, reason },
+      });
     }
   } finally {
     errorSpy.mockRestore();

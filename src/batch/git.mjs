@@ -411,24 +411,22 @@ export async function commitsAhead(from, to, cwd, { runner = git } = {}) {
 }
 
 /**
- * The resolved parent of `path` plus its last name, so two forms of one folder compare equal also
- * when the folder is missing. A missing parent resolves through its nearest existing ancestor. A
- * link without a target and every `realpath` error other than ENOENT throw.
+ * Whether a registered path names one of the recorded paths of a work tree. Git can report a path
+ * in another form than the recorded one, such as a resolved /private/var path on macOS or a long
+ * temp path on Windows. The direct forms are compared, then the canonical parent plus the folder
+ * name, because the folder itself can be missing. A candidate that is not a string is skipped.
  */
-export async function canonicalFolder(path) {
-  const parent = dirname(path);
-  const resolved = await realpath(parent).catch(async (err) => {
-    // `lstat` finds a link without a target, which is not a missing name.
-    const missing =
-      err.code === "ENOENT" &&
-      (await lstatRaw(parent).then(
-        () => false,
-        (lstatError) => lstatError.code === "ENOENT",
-      ));
-    if (!missing || dirname(parent) === parent) throw err;
-    return canonicalFolder(parent);
-  });
-  return join(resolved, basename(path));
+export async function sameRecordedWorkTree(entryPath, candidates) {
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    if (samePath(resolve(entryPath), resolve(candidate))) return true;
+    const entryParent = await canonicalPath(dirname(entryPath));
+    const candidateParent = await canonicalPath(dirname(candidate));
+    const entryReal = join(entryParent, basename(entryPath));
+    const candidateReal = join(candidateParent, basename(candidate));
+    if (samePath(entryReal, candidateReal)) return true;
+  }
+  return false;
 }
 
 /**
@@ -437,8 +435,8 @@ export async function canonicalFolder(path) {
  * command, the registration is read, also when the directory is gone. The result is `removed` only
  * when the directory is gone and Git no longer lists it. A listed work tree and an unknown
  * registration state delete nothing. The reason states the result first and the Git error last,
- * with secret environment values redacted. `runner`, `readRegistrations`, and `removeDirectory`
- * are test seams.
+ * with secret environment values redacted. `identity.canonicalPath` is the canonical path recorded
+ * while the folder existed. `runner`, `readRegistrations`, and `removeDirectory` are test seams.
  * @returns {Promise<{ removed: boolean, reason: string | null }>}
  */
 export async function removeWorkTree(
@@ -476,8 +474,7 @@ async function removeAfterFailure(repo, workTree, identity, seams) {
   let listed;
   try {
     missing = (await pathIdentity(workTree)) === null;
-    // Both reads throw, so an unresolved path never reads as an unlisted one.
-    const folder = await canonicalFolder(workTree);
+    // `realpath` throws, so an unresolved present directory never reads as an unlisted one.
     const real = missing ? null : await realpath(workTree);
     const found = await findRegisteredWorkTrees(repo, real, seams);
     if (found.reason !== null) return unknown(found.reason);
@@ -485,9 +482,7 @@ async function removeAfterFailure(repo, workTree, identity, seams) {
     if (found.entries.length === 0) return unknown("the work tree list named no work tree");
     listed = found.own?.length > 0;
     for (const entry of found.entries) {
-      // An unreadable unrelated entry keeps its own form and does not end the read.
-      const other = await canonicalFolder(entry.path).catch(() => resolve(entry.path));
-      listed ||= samePath(other, folder);
+      listed ||= await sameRecordedWorkTree(entry.path, [workTree, identity.canonicalPath]);
     }
   } catch (err) {
     return unknown(err.message);
