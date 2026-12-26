@@ -1268,8 +1268,10 @@ test.each([
   if (count > 0) expect(warnings[0]).toMatch(/canceled read: timed out/);
 });
 
-// A reservation through the real `git()`. Each command in `canceled` exits 0 after a cancel.
-function canceledReservation(canceled, { abort = new AbortController() } = {}) {
+// A reservation through the real `git()`. Each command in `canceled` ends with `exitCode` after a
+// cancel.
+function canceledReservation(canceled, exitCode = 0) {
+  const abort = new AbortController();
   const gitRun = (args, cwd, options) =>
     git(args, cwd, {
       ...options,
@@ -1284,7 +1286,12 @@ function canceledReservation(canceled, { abort = new AbortController() } = {}) {
           remote: ORIGIN_URL,
         }[command];
         const isCanceled = canceled.includes(key);
-        return { exitCode: 0, stdout: stdout ?? "", stderr: "", isCanceled };
+        return {
+          exitCode: isCanceled ? exitCode : 0,
+          stdout: stdout ?? "",
+          stderr: "",
+          isCanceled,
+        };
       },
     });
   return reserveAdrNumbers({
@@ -1305,15 +1312,14 @@ test("a canceled reservation read through git() stays a cancel", async () => {
 });
 
 // Issue #2662: a canceled ref delete warns `canceled`. The late-read case covers only a timeout.
-test("a canceled temporary ref delete is warned as canceled", async () => {
+test.each([0, 1])("a canceled ref delete with exit %s is warned as canceled", async (exitCode) => {
   const lines = [];
   const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
     lines.push(args.map(String).join(" "));
   });
   try {
-    await expect(canceledReservation(["fork-fetch", "update-ref"])).rejects.toMatchObject({
-      isCanceled: true,
-    });
+    const reservation = canceledReservation(["fork-fetch", "update-ref"], exitCode);
+    await expect(reservation).rejects.toMatchObject({ isCanceled: true });
   } finally {
     spy.mockRestore();
   }

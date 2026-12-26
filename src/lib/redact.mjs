@@ -1,7 +1,7 @@
 // ADRs 0017 and 0361. Redaction of secret-named environment values, shared by the
 // command text, the output tail, and every error text that a CLI entry point prints.
-// Only an environment value this long is redacted; a shorter one would match
-// ordinary words and ruin the tail.
+// Only an environment value this long is redacted, because a shorter one matches
+// ordinary words and ruins the tail.
 const MIN_SECRET_LENGTH = 8;
 const SECRET_NAME = /token|secret|passw|key|credential|auth/i;
 // Whole name segments only (ADR 0327): a substring match would take in names such as `PATH`.
@@ -60,12 +60,16 @@ function uncovered(hits, cover) {
 
 /**
  * Merged hits in `text`, sorted by start. A merged hit lists its patterns' names. A `trimmed` hit
- * inside `complete` hits adds no name (ADR 0361).
+ * whose every character lies in `complete` hits or `markers` is dropped (ADR 0361).
  */
-function findRuns(text, { complete, trimmed }) {
+function findRuns(text, { complete, trimmed, markers }) {
   const full = findHits(text, complete);
-  const hits = [...full, ...uncovered(findHits(text, trimmed), full)];
-  hits.sort((a, b) => a.start - b.start);
+  let partial = findHits(text, trimmed);
+  if (partial.length > 0) {
+    const cover = [...full, ...findHits(text, markers)].sort((a, b) => a.start - b.start);
+    partial = uncovered(partial, cover);
+  }
+  const hits = [...full, ...partial].sort((a, b) => a.start - b.start);
   const runs = [];
   for (const hit of hits) {
     const last = runs.at(-1);
@@ -129,21 +133,23 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
     }
   }
   // ADR 0361: a caller can trim text, so a value that ends in a line break also matches without its
-  // outer white space. `findRuns` gives such a hit inside a complete value no name, so no variable
-  // loses its marker. A form that a marker holds is not added.
-  const markerNames = [...new Set(owners.values())];
+  // outer white space. `findRuns` drops such a hit inside a complete value or a marker, so no variable
+  // loses its marker and a present marker stays.
   const trimmedOwners = new Map();
   for (const [name, value] of endsInBreak) {
     if (value.length < MIN_SECRET_LENGTH) continue;
     for (const form of formsOf(value)) {
-      const held = markerNames.some((other) => `[redacted:${other}]`.includes(form));
-      if (!held && !trimmedOwners.has(form)) {
+      if (!trimmedOwners.has(form)) {
         trimmedOwners.set(form, name);
       }
     }
   }
   const toPatterns = (map) => [...map].map(([form, name]) => ({ name, text: form }));
-  const patterns = { complete: toPatterns(owners), trimmed: toPatterns(trimmedOwners) };
+  const patterns = {
+    complete: toPatterns(owners),
+    trimmed: toPatterns(trimmedOwners),
+    markers: [...new Set(owners.values())].map((name) => ({ name, text: `[redacted:${name}]` })),
+  };
   const formsByLength = new Map();
   for (const form of owners.keys()) {
     formsByLength.set(form.length, (formsByLength.get(form.length) ?? new Set()).add(form));

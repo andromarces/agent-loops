@@ -731,3 +731,27 @@ test("a value with no final line break is not trimmed", () => {
   const env = { SYNTH_TOKEN: `  ${TRIMMED}  ` };
   expect(redactEnvSecrets(`x ${TRIMMED} y`, env) === `x ${TRIMMED} y`).toBe(true);
 });
+
+const MARKED = {
+  APP_AUTH_MODE: "production\n",
+  service_production_token: "synthetic-other-value",
+};
+
+// ADR 0361: a marker that holds a trimmed value does not hide that value elsewhere. No other test crosses them.
+test.each([
+  ["ordinary text", "a production b", "a [redacted:APP_AUTH_MODE] b"],
+  [
+    "the marker of the other variable",
+    "a [redacted:service_production_token] b",
+    "a [redacted:service_production_token] b",
+  ],
+  [
+    "both in one text",
+    "[redacted:service_production_token] production synthetic-other-value",
+    "[redacted:service_production_token] [redacted:APP_AUTH_MODE] [redacted:service_production_token]",
+  ],
+])("a trimmed secret value and a marker that holds it: %s", (_name, input, expected) => {
+  const out = redactEnvSecrets(input, MARKED);
+  expect(out === expected).toBe(true);
+  expect(redactEnvSecrets(out, MARKED) === out).toBe(true);
+});

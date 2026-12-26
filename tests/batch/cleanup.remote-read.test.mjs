@@ -552,3 +552,20 @@ test("the remote read reason holds no secret that ends in a line break", async (
     vi.unstubAllEnvs();
   }
 });
+
+// Issue #2662: a canceled read with stderr names the cancel. The exit 0 rows hold no stderr line.
+test.each([
+  [128, "the remote read failed: canceled: fatal: injected"],
+  [0, "the remote read failed: canceled"],
+])("a canceled read with exit %s and stderr names the cancel", async (exitCode, reason) => {
+  remoteRead.replies = {
+    "ls-remote": [{ ...ended(exitCode, { stderr: "fatal: injected" }), isCanceled: true }],
+  };
+  remoteRead.registered = true;
+  try {
+    expect((await runCleanup({ runner: stateRunner([]) })).reason).toBe(reason);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+  }
+});

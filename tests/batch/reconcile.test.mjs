@@ -1692,3 +1692,29 @@ test("a failed read reason holds no secret that ends in a line break", async () 
     vi.unstubAllEnvs();
   }
 });
+
+// Issue #2662: the read reason names a cancel and holds no secret. No other test cancels this read.
+test.each([
+  [128, "the work tree read failed: canceled: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]", false],
+  [0, "the work tree read failed: canceled", false],
+  [128, "the work tree read failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]", true],
+  [0, "the work tree read failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]", true],
+])("a canceled state read with exit %s gives %s", async (exitCode, reason, timedOut) => {
+  const secret = "synthetic-2662-canceled-value";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
+  try {
+    const head = [exitCode, "", `fatal: ${secret}`, timedOut, true];
+    const result = await reconcileLoop({
+      loop: loop(),
+      repo: "C:\\repo",
+      base: "main",
+      gh: ghReplies(),
+      deps: deps(baseGit(HEAD, { '["rev-parse","HEAD"]': head })),
+    });
+
+    expect(result.reason.includes(secret)).toBe(false);
+    expect(result.reason === reason).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

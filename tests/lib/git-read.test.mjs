@@ -183,6 +183,7 @@ test.each([
   [{ exitCode: 128, stderr: "fatal: bad\n" }, "exit 128: fatal: bad"],
   [{ exitCode: 0, timedOut: true, stderr: "" }, "timed out"],
   [{ exitCode: undefined, stderr: "" }, "ended with no exit code"],
+  // Issue #2662: a canceled read says so, also with exit 0, and a timeout wins. No other row cancels.
   [{ exitCode: 0, isCanceled: true, stderr: "" }, "was canceled"],
   [{ exitCode: undefined, isCanceled: true, stderr: "" }, "was canceled"],
   [{ exitCode: 0, isCanceled: true, timedOut: true, stderr: "" }, "timed out"],

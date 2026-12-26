@@ -10,7 +10,6 @@ import {
   findRegisteredWorkTrees,
   git,
   gitOrThrow,
-  isFailedRead,
   identityEqual,
   pathIdentity,
   readRegisteredWorkTrees,
@@ -221,8 +220,9 @@ export async function readAuditCheckoutAfterReview(workTree, revision, { runner,
 function checkoutState(state, revision) {
   const head = readResult(state.head);
   const status = readResult(state.status);
-  const headExit = state.head.exitCode === 0;
-  const statusExit = state.status.exitCode === 0;
+  // A canceled read proves nothing, so its output is not read.
+  const headExit = state.head.exitCode === 0 && state.head.isCanceled !== true;
+  const statusExit = state.status.exitCode === 0 && state.status.isCanceled !== true;
   const headOk = headExit && state.head.stdout !== "";
   const statusOk = statusExit;
   // A proven change wins over a failed read, even when the other command failed.
@@ -232,8 +232,8 @@ function checkoutState(state, revision) {
   if (statusExit && state.status.stdout !== "") {
     return { kind: "dirty", paths: countPorcelainPaths(state.status.stdout) };
   }
-  // A timed-out or canceled read can report exit 0.
-  if (!headOk || !statusOk || [state.head, state.status].some(isFailedRead)) {
+  const timedOut = state.head.timedOut === true || state.status.timedOut === true;
+  if (!headOk || !statusOk || timedOut) {
     return {
       kind: "failed",
       // The start of the read's first Git command, for the capture window of the caller.

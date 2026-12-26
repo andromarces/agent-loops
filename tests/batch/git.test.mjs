@@ -1292,9 +1292,15 @@ test("a canceled call keeps its stderr and yields to a timeout", async () => {
     gitOrThrow(["status"], "work-tree", { runner: async () => canceled(reply) });
 
   await expect(run({ exitCode: 128, stderr: "fatal: injected" })).rejects.toMatchObject({
-    message: "git status failed: fatal: injected",
+    message: "git status failed: canceled: fatal: injected",
     isCanceled: true,
   });
+  await expect(run({ stderr: "fatal: injected" })).rejects.toMatchObject({
+    message: "git status failed: canceled",
+  });
+  await expect(run({ exitCode: 128, stderr: "fatal: late", timedOut: true })).rejects.toThrow(
+    "git status failed: fatal: late",
+  );
   await expect(run({ timedOut: true })).rejects.toThrow("git status failed: timed out");
 });
 
@@ -1361,3 +1367,25 @@ test.each(["\n", "\r\n", "\n\n\n"])(
     }
   },
 );
+
+// Issue #2662: a thrown Git error holds no secret. No other test reads the error of a failed call.
+test.each([
+  ["a completed", {}, "git status failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]"],
+  [
+    "a canceled",
+    { isCanceled: true },
+    "git status failed: canceled: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]",
+  ],
+])("%s Git error holds no secret", async (_name, reply, message) => {
+  const secret = "synthetic-2662-error-value";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
+  try {
+    const runner = async () => ({ ...GOOD, exitCode: 128, stderr: `fatal: ${secret}`, ...reply });
+    const error = await gitOrThrow(["status"], "work-tree", { runner }).catch((caught) => caught);
+
+    expect(error.message.includes(secret)).toBe(false);
+    expect(error.message === message).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

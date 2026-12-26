@@ -61,13 +61,15 @@ export async function git(
 }
 
 /**
- * The cause of a failed Git call. A timed-out or canceled call never names exit 0 or a missing exit
- * code. A timeout wins over a cancel.
+ * The cause of a failed Git call, with secret environment values in stderr redacted. A timed-out or
+ * canceled call never names exit 0 or a missing exit code. A canceled call names the cancel, and a
+ * timeout wins over it.
  */
 export function gitFailureDetail({ exitCode, stderr, timedOut, isCanceled }) {
-  if (timedOut === true && (exitCode === 0 || !stderr)) return "timed out";
-  if (isCanceled === true && (exitCode === 0 || !stderr)) return "canceled";
-  return stderr || `exit ${exitCode}`;
+  const text = stderr ? redactEnvSecrets(stderr) : "";
+  if (timedOut === true) return exitCode === 0 || !text ? "timed out" : text;
+  if (isCanceled === true) return exitCode === 0 || !text ? "canceled" : `canceled: ${text}`;
+  return text || `exit ${exitCode}`;
 }
 
 /**

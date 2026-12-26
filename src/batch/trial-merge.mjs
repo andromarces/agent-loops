@@ -149,21 +149,19 @@ async function conflictedPaths(workTree, runner) {
     : { paths: result.stdout.split("\0").filter(Boolean), error: null };
 }
 
-/** The failure text of one Git result, redacted, because a batch report holds it. */
+/** The failure text of one Git result. */
 function gitError(noun, result) {
-  return redactEnvSecrets("git " + noun + " failed: " + gitFailureDetail(result));
+  return "git " + noun + " failed: " + gitFailureDetail(result);
 }
 
 /**
- * Merges the group heads in manifest order. Returns the merge entries and whether every head merged
- * cleanly. A conflict runs `merge --abort` and continues with the next head, unless that abort
- * timed out. A failed, timed-out, or canceled fetch or head read records an error for that head and
- * merges nothing for it.
- *
- * A timed-out or canceled merge is not a conflict. It is recorded as an error, as is a failed read
- * of the conflicted paths, and `merge --abort` runs after each. The abort does not undo a merge
- * that committed. A timed-out or canceled merge or a timed-out merge abort can leave a commit, a
- * lock, or a half-merged index. After one, each later head records an error and is not merged.
+ * Merges the group heads in manifest order, and returns the entries and whether every head merged
+ * cleanly. A failed, timed-out, or canceled fetch or head read records an error and merges nothing
+ * for that head. A conflict runs `merge --abort` and continues with the next head. A timed-out or
+ * canceled merge is an error, not a conflict, and so is a failed read of the conflicted paths.
+ * `merge --abort` follows each of these, but it does not undo a merge that committed. A timed-out or
+ * canceled merge or timed-out abort can leave a commit, lock, or half-merged index, so each later
+ * head records an error unmerged.
  */
 async function mergeHeads({ workTree, order, signal, label, runner, headRunner }) {
   const merges = [];

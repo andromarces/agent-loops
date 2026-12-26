@@ -25,12 +25,13 @@ A caller can trim a child text before it redacts it. The batch `git()` call trim
 1. **A second form.** For a secret-named value that ends in LF or CR, the redaction also matches the value without its leading and trailing white space. The JSON-escaped form of that text matches too. The complete value still matches.
 2. **The minimum applies to the matched text.** A second form shorter than 8 characters is not matched.
 3. **Complete values come first.** A second form inside a complete value adds no name to its marker. The first variable in the environment owns a second form that two values share.
-4. **A marker is not a secret.** A second form that the marker of a secret-named variable holds is not added.
+4. **A marker is not a secret.** A second-form match inside a literal `[redacted:NAME]` marker that this redaction can write is ignored. So is a match that complete values and such markers cover together. The same text elsewhere is masked.
 
 ## Consequences
 
-- Each caller of the shared redaction that trims a text is covered.
+- A caller of the shared redaction that trims a text is covered for a value that ends in a line break.
 - A common word with a final line break in a secret-named variable also masks that word. This is the over-redaction trade-off that ADR 0017 accepts.
+- A present marker stays, also when it holds such a word, so a second redaction returns the same text.
 - A value with no final line break gets no second form.
 - A multi-line value that a caller cuts to one line stays unmatched, unless that caller redacts before the cut.
 
@@ -46,6 +47,7 @@ Andro Marces
 ## Links
 
 - [Issue #2662: Keep the cancel and redact before the trim in batch git()](https://github.com/andromarces/agent-loops/issues/2662)
+- [PR #2673](https://github.com/andromarces/agent-loops/pull/2673)
 - Implementation: `redactEnvSecrets` in `src/lib/redact.mjs`
 - Test: `tests/lib/redact.test.mjs`
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)

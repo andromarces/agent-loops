@@ -362,6 +362,7 @@ test("a failed listing records a cleanup error", async () => {
     ],
     [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: true }), "timed out"],
     [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }), "named no work tree"],
+    // Issue #2662: a canceled listing is no answer, also with exit 0 and output. No other case cancels.
     [
       async () => ({ exitCode: 0, stdout: "worktree /repo\n", stderr: "", isCanceled: true }),
       "git worktree list failed: canceled",

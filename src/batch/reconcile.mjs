@@ -12,6 +12,7 @@ import {
   commitsAhead,
   fetchBranchArgs,
   git as gitRead,
+  gitFailureDetail,
   identityEqual,
   isAncestor,
   isFailedRead,
@@ -233,7 +234,12 @@ async function reconcileLoopCore({
     const reads = await readWorkTreeGitState(workTree.path, { runner: git });
     const { branch, head, status } = reads;
     if ([branch, head, status].some(isFailedRead)) {
-      throw new Error(branch.stderr || head.stderr || status.stderr || "a Git read failed");
+      const canceled = [branch, head, status].find((read) => read.isCanceled && !read.timedOut);
+      throw new Error(
+        canceled
+          ? gitFailureDetail(canceled)
+          : branch.stderr || head.stderr || status.stderr || "a Git read failed",
+      );
     }
     state = { branch: branch.stdout, head: head.stdout, clean: status.stdout === "" };
   } catch (err) {
