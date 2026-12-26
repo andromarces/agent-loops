@@ -6,7 +6,7 @@ const MIN_SECRET_LENGTH = 8;
 const SECRET_NAME = /token|secret|passw|key|credential|auth/i;
 // Whole name segments only (ADR 0327): a substring match would take in names such as `PATH`.
 const SECRET_SEGMENT =
-  /(?<![\p{L}\p{N}])(?:pat|pass|passphrase|pw|creds|jwt|cookie|dsn|bearer|connection_string)(?![\p{L}\p{N}])/iu;
+  /(?<![\p{L}\p{Nd}])(?:pat|pass|passphrase|pw|creds|jwt|cookie|dsn|bearer|connection_string)(?![\p{L}\p{Nd}])/iu;
 // Shorter than MIN_SECRET_LENGTH, so it cannot hold a value, and it replaces a match that is longer.
 const SHRINK_MARKER = "[*]";
 // Scans of the text: the first on the input, then one for each marker that can form a value.

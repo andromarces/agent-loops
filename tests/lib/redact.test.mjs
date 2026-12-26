@@ -581,6 +581,7 @@ test.each([
   "Gh_Pat",
   "GITHUB-PAT",
   "github.pat.value",
+  "GITHUB\u00bdPAT",
 ])("a value named with a PAT segment is redacted: %s", (name) => {
   expect(redactOne(name)).toBe(`a [redacted:${name}] b`);
 });
