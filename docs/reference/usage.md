@@ -25,6 +25,8 @@ A value flag also accepts the inline form `--flag=value`, for example
 the inline form. This applies to every flag, including `--harness` for
 `install` and `uninstall`.
 
+A Claude orchestrator or reviewer runs in plan mode, where Claude Code runs Sonnet for the `--orchestrator-model` or `--reviewer-model` alias `haiku` (tested with Claude Code 2.1.358). The full model id keeps Haiku, for example `claude-haiku-5-5`, and the id changes with each release.
+
 `--fallback-worker-model <model>` names the model the worker switches to after two worker turns in a row end by `--timeout`. It keeps the worker CLI and effort, starts a new worker session with the init task and a short note to read `git status` and `git diff` first and keep the timed-out turns' uncommitted edits, and records the fallback in the transcript worker role. It is validated like `--worker-model`, including the shared same-model and OpenCode variant/effort checks. Any other worker result resets the timeout count, a reviewer turn neither counts nor resets it, and a switch resets it. A non-empty `mainWorkTreeChanged` or no remaining step prevents the switch. Without the flag, or when no usable fallback remains, the run changes no model or session; a timeout records no refused model. The child reports a streak of two or more to its batch supervisor over Node IPC, which prints one progress line per count and sends one desktop notification at count 2.
 
 ## Host sleep

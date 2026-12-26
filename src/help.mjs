@@ -446,7 +446,8 @@ Options:
   --<role>-model, the adapter passes no --model and OpenCode selects its own
   default, which varies by machine. An explicit --<role>-model passes through,
   and --<role>-effort applies to it as <model>#<effort>. An effort without a
-  model is rejected.
+  model is rejected. For a Claude orchestrator or reviewer, haiku runs Sonnet
+  (plan mode); a full model id keeps Haiku.
 
   --cwd <directory>             Working directory for the agents. Must be inside a Git work tree. Defaults to current directory.
   --task <text>                 Task description. Required, unless --task-file is given.
