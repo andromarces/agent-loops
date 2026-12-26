@@ -101,21 +101,22 @@ test.each([
 });
 
 // Usefulness: #2586 both spellings count: a link named a\b, and a link into a backslash directory.
-test.each([
+for (const [name, targetName, linkName] of [
   ["a link named a\\b", "store", "a\\b"],
   ["a link into a backslash directory", "a\\b", "link"],
-])("install refuses %s", async (_name, targetName, linkName) => {
-  if (WINDOWS) return;
-  const base = await tempDir();
-  await mkdir(join(base, targetName));
-  const link = join(base, linkName);
-  await symlink(join(base, targetName), link, "dir");
-  const { parent, home } = await emptyHome();
-  await expect(
-    install({ harnesses: ["opencode"], home, packageRoot: link, platform: "linux" }),
-  ).rejects.toThrow("or its real path holds a backslash");
-  expect(await readdir(parent)).toEqual([]);
-});
+]) {
+  test.skipIf(WINDOWS)(`install refuses ${name}`, async () => {
+    const base = await tempDir();
+    await mkdir(join(base, targetName));
+    const link = join(base, linkName);
+    await symlink(join(base, targetName), link, "dir");
+    const { parent, home } = await emptyHome();
+    await expect(
+      install({ harnesses: ["opencode"], home, packageRoot: link, platform: "linux" }),
+    ).rejects.toThrow("or its real path holds a backslash");
+    expect(await readdir(parent)).toEqual([]);
+  });
+}
 
 // Usefulness: #2586 the refusal is limited to the OpenCode harness.
 test.skipIf(WINDOWS)("the other harnesses still install from a backslash root", async () => {
@@ -138,16 +139,20 @@ test("no refusal for darwin, win32, or a Linux root with no backslash", () => {
 });
 
 // Usefulness: #2586 the same controls through install, which writes the plugin.
-test.each([
+for (const [platform, name] of [
   ["darwin", "a\\b"],
   ["linux", "plain"],
-])("install for %s writes the plugin from the root %s", async (platform, name) => {
-  if (WINDOWS) return;
-  const root = await packageRoot(name);
-  const { home } = await emptyHome();
-  await install({ harnesses: ["opencode"], home, packageRoot: root, platform });
-  expect(existsSync(join(home, PLUGIN))).toBe(true);
-});
+]) {
+  test.skipIf(WINDOWS)(
+    `install for ${platform} writes the plugin from the root ${name}`,
+    async () => {
+      const root = await packageRoot(name);
+      const { home } = await emptyHome();
+      await install({ harnesses: ["opencode"], home, packageRoot: root, platform });
+      expect(existsSync(join(home, PLUGIN))).toBe(true);
+    },
+  );
+}
 
 // Usefulness: #2586 an install that exists from a backslash root can still be removed.
 test.skipIf(WINDOWS)("uninstall removes an earlier plugin from a backslash root", async () => {

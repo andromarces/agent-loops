@@ -7,7 +7,8 @@ import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { populateStore, runInstalledLink } from "./install-helpers.mjs";
 
 const paths = [];
-// Only macOS has a root alias for OpenCode; Linux refuses that harness from a backslash root.
+// Only macOS has a root alias for OpenCode. Linux and each other platform with no alias form
+// refuse that harness from a backslash root.
 const OPENCODE_ALIAS = process.platform === "darwin";
 const HARNESSES = ["claude", "codex", ...(OPENCODE_ALIAS ? ["opencode"] : [])];
 

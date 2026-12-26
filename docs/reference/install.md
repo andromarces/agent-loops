@@ -127,11 +127,12 @@ directory name is preserved: a run of two or more backslashes is doubled in the
 shell commands, and the plugin string escapes each backslash.
 
 A backslash root runs the generated hook commands through a CommonJS bootstrap. On macOS
-the OpenCode plugin imports the package through a backslash-free root alias. On Linux,
-`install` refuses the OpenCode harness when the package root or its real path holds a
-backslash, because OpenCode cannot load the plugin from such a root. The refusal also
-covers `--dry-run`, and it happens before any write of any harness. Move the package to a
-path with no backslash, or select the other harnesses. `uninstall` still removes an
+the OpenCode plugin imports the package through a backslash-free root alias. On Linux and
+on each other platform with no alias form, which is every platform except macOS and
+Windows, `install` refuses the OpenCode harness when the package root or its real path
+holds a backslash, because OpenCode cannot load the plugin from such a root. The refusal
+also covers `--dry-run`, and it happens before any write of any harness. Move the package
+to a path with no backslash, or select the other harnesses. `uninstall` still removes an
 OpenCode install from such a root. See
 [ADR 0254](https://github.com/andromarces/agent-loops/blob/main/adr/0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md)
 and

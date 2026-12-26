@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0254: Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md). The replaced part is the promise of an OpenCode plugin target from a backslash package root on Linux: the Linux side of decision 4, its share of decisions 3 and 6 and of the Consequences, and alternative 1 for that harness and platform. Every other decision, consequence, and alternative of ADR 0254 stays in force.
+This ADR partially supersedes [ADR 0254: Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md). The replaced part is the promise of an OpenCode plugin target from a backslash package root on Linux and on each other platform with no alias form, which is every platform except macOS and Windows: the side of decision 4 for those platforms, its share of decisions 3 and 6 and of the Consequences, and alternative 1 for that harness on those platforms. Every other decision, consequence, and alternative of ADR 0254 stays in force.
 
 ## Date
 
@@ -14,7 +14,7 @@ This ADR partially supersedes [ADR 0254: Load a backslash package root through a
 
 ## Context
 
-With OpenCode `v2.6.7` on Linux, the plugin did not load from a backslash package root through `/proc/self/fd`, so it denied no edit. The record is in ADR 0254. A working Linux form would be a third load form, after the plain `file:` URL and the macOS `/.vol` alias. Issue #2586 asks for a load or a refusal.
+With OpenCode `v2.6.7` on Linux, the plugin did not load from a backslash package root through `/proc/self/fd`, so it denied no edit. The record is in ADR 0254. Linux is the supported case. Each other platform with no alias form, which is every platform except macOS and Windows, is in the same scope. A working form for those platforms would be a third load form, after the plain `file:` URL and the macOS `/.vol` alias. Issue #2586 asks for a load or a refusal.
 
 ## Decision
 
@@ -27,14 +27,14 @@ The reason for the refusal is the cost of a third load form for a rare root.
 
 ## Consequences
 
-- A user with a backslash package root on Linux gets no OpenCode guard and a clear error.
+- A user with a backslash package root on Linux or on another platform with no alias form gets no OpenCode guard and a clear error.
 - The other harnesses install from such a root.
-- A plugin file that exists on Linux from such a root stays until `uninstall` removes it, and it does not load.
+- A plugin file that an earlier install wrote from such a root on those platforms stays until `uninstall` removes it, or until a later OpenCode install from a package root with no backslash replaces it. That install replaces the file only when the manifest owns it and it is unchanged. On Linux, the file does not load while it stays.
 - A root with no backslash, macOS, and Windows render the same targets, except that the macOS bootstrap plugin holds no Linux branch.
 
 ## Alternatives
 
-1. **Add a Linux load form.** Not taken. It costs a third load form for a rare root.
+1. **Add a load form for those platforms.** Not taken. It costs a third load form for a rare root.
 2. **Render the plugin and warn.** Not taken. The guard would deny no edit.
 
 ## Authors
