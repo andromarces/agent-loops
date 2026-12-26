@@ -37,6 +37,10 @@ Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-li
 - Decision 5's two `pre-push` checks. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pre-push` also runs `pnpm exec markdownlint-cli2`.
 - The consequence that one config file and one devDependency replace five devDependencies and two config files. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `.markdownlint-cli2.mjs` is a second config file and `markdownlint-cli2` a second devDependency.
 
+Partially superseded by [ADR 0369: Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md). The superseded part is:
+
+- Decision 5's rule that `pre-commit` runs plain `vp staged` and formats. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook runs `vp staged --no-stash`, and only checks a commit with a partly staged file.
+
 Every other decision and consequence stays in force.
 
 ## Date

@@ -26,9 +26,18 @@ depends on, then runs `pnpm install`. `tests/pnpm-workspace.overrides.test.mjs` 
 
 Development uses pnpm and the repository Git hooks. The dev toolchain is
 Vite+ (`vite-plus`), which needs the Node range in [Requirements](install.md#requirements).
-The `pre-commit` hook runs `vp staged`, which needs Node 24.11.0 or later, and
-Git 2.32.0 or later. Every script runs the
-project-local `vp`, so no global `vp` install is needed. User-scope integrations
+
+The `pre-commit` hook runs `vp staged --no-stash`, which needs Node 24.11.0 or
+later, and Git 2.32.0 or later. It writes no Git stash entry
+([ADR 0369](https://github.com/andromarces/agent-loops/blob/main/adr/0369-run-the-pre-commit-hook-with-no-backup-stash.md)).
+It formats the staged files. When a staged file also has an unstaged change, it
+only checks them: format each reported file, stage it, and commit again. A
+stopped hook can leave unstaged edits only in
+`lint-staged/<id>/unstaged.patch` under the directory that
+`git rev-parse --git-dir` prints. Run `git apply <patch>` to restore them.
+
+Every script runs the project-local `vp`, so no global `vp` install is needed.
+User-scope integrations
 point at the package location, so a clone registers its own copy with `npm link`
 before `agent-loop install`:
 

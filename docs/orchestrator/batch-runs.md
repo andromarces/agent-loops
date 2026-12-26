@@ -42,6 +42,10 @@ After a batch ends, list each loop's `report.summary` items: `deferred`, `notDon
 
 Open no issue for one of these items unless the user asks. On that request, dispatch a worker to check each item for a duplicate issue before it opens one.
 
+After a batch ends, run `git stash list --format='%H %gd %gs'` in the repository of the batch. For each entry whose subject holds `lint-staged automatic backup`, run `git diff --raw --no-abbrev --no-renames <hash>^1 <hash>`. Run the same command with `<hash>^2` as the last argument. For each new blob of both outputs, run `git log --oneline --find-object=<blob> <loop branches>`. A zero blob is a deletion: count it as a file with no commit.
+
+When each blob has a commit, report the entry and those commits, and request approval for a drop. Otherwise, report the entry and each file with no commit, and keep the entry. Drop no entry without the user's approval. Before an approved drop, read the list again and take the `stash@{n}` of the same hash.
+
 ## Selecting issues for a batch
 
 A batch task that excludes issues with open PRs reads the open PRs before it selects. The list command defaults to 30 entries, so pass a limit at least as large as the open PR count. `--limit 1000` covers every open PR of a repository with 1000 or fewer:
