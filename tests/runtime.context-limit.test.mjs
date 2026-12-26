@@ -392,3 +392,62 @@ test("an orchestrator launch failure stores a zero prompt-byte sum", async () =>
   expect(orchestratorRole.sessionId).toBeNull();
   expect(orchestratorRole.sessionPromptBytes).toBe(0);
 });
+
+const RUN_WORKER = JSON.stringify({ action: "run_worker", prompt: "work" });
+
+// Usefulness: verifies the headless session-id hook, which writes the transcript, sees the counted sum.
+test("the headless session id hook sees the bytes of the prompt that is about to run", async () => {
+  const roles = {
+    orchestrator: { kind: "orch", sessionId: null },
+    worker: { kind: "work", sessionId: null },
+    reviewer: { kind: "rev", sessionId: null },
+  };
+  let prompt = null;
+  const seen = [];
+  await runLoop({
+    task: "Task hook",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "json",
+    roles,
+    onSessionAssigned: async (name) => seen.push([name, roles[name].sessionPromptBytes]),
+    agents: {
+      orch: {
+        async run(state, text, options) {
+          state.sessionId = "orch-session";
+          prompt = text;
+          await options.onSessionAssigned(state.sessionId);
+          return FINISH;
+        },
+      },
+      work: { async run() {} },
+      rev: { async run() {} },
+    },
+  });
+  expect(seen).toEqual([["orchestrator", Buffer.byteLength(prompt, "utf8")]]);
+});
+
+// Usefulness: verifies the headless path keeps the worker session when the bound's fresh call never runs.
+test("a headless worker call that sends nothing after the byte bound keeps its session", async () => {
+  const worker = { kind: "nope", sessionId: "kept", sessionPromptBytes: 100 };
+  await runLoop({
+    task: "Task unsent",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "json",
+    sessionPromptBytes: 1,
+    roles: {
+      orchestrator: { kind: "orch", sessionId: null },
+      worker,
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: {
+      orch: recordingOrchestrator([RUN_WORKER, FINISH, FINISH]),
+      rev: { async run() {} },
+    },
+  });
+  expect(worker.sessionId).toBe("kept");
+  expect(worker.sessionPromptBytes).toBe(100);
+});

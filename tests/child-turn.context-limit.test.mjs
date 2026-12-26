@@ -15,6 +15,14 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+// The turn directory removal is answered in this process, so no removal child starts per turn.
+vi.mock("../src/lib/exec.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { turnTmpdirRemovalDouble } = await import("./turn-tmpdir-removal-helpers.mjs");
+  return { ...actual, execBounded: turnTmpdirRemovalDouble(actual.execBounded) };
+});
+
+import { defaultAgents } from "../src/agents/index.mjs";
 import { runChild } from "../src/child-turn.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import { CLEAN_REPO_HEAD, cleanRepoGit, createCleanRepoDir } from "./git-helpers.mjs";
@@ -593,3 +601,127 @@ test("the checkpoint keeps an ordinary private absolute path unchanged", async (
   expect(result.status).toBe("ok");
   expect(agent.recorded[1].prompt).toContain(path);
 });
+
+const bytesOf = (...prompts) => prompts.reduce((sum, p) => sum + Buffer.byteLength(p, "utf8"), 0);
+
+const failRecordWrite = async () => {
+  throw new Error("state write failed");
+};
+
+const neverRuns = {
+  async run() {
+    throw new Error("the adapter must not run");
+  },
+};
+
+// Calls that end before the adapter runs, so no prompt is sent.
+const UNSENT = [
+  ["an unsupported agent kind", { kind: "nope" }, {}],
+  [
+    "a failed turn-directory record write",
+    { kind: "fake" },
+    { agents: { fake: { ...neverRuns, privateTmpdir: true } }, onTurnTmpdir: failRecordWrite },
+  ],
+  [
+    "a failed turn-directory record write of the Codex adapter",
+    { kind: "codex" },
+    { agents: { codex: defaultAgents.codex }, onTurnTmpdir: failRecordWrite },
+  ],
+];
+
+const runUnsent = (role, options) =>
+  runChild({ agents: {}, role, roleName: "worker", prompt: "go", cwd: repo, ...options });
+
+const keptRole = (kind) => ({
+  kind,
+  sessionId: "kept",
+  taskSentTo: "kept",
+  sessionPromptBytes: 100,
+});
+
+// Usefulness: verifies a call that ends before the adapter runs adds no bytes to the resumed sum.
+test.each(UNSENT)("%s counts no prompt bytes", async (_name, { kind }, options) => {
+  const role = keptRole(kind);
+  const result = await runUnsent(role, options);
+  expect(result.status).toBe("error");
+  expect(role.sessionPromptBytes).toBe(100);
+});
+
+// Usefulness: verifies an unsent call of the bound's fresh session restores the earlier session and sum.
+test.each(UNSENT)(
+  "%s after the byte bound restores the earlier session",
+  async (_name, { kind }, options) => {
+    const role = keptRole(kind);
+    const result = await runUnsent(role, { ...options, sessionPromptBytes: LIMIT_ONE });
+    expect(result.status).toBe("error");
+    expect(role).toEqual({ ...keptRole(kind), pendingFullRules: false });
+  },
+);
+
+// Usefulness: verifies a failed checkpoint read after the bound restores the session, and keeps absent fields absent.
+test("a failed checkpoint read after the byte bound restores the earlier session", async () => {
+  const role = { kind: "fake", sessionId: "kept", conversationReplaced: true };
+  await runUnsent(role, {
+    agents: { fake: neverRuns },
+    sessionPromptBytes: LIMIT_ONE,
+    lastReport: {
+      get conclusion() {
+        throw new Error("checkpoint read failed");
+      },
+    },
+  });
+  expect(role).toStrictEqual({
+    kind: "fake",
+    sessionId: "kept",
+    conversationReplaced: true,
+    pendingFullRules: true,
+  });
+});
+
+const landIn = (sessionId, end) => (state) => {
+  state.sessionId = sessionId;
+  state.conversationReplaced = true;
+  if (end) throw Object.assign(new Error(end), { isCanceled: end === "canceled" });
+  return REPORT;
+};
+const cancel = () => {
+  throw Object.assign(new Error("canceled"), { isCanceled: true });
+};
+
+// Each row: the role, the replies, and the calls whose prompts the final conversation received.
+const REPLACED_TURNS = [
+  ["a canceled preamble turn", "worker", [landIn("new"), cancel], [0, 1]],
+  ["a canceled task-only reviewer turn", "reviewer", [landIn("new"), cancel], [0, 1]],
+  ["a preamble turn that lands elsewhere", "worker", [landIn("new"), landIn("third")], [1]],
+  [
+    "a canceled preamble turn that lands elsewhere",
+    "worker",
+    [landIn("new"), landIn("third", "canceled")],
+    [1],
+  ],
+  [
+    "a failed preamble turn that lands elsewhere",
+    "worker",
+    [landIn("new"), landIn("third", "failed")],
+    [1],
+  ],
+];
+
+// Usefulness: verifies the sum of a replaced conversation holds every prompt it received and no other.
+test.each(REPLACED_TURNS)(
+  "%s stores the prompts of the final conversation",
+  async (_name, roleName, replies, received) => {
+    const agent = recordingAgent([...replies]);
+    const role = { kind: "fake", sessionId: "old", taskSentTo: "old", sessionPromptBytes: 10000 };
+    await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "go",
+      task: "Do the task.",
+      cwd: repo,
+    }).catch(() => {});
+    expect(agent.recorded).toHaveLength(2);
+    expect(role.sessionPromptBytes).toBe(bytesOf(...received.map((i) => agent.recorded[i].prompt)));
+  },
+);

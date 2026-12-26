@@ -2,12 +2,7 @@ import { defaultAgents } from "./agents/index.mjs";
 import { sameModel } from "./lib/agent-kinds.mjs";
 import { clearChangedRoleSession } from "./lib/continuation.mjs";
 import { WORKER_TIMEOUT_LIMIT } from "./lib/worker-timeout-report.mjs";
-import {
-  byteLength,
-  clearRoleSession,
-  settleSessionPromptBytes,
-  throwIfCanceled,
-} from "./agents/shared.mjs";
+import { clearRoleSession, settleSessionPromptBytes, throwIfCanceled } from "./agents/shared.mjs";
 import { checkpointReport, readCheckpoint } from "./lib/checkpoint.mjs";
 import { checkpointBlock } from "./prompts/rules.mjs";
 import { DEFAULT_MAX_STEPS } from "./lib/args.mjs";
@@ -837,7 +832,7 @@ function createOrchestratorAdapter({
       let pending = carriedReplaced || (knownNew && hasWorkerReport());
       // True when the last call landed in another conversation.
       let landed = false;
-      // The one place that reads the outcome of a call for the mark and the byte sum.
+      // The one place that reads the outcome of a call for the mark. `invoke()` settles the byte sum.
       const send = async (text) => {
         let returned = false;
         try {
@@ -847,7 +842,6 @@ function createOrchestratorAdapter({
         } finally {
           landed = state.conversationReplaced === true;
           delete state.conversationReplaced;
-          if (landed) settleSessionPromptBytes(state, byteLength(text));
           if (returned) pending = landed && text === p && !knownNew;
           else pending ||= landed;
         }

@@ -1000,7 +1000,8 @@ async function setupByteSumRun(replies) {
       startupGuard: { baseline, cwd: repo, root: repo, env: process.env },
       ...options,
     });
-  return { run, prompts, writeHook, removeHook: () => rm(hookFile) };
+  const startupGuard = { baseline, cwd: repo, root: repo, env: process.env };
+  return { run, prompts, writeHook, removeHook: () => rm(hookFile), startupGuard };
 }
 
 const resumedRole = (sessionPromptBytes) => ({
@@ -1084,15 +1085,50 @@ test("a cancel after a refused preamble turn keeps the main prompt bytes as the 
 
 // Usefulness: verifies a refused missing-session rerun adds no bytes to the cleared session sum.
 test("a missing-session rerun that the startup-file check refuses counts no prompt bytes", async () => {
-  const { run, prompts } = await setupByteSumRun([
+  const { run, prompts, startupGuard } = await setupByteSumRun([
     async (state, writeHook) => {
       await writeHook();
       throw Object.assign(new Error("missing session"), { sessionMissing: true });
     },
   ]);
   const role = resumedRole(100);
-  const result = await run(role);
+  // The sum as each startup-file check reads it, before the call it admits or refuses.
+  const atCheck = [];
+  const result = await run(role, {
+    startupGuard: {
+      ...startupGuard,
+      getCopilotSessionIds: () => {
+        atCheck.push(role.sessionPromptBytes);
+        return [];
+      },
+    },
+  });
   expect(result.status).toBe("error");
   expect(prompts).toHaveLength(1);
+  expect(atCheck).toEqual([100, 0]);
   expect(role.sessionPromptBytes).toBe(0);
+});
+
+// Usefulness: verifies a refusal after the byte bound cleared the session restores it, and the next turn applies the bound again.
+test("a startup-file refusal after the byte bound restores the session until a turn is allowed", async () => {
+  const { run, prompts, writeHook, removeHook } = await setupByteSumRun([
+    (state) => {
+      state.sessionId = "fresh";
+      return REPORT;
+    },
+  ]);
+  const role = resumedRole(5000);
+  await writeHook();
+  const refused = await run(role, { sessionPromptBytes: 5000 });
+  expect(refused.status).toBe("error");
+  expect(prompts).toHaveLength(0);
+  expect(role).toEqual({ ...resumedRole(5000), pendingFullRules: false });
+
+  await removeHook();
+  const next = await run(role, { sessionPromptBytes: 5000 });
+  expect(next.status).toBe("ok");
+  expect(prompts[0]).toContain(
+    "The configured session prompt-byte bound started this fresh session.",
+  );
+  expect(role.sessionPromptBytes).toBe(Buffer.byteLength(prompts[0], "utf8"));
 });

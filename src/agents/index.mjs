@@ -72,8 +72,15 @@ export const noShellAgents = new Set(["claude", "copilot", "opencode"]);
  */
 export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
 
-/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onReturn` runs when the adapter has returned, before that check. */
-export async function runAgent(state, prompt, options = {}, agents = defaultAgents, onReturn) {
+/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onStart` runs right before the adapter, after every check of this function. `onReturn` runs when the adapter has returned, before the cancel check. */
+export async function runAgent(
+  state,
+  prompt,
+  options = {},
+  agents = defaultAgents,
+  onReturn,
+  onStart,
+) {
   const kind = normalizeAgent(state.kind);
   const adapter = agents[kind];
 
@@ -81,15 +88,16 @@ export async function runAgent(state, prompt, options = {}, agents = defaultAgen
     throw new Error(`Unsupported agent: ${state.kind}`);
   }
 
+  const run = (runOptions) => {
+    onStart?.();
+    return adapter.run(state, prompt, runOptions);
+  };
   const response = adapter.privateTmpdir
-    ? await withTurnTmpdir(
-        (env) => adapter.run(state, prompt, { ...options, ...(env && { env }) }),
-        {
-          onCreated: options.onTurnTmpdir,
-          onTurnEvidence: options.onTurnEvidence,
-        },
-      )
-    : await adapter.run(state, prompt, options);
+    ? await withTurnTmpdir((env) => run({ ...options, ...(env && { env }) }), {
+        onCreated: options.onTurnTmpdir,
+        onTurnEvidence: options.onTurnEvidence,
+      })
+    : await run(options);
   // The adapter returned, so the conversation has the prompt, whatever follows.
   onReturn?.();
   // A cancel can land after the child exits and before the adapter returns. The adapter then returns
