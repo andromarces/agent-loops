@@ -8,6 +8,10 @@ Partially supersedes [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-withou
 
 Partially supersedes [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) decision 7. A continuation that passes the same-PR compare records no restored `pr-declared` event. Every other part of decision 7 holds.
 
+Partially supersedes [ADR 0106](0106-foreground-batch-scheduling.md), only when the gate read returns `rulesets-unreadable`. This ADR replaces the `--pr` and `--require-ci` flags of a resumed matching pull request in decision 10 step 5, in the matching-pull-request bullet of decision 11, and in acceptance check 11: the attempt gets `--compare-head <n>` and ends through the head compare. It also replaces, for a PR that the batch passes to the child, the required checks of decision 4's completion rule and the consequence that the pull-request declaration and the required-check gate decide completion: the run finishes through the head compare in place of the required checks. This ADR replaces no other part of ADR 0106.
+
+Partially supersedes [ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) decision 4, only when the gate read returns `rulesets-unreadable`. This ADR replaces the sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1. Both flags stay on every other result of the gate read.
+
 ## Date
 
 2026-12-01
@@ -60,6 +64,8 @@ Andro Marces
 - [Pull request #2110](https://github.com/andromarces/agent-loops/pull/2110)
 - Supersedes (partially): [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md)
 - Supersedes (partially): [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md)
+- Supersedes (partially): [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
+- Supersedes (partially): [ADR 0121: Run issue, pull request, and free-text task items in one batch](0121-mix-issue-pull-request-and-task-items-in-one-batch.md)
 - Related: [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md), [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
 - Implementation: `compareHeadFallback` and `childArguments` in `src/batch/worker.mjs`, `startChild` in `src/batch/launch.mjs`, `unreadableGateReason` in `src/lib/checks/ci-gate.mjs`, `refuseDeclaredPrConflict` in `src/lib/gate.mjs`, `readableCompareRefusal` in `src/lib/gate-refusal.mjs`; documented in `docs/reference/batch.md` and `docs/reference/usage.md`
 - [ADR Index](README.md)

@@ -71,42 +71,50 @@ const exit = () => process.exit(130);
  * The listener uses `on`, not `once`: Node removes a `once` listener before it runs, so the execa
  * exit handler finds no SIGINT listener and re-raises the signal before the run sets exit 130 and
  * writes its transcript. ADR 0033 lists what the second SIGINT keeps and drops.
+ *
+ * With `consoleEvents` on Windows, two more events use the same path (ADR 0339). `SIGBREAK`
+ * (Ctrl+Break) counts as a SIGINT. `SIGHUP` (console close) runs the forced steps at once, because
+ * Windows ends the process a few seconds after it.
  * @param {AbortController} controller
- * @param {{ onForceExit?: () => void | Promise<void> }} [options]
- * @returns {() => void} removes the listener; every exit path of the caller must call it
+ * @param {{ onForceExit?: () => void | Promise<void>, cancelFile?: string,
+ *   consoleEvents?: boolean, platform?: NodeJS.Platform }} [options]
+ * @returns {() => void} removes the listeners; every exit path of the caller must call it
  */
 export function cancelOnSigInt(
   controller,
-  { onForceExit, cancelFile = process.env.AGENT_LOOP_CANCEL_FILE } = {},
+  {
+    onForceExit,
+    cancelFile = process.env.AGENT_LOOP_CANCEL_FILE,
+    consoleEvents = false,
+    platform = process.platform,
+  } = {},
 ) {
   const force = new AbortController();
   forceSignals.set(controller.signal, force.signal);
   let deferredExit = null;
-  const onSigInt = () => {
-    if (!controller.signal.aborted) {
-      // Before the abort: the abort kills the group of the child. A descendant that left that group
-      // is found only while the child lives.
-      endCommandTrees();
-      controller.abort();
-      return;
-    }
-    if (deferredExit === null && !force.signal.aborted && evidenceReads.get(force.signal) > 0) {
-      logWarn("second SIGINT: ending the evidence snapshot; exiting with code 130 after the write");
-      force.abort();
-      deferredExit = setTimeout(onSigInt, DEFERRED_EXIT_WAIT_MS);
-      return;
-    }
+  const cancel = () => {
+    // Before the abort: the abort kills the group of the child. A descendant that left that group
+    // is found only while the child lives.
+    endCommandTrees();
+    controller.abort();
+  };
+  // The forced steps. `cause` names the event in the log.
+  const forceExit = (cause) => {
     clearTimeout(deferredExit);
-    logWarn("second SIGINT: ending the child processes and exiting with code 130");
+    logWarn(`${cause}: ending the child processes and exiting with code 130`);
     force.abort();
     endCommandTrees();
     killLiveTrees();
+    // Only a close arrives with a live signal. The abort follows the kill pass, because it starts an
+    // asynchronous kill of the same trees, and precedes `onForceExit`, so the signal is aborted
+    // while the exit waits for a write in flight.
+    controller.abort();
     let pending;
     try {
       pending = onForceExit?.();
     } catch (err) {
       logError(
-        `second SIGINT: the final write failed: ${readProp(err, "code") ?? readableErrorText(err)}`,
+        `${cause}: the final write failed: ${readProp(err, "code") ?? readableErrorText(err)}`,
       );
     }
     if (typeof pending?.then !== "function") {
@@ -125,7 +133,25 @@ export function cancelOnSigInt(
       },
     );
   };
-  process.on("SIGINT", onSigInt);
+  const interrupt = (cause) => {
+    if (!controller.signal.aborted) {
+      cancel();
+      return;
+    }
+    if (deferredExit === null && !force.signal.aborted && evidenceReads.get(force.signal) > 0) {
+      logWarn(`${cause}: ending the evidence snapshot; exiting with code 130 after the write`);
+      force.abort();
+      deferredExit = setTimeout(forceExit, DEFERRED_EXIT_WAIT_MS, cause);
+      return;
+    }
+    forceExit(cause);
+  };
+  const listeners = { SIGINT: () => interrupt("second SIGINT") };
+  if (consoleEvents && platform === "win32") {
+    listeners.SIGBREAK = () => interrupt("SIGBREAK");
+    listeners.SIGHUP = () => forceExit("SIGHUP");
+  }
+  for (const [name, listener] of Object.entries(listeners)) process.on(name, listener);
   let cancelTimer = null;
   if (cancelFile) {
     const onCancelFile = () => {
@@ -137,8 +163,7 @@ export function cancelOnSigInt(
       if (!existsSync(cancelFile)) return;
       clearInterval(cancelTimer);
       cancelTimer = null;
-      endCommandTrees();
-      controller.abort();
+      cancel();
     };
     cancelTimer = setInterval(onCancelFile, 100);
     cancelTimer.unref?.();
@@ -146,7 +171,9 @@ export function cancelOnSigInt(
   }
   return () => {
     if (cancelTimer !== null) clearInterval(cancelTimer);
-    process.removeListener("SIGINT", onSigInt);
+    for (const [name, listener] of Object.entries(listeners)) {
+      process.removeListener(name, listener);
+    }
     // The run finished its writes, so the deferred exit happens now.
     if (deferredExit !== null) {
       clearTimeout(deferredExit);

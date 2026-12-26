@@ -53,8 +53,9 @@ agent-loop install
 
 The prompt lists every harness as a checkbox. Space toggles the highlighted
 harness, Up and Down move the highlight, and Enter confirms. Detected harnesses
-start checked, and a terminal that cannot enter raw mode gets the numbered
-prompt instead.
+start checked. `TERM=dumb`, a standard output that is not a terminal, or a
+terminal that cannot switch raw mode on and off selects the numbered prompt
+instead.
 
 Probe record of the harness prompt, 2026-12-25: Terminal 2.15 on macOS 26.7.3
 build 25G342, GitHub Actions `macos-latest`, Node v26.15.1, commit `140133d6`,
@@ -126,10 +127,18 @@ without these characters, then run `install` again. A backslash in a POSIX
 directory name is preserved: a run of two or more backslashes is doubled in the
 shell commands, and the plugin string escapes each backslash.
 
-A backslash root runs the generated hook commands through a CommonJS bootstrap, and the
-OpenCode plugin imports the package through a backslash-free root alias. With OpenCode
-`v2.6.7` on Linux, that plugin did not load from such a root, so it denied no edit. See
-[ADR 0254](https://github.com/andromarces/agent-loops/blob/main/adr/0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md).
+A backslash root runs the generated hook commands, the batch child, and the turn-directory
+remover through a CommonJS bootstrap. On macOS
+the OpenCode plugin imports the package through a backslash-free root alias. On Linux and
+on each other platform with no alias form, which is every platform except macOS and
+Windows, `install` refuses the OpenCode harness when the package root or its real path
+holds a backslash, because OpenCode cannot load the plugin from such a root. The refusal
+also covers `--dry-run`, and it happens before any write of any harness. Move the package
+to a path with no backslash, or select the other harnesses. `uninstall` still removes an
+OpenCode install from such a root. See
+[ADR 0254](https://github.com/andromarces/agent-loops/blob/main/adr/0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md)
+and
+[ADR 0338](https://github.com/andromarces/agent-loops/blob/main/adr/0338-refuse-the-opencode-harness-from-a-backslash-package-root.md).
 
 ### Preloaded loader in NODE_OPTIONS
 

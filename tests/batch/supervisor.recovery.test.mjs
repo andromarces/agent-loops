@@ -1,8 +1,16 @@
-import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
 import { git, pathIdentity } from "../../src/batch/git.mjs";
+import {
+  applyStopControl,
+  applyTaskControl,
+  createControlRequest,
+  removeControlRequest,
+} from "../../src/batch/controls.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
 import { canonicalPath } from "../../src/lib/canonical-path.mjs";
 import {
   answerDecision,
@@ -19,7 +27,7 @@ import {
   updateLoop,
   updateManifest,
 } from "../../src/batch/store.mjs";
-import { runBatch } from "../../src/batch/supervisor.mjs";
+import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
@@ -2067,54 +2075,6 @@ test("a failure after the child declares a pull request clears the stale undecla
   }
 });
 
-// Usefulness: a success of a resumed child clears the undeclared pull request that an earlier
-// attempt left and the resumed attempt did not repeat, so the checkpoint names only the last
-// attempt's pull request (ADR 0131). Not redundant: no other test succeeds a resumed child over a
-// stored `prUndeclared`.
-test("a success of a resumed child keeps the undeclared field clear", async () => {
-  const prepared = await waitPrepared([1]);
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const first = childDouble({ steps: 1, hold: true });
-  const controller = new AbortController();
-  try {
-    const run = runBatch({
-      prepared,
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn: first.spawn,
-        installSignal: false,
-        signal: controller.signal,
-      },
-    });
-    await waitForLaunch(first);
-    controller.abort();
-    await run;
-    // A record left by an earlier attempt holds an undeclared pull request when the child resumes.
-    const child = childDouble({
-      beforeWrite: () =>
-        updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, prUndeclared: 7 })),
-    });
-    const resumed = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
-    });
-    expect(child.calls).toHaveLength(1);
-    expect(resumed.summary.loops[0]).toMatchObject({
-      status: "succeeded",
-      pr: null,
-      prUndeclared: null,
-    });
-    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({ prUndeclared: null });
-  } finally {
-    await cleanupRepo();
-  }
-});
-
 // Usefulness: a setup-failed loop with no attempt is the one failed loop that batch resume
 // retries, and the retry takes the claim again, reruns setup in the kept work tree, and launches.
 // Not redundant: no other test resumes a failed loop that never reached an attempt.
@@ -4009,5 +3969,777 @@ test("the resume check names a failed branch or head read and launches nothing",
     });
     expect(resumeChild.calls).toHaveLength(0);
     expect(resumed.summary.loops[0]).toMatchObject({ status: "needs-owner", reason });
+  }
+});
+
+// Runs one batch, or one resume of it, until its first child is live, then interrupts it.
+async function interruptedRun({
+  prepared,
+  runsRoot,
+  child,
+  gh = fakeGh(),
+  deps = fakeGitDeps,
+  resume = false,
+}) {
+  const controller = new AbortController();
+  const run = runBatch({
+    prepared: { ...prepared, resume },
+    runsRoot,
+    gh,
+    deps: {
+      ...deps,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      signal: controller.signal,
+    },
+  });
+  await waitForLaunch(child);
+  controller.abort();
+  await run;
+}
+
+function resumeRun({ prepared, runsRoot, child, gh = fakeGh(), deps = fakeGitDeps }) {
+  return runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh,
+    deps: { ...deps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+  });
+}
+
+const interruptedUndeclared = () => childDouble({ steps: 1, undeclared: 42, hold: true });
+
+const TASK_ITEM = {
+  kind: "task",
+  number: null,
+  key: "task-a",
+  text: "do it",
+  mode: "work-first",
+  task: null,
+};
+
+// Usefulness: issue #2584 — every resume of a loop with a recorded undeclared pull request passes
+// --compare-head and keeps the record through an interrupt and a success. Not redundant: no other
+// case resumes such a loop into a child that records no pull request.
+test.each([
+  ["an issue loop", {}, 1, null],
+  ["a queued checkpoint", {}, 1, "queued"],
+  ["a task item", { items: [TASK_ITEM] }, "task-a", null],
+])("%s keeps its undeclared pull request across resumes", async (_name, overrides, key, status) => {
+  const prepared = await waitPrepared([1], overrides);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh({ closingReferences: new Map([[42, [1]]]) });
+  const requeue = async () => {
+    if (status === null) return;
+    await updateLoop(runsRoot, prepared.id, key, (loop) => ({ ...loop, status }));
+  };
+  try {
+    await interruptedRun({ prepared, runsRoot, child: interruptedUndeclared(), gh });
+    await requeue();
+    const second = childDouble({ hold: true });
+    await interruptedRun({ prepared, runsRoot, child: second, gh, resume: true });
+    expect(await readLoop(runsRoot, prepared.id, key)).toMatchObject({
+      status: "interrupted",
+      prUndeclared: 42,
+    });
+    await requeue();
+    const third = childDouble({ compared: 42 });
+    const { summary } = await resumeRun({ prepared, runsRoot, child: third, gh });
+
+    for (const child of [second, third]) {
+      expect(child.calls).toHaveLength(1);
+      expect(valueAfter(child.calls[0].args, "--compare-head")).toBe("42");
+      expect(child.calls[0].args).not.toContain("--pr");
+      expect(child.calls[0].args).not.toContain("--require-ci");
+    }
+    const kept = { status: "succeeded", pr: null, prUndeclared: 42 };
+    expect(summary.loops[0]).toMatchObject(kept);
+    expect(summary.loops[0].partialReasons ?? []).not.toContain("no-pull-request");
+    expect(await readLoop(runsRoot, prepared.id, key)).toMatchObject(kept);
+    expect((await readBatchStatus({ runsRoot, id: prepared.id })).loops[0]).toMatchObject(kept);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — a declared pull request wins over a recorded undeclared number, with
+// readable and with unreadable rulesets. Not redundant: no other case holds both numbers.
+test.each([
+  ["readable", false, ["--pr", "7"]],
+  ["unreadable", true, ["--compare-head", "7"]],
+])(
+  "a resumed declared pull request keeps its argv with %s rulesets",
+  async (_name, rulesetsUnreadable, [flag, value]) => {
+    const prepared = await waitPrepared([1]);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    try {
+      await interruptedRun({ prepared, runsRoot, child: childDouble({ pr: 7, hold: true }) });
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, prUndeclared: 42 }));
+      const child = childDouble();
+      await resumeRun({ prepared, runsRoot, child, gh: fakeGh({ rulesetsUnreadable }) });
+      expect(child.calls).toHaveLength(1);
+      expect(valueAfter(child.calls[0].args, flag)).toBe(value);
+      expect(child.calls[0].args).not.toContain("42");
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: issue #2584 — a `pr` item and a `review-only` loop take no flag from a recorded
+// undeclared number. Not redundant: the other cases cover only the loops that take it.
+test.each([
+  [
+    "a pr item",
+    {
+      kind: "pr",
+      number: 5,
+      key: "pr-5",
+      mode: "review-first",
+      task: null,
+      head: "pr-head",
+      headRefName: "fix-5",
+      foreign: false,
+    },
+    "5",
+    { exitCode: 1 },
+    "failed",
+  ],
+  [
+    "a review-only loop",
+    { kind: "issue", number: 1, key: 1, mode: "review-only" },
+    null,
+    { exitCode: 1 },
+    "failed",
+  ],
+])(
+  "%s takes no compare from a recorded undeclared number",
+  async (_name, item, pr, end, status) => {
+    const prepared = await waitPrepared([1], { items: [item] });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const gh = (args) =>
+      args[0] === "pr" && args[1] === "view" && args.join(" ").includes("state,headRefOid")
+        ? {
+            status: 0,
+            stdout: JSON.stringify({
+              state: "OPEN",
+              headRefOid: "pr-head",
+              headRefName: "fix-5",
+              isCrossRepository: false,
+            }),
+            stderr: "",
+          }
+        : fakeGh()(args);
+    const deps = {
+      ...fakeGitDeps,
+      planPrWorkTree: async () => ({ fetched: "pr-head", localHead: null }),
+      createPrWorkTree: fakeGitDeps.createWorkTree,
+    };
+    try {
+      await interruptedRun({ prepared, runsRoot, child: childDouble({ hold: true }), gh, deps });
+      await updateLoop(runsRoot, prepared.id, item.key, (loop) => ({ ...loop, prUndeclared: 42 }));
+      const child = childDouble(end);
+      await resumeRun({ prepared, runsRoot, child, gh, deps });
+      expect(child.calls).toHaveLength(1);
+      expect(child.calls[0].args).not.toContain("--compare-head");
+      expect(valueAfter(child.calls[0].args, "--pr")).toBe(pr);
+      expect(await readLoop(runsRoot, prepared.id, item.key)).toMatchObject({
+        status,
+        prUndeclared: null,
+      });
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// The reconciliation reads of one loop branch, answered in process.
+function branchGit(branch, { pushed }) {
+  const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
+  return async (args) => {
+    if (args[0] === "status") return ok();
+    if (args[0] === "fetch") return pushed ? ok() : { exitCode: 128, stdout: "", stderr: "" };
+    if (args[0] === "ls-remote") return { exitCode: 2, stdout: "", stderr: "" };
+    if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return ok(branch);
+    if (args[0] === "rev-parse") return ok("c0ffee");
+    return { exitCode: 1, stdout: "", stderr: `unexpected git ${args.join(" ")}` };
+  };
+}
+
+// Usefulness: issue #2584 — the reconciliation of a resumed undeclared loop launches a compare for
+// a pushed branch whose open or merged pull request the finish then judges. A moved head, a closed
+// or unread pull request, and an absent branch stop it with the record kept. Not redundant: the
+// reconciliation unit tests start no child and cover no undeclared record in these states.
+test.each([
+  ["an open pull request at the head", {}, null],
+  // The open issue resumes, and the head compare of the child refuses the merged pull request.
+  ["a merged pull request on an open issue", { state: "MERGED" }, null],
+  ["a moved head", { headRefOid: "d0d0" }, "pull request 42 names another head"],
+  ["a closed pull request", { state: "CLOSED" }, "pull request 42 is closed without a merge"],
+  ["an unread pull request", { unreadable: true }, "the pull request list read failed"],
+  ["an absent branch", { pushed: false }, "the remote branch could not be read"],
+])("a resumed undeclared loop with %s", async (_name, change, reason) => {
+  const launches = reason === null;
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const { pushed = true, unreadable = false, ...pullChange } = change;
+  const branch = `batch/${prepared.id}/1`;
+  const pull = {
+    number: 42,
+    state: "OPEN",
+    headRefOid: "c0ffee",
+    baseRefName: prepared.base,
+    isCrossRepository: false,
+    ...pullChange,
+  };
+  const reads = fakeGh({ pulls: [pull] });
+  const gh = (args) =>
+    unreadable && args[0] === "pr" && args[1] === "list" && args.includes("--head")
+      ? { status: 1, stdout: "", stderr: "gh: read failed" }
+      : reads(args);
+  const { reconcileLoop: _fake, ...gitDeps } = fakeGitDeps;
+  try {
+    await interruptedRun({ prepared, runsRoot, child: interruptedUndeclared() });
+    const child = childDouble();
+    const { summary } = await resumeRun({
+      prepared,
+      runsRoot,
+      child,
+      gh,
+      deps: {
+        ...gitDeps,
+        git: branchGit(branch, { pushed }),
+        // The fake work tree exists in no directory.
+        pathIdentity: async () => ({ dev: "1", ino: "1" }),
+        canonicalPath: async (path) => path,
+      },
+    });
+    expect(child.calls).toHaveLength(launches ? 1 : 0);
+    if (launches) expect(valueAfter(child.calls[0].args, "--compare-head")).toBe("42");
+    expect(summary.loops[0]).toMatchObject({
+      status: launches ? "succeeded" : "needs-owner",
+      prUndeclared: 42,
+    });
+    if (!launches) expect(summary.loops[0].reason).toContain(reason);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — the fallback reviewer relaunch compares the pull request that the
+// refused attempt left undeclared. Not redundant: this relaunch runs in the same supervisor, not
+// through a batch resume.
+test("a fallback reviewer relaunch compares the undeclared pull request", async () => {
+  const prepared = await waitPrepared([1], { fallbackReviewer: "claude" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 1,
+    undeclared: 42,
+    reviewerRefusal: true,
+    abort: "the reviewer refused",
+  });
+  const second = childDouble();
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--compare-head")).toBe("42");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", prUndeclared: 42 });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — an unreadable declaration and a stop request of a resumed attempt keep
+// the recorded undeclared number. Not redundant: both write the checkpoint outside the normal
+// finish.
+test.each([
+  ["an unreadable declaration", { pr: "x" }, false, "needs-owner"],
+  ["a stop request", {}, true, "stopped"],
+])("%s keeps the undeclared pull request", async (_name, childOptions, stop, status) => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await interruptedRun({ prepared, runsRoot, child: interruptedUndeclared() });
+    const child = childDouble({
+      ...childOptions,
+      beforeWrite: async () => {
+        if (!stop) return;
+        await createControlRequest({
+          paths: batchPaths(runsRoot),
+          batchId: prepared.id,
+          record: {
+            kind: "stop",
+            batchId: prepared.id,
+            item: 1,
+            reason: "probe",
+            keepClaim: true,
+            createdAt: new Date().toISOString(),
+          },
+        });
+      },
+    });
+    const { summary } = await resumeRun({ prepared, runsRoot, child });
+    expect(child.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({ status, prUndeclared: 42 });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Writes one control request of the loop of item 1.
+const requestControl = (prepared, runsRoot, fields) =>
+  createControlRequest({
+    paths: batchPaths(runsRoot),
+    batchId: prepared.id,
+    record: { batchId: prepared.id, item: 1, createdAt: new Date().toISOString(), ...fields },
+  });
+
+const replacement = () => ({
+  kind: "set-task",
+  task: "Replacement task.",
+  source: { kind: "inline", name: null, at: new Date().toISOString() },
+});
+
+// Usefulness: issue #2584 — a resumed attempt that exited 0 without a compare, and whose
+// supervisor ended before the settlement, gives no closing evidence for the recorded number. Not
+// redundant: the other cases settle a final attempt that compared or recorded the number.
+test("a recorded exit with no compare reads no closing reference", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const closingCalls = [];
+  const gh = fakeGh({ closingReferences: new Map([[42, [1]]]), closingCalls });
+  try {
+    await interruptedRun({ prepared, runsRoot, child: interruptedUndeclared(), gh });
+    const { transcript } = await readLoop(runsRoot, prepared.id, 1);
+    const data = JSON.parse(await readFile(transcript, "utf8"));
+    data.events.push({ type: "continued", exitCode: 130 }, { type: "gate" });
+    await writeFile(transcript, JSON.stringify({ ...data, exitCode: 0 }));
+    const child = childDouble();
+    const { summary } = await resumeRun({ prepared, runsRoot, child, gh });
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      pr: null,
+      prUndeclared: 42,
+      partial: true,
+      partialReasons: ["closing-reference-unread"],
+    });
+    expect(closingCalls).not.toContain(42);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — the closing reference of a recorded number is read only when the final
+// attempt compared it. Not redundant: it covers the finish of a resumed child, in both forms.
+test.each([
+  ["a compare", 42, true],
+  ["no compare", null, false],
+])("a resumed child with %s decides the closing read", async (_name, compared, reads) => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const closingCalls = [];
+  const gh = fakeGh({ closingReferences: new Map([[42, [1]]]), closingCalls });
+  try {
+    await interruptedRun({ prepared, runsRoot, child: interruptedUndeclared(), gh });
+    const { summary } = await resumeRun({
+      prepared,
+      runsRoot,
+      child: childDouble({ steps: 1, compared }),
+      gh,
+    });
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", prUndeclared: 42 });
+    expect(summary.loops[0].partialReasons ?? []).toEqual(
+      reads ? [] : ["closing-reference-unread"],
+    );
+    expect(closingCalls.includes(42)).toBe(reads);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — a task replaced after the child recorded an undeclared number keeps
+// that number: the relaunch compares it, and a spent budget keeps it in the failed record. The
+// relaunch takes the fresh-launch recovery, not the batch resume. Not redundant: no other case
+// replaces a task beside an unstored declaration.
+test.each([
+  ["a relaunch", {}, "succeeded", 2, 1],
+  ["a spent step budget", { maxSteps: 1 }, "failed", 1, 1],
+  ["an unreadable step count", {}, "needs-owner", 1, 1.5],
+])(
+  "a live task replacement with %s keeps the undeclared number",
+  async (_name, overrides, status, launches, steps) => {
+    const prepared = await waitPrepared([1], overrides);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const first = childDouble({ steps, undeclared: 42, hold: true });
+    const second = childDouble();
+    const spawn = (options) =>
+      first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    try {
+      await waitForLaunch(first);
+      await requestControl(prepared, runsRoot, replacement());
+      const { summary } = await run;
+      expect(first.calls.length + second.calls.length).toBe(launches);
+      for (const call of second.calls) {
+        expect(valueAfter(call.args, "--compare-head")).toBe("42");
+      }
+      expect(summary.loops[0]).toMatchObject({ status, pr: null, prUndeclared: 42 });
+    } finally {
+      for (const gate of first.pending) gate.resolve({ exitCode: 130 });
+      await run.catch(() => {});
+      await cleanupRepo();
+    }
+  },
+);
+
+// Sets an interrupted loop to the state that a supervisor leaves when it ends before it settles:
+// a running checkpoint with a dead child and no stored pull request.
+async function unsettledLoop(prepared, runsRoot) {
+  await interruptedRun({ prepared, runsRoot, child: interruptedUndeclared() });
+  const pid = await deadPid();
+  await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+    ...loop,
+    status: "running",
+    pid,
+    prUndeclared: null,
+  }));
+  return await readLoop(runsRoot, prepared.id, 1);
+}
+
+// Usefulness: issue #2584 — a stop and a task replacement that no settlement applies store the
+// number in the write that clears the child, from the poll and from the resume that waited for the
+// child. Not redundant: the settlement cases run with a live child.
+test.each([
+  ["stop", "the poll"],
+  ["set-task", "the poll"],
+  ["stop", "the recovery"],
+  ["set-task", "the recovery"],
+])("a leftover %s applied by %s stores the undeclared number", async (kind, path) => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  // The recovery path needs a child that the poll reads as live. No real process has this pid.
+  const holder = { pid: 2_147_400_000, alive: true };
+  const realKill = process.kill.bind(process);
+  const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid !== holder.pid) return realKill(pid, signal);
+    if (holder.alive) return true;
+    throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+  });
+  const stamp = "darwin-lstart:1000";
+  const probe = vi.fn(async () => stamp);
+  try {
+    await unsettledLoop(prepared, runsRoot);
+    if (path === "the recovery") {
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        pid: holder.pid,
+        startTime: stamp,
+      }));
+    }
+    await requestControl(
+      prepared,
+      runsRoot,
+      kind === "stop" ? { kind, reason: "probe", keepClaim: true } : replacement(),
+    );
+    let applied;
+    const resumed = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        processStartTime: probe,
+        removeControlRequest: async (options) => {
+          applied ??= await readLoop(runsRoot, prepared.id, 1);
+          return removeControlRequest(options);
+        },
+      },
+    });
+    if (path === "the recovery") {
+      await pollUntil(() => (probe.mock.calls.length >= 2 ? true : undefined), 10_000);
+      holder.alive = false;
+    }
+    await resumed;
+    expect(applied).toMatchObject({
+      status: kind === "stop" ? "stopped" : "queued",
+      pid: null,
+      prUndeclared: 42,
+    });
+  } finally {
+    holder.alive = false;
+    kill.mockRestore();
+    await cleanupRepo();
+  }
+});
+
+const OFFLINE_EVENTS = [{ type: "pr-undeclared", pr: 42 }];
+
+// Usefulness: issue #2584 — an offline stop and task replacement store the pull request of the
+// ended attempt by the rule of the settlement. Not redundant: they write with no supervisor.
+test.each(
+  [
+    ["an unstored undeclared number", {}, OFFLINE_EVENTS, { pr: null, prUndeclared: 42 }],
+    ["a review-only loop", { mode: "review-only" }, OFFLINE_EVENTS, { prUndeclared: null }],
+    ["a pr item", { kind: "pr", pr: 5 }, OFFLINE_EVENTS, { pr: 5, prUndeclared: null }],
+    ["a stored declared pull request", { pr: 7 }, OFFLINE_EVENTS, { pr: 7, prUndeclared: null }],
+    [
+      "an unreadable declaration",
+      { prUndeclared: 41 },
+      [{ type: "pr-declared", pr: "x" }],
+      { pr: null, prUndeclared: 41 },
+    ],
+  ].flatMap(([name, ...row]) => [
+    ["stop", name, ...row],
+    ["set-task", name, ...row],
+  ]),
+)("an offline %s records %s", async (kind, _name, fields, events, expected) => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "offline-control-"));
+  const manifest = { id: newBatchId(), repoKey: "repo", items: [] };
+  const initial = {
+    issue: 1,
+    kind: "issue",
+    mode: "work-first",
+    pr: null,
+    prUndeclared: null,
+    status: "running",
+    pid: await deadPid(),
+    attempts: 1,
+    transcript: "unused",
+    ...fields,
+  };
+  const readTranscriptFile = async () => ({ ok: true, data: { events } });
+  const options = { runsRoot, manifest, item: 1, initial, readTranscriptFile };
+  await mkdir(join(batchPaths(runsRoot).batchDir(manifest.id), "loops"), { recursive: true });
+  try {
+    if (kind === "stop") {
+      await applyStopControl({ ...options, request: { reason: "probe", keepClaim: true } });
+    } else {
+      await applyTaskControl({ ...options, request: replacement(), relaunch: true });
+    }
+    expect(await readLoop(runsRoot, manifest.id, 1)).toMatchObject(expected);
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Interrupts the first attempt, appends `events` to its transcript, records `exitCode`, and
+// returns the checkpoint.
+async function unsettledExit({ prepared, runsRoot, child, events, exitCode }) {
+  await interruptedRun({ prepared, runsRoot, child });
+  const loop = await readLoop(runsRoot, prepared.id, 1);
+  const data = JSON.parse(await readFile(loop.transcript, "utf8"));
+  data.events.push(...events, { type: "gate" });
+  await writeFile(loop.transcript, JSON.stringify({ ...data, exitCode }));
+  return loop;
+}
+
+const UNREADABLE_STEPS = { type: "result", stepsUsed: 1.5 };
+
+// Usefulness: issue #2584 — a declared-only loop keeps its checkpoint `pr` on a resume that ends it,
+// so no `batch status` read is added. Not redundant: the other cases hold an undeclared number.
+test.each([
+  ["a recorded failure", { exitCode: 1 }, "failed"],
+  ["an unreadable step count", { events: [UNREADABLE_STEPS] }, "needs-owner"],
+  [
+    "a spent step budget",
+    { overrides: { maxSteps: 1 }, events: [{ type: "result", stepsUsed: 1 }] },
+    "failed",
+  ],
+  [
+    "a reconciliation refusal",
+    { deps: { reconcileLoop: async () => ({ status: "needs-owner", reason: "probe", pr: null }) } },
+    "needs-owner",
+  ],
+  ["a leftover stop", { stop: true }, "stopped"],
+])("%s on resume leaves a declared-only checkpoint unset", async (_name, row, status) => {
+  const { overrides, events = [], exitCode = 130, deps, stop = false } = row;
+  const prepared = await waitPrepared([1], overrides);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await unsettledExit({
+      prepared,
+      runsRoot,
+      child: childDouble({ hold: true }),
+      events: [{ type: "pr-declared", pr: 7 }, ...events],
+      exitCode,
+    });
+    if (stop) {
+      const pid = await deadPid();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "running", pid }));
+      await requestControl(prepared, runsRoot, { kind: "stop", reason: "probe", keepClaim: true });
+    }
+    const child = childDouble();
+    await resumeRun({ prepared, runsRoot, child, deps: { ...fakeGitDeps, ...deps } });
+    expect(child.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({ status, pr: null });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — a resume that ends the loop loses no undeclared number: a declaration
+// replaces the stored one in `pr`, and a number that only the transcript holds is stored. Not
+// redundant: these exits write no pull request of their own.
+test.each([
+  [
+    "a declared replacement on exit 2",
+    { events: [{ type: "pr-declared", pr: 43 }], exitCode: 2 },
+    { status: "failed", pr: 43, prUndeclared: null },
+  ],
+  [
+    "an unstored number on an unreadable step count",
+    { events: [UNREADABLE_STEPS], exitCode: 130, erase: true },
+    { status: "needs-owner", pr: null, prUndeclared: 42 },
+  ],
+])("%s keeps the pull request", async (_name, { events, exitCode, erase = false }, expected) => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    const child = interruptedUndeclared();
+    await unsettledExit({ prepared, runsRoot, child, events, exitCode });
+    if (erase) {
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, prUndeclared: null }));
+    }
+    const later = childDouble();
+    await resumeRun({ prepared, runsRoot, child: later });
+    expect(later.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject(expected);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+const mergedPull = (prepared) => ({
+  number: 42,
+  state: "MERGED",
+  headRefOid: "c0ffee",
+  baseRefName: prepared.base,
+  isCrossRepository: false,
+});
+
+// The real reconciliation over fake reads. The fake work tree exists in no directory.
+function reconcileDeps(prepared, key) {
+  const { reconcileLoop: _fake, ...gitDeps } = fakeGitDeps;
+  const git = branchGit(`batch/${prepared.id}/${key}`, { pushed: true });
+  return {
+    ...gitDeps,
+    git: (args, options) =>
+      args[0] === "rev-list"
+        ? Promise.resolve({ exitCode: 0, stdout: "0", stderr: "" })
+        : git(args, options),
+    pathIdentity: async () => ({ dev: "1", ino: "1" }),
+    canonicalPath: async (path) => path,
+  };
+}
+
+// Usefulness: issue #2584 — a merged pull request equal to the recorded undeclared number proves
+// success and stays undeclared, with the batch resume of a closed issue and with the queued launch
+// after a task replacement. Not redundant: each caller of the reconciliation writes its own record.
+// A queued launch skips a closed issue before the reconciliation, so it takes a task item.
+test.each([
+  ["the recorded number on a closed issue", {}, 1, 42],
+  ["the recorded number on a task item", { items: [TASK_ITEM] }, "task-a", 42],
+  // Another pull request of the branch is the delivery, so `pr` takes it (ADR 0328 decision 3).
+  ["another number", {}, 1, 43],
+])("a merged pull request with %s is recorded", async (_name, overrides, key, number) => {
+  const prepared = await waitPrepared([1], overrides);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  // The issue closes and the pull request merges during the first attempt.
+  const closed = new Set();
+  const pulls = [];
+  const merge = () => {
+    closed.add(1);
+    if (number !== 42) pulls.push({ ...mergedPull(prepared), state: "CLOSED" });
+    pulls.push({ ...mergedPull(prepared), number });
+  };
+  const closingCalls = [];
+  const gh = fakeGh({
+    closed,
+    pulls,
+    closingReferences: new Map([[number, [1]]]),
+    closingCalls,
+  });
+  const deps = reconcileDeps(prepared, key);
+  const first = interruptedUndeclared();
+  const later = childDouble();
+  try {
+    let summary;
+    if (key === 1) {
+      await interruptedRun({ prepared, runsRoot, child: first, gh, deps });
+      // A later attempt starts and records nothing, so only the merge vouches for the number.
+      const { transcript } = await readLoop(runsRoot, prepared.id, 1);
+      const data = JSON.parse(await readFile(transcript, "utf8"));
+      data.events.push({ type: "continued", exitCode: 130 });
+      await writeFile(transcript, JSON.stringify(data));
+      merge();
+      ({ summary } = await resumeRun({ prepared, runsRoot, child: later, gh, deps }));
+    } else {
+      const run = runBatch({
+        prepared,
+        runsRoot,
+        gh,
+        deps: { ...deps, notifier: noNotify, spawn: first.spawn, installSignal: false },
+      });
+      await waitForLaunch(first);
+      merge();
+      await requestControl(prepared, runsRoot, { ...replacement(), item: key });
+      ({ summary } = await run);
+    }
+    expect(later.calls).toHaveLength(0);
+    expect(first.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      pr: number === 42 ? null : number,
+      prUndeclared: number === 42 ? 42 : null,
+    });
+    expect(summary.loops[0].partialReasons ?? []).toEqual([]);
+    expect(closingCalls.includes(number)).toBe(key === 1);
+  } finally {
+    for (const gate of first.pending) gate.resolve({ exitCode: 130 });
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — a checkpoint whose number a released version erased still ends through
+// the head compare, by the unreadable-rulesets fallback of the branch read. Not redundant: the
+// other cases hold the number in the checkpoint or name a declared one.
+test("an erased undeclared number still resumes into a head compare", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh({
+    rulesetsUnreadable: true,
+    pulls: [{ ...mergedPull(prepared), state: "OPEN" }],
+  });
+  const deps = reconcileDeps(prepared, 1);
+  try {
+    await interruptedRun({ prepared, runsRoot, child: interruptedUndeclared(), gh, deps });
+    const { transcript } = await readLoop(runsRoot, prepared.id, 1);
+    const data = JSON.parse(await readFile(transcript, "utf8"));
+    data.events.push({ type: "continued", exitCode: 130 });
+    await writeFile(transcript, JSON.stringify(data));
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, prUndeclared: null }));
+    const child = childDouble();
+    await resumeRun({ prepared, runsRoot, child, gh, deps });
+    expect(valueAfter(child.calls[0].args, "--compare-head")).toBe("42");
+  } finally {
+    await cleanupRepo();
   }
 });

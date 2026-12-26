@@ -15,8 +15,10 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+import { runChild } from "../../src/child-turn.mjs";
 import { main } from "../../src/cli.mjs";
 import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
+import { captureStartupBaseline } from "../../src/lib/startup-file-guard.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import { isolateCliHomes, restoreCliHomes } from "../env-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -967,4 +969,130 @@ test("isolateCliHomes preserves the original environment across repeated setupIs
   savedHomes = null;
   const after = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   expect(after).toEqual(before);
+});
+
+/** A captured baseline, an adapter that replays `replies`, and the hook file that breaks it. */
+async function setupByteSumRun(replies) {
+  const { repo } = await setupIsolatedRepo();
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env: process.env });
+  const hookFile = join(repo, ".github", "hooks", "bytes.json");
+  const prompts = [];
+  const writeHook = async () => {
+    await mkdir(join(repo, ".github", "hooks"), { recursive: true });
+    await writeFile(hookFile, '{"hooks":{}}', "utf8");
+  };
+  const agents = {
+    copilot: {
+      async run(state, prompt) {
+        prompts.push(prompt);
+        const reply = replies.shift();
+        return typeof reply === "function" ? reply(state, writeHook) : reply;
+      },
+    },
+  };
+  const run = (role, options = {}) =>
+    runChild({
+      agents,
+      role,
+      roleName: "worker",
+      prompt: "go",
+      cwd: repo,
+      startupGuard: { baseline, cwd: repo, root: repo, env: process.env },
+      ...options,
+    });
+  return { run, prompts, writeHook, removeHook: () => rm(hookFile) };
+}
+
+const resumedRole = (sessionPromptBytes) => ({
+  kind: "copilot",
+  sessionId: "kept",
+  taskSentTo: "kept",
+  sessionPromptBytes,
+});
+
+// Usefulness: verifies a refused resumed turn adds no prompt bytes, so a later turn within the bound keeps the session.
+test("a resumed turn that the startup-file check refuses leaves the prompt byte sum unchanged", async () => {
+  const { run, prompts, writeHook, removeHook } = await setupByteSumRun([REPORT, REPORT]);
+  const role = resumedRole(0);
+  await run(role);
+  const bytes = Buffer.byteLength(prompts[0], "utf8");
+
+  await writeHook();
+  const refused = await run(role);
+  expect(refused.status).toBe("error");
+  expect(prompts).toHaveLength(1);
+  expect(role.sessionPromptBytes).toBe(bytes);
+
+  await removeHook();
+  const next = await run(role, { sessionPromptBytes: 2 * bytes });
+  expect(next.status).toBe("ok");
+  expect(role.sessionId).toBe("kept");
+  expect(role.sessionPromptBytes).toBe(2 * bytes);
+});
+
+// Usefulness: verifies a turn that reaches the adapter and fails keeps its prompt bytes in the sum.
+test("a resumed turn that fails in the adapter keeps its prompt bytes in the sum", async () => {
+  const { run, prompts } = await setupByteSumRun([
+    () => {
+      throw new Error("adapter failed");
+    },
+  ]);
+  const role = resumedRole(100);
+  const result = await run(role);
+  expect(result.status).toBe("error");
+  expect(role.sessionPromptBytes).toBe(100 + Buffer.byteLength(prompts[0], "utf8"));
+});
+
+/** A main turn that lands in a new conversation and leaves a startup file behind. */
+const replaceAndBreak = async (state, writeHook) => {
+  state.sessionId = "new-sess";
+  state.conversationReplaced = true;
+  await writeHook();
+  return REPORT;
+};
+
+// Usefulness: verifies a refused preamble turn of a replaced conversation adds no bytes to the main prompt sum.
+test("a refused preamble turn keeps the main prompt bytes as the replaced conversation sum", async () => {
+  const { run, prompts } = await setupByteSumRun([replaceAndBreak]);
+  const role = resumedRole(5000);
+  const result = await run(role);
+  expect(result.status).toBe("ok");
+  expect(prompts).toHaveLength(1);
+  expect(role.sessionPromptBytes).toBe(Buffer.byteLength(prompts[0], "utf8"));
+});
+
+// Usefulness: verifies a cancel after a refused preamble turn stores the main prompt bytes, not the unsent preamble bytes.
+test("a cancel after a refused preamble turn keeps the main prompt bytes as the sum", async () => {
+  const { run, prompts } = await setupByteSumRun([replaceAndBreak]);
+  const role = resumedRole(5000);
+  const controller = new AbortController();
+  const warn = vi.spyOn(console, "error").mockImplementation((line) => {
+    if (String(line).includes("the preamble turn in the new conversation failed")) {
+      controller.abort();
+    }
+  });
+  try {
+    await expect(run(role, { signal: controller.signal })).rejects.toMatchObject({
+      isCanceled: true,
+    });
+  } finally {
+    warn.mockRestore();
+  }
+  expect(prompts).toHaveLength(1);
+  expect(role.sessionPromptBytes).toBe(Buffer.byteLength(prompts[0], "utf8"));
+});
+
+// Usefulness: verifies a refused missing-session rerun adds no bytes to the cleared session sum.
+test("a missing-session rerun that the startup-file check refuses counts no prompt bytes", async () => {
+  const { run, prompts } = await setupByteSumRun([
+    async (state, writeHook) => {
+      await writeHook();
+      throw Object.assign(new Error("missing session"), { sessionMissing: true });
+    },
+  ]);
+  const role = resumedRole(100);
+  const result = await run(role);
+  expect(result.status).toBe("error");
+  expect(prompts).toHaveLength(1);
+  expect(role.sessionPromptBytes).toBe(0);
 });

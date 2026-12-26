@@ -366,8 +366,10 @@ export async function runLoop(options) {
   let declaredPr = pr ?? restoredPr;
   // The PR that a worker turn opened and the runtime refused to declare, because the required-check
   // sources are unreadable. The finish compares its head with the reviewed commit, as
-  // `--compare-head` does (ADR 0052). A continuation does not restore it: it takes the PR of a
-  // `pr-declared` record only, so a continuation resolves it again after its own worker turn.
+  // `--compare-head` does (ADR 0052). A continuation does not restore it from the transcript, which
+  // restores the PR of a `pr-declared` record only. It compares that PR when the caller passes
+  // `compareHead`, as a batch resume does (ADR 0328), and otherwise resolves it again after its own
+  // worker turn.
   let undeclaredPr = null;
   // The PR number that a reviewer prompt names as PR work when the run declares none. It follows
   // the PR of the latest worker turn, and a turn that reads no PR clears it. It reaches no finish

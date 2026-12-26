@@ -11,6 +11,7 @@ import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "../lib/checks/ci-gate.mjs";
+import { runnableEntry } from "../lib/entrypoint.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import { TAIL_CHARS } from "../lib/test-cmd.mjs";
@@ -135,6 +136,8 @@ export function childArguments({
   if (mode !== "review-only" && prepared.workerNoBrowser === true) {
     args.push("--worker-no-browser");
   }
+  // The local file copy is on by default in every mode, so review-only gets the flag too (ADR 0332).
+  if (prepared.noCopyLocalFiles === true) args.push("--no-copy-local-files");
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
   if (
     mode !== "review-only" &&
@@ -243,7 +246,7 @@ export function setupFailureText({ exitCode, timedOut, isCanceled, stderrTail },
 }
 
 function cliPath() {
-  return fileURLToPath(new URL("../cli.mjs", import.meta.url));
+  return runnableEntry(fileURLToPath(new URL("../cli.mjs", import.meta.url)));
 }
 
 /** Returns a child that has a process id, and reports one that never started as an error. */

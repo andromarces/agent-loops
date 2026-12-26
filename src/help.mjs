@@ -110,8 +110,9 @@ Subcommands:
                                 --setup-cmd, --setup-timeout, --test-cmd,
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
                                 --reviewer-workspace-write, --report-format json,
-                                --worker-no-shell, --worker-no-browser, the
-                                --<role>-model and --<role>-effort flags,
+                                --worker-no-shell, --worker-no-browser,
+                                --no-copy-local-files, the --<role>-model and
+                                --<role>-effort flags,
                                 --fallback-worker-model <model>, and --fallback-reviewer <cli>
                                 with an optional --fallback-reviewer-model and
                                 --fallback-reviewer-effort. A

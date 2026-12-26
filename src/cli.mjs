@@ -599,6 +599,7 @@ export async function main(
   // Set once the transcript data exists. A refused continuation writes none, so it stays a no-op.
   let writeTranscriptOnForceExit = noForceExitWrite;
   const removeSigIntListener = cancelOnSigInt(controller, {
+    consoleEvents: true,
     onForceExit: () => writeTranscriptOnForceExit(),
   });
   try {

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { isEntryPoint } from "../../src/lib/entrypoint.mjs";
+import { isEntryPoint, runnableEntry } from "../../src/lib/entrypoint.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 async function withArgv1(value, run) {
@@ -62,4 +62,13 @@ test("entry point detection rejects a missing argv[1]", async () => {
   await withArgv1(undefined, () => {
     expect(isEntryPoint("C:/nowhere/cli.mjs")).toBe(false);
   });
+});
+
+// Usefulness: verifies #2587 that only a POSIX path with a backslash starts through its bootstrap,
+// so Windows and every other root keep the spawn arguments.
+test("a runnable entry is the bootstrap only for a POSIX path with a backslash", () => {
+  expect(runnableEntry("/opt/a\\b/src/cli.mjs", "linux")).toBe("/opt/a\\b/src/cli.bootstrap.cjs");
+  expect(runnableEntry("/opt/a\\b/src/cli.mjs", "darwin")).toBe("/opt/a\\b/src/cli.bootstrap.cjs");
+  expect(runnableEntry("/opt/ab/src/cli.mjs", "linux")).toBe("/opt/ab/src/cli.mjs");
+  expect(runnableEntry("C:\\a\\src\\cli.mjs", "win32")).toBe("C:\\a\\src\\cli.mjs");
 });

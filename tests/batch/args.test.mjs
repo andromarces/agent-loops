@@ -849,3 +849,9 @@ test.each([
     usage: true,
   });
 });
+
+// Usefulness: verifies batch start accepts --no-copy-local-files and keeps the copy on without it.
+test("--no-copy-local-files turns the local file copy off", () => {
+  expect(parseBatchArgs(BASE).noCopyLocalFiles).toBe(false);
+  expect(parseBatchArgs([...BASE, "--no-copy-local-files"]).noCopyLocalFiles).toBe(true);
+});

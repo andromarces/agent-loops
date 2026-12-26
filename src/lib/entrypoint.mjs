@@ -15,3 +15,13 @@ export function isEntryPoint(modulePath) {
     return false;
   }
 }
+
+/**
+ * The path that starts the `.mjs` entry at `modulePath` as its own Node process: the sibling
+ * `.bootstrap.cjs` for a POSIX path that holds a backslash, which Node rejects in an ESM entry
+ * (ADR 0254), and `modulePath` otherwise. The entry needs that sibling file.
+ */
+export function runnableEntry(modulePath, platform = process.platform) {
+  if (platform === "win32" || !modulePath.includes("\\")) return modulePath;
+  return modulePath.replace(/\.mjs$/, ".bootstrap.cjs");
+}

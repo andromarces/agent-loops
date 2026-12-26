@@ -183,6 +183,8 @@ jobs:
         # env, not in a job-level env.
         env:
           AGENT_LOOP_KILL_LOG: ${{ runner.temp }}/agent-loop-kills.log
+          # Opt-in system state record of a failed audit checkout read (ADR 0341).
+          AGENT_LOOP_SYSTEM_STATE: "1"
         run: pnpm exec vp test run --shard=${{ matrix.shard }}/5
 
   windows-smoke:

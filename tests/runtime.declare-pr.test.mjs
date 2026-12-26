@@ -1492,3 +1492,32 @@ test("a run that declares no PR still records a marked finish", async () => {
     await removePath(repo);
   }
 });
+
+// Usefulness: issue #2584 — a continuation with --compare-head resolves no PR that its worker opens,
+// so the finish still refuses the recorded PR 42 when it is closed (ADR 0053 decision 5). The run
+// without the flag records the other PR. Not redundant: no other case opens a second PR under the
+// compare.
+test("a continued compare-head run keeps its PR when the worker opens another one", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const other = { ...MATCH, number: 43, url: "https://github.com/owner/repo/pull/43" };
+  const calls = [];
+  const read = freePlanGh(CLEAN_REPO_HEAD);
+  const closed = async (args, ...rest) => {
+    const reply = await read(args, ...rest);
+    if (args[0] !== "pr" || args[1] !== "view") return reply;
+    return { ...reply, stdout: JSON.stringify({ ...JSON.parse(reply.stdout), state: "CLOSED" }) };
+  };
+  try {
+    const { result, events } = await runWorkerPrRun({
+      gh: declareGh([other], calls, [PASSING_RUN], closed),
+      orchReplies: [work, review, finish(), finish()],
+      extra: { continued: true, compareHead: 42, maxSteps: 2 },
+    });
+    expect(calls).not.toContain("pr list");
+    expect(events.some((e) => e.type === "pr-declared" || e.type === "pr-undeclared")).toBe(false);
+    expect(result.exitCode).toBe(1);
+    expect(result.reason).toContain("PR 42 is closed, not open");
+  } finally {
+    warn.mockRestore();
+  }
+});

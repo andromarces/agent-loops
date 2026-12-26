@@ -22,7 +22,7 @@ nonzero headless exit is `failed` are also partially superseded by
 loop whose last worker turn reported a changed main work tree while its work tree is clean and its
 branch head is pushed: that loop stops `needs-owner` under reason `main-work-tree-changed`. Every
 other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and alternative 6's rejection of automatic retry are also partially superseded by
-[ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md), for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set: that loop continues once with the fallback worker model. The same no-retry rule and alternative 6 are also partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md), for one loop whose final attempt aborted on a no-route worker turn and a fallback worker model is set: that loop continues once with the fallback, and no refused model is recorded, unless a main work tree change is reported, which keeps its owner stop. The skip reasons of decision 10 gain `worker-model-unavailable` for a queued item when the active worker model is unavailable. Decision 4's optional child flag list gains `--fallback-worker-model`, and decision 7's write cadence gains the child worker timeout switch report ([ADR 0288](0288-switch-the-worker-model-after-repeated-worker-timeouts.md)). Decision 7's foreign-claim rule is also partially superseded by [ADR 0297](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md): a dead claim of another batch is reclaimed when its owner batch directory is absent by lstat ENOENT, as well as from a `failed` owner checkpoint. Every other decision, consequence, and acceptance check stays in force.
+[ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md), for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set: that loop continues once with the fallback worker model. The same no-retry rule and alternative 6 are also partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md), for one loop whose final attempt aborted on a no-route worker turn and a fallback worker model is set: that loop continues once with the fallback, and no refused model is recorded, unless a main work tree change is reported, which keeps its owner stop. The skip reasons of decision 10 gain `worker-model-unavailable` for a queued item when the active worker model is unavailable. Decision 4's optional child flag list gains `--fallback-worker-model`, and decision 7's write cadence gains the child worker timeout switch report ([ADR 0288](0288-switch-the-worker-model-after-repeated-worker-timeouts.md)). Decision 7's foreign-claim rule is also partially superseded by [ADR 0297](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md): a dead claim of another batch is reclaimed when its owner batch directory is absent by lstat ENOENT, as well as from a `failed` owner checkpoint. Decision 2's accepted `batch start` flag list and decision 4's optional child flag list are also partially superseded by [ADR 0332](0332-let-a-batch-turn-off-the-copy-of-local-files.md): each gains `--no-copy-local-files`. The same ADR partially supersedes decision 4's sentence that the headless run copies the ignored local files of the main work tree, which holds only without that flag. Decision 4's sentence that the batch does not pass `--pr` or `--require-ci` on a first launch is also partially superseded by [ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md), for a `pr` item in `work-first` or `review-first` only, whose child gets both flags, or `--compare-head <n>` alone on `rulesets-unreadable`. For a `review-only` item, ADR 0121 also replaces the two flags of a resumed attempt in decision 10 step 5, decision 11, and acceptance check 11, and decision 4's completion rule with the matching consequence. Only when the gate read returns `rulesets-unreadable`, [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) also replaces the two flags of a resumed matching pull request with `--compare-head <n>` in decision 10 step 5, decision 11, and acceptance check 11, and replaces the required checks of decision 4's completion rule, and the matching consequence, for a PR that the batch passes to the child. Every other decision, consequence, and acceptance check stays in force.
 
 ## Superseded by
 
@@ -46,13 +46,15 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 [adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md](0117-state-the-held-lock-paused-rule-and-its-precedence.md) partially supersedes this ADR. The replaced part is the status rule of decision 1, which lists the exit codes only. A loop skipped for a held resume lock reports `paused` with reason `a loop is owned by another resume`, and a loop this resume examined keeps its `failed` or `needs-owner` precedence.
 
-[adr/0121-mix-issue-pull-request-and-task-items-in-one-batch.md](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) partially supersedes this ADR. The replaced parts are decision 2's issue-only input, decision 3's issue-only selection sentence, decision 4's new branch for every loop, decision 6's fixed issue eligibility and its default `not-specified` check, and decision 7's issue-keyed state. Every other decision stays in force.
+[adr/0121-mix-issue-pull-request-and-task-items-in-one-batch.md](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) partially supersedes this ADR. The replaced parts are decision 2's issue-only input, decision 3's issue-only selection sentence, decision 4's new branch for every loop, decision 6's fixed issue eligibility and its default `not-specified` check, and decision 7's issue-keyed state. It also replaces decision 4's sentence that the batch does not pass `--pr` or `--require-ci` on a first launch, for a `pr` item in `work-first` or `review-first` only: that child gets `--pr <n>` and `--require-ci <n>`, or `--compare-head <n>` alone on `rulesets-unreadable` (ADR 0186). The first launch of an `issue` item, a `task` item, and every `review-only` item passes neither flag. For a `review-only` item, it also replaces the two flags of a resumed attempt in decision 10 step 5, decision 11, and acceptance check 11: the child gets neither. It also replaces, for that item, decision 4's completion rule and the consequence that the pull-request declaration and the required-check gate decide completion: the item finishes after its reviewer turn, whatever the verdict (ADR 0121 decision 7). This entry replaces no other part.
 
 [adr/0119-start-a-batch-from-the-frozen-issue-set-of-a-finished-audit.md](0119-start-a-batch-from-the-frozen-issue-set-of-a-finished-audit.md) partially supersedes this ADR. The replaced parts are decision 2's rule that `--issue` is the only issue source and decision 3's rule that the runtime selects no issue and receives its numbers only from the skill. An explicit `--from-audit <id>` reads the frozen set of a finished audit; the runtime still reads no label, milestone, project, or request. Every other sentence of decisions 2 and 3 stays in force.
 
 [adr/0131-name-the-undeclared-pull-request-of-a-batch-loop.md](0131-name-the-undeclared-pull-request-of-a-batch-loop.md) partially supersedes this ADR. The replaced parts are decision 8's checkpoint field list, decision 11's reconciliation rule for a recorded pull request, and decision 13's cleanup proof. A loop records `prUndeclared` beside `pr`, and a declared pull request wins. Reconciliation and the merged cleanup proof read either number.
 
 [adr/0132-count-a-head-on-the-base-branch-as-pushed-proof.md](0132-count-a-head-on-the-base-branch-as-pushed-proof.md) partially supersedes this ADR. The replaced parts are decision 13's pushed-proof bullet, which names two proofs only. They are also its sentence that a local commit neither proof covers is `unpushed-local-work`, and acceptance check 13's first sentence. A third proof counts a head that is an ancestor of the current `origin/<base>` tip read from the remote. Every other decision, consequence, and acceptance check stays in force.
+
+[adr/0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) partially supersedes this ADR. The replaced parts apply only when the gate read returns `rulesets-unreadable`. They are the `--pr` and `--require-ci` flags of a resumed matching pull request in decision 10 step 5, in the matching-pull-request bullet of decision 11, and in acceptance check 11: the attempt gets `--compare-head <n>` and ends through the head compare. They are also, for a PR that the batch passes to the child, the required checks of decision 4's completion rule and the consequence that the pull-request declaration and the required-check gate decide completion: the run finishes through the head compare in place of the required checks. In `work-first` and `review-first`, both flags stay on every other result of the gate read. This entry replaces no other part.
 
 [adr/0210-prove-a-push-from-an-open-pull-request.md](0210-prove-a-push-from-an-open-pull-request.md) partially supersedes this ADR. The replaced part is decision 13's pushed-proof bullet, as amended by ADR 0132. A clean head that equals the full head commit of an open pull request is another proof when the remote base read fails; a readable base keeps the earlier reasons. It also replaces ADR 0132's consequence that an unreadable base keeps every tree, merged pull requests included. Every other decision, consequence, and acceptance check stays in force.
 
@@ -67,6 +69,8 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 [adr/0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) partially supersedes this ADR. The replaced part is decision 7's foreign-claim rule that a different batch start may remove the claim only when that loop is `failed`. A dead claim of another batch is also reclaimed when its owner batch directory is absent by lstat ENOENT, after the batch id validator accepts the recorded id. A `failed` owner checkpoint, an existing owner directory, a regular file at that path, and any other read error keep their existing handling. Every other decision, consequence, and acceptance check stays in force.
 
 [adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced parts are decision 12's rule that a loop which ends on a nonzero headless exit gets no automatic retry, and alternative 6's rejection of automatic retry, for one loop whose last reviewer turn ends with a provider-safety refusal, a fallback reviewer is set, and that loop has not used it yet. Every other failed loop keeps decision 12, and every other decision, consequence, and alternative stays in force.
+
+[adr/0332-let-a-batch-turn-off-the-copy-of-local-files.md](0332-let-a-batch-turn-off-the-copy-of-local-files.md) partially supersedes this ADR. The replaced parts are decision 2's list of accepted `batch start` flags and decision 4's optional child flag list, which each gain `--no-copy-local-files`. They also include decision 4's sentence that the headless run copies the ignored local files of the main work tree, which holds only without that flag. Every other decision, consequence, and acceptance check stays in force.
 
 Every other decision, consequence, and acceptance check stays in force. The batch still never
 merges, approves, comments on, labels, force-pushes, resets, or deletes a branch.
@@ -224,15 +228,25 @@ used, which keeps the argument vector contract of
 the selected agent settings, and the optional `--test-cmd`, `--timeout`, and
 `--reviewer-sandbox`. Its stdout and stderr go to `<batch>/logs/issue-<n>.<attempt>.log`.
 
-The batch does not pass `--pr` or `--require-ci` on a first launch. The headless runtime
+The batch does not pass `--pr` or `--require-ci` on a first launch. Partially superseded by
+[ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) decision 4 for a `pr` item in `work-first` or
+`review-first`, whose child gets `--pr <n>` and `--require-ci <n>`, or `--compare-head <n>` alone on `rulesets-unreadable`
+([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)). The headless runtime
 declares the pull request that the worker opens and gates the finish on it, as
 [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) and
 [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) state. The
 exception is a PR that the runtime leaves undeclared because the pre-declaration read reports
 that the rulesets cannot be read (`rulesets-unreadable`): the runtime compares its head at
 finish ([ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)).
-The batch never approves, merges, comments on, or labels a pull request. A review accept and
-the required checks remain the completion decision.
+The batch never approves, merges, comments on, or labels a pull request. The `--require-accept` rule and
+the required checks remain the completion decision. That rule needs a reviewer accept after a worker
+turn, and a reviewer report when no worker turn ran. Two exceptions apply.
+A `review-only` item finishes after its reviewer turn, whatever the verdict
+([ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) decision 7). A run whose rulesets cannot be read (`rulesets-unreadable`)
+finishes through the head compare in place of the required checks:
+[ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) for a worker-opened PR that the
+runtime leaves undeclared, and [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) for a PR
+that the batch passes to the child.
 
 ### 5. Loop slots are separate from the test slot
 
@@ -398,7 +412,13 @@ for each non-terminal loop:
    `--continue-from <transcript> --transcript <same path> --max-steps <remaining>` and the
    same agents, models, efforts, timeout, sandbox, and work tree. A resumed matching pull
    request is supplied as both `--pr <n>` and `--require-ci <n>`, because a run with `--pr`
-   and no `--require-ci` refuses every finish (ADR 0045).
+   and no `--require-ci` refuses every finish, except a continuation whose `--pr` names the PR that
+   the runtime declared earlier (ADR 0045 decision 4).
+   Partially superseded by [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) when the
+   gate read returns `rulesets-unreadable`: the attempt gets `--compare-head <n>` and ends through the
+   head compare. Partially superseded by
+   [ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) decisions 4 and 7 for a `review-only`
+   item: the child gets neither flag, and the item finishes after its reviewer turn.
    [ADR 0026](0026-detect-a-changed-resolved-model-on-continue-from.md) still owns the
    session restore, the gate restore, and its refusals. A resumed attempt costs a new
    reviewer turn when the work tree no longer matches the last reviewed state, so a
@@ -442,7 +462,12 @@ The batch then applies these rules:
   never reopens it or opens a replacement on its own.
 - **One open pull request for the branch, its head equals the local head and the remote
   head, and the work tree is clean:** resume. The attempt passes `--pr <n> --require-ci <n>`,
-  so the run must end through that pull request's required-check gate.
+  so the run must end through that pull request's required-check gate. Partially superseded by
+  [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) when the gate
+  read returns `rulesets-unreadable`: the attempt gets `--compare-head <n>` and ends through the head
+  compare. Partially superseded by
+  [ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) decisions 4 and 7 for a `review-only`
+  item: the child gets neither flag, and the item finishes after its reviewer turn.
 - **One open pull request for the branch with another head, more than one open pull
   request, a remote head that differs from the local head, or a diverged branch:**
   `needs-owner`. The batch never force-pushes, resets, merges, or deletes a branch to make
@@ -585,6 +610,11 @@ The implementation passes these checks without milestone 2 or 3:
     closed-unmerged pull request, a missing work tree, and a failed read each stop the loop
     as `needs-owner` without a child. A merged pull request with no local commit beyond its
     head is `succeeded` and eligible for cleanup; one with extra local work is `needs-owner`.
+    Partially superseded by [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) when
+    the gate read returns `rulesets-unreadable`: the resume passes `--compare-head <n>` in place of both
+    flags. Partially superseded by
+    [ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) decisions 4 and 7 for a `review-only`
+    item: the child gets neither flag, and the item finishes after its reviewer turn.
 12. **Failure isolation.** One loop at the step limit and one loop that finishes leave the
     finished loop successful; the exhausted loop is not retried and the batch exits 1.
 13. **Cleanup.** A pushed successful work tree is removed after every identity and reachability
@@ -643,7 +673,13 @@ be used alone.
   is removed only after the push is proved.
 - The batch adds no remote state, so its claims, slots, and status are invisible to a second
   host. The existing pull-request declaration and required-check gate still decide
-  completion, and a merged pull request is external evidence that its head landed.
+  completion, and a merged pull request is external evidence that its head landed. Two exceptions
+  apply to completion. A `review-only` item finishes after its reviewer turn, whatever the verdict
+  ([ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) decision 7). A run whose rulesets cannot be read (`rulesets-unreadable`)
+  finishes through the head compare in place of the required checks:
+  [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) for a worker-opened PR that the
+  runtime leaves undeclared, and [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) for a PR
+  that the batch passes to the child.
 - The step accounting composes attempts. A loop's budget is spent once, even across a
   resumed session, and the per-invocation prompt reports only that attempt's slice.
 - The accepted hard-kill limit: a transcript that never recorded a step count cannot prove
@@ -652,6 +688,9 @@ be used alone.
 - The local checkpoint and claim are unsigned. A well-formed edit can misdirect a resume, as
   a well-formed transcript edit can (ADR 0026). The live path, identity, work tree, and
   remote checks fail closed on every mismatch.
+- A batch started with `--no-copy-local-files` copies no local file into a loop work tree
+  ([ADR 0332](0332-let-a-batch-turn-off-the-copy-of-local-files.md)). The copy is the default,
+  and `--setup-cmd` stays the install step.
 
 ## Live probes (2026-12-26)
 
@@ -667,6 +706,19 @@ A foreground batch with two independent issues was interrupted and resumed (issu
 - Report after the resume, in `batch resume` and `batch status`: `state: "read"`, a finish summary with `notes`, `error: null`, `failedTurnTest: null`, `warnings: []`, and `warningsOverflow: 0`.
 - Control, an uninterrupted batch `20261226-001014-30926f8f` with one issue that needs no change and `--max-steps 8`: exit 0, `attempts: 1`, one child with `--max-steps 8` and no `--continue-from`, no `continued` event.
 - The resume did not keep the undeclared pull request of either loop and ran no head compare. See the [record in ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md#live-probes-2026-12-26).
+
+## Windows live probe (2026-12-26)
+
+Decisions 9 and 13 were checked on Windows with a real junction and a real console Ctrl+C (issue #709). Product code of `68698f26`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, agent-loop 0.10.0. The agent CLI was a fake. The batch, its headless children, Git, and the console Ctrl+C were real. A probe junction sat at the ignored path `node_modules/dep` of a work tree. Its target, with a sentinel file, was outside the work tree.
+
+- Ctrl+C, two runs, three task items with `--loops 2`: exit 130, batch status `interrupted`, 1.9 s and 2.3 s after the sending helper started. The two live loops were `interrupted` with `attempts: 1` and `stepsUsed: 1`. Their work trees, junctions, and claims stayed. The item that never launched stayed `queued`, with no work tree and no claim. No recorded probe process was left.
+- The headless children did not share the batch console: its process list at the Ctrl+C held the batch and the sending helper. Each loop log reads `worker canceled by signal`. By `src/batch/worker.mjs`, the batch asks a child to cancel through a per-attempt cancel file. That file was not captured.
+- Control, two uninterrupted batches with three items and no junction: exit 0, every loop `succeeded`, every work tree removed, no claim left.
+- Cleanup of a pushed success with a junction: `git worktree remove --force` exited 0 and left the junction, and the remainder path then unlinked it. The sentinel file was unchanged.
+- Controls: a probe delete that followed a junction lost the sentinel file, and one that unlinked it first kept the file. A success with no pushed proof kept its work tree.
+- Held work trees, one run: a second process used an ignored directory of one tree as its current directory, and another held a file open in the other tree. For both, `git worktree remove --force` exited 255, the runtime reported `work tree kept: git worktree remove failed`, and neither tree was in `git worktree list` afterward.
+- A first Ctrl+C attempt gave no valid interrupt result and is not counted. Its batch output shows a completed batch with three loops `succeeded`. Its files hold no record of a sent event, no batch exit code, and no driver error.
+- Limits: no real agent CLI took part. The control, cleanup, and held runs saved no version. The versions above were recorded on the same machine earlier that day.
 
 ## Alternatives
 
@@ -753,4 +805,6 @@ Andro Marces
 - [ADR 0073: Lock the work tree of an active run](0073-lock-the-work-tree-of-an-active-run.md)
 - [ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md)
 - [ADR 0104: Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md)
+- [ADR 0121: Run issue, pull request, and free-text task items in one batch](0121-mix-issue-pull-request-and-task-items-in-one-batch.md)
+- [ADR 0186: Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)
 - [ADR Index](README.md)

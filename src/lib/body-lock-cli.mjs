@@ -1,4 +1,4 @@
-// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321). It parses one repository and number,
+// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335). It parses one repository and number,
 // waits for the machine-wide lock of that body, and either runs one command while it holds the
 // lock or appends the given lines to the body itself.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -345,8 +345,11 @@ function bodyLineEnding(body) {
 
 /**
  * The number of appended separators that a re-read still holds. A separator is an empty line of
- * `written` at or after index `firstAdded`. The re-read is aligned with `written` by their longest
- * common subsequence, and among the longest ones the one with the fewest separators counts.
+ * `written` at or after index `firstAdded`, and its row is the next line of `written`. The re-read
+ * is aligned with `written` by their longest common subsequence, and among the longest alignments
+ * the one with the fewest separators counts. A separator cannot match an empty line when its row
+ * occurs in the re-read and neither a copy of that row nor a line that `written` lacks follows the
+ * empty line.
  */
 function survivingSeparators(written, firstAdded, reread) {
   const isSeparator = (line, index) => index >= firstAdded && line === "";
@@ -354,17 +357,22 @@ function survivingSeparators(written, firstAdded, reread) {
   const unchanged =
     written.length === reread.length && written.every((line, index) => line === reread[index]);
   if (total === 0 || unchanged) return total;
+  const known = new Set(written);
+  const lastForeign = reread.findLastIndex((line) => !known.has(line));
   // A match scores `weight`, a separator match one less. `weight` exceeds the number of separators,
   // so the best score is matches * weight - separator matches.
   const weight = total + 1;
   const best = Array.from({ length: reread.length + 1 }, () => 0);
   // known-limit: time grows with the product of the line counts; a GitHub body holds 65536 characters.
   written.forEach((line, index) => {
-    const score = isSeparator(line, index) ? weight - 1 : weight;
+    const separator = isSeparator(line, index);
+    const score = separator ? weight - 1 : weight;
+    const rowAt = separator ? reread.lastIndexOf(written[index + 1]) : -1;
     let diagonal = 0;
     for (let j = 1; j <= reread.length; j++) {
       const above = best[j];
-      const matched = line === reread[j - 1] ? diagonal + score : 0;
+      const restoredSpot = rowAt !== -1 && j - 1 > Math.max(rowAt, lastForeign);
+      const matched = line === reread[j - 1] && !restoredSpot ? diagonal + score : 0;
       best[j] = Math.max(above, best[j - 1], matched);
       diagonal = above;
     }

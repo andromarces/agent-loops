@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { execa } from "execa";
 import {
   branchCheckedOutElsewhere,
+  createLoopWorkTree,
   createPrWorkTree,
   fetchRemoteBranch,
   findRegisteredWorkTrees,
@@ -631,4 +632,34 @@ test.each([
     "the work tree list read failed: git worktree failed: fatal: simulated failure",
   );
   expect(calls).toHaveLength(count);
+});
+
+// Usefulness: issue #2591 fails a work tree creation on a timed-out base commit read, also one that
+// reports exit 0 with a commit id, and keeps the nonzero-exit error and the good result.
+test("a loop work tree takes its base commit only from a read that did not fail", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-loop-work-"));
+  scenarioDirs.push(root);
+  const commit = "a".repeat(40);
+  const create = (name, read = {}) =>
+    createLoopWorkTree(
+      { repo: root, base: "main", workTree: join(root, name), branch: `loop-${name}` },
+      {
+        runner: async (command, args) => {
+          const result = { exitCode: 0, stdout: commit, stderr: "", timedOut: false };
+          if (args[0] === "rev-parse") return { ...result, ...read };
+          await mkdir(args.at(-2));
+          return result;
+        },
+      },
+    );
+  await expect(create("late", { timedOut: true })).rejects.toThrow(
+    "git rev-parse --verify HEAD timed out",
+  );
+  await expect(create("killed", { timedOut: true, exitCode: undefined })).rejects.toThrow(
+    "git rev-parse --verify HEAD timed out",
+  );
+  await expect(
+    create("nonzero", { timedOut: true, exitCode: 128, stderr: "fatal: injected" }),
+  ).rejects.toMatchObject({ message: "git rev-parse failed: fatal: injected", exitCode: 128 });
+  expect((await create("good")).base).toBe(commit);
 });

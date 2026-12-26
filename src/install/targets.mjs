@@ -24,6 +24,25 @@ function realPackageRoot(packageRoot, platform) {
   }
 }
 
+/**
+ * The reason that `install` refuses the OpenCode harness for `packageRoot`, or null. The root is
+ * refused when its path or its real path holds a backslash and the platform has no alias form:
+ * `darwin` has `/.vol`, and on `win32` a backslash is a separator.
+ * @param {string} packageRoot
+ * @param {NodeJS.Platform} [platform]
+ */
+export function opencodeRootRefusal(packageRoot, platform = process.platform) {
+  if (platform === "darwin" || platform === "win32") return null;
+  // The host file system resolves the real path, whichever platform the rule applies to.
+  const spellings = [packageRoot, realPackageRoot(packageRoot, process.platform)];
+  if (!spellings.some((root) => root.includes("\\"))) return null;
+  return (
+    `Refusing to install: the package root ${packageRoot} or its real path holds a backslash, ` +
+    "and OpenCode cannot load the plugin from such a root on this platform. Move the package " +
+    "to a path with no backslash, or select the other harnesses, then run install again."
+  );
+}
+
 // A path inside a shell double-quoted word. POSIX consumes a backslash only before `$`, a
 // backtick, `"`, a backslash, or a newline; the installer refuses all but the backslash. A lone
 // backslash therefore stays literal, and a run of two or more doubles so every backslash

@@ -370,3 +370,132 @@ test.skipIf(IS_WINDOWS)(
   },
   40_000,
 );
+
+/** Runs `body` with `process.exit` and `console.error` mocked and a Windows console-event opt-in. */
+async function withConsoleEvents(options, body) {
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => {});
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const controller = new AbortController();
+  const remove = cancelOnSigInt(controller, { consoleEvents: true, platform: "win32", ...options });
+  const logged = () => errorSpy.mock.calls.flat().join("\n");
+  try {
+    await body({ controller, exit, logged, remove });
+  } finally {
+    remove();
+    exit.mockRestore();
+    errorSpy.mockRestore();
+  }
+}
+
+// Usefulness: acceptance (#2588) — Ctrl+Break cancels like the first SIGINT and forces on the second
+// event with exit 130. Not redundant: no other test emits SIGBREAK.
+test("SIGBREAK cancels on the first event and forces the exit on the second", async () => {
+  const onForceExit = vi.fn();
+  await withConsoleEvents({ onForceExit }, ({ controller, exit, logged }) => {
+    process.emit("SIGBREAK");
+    expect(controller.signal.aborted).toBe(true);
+    expect(exit).not.toHaveBeenCalled();
+    process.emit("SIGBREAK");
+    expect(onForceExit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(130);
+    expect(logged()).toContain("SIGBREAK: ending the child processes");
+    expect(logged()).not.toContain("second SIGINT");
+  });
+});
+
+// Usefulness: acceptance (#2588) — a console close has a deadline, so its first event runs the
+// forced steps, also while an evidence read runs. Not redundant: no other event forces on the first.
+test.each([
+  ["with no read", () => () => {}],
+  ["while an evidence read runs", beginEvidenceRead],
+])("SIGHUP runs the forced steps at once with exit 130 (%s)", async (_, begin) => {
+  const onForceExit = vi.fn();
+  await withConsoleEvents({ onForceExit }, ({ controller, exit, logged }) => {
+    const end = begin(forceCancelSignal(controller.signal));
+    process.emit("SIGHUP");
+    end();
+    expect(controller.signal.aborted).toBe(true);
+    expect(forceCancelSignal(controller.signal).aborted).toBe(true);
+    expect(onForceExit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(130);
+    expect(logged()).toContain("SIGHUP: ending the child processes");
+    expect(logged()).not.toContain("second SIGINT");
+  });
+});
+
+// Usefulness: acceptance (#2588) — a close ends the live trees before the abort, so the kill of the
+// abort does not compete with the tree end, and aborts before the write. Not redundant: no other test
+// observes the order of the forced steps.
+test("SIGHUP ends the live trees before it aborts the run and writes", async () => {
+  const order = [];
+  let release;
+  const run = new Promise((resolve) => {
+    release = resolve;
+  });
+  // A live run without a process: the tree end reads `nodeChildProcess` on Windows and calls `kill`
+  // on POSIX, and the exit state keeps Windows from a real `taskkill`.
+  const nodeChildProcess = () => {
+    order.push("tree end");
+    return { pid: 4242, exitCode: 0, signalCode: null };
+  };
+  Object.defineProperty(run, "nodeChildProcess", { get: nodeChildProcess });
+  killTreeOnExit(Object.assign(run, { pid: 4242, kill: () => order.push("tree end") > 0 }));
+  try {
+    const onForceExit = () => {
+      order.push("write");
+    };
+    await withConsoleEvents({ onForceExit }, ({ controller }) => {
+      controller.signal.addEventListener("abort", () => order.push("abort"));
+      process.emit("SIGHUP");
+      expect(order).toEqual(["tree end", "abort", "write"]);
+    });
+  } finally {
+    release();
+    await run;
+  }
+});
+
+// Usefulness: acceptance (#2588) — a close after a cancel, also during a deferred exit, runs the
+// forced steps once. Not redundant: it covers the deferred-exit timer, which must not run them again.
+test.each([
+  ["after a first Ctrl+C", 1],
+  ["during a deferred exit", 2],
+])("SIGHUP runs the forced steps once %s", async (_, interrupts) => {
+  vi.useFakeTimers();
+  const onForceExit = vi.fn();
+  try {
+    await withConsoleEvents({ onForceExit }, async ({ controller, exit }) => {
+      const end = beginEvidenceRead(forceCancelSignal(controller.signal));
+      for (let sent = 0; sent < interrupts; sent += 1) process.emit("SIGINT");
+      expect(exit).not.toHaveBeenCalled();
+      process.emit("SIGHUP");
+      expect(onForceExit).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(onForceExit).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledTimes(1);
+      end();
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// Usefulness: acceptance (#2588) — only an opted-in caller on Windows listens for the console
+// events, and the one remover removes every listener. Not redundant: no other test counts them.
+test.each([
+  ["an opted-in caller on Windows", { consoleEvents: true, platform: "win32" }, 1],
+  ["an opted-in caller on Linux", { consoleEvents: true, platform: "linux" }, 0],
+  ["an opted-in caller on macOS", { consoleEvents: true, platform: "darwin" }, 0],
+  ["a caller with no opt-in", { platform: "win32" }, 0],
+])("console event listeners for %s", (_, options, added) => {
+  const counts = () => ["SIGBREAK", "SIGHUP"].map((name) => process.listenerCount(name));
+  const before = counts();
+  const remove = cancelOnSigInt(new AbortController(), options);
+  try {
+    expect(counts()).toEqual(before.map((count) => count + added));
+  } finally {
+    remove();
+  }
+  expect(counts()).toEqual(before);
+});

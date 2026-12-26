@@ -8,7 +8,7 @@ import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
-import { declaredPrFromTranscript, undeclaredPrFromTranscript } from "../lib/gate.mjs";
+import { lastAttemptVouches } from "../lib/gate.mjs";
 import { lockHeld, readLockOwner, releaseOwnedLock, tryStateLock } from "../lib/state-lock.mjs";
 import {
   pidAlive,
@@ -98,6 +98,8 @@ import {
 import {
   applyStopControl,
   applyTaskControl,
+  endedPullRequest,
+  pullRequestOf,
   createSupervisorLease,
   isTransientRemoveError,
   listControlRequests,
@@ -157,21 +159,11 @@ const loopEnded = (status) => terminal(status) || status === "interrupted";
 // The failed line of an aborted loop carries the first line of the abort reason.
 const abortDetail = (line) => (line ? `aborted: ${line}` : "aborted");
 
-// The undeclared PR that the runtime resolved for a loop whose worker opened one. A pull request
-// item and a `review-only` loop record none.
-function undeclaredPrOf(loop, data) {
-  if (loop.kind === "pr" || loop.mode === "review-only") return null;
-  return undeclaredPrFromTranscript(data);
-}
-
-// The declared pull request of one transcript and the undeclared pull request that no declaration
-// leaves. An unreadable declaration throws, and the undeclared pull request of an
-// unreadable required-check source is read beside it.
-function pullRequestOf(loop, transcript) {
-  const data = transcript.ok ? transcript.data : null;
-  const declaredPr = declaredPrFromTranscript(data) ?? loop.pr;
-  return { declaredPr, prUndeclared: declaredPr !== null ? null : undeclaredPrOf(loop, data) };
-}
+// The pull request fields that a resume stores outside a settlement. A loop with no stored
+// undeclared number keeps its `pr`, so no `batch status` read is added for it. A declaration that
+// replaces such a number is stored, so no exit loses both.
+const resumedPullRequest = (loop, { pr, prUndeclared }) =>
+  loop.prUndeclared != null && pr !== null ? { pr, prUndeclared } : { prUndeclared };
 
 /**
  * The trial-merge plan of a batch, or null when no trial merge is requested. It names the groups
@@ -1161,6 +1153,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         reportFormat: prepared.reportFormat,
         workerNoShell: prepared.workerNoShell === true,
         workerNoBrowser: prepared.workerNoBrowser === true,
+        noCopyLocalFiles: prepared.noCopyLocalFiles === true,
         roles: prepared.roles,
         ...(prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined
           ? {}
@@ -1312,6 +1305,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       requeueReplacement(issue);
     }
     progress(`issue ${issue}: task replaced (${request.source.kind})`);
+  };
+
+  // A control request that no settlement applies. The write that clears the recorded child also
+  // stores the pull request of its attempt.
+  const applyUnsettledRequest = async (issue, loop, request, relaunch) => {
+    const ended =
+      loop.pid == null ? null : endedPullRequest(loop, await readLoopTranscript(loop.transcript));
+    if (request.kind === "stop") {
+      // Only a loop with no recorded child for the current attempt stores no report.
+      const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
+      await applyStopRequest(issue, request, patch);
+    } else {
+      await applyTaskRequest(issue, request, { relaunch, patch: ended ?? {} });
+    }
   };
 
   const startControlIntent = (issue, request, child) => {
@@ -1521,14 +1528,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           continue;
         }
         try {
-          if (request.kind === "stop") {
-            // A stop that settles an attempt with a recorded child stores that attempt's report.
-            // Only a loop with no recorded child for the current attempt stores no report.
-            await applyStopRequest(issue, request, loop.pid == null ? { report: null } : {});
-          } else
-            await applyTaskRequest(issue, request, {
-              relaunch: loop.status === "running" || launching.has(issue),
-            });
+          const relaunch = loop.status === "running" || launching.has(issue);
+          await applyUnsettledRequest(issue, loop, request, relaunch);
         } catch (err) {
           logWarn(
             `control request for item ${issue}: ${err?.message ?? err}. The request stays pending`,
@@ -1722,7 +1723,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
-    let declared = { declaredPr: loop.pr, prUndeclared: null };
+    let declared = { declaredPr: loop.pr, prUndeclared: loop.prUndeclared ?? null };
     try {
       declared = pullRequestOf(loop, transcript);
     } catch (err) {
@@ -1921,31 +1922,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   attempts: loop.attempts,
                 });
           const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
-          const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
+          // Each branch records the pull request of the ended attempt.
+          const ended = loop === null ? {} : endedPullRequest(loop, transcript);
+          const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
+          const patch = { stepsUsed, remainingSteps, ...ended };
           if (intent.kind === "stop") {
-            let declared = {
-              declaredPr: loop?.pr ?? null,
-              prUndeclared: loop?.prUndeclared ?? null,
-            };
-            if (loop !== null && transcript !== null) {
-              try {
-                declared = pullRequestOf(loop, transcript);
-              } catch {
-                // A stored pull request stays when the transcript declaration is unreadable.
-              }
-            }
-            await applyStopRequest(
-              issue,
-              intent,
-              {
-                ...patch,
-                pr: declared.declaredPr,
-                prUndeclared: declared.prUndeclared,
-              },
-              transcript === null ? {} : { transcript },
-            );
+            await applyStopRequest(issue, intent, patch, transcript === null ? {} : { transcript });
           } else if (!steps.ok) {
-            await applyTaskRequest(issue, intent, { relaunch: false });
+            await applyTaskRequest(issue, intent, { relaunch: false, patch: ended });
             const report =
               loop === null || transcript === null
                 ? undefined
@@ -1960,7 +1944,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                 remainingSteps: patch.remainingSteps,
                 pid: null,
                 startTime: null,
-                prUndeclared: loop?.prUndeclared ?? null,
                 ...(report === undefined ? {} : { report }),
               },
             });
@@ -2007,31 +1990,41 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   const readLoopTranscript = (file) => readTranscript(file, deps.readTranscript);
 
-  // The undeclared pull request that a finish writes. An explicit null clears a stale record of an
-  // earlier attempt; an omitted value keeps the stored one (ADR 0131).
+  // The undeclared pull request that a finish writes. An explicit null, which a declaration gives,
+  // clears the stored one; an omitted value keeps it (ADR 0131).
   const recordedUndeclared = (prUndeclared, loop) =>
     prUndeclared === undefined ? (loop.prUndeclared ?? null) : prUndeclared;
 
   // Writes the success checkpoint, removes the loop's work tree, and releases its claim. Returns
-  // the cleanup result so the caller can report it.
+  // the cleanup result so the caller can report it. `mergedPr` is the pull request that a
+  // reconciliation read as merged.
   const finishSuccess = async (
     issue,
     loop,
-    { stepsUsed, remainingSteps, pr, prUndeclared, transcript },
+    { stepsUsed, remainingSteps, pr, prUndeclared, mergedPr = null, transcript },
   ) => {
-    const recordedPr = pr ?? loop.pr;
+    const undeclared = recordedUndeclared(prUndeclared, loop);
+    // A merged undeclared pull request stays undeclared (ADR 0328).
+    const ownMerge = (pr ?? loop.pr) == null && mergedPr !== null && mergedPr === undeclared;
+    const recordedPr = ownMerge ? null : (mergedPr ?? pr ?? loop.pr);
+    const keptUndeclared = recordedPr == null ? undeclared : null;
     // The success checkpoint carries its report and the closing fact in one write, so the partial
     // marker never depends on a later read
     // (adr/0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md). The delivery check reads
-    // only the final attempt's pull request, never a value that an earlier attempt stored.
+    // the declared pull request, else the undeclared one that a merge or the final attempt
+    // vouches for (ADR 0328).
     const options = { attempts: loop.attempts, reviewOnly: loop.mode === "review-only" };
     const report =
       transcript === undefined
         ? await readLoopReport(loop.transcript, options)
         : loopReportFromRead(transcript, options);
-    const finalPr = pr ?? prUndeclared ?? null;
+    const finalPr = recordedPr ?? keptUndeclared;
+    const vouched =
+      recordedPr != null ||
+      ownMerge ||
+      lastAttemptVouches(transcript?.ok ? transcript.data : null, keptUndeclared);
     const closesIssue = isIssueLoop(loop)
-      ? finalPr === null
+      ? finalPr === null || !vouched
         ? null
         : await pullRequestClosesIssue({
             gh,
@@ -2060,7 +2053,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         stepsUsed,
         remainingSteps,
         pr: recordedPr,
-        prUndeclared: recordedPr == null ? recordedUndeclared(prUndeclared, loop) : null,
+        prUndeclared: keptUndeclared,
         pid: null,
         startTime: null,
         report,
@@ -2207,7 +2200,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       );
       return;
     }
-    loop = { ...loop, pr: declared.declaredPr, prUndeclared: declared.prUndeclared };
+    // Stored before any exit, so none drops an undeclared number. The store skips an unchanged
+    // record.
+    const ended = { pr: declared.declaredPr, prUndeclared: declared.prUndeclared };
+    await changeLoop(issue, resumedPullRequest(loop, ended));
+    loop = { ...loop, ...ended };
 
     const recordedExit = transcript.ok
       ? transcriptExitFromData(transcript.data)
@@ -2219,13 +2216,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
     if (recordedExit.ok && recordedExit.proven && recordedExit.exitCode === 0) {
-      await finishSuccess(issue, loop, {
-        stepsUsed,
-        remainingSteps,
-        pr: declared.declaredPr,
-        prUndeclared: declared.prUndeclared,
-        transcript,
-      });
+      await finishSuccess(issue, loop, { stepsUsed, remainingSteps, transcript });
       return;
     }
     if (
@@ -2388,7 +2379,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!steps.ok) {
       await markNeedsOwner(issue, "unverified-steps", {
         evidence: steps.reason ?? "the step count is unreadable",
-        extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+        extra: { stepsUsed, remainingSteps },
       });
       return;
     }
@@ -2412,8 +2403,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       await finishSuccess(issue, loop, {
         stepsUsed,
         remainingSteps,
-        pr: decision.pr ?? declared.declaredPr,
-        prUndeclared: decision.pr == null ? declared.prUndeclared : null,
+        mergedPr: decision.pr,
         transcript,
       });
       return;
@@ -2421,7 +2411,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (decision.status === "needs-owner") {
       await markNeedsOwner(issue, decision.reason, {
         evidence: decision.reason,
-        extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+        extra: { stepsUsed, remainingSteps },
       });
       return;
     }
@@ -2434,7 +2424,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (claimReason !== null) {
         await markNeedsOwner(issue, claimReason, {
           evidence: claimReason,
-          extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+          extra: { stepsUsed, remainingSteps },
         });
         return;
       }
@@ -2622,12 +2612,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       logWarn(`issue ${issue}: the control request is unreadable: ${control.reason}`);
     }
     if (control !== null && control.ok) {
-      if (control.request.kind === "stop") {
-        await applyStopRequest(issue, control.request, loop.pid == null ? { report: null } : {});
-        await removeControl({ paths, batchId: id, item: issue });
-        return;
-      }
-      await applyTaskRequest(issue, control.request, { relaunch: true });
+      await applyUnsettledRequest(issue, loop, control.request, true);
       await removeControl({ paths, batchId: id, item: issue });
       return;
     }

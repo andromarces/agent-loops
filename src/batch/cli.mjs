@@ -111,7 +111,8 @@ Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template
 --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format json (default json),
---worker-no-shell, --worker-no-browser, the --<role>-model and --<role>-effort flags,
+--worker-no-shell, --worker-no-browser, --no-copy-local-files, the --<role>-model and
+--<role>-effort flags,
 --fallback-worker-model <model>, and
 --fallback-reviewer <cli> with
 an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
@@ -163,6 +164,10 @@ through the worker CLI's own flag or config. It is accepted for --worker claude 
 refused before any state write for codex, agy, opencode, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
+
+--no-copy-local-files turns off the copy of untracked local files into the work tree of each item,
+in every mode. The batch settings store the value, and batch resume keeps it; a state without the
+setting reads as copy on.
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree.
 --trial-merge-all instead trial-merges every succeeded loop pull request head as one group in
@@ -647,7 +652,8 @@ const readBatchFlag = (argv) => readIdFlag(argv, "--batch");
 /**
  * The stored settings that a `batch resume` rebuilds from its manifest. A state written before a
  * setting existed reads the value that setting had then, so a batch started before
- * `--worker-no-shell` or `--worker-no-browser` reads as off (ADR 0247, ADR 0249).
+ * `--worker-no-shell` or `--worker-no-browser` reads as off (ADR 0247, ADR 0249). A state without
+ * `noCopyLocalFiles` reads as copy on (ADR 0332).
  */
 export function storedBatchSettings(manifest) {
   const settings = manifest.settings ?? {};
@@ -667,6 +673,7 @@ export function storedBatchSettings(manifest) {
     reportFormat: settings.reportFormat ?? "json",
     workerNoShell: settings.workerNoShell === true,
     workerNoBrowser: settings.workerNoBrowser === true,
+    noCopyLocalFiles: settings.noCopyLocalFiles === true,
     fallbackWorkerModel: settings.fallbackWorkerModel ?? null,
   };
 }

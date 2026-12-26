@@ -39,7 +39,8 @@ export default async function setup(project) {
     dir = await mkdtemp(join(tmpdir(), "runtime-test-template-"));
     // Cleared only after the first directory exists, and before any Git process runs.
     for (const name of TURN_ENV_VARS) delete process.env[name];
-    await execa("git", ["init"], { cwd: dir });
+    // The batch helper reads and writes loose refs. The variable wins over `init.defaultRefFormat`.
+    await execa("git", ["init"], { cwd: dir, env: { GIT_DEFAULT_REF_FORMAT: "files" } });
     // A commit must not start automatic maintenance, because its lock file can vanish
     // during the recursive copy of the template (issue #1458).
     await execa("git", ["config", "maintenance.auto", "false"], { cwd: dir });

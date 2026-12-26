@@ -9,6 +9,7 @@ import {
   parseConfirmedHead,
   parseWorkTreeList,
   readWorkTreeList,
+  workTreeReadFailure,
 } from "../lib/git-read.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
@@ -55,15 +56,16 @@ export async function git(
   };
 }
 
+function gitExitError(args, { exitCode, stderr }) {
+  return Object.assign(new Error(`git ${args[0]} failed: ${stderr || `exit ${exitCode}`}`), {
+    exitCode,
+  });
+}
+
 /** Runs one Git command and throws on any nonzero exit, with the `exitCode` on the error. */
 export async function gitOrThrow(args, cwd, { signal = null, runner } = {}) {
   const result = await git(args, cwd, { signal, runner });
-  if (result.exitCode !== 0) {
-    throw Object.assign(
-      new Error(`git ${args[0]} failed: ${result.stderr || `exit ${result.exitCode}`}`),
-      { exitCode: result.exitCode },
-    );
-  }
+  if (result.exitCode !== 0) throw gitExitError(args, result);
   return result.stdout;
 }
 
@@ -129,25 +131,33 @@ export function identityEqual(current, recorded) {
 
 /**
  * Creates the linked work tree of one loop from `origin/<base>` and records its identity and the
- * base commit it checked out.
+ * base commit it checked out. A timed-out base commit read throws, also with exit 0. `runner` is a
+ * test seam.
  * @returns {Promise<{ path: string, canonicalPath: string, dev: string, ino: string, branch: string, base: string }>}
  */
-export async function createLoopWorkTree({ repo, base, workTree, branch }) {
+export async function createLoopWorkTree({ repo, base, workTree, branch }, { runner } = {}) {
   await mkdir(dirname(workTree), { recursive: true });
   await gitOrThrow(
     ["worktree", "add", "--no-track", "-b", branch, workTree, `origin/${base}`],
     repo,
+    { runner },
   );
   const identity = await pathIdentity(workTree);
   if (identity === null) throw new Error("The new work tree is missing after git worktree add.");
-  const baseCommit = await gitOrThrow(["rev-parse", "--verify", "HEAD"], workTree);
+  const baseArgs = ["rev-parse", "--verify", "HEAD"];
+  const baseRead = await git(baseArgs, workTree, { runner });
+  if (isFailedRead(baseRead)) {
+    throw Number.isInteger(baseRead.exitCode) && baseRead.exitCode !== 0
+      ? gitExitError(baseArgs, baseRead)
+      : new Error(workTreeReadFailure(baseArgs, baseRead));
+  }
   return {
     path: resolve(workTree),
     canonicalPath: await canonicalPath(workTree),
     dev: String(identity.dev),
     ino: String(identity.ino),
     branch,
-    base: baseCommit,
+    base: baseRead.stdout,
   };
 }
 

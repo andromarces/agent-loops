@@ -1,3 +1,4 @@
+import { basename, join } from "node:path";
 import { defaultAgents, runAgent } from "./agents/index.mjs";
 import {
   byteLength,
@@ -101,6 +102,8 @@ const TASK_ONLY_REVIEW =
 /**
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
+ * The prompt bytes join `state.sessionPromptBytes`, and `onSend` runs, only after the startup-file
+ * check admits the call.
  */
 export async function invoke({
   agents,
@@ -111,14 +114,13 @@ export async function invoke({
   onEvent,
   stepsUsed,
   onReturn,
+  onSend,
 }) {
   delete state.usage;
   delete state.assistantMessages;
   delete state.shellDenied;
   delete state.contextTokens;
   const promptBytes = byteLength(prompt);
-  const priorBytes = Number.isSafeInteger(state.sessionPromptBytes) ? state.sessionPromptBytes : 0;
-  state.sessionPromptBytes = priorBytes + promptBytes;
   const emit = (status) => {
     const contextTokens =
       typeof state.contextTokens === "number" && Number.isFinite(state.contextTokens)
@@ -177,6 +179,9 @@ export async function invoke({
         deps: startupGuard.deps,
       });
   }
+  const priorBytes = Number.isSafeInteger(state.sessionPromptBytes) ? state.sessionPromptBytes : 0;
+  state.sessionPromptBytes = priorBytes + promptBytes;
+  onSend?.();
   let response;
   try {
     response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents, onReturn);
@@ -434,7 +439,23 @@ export async function runChild(options) {
   // below still wraps the turn, and the orchestrator path never sets this input (ADR 0019, 0038).
   const sandbox = isReviewer ? reviewerSandbox : null;
 
+  // The real path of the private temporary directory of each reviewer child call, for the package
+  // store read. One call with no usable record makes the set unknown.
+  const turnDirs = [];
+  let turnDirUnknown = false;
+
   const invokeRole = async (finalPrompt) => {
+    let recorded = false;
+    const tmpdirCallback = isReviewer
+      ? async (record) => {
+          // The directory is gone by the time of the read, so its path comes from the record.
+          if (typeof record?.dir === "string" && typeof record.parentReal === "string") {
+            recorded = true;
+            turnDirs.push(join(record.parentReal, basename(record.dir)));
+          }
+          await onTurnTmpdir?.(record);
+        }
+      : onTurnTmpdir;
     try {
       return await invoke({
         agents,
@@ -458,7 +479,7 @@ export async function runChild(options) {
                 },
               }
             : {}),
-          ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
+          ...(tmpdirCallback ? { onTurnTmpdir: tmpdirCallback } : {}),
           ...(onTurnChild ? { onTurnChild } : {}),
           ...(onTurnEvidence ? { onTurnEvidence } : {}),
           ...(keepsTurnEndPids
@@ -469,8 +490,12 @@ export async function runChild(options) {
         },
         onEvent,
         stepsUsed,
+        onSend: () => {
+          lastPromptBytes = byteLength(finalPrompt);
+        },
       });
     } finally {
+      if (!recorded) turnDirUnknown = true;
       if (role.conversationReplaced === true) markPendingFullRules();
     }
   };
@@ -505,7 +530,6 @@ export async function runChild(options) {
       if (isWorker && !first && bodyEditGateOpen && role.bodyEditRulesPending === true) {
         bodyEditRulesCarried = true;
       }
-      lastPromptBytes = byteLength(finalPrompt);
       const response = await invokeRole(finalPrompt);
       failedTurn = null;
       delete role.failedTurnSavedPrompt;
@@ -619,6 +643,8 @@ export async function runChild(options) {
     return response;
   };
 
+  // The error of a failed task-only turn. Its message names the failed turn, so a timeout keeps it.
+  let taskTurnFailure = null;
   // A reviewer has no preamble, so a replacement conversation would get the init task only on the
   // next dispatch, and a run can finish first. A task-only turn delivers it before the
   // verdict counts. It runs under its own mutation check, so a write in either turn is seen alone.
@@ -652,7 +678,12 @@ export async function runChild(options) {
       const failure = new Error(`the task turn in the new conversation failed: ${errorLine(err)}`, {
         cause: err,
       });
-      throw Object.assign(failure, errorMarks(err));
+      taskTurnFailure = Object.assign(
+        failure,
+        errorMarks(err),
+        readProp(err, "timedOut") === true ? { timedOut: true } : {},
+      );
+      throw taskTurnFailure;
     }
     if (role.sessionId !== verdictSession) {
       throw new Error(
@@ -725,6 +756,7 @@ export async function runChild(options) {
     mainWatchDeadlineMs,
     mainReadDeadlineMs,
     tmpdirLiteralRoots,
+    turnDirs: () => (turnDirUnknown ? null : turnDirs),
   });
 
   // The hook evidence of this turn: the Git trace2 hook events of each child call, and the
@@ -986,10 +1018,11 @@ export async function runChild(options) {
     // The result carries text, so a non-string message is its JSON form.
     let errorMessage = readableErrorText(err);
     const timedOut = readProp(err, "timedOut");
-    if (timedOut) {
+    const replaceMessage = timedOut && err !== taskTurnFailure;
+    if (replaceMessage) {
       errorMessage = `${roleName} timed out after ${timeout} seconds`;
     }
-    logWarn(timedOut ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
+    logWarn(replaceMessage ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
     if (timedOut) {
       // The adapter stamps the window at child launch, within milliseconds of the timer start,
       // so an earlier step stays outside it. A timeout that carries no stamps gives no figure.

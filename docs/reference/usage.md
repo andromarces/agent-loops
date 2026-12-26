@@ -216,10 +216,12 @@ passed `--pr` and `--require-ci` for that PR (ADR 0043, ADR 0045).
   records one. A later worker turn that declares a PR clears the undeclared PR, and
   one that refuses another PR replaces it. A PR that leaves the open list keeps
   its place, and the compare refuses it as closed or merged.
-  - A continuation does not restore the
-    undeclared PR: it restores a PR from a `pr-declared` record only, so the
-    continuation resolves the worker-opened PR again after its own worker turn, and a
-    continuation with no worker turn keeps the marker path.
+  - A continuation restores no
+    undeclared PR from the transcript, which restores a PR from a `pr-declared` record
+    only. Without `--compare-head`, it resolves the worker-opened PR again after its own
+    worker turn, and with no worker turn it keeps the marker path. A batch resume passes
+    `--compare-head <n>` for the undeclared PR that the batch recorded
+    ([ADR 0328](https://github.com/andromarces/agent-loops/blob/main/adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md)).
 - To gate a PR that exists at start, pass `--require-ci <n>`.
 - The headless `--require-ci` with no `--pr` declares nothing, so the start does not read it and its gate refuses at finish.
 - The headless loop has no `declare-pr`, because the orchestrator is a child turn
@@ -253,8 +255,9 @@ start. A run without the flag needs none for a PR that the worker opens (#1111, 
 0053): the runtime refuses to declare it, records a `pr-undeclared` event, and
 applies the same compare at finish. The result prompt of that event states the same
 wait rule as a `--compare-head` run. A finish with `unresolvedCompare` is refused for
-it, and a closed or merged PR refuses the finish even when its head is unchanged. A continuation does not restore the undeclared PR and resolves it again after its
-own worker turn, and a continuation with no worker turn keeps the marker path.
+it, and a closed or merged PR refuses the finish even when its head is unchanged. A continuation restores no undeclared PR from the transcript. Without
+`--compare-head`, it resolves the PR again after its own worker turn, and with no
+worker turn it keeps the marker path.
 
 ## Required-check waits
 
@@ -389,4 +392,4 @@ A headless run that ends on a fatal error prints the test-command result in its 
 | 1    | Orchestrator returned `abort`, a `finish` refused with no child turn since the last refusal, or refused with no step budget left (a `--pr` declaration with no matching gate refuses every `finish`), a `--mode review-only` run that refused a `run_worker` action, a usage error, orchestrator CLI failure or timeout, mutation detected, or controller error. A child timeout is not fatal: the orchestrator receives it as an error result and can recover. |
 | 2    | Step limit reached (`--max-steps`) with work remaining. `--continue-from` continues that run.                                                                                                                                                                                                                                                                                                                                                                   |
 | 4    | Orchestrator returned a `finish` that set `unresolvedCompare: true`. The run is a recorded finish, not a failure: the summary is printed as for exit 0 and the transcript holds no error. The code is what tells an exit-code-only consumer that the PR-head compare was never verified. A consumer that treats any nonzero code as failure must special-case 4, and so must a consumer that reads the transcript `exitCode`.                                   |
-| 130  | Interrupted by `Ctrl+C` (active children killed).                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 130  | Interrupted by `Ctrl+C` (active children killed), or on Windows by Ctrl+Break or a console close.                                                                                                                                                                                                                                                                                                                                                               |

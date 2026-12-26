@@ -556,6 +556,43 @@ test("the runtime advisory reference sends a parent-install projects/ entry to n
   }
 });
 
+// Usefulness: verifies issue #2577: the runtime advisory reference states which `projects/` entry
+// the field leaves out, and that an unproven one stays named.
+test("the runtime advisory reference states the left-out projects/ entry", async () => {
+  const text = await readSectionText("runtime-advisory-fields.md");
+  expectRuleInCopy(
+    "runtime-advisory-fields.md",
+    text,
+    /new `projects\/` link/i,
+    /leaves out/i,
+    /outside the run work tree and the turn temporary directories/i,
+  );
+  expectRuleInCopy("runtime-advisory-fields.md", text, /cannot prove/i, /stays named/i);
+  expectRuleInCopy(
+    "runtime-advisory-fields.md",
+    text,
+    /`projects\/` link targets/i,
+    /never file content/i,
+  );
+});
+
+// Usefulness: verifies issue #2577: a turn whose only change is a left-out link carries no field, so
+// no copy promises the field on every turn. Each copy is checked alone.
+test.each([
+  ["runtime-advisory-fields.md", () => readSectionText("runtime-advisory-fields.md")],
+  ["src/prompts/orchestrator.mjs", async () => conditionalResultPrompt()],
+])(
+  "%s states that a failed reviewer turn can carry the package store field",
+  async (name, read) => {
+    expectRuleInCopy(
+      name,
+      await read(),
+      /failed, halted, or canceled reviewer turn/i,
+      /can carry the field/i,
+    );
+  },
+);
+
 // Usefulness: verifies inheritedTmpdirEntries covers direct entries in the inherited or a literal system directory.
 test("runtime advisory inheritedTmpdirEntries covers either temporary directory", async () => {
   const text = await readSectionText("runtime-advisory-fields.md");
