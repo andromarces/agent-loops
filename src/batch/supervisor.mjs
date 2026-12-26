@@ -570,14 +570,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
   const onExternalAbort = () => interrupt(deps.signal.reason);
-  const installSignal = deps.installSignal !== false;
+  // On Windows, Ctrl+Break counts as a SIGINT of the batch (ADR 0366).
+  const signalNames =
+    (deps.platform ?? process.platform) === "win32" ? ["SIGINT", "SIGBREAK"] : ["SIGINT"];
+  const installedSignals = deps.installSignal === false ? [] : signalNames;
   const stopListening = () => {
-    if (installSignal) process.removeListener("SIGINT", onSigInt);
+    for (const name of installedSignals) process.removeListener(name, onSigInt);
     if (deps.signal) deps.signal.removeEventListener("abort", onExternalAbort);
   };
   run.hasLiveChildren = () => children.size > 0;
   run.stopListening = stopListening;
-  if (installSignal) process.on("SIGINT", onSigInt);
+  for (const name of installedSignals) process.on(name, onSigInt);
   if (deps.signal) {
     if (deps.signal.aborted) interrupt(deps.signal.reason);
     else deps.signal.addEventListener("abort", onExternalAbort, { once: true });

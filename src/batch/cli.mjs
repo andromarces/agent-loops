@@ -229,7 +229,8 @@ refused.
 Exit codes: 0 every item succeeded, was skipped, or was stopped by its owner, or the audit
 created its issue set. 1 a
 loop failed, the batch waits on an owner decision or merge, the queue paused, or an audit
-paused. 2 a refused setting or a refusal before any state write. 130 SIGINT.
+paused. 2 a refused setting or a refusal before any state write. 130 SIGINT, or on Windows
+Ctrl+Break, or a console close of an audit.
 `.trim();
 
 const AUDIT_USAGE = `
@@ -262,8 +263,9 @@ remove deletes the work tree and store of a finished audit with a frozen issue s
 paused, needs-owner, or interrupted audit, and one whose issue write is unreconciled,
 keeps both.
 
-Exit codes: 0 the issue set is created or the audit is removed, 1 the audit paused or
-remove kept it, 2 a refused setting or a refusal before any state write, 130 SIGINT.
+Exit codes: 0 the issue set is created or the audit is removed. 1 the audit paused or remove
+kept it. 2 a refused setting or a refusal before any state write. 130 SIGINT, or on Windows
+Ctrl+Break or a console close.
 `.trim();
 
 // The readers scan by hand rather than through `walkFlags`: `--help` wins over every later flag, and
@@ -747,9 +749,13 @@ function preparedFromAudit(state, mode) {
   };
 }
 
-async function runAuditCommand({ prepared, runsRoot }) {
+async function runAuditCommand({ prepared, runsRoot, deps }) {
   const controller = new AbortController();
-  const removeSigIntListener = cancelOnSigInt(controller);
+  // On Windows, Ctrl+Break cancels the audit and a console close forces its exit (ADR 0366).
+  const removeSigIntListener = cancelOnSigInt(controller, {
+    consoleEvents: true,
+    platform: deps.platform,
+  });
   try {
     const { exitCode, summary } = await runAudit({
       prepared,
@@ -786,7 +792,7 @@ async function storedAudit(argv, runsRoot) {
   return { help: false, id, state };
 }
 
-async function runAuditMain(argv, runsRoot) {
+async function runAuditMain(argv, runsRoot, deps) {
   const command = argv[0];
   if (command === undefined || command === "--help" || command === "-h") {
     console.log(AUDIT_USAGE);
@@ -814,14 +820,14 @@ async function runAuditMain(argv, runsRoot) {
     const prepared = await prepareAudit({ ...options, id });
     prepared.mode = "start";
     await refuseRootInGitWorkTree(runsRoot, "runs root");
-    return runAuditCommand({ prepared, runsRoot });
+    return runAuditCommand({ prepared, runsRoot, deps });
   }
   if (command === "resume" || command === "approve") {
     const { help, state } = await storedAudit(argv, runsRoot);
     if (help) {
       return 0;
     }
-    return runAuditCommand({ prepared: preparedFromAudit(state, command), runsRoot });
+    return runAuditCommand({ prepared: preparedFromAudit(state, command), runsRoot, deps });
   }
   if (command === "remove") {
     const { help, id } = await storedAudit(argv, runsRoot);
@@ -851,7 +857,7 @@ export async function runBatchMain(argv, { holdSleep = false, deps = {} } = {}) 
   const runsRoot = stateRoot();
   try {
     if (command === "audit") {
-      return await runAuditMain(argv.slice(1), runsRoot);
+      return await runAuditMain(argv.slice(1), runsRoot, deps);
     }
     if (command === "start") {
       const options = parseBatchArgs(argv.slice(1));

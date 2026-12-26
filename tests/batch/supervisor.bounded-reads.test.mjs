@@ -71,6 +71,58 @@ describe("bounded batch reads", () => {
     expect(summary.loops[0].reason).toContain("timed out after 20ms");
   });
 
+  // Runs one batch with a held child and calls `during` while that child runs.
+  const runWithHeldChild = async (name, platform, during) => {
+    const one = { ...prepared, id: newBatchId() };
+    const stops = [];
+    const exited = deferred();
+    const spawn = async () => ({
+      pid: process.pid,
+      startTime: null,
+      done: exited.promise,
+      kill: (signal) => stops.push(signal),
+      hardKill: () => {
+        stops.push("SIGKILL");
+        exited.resolve({ exitCode: 130 });
+      },
+      close: () => {},
+    });
+    const runsRoot = runsRootFor(name);
+    const run = runBatch({
+      prepared: one,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, platform },
+    });
+    // The child is registered before its PID checkpoint is written.
+    await pollUntil(async () => (await readLoop(runsRoot, one.id, 1))?.pid ?? undefined, 10_000);
+    during(stops);
+    exited.resolve({ exitCode: 0 });
+    return run;
+  };
+
+  // Usefulness: issue #2664, Ctrl+Break on Windows acts as the first and second Ctrl+C of a batch.
+  test("SIGBREAK on Windows acts as the first and second SIGINT of a batch", async () => {
+    const before = process.listenerCount("SIGBREAK");
+    const { exitCode, summary } = await runWithHeldChild("break", "win32", (stops) => {
+      process.emit("SIGBREAK");
+      expect(stops).toEqual(["SIGINT"]);
+      process.emit("SIGBREAK");
+      expect(stops).toEqual(["SIGINT", "SIGKILL"]);
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(process.listenerCount("SIGBREAK")).toBe(before);
+  });
+
+  // Usefulness: issue #2664, a batch on POSIX registers no listener beyond SIGINT.
+  test.each(["linux", "darwin"])("a batch on %s registers no SIGBREAK listener", async (name) => {
+    const before = process.listenerCount("SIGBREAK");
+    await runWithHeldChild(`no-break-${name}`, name, () => {
+      expect(process.listenerCount("SIGBREAK")).toBe(before);
+    });
+  });
+
   // Usefulness: a refused preflight removes its SIGINT and abort listeners.
   test("a refused preflight removes its listeners", async () => {
     const signal = new AbortController().signal;
