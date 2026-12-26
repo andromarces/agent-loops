@@ -507,12 +507,15 @@ test("the SIGINT listener of a run stays registered after the signal fires", asy
   const origExitCode = process.exitCode;
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   const before = process.listenerCount("SIGINT");
+  const beforeBreak = process.listenerCount("SIGBREAK");
   let during;
+  let duringBreak;
   const fakeAgents = {
     codex: {
       async run() {
         process.emit("SIGINT");
         during = process.listenerCount("SIGINT");
+        duringBreak = process.listenerCount("SIGBREAK");
         throw Object.assign(new Error("canceled"), { isCanceled: true });
       },
     },
@@ -545,6 +548,9 @@ test("the SIGINT listener of a run stays registered after the signal fires", asy
     );
     expect(during).toBe(before + 1);
     expect(process.listenerCount("SIGINT")).toBe(before);
+    // The headless command opts in to the Windows console events (#2588).
+    expect(duringBreak).toBe(beforeBreak + (process.platform === "win32" ? 1 : 0));
+    expect(process.listenerCount("SIGBREAK")).toBe(beforeBreak);
   } finally {
     process.exitCode = origExitCode;
     errorSpy.mockRestore();
