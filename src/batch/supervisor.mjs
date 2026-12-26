@@ -1179,7 +1179,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // read. A terminal write of a loop with no running attempt builds no report, and the shared loop
   // transition clears the stored report on every write that ends no attempt
   // (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
-  const changeLoop = async (issue, patch, { transcript, skipReport = false, when = null } = {}) => {
+  const changeLoop = async (issue, patch, { transcript, skipReport = false } = {}) => {
     let nextPatch = patch;
     if (
       !skipReport &&
@@ -1208,10 +1208,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       id,
       issue,
       (current) => {
-        // `when` tests the stored record under the store lock. A refusal writes nothing and keeps that record.
-        const refused = when !== null && !when(current);
-        next = refused ? current : { ...current, ...nextPatch };
-        return refused ? undefined : next;
+        next = { ...current, ...nextPatch };
+        return next;
       },
       { initial: loops.get(issue) ?? null },
     );
@@ -1272,14 +1270,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return loop;
   };
 
-  // `when` tests the stored record at the stop write. A refused stop writes nothing to that record.
-  const applyStopRequest = async (issue, request, patch = {}, { transcript, when = null } = {}) => {
-    const written = await applyStopControl({
+  const applyStopRequest = async (issue, request, patch = {}, { transcript } = {}) => {
+    await applyStopControl({
       runsRoot,
       manifest,
       item: issue,
       request,
-      changeLoop: (item, next, options) => changeLoop(item, next, { ...options, when }),
+      changeLoop,
       initial: loops.get(issue) ?? null,
       patch,
       transcript,
@@ -1288,14 +1285,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     pendingDecisions.delete(issue);
     remaining.delete(issue);
     slots.delete(issue);
-    if (when === null || written) {
-      progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
-      return;
-    }
-    const { status } = loops.get(issue);
-    if (status !== "stopped") {
-      logWarn(`control request for item ${issue}: the loop is already ${status}`);
-    }
+    progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
   };
 
   const applyTaskRequest = async (issue, request, { relaunch = false, patch = {} } = {}) => {
@@ -1325,10 +1315,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (request.kind === "stop") {
       // Only a loop with no recorded child for the current attempt stores no report.
       const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
-      // A skip can end the loop after the caller checked it.
-      await applyStopRequest(issue, request, patch, {
-        when: (record) => !terminal(record.status),
-      });
+      await applyStopRequest(issue, request, patch);
     } else {
       await applyTaskRequest(issue, request, { relaunch, patch: ended ?? {} });
     }

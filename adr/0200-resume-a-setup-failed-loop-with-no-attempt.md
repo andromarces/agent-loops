@@ -69,25 +69,22 @@ the same kept work tree is enough.
    recorded work-tree path through the existing setup helper. It creates no new work tree and does
    not change the branch. This replaces decision 4's setup-once rule for this loop. A SIGINT
    cancel during the re-setup writes the loop back as `failed` with reason `setup-failed`,
-   `setupDone: false`, and `attempts: 0`. A stop after the setup succeeded leaves the recorded
-   queued retry state, so the next resume starts the child without rerunning setup.
-   - A retry that ends retry-eligible starts no child and releases its claim, at each interrupt
-     point before the child start. The release reads the pending request first, and then the stored
-     loop record. The claim stays when that record cannot be read or shows another state. The next
-     sub-item states the pending-request exception.
-   - An interrupted `queued` retry with a pending owner request keeps its claim until the next
-     resume applies it. An earlier release can record a kept claim with no claim file. It can also let another
+   `setupDone: false`, and `attempts: 0`, and releases the claim. A stop after a successful setup
+   keeps the loop retry-eligible with `setupDone: true`, so the next resume starts the child without
+   rerunning setup.
+   - That stop leaves a `queued` record. The record is `failed` when the stop comes after the
+     attempt write and the retry began as `failed`.
+   - A retry that ends retry-eligible starts no child and releases its claim once, at the end of
+     the launch. This covers each interrupt before the child start. It also covers a failed or
+     canceled setup. The release reads the pending request, and then the stored loop record. The
+     claim stays when that record cannot be read. The next sub-item states the other exception.
+   - A `queued` retry with a pending owner request keeps its claim until the next resume applies
+     it. An earlier release can record a kept claim with no claim file. It can also let another
      batch take the item before the request applies. A malformed or unreadable request also keeps
      the claim. A `failed` retry releases its claim, because a resume drops a request for a
      `failed` loop. A request that arrives after this check is an accepted limit.
-   - A launch that ends a `queued` retry `skipped` releases its claim, because a `skipped` loop is
-     terminal. A retry that goes to `waiting` releases its claim, except when a valid stop request
-     is pending. A stored `stopped` record takes no `waiting` write and keeps its claim. A wait poll
-     can end a retry with a pending stop `skipped` before the stop applies. The poll leaves that
-     claim, because it does not hold the loop lock.
    - An applied owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an
-     interrupt follows it. A stop request that no child settles writes nothing over a terminal
-     record, so a `skipped` loop stays `skipped`.
+     interrupt follows it.
    - A task replacement during a launch ends the retry. Its queued loop keeps the claim, also when
      an interrupt follows the replacement.
    - A failed GitHub or work tree read during an interrupt can end a queued retry `needs-owner`.
