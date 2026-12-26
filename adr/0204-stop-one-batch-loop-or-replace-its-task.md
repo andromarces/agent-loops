@@ -183,6 +183,18 @@ The implementation updates `src/batch/cli.mjs` help, `src/help.mjs`, and
   misdirect one, and the readers fail closed on every malformed record.
 - A control request for a loop that another live resume owns waits for that owner.
 
+## Windows live probe (2026-12-26)
+
+Decisions 1, 2, 3, 5, and 6 were checked on Windows with two headless loops (issue #709). Product code of `68698f26`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, gh 2.108.0, agent-loop 0.10.0, Claude Code 2.1.358. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. The remote was the private repository `andromarces/agent-loops-live-tests`.
+
+- Batch `20261226-063640-72581ba7`, two task items, `--loops 2 --max-steps 8 --timeout 420`. Each control command ran while the worker of that loop had a sleeping command below it.
+- `batch stop --release-claim` on loop A: the headless child started `taskkill /T /F` on its agent CLI. All 17 recorded processes of the loop were gone after 1.7 s. The child log reads `worker canceled by signal`, and its transcript reads exit 130, `Interrupted by SIGINT`. The checkpoint was `stopped` with the reason and `claimState: "released"`, and the claim file was gone. The work tree, branch, and transcript stayed.
+- Loop B stayed live during the stop.
+- `batch set-task` on loop B: the old headless child started `taskkill /T /F` on its agent CLI. All 17 recorded processes of that child were gone after 1.5 s, and its transcript read exit 130, `Interrupted by SIGINT`. The new child got the new text, `--max-steps 7`, and `--continue-from`. B succeeded with `stepsUsed: 3` and `remainingSteps: 5`. Its pushed branch held `REPLACED-B.txt` and no `ORIGINAL` file.
+- The batch exited 0. After `batch resume`, A was still `stopped` and was not relaunched.
+- Controls ran with a fake agent CLI and a local bare remote, and the run above used a GitHub remote. `batch stop` with the default claim option kept the claim (`claimState: "kept"`), the untouched loop stayed live and succeeded, and a loop with no `set-task` followed its original text. The remote kind does not bear on the kept claim, because `applyStopControl` in `src/batch/controls.mjs` reads no remote.
+- Limits: the first real run exited 1. Its remote was a local bare repository, so the relaunch could not read the pull request list, and B became `needs-owner`. A second setup failed at an HTTPS clone before any batch start. The cancel file itself was not captured. The reported runs saved no version. The versions above were recorded on the same machine earlier that day.
+
 ## Alternatives
 
 1. **Send SIGINT to the batch and resume every loop.** Rejected. It interrupts the loops the owner
