@@ -1,12 +1,12 @@
 import { readableErrorText } from "./error-message.mjs";
 import { execBounded, KILL_GRACE_MS } from "./exec.mjs";
 import { logError, logInfo, logWarnFull } from "./log.mjs";
-import { withCallerLookup } from "./program-lookup.mjs";
 import { recordProcessEnd } from "./process-end-log.mjs";
 import { redactAndClean } from "./redact.mjs";
 import { beginEvidenceRead, canceledError, forceCancelSignal } from "./sigint.mjs";
 import { diffSnapshots, snapshot } from "./snapshot.mjs";
 import { holdTestSlot, testSlotOptions } from "./test-slot.mjs";
+import { NO_SYSTEM_SHELL, startUserCommand } from "./user-command.mjs";
 
 // ADR 0017. The command is the operator's `--test-cmd`, run by the runtime in
 // the run's work tree before each reviewer turn, outside every CLI sandbox.
@@ -231,21 +231,33 @@ async function runInSlot({
   const startedAt = Date.now();
   logInfo(`test command started (bound ${timeoutSeconds}s)`);
 
-  const subprocess = withCallerLookup(() =>
-    execBounded(command, [], {
-      cwd,
-      env: env === undefined ? slotEnv : { ...slotEnv, ...env },
-      shell: true,
-      stdin: "ignore",
-      all: true,
-      buffer: false,
-      // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
-      // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
-      // so a command that no kill ends settles 10 s later.
-      killBound: { timeoutMs: timeoutSeconds * 1000, signal },
-      killGraceMs,
-    }),
-  );
+  let subprocess;
+  try {
+    subprocess = startUserCommand(() =>
+      execBounded(command, [], {
+        cwd,
+        env: env === undefined ? slotEnv : { ...slotEnv, ...env },
+        shell: true,
+        stdin: "ignore",
+        all: true,
+        buffer: false,
+        // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
+        // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
+        // so a command that no kill ends settles 10 s later.
+        killBound: { timeoutMs: timeoutSeconds * 1000, signal },
+        killGraceMs,
+      }),
+    );
+  } catch (err) {
+    if (err.code !== NO_SYSTEM_SHELL) throw err;
+    logError(`test command did not start: ${err.message}`);
+    return notRunResult(
+      command,
+      "error",
+      `the command did not run: ${err.message}`,
+      Date.now() - startedAt,
+    );
+  }
   // The runtime owns the bound and the cancel, and kills what it owns and nothing else. execa
   // starts the command as the leader of a process group of its own on POSIX, so SIGKILL to that
   // group reaches the command and the descendants and orphans that stayed in the group. On Windows
