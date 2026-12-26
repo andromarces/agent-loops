@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0039: Gate full-suite test runs with a machine-wide test slot](0039-machine-wide-test-slot.md) decision 1. That decision made the command one argument, run through the platform shell. This ADR keeps that form and adds an argument vector for two or more arguments after `--`, spawned with no shell option. A real executable runs without a shell; a `.cmd` or `.bat` first element is outside that contract (decision 4). Every other decision of ADR 0039 holds.
+
+Partially superseded by [ADR 0347](0347-keep-no-arrival-order-and-name-the-slot-holder.md): it replaces the part of decision 3 that the wrapper logs no command text, for the exit 75 line, which holds the redacted command of the slot holder. In force: the wrapper logs no command text of its own, and every other part of decision 3 and every other decision.
 
 ## Date
 
@@ -64,6 +66,7 @@ Andro Marces
 - [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md)
 - [ADR 0046: Default the test slot count to one](0046-default-the-test-slot-count-to-one.md)
 - [ADR 0099: Let a targeted run include tests that read a changed non-module file by path](0099-let-a-targeted-run-include-tests-that-read-a-changed-non-module-file-by-path.md)
+- Superseded in part by [ADR 0347: Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md)
 - Related issue: #1590
 - Implementation:
   - Source: `parseTestSlotArgs` and `runCommand` in `src/lib/test-slot-cli.mjs`, `testSlotRule` in `src/prompts/rules.mjs`

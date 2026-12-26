@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { exists, removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -91,11 +91,12 @@ test("two commands that share one slot run one after the other", async () => {
 
 // Usefulness: verifies a slot wait that reaches its own bound reports the distinct advisory
 // status and runs no command, so a busy host is neither a pass nor a failure (issue #848
-// acceptance 2).
+// acceptance 2), and that the summary and the warn line name the holder and the wait (issue #2611).
 test("a slot wait that reaches its bound reports slot-timeout and runs no command", async () => {
   const ctx = await setup();
   const { holder } = await holdSlot(ctx, 2000);
   process.env.AGENT_LOOP_TEST_SLOT_WAIT = "0.3";
+  const warns = vi.spyOn(console, "error").mockImplementation(() => {});
   const run = await runTestCmd({ command: ctx.mark, cwd: ctx.cwd, timeoutSeconds: 600 });
   expect(run).toMatchObject({
     status: "slot-timeout",
@@ -106,6 +107,14 @@ test("a slot wait that reaches its bound reports slot-timeout and runs no comman
   });
   expect(run.summary).toMatch(/did not run/);
   expect(run.summary).toMatch(/neither a pass nor a failure/);
+  const miss = new RegExp(
+    `waited \\d+\\.\\ds; last seen holder: slot 0, pid ${process.pid}, command: node .*busy\\.js.* 2000`,
+  );
+  expect(run.summary).toMatch(miss);
+  const warn = warns.mock.calls.flat().find((line) => line.includes("no test slot won"));
+  expect(warn).toMatch(miss);
+  expect(warn).toMatch(/the test command did not run$/);
+  warns.mockRestore();
   expect(await exists(ctx.ranFile)).toBe(false);
   expect((await holder).status).toBe("pass");
 });

@@ -64,6 +64,7 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
 import { parseTestSlotArgs, runTestSlot } from "../../src/lib/test-slot-cli.mjs";
 import { SLOT_LOG_ENV } from "../../src/lib/test-slot-log.mjs";
 import { holdTestSlot } from "../../src/lib/test-slot.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const SLOT_ENV = [
@@ -88,6 +89,7 @@ afterEach(async () => {
   gate.order.length = 0;
   gate.pending.clear();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) {
       delete process.env[name];
@@ -718,4 +720,231 @@ test("--if-held=1 keeps its unknown-option refusal", () => {
 // form. An inline flag before --help does not hide the help text.
 test("--help after an inline value flag prints help", () => {
   expect(parseTestSlotArgs(["--slots=3", "--help", "x"], {})).toEqual({ help: true });
+});
+
+// The error lines of each wrapper run, collected while `console.error` stays quiet.
+function captureErrors() {
+  const lines = [];
+  vi.spyOn(console, "error").mockImplementation((line) => lines.push(String(line)));
+  return lines;
+}
+
+const missLines = (lines) => lines.filter((line) => line.includes("no test slot won within"));
+
+// Holds slot 0 through the real hold, with `options` naming the command of the holder.
+function holdWithCommand(ctx, options) {
+  for (const name of SLOT_ENV) delete process.env[name];
+  process.env.AGENT_LOOP_TEST_SLOTS_ROOT = ctx.root;
+  return holdTestSlot({
+    slots: 1,
+    waitSeconds: 0,
+    signal: new AbortController().signal,
+    ...options,
+  });
+}
+
+// The miss text of one hold that wins no slot, or null when it reports none.
+async function missOf(ctx, options = {}) {
+  let miss = null;
+  const slot = await holdWithCommand(ctx, { ...options, onMiss: (text) => (miss = text) });
+  expect(slot).toBeNull();
+  return miss;
+}
+
+const slotRecord = async (ctx) => JSON.parse(await readFile(join(ctx.root, "slot-0.lock"), "utf8"));
+
+// The command that the slot record holds for one hold with `options`.
+async function recordedCommand(ctx, options) {
+  const slot = await holdWithCommand(ctx, options);
+  const { command } = await slotRecord(ctx);
+  await slot.release();
+  return command;
+}
+
+// Usefulness: issue #2611 — with one held slot and the default count, each of several waiters
+// exits 75 and names the holder pid, the holder command, and its own wait time.
+test("each waiter behind one held slot names the holder and its own wait time", async () => {
+  const ctx = await setup();
+  const holder = await holdWithCommand(ctx, { command: "node suite.mjs --reporter=dot" });
+  const lines = captureErrors();
+  // Each wait is long enough for two passes, so a pass that meets the busy table lock of another
+  // waiter leaves a second pass that sees the holder.
+  const waits = [1, 1.5, 2];
+
+  const results = await Promise.all(
+    waits.map(async (wait) => {
+      const startedAt = Date.now();
+      const code = await runTestSlot(["--wait", String(wait), "--", "gate-command", "x"]);
+      return { code, elapsed: (Date.now() - startedAt) / 1000 };
+    }),
+  );
+  expect(results.map((result) => result.code)).toEqual([75, 75, 75]);
+
+  expect(gate.order).toEqual([]);
+  for (const [index, wait] of waits.entries()) {
+    const line = missLines(lines).find((text) => text.includes(`within ${wait}s`));
+    expect(line).toContain(
+      `last seen holder: slot 0, pid ${process.pid}, command: node suite.mjs --reporter=dot`,
+    );
+    const waited = Number(/waited (\d+\.\d)s/.exec(line)[1]);
+    expect(waited).toBeGreaterThanOrEqual(wait);
+    expect(waited).toBeLessThanOrEqual(results[index].elapsed + 0.05);
+  }
+  await holder.release();
+}, 30_000);
+
+// Usefulness: issue #2611 — a record from an older version, or with an unusable command, gives the
+// pid only.
+test.each([undefined, "", 7, { a: 1 }])(
+  "a holder record with command %j gives the pid only",
+  async (command) => {
+    const ctx = await setup();
+    await holdSlot(ctx.root, { ...liveOwner(), command });
+    expect(await missOf(ctx)).toMatch(
+      new RegExp(`holder: slot 0, pid ${process.pid} \\(no command in its record\\)$`),
+    );
+  },
+);
+
+// Usefulness: issue #2611 — a holder whose record cannot be read or parsed is reported as such.
+test.each([
+  ["unreadable", (path) => mkdir(path, { recursive: true })],
+  ["unparseable", (path) => writeFile(path, "{", "utf8")],
+])("an %s holder record is named as unreadable", async (_name, write) => {
+  const ctx = await setup();
+  await mkdir(ctx.root, { recursive: true });
+  await write(join(ctx.root, "slot-0.lock"));
+  expect(await missOf(ctx)).toMatch(/last seen holder: slot 0, unreadable record$/);
+});
+
+// Usefulness: issue #2611 — a wait whose passes all find the acquisition lock busy saw no holder,
+// and the report invents none.
+test("a wait that saw no holder says so", async () => {
+  const ctx = await setup();
+  await mkdir(ctx.root, { recursive: true });
+  await writeFile(join(ctx.root, "acquire.lock"), JSON.stringify(liveOwner()), "utf8");
+  expect(await missOf(ctx)).toMatch(/^waited \d+\.\ds; no holder was seen$/);
+});
+
+// Usefulness: issue #2611 — a later pass that sees no holder keeps the holder of an earlier pass.
+test("a later pass with no holder in sight keeps the last seen holder", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { ...liveOwner(), command: "node earlier.mjs" });
+  const logs = [];
+  for (const name of ["log", "error"]) {
+    vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line)));
+  }
+  const miss = missOf(ctx, { waitSeconds: 2 });
+  await vi.waitFor(() => expect(logs.join("\n")).toMatch(/waiting for a test slot/), {
+    timeout: 10_000,
+  });
+  await writeFile(join(ctx.root, "acquire.lock"), JSON.stringify(liveOwner()), "utf8");
+  await removePath(join(ctx.root, "slot-0.lock"));
+  expect(await miss).toContain("command: node earlier.mjs");
+}, 30_000);
+
+// Usefulness: issue #2611 — with several held slots the report names the lowest index and counts
+// the others.
+test("several held slots name the lowest index and count the others", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { ...liveOwner(), command: "second" }, 2);
+  await holdSlot(ctx.root, { ...liveOwner(), command: "first" }, 1);
+  expect(await missOf(ctx, { slots: 2 })).toContain(
+    `slot 1 (and 1 other held slot), pid ${process.pid}, command: first`,
+  );
+});
+
+// Usefulness: issue #2611 — a cancel is not a missed slot, so it reports none.
+test("a canceled wait reports no miss", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, liveOwner());
+  const controller = new AbortController();
+  controller.abort();
+  expect(await missOf(ctx, { signal: controller.signal, waitSeconds: 5 })).toBeNull();
+});
+
+// Usefulness: issue #2611 — the record holds one bounded line with no secret value, no assigned
+// value, and no control character, because other processes and OS users can read it.
+test.each([
+  [
+    "a secret-named environment value",
+    { command: "deploy s3cr3t-value-123" },
+    "deploy [redacted:SLOT_TEST_TOKEN]",
+  ],
+  ["a leading assignment", { command: "CI=hidden npm test" }, "CI=... npm test"],
+  ["a quoted env value", { command: 'env A="x y" cmd' }, "env A=... cmd"],
+  ["a quoted set assignment", { command: 'set "A=x y" && cmd' }, 'set "A=..." && cmd'],
+  ["an unquoted set assignment", { command: "set A=x y&& cmd" }, "set A=...&& cmd"],
+  [
+    "several value forms",
+    { command: "B='p q' C=$(echo hidden) D=a\\ b cmd --reporter=dot;E=z" },
+    "B=... C=... D=... cmd --reporter=dot;E=...",
+  ],
+  [
+    "a script argument",
+    { command: "bash", args: ["-c", "CI=hidden pnpm test"] },
+    'bash -c "CI=... pnpm test"',
+  ],
+  [
+    "a vector with an assignment and a spaced argument",
+    { command: "env", args: ["D=two words", "node", "--reporter=dot", "a b"] },
+    'env D=... node --reporter=dot "a b"',
+  ],
+  ["control characters", { command: "a\u0007b\r\nc\u009fd\te" }, "ab cd e"],
+  ["a long command", { command: "x".repeat(500) }, `${"x".repeat(200)}...`],
+])("the slot record keeps %s safe", async (_name, options, expected) => {
+  const ctx = await setup();
+  vi.stubEnv("SLOT_TEST_TOKEN", "s3cr3t-value-123");
+  expect(await recordedCommand(ctx, options)).toBe(expected);
+});
+
+// Usefulness: issue #2611 — the record holds no home path, in any slash form or per-user shape,
+// and a path that only starts like the home stays whole.
+test("the slot record replaces each home path form with ~", async () => {
+  const ctx = await setup();
+  vi.stubEnv("HOME", "/srv/al");
+  vi.stubEnv("USERPROFILE", "D:\\people\\Jo Doe");
+  const forms = [
+    ["D:\\people\\Jo Doe\\a", "~\\a"],
+    ["D:/people/Jo Doe/b", "~/b"],
+    ["/d/people/Jo Doe/c", "~/c"],
+    ["/srv/al/d", "~/d"],
+    ["/srv/alice/d", "/srv/alice/d"],
+    ["C:\\Users\\RUNNER~1\\AppData", "~\\AppData"],
+    ['"c:\\users\\Two Words\\e"', '"~\\e"'],
+    ["/c/Users/other/f", "~/f"],
+    ["/Users/mac/g", "~/g"],
+    ["--dir=/home/other/h", "--dir=~/h"],
+    ["-I/home/other/i", "-I~/i"],
+    ["tests/home/foo.test.mjs", "tests/home/foo.test.mjs"],
+  ];
+  if (process.platform === "win32") forms.push(["d:\\PEOPLE\\jo doe\\j", "~\\j"]);
+  const command = await recordedCommand(ctx, { command: forms.map(([from]) => from).join(" ; ") });
+  expect(command).toBe(forms.map(([, to]) => to).join(" ; "));
+});
+
+// Usefulness: issue #2611 — a record comes from another process with another environment, so the
+// waiter makes its command safe again before it prints it.
+test("a waiter makes the command of a holder record safe again", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { ...liveOwner(), command: "A=hidden\n\u001b[31m /home/other/x" });
+  expect(await missOf(ctx)).toMatch(/command: A=\.\.\. \[31m ~\/x$/);
+});
+
+// Usefulness: issue #2611 — the command field belongs to the slot record: the retry after a stale
+// removal keeps it, and another lock user writes none.
+test("a reclaimed slot records the command, and another lock records none", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { pid: await deadPid(), startedAt: new Date().toISOString() });
+  const slot = await holdWithCommand(ctx, { command: "node reclaim.mjs" });
+  expect((await slotRecord(ctx)).command).toBe("node reclaim.mjs");
+  await slot.release();
+  const release = await tryStateLock(join(ctx.root, "other.lock"));
+  expect(Object.keys(JSON.parse(await readFile(join(ctx.root, "other.lock"), "utf8")))).toEqual([
+    "pid",
+    "startedAt",
+    "startTime",
+    "nonce",
+  ]);
+  await release();
 });

@@ -83,7 +83,7 @@ A failed batch-wide read pauses the queue, leaves the unread issues `queued`, an
 
 `--loops` bounds live headless runs of one batch. It is not machine-wide. A free slot is filled from the frozen set in order. A run holds its slot until it is terminal or the batch stops. A `needs-owner` loop becomes a pending decision and releases its slot once no recorded child process is live. A `waiting` loop holds no slot.
 
-Every `--test-cmd` run still passes through the machine-wide test slot, whose default count is 1. Two loops can therefore run together while their full suites serialize.
+Every `--test-cmd` run still passes through the machine-wide test slot, whose default count is 1. Two loops can therefore run together while their full suites serialize. The slot keeps no arrival order, so a second batch on the host can use up the whole slot wait of a turn, and the turn then runs no test. The exit 75 line, or the `slot-timeout` summary of a `--test-cmd` run, names the holder ([test slot](test-slot.md)).
 
 ## Owner decisions
 
