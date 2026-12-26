@@ -11,6 +11,7 @@ import {
   trialMergePlanOf,
   trialMergeSkippedGroupsOf,
 } from "../../src/batch/trial-merge.mjs";
+import { execBounded } from "../../src/lib/exec.mjs";
 
 const PASS = 'node -e "process.exit(0)"';
 const FAIL = 'node -e "process.exit(1)"';
@@ -510,4 +511,92 @@ test("an invalid test slot setting reports failed", async () => {
     if (saved === undefined) delete process.env.AGENT_LOOP_TEST_SLOTS;
     else process.env.AGENT_LOOP_TEST_SLOTS = saved;
   }
+});
+
+/** Runs one group with a runner that marks the Git commands `late` matches as timed out. */
+async function lateTrialMerge(pulls, late) {
+  const { main, base, heads } = await trialRepo();
+  const root = await workTreeRoot();
+  const commands = [];
+  const runTestCmd = vi.fn();
+  const warnings = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const [group] = await trialMergeGroupsOf({
+      groups: [{ pulls, paths: [] }],
+      loops: pulls.map(loop),
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: PASS,
+      deps: {
+        runTestCmd,
+        gitRunner: async (command, args, options) => {
+          commands.push(args.join(" "));
+          const result = await execBounded(command, args, options);
+          return late(args) ? { ...result, timedOut: true } : result;
+        },
+      },
+    });
+    expect(runTestCmd).not.toHaveBeenCalled();
+    expect(await readdir(root)).toEqual([]);
+    return { ...group.trialMerge, commands, heads };
+  } finally {
+    warnings.mockRestore();
+  }
+}
+
+// Usefulness: issue #2614 reports a timed-out `worktree add` that exits 0 as that step's failure.
+test("a timed-out work tree add fails the group", async () => {
+  const result = await lateTrialMerge([11, 12], (args) => args[1] === "add");
+
+  expect(result.error).toBe("git worktree add failed: timed out");
+  expect(result.merges).toEqual([]);
+});
+
+// Usefulness: issue #2614 reports a timed-out head fetch that exits 0 for that pull request only.
+test("a timed-out pull request fetch fails that pull request", async () => {
+  const result = await lateTrialMerge(
+    [11, 12],
+    (args) => args[0] === "fetch" && args.at(-1) === "refs/pull/11/head",
+  );
+
+  expect(result.merges).toEqual([
+    { pr: 11, head: null, conflicts: [], error: "git fetch failed: timed out" },
+    { pr: 12, head: result.heads.get(12), conflicts: [] },
+  ]);
+});
+
+// Usefulness: issue #2614 never lists a timed-out merge as clean (exit 0) or as a conflict
+// (exit 1, with real conflicted paths in the index), and aborts it.
+test.each([
+  [[11, 12], 11],
+  [[13, 14], 14],
+])("a timed-out merge of %o records an error for %i", async (pulls, late) => {
+  const { heads } = await trialRepo();
+  const result = await lateTrialMerge(
+    pulls,
+    (args) => args.includes("--no-ff") && args.at(-1) === heads.get(late),
+  );
+
+  expect(result.merges.find((merge) => merge.pr === late)).toEqual({
+    pr: late,
+    head: heads.get(late),
+    conflicts: [],
+    error: "git merge failed: timed out",
+  });
+  expect(result.commands).toContain("merge --abort");
+});
+
+// Usefulness: issue #2614 reports a timed-out conflicted-paths read, never an empty conflict list
+// taken as an answer.
+test("a timed-out conflicted paths read is that step's error", async () => {
+  const result = await lateTrialMerge([13, 14], (args) => args[0] === "diff");
+
+  expect(result.merges[1]).toEqual({
+    pr: 14,
+    head: result.heads.get(14),
+    conflicts: [],
+    error: "git diff failed: timed out",
+  });
+  expect(result.commands).toContain("merge --abort");
 });

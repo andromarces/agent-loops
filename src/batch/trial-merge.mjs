@@ -6,7 +6,7 @@ import { logInfo, logWarn } from "../lib/log.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { runTestCmd } from "../lib/test-cmd.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
-import { git, isFailedRead, pathIdentity } from "./git.mjs";
+import { git, gitFailureDetail, isFailedRead, pathIdentity } from "./git.mjs";
 
 const MERGE_IDENTITY = ["-c", "user.name=agent-loop", "-c", "user.email=agent-loop@localhost"];
 const DEFAULT_TIMEOUT_SECONDS = 600;
@@ -137,25 +137,30 @@ export function trialMergeNotRunOf({
   return plan.notRun ?? "the trial merge did not run";
 }
 
-/** The unmerged paths of a stopped merge, read from the index. */
-async function conflictedPaths(workTree) {
+/** The unmerged paths of a stopped merge, read from the index, or the error of a failed read. */
+async function conflictedPaths(workTree, runner) {
   const result = await git(["diff", "--name-only", "--diff-filter=U", "-z"], workTree, {
     raw: true,
+    runner,
   });
-  return result.exitCode === 0 ? result.stdout.split("\0").filter(Boolean) : [];
+  return isFailedRead(result)
+    ? { paths: [], error: gitError("diff", result) }
+    : { paths: result.stdout.split("\0").filter(Boolean), error: null };
 }
 
 /** The failure text of one Git result. */
 function gitError(noun, result) {
-  return "git " + noun + " failed: " + (result.stderr || "exit " + result.exitCode);
+  return "git " + noun + " failed: " + gitFailureDetail(result);
 }
 
 /**
  * Merges the group heads in manifest order. Returns the merge entries and whether every head
  * merged cleanly. A conflict aborts its merge and continues with the next head. A failed or
- * timed-out head read records an error for that head and merges nothing for it.
+ * timed-out fetch or head read records an error for that head and merges nothing for it. A
+ * timed-out merge is not a conflict: it is aborted and recorded as an error, as is a failed read
+ * of the conflicted paths.
  */
-async function mergeHeads({ workTree, order, signal, label, runner }) {
+async function mergeHeads({ workTree, order, signal, label, runner, headRunner }) {
   const merges = [];
   let clean = true;
   for (const pr of order) {
@@ -166,8 +171,9 @@ async function mergeHeads({ workTree, order, signal, label, runner }) {
     const ref = "refs/pull/" + pr + "/head";
     const fetched = await git(["fetch", "--no-tags", "--refmap=", "origin", ref], workTree, {
       signal,
+      runner,
     });
-    if (fetched.exitCode !== 0) {
+    if (isFailedRead(fetched)) {
       const error = gitError("fetch", fetched);
       merges.push({ pr, head: null, conflicts: [], error });
       clean = false;
@@ -175,7 +181,7 @@ async function mergeHeads({ workTree, order, signal, label, runner }) {
       continue;
     }
     const headArgs = ["rev-parse", "FETCH_HEAD"];
-    const headRead = await git(headArgs, workTree, { signal, runner });
+    const headRead = await git(headArgs, workTree, { signal, runner: headRunner });
     if (isFailedRead(headRead)) {
       const error =
         Number.isInteger(headRead.exitCode) && headRead.exitCode !== 0
@@ -189,14 +195,19 @@ async function mergeHeads({ workTree, order, signal, label, runner }) {
     const head = headRead.stdout;
     const merged = await git([...MERGE_IDENTITY, "merge", "--no-ff", "--no-edit", head], workTree, {
       signal,
+      runner,
     });
-    if (merged.exitCode === 0) {
+    if (!isFailedRead(merged)) {
       merges.push({ pr, head, conflicts: [] });
       continue;
     }
-    const conflicts = await conflictedPaths(workTree);
-    await git(["merge", "--abort"], workTree);
+    // The index of a timed-out merge does not prove a conflict, so it is not read.
+    const unmerged = merged.timedOut
+      ? { paths: [], error: null }
+      : await conflictedPaths(workTree, runner);
+    await git(["merge", "--abort"], workTree, { runner });
     clean = false;
+    const conflicts = unmerged.paths;
     if (conflicts.length > 0) {
       merges.push({ pr, head, conflicts });
       logWarn(
@@ -204,7 +215,7 @@ async function mergeHeads({ workTree, order, signal, label, runner }) {
       );
       continue;
     }
-    const error = gitError("merge", merged);
+    const error = unmerged.error ?? gitError("merge", merged);
     merges.push({ pr, head, conflicts: [], error });
     logWarn("trial merge " + label + ": pull request " + pr + ": " + error);
   }
@@ -360,19 +371,21 @@ async function trialMergeGroup(options) {
   let tests = "skipped";
   let failure = null;
   let cleanupError = null;
+  const runner = options.deps?.gitRunner;
   try {
     await mkdir(workTreeRoot, { recursive: true });
     workTree = await mkdtemp(join(workTreeRoot, "trial-merge-"));
     const added = await git(["worktree", "add", "--detach", workTree, "origin/" + base], repo, {
       signal,
+      runner,
     });
-    if (added.exitCode !== 0) {
+    if (isFailedRead(added)) {
       failure = gitError("worktree add", added);
       logWarn("trial merge group " + label + ": " + failure);
     } else {
       const order = mergeOrderOf(group, loops);
-      const runner = options.deps?.fetchHeadRunner;
-      const merged = await mergeHeads({ workTree, order, signal, label, runner });
+      const headRunner = options.deps?.fetchHeadRunner ?? runner;
+      const merged = await mergeHeads({ workTree, order, signal, label, runner, headRunner });
       merges = merged.merges;
       if (merged.clean && !signal?.aborted) {
         tests = await runTests({ ...options, workTree, label });

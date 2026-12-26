@@ -6,6 +6,7 @@ import { afterAll, expect, test, vi } from "vite-plus/test";
 import { parseAuditArgs, prepareAudit } from "../../src/batch/audit-args.mjs";
 import { parseBatchArgs } from "../../src/batch/args.mjs";
 import { git } from "../../src/batch/git.mjs";
+import { canonicalPath } from "../../src/lib/canonical-path.mjs";
 import { parseFlags } from "../../src/lib/args.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -292,5 +293,74 @@ test.each([
   await expect(prepareAudit({ repo: "." }, { gitRun })).rejects.toMatchObject({
     message,
     usage: true,
+  });
+});
+
+/** An audit prepared through an in-process Git runner, with `late` replies by command name. */
+async function auditWith(late = {}) {
+  const repo = await canonicalPath(await mkdtemp(join(tmpdir(), "audit-read-repo-")));
+  roots.push(repo);
+  const good = { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+  const replies = {
+    worktree: { stdout: `worktree ${repo}\0` },
+    "symbolic-ref": { stdout: "origin/trunk" },
+    "rev-parse": { stdout: "a".repeat(40) },
+  };
+  return prepareAudit(
+    {
+      repo,
+      reviewers: [
+        { kind: "claude", model: null, effort: null },
+        { kind: "agy", model: null, effort: null },
+      ],
+      worker: "codex",
+    },
+    {
+      gitRun: async (command) => {
+        if (command[1] === "--show-toplevel") return good;
+        return { ...good, ...replies[command[0]], ...late[command[0]] };
+      },
+    },
+  );
+}
+
+// Usefulness: issue #2614 refuses an audit start on a timed-out work tree list, default-branch, or
+// revision read, also with exit 0 and a usable answer.
+test.each([
+  ["worktree", { timedOut: true }, "--repo is not a Git work tree: git worktree failed: timed out"],
+  [
+    "symbolic-ref",
+    { timedOut: true },
+    "The default base read of refs/remotes/origin/HEAD failed: git symbolic-ref failed: timed out",
+  ],
+  [
+    "symbolic-ref",
+    { timedOut: true, exitCode: 1 },
+    "The default base read of refs/remotes/origin/HEAD failed: git symbolic-ref failed: timed out",
+  ],
+  [
+    "symbolic-ref",
+    { exitCode: 128, stdout: "", stderr: "fatal: injected" },
+    "The default base read of refs/remotes/origin/HEAD failed: fatal: injected",
+  ],
+  [
+    "symbolic-ref",
+    { exitCode: undefined, stdout: "" },
+    "The default base read of refs/remotes/origin/HEAD failed: exit undefined",
+  ],
+  [
+    "rev-parse",
+    { timedOut: true },
+    "The base read of refs/remotes/origin/trunk failed: git rev-parse failed: timed out",
+  ],
+])("an audit refuses a failed %s read, %o", async (command, reply, message) => {
+  await expect(auditWith({ [command]: reply })).rejects.toMatchObject({ message, usage: true });
+});
+
+// Usefulness: issue #2614 keeps the named default branch, and `main` for a completed missing ref.
+test("a completed default-branch read selects the audit base", async () => {
+  await expect(auditWith()).resolves.toMatchObject({ base: "trunk" });
+  await expect(auditWith({ "symbolic-ref": { exitCode: 1, stdout: "" } })).resolves.toMatchObject({
+    base: "main",
   });
 });

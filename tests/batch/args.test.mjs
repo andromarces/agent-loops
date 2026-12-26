@@ -855,3 +855,67 @@ test("--no-copy-local-files turns the local file copy off", () => {
   expect(parseBatchArgs(BASE).noCopyLocalFiles).toBe(false);
   expect(parseBatchArgs([...BASE, "--no-copy-local-files"]).noCopyLocalFiles).toBe(true);
 });
+
+/** An `execBounded` double for the two base reads, with `late` replies on top of a good one. */
+function baseRunner({ symbolic = {}, revision = {} }) {
+  return async (_file, command) => {
+    const good = { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+    if (command[0] === "symbolic-ref") return { ...good, stdout: "origin/trunk", ...symbolic };
+    if (command[0] === "rev-parse" && command.includes("--verify")) {
+      return { ...good, stdout: "a".repeat(40), ...revision };
+    }
+    return good;
+  };
+}
+
+async function preparedWith(replies) {
+  const { main } = await sharedBatchRepo();
+  const runner = baseRunner(replies);
+  return prepareBatch(args({ repo: main }), {
+    gitRun: (command, cwd) => gitOrThrow(command, cwd, { runner }),
+  });
+}
+
+// Usefulness: issue #2614 refuses a batch start whose default-branch read gave no answer, so no
+// failed read selects the base `main`.
+test.each([
+  [{ exitCode: 0, timedOut: true }],
+  [{ exitCode: 1, timedOut: true }],
+  [{ exitCode: 128 }],
+  [{ exitCode: undefined }],
+])("a batch refuses a failed default-branch read, %o", async (symbolic) => {
+  await expect(preparedWith({ symbolic })).rejects.toMatchObject({
+    usage: true,
+    message: expect.stringContaining("default base read of refs/remotes/origin/HEAD failed"),
+  });
+});
+
+// Usefulness: issue #2614 keeps the named default branch, and `main` for a completed missing ref.
+test("a completed default-branch read selects the base", async () => {
+  await expect(preparedWith({})).resolves.toMatchObject({ base: "trunk" });
+  await expect(preparedWith({ symbolic: { exitCode: 1, stdout: "" } })).resolves.toMatchObject({
+    base: "main",
+  });
+});
+
+// Usefulness: issue #2614 proves that Git's own missing `origin/HEAD` reply still selects `main`.
+test("a repository with no origin HEAD uses the base main", async () => {
+  const repo = await createTempRepo();
+  try {
+    await execa("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+    await expect(prepareBatch(args({ repo }), {})).resolves.toMatchObject({ base: "main" });
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: issue #2614 names a timed-out base revision read and never reports the ref missing.
+test("a timed-out base revision read names the failed read", async () => {
+  await expect(preparedWith({ revision: { exitCode: 0, timedOut: true } })).rejects.toMatchObject({
+    usage: true,
+    message: "The base read of refs/remotes/origin/trunk failed: git rev-parse failed: timed out",
+  });
+  await expect(preparedWith({ revision: { exitCode: 1, stdout: "" } })).rejects.toThrow(
+    "--base trunk has no refs/remotes/origin/trunk.",
+  );
+});

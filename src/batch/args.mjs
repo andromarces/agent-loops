@@ -630,7 +630,9 @@ export function repoKey(repo) {
 /**
  * Resolves the main work tree, base branch, base revision, work-tree root, and key shared by a
  * batch and an audit. `readText` returns stdout, and `gitRun` runs the work-tree-root check. Both
- * keep each caller's runner.
+ * keep each caller's runner. A `readText` error holds `exitCode` and `timedOut`. With no
+ * `options.base`, the base is the branch of `origin/HEAD`, or `main` only when a completed read
+ * reports that ref missing. Any other failure of that read is a usage refusal.
  */
 export async function prepareRepository({
   options,
@@ -651,10 +653,14 @@ export async function prepareRepository({
   if (base === null) {
     try {
       const remote = (
-        await readText(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repo)
+        await readText(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repo)
       ).trim();
       base = remote.startsWith("origin/") ? remote.slice("origin/".length) : remote;
-    } catch {
+    } catch (err) {
+      // Exit 1 of the quiet read is a missing ref. An ended process can report it too.
+      if (err.timedOut === true || err.exitCode !== 1) {
+        throw usage(`The default base read of refs/remotes/origin/HEAD failed: ${err.message}`);
+      }
       base = "main";
     }
   }
@@ -664,7 +670,10 @@ export async function prepareRepository({
       ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`],
       repo,
     );
-  } catch {
+  } catch (err) {
+    if (err.timedOut === true) {
+      throw usage(`The base read of refs/remotes/origin/${base} failed: ${err.message}`);
+    }
     throw usage(`--base ${base} has no refs/remotes/origin/${base}.`);
   }
 
