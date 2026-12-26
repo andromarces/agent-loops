@@ -54,7 +54,7 @@ link, call the CLI entry directly and quote the repository path so a path with
 spaces works:
 
 ```bash
-node "<repo>/src/cli.mjs" install --harness claude --yes
+node "<repo>/src/cli.bootstrap.cjs" install --harness claude --yes
 ```
 
 `pnpm agent-loop` still runs the CLI entry from the repository root. The

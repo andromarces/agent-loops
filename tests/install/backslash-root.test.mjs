@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, symlink } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -91,5 +92,55 @@ test.skipIf(process.platform === "win32")(
     expect(skill).toContain(join(link, "src/cli.bootstrap.cjs"));
     const plugin = await readFile(join(home, ".config/opencode/plugins/parent-guard.ts"), "utf8");
     expect(plugin).toContain("aliasPath(packageRoot)");
+  },
+);
+
+// Runs `run(base, module)` with `module` loaded from a copied `a\b` root, so its
+// `import.meta.url` names that root. `pnpm exec` sets NODE_OPTIONS and NODE_PATH, and a
+// forwarding loader in NODE_OPTIONS breaks the bootstrap (ADR 0254), so neither reaches a child.
+async function fromBackslashRoot(path, run) {
+  const names = ["NODE_OPTIONS", "NODE_PATH"];
+  const saved = names.map((name) => process.env[name]);
+  for (const name of names) delete process.env[name];
+  try {
+    const base = await realpath(await trackedTempDir("agent-loop-backslash-spawn-", paths));
+    const root = join(base, "a\\b");
+    await populateStore(root, [], join(root, "node_modules"));
+    const { runBootstrap } = createRequire(import.meta.url)(join(root, "src/lib/bootstrap.cjs"));
+    await run(base, await runBootstrap(join(root, path)));
+  } finally {
+    names.forEach((name, i) => {
+      if (saved[i] !== undefined) process.env[name] = saved[i];
+    });
+  }
+}
+
+// Usefulness: verifies #2587 acceptance, the removal helper starts from an a\b root.
+test.skipIf(process.platform === "win32")(
+  "a turn from an a\\b root leaves no turn directory",
+  async () => {
+    await fromBackslashRoot("src/lib/turn-tmpdir.mjs", async (base, { withTurnTmpdir }) => {
+      let dir;
+      await withTurnTmpdir(async (env) => {
+        dir = env.TMPDIR;
+        expect(existsSync(dir)).toBe(true);
+      });
+      expect(existsSync(dir)).toBe(false);
+    });
+  },
+);
+
+// Usefulness: verifies #2587 the batch child launch starts the CLI from an a\b root.
+test.skipIf(process.platform === "win32")(
+  "a batch child from an a\\b root starts the CLI",
+  async () => {
+    await fromBackslashRoot("src/batch/worker.mjs", async (base, { spawnHeadless }) => {
+      const logPath = join(base, "child.log");
+      const child = await spawnHeadless({ args: ["--help"], cwd: base, logPath });
+      const { exitCode } = await child.done;
+      const log = await readFile(logPath, "utf8");
+      expect(exitCode, log).toBe(0);
+      expect(log).toContain("Usage:");
+    });
   },
 );
