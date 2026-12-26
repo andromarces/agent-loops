@@ -54,6 +54,7 @@ Andro Marces
 ## Links
 
 - [Issue #2644: Keep the init task and prompt bytes correct after an interrupted turn](https://github.com/andromarces/agent-loops/issues/2644)
+- [Pull request #2653: Keep the init task and prompt bytes correct after an interrupted turn](https://github.com/andromarces/agent-loops/pull/2653)
 - [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
 - [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md)
 - [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
