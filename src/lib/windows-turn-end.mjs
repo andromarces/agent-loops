@@ -143,8 +143,10 @@ async function foreignShells(pids, windows, root, canonical) {
  * not held with its creation time. A Windows link and an MSYS parent link leave only a held process
  * with a matching creation time, because a pid that changed, or one that is gone, can name another
  * process. A linked process was created at or after the linking one. `held` lists the pinned pids in
- * walk order. `unproven` lists the pids that are reached but not taken: they can belong to the turn,
- * and they extend no link.
+ * walk order. `unproven` lists the pids that are not taken and that the caller warns of: one that a
+ * held process links with no creation time, one that a process that is not held links with a readable
+ * and not older creation time, and one that only the group of a held process links. They extend no
+ * link. A reached pid that is not held is in neither list.
  */
 async function pinTree({ helper, rootPid, windows, rows, open, inTime }) {
   const children = Map.groupBy(windows.values(), (entry) => entry.ppid);
@@ -331,8 +333,8 @@ export async function endWindowsTurn({
 }
 
 // The helper: one command line on stdin, then its data rows and one status line on stdout. It ends
-// when stdin closes, at a `pin` or an `end` past the deadline, or 1 s after the deadline. The text holds no double quote, so it passes a Windows
-// command line unchanged.
+// when stdin closes, at a `pin` or an `end` past the deadline, or 1 s after the deadline. The text
+// holds no double quote, so it passes a Windows command line unchanged.
 const HELPER = `
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}

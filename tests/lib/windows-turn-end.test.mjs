@@ -1,14 +1,13 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 
 import { exec } from "../../src/lib/exec.mjs";
-import { system32File } from "../../src/lib/exec-tree.mjs";
 import {
   endWindowsTurn,
   spawnTurnEndHelper,
@@ -330,6 +329,7 @@ function helperOver(runFile, systemRoot = "C:\\Windows") {
     spawnProcess: () => shell,
     ...(runFile && { runFile }),
   });
+  onTestFinished(() => helper.close());
   return { helper, shell };
 }
 
@@ -344,7 +344,6 @@ test.each([
   fake.helper.taskkill(ROOT).catch(() => {});
   end(fake);
   expect(running.kill).toHaveBeenCalled();
-  fake.helper.close();
 });
 
 // Usefulness: a `taskkill` with an error code, or one that never starts, must give the record a
@@ -355,7 +354,6 @@ test.each([
 ])("reports a taskkill that gives %s", async (_, runFile, status) => {
   const { helper } = helperOver(runFile, "C:\\no-such-windows-directory");
   await expect(helper.taskkill(ROOT)).resolves.toBe(status);
-  helper.close();
 });
 
 // Usefulness: a broken output pipe must end the step at once, not at the deadline, and must not
@@ -460,40 +458,47 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree", () => {
     const install = await trustedMsysInstall({ cwd: process.cwd() });
     const bash = join(install.root, "bin", "bash.exe");
     const dir = await mkdtemp(join(tmpdir(), "turn-end-"));
-    const [ready, release, next, other] = ["ready", "release", "next", "other"].map((name) =>
-      join(dir, name).replaceAll("\\", "/"),
+    const [fixture, ready, release, next, other] = ["", "ready", "release", "next", "other"].map(
+      (name) => join(dir, name).replaceAll("\\", "/"),
     );
-    // Waits for the release file, for at most 100 rounds of 0.2 s.
-    const untilReleased = `for i in {1..100}; do [ -e '${release}' ] && break; sleep 0.2; done`;
-    const script = `require("child_process").spawn(${JSON.stringify(bash)}, ["-c", process.argv[1]], { stdio: "ignore" }); setTimeout(() => {}, 30000)`;
     const controller = new AbortController();
+    let turn;
     let bystander;
-    try {
-      const turn = exec(
-        process.execPath,
-        ["-e", script, `bash -c "echo x > '${ready}'; ${untilReleased}; echo x > '${next}'"; true`],
-        { signal: controller.signal, windowsTurnEnd: true, cwd: dir },
-      ).catch((error) => error);
-      bystander = spawn(bash, ["-c", `${untilReleased}; sleep 1; echo x > '${other}'`], {
-        stdio: "ignore",
-      });
-      const bystanderDone = new Promise((resolve) => bystander.once("exit", resolve));
-      // The cancel follows the start of the nested shell, so the orphan case is in place.
-      for (let round = 0; round < 200 && !existsSync(ready); round += 1) await settled(50);
-      expect(existsSync(ready)).toBe(true);
-      controller.abort();
-      expect((await turn).isCanceled).toBe(true);
-      // The bystander writes 1 s after the release, so a surviving command has written first.
+    let bystanderDone;
+    // Runs after a pass, a failed assertion, or a test timeout. A shell that survived leaves its
+    // loop, and both commands end before their directory goes.
+    onTestFinished(async () => {
       await writeFile(release, "");
-      await bystanderDone;
-      expect(existsSync(other)).toBe(true);
-      expect(existsSync(next)).toBe(false);
-    } finally {
       controller.abort();
-      if (bystander?.exitCode === null) {
-        spawnSync(system32File("taskkill.exe"), ["/pid", String(bystander.pid), "/T", "/F"]);
-      }
+      await turn;
+      bystander?.kill();
+      await bystanderDone;
       await rm(dir, { recursive: true, force: true });
-    }
+    });
+    // Waits for the release file while the directory stays, for at most 100 rounds of 0.2 s.
+    const untilReleased = `for i in {1..100}; do [ -e '${release}' ] || ! [ -d '${fixture}' ] && break; sleep 0.2; done`;
+    const script = `require("child_process").spawn(${JSON.stringify(bash)}, ["-c", process.argv[1]], { stdio: "ignore" }); setTimeout(() => {}, 30000)`;
+    const turnArgs = [
+      "-e",
+      script,
+      `bash -c "echo x > '${ready}'; ${untilReleased}; echo x > '${next}'"; true`,
+    ];
+    const options = { signal: controller.signal, windowsTurnEnd: true, cwd: dir };
+    turn = exec(process.execPath, turnArgs, options).catch((error) => error);
+    // The shell itself, not the launcher in `bin`, so that the child handle ends it.
+    const shell = join(install.root, "usr", "bin", "bash.exe");
+    const unrelated = `PATH="/usr/bin:$PATH"; ${untilReleased}; sleep 1; echo x > '${other}'`;
+    bystander = spawn(shell, ["-c", unrelated], { stdio: "ignore" });
+    bystanderDone = new Promise((resolve) => bystander.once("close", resolve));
+    // The cancel follows the start of the nested shell, so the orphan case is in place.
+    for (let round = 0; round < 200 && !existsSync(ready); round += 1) await settled(50);
+    expect(existsSync(ready)).toBe(true);
+    controller.abort();
+    expect((await turn).isCanceled).toBe(true);
+    // The bystander writes 1 s after the release, so a surviving command has written first.
+    await writeFile(release, "");
+    await bystanderDone;
+    expect(existsSync(other)).toBe(true);
+    expect(existsSync(next)).toBe(false);
   });
 });

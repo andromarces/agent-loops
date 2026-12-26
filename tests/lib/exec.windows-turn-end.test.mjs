@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 
 vi.mock("execa", () => ({ execa: vi.fn() }));
 vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
@@ -40,6 +40,9 @@ function child() {
     node.exitCode = result.exitCode;
     resolve({ stdout: "", stderr: "", ...result });
   };
+  // A failed assertion leaves no unsettled child, which the exit handler of the runtime would end by
+  // its pid.
+  onTestFinished(() => finish({ exitCode: 1 }));
   return { state, node, finish };
 }
 
@@ -64,6 +67,7 @@ test.each([
   const { state, finish } = child();
   const step = Promise.withResolvers();
   endWindowsTurn.mockReturnValue(step.promise);
+  onTestFinished(() => step.resolve());
   const controller = new AbortController();
   let settled = false;
   const outcome = turn({ signal: controller.signal, timeout: 5 }).finally(() => (settled = true));
@@ -86,6 +90,7 @@ test("takes the present kill at once when the forced signal is aborted", async (
   const { state, finish } = child();
   const controller = new AbortController();
   const remove = cancelOnSigInt(controller, { cancelFile: "" });
+  onTestFinished(() => remove());
   // Only the forced signal of this controller is needed, so no real signal is sent.
   const force = forceCancelSignal(controller.signal);
   Object.defineProperty(force, "aborted", { value: true });
@@ -95,7 +100,6 @@ test("takes the present kill at once when the forced signal is aborted", async (
   finish({ exitCode: 1 });
   expect((await outcome).isCanceled).toBe(true);
   expect(endWindowsTurn).not.toHaveBeenCalled();
-  remove();
 });
 
 // Usefulness: an exited child can leave a reused pid, so it gets no step.
