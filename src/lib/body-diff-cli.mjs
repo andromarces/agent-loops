@@ -19,15 +19,28 @@ function lines(text) {
   return value;
 }
 
+// Writes the lines to stdout in one latin1 write, one byte per character. A failed write is
+// ignored: the exit code already reports a difference.
+async function print(lines) {
+  // A failed write also raises a stream 'error' event, which crashes the process when unheard.
+  const ignore = () => {};
+  process.stdout.on("error", ignore);
+  const text = lines.map((line) => `${line}\n`).join("");
+  await new Promise((resolve) => process.stdout.write(text, "latin1", resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  process.stdout.off("error", ignore);
+}
+
 /**
  * Compares the two files of the argument vector and prints each changed line in file order, with
  * removed lines before added lines within one change. After the common first and last lines are
  * trimmed, a span of more than 4096 removed and added lines prints every removed line and then
  * every added line, including equal lines, to bound the diff memory. The output shows a carriage
- * return as `\r`. Returns 0 only for equal files, 64 for a wrong argument count, and 1 when a
- * file cannot be read or the files differ.
+ * return as `\r`. Apart from the JSON escapes, the printed bytes of a line are the bytes that the
+ * file holds. Resolves to 0 only for equal files, 64 for a wrong argument count, and 1 when a
+ * file cannot be read or the files differ, also when stdout is closed.
  */
-export function runBodyDiff(argv) {
+export async function runBodyDiff(argv) {
   if (argv.length !== 2) {
     logError("body-diff needs exactly two files: <first file> <edited file>.");
     return BODY_DIFF_USAGE_EXIT;
@@ -56,14 +69,11 @@ export function runBodyDiff(argv) {
   const removed = x.slice(i, x.length - j);
   const added = y.slice(i, y.length - j);
   if (removed.length === 0 && added.length === 0) return 0;
-  if (removed.length + added.length > BODY_DIFF_SPAN_LINE_LIMIT) {
-    for (const line of removed) console.log(`-${JSON.stringify(line)}`);
-    for (const line of added) console.log(`+${JSON.stringify(line)}`);
-    return 1;
-  }
-  for (const [code, line] of diff(removed, added)) {
-    if (code === 0) continue;
-    console.log((code === 1 ? "-" : "+") + JSON.stringify(line));
-  }
+  // util.diff marks an entry 1 for a removed line, -1 for an added line, and 0 for an equal one.
+  const changes =
+    removed.length + added.length > BODY_DIFF_SPAN_LINE_LIMIT
+      ? [...removed.map((line) => [1, line]), ...added.map((line) => [-1, line])]
+      : diff(removed, added).filter(([code]) => code !== 0);
+  await print(changes.map(([code, line]) => (code === 1 ? "-" : "+") + JSON.stringify(line)));
   return 1;
 }
