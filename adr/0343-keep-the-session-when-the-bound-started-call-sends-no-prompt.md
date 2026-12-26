@@ -18,7 +18,7 @@ Partially supersedes [ADR 0270: Send the worker body-edit rules once when the ga
 
 ## Decision
 
-1. **Count what reaches the adapter.** The sum holds the bytes of the prompts that reached the adapter in the present session. A call that ends before the adapter runs adds nothing.
+1. **Count what reaches the adapter.** The sum holds the bytes of the prompts that reached the adapter in the present session. A call that ends before the adapter runs adds nothing. A call whose turn-directory record write fails adds nothing and counts as one that did not reach the adapter, also when the Codex adapter makes that write inside its own run.
 2. **Restore the earlier session.** When the byte bound cleared the session and the first call after it did not reach the adapter, the role gets its earlier session fields back, the sum and the body-edit mark included. An absent field stays absent. The next allowed turn applies the bound again.
 3. **Restore after the byte bound only.** A context-limit rerun and a missing-session rerun follow a session that is not usable, so the session stays cleared when the rerun sends nothing.
 
