@@ -327,20 +327,6 @@ export async function applyStopControl({
   if (report?.state === "unread") {
     logWarn(`item ${item}: the stop report could not be read: ${report.transcriptRead.reason}`);
   }
-  let transcriptPr = {};
-  if (runningAttempt && read.ok) {
-    try {
-      const declared = declaredPrFromTranscript(read.data);
-      if (declared !== null) {
-        transcriptPr = { pr: declared, prUndeclared: null };
-      } else {
-        const undeclared = undeclaredPrFromTranscript(read.data);
-        if (undeclared !== null) transcriptPr = { prUndeclared: undeclared };
-      }
-    } catch {
-      // A malformed declaration keeps the stored pull request.
-    }
-  }
   // A read failure never replaces a report that the checkpoint already holds. A stop with no
   // stored report keeps the unread state, so the failure stays visible.
   const storedReport =
@@ -357,7 +343,7 @@ export async function applyStopControl({
     decision: null,
     decisionAnswer: null,
     blockingIssues: [],
-    ...transcriptPr,
+    ...(runningAttempt ? transcriptPullRequest(read) : {}),
     ...(report === undefined ? {} : { report: storedReport }),
     ...patch,
   };
@@ -369,6 +355,20 @@ export async function applyStopControl({
 /** The manifest item of one identity, or null. */
 function itemOfManifest(manifest, item) {
   return (manifest.items ?? []).find((entry) => entry.key === item) ?? null;
+}
+
+// The pull request fields that the transcript of an unsettled attempt adds to its checkpoint. An
+// unreadable transcript or a malformed declaration keeps the stored fields.
+function transcriptPullRequest(read) {
+  if (!read.ok) return {};
+  try {
+    const declared = declaredPrFromTranscript(read.data);
+    if (declared !== null) return { pr: declared, prUndeclared: null };
+    const undeclared = undeclaredPrFromTranscript(read.data);
+    return undeclared === null ? {} : { prUndeclared: undeclared };
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -384,17 +384,21 @@ export async function applyTaskControl({
   initial = null,
   relaunch = false,
   patch = {},
+  readTranscriptFile = readTranscript,
 }) {
   const batchId = manifest.id;
   // A new task never inherits the kept-edits exception of a refused turn, and an absent flag
   // writes nothing (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
   const clearKeptEdits =
     initial?.workerRefusalEditsKept === true ? { workerRefusalEditsKept: false } : {};
+  // Offline, no settlement follows, so an unsettled attempt records its pull request here.
+  const unsettled = changeLoop === null && initial?.status === "running" && initial.pid != null;
   const next = {
     task: request.task,
     taskText: request.task,
     taskSource: request.source,
     ...clearKeptEdits,
+    ...(unsettled ? transcriptPullRequest(await readTranscriptFile(initial.transcript)) : {}),
     ...patch,
     ...(relaunch
       ? {

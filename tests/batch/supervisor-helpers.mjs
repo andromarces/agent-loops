@@ -321,6 +321,7 @@ export function childDouble({
   hold = false,
   pr = null,
   undeclared = null,
+  compared = null,
   summary = null,
   error = null,
   warnings = [],
@@ -458,6 +459,7 @@ export function childDouble({
           ...nextEvents,
           ...(undeclared === null ? [] : [{ type: "pr-undeclared", pr: undeclared }]),
           ...(pr === null ? [] : [{ type: "pr-declared", pr }]),
+          ...(compared === null ? [] : [{ type: "head-compare", pr: compared }]),
           ...(summary === null ? [] : [{ type: "action", action: { action: "finish", summary } }]),
           ...(abort === null
             ? []

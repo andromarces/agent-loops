@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0328: Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md). The replaced part is decision 5's rule that the closing evidence reads the undeclared number of the final attempt only, and that an earlier attempt's value is no evidence, for the undeclared number.
+Partially superseded by [ADR 0328: Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md). The replaced part is decision 5's rule that an earlier attempt's value is no evidence, for an undeclared number that a reconciliation reads as merged.
 
 The superseded parts are also decision 6's clause that the eligibility check excludes an issue by a
 closing reference's number whatever repository it names, and the consequence that restates that
@@ -14,7 +14,7 @@ Every other decision, consequence, and alternative stays in force.
 
 ## Superseded by
 
-[adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) partially supersedes this ADR. The replaced part is decision 5's final-attempt rule for the undeclared number. The closing evidence reads the declared number of the final attempt, else the undeclared number that the loop records.
+[adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) partially supersedes this ADR. The replaced part is decision 5's final-attempt rule for an undeclared number that a reconciliation reads as merged: the closing evidence reads it although the final attempt did not record it.
 
 [adr/0179-admit-an-issue-whose-only-open-closing-reference-names-another-repository.md](0179-admit-an-issue-whose-only-open-closing-reference-names-another-repository.md)
 partially supersedes this ADR. The replaced parts are decision 6's clause that the eligibility check
@@ -73,7 +73,7 @@ covers a different question: which pull requests need combined validation.
    new write.
 5. The closing evidence is read once when an issue loop succeeds, for the pull request of the
    final attempt only: the declared number, else the undeclared number. A value that an earlier
-   attempt stored is no evidence. (Superseded for the undeclared number by [ADR 0328](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md).) A loop record without a kind is an issue item, as the batch entry
+   attempt stored is no evidence. (Superseded for a merged undeclared number by [ADR 0328](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md).) A loop record without a kind is an issue item, as the batch entry
    reads it.
 6. The evidence is the same set that the eligibility check reads, through the shared helpers in
    `src/batch/eligibility.mjs`: the pull request's closing references, its body keywords when its

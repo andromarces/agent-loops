@@ -8,12 +8,12 @@ accepted
 
 This ADR partially supersedes four ADRs. Each row names the replaced part and the parts that stay in force.
 
-| Replaced part                                                                                                                                                                         | Replaced by       | Parts in force                                                                                                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) decision 6 and alternative 1, for a batch resume                                       | Decisions 1 and 4 | Decisions 1 to 5, the consequences, alternatives 2 and 3, and decision 6 for a manual `--continue-from`                                                                   |
-| [ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md) decision 1: a missing, malformed, or non-integer record leaves the field null, for a loop with a recorded number | Decision 3        | The rest of decision 1, decisions 2 to 7, the consequences, and the alternatives                                                                                          |
-| [ADR 0178](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md) decision 5: the undeclared number of the final attempt only is the closing evidence                          | Decision 3        | The declared-number rule of decision 5, and every part that [ADR 0179](0179-admit-an-issue-whose-only-open-closing-reference-names-another-repository.md) leaves in force |
-| [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) decision 4: an absent undeclared declaration clears the stored one                                       | Decision 3        | The rest of decision 4, and every part that [ADR 0282](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) leaves in force                                  |
+| Replaced part                                                                                                                                                                         | Replaced by       | Parts in force                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) decision 6 and alternative 1, for a batch resume                                       | Decisions 1 and 4 | Decisions 1 to 5, the consequences, alternatives 2 and 3, and decision 6 for a manual `--continue-from`                                                                                    |
+| [ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md) decision 1: a missing, malformed, or non-integer record leaves the field null, for a loop with a recorded number | Decision 3        | The rest of decision 1, decisions 2 to 7, the consequences, and the alternatives                                                                                                           |
+| [ADR 0178](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md) decision 5: a merge does not make an undeclared number of an earlier attempt closing evidence                | Decision 3        | The rest of decision 5, the final-attempt rule included, and every part that [ADR 0179](0179-admit-an-issue-whose-only-open-closing-reference-names-another-repository.md) leaves in force |
+| [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) decision 4: an absent undeclared declaration clears the stored one                                       | Decision 3        | The rest of decision 4, and every part that [ADR 0282](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) leaves in force                                                   |
 
 ## Date
 
@@ -27,14 +27,15 @@ A batch loop records `prUndeclared` when the runtime refuses to declare the pull
 
 1. **Pass the compare.** A child of a loop that holds a recorded undeclared pull request and no declared one gets `--compare-head <n>`. The value is computed where every child launch passes: a resume, a queued relaunch, and a fallback relaunch. It needs no gate read.
 2. **Declared pull requests and other shapes.** A declared pull request wins and keeps its path: `--pr` with `--require-ci`, or the [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) compare. A `pr` item and a `review-only` loop get no flag from `prUndeclared`.
-3. **Keep the record.** `prUndeclared` stays in the checkpoint, the summary, and `batch status` until an attempt records another pull request, declared or undeclared. A transcript with an unreadable declaration keeps it too. The closing evidence of a succeeded issue loop reads it when the final attempt declares no pull request.
+3. **Keep the record.** `prUndeclared` stays in the checkpoint, the summary, and `batch status` until an attempt records another pull request, declared or undeclared. A transcript with an unreadable declaration keeps it too. A stop, a task replacement, and a stop with no settlement record the pull request of the ended attempt. A merged pull request with that number proves success, and the number stays in `prUndeclared` with `pr` null. A `pr` item and a `review-only` loop hold null. With no declared pull request, the closing evidence of a succeeded issue loop reads the number only when the last attempt holds a `head-compare` or `pr-undeclared` event for it, or a reconciliation read it as merged. Otherwise `pullRequestClosesIssue` is null, so the loop reads `partial: true` with `closing-reference-unread`.
 4. **Batch only.** The runtime is unchanged. Only the flag that the batch passes restores the compare. A manual `--continue-from` without it keeps decision 6 of ADR 0053.
 5. **No other pull request.** Decision 5 of ADR 0053 stays in force: a run with `--compare-head` resolves no other pull request. When the worker of a resumed attempt opens another one, the finish still compares the recorded one and refuses if it is closed, merged, or at another head.
 
 ## Consequences
 
 - A resumed loop with a recorded undeclared pull request ends through the head compare.
-- A moved head, a closed or merged pull request, and an unreadable read do not pass as verified.
+- The head compare refuses a moved head, a closed or merged pull request, and an unreadable read. The reconciliation accepts a merged one through its own local-commit proof.
+- A recorded exit of an attempt that compared and recorded no pull request succeeds with no closing read.
 - A pull request that the worker of a resumed attempt opens is not recorded.
 - A no-op resume writes no store file.
 
@@ -52,6 +53,6 @@ Andro Marces
 - [Issue #2584](https://github.com/andromarces/agent-loops/issues/2584)
 - [Pull request #2598](https://github.com/andromarces/agent-loops/pull/2598)
 - Supersedes (partially): [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md), [ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md), [ADR 0178](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md), [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
-- Implementation: `startChild` in `src/batch/launch.mjs`, `pullRequestOf` in `src/batch/supervisor.mjs`; documented in `docs/reference/batch.md` and `docs/reference/usage.md`
+- Implementation: `startChild` in `src/batch/launch.mjs`, `pullRequestOf` and `finishSuccess` in `src/batch/supervisor.mjs`, `lastAttemptVouches` in `src/lib/gate.mjs`, `applyTaskControl` in `src/batch/controls.mjs`; documented in `docs/reference/batch.md` and `docs/reference/usage.md`
 - Tests: `tests/batch/supervisor.recovery.test.mjs`, `tests/runtime.compare-head.test.mjs`, `tests/runtime.declare-pr.test.mjs`
 - [ADR Index](README.md)

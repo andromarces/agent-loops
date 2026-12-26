@@ -425,7 +425,7 @@ export function createLoopLauncher({
           await finishSuccess(issue, loop, {
             stepsUsed: loop.stepsUsed,
             remainingSteps: loop.remainingSteps,
-            pr: decision.pr ?? loop.pr,
+            mergedPr: decision.pr,
           });
           return null;
         }
