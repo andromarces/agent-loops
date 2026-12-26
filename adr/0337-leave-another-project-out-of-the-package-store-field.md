@@ -34,9 +34,9 @@ No ADR states the content of the field. [ADR 0257](0257-move-rare-field-format-a
 
 ### macOS live check of a project link spelled in another case, 2026-12-26
 
-[Issue #708](https://github.com/andromarces/agent-loops/issues/708), source [#2577](https://github.com/andromarces/agent-loops/issues/2577), product commit `9326cac34fa96ac693fd101fd489d6cccd7695b8`.
+[Issue #708](https://github.com/andromarces/agent-loops/issues/708), source [#2577](https://github.com/andromarces/agent-loops/issues/2577), product commit `9326cac34fa96ac693fd101fd489d6cccd7695b8` (version `0.10.0` in its `package.json`).
 
-- Host: macOS 26.7.3 build 25G342 (arm64, kernel `25.6.0`) on GitHub Actions `macos-latest`, runner image `macos26` version `20261215.0569.1`, Node `v24.24.0`, npm `11.21.3`, pnpm `12.21.0`, git `2.56.1`, agent-loop `0.10.0`.
+- Host: macOS 26.7.3 build 25G342 (arm64, kernel `25.6.0`) on GitHub Actions `macos-latest`, runner image `macos26` version `20261215.0569.1`, Node `v24.24.0`, npm `11.21.3`, pnpm `12.21.0`, git `2.56.1`.
 - Setup: `snapshotPackageStore` and `changedInPackageStore` of the clone ran on a real Git work tree, a temporary store, and a non-null `turnDirs`. The `projects/` link was added between the two calls, once absolute and once relative. The test volume was APFS and case-insensitive: a file was found under another case with the same device and inode.
 - Result: a link to a directory inside the work tree, with another case in the work tree root segment or in the inner segment, was named. So was a link in the same case. In each, the `realpath` of the entry succeeded with the on-disk spelling, and no `package store project links not read` warning occurred.
 - Control, same volume: a link to an existing directory outside the work tree was left out.

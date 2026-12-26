@@ -80,9 +80,9 @@ Item "OpenCode plugin root alias on Linux (live)" of [issue #707](https://github
 
 ### macOS live check of the operator install from a backslash clone, 2026-12-26
 
-[Issue #708](https://github.com/andromarces/agent-loops/issues/708), source [#2587](https://github.com/andromarces/agent-loops/issues/2587), product commit `9326cac34fa96ac693fd101fd489d6cccd7695b8`.
+[Issue #708](https://github.com/andromarces/agent-loops/issues/708), source [#2587](https://github.com/andromarces/agent-loops/issues/2587), product commit `9326cac34fa96ac693fd101fd489d6cccd7695b8` (version `0.10.0` in its `package.json`).
 
-- Host: macOS 26.7.3 build 25G342 (arm64, kernel `25.6.0`) on GitHub Actions `macos-latest`, runner image `macos26` version `20261215.0569.1`, Node `v24.24.0`, npm `11.21.3`, pnpm `12.21.0`, git `2.56.1`, agent-loop `0.10.0`.
+- Host: macOS 26.7.3 build 25G342 (arm64, kernel `25.6.0`) on GitHub Actions `macos-latest`, runner image `macos26` version `20261215.0569.1`, Node `v24.24.0`, npm `11.21.3`, pnpm `12.21.0`, git `2.56.1`.
 - Setup: a clone in a directory named `a\b` (name bytes `61 5c 62` in the listing of its parent, with no `a/b` directory) and `pnpm install --frozen-lockfile --prod --ignore-scripts` in it. An isolated home and runs root, and `NODE_OPTIONS`, `NODE_PATH`, and `AGENT_LOOP_CANCEL_FILE` unset.
 - Install: `node ./src/cli.bootstrap.cjs install --harness claude --yes` in the clone root exited 0 and wrote `.claude/settings.json`, `.claude/skills/agent-loop/SKILL.md`, and `.agent-loops/install.json`. The installed hook command was `node "<temp>/pkg/a\b/src/hook/parent-guard.bootstrap.cjs"`.
 - Hook: `/bin/sh -c` ran that command unchanged with a `PreToolUse` `Edit` payload. During an active run of that session it exited 0 with a deny decision. The run came from `role dispatch` of the `a\b` clone with a scripted `claude` stand-in, and the run state named the session with lifecycle `active`. With no active run, and for another session during the run, it exited 0 with no output.
