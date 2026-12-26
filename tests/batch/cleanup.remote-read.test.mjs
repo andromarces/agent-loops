@@ -668,9 +668,18 @@ const URL_REST = "fatal: unable to access 'https://host.example/r?key=synthetic-
 const DSN = "https://synthetic-2662-dsn@host.example/1";
 const BESIDE = "fatal: synthetic-2662-plain at 'https://host.example/r': 403";
 const marked = (name) => `: fatal: [redacted:${name}]`;
+const CREDENTIALS = { CREDENTIALS: RECORD };
+const KEPT = ": fatal: [redacted:CREDENTIALS]";
+const URL_START = { AUTH_BASE_URL: "https://host.example" };
+const PATH_REST = "fatal: https://host.example/synthetic-2662-cred";
+const PORT_REST = "fatal: https://host.example:8443/synthetic-2662-cred";
+const SCP = { AUTH_TARGET: "synthetic-user@host.example" };
+const SCP_REST = "fatal: synthetic-user@host.example:o/synthetic-2662-cred";
+const TIMEOUT = { timedOut: true };
+const CANCEL = { isCanceled: true };
 
-// Issue #2662: a marker that hides a URL start leaves no URL rest in the work tree read reason. No
-// other test sends a secret environment value through this mask. The other rows keep their text.
+// Issue #2662: the work tree read reason drops the stderr only when a marker keeps a URL rest, and
+// keeps every other marked text. No other test sends a secret environment value through this mask.
 test.each([
   ["a URL start", { AUTH_BASE_URL: "https://host.example" }, URL_REST, "cred", ""],
   ["a URL start and a break", { AUTH_BASE_URL: "https://host.example\n" }, URL_REST, "cred", ""],
@@ -710,15 +719,66 @@ test.each([
     "unused",
     ": fatal: <remote>",
   ],
-])("the work tree read reason of %s", async (_name, env, stderr, hidden, text) => {
+  ["a record after a timeout", CREDENTIALS, `fatal: ${RECORD}`, "password", KEPT, TIMEOUT],
+  [
+    "a record before more text",
+    CREDENTIALS,
+    `fatal: ${RECORD}: denied`,
+    "password",
+    `${KEPT}: denied`,
+  ],
+  [
+    "a record in brackets",
+    CREDENTIALS,
+    `fatal: (${RECORD}): denied`,
+    "password",
+    ": fatal: ([redacted:CREDENTIALS]): denied",
+  ],
+  [
+    "a quoted record",
+    CREDENTIALS,
+    `fatal: '${RECORD}'`,
+    "password",
+    ": fatal: '[redacted:CREDENTIALS]'",
+  ],
+  [
+    "a two-line record that ends before the next line",
+    { CREDENTIALS: `${RECORD.replace(" ", "\n")}\n` },
+    `error: ${RECORD.replace(" ", "\n")}\nfatal: done`,
+    "password",
+    ": error: [redacted:CREDENTIALS]fatal: done",
+  ],
+  [
+    "a token used as a path",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref" },
+    "fatal: refs/synthetic-2662-ref/x and https://host.example/a",
+    "ref",
+    ": fatal: refs/[redacted:AGENT_LOOP_DUMMY_TOKEN]/x and <remote>",
+  ],
+  ["a URL path rest", URL_START, PATH_REST, "cred", ""],
+  ["a URL port rest", URL_START, PORT_REST, "cred", ""],
+  ["an SCP path rest", SCP, SCP_REST, "cred", ""],
+  [
+    "a URL rest after a short marker",
+    { ...URL_START, AGENT_LOOP_DUMMY_TOKEN: "AUTH_BASE_URL" },
+    URL_REST,
+    "cred",
+    "",
+  ],
+  ["a URL rest after a timeout", URL_START, URL_REST, "cred", "", TIMEOUT],
+  ["a URL rest after a cancel", URL_START, URL_REST, "cred", "", CANCEL],
+])("the work tree read reason of %s", async (_name, env, stderr, hidden, text, how = {}) => {
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   remoteRead.registered = true;
   try {
-    const runner = stateRunner([[STATUS_ARGS, ended(128, { stderr })]]);
-    const { reason } = await runCleanup({ runner });
+    const failed = { ...ended(128, { stderr }), ...how };
+    const { reason } = await runCleanup({ runner: stateRunner([[STATUS_ARGS, failed]]) });
+    let end = "exit 128";
+    if (how.timedOut) end = "timed out";
+    if (how.isCanceled) end = "was canceled";
 
     expect(reason.includes(`synthetic-2662-${hidden}`)).toBe(false);
-    expect(reason === `${failureOf(STATUS_ARGS)} exit 128${text}`).toBe(true);
+    expect(reason === `${failureOf(STATUS_ARGS)} ${end}${text}`).toBe(true);
   } finally {
     remoteRead.registered = false;
     vi.unstubAllEnvs();

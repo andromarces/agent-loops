@@ -1603,7 +1603,8 @@ const prView = {
   },
 };
 
-// Issue #2662: a canceled ancestry or explicit status read needs the owner, unlike a timeout case.
+// Issue #2662: a canceled ancestry or explicit status read needs the owner. These rows check the
+// cancel flag of a read with exit 0.
 test.each([
   [
     "base ancestry",
