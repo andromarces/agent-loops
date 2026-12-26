@@ -1,9 +1,9 @@
 // The Windows end of a timed-out or canceled agent turn
 // (adr/0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md). MSYS (Git Bash) can leave a
 // command whose Windows parent exited, which `taskkill /T` does not reach. One helper process reads
-// the Windows and MSYS process tables, pins a pid with a handle, and ends a held handle. Every
-// decision is made here.
-import { spawn } from "node:child_process";
+// the Windows and MSYS process tables, pins a pid with a handle, and ends a held handle. The runtime
+// runs `taskkill`. Every decision is made here.
+import { execFile, spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { win32 } from "node:path";
@@ -135,7 +135,8 @@ function foreignShells(tree, windows, root, canonical) {
     .map(({ pid }) => pid);
 }
 
-// Ends the tree of one turn through `helper`. `open` holds each pinned pid that is not ended yet.
+// Ends the tree of one turn through `helper`, and throws when it gives up before the end pass. `open`
+// holds each pid that a pin reached and that is not known to have ended.
 async function endTree({
   helper,
   rootPid,
@@ -149,7 +150,8 @@ async function endTree({
 }) {
   const windows = await helper.windows();
   // A child that ended can leave a pid that another process holds. The root is a child of this one.
-  if (!isLive() || windows.get(rootPid)?.ppid !== ownerPid) return;
+  if (!isLive()) throw new Error("the child exited during the first read");
+  if (windows.get(rootPid)?.ppid !== ownerPid) throw new Error("no root row of this runtime");
   const rows = await helper.msys();
   const tree = takeTree(rootPid, windows, rows);
   const shells = foreignShells(tree, windows, install.root, canonical);
@@ -162,10 +164,11 @@ async function endTree({
   const known = new Set(tree.map(({ pid }) => pid));
   const mpids = new Map();
   const byWindows = new Map(rows.map((entry) => [entry.w, entry]));
-  const notEnded = [];
+  let rootState;
   const hold = async (pid, matches, msys, mpid) => {
     const pinned = await helper.pin(pid);
-    if (pinned.state === "denied") notEnded.push(pid);
+    if (pid === rootPid) rootState = pinned.state;
+    if (pinned.state === "denied") open.add(pid);
     if (pinned.state !== "held" || !matches(pinned.start)) return false;
     held.push({ pid, msys, mpid });
     open.add(pid);
@@ -179,9 +182,14 @@ async function endTree({
     };
     await hold(pid, same, msys, byWindows.get(pid)?.m);
   }
-  if (held[0]?.pid !== rootPid || !isLive()) return;
-
-  record({ pid: rootPid, status: await helper.taskkill(rootPid) });
+  // A child that exited by itself has no tree to kill. Its links are proven, so the rest still runs.
+  if (isLive() && rootState !== "gone") {
+    // An MSYS link of the root can order another process first, so the root is looked up by pid.
+    if (!held.some(({ pid }) => pid === rootPid)) {
+      throw new Error(`the root process ${rootPid} was not pinned`);
+    }
+    record({ pid: rootPid, status: await helper.taskkill(rootPid) });
+  }
 
   // Processes that started after the first read, under a held MSYS process or group.
   let last = await helper.msys();
@@ -205,20 +213,20 @@ async function endTree({
   const ordered = parentsFirst(held, ({ pid }) => parentPid(allRows, pid, windows.get(pid)?.ppid));
   for (const { pid, msys, mpid } of ordered) {
     // An MSYS link holds only while the last read shows the same MSYS process at the pid.
-    if (msys && now.get(pid)?.m !== mpid) {
-      if (!(await helper.exited(pid))) notEnded.push(pid);
-    } else if ((await helper.end(pid)) === "failed") {
-      notEnded.push(pid);
-    }
-    open.delete(pid);
+    const ended =
+      msys && now.get(pid)?.m !== mpid
+        ? await helper.exited(pid)
+        : (await helper.end(pid)) !== "failed";
+    if (ended) open.delete(pid);
   }
-  warnPids("pids not ended", notEnded);
+  warnPids("pids not ended", [...open]);
   logDebug(`${label}: the turn end step held ${held.length} process(es), ${late} of them late`);
 }
 
 /**
  * Ends the processes of one Windows agent turn at its timeout or cancel, and never rejects. With no
- * trusted `ps`, or after a failed or late step, it warns, and the caller still runs its tree kill.
+ * trusted `ps`, or after a failed, late, or abandoned step, it warns once with the reason, and the
+ * caller still runs its tree kill.
  * @param {{ rootPid: number, cwd?: string, label: string, isLive: () => boolean,
  *   deadlineMs?: number, ownerPid?: number, findInstall?: Function, openHelper?: Function,
  *   record?: Function, canonical?: (path: string) => string }} options
@@ -280,7 +288,9 @@ function Send($text) { [Console]::Out.WriteLine($text); [Console]::Out.Flush() }
 function Send-Table($rows) { Send ((@($rows) + 'ok') -join [char]10) }
 while ($true) {
   $task = $reader.ReadLineAsync()
-  $left = Get-Left
+  # The wait outlasts the deadline by 1 s. The runtime closes the helper at the deadline, so the
+  # handle of the root is held for as long as a taskkill can run.
+  $left = (Get-Left) + 1000
   if ($left -le 0 -or -not $task.Wait([int]$left)) { break }
   if ($null -eq $task.Result) { break }
   $word = $task.Result.Split(' ')
@@ -317,14 +327,6 @@ while ($true) {
           Send ('held ' + $start)
         } catch [ArgumentException] { Send 'gone' } catch { Send 'denied' }
       }
-      'taskkill' {
-        if ((Get-Left) -le 0) { exit }
-        $ErrorActionPreference = 'Continue'
-        & $env:AGENT_LOOP_TURN_END_TASKKILL /pid $id /T /F > $null 2> $null
-        $code = $LASTEXITCODE
-        $ErrorActionPreference = 'Stop'
-        Send ('ok ' + $code)
-      }
       'end' {
         if ((Get-Left) -le 0) { exit }
         $p = $held[$id]
@@ -341,32 +343,42 @@ while ($true) {
 
 /**
  * Starts the helper process of one step. It is not a `killTreeOnExit` child, so it adds nothing to
- * the exit handler. `close` ends it.
- * @param {{ ps: string, deadline: number }} options `deadline` in epoch milliseconds
+ * the exit handler. `close`, or a failure of the helper, also ends a running `taskkill`. A `ps` that
+ * the helper started can outlive both, and it only reads.
+ * @param {{ ps: string, deadline: number, env?: NodeJS.ProcessEnv, spawnProcess?: Function,
+ *   runFile?: Function }} options `deadline` in epoch milliseconds
  */
-export function spawnTurnEndHelper({ ps, deadline, env = process.env }) {
-  const shell = system32File("WindowsPowerShell\\v1.0\\powershell.exe", env);
-  const taskkill = system32File("taskkill.exe", env);
+export function spawnTurnEndHelper({
+  ps,
+  deadline,
+  env = process.env,
+  spawnProcess = spawn,
+  runFile = execFile,
+}) {
+  const shell = system32File("WindowsPowerShell\\v1.0\\powershell.exe", env, win32);
+  const taskkill = system32File("taskkill.exe", env, win32);
   if (!shell || !taskkill) throw new Error("no absolute SystemRoot");
   // Windows PowerShell 5.1 cannot load its modules from the `PSModulePath` of PowerShell 7.
   const childEnv = Object.fromEntries(
     Object.entries(env).filter(([name]) => name.toUpperCase() !== "PSMODULEPATH"),
   );
-  const child = spawn(shell, ["-NoProfile", "-NonInteractive", "-Command", HELPER], {
+  const child = spawnProcess(shell, ["-NoProfile", "-NonInteractive", "-Command", HELPER], {
     cwd: win32.dirname(taskkill),
     env: {
       ...childEnv,
       AGENT_LOOP_TURN_END_PS: ps,
-      AGENT_LOOP_TURN_END_TASKKILL: taskkill,
       AGENT_LOOP_TURN_END_DEADLINE: String(deadline),
     },
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });
   let pending = null;
+  let killer = null;
   let failure = null;
   const fail = (error) => {
     failure ??= error;
+    // The helper holds the handle of the root, so a `taskkill` does not outlive it.
+    killer?.kill();
     pending?.reject(failure);
     pending = null;
   };
@@ -412,7 +424,17 @@ export function spawnTurnEndHelper({ ps, deadline, env = process.env }) {
       const { status, value } = await ask(`pin ${pid}`);
       return { state: status, start: value === undefined ? undefined : BigInt(value) };
     },
-    taskkill: async (pid) => Number((await ask(`taskkill ${pid}`)).value),
+    taskkill: (pid) =>
+      new Promise((resolve, reject) => {
+        if (failure || Date.now() >= deadline) {
+          reject(failure ?? new Error("no time left for taskkill"));
+          return;
+        }
+        const args = ["/pid", String(pid), "/T", "/F"];
+        killer = runFile(taskkill, args, { windowsHide: true }, (error) =>
+          resolve(error ? (error.code ?? error.signal) : 0),
+        );
+      }),
     end: async (pid) => (await ask(`end ${pid}`)).status,
     exited: async (pid) => (await ask(`exited ${pid}`)).value === "1",
     close: () => {

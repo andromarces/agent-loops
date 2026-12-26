@@ -1,13 +1,20 @@
 import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 import { exec } from "../../src/lib/exec.mjs";
 import { system32File } from "../../src/lib/exec-tree.mjs";
-import { endWindowsTurn, takeTree, trustedMsysInstall } from "../../src/lib/windows-turn-end.mjs";
+import {
+  endWindowsTurn,
+  spawnTurnEndHelper,
+  takeTree,
+  trustedMsysInstall,
+} from "../../src/lib/windows-turn-end.mjs";
 
 const OWNER = process.pid;
 const ROOT = 100;
@@ -166,13 +173,100 @@ test("names a shell whose image is outside the trusted install", async () => {
   expect(warned()).toEqual([expect.stringContaining("another MSYS install")]);
 });
 
-// Usefulness: a child that ended during the read can leave a pid that another process holds.
-test("kills nothing when the child ended or the root has another parent", async () => {
-  const ended = fakeHelper();
-  await run(ended, { isLive: () => false });
-  const foreign = fakeHelper({ windows: nested().set(ROOT, win(ROOT, 5, 1)) });
-  await run(foreign);
-  expect([...ended.calls, ...ended.ended, ...foreign.calls, ...foreign.ended]).toEqual([]);
+// Usefulness: a step that gives up leaves the orphans to nobody, so the operator must get one line
+// with the reason; a child that ended during the read can also leave a pid that another holds.
+test.each([
+  ["the child exited during the first read", { isLive: () => false }, {}],
+  ["no root row of this runtime", {}, { windows: nested().set(ROOT, win(ROOT, 5, 1)) }],
+  ["no root row of this runtime", {}, { windows: table(win(200, ROOT, 2)) }],
+  [
+    "the root process 100 was not pinned",
+    {},
+    { pin: async (pid) => (pid === ROOT ? { state: "denied" } : { state: "held", start: at(1) }) },
+  ],
+])("warns once with the reason and kills nothing when %s", async (reason, options, overrides) => {
+  const helper = fakeHelper(overrides);
+  await run(helper, options);
+  expect(warned().filter((line) => line.includes("using the tree kill"))).toEqual([
+    expect.stringContaining(reason),
+  ]);
+  expect([...helper.calls, ...helper.ended]).toEqual([]);
+});
+
+// Usefulness: once the root is proven, its links are proven, so a child that ends by itself must
+// not leave the held orphans alive. Only the tree kill of its pid is skipped.
+test.each([
+  ["during the first ps", "msys"],
+  ["during the pins", "pin"],
+  ["before the exit is noticed", "gone"],
+])("ends the held processes when the child exits %s", async (_, moment) => {
+  let live = true;
+  const late = [...nestedMsys(), row(600, 60, 30, 20)];
+  const helper = fakeHelper({ msys: [nestedMsys(), late], starts: { 600: at(8) } });
+  const { msys, pin } = helper;
+  helper.msys = async () => {
+    if (moment === "msys") live = false;
+    return msys();
+  };
+  helper.pin = async (pid) => {
+    if (moment === "pin" && pid === 200) live = false;
+    return pid === ROOT && (!live || moment === "gone") ? { state: "gone" } : pin(pid);
+  };
+  await run(helper, { isLive: () => live });
+  expect(helper.calls).toEqual([]);
+  // An exited root that was pinned before the exit is ended too, which its handle reports as gone.
+  expect(helper.ended.filter((pid) => pid !== ROOT)).toEqual([200, 300, 400, 600]);
+  expect(warned()).toEqual([]);
+});
+
+// Usefulness: an MSYS row of the root can order another process first, and the root is still killed.
+test("kills the tree of the root when an MSYS row orders another process before it", async () => {
+  const helper = fakeHelper({ msys: [[row(ROOT, 10, 20), ...nestedMsys()]] });
+  await run(helper);
+  expect(helper.calls).toEqual(["taskkill 100"]);
+});
+
+/** A helper over a fake PowerShell child. `runFile` stands in for the run of `taskkill`. */
+function helperOver(runFile, systemRoot = "C:\\Windows") {
+  const shell = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    kill: vi.fn(),
+    unref: () => {},
+  });
+  const helper = spawnTurnEndHelper({
+    ps: "C:\\Git\\usr\\bin\\ps.exe",
+    deadline: Date.now() + 5000,
+    env: { SystemRoot: systemRoot },
+    spawnProcess: () => shell,
+    ...(runFile && { runFile }),
+  });
+  return { helper, shell };
+}
+
+// Usefulness: the helper handle keeps the pid of the root from reuse, so a `taskkill` must not
+// outlive the helper, whether the step closes it or it ends by itself.
+test.each([
+  ["the step closes the helper", ({ helper }) => helper.close()],
+  ["the helper ends by itself", ({ shell }) => shell.emit("close", 1)],
+])("ends a running taskkill when %s", (_, end) => {
+  const running = { kill: vi.fn() };
+  const fake = helperOver(() => running);
+  fake.helper.taskkill(ROOT).catch(() => {});
+  end(fake);
+  expect(running.kill).toHaveBeenCalled();
+  fake.helper.close();
+});
+
+// Usefulness: a `taskkill` with an error code, or one that never starts, must give the record a
+// status and let the step go on.
+test.each([
+  ["an exit code", (_, __, ___, done) => done(Object.assign(new Error("x"), { code: 128 })), 128],
+  ["no program to start", undefined, "ENOENT"],
+])("reports a taskkill that gives %s", async (_, runFile, status) => {
+  const { helper } = helperOver(runFile, "C:\\no-such-windows-directory");
+  await expect(helper.taskkill(ROOT)).resolves.toBe(status);
+  helper.close();
 });
 
 // Usefulness: every failure must reach the present kill at once, with one line for the operator.
