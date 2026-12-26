@@ -649,7 +649,7 @@ describe.each(["entry", "post-reviewer"])(
       expect(slow).toEqual(off);
     });
 
-    test("saves the stop and frees the lock before it waits for the record", async () => {
+    test("saves the stop and, after a good release, waits for the record with the lock free", async () => {
       const prepared = await preparedAudit();
       const runsRoot = join(prepared.workTreeRoot, "runs");
       const { promise: recorded, resolve: endRecord } = Promise.withResolvers();

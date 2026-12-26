@@ -79,7 +79,7 @@ async function record({ during, ...options } = {}) {
   vi.useFakeTimers();
   const lines = [];
   let returnedAt = null;
-  const from = Date.now();
+  const from = performance.now();
   const done = recordSystemState({
     label: "audit 1",
     startedAt: FAILED_AT - 100,
@@ -90,7 +90,7 @@ async function record({ during, ...options } = {}) {
     log: (line) => lines.push(line.replace(PREFIX, "")),
     runtime: new EventEmitter(),
     ...options,
-  }).then(() => (returnedAt = Date.now() - from));
+  }).then(() => (returnedAt = performance.now() - from));
   await during?.({ lines, returned: () => returnedAt });
   await vi.advanceTimersByTimeAsync(5000);
   await done;
@@ -101,10 +101,18 @@ async function record({ during, ...options } = {}) {
 const failures = (lines) => lines.filter((line) => line.includes("read failed")).sort();
 const both = (failure) => [`commit read failed: ${failure}`, `events read failed: ${failure}`];
 
+// The spies first: `pass` spies on a method of the fake clock.
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
+
+/** Lets `ms` pass on both clocks with no timer run, as on a blocked event loop. */
+function pass(ms) {
+  const clock = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => clock() + ms);
+  vi.setSystemTime(Date.now() + ms);
+}
 
 // Usefulness: a run without the opt-in, or off Windows, starts no process and logs nothing.
 test.each([
@@ -284,20 +292,44 @@ test.each([
   expect(lines.returnedAt).toBe(5000);
 });
 
-/** A memory read that takes `ms` of the wall clock. */
-const slowMemory = (ms) => ({
+/** A memory read that runs `during` first. */
+const memoryWith = (during) => ({
   ...MEMORY,
   freemem: () => {
-    vi.setSystemTime(Date.now() + ms);
+    during();
     return MEMORY.freemem();
   },
+});
+
+// Usefulness: a wall-clock correction during the record moves neither the kill of a child nor the
+// return.
+test.each([
+  ["is steady", 0],
+  ["steps back", -3_600_000],
+  ["steps forward", 3_600_000],
+])("keeps its time budget when the wall clock %s", async (_name, step) => {
+  const { calls, start } = fakeStart({ commit: { ignoreKill: true }, events: { hang: true } });
+  const kills = () => calls.map((call) => call.child.kill.mock.calls.length);
+  const lines = await record({
+    start,
+    memory: memoryWith(() => vi.setSystemTime(Date.now() + step)),
+    during: async () => {
+      const from = performance.now();
+      await vi.advanceTimersByTimeAsync(4499);
+      expect(performance.now() - from).toBe(4499);
+      expect(kills()).toEqual([0, 0]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(kills()).toEqual([1, 1]);
+    },
+  });
+  expect(lines.returnedAt).toBe(5000);
 });
 
 // Usefulness: the deadline counts from the entry of the record, so a slow memory read takes its time
 // from the kill and the exit wait.
 test("returns 5 s after its start when the memory read is slow", async () => {
   const { start } = fakeStart({ commit: { ignoreKill: true } });
-  const lines = await record({ start, memory: slowMemory(3000) });
+  const lines = await record({ start, memory: memoryWith(() => pass(3000)) });
   expect(lines).toContain("commit child did not exit: handles released");
   expect(lines.returnedAt).toBe(5000);
 });
@@ -305,7 +337,7 @@ test("returns 5 s after its start when the memory read is slow", async () => {
 // Usefulness: the start check of each read counts the time of the memory read.
 test("starts no process when the memory read leaves no time for a read", async () => {
   const { calls, start } = fakeStart();
-  const lines = await record({ start, memory: slowMemory(4600) });
+  const lines = await record({ start, memory: memoryWith(() => pass(4600)) });
   expect(calls).toHaveLength(0);
   expect(failures(lines)).toEqual(both("timeout before start"));
   expect(lines.returnedAt).toBeLessThanOrEqual(5000);
@@ -336,7 +368,7 @@ test("starts no event query when the wait ends after the time to read it", async
     start,
     during: async () => {
       // The clock passes the read bound while the timers stand still, as on a blocked event loop.
-      vi.setSystemTime(Date.now() + 4600);
+      pass(4600);
     },
   });
   expect(calls).toHaveLength(1);

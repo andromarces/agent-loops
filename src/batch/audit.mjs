@@ -204,7 +204,7 @@ const PROCESS_END_WINDOW_MS = 5000;
  * the read's window, so the 300-character cut of a log line never drops a pid. A pid match is a
  * correlation, not proof: a taskkill can exit 128 and kill nothing, and a missing entry can come
  * from the record's tail bound. The reason names only exit codes, byte counts, durations, and pids.
- * `startRecord` then starts the system state record, which the caller does not wait for (ADR 0341).
+ * `startRecord` then starts the system state record and does not wait for it (ADR 0341).
  */
 function checkoutReadFailure(auditId, checkout, startRecord) {
   const reason = checkoutStopReason(checkout);
@@ -441,8 +441,8 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
   }
 
   // The system state record of a failed checkout read. It never settles the outcome: its faults are
-  // swallowed, and it is awaited after the stop is saved and the lock is released, also when the
-  // release fails.
+  // swallowed, and it is awaited after the stop is saved and the lock release is attempted. A failed
+  // release still waits for it, then gives its own error.
   const record = deps.recordSystemState ?? recordSystemState;
   let systemState;
   const startRecord = (options) => {

@@ -12,9 +12,9 @@ import { logWarn } from "./log.mjs";
 
 export const SYSTEM_STATE_ENV = "AGENT_LOOP_SYSTEM_STATE";
 
-// One deadline for the whole record, from its entry. A child that still runs `EXIT_WAIT_MS` before
-// it is killed, and its end is awaited for the rest of the time, or for `EXIT_WAIT_MS` at most after
-// a cancel.
+// One deadline for the whole record, from its entry, on the monotonic clock. A child that still runs
+// `EXIT_WAIT_MS` before the deadline is killed, and its end is awaited for the rest of the time, or
+// for `EXIT_WAIT_MS` at most after a cancel.
 const DEADLINE_MS = 5000;
 const EXIT_WAIT_MS = 500;
 const MAX_OUTPUT_BYTES = 262_144;
@@ -92,10 +92,11 @@ function eventLines(stdout, window) {
 }
 
 /**
- * Logs the system state of one failed checkout read. Returns within `DEADLINE_MS` and never
- * throws. It changes nothing but the log, and it starts only direct children, which it ends through
- * their handles: at the deadline, on `signal`, or when `runtime` exits. A canceled run starts no
- * process. `startedAt` is the wall-clock ms of the first Git command of the failed read.
+ * Logs the system state of one failed checkout read. Returns within `DEADLINE_MS`, and never
+ * throws for a `startedAt` that is a date. It changes nothing but the log, and it starts only direct
+ * children, which it ends through their handles: before the deadline, on `signal`, or when
+ * `runtime` exits. A canceled run starts no process. `startedAt` is the wall-clock ms of the first
+ * Git command of the failed read.
  * @param {{ label: string, startedAt: number, signal?: AbortSignal | null }} options
  */
 export async function recordSystemState({
@@ -111,7 +112,7 @@ export async function recordSystemState({
   runtime = process,
 }) {
   if (platform !== "win32" || !env[SYSTEM_STATE_ENV]) return;
-  const deadline = Date.now() + DEADLINE_MS;
+  const deadline = performance.now() + DEADLINE_MS;
   const write = (text) => {
     try {
       log(`${label}: system state ${text}`);
@@ -148,9 +149,16 @@ export async function recordSystemState({
     stopped = reason;
     killLive();
     onStop();
-    exitTimer = setTimeout(giveUp, Math.max(0, Math.min(EXIT_WAIT_MS, deadline - Date.now())));
+    exitTimer = setTimeout(
+      giveUp,
+      Math.max(0, Math.min(EXIT_WAIT_MS, deadline - performance.now())),
+    );
   };
-  const killTimer = setTimeout(end, Math.max(0, deadline - EXIT_WAIT_MS - Date.now()), "timeout");
+  const killTimer = setTimeout(
+    end,
+    Math.max(0, deadline - EXIT_WAIT_MS - performance.now()),
+    "timeout",
+  );
   const onAbort = () => end("aborted");
   signal?.addEventListener("abort", onAbort, { once: true });
   runtime.on("exit", killLive);
@@ -160,7 +168,7 @@ export async function recordSystemState({
     // Never a `PATH` or working-directory lookup: the audit runs in a repository.
     if (file === undefined) return failed("no system root");
     // The remaining time counts, not the timer: a blocked event loop delays both timers.
-    if (stopped || Date.now() >= deadline - EXIT_WAIT_MS)
+    if (stopped || performance.now() >= deadline - EXIT_WAIT_MS)
       return failed(`${stopped ?? "timeout"} before start`);
     let child;
     try {
