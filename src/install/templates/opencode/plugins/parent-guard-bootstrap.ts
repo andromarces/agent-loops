@@ -2,7 +2,7 @@
 // `agent-loop install`. The factory and its rationale live in
 // `src/hook/opencode-plugin.mjs`. This template wires that factory to the
 // shipped decision logic through a root alias without backslashes.
-import { closeSync, openSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -13,8 +13,6 @@ function aliasPath(root) {
     const info = statSync(root, { bigint: true });
     return { path: `/.vol/${info.dev}/${info.ino}`, close: () => {} };
   }
-  const fd = openSync(root, "r");
-  return { path: `/proc/self/fd/${fd}`, close: () => closeSync(fd) };
 }
 
 const alias = aliasPath(packageRoot);

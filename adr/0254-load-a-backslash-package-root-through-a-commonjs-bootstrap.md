@@ -2,7 +2,18 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0338: Refuse the OpenCode harness from a backslash package root](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md). The superseded parts apply to an OpenCode plugin target from a backslash package root on Linux and on each other platform with no alias form, which is every platform except macOS and Windows:
+
+- Decision 3's rule that a backslash root renders targets, for the OpenCode plugin. Superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md).
+- Decision 4's rule that a backslash root renders `parent-guard-bootstrap.ts`, on Linux and on each other platform with no alias form. Superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md).
+- Decision 6's tests of the backslash root spellings, for the OpenCode plugin target on Linux and on each other platform with no alias form. Superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md).
+- The consequence that every OpenCode plugin target starts from a backslash package root, with its Linux exception. Superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md).
+- The consequence on the Linux `/proc/self/fd` branch of the plugin. Superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md).
+- Alternative 1's rejection of a refusal, for the OpenCode harness on Linux and on each other platform with no alias form. Superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md).
+
+Every other decision, consequence, and alternative stays in force. The parts in force include the macOS alias of decision 4, the bootstrap targets of every other harness, and the dated probe record.
 
 ## Date
 
@@ -27,9 +38,9 @@ OpenCode v0.0.0-dev-1450 uses Bun and turns a `%5C` path segment into `/`. A dir
 
 ## Consequences
 
-- Every bin entry, generated hook, and OpenCode plugin target starts from a backslash package root. Exception: on Linux, the plugin target did not load with OpenCode `v2.6.7`.
+- Every bin entry, generated hook, and OpenCode plugin target starts from a backslash package root. Exception: on Linux, the plugin target did not load with OpenCode `v2.6.7`. The OpenCode plugin target on Linux and on each other platform with no alias form is superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md): the install is refused.
 - The Claude, Codex, and Copilot hook commands for a backslash root name a `.bootstrap.cjs` file, and the Antigravity shim requires one. Other roots keep their exact prior bytes.
-- The OpenCode plugin aliases the package root without a backslash on macOS. The Linux `/proc/self/fd` branch failed a live probe with OpenCode `v2.6.7`: the plugin did not load, and it denied no edit.
+- The OpenCode plugin aliases the package root without a backslash on macOS. The Linux `/proc/self/fd` branch failed a live probe with OpenCode `v2.6.7`: the plugin did not load, and it denied no edit. The Linux branch is superseded by [ADR 0338](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md): it is removed, and the install is refused on Linux and on each other platform with no alias form.
 - On Linux, the Claude, Codex, and Copilot hook commands and the Antigravity shim command each printed a deny decision from a backslash root when a shell ran them. No harness CLI ran them ([2026-12-26 check](#linux-live-check-of-the-runtime-started-processes-2026-12-26)).
 - The processes that the runtime starts itself, the turn-directory remover and the batch child, start through a `.bootstrap.cjs` file from a backslash root ([issue #2587](https://github.com/andromarces/agent-loops/issues/2587)). A prompt for a backslash root renders no CLI command. The `agent-loop` npm script names `src/cli.bootstrap.cjs`. `npm run` starts it from a backslash clone, and `pnpm run` does not, because of the `NODE_OPTIONS` that it sets.
 - A forwarding loader preloaded through `NODE_OPTIONS` resolves the entry before the bootstrap runs. Node reports `TypeError [ERR_INVALID_MODULE_SPECIFIER]` with `must not include encoded "/" or "\" characters`. This limit affects `agent-loop install`, the generated Claude and Codex hooks, and the generated Copilot parent-guard hook. The Antigravity shim and the OpenCode plugin are unaffected.

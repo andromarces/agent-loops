@@ -26,7 +26,7 @@ import {
 } from "./fsutil.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { HARNESS_ORDER } from "../lib/harnesses.mjs";
-import { buildTargets } from "./targets.mjs";
+import { buildTargets, opencodeRootRefusal } from "./targets.mjs";
 import { installRefusal } from "./package-root.mjs";
 import { isVersionNamedPnpmStoreEntry } from "./stable-root.mjs";
 import {
@@ -296,6 +296,8 @@ function withManifestLock(home, fn) {
  * @param {string} [options.home] Install home. Defaults to `resolveHome()`.
  * @param {string} [options.copilotHome] Copilot home. Defaults to `COPILOT_HOME`.
  * @param {boolean} [options.dryRun] Plan and report with no lock and no write.
+ * @param {NodeJS.Platform} [options.platform] Platform of the OpenCode root refusal only; the
+ * targets render for the host. Defaults to the host.
  * @param {(path: string, content: string, options?: {mode?: number}) => Promise<void>} [options.write]
  * Replaces the target and backup writes only. The uninstall restore writes and the manifest
  * write always use the real filesystem.
@@ -303,7 +305,11 @@ function withManifestLock(home, fn) {
  */
 export async function install(options = {}) {
   const home = options.home ?? resolveHome();
-  const refusal = installRefusal(options.packageRoot);
+  const refusal =
+    installRefusal(options.packageRoot) ??
+    (options.harnesses.includes("opencode")
+      ? opencodeRootRefusal(options.packageRoot, options.platform)
+      : null);
   if (refusal) throw new Error(refusal);
   const resolved = { ...options, home };
   if (options.dryRun) {
