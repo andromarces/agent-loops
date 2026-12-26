@@ -717,9 +717,8 @@ test("a refused worker turn with an unreadable open-PR ancestry is needs-owner",
   expect(result.reason).toBe("the ancestry of the work tree head could not be read");
 });
 
-// Usefulness: a failed explicit status read without the refusal flag still resumes, so only the
-// flagged case stops for the owner. Not redundant: the flagged case above asserts the
-// needs-owner result.
+// Usefulness: a pushed branch with no refusal flag resumes although the explicit status read would
+// fail. Not redundant: the flagged case above asserts the needs-owner result.
 test("a failed explicit status read without the flag keeps the resume", async () => {
   const result = await reconcileLoop({
     loop: loopWithBase(HEAD, { attempts: 1 }),

@@ -2643,8 +2643,8 @@ test("a queued setup retry on a closed issue follows the fresh-launch skip", asy
 });
 
 // Usefulness: the fresh-launch path at the crash after its launch checkpoint and before the child
-// spawns stops as unverified-steps on the next resume. It covers no setup
-// retry.
+// spawns stops as unverified-steps on the next resume. This is the main comparison for finding 1,
+// not a retry fix.
 test("a fresh launch crash after the launch checkpoint stops as unverified-steps", async () => {
   const prepared = await waitPrepared([1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -2687,8 +2687,8 @@ test("a fresh launch crash after the launch checkpoint stops as unverified-steps
 });
 
 // Usefulness: the fresh-launch path after a crash during setup leaves a queued loop, and a later
-// resume with a closed issue skips it and reports completed. It covers no setup
-// retry.
+// resume with a closed issue skips it and reports completed. This is the main comparison for
+// finding 2, not a retry fix.
 test("a fresh launch crash during setup follows the closed-issue skip", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });

@@ -59,7 +59,7 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 [adr/0210-prove-a-push-from-an-open-pull-request.md](0210-prove-a-push-from-an-open-pull-request.md) partially supersedes this ADR. The replaced part is decision 13's pushed-proof bullet, as amended by ADR 0132. A clean head that equals the full head commit of an open pull request is another proof when the remote base read fails; a readable base keeps the earlier reasons. It also replaces ADR 0132's consequence that an unreadable base keeps every tree, merged pull requests included. Every other decision, consequence, and acceptance check stays in force.
 
-[adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. They are also the claim clause of decision 9 and acceptance check 9, for a setup retry that the interrupt stops before its child starts: it releases its claim. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree. Every other decision, consequence, and acceptance check stays in force.
+[adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree. The replaced parts also include the claim clause of decision 9 and acceptance check 9, for a setup retry that the interrupt stops before its child starts: that retry can release its claim. Every other decision, consequence, and acceptance check stays in force.
 
 [adr/0204-stop-one-batch-loop-or-replace-its-task.md](0204-stop-one-batch-loop-or-replace-its-task.md) partially supersedes this ADR. The replaced parts are decision 1's exit-code sentence that the command exits 0 only when every selected issue ended `succeeded` or `skipped`, and decision 7's terminal-claim rule that a terminal loop releases its claim. A batch whose other loops succeed also exits 0 after an owner stops one loop, and a stopped loop keeps its claim by default with `--keep-claim` or releases it with `--release-claim`. The command family in decision 1 gains the `stop` and `set-task` subcommands. Every other decision, consequence, and acceptance check stays in force.
 
@@ -382,7 +382,7 @@ the runtime ends the tree of its own child ([ADR 0028](0028-end-the-windows-proc
 writes the changed loop checkpoints, marks the loop of each signaled child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), marks the batch
 `interrupted`, keeps every work tree and every claim, and exits 130. Partially superseded by
 [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) for the claim of a setup retry that the interrupt
-stops before its child starts: the batch releases it.
+stops before its child starts: the batch can release it.
 
 A second SIGINT ends the batch without waiting, with the same exit code. A child tree may
 then survive, and a checkpoint may lag. A hard kill (SIGKILL, a closed terminal, a lost
@@ -616,7 +616,7 @@ The implementation passes these checks without milestone 2 or 3:
    checkpoints, marks the loop of each signaled child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), keeps every work tree and claim,
    and exits 130. No child survives a normal interruption. Partially superseded by
    [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) for the claim of a setup retry that the
-   interrupt stops before its child starts: the batch releases it.
+   interrupt stops before its child starts: the batch can release it.
 10. **Recovery.** A loop interrupted after 3 charged steps of a budget of 10 resumes with
     `--max-steps 7`; the two transcripts show a total of at most 10 charged steps and the
     same sessions. A live owner is never restarted. A transcript with an unreadable count is

@@ -473,8 +473,8 @@ async function reconcileLoopCore({
 /**
  * Reconciles one loop and adds the shared uncommitted warning of a task-replacement stop. The
  * explicit untracked read is independent of `status.showUntrackedFiles`, is read once, and also
- * decides the dirtiness proof of a worker-refusal exception. A pushed branch that resumes without
- * that exception keeps its result unchanged when the read succeeds.
+ * decides the dirtiness proof of a worker-refusal exception. That exception changes nothing for a
+ * pushed branch with no open pull request.
  * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" }>}
  */
 export async function reconcileLoop(options) {

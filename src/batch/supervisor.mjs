@@ -2418,7 +2418,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const recordedPr = decision.pr ?? loop.pr;
     const workerNote = uncommittedWorkerNote(decision);
     // Only a dirty resume that the kept-edits exception allows needs the claim proof. A clean
-    // fallback passes no claim gate (ADR 0299 decision 6).
+    // fallback needs no claim proof (ADR 0299 decision 6).
     if (decision.uncommittedSource === "worker-refusal") {
       const claimReason = await keptEditsClaimReason(issue);
       if (claimReason !== null) {
