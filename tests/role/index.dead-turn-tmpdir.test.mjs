@@ -226,7 +226,8 @@ const DESCENDANT_LAUNCH_ALLOWANCE_MS = 1000;
 const DESCENDANT_MIN_READ_MS = 1000;
 // Poll interval of the descendant read race; the read itself blocks.
 const DESCENDANT_POLL_MS = 10;
-// Bound of the below-child wait: a quarter of the 60 s case timeout, so the abort keeps time to run.
+// 15 s is the success cutoff of the below-child wait. A read child that never exits can delay the
+// failure until about 24 s, which leaves about 36 s of the 60 s case timeout.
 const BELOW_GONE_BOUND_MS = 15_000;
 // The liveness read keeps this much of its bound to end a timed-out product query and await its
 // settlement, so the query cannot outlive the wait. It is taken from the read bound.
@@ -456,10 +457,11 @@ function liveBelow(rootPid, table, childStartTime) {
 
 /**
  * Waits until the product table read finds no process below the recorded child, by the rule of
- * `liveBelow`. Each read gets a whole-second timeout and a forced-end delay that fit before
- * `boundMs` ends. An empty table that settles after that never passes. When no further read of 1 s
- * or more fits, the wait rejects. The error holds the last found process and the last read failure.
- * A failed read never counts as no process.
+ * `liveBelow`. It passes only on an empty table that settles within `boundMs`, and a failed read
+ * never counts as no process. Each read gets a whole-second timeout and a forced-end delay that fit
+ * before `boundMs` ends. When no further read of 1 s or more fits, it rejects with the last found
+ * process and read failure. It awaits each started read, so it can reject after `boundMs`. `exec`
+ * gives up on a read child that never exits `KILL_GRACE_MS` after the read timeout.
  */
 async function waitForNoneBelow(
   { pid, startTime },
@@ -2651,8 +2653,8 @@ test("the below-child wait returns only after a present process is gone", async 
   expect(calls).toBe(3);
 });
 
-// Usefulness: issue #2437 — each read fits the bound, and the wait error keeps the read failure; no other test checks either.
-test("the below-child wait fails at its bound with the last found process", async () => {
+// Usefulness: issue #2437 — read timeouts fit the cutoff, and the wait error keeps the read failure; no other test checks either.
+test("the below-child wait fails with the last found process when no further read fits", async () => {
   const childSecond = 1_790_000_000;
   const row = { pid: 4244, ppid: 2345, created: childSecond + 5, name: "conhost.exe" };
   let clock = 0;
