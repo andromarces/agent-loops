@@ -24,7 +24,6 @@ import {
   updateManifest,
 } from "./store.mjs";
 
-/** The end reason of a stopped loop when the owner gives none. */
 /**
  * The declared pull request of one loop after an attempt, else its undeclared one. A transcript
  * declaration or a stored declared pull request wins, and a `pr` item and a `review-only` loop hold
@@ -51,6 +50,7 @@ export function endedPullRequest(loop, transcript) {
   }
 }
 
+/** The end reason of a stopped loop when the owner gives none. */
 export const STOP_REASON = "stopped by owner";
 /** The control kinds that a request file holds. */
 export const CONTROL_KINDS = new Set(["stop", "set-task"]);

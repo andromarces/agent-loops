@@ -159,6 +159,12 @@ const loopEnded = (status) => terminal(status) || status === "interrupted";
 // The failed line of an aborted loop carries the first line of the abort reason.
 const abortDetail = (line) => (line ? `aborted: ${line}` : "aborted");
 
+// The pull request fields that a resume stores outside a settlement. A loop with no stored
+// undeclared number keeps its `pr`, so no `batch status` read is added for it. A declaration that
+// replaces such a number is stored, so no exit loses both.
+const resumedPullRequest = (loop, { pr, prUndeclared }) =>
+  loop.prUndeclared != null && pr !== null ? { pr, prUndeclared } : { prUndeclared };
+
 /**
  * The trial-merge plan of a batch, or null when no trial merge is requested. It names the groups
  * to merge, or the reason none runs (adr/0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md).
@@ -1300,14 +1306,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     progress(`issue ${issue}: task replaced (${request.source.kind})`);
   };
 
-  // A control request that no settlement applies. One write clears the recorded child and stores
-  // the pull request of its attempt.
+  // A control request that no settlement applies. The write that clears the recorded child also
+  // stores the pull request of its attempt.
   const applyUnsettledRequest = async (issue, loop, request, relaunch) => {
     const ended =
       loop.pid == null ? null : endedPullRequest(loop, await readLoopTranscript(loop.transcript));
     if (request.kind === "stop") {
       // Only a loop with no recorded child for the current attempt stores no report.
-      await applyStopRequest(issue, request, ended ?? { report: null });
+      const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
+      await applyStopRequest(issue, request, patch);
     } else {
       await applyTaskRequest(issue, request, { relaunch, patch: ended ?? {} });
     }
@@ -2192,10 +2199,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       );
       return;
     }
-    loop = { ...loop, pr: declared.declaredPr, prUndeclared: declared.prUndeclared };
-    // The one write of the transcript's pull request, so no later exit drops it. The store skips
-    // an unchanged record.
-    await changeLoop(issue, { pr: loop.pr, prUndeclared: loop.prUndeclared });
+    // Stored before any exit, so none drops an undeclared number. The store skips an unchanged
+    // record.
+    const ended = { pr: declared.declaredPr, prUndeclared: declared.prUndeclared };
+    await changeLoop(issue, resumedPullRequest(loop, ended));
+    loop = { ...loop, ...ended };
 
     const recordedExit = transcript.ok
       ? transcriptExitFromData(transcript.data)
@@ -2289,6 +2297,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   ready,
                   accounted,
                   transcript,
+                  pr: declared.declaredPr,
+                  prUndeclared: declared.prUndeclared,
                 }),
             });
       if (step === "stopped") return;
@@ -2344,6 +2354,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           ready,
           accounted,
           transcript,
+          pr: declared.declaredPr,
+          prUndeclared: declared.prUndeclared,
         });
         if (stopped) return;
         await finishFailure(issue, loop, "aborted", {

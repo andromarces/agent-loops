@@ -3696,10 +3696,10 @@ test("a second abort clears a stale undeclared pull request", async () => {
   }
 });
 
-// Usefulness: issue #2584 — a recorded exit-1 abort without a main work tree envelope and a
-// recorded exit 2 store the declared pull request, as a live settlement does. Not redundant: no
-// other case records those exits on the reconciliation path.
-test("a recorded plain abort and exit 2 keep the declared pull request", async () => {
+// Usefulness: a recorded exit-1 abort without a main work tree envelope and a recorded exit 2 leave
+// the checkpoint pull request unset, so batch status never reads GitHub for such a loop. Not
+// redundant: no other case records those exits on the reconciliation path.
+test("a recorded plain abort and exit 2 leave the checkpoint pull request unset", async () => {
   const cases = [
     { exitCode: 1, abort: "The issue is already done on the base branch." },
     { exitCode: 2, abort: null },
@@ -3752,9 +3752,9 @@ test("a recorded plain abort and exit 2 keep the declared pull request", async (
       const failed = await readLoop(runsRoot, prepared.id, 1);
       expect(failed.status).toBe("failed");
       expect(failed.reason).toBe(entry.exitCode === 1 ? "aborted" : "exit-2");
-      expect(failed.pr).toBe(42);
+      expect(failed.pr).toBeNull();
       expect(failed.prUndeclared).toBeNull();
-      expect(resumed.summary.loops[0].pr).toBe(42);
+      expect(resumed.summary.loops[0].pr).toBeNull();
     } finally {
       await cleanupRepo();
     }
@@ -4540,25 +4540,88 @@ test.each(
   }
 });
 
-// Usefulness: issue #2584 — a declared pull request that only the transcript of an unsettled
-// attempt holds stays when the resume ends the loop without a launch. Not redundant: these exits
-// write no pull request of their own.
+// Interrupts the first attempt, appends `events` to its transcript, records `exitCode`, and
+// returns the checkpoint.
+async function unsettledExit({ prepared, runsRoot, child, events, exitCode }) {
+  await interruptedRun({ prepared, runsRoot, child });
+  const loop = await readLoop(runsRoot, prepared.id, 1);
+  const data = JSON.parse(await readFile(loop.transcript, "utf8"));
+  data.events.push(...events, { type: "gate" });
+  await writeFile(loop.transcript, JSON.stringify({ ...data, exitCode }));
+  return loop;
+}
+
+const UNREADABLE_STEPS = { type: "result", stepsUsed: 1.5 };
+
+// Usefulness: issue #2584 — a declared-only loop keeps its checkpoint `pr` on a resume that ends it,
+// so no `batch status` read is added. Not redundant: the other cases hold an undeclared number.
 test.each([
-  ["a recorded failure", [], 1, "failed"],
-  ["an unreadable step count", [{ type: "result", stepsUsed: 1.5 }], 130, "needs-owner"],
-])("%s on resume keeps the declared pull request", async (_name, events, exitCode, status) => {
+  ["a recorded failure", { exitCode: 1 }, "failed"],
+  ["an unreadable step count", { events: [UNREADABLE_STEPS] }, "needs-owner"],
+  [
+    "a spent step budget",
+    { overrides: { maxSteps: 1 }, events: [{ type: "result", stepsUsed: 1 }] },
+    "failed",
+  ],
+  [
+    "a reconciliation refusal",
+    { deps: { reconcileLoop: async () => ({ status: "needs-owner", reason: "probe", pr: null }) } },
+    "needs-owner",
+  ],
+  ["a leftover stop", { stop: true }, "stopped"],
+])("%s on resume leaves a declared-only checkpoint unset", async (_name, row, status) => {
+  const { overrides, events = [], exitCode = 130, deps, stop = false } = row;
+  const prepared = await waitPrepared([1], overrides);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await unsettledExit({
+      prepared,
+      runsRoot,
+      child: childDouble({ hold: true }),
+      events: [{ type: "pr-declared", pr: 7 }, ...events],
+      exitCode,
+    });
+    if (stop) {
+      const pid = await deadPid();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "running", pid }));
+      await requestControl(prepared, runsRoot, { kind: "stop", reason: "probe", keepClaim: true });
+    }
+    const child = childDouble();
+    await resumeRun({ prepared, runsRoot, child, deps: { ...fakeGitDeps, ...deps } });
+    expect(child.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({ status, pr: null });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2584 — a resume that ends the loop loses no undeclared number: a declaration
+// replaces the stored one in `pr`, and a number that only the transcript holds is stored. Not
+// redundant: these exits write no pull request of their own.
+test.each([
+  [
+    "a declared replacement on exit 2",
+    { events: [{ type: "pr-declared", pr: 43 }], exitCode: 2 },
+    { status: "failed", pr: 43, prUndeclared: null },
+  ],
+  [
+    "an unstored number on an unreadable step count",
+    { events: [UNREADABLE_STEPS], exitCode: 130, erase: true },
+    { status: "needs-owner", pr: null, prUndeclared: 42 },
+  ],
+])("%s keeps the pull request", async (_name, { events, exitCode, erase = false }, expected) => {
   const prepared = await waitPrepared([1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
   try {
-    await interruptedRun({ prepared, runsRoot, child: childDouble({ hold: true }) });
-    const { transcript } = await readLoop(runsRoot, prepared.id, 1);
-    const data = JSON.parse(await readFile(transcript, "utf8"));
-    data.events.push({ type: "pr-declared", pr: 7 }, ...events, { type: "gate" });
-    await writeFile(transcript, JSON.stringify({ ...data, exitCode }));
-    const child = childDouble();
-    await resumeRun({ prepared, runsRoot, child });
-    expect(child.calls).toHaveLength(0);
-    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({ status, pr: 7 });
+    const child = interruptedUndeclared();
+    await unsettledExit({ prepared, runsRoot, child, events, exitCode });
+    if (erase) {
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, prUndeclared: null }));
+    }
+    const later = childDouble();
+    await resumeRun({ prepared, runsRoot, child: later });
+    expect(later.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject(expected);
   } finally {
     await cleanupRepo();
   }
