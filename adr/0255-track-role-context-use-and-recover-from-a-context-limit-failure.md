@@ -63,7 +63,7 @@ The CLIs report token use in different ways. Codex and Copilot report cumulative
 - Every invocation exposes prompt size, so a parent can audit growth per role and per session.
 - A context-limit failure of a worker, reviewer, or orchestrator has one recovery attempt with enough state to continue the task.
 - Codex, Copilot, and Antigravity report null context tokens. Claude Code, Copilot, and Antigravity report no context-limit error kind.
-- The role state and the transcript role record gain `sessionPromptBytes` and `lastReport`. A state or transcript from before this change reads those fields as absent. _As far as this sentence leaves out the session record, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)._
+- The role state and the transcript role record gain `sessionPromptBytes` and `lastReport`. A state or transcript without these fields reads them as absent. _As far as this sentence leaves out the session record, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)._
 - A run with `--session-prompt-bytes` starts fresh sessions more often than its step budget alone requires. The step budget stays unchanged.
 - The live context-limit behavior of each CLI is still unverified. Issue #710 tracks that live check.
 

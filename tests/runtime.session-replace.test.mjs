@@ -1884,7 +1884,7 @@ const CANCEL_TIMINGS = {
 const canceledError = () => Object.assign(new Error("canceled."), { isCanceled: true });
 
 // Usefulness: verifies #2644: a canceled headless turn records the init task as sent only when its
-// prompt reached the adapter call, so the kept role state of the next run carries it.
+// prompt reached the adapter call.
 test.each(
   ["worker", "reviewer"].flatMap((role) =>
     Object.entries(CANCEL_TIMINGS).map(([timing, spec]) => [role, timing, spec]),

@@ -475,9 +475,8 @@ export async function runChild(options) {
   // A failed turn settles against the session its turn ran in. A saved-prompt signal counts a
   // carried task sent. In the same current session it also clears pending full rules, clears the
   // replacement mark, and marks the prompt delivered. Otherwise a cancel counts a carried task
-  // sent only when the prompt reached the adapter call. A plain failure changes neither pending full
-  // rules nor task delivery. A different current session keeps pending full rules set and the
-  // replacement mark.
+  // sent only when the prompt reached the adapter call, and a plain failure changes neither pending
+  // full rules nor task delivery.
   const settleFailedTurn = (canceled) => {
     if (failedTurn === null) return;
     const { turnTask, savedPrompt, sessionId, reachedAdapter } = failedTurn;
@@ -729,11 +728,11 @@ export async function runChild(options) {
   // A reviewer has no preamble, so a replacement conversation would get the init task only on the
   // next dispatch, and a run can finish first. A task-only turn delivers it before the
   // verdict counts. It runs under its own mutation check, so a write in either turn is seen alone.
-  // A failed turn records no delivery and throws, so the verdict of an undelivered conversation never
-  // becomes an ok result. A cancel of a prompt that reached the adapter call counts as delivered.
-  // Every cancel keeps the replacement mark. A turn that runs in a third conversation delivers the
-  // task there, and the verdict of the conversation that gave it never counts, because that
-  // conversation did not get the task.
+  // A failed turn throws, so the verdict of an undelivered conversation never becomes an ok result.
+  // A cancel counts the task delivered only when its prompt reached the adapter call, and it leaves
+  // the full rules pending, unless a saved-prompt signal clears them. A turn that runs in a third
+  // conversation delivers the task there, and the verdict of the conversation that gave it never
+  // counts, because that conversation did not get the task.
   const sendTaskToReplacement = async () => {
     if (!taskNeeded()) return;
     const verdictSession = role.sessionId;
