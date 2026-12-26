@@ -67,6 +67,7 @@ The probe records these results.
 6. **Use `PR_SET_PDEATHSIG` or a cgroup**: rejected. Node exposes neither. `PR_SET_PDEATHSIG` is Linux-only, and the probe host is macOS.
 7. **Extend the ADR 0071 walk to the `opencode` adapter**: deferred. The probe signal was `SIGKILL`, so the walk never runs on that path. The probe records no parent link from the opencode server to the CLI child. Reopen it with the issue #708 probe of an `opencode` parent signal and its server ancestry.
    - Outcome (2026-11-02): the macOS probe of issue #1339 met the reopen condition. [Decision 6](#decision) rejects the extension on macOS and keeps the execa process-group end. The Linux item in issue #707 is `opencode orchestrator parent signal end on Linux (live)`. The Windows item in issue #709 is `opencode orchestrator parent Ctrl+C on Windows (live)`. Either item reopens this alternative if a tree outlives the parent.
+   - Outcome (2026-12-26): the Windows item in issue #709 found no tree that outlives the parent after one `Ctrl+C`, so it does not reopen this alternative.
 
 ## Authors
 
@@ -76,6 +77,7 @@ Andro Marces
 
 - [Pull request #1336](https://github.com/andromarces/agent-loops/pull/1336)
 - [Pull request #1341](https://github.com/andromarces/agent-loops/pull/1341)
+- [Pull request #2634](https://github.com/andromarces/agent-loops/pull/2634)
 - [Issue #1333: An orchestrator command writes to the work tree after the headless parent is killed](https://github.com/andromarces/agent-loops/issues/1333)
 - [Issue #1339: Extend the ADR 0071 tree end to the opencode orchestrator if its command tree outlives a parent signal](https://github.com/andromarces/agent-loops/issues/1339)
 - [Issue #708: Verification checklist: macOS](https://github.com/andromarces/agent-loops/issues/708)

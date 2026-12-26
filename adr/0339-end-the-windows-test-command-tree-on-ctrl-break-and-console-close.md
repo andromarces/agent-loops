@@ -149,6 +149,7 @@ Andro Marces
 
 - [Issue #2588: End the test command tree on Ctrl+Break and console close on Windows](https://github.com/andromarces/agent-loops/issues/2588)
 - [Pull request #2608](https://github.com/andromarces/agent-loops/pull/2608)
+- [Pull request #2634](https://github.com/andromarces/agent-loops/pull/2634)
 - [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [ADR 0028: End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - [ADR 0033: Cancel a run on SIGINT and escalate on a second SIGINT](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)
