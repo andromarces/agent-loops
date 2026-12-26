@@ -57,7 +57,9 @@ spaces works:
 node "<repo>/src/cli.bootstrap.cjs" install --harness claude --yes
 ```
 
-`pnpm agent-loop` still runs the CLI entry from the repository root. The
+`pnpm agent-loop` still runs the CLI entry from the repository root. From
+a clone path that holds a backslash, the `NODE_OPTIONS` that `pnpm run` sets makes it
+fail, so use the command above. The
 repository Git hooks format staged files on commit, and check formatting and
 lint on push. A lint warning blocks the push. They need `pnpm install` to have completed, because its `prepare`
 script installs the Vite+ hook dispatcher (`vp config`). The hook scripts live
