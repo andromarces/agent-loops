@@ -28,8 +28,8 @@ function ghEnv(dropEnv, env = process.env) {
 
 /**
  * Runs `gh` with `args` in `cwd`. Returns `{ status, stdout, stderr, timedOut }`, and a non-zero
- * exit is data, not a throw. `timeoutMs` bounds the call and terminates the `gh` child when it
- * expires, so a hung `gh` cannot outlast a caller bound. On POSIX the kill is `SIGTERM`, then
+ * exit is data, not a throw. A timed-out or canceled call has no `status`.
+ * `timeoutMs` bounds the call and terminates the `gh` child when it expires, so a hung `gh` cannot outlast a caller bound. On POSIX the kill is `SIGTERM`, then
  * `SIGKILL` after `forceKillAfterDelay`, and on Windows it is `taskkill /T /F` over the process
  * tree. No platform keeps a child the bound has given up on. `dropEnv` names variables that
  * this one call removes from the child environment, compared in upper case because Windows names
@@ -45,7 +45,8 @@ export async function runGh(args, cwd, { timeoutMs = 0, signal = null, dropEnv =
     extendEnv: false,
   });
   return {
-    status: result.exitCode,
+    // A child can exit 0 before a timeout or a cancel ends the read, which is no success.
+    status: result.timedOut || result.isCanceled ? undefined : result.exitCode,
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? "",
     timedOut: Boolean(result.timedOut),

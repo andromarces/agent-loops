@@ -164,3 +164,99 @@ test("await of a rejected execBounded run rejects with the same error", async ()
   nativeChild(Promise.reject(error));
   await expect((async () => await execBounded("git", []))()).rejects.toBe(error);
 });
+
+// A child with one open stdout pipe. The run settles with the text read when that pipe ends, and
+// it carries no timeout or cancel flag of its own.
+function pipedChild() {
+  const pipe = new Socket();
+  const { promise, resolve } = Promise.withResolvers();
+  let stdout = "";
+  pipe.on("data", (chunk) => (stdout += chunk));
+  pipe.on("end", () => resolve({ exitCode: 0, stdout, stderr: "" }));
+  const subprocess = nativeChild(promise);
+  subprocess.nodeChildProcess.stdout = pipe;
+  return { subprocess, pipe };
+}
+
+// Another process writes without a pause, until the runtime signals the process group.
+function keepBusy({ subprocess, pipe }) {
+  pipe.push("x");
+  const timer = setInterval(() => {
+    if (subprocess.kill.mock.calls.length > 0) return clearInterval(timer);
+    pipe.push("x");
+  }, 1000);
+}
+
+// Usefulness: a slow reader of an exited child loses no output at the give-up time (issue #2639).
+test.each([
+  ["timeout", (controller) => ({ timeoutMs: 5000, signal: controller.signal })],
+  ["cancel", (controller) => (controller.abort(), { signal: controller.signal })],
+])("a paused pipe of an exited child keeps its output past a %s", async (_name, bounds) => {
+  vi.useFakeTimers();
+  const { subprocess, pipe } = pipedChild();
+  pipe.resume();
+  pipe.pause();
+  const seen = awaited(
+    execBounded("git", [], { ...bounds(new AbortController()), killGraceMs: 10 }),
+  );
+  pipe.push("kept");
+  subprocess.nodeChildProcess.emit("exit", 0, null);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(seen).toEqual({});
+  expect(subprocess.kill).not.toHaveBeenCalled();
+  pipe.resume();
+  pipe.push(null);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seen.result).toEqual({ exitCode: 0, stdout: "kept", stderr: "" });
+});
+
+// Usefulness: with no pipe to hold, as with inherited output or a transform, an exited child gets
+// no empty result while its run is still settling.
+test("an exited child with no pipe keeps the result that settles after the give-up time", async () => {
+  vi.useFakeTimers();
+  const { promise, resolve } = Promise.withResolvers();
+  const subprocess = nativeChild(promise);
+  const seen = awaited(execBounded("git", [], { timeoutMs: 5000, killGraceMs: 10 }));
+  subprocess.nodeChildProcess.emit("exit", 0, null);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(seen).toEqual({});
+  const result = { exitCode: 0, stdout: "late", stderr: "" };
+  resolve(result);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seen.result).toBe(result);
+});
+
+// Usefulness: a pipe that another process keeps busy still ends after a timeout or a cancel, with
+// the output read, the flag set, and a warning that matches an exited child.
+test.each([
+  ["timedOut", () => ({ killBound: { timeoutMs: 5000 } })],
+  ["isCanceled", (controller) => (controller.abort(), { signal: controller.signal })],
+])("a busy pipe of an exited child settles with %s", async (flag, bounds) => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const child = pipedChild();
+  keepBusy(child);
+  const seen = awaited(
+    execBounded("git", [], { ...bounds(new AbortController()), killGraceMs: 10 }),
+  );
+  child.subprocess.nodeChildProcess.emit("exit", 0, null);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(seen.result).toMatchObject({ exitCode: 0, [flag]: true });
+  expect(seen.result.stdout).toContain("x");
+  const warnings = warn.mock.calls.join("\n");
+  warn.mockRestore();
+  expect(warnings).toContain("the child exited");
+  expect(warnings).not.toContain("did not exit");
+});
+
+// Usefulness: `exec` shares the bound, so it rejects as timed out with the output that was read.
+test("exec rejects with timedOut and the output when an exited child keeps a busy pipe", async () => {
+  vi.useFakeTimers();
+  const child = pipedChild();
+  keepBusy(child);
+  const seen = awaited(exec("codex", [], { timeout: 5 }));
+  child.subprocess.nodeChildProcess.emit("exit", 0, null);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(seen.error).toMatchObject({ timedOut: true, exitCode: 0 });
+  expect(seen.error.stdout).toContain("x");
+});

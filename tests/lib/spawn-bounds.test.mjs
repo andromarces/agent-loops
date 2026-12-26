@@ -141,3 +141,10 @@ test("copyLocalFiles hands its git reads the abort signal", async () => {
     expect(options.cancelSignal).toBe(controller.signal);
   }
 });
+
+// Usefulness: a `gh` child that exited 0 before a timeout or a cancel ended its read never reads
+// as success, because a caller can check the status alone (issue #2639).
+test.each(["timedOut", "isCanceled"])("runGh gives no status for a call with %s", async (flag) => {
+  execa.mockReset().mockResolvedValue({ exitCode: 0, stdout: "[]", stderr: "", [flag]: true });
+  expect((await runGh(["pr", "list"], ".")).status).toBeUndefined();
+});

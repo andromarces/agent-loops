@@ -523,3 +523,42 @@ test("a gh rejection whose prototype lookup throws gives a readable refusal", as
 
   expect(result).toEqual({ pr: null, reason: expect.stringMatching(/^the PR read failed: \S/) });
 });
+
+// An `ssh -G` double whose call number `from` gives `end()`, and every other call a github.com host.
+function endingSsh(from, end) {
+  const good = sshDouble("hostname github.com\n");
+  let calls = 0;
+  return async (args) => (++calls === from ? end() : good(args));
+}
+
+const gaveUp = (timedOut) => ({ status: undefined, stdout: "", stderr: "", timedOut });
+
+// Usefulness: a timed-out `ssh -G` read names itself and never reads as another repository or a
+// changed remote (#2639).
+test.each([1, 2])("a timed-out ssh read %i names that read", async (from) => {
+  const gh = vi.fn(listGh([pr("https://github.com/owner/repo/pull/42")]));
+  const ssh = endingSsh(from, () => gaveUp(true));
+
+  const result = await resolveWorkerPr({ cwd: "/repo", head: HEAD, gh, ssh });
+
+  expect(result).toEqual({ pr: null, reason: "the work tree read failed: ssh -G timed out" });
+  expect(gh).toHaveBeenCalledTimes(from - 1);
+});
+
+// Usefulness: a cancel during an `ssh -G` read reads as a cancel, before and after the `gh` read (#2639).
+test.each([1, 2])("a cancel during ssh read %i reads as a cancel", async (from) => {
+  const gh = vi.fn(listGh([pr("https://github.com/owner/repo/pull/42")]));
+  const controller = new AbortController();
+  const ssh = endingSsh(from, () => (controller.abort(), gaveUp(false)));
+
+  const result = await resolveWorkerPr({
+    cwd: "/repo",
+    head: HEAD,
+    gh,
+    ssh,
+    signal: controller.signal,
+  });
+
+  expect(result).toEqual({ pr: null, reason: "the PR read failed: ssh -G was canceled" });
+  expect(gh).toHaveBeenCalledTimes(from - 1);
+});

@@ -177,7 +177,7 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
     if (result.exitCode === 0) {
       logDebug(`turn temporary directory removed: ${dir}`);
     } else if (result.timedOut) {
-      failure(`the removal helper did not end within ${boundMs} ms and was killed`);
+      failure(`the removal helper did not end within ${boundMs} ms and was signaled`);
     } else if (result.exitCode === REMOVER_REFUSED) {
       logWarn(`turn temporary directory not removed, it is not the directory created: ${dir}`);
     } else {
