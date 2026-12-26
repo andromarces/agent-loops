@@ -2741,6 +2741,53 @@ test("a late refusal skip bounds its line and records the whole reason", async (
   }
 });
 
+// Usefulness: issue #2616 stores the late-refusal cleanup reason, so a secret environment value in
+// a guard reason or a thrown error must be redacted in the checkpoint and the summary.
+test("a late refusal skip redacts its stored cleanup reason", async () => {
+  const secret = "dummy-late-refusal-secret-2616";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const cleanupLoop of [
+      async () => ({ removed: false, reason: `the work tree list read failed: ${secret}` }),
+      async () => {
+        throw new Error(`the cleanup failed: ${secret}`);
+      },
+    ]) {
+      const prepared = await waitPrepared([1]);
+      prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
+      const runsRoot = join(prepared.workTreeRoot, "runs");
+      const { summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          createWorkTree: async (request) => {
+            await updateManifest(runsRoot, prepared.id, (value) => ({
+              ...value,
+              refusedWorkerModels: ["p/m1"],
+            }));
+            return fakeGitDeps.createWorkTree(request);
+          },
+          cleanupLoop,
+          notifier: noNotify,
+          spawn: childDouble({ exitCode: 0 }).spawn,
+          installSignal: false,
+        },
+      });
+      for (const { cleanup } of [await readLoop(runsRoot, prepared.id, 1), summary.loops[0]]) {
+        expect(cleanup.removed).toBe(false);
+        expect(cleanup.reason).toContain("[redacted:AGENT_LOOP_DUMMY_TOKEN]");
+        expect(cleanup.reason).not.toContain(secret);
+      }
+    }
+  } finally {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
 // Usefulness: issue #2616 forbids a success line that says `work tree kept` for a leftover.
 test("a success with a leftover directory does not report a kept work tree", async () => {
   const prepared = await waitPrepared([1]);

@@ -6,6 +6,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
 import { recordedStartTime } from "../lib/process-identity.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
@@ -176,6 +177,10 @@ export function createLoopLauncher({
         cleanup = { removed: false, reason: err?.message ?? String(err) };
         logWarn(`issue ${issue}: skipped work tree cleanup failed: ${cleanup.reason}`);
       }
+    }
+    // A guard reason or a thrown error can hold a secret, and the checkpoint stores it.
+    if (typeof cleanup.reason === "string") {
+      cleanup = { ...cleanup, reason: redactEnvSecrets(cleanup.reason) };
     }
     const reason = `worker model ${workerModelLabel(model)} was refused by the provider`;
     await changeLoop(
