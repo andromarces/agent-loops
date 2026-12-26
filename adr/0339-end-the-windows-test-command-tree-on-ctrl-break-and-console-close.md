@@ -70,6 +70,58 @@ Other sets of runs:
 
 Not measured: a second Ctrl+Break, a close during a deferred exit or after a Ctrl+C (in-process tests cover these), an event during an agent turn, and a loaded host.
 
+## Probe of the remaining console cases (2026-12-26)
+
+UTC date. Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, PowerShell 7.6.11, pnpm 12.31.0, Git 2.56.1.windows.2, Claude Code 2.1.358. Tested commit 9326cac3. This section measures the cases of the `Not measured` line of the first probe: a second Ctrl+Break, a close after a Ctrl+C, a close during a deferred exit, an event during an agent turn, and a loaded host.
+
+Method:
+
+- Each run used its own `conhost.exe` window. A launcher in that console started the CLI with stdout and stderr in files. A sender attached to the console sent `GenerateConsoleCtrlEvent` for Ctrl+C and Ctrl+Break, and `WM_CLOSE` to the window for a close. Before the first event, the console process list held only the CLI, the launcher, and the sender.
+- Each case ran under `role dispatch` and the headless command. The roles requested the model `haiku`.
+- Cases 1 to 3 used the test command tree of the first probe. In the disposable repository, a `sleep 2; cat` clean filter on one modified file made each `git status` take about 2.1 s, so the evidence snapshot after a canceled test command stayed open. The second event came about 0.7 s after the first. In case 3, a second Ctrl+C deferred the exit, and the close followed about 10 ms later.
+- Cases 4 and 5 used a Claude Code worker turn that ran `node agent.cjs` in the foreground. The script started one child, and both lived 100 s. Before the event, the process table held the `claude` process, its shell tool processes, the script, and its child.
+- The driver recorded each process by pid and creation time, matched later processes by parent and by a per-run token in the command line, and checked them 8.2 to 8.8 s after the last event. The parent exit code and exit time came from a process handle.
+- A valid run logged the line of its window. Case 1 logged `SIGBREAK: ending the evidence snapshot`. Case 2 logged `SIGHUP: ending the child processes` with no finished test command before it. Case 3 logged the `second SIGINT: ending the evidence snapshot` line and then the `SIGHUP` line. Case 5 logged the `SIGHUP` line.
+- The loaded case is case 5, because Windows bounds a close and the agent turn has the largest tree for the forced kill pass. Eight busy `node` processes started 4.9 and 3.5 s before the close and ended 1.5 s after the parent exit, after 7.1 and 5.6 s of load. The processor load was 95 and 99 percent before the event and 98 and 95 percent after it.
+
+| Case                      | Entry    | Product  | Runs | Exit code    | Processes live 8 s after | Longest last event to exit | Test slot file |
+| ------------------------- | -------- | -------- | ---- | ------------ | ------------------------ | -------------------------- | -------------- |
+| 1. second Ctrl+Break      | dispatch | 9326cac3 | 4    | 130          | 0                        | 2657 ms                    | removed        |
+| 1. second Ctrl+Break      | dispatch | control  | 1    | `0xC000013A` | 6                        | 39 ms                      | stayed         |
+| 1. second Ctrl+Break      | headless | 9326cac3 | 3    | 130          | 0                        | 1912 ms                    | removed        |
+| 1. second Ctrl+Break      | headless | control  | 1    | `0xC000013A` | 0                        | 4 ms                       | stayed         |
+| 2. close after Ctrl+C     | dispatch | 9326cac3 | 3    | 130          | 0                        | 447 ms                     | stayed         |
+| 2. close after Ctrl+C     | dispatch | control  | 1    | 1            | 0                        | 58 ms                      | stayed         |
+| 2. close after Ctrl+C     | headless | 9326cac3 | 4    | 130          | 0                        | 1571 ms                    | stayed         |
+| 2. close after Ctrl+C     | headless | control  | 1    | `0xC000013A` | 0                        | 18 ms                      | stayed         |
+| 3. close in deferred exit | dispatch | 9326cac3 | 4    | 130          | 0                        | 529 ms                     | stayed         |
+| 3. close in deferred exit | dispatch | control  | 1    | 1            | 0                        | 37 ms                      | stayed         |
+| 3. close in deferred exit | headless | 9326cac3 | 3    | 130          | 0                        | 422 ms                     | stayed         |
+| 3. close in deferred exit | headless | control  | 1    | 1            | 0                        | 19 ms                      | stayed         |
+| 4. Ctrl+Break in turn     | dispatch | 9326cac3 | 3    | 130          | 0                        | 1576 ms                    | none           |
+| 4. Ctrl+Break in turn     | dispatch | control  | 1    | `0xC000013A` | 6                        | 1 ms                       | none           |
+| 4. Ctrl+Break in turn     | headless | 9326cac3 | 3    | 130          | 0                        | 2352 ms                    | none           |
+| 4. Ctrl+Break in turn     | headless | control  | 1    | `0xC000013A` | 6                        | 1 ms                       | none           |
+| 5. close in turn          | dispatch | 9326cac3 | 3    | 130          | 0                        | 563 ms                     | none           |
+| 5. close in turn          | dispatch | control  | 1    | 1            | 6                        | 7 ms                       | none           |
+| 5. close in turn          | headless | 9326cac3 | 3    | 130          | 0                        | 1546 ms                    | none           |
+| 5. close in turn          | headless | control  | 1    | 1            | 6                        | 7 ms                       | none           |
+| 6. case 5, loaded host    | dispatch | 9326cac3 | 2    | 130          | 0                        | 624 ms                     | none           |
+
+- The process counts leave out the `conhost.exe` window host that the driver started. It was still live 8 s after the event in all 13 runs of cases 1 and 4 at 9326cac3, which close no window. Seven of those runs also read the console at that time, and no process started during the run was attached to it.
+- Each case 1 to 3 headless run of 9326cac3, and each headless case 4 and 5 run of 9326cac3, wrote its transcript with `exitCode` 130 and the error `Interrupted by SIGINT`. Each `dispatch` run printed an error envelope: `test command canceled` in case 1, `claude was canceled.` in case 4, and `Interrupted by SIGINT` in cases 2, 3, 5, and 6.
+- Kill records: a case 1 record holds `requested`. A case 2 record holds `requested`, `0`, `128` in 4 runs, where the `taskkill` of the forced steps exited with code 0, and `requested`, `128`, `128` in 3 runs. A case 3 record holds `requested`, `128`, `128`. Case 4 holds no record. A case 5 or 6 record holds `0`, `128` or `128`, `128`, and the second form does not show which call ended the tree.
+
+Controls, one run for each entry point and case:
+
+- Cases 1 to 3 used a copy of 9326cac3 in which the `SIGBREAK` listener removes itself at the first event and no `SIGHUP` listener exists. No control printed an envelope, each headless control left a transcript with `exitCode` 1 and no error, and each control left the test slot file. The controls show that the exit code and the final record depend on those listeners.
+- The controls of cases 1 to 3 show less for the tree. Only the `dispatch` case 1 control left 6 processes of the test tree live. In the other five, the first cancel or the exit of the runtime left no test tree process live, so they do not show that the second event is what ends the tree.
+- Cases 4 and 5 used commit 68698f26. Each control left 6 processes live: the shell tool processes, the script, its child, and one `conhost.exe`.
+
+Attempts: the table holds 45 valid runs. Six further attempts at 9326cac3 were invalid. Two stopped on a driver error before an event. One stopped on a driver error after the first Ctrl+C. In two, the sender ended with exit code 130 after it sent an event. In one, with 20,000 untracked files and no filter, the runtime exited 27 ms after the second Ctrl+C, before the close was sent.
+
+Not measured: a second Ctrl+Break before the evidence snapshot starts, a second event during an agent turn, an event during a reviewer or orchestrator turn, a case 3 pair of Ctrl+Break events, a CLI other than Claude Code, a loaded host for cases 1 to 4 and for the headless command, and a close of a Windows Terminal window.
+
 ## Consequences
 
 - On Ctrl+Break and a console close, `role dispatch` and the headless command kill the test command tree before they exit. The limits below state when a tree can survive.
@@ -97,6 +149,7 @@ Andro Marces
 
 - [Issue #2588: End the test command tree on Ctrl+Break and console close on Windows](https://github.com/andromarces/agent-loops/issues/2588)
 - [Pull request #2608](https://github.com/andromarces/agent-loops/pull/2608)
+- [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [ADR 0028: End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - [ADR 0033: Cancel a run on SIGINT and escalate on a second SIGINT](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)
 - [ADR 0036: Bound every snapshot path read and end the evidence snapshot on a second cancel](0036-bound-every-snapshot-path-read-and-end-the-evidence-snapshot-on-a-second-cancel.md)
