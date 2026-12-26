@@ -5,7 +5,7 @@
 // combines, tests, and writes nothing.
 import { realpathSync } from "node:fs";
 import { groupEntries } from "../batch/overlap.mjs";
-import { execBounded } from "../lib/exec.mjs";
+import { gitRead as boundedGitRead } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
 
 const GIT_TIMEOUT_MS = 120_000;
@@ -14,12 +14,12 @@ const DEFAULT_BASE_REF = "refs/remotes/origin/HEAD";
 /**
  * One bounded Git read. `GIT_OPTIONAL_LOCKS=0` keeps a read from taking an optional lock, and
  * `GIT_NO_LAZY_FETCH=1` keeps a partial clone from fetching a missing object, so a read writes
- * nothing and a missing object fails instead.
+ * nothing and a missing object fails instead. A timeout or a cancel throws an error that names it,
+ * because the read has no answer.
  * known-limit: GIT_NO_LAZY_FETCH needs Git >= 2.45; older Git ignores it.
  */
 async function gitRead(args, cwd, signal) {
-  const result = await execBounded("git", args, {
-    cwd,
+  const result = await boundedGitRead(cwd, args, {
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
     env: { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" },

@@ -1462,12 +1462,16 @@ test("a pull request item resumes on a pushed branch in a single-branch clone", 
 const LS_REMOTE = '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]';
 const REMOTE_HEAD = '["rev-parse","--verify","--quiet","refs/remotes/origin/batch/1/7"]';
 const UNREAD = { status: "needs-owner", reason: "the remote branch could not be read", pr: null };
+const UNREAD_ANCESTRY = {
+  ...UNREAD,
+  reason: "the ancestry of the work tree head could not be read",
+};
 const RESUMED = { status: "resume", reason: null, pr: null };
 
 // Usefulness: issue #2640 never counts a timed-out ancestry read, with exit 0 or 1, as the loop's
 // own push of a moved pull request head.
 test.each([0, 1])(
-  "a timed-out own-push ancestry read with exit %i keeps head moved",
+  "a timed-out own-push ancestry read with exit %i names the unread ancestry",
   async (code) => {
     const result = await reconcileLoop({
       loop: prLoop(),
@@ -1484,25 +1488,20 @@ test.each([0, 1])(
         recordedHeads: async () => [NEW],
       },
     });
-    expect(result).toEqual({
-      status: "needs-owner",
-      reason: `pull request 5 head moved: the frozen head is ${HEAD}, the current head is ${NEW}`,
-      pr: null,
-    });
+    expect(result).toEqual(UNREAD_ANCESTRY);
   },
 );
 
 const PR_REMOTE_HEAD = '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]';
 const PR_ANCESTOR = `["merge-base","--is-ancestor","${OTHER}","${NEW}"]`;
-const DIFFERS = { ...UNREAD, reason: "the remote branch head differs from the local head" };
 
 // Usefulness: issue #2640 resumes an open pull request only when the fetch, the remote head read,
 // and the ancestry read all completed. The last row keeps the resume of completed reads.
 test.each([
   ["a timed-out fetch", { [fetchKey("feature")]: [0, "", "", true] }, UNREAD],
   ["a timed-out remote head read", { [PR_REMOTE_HEAD]: [0, OTHER, "", true] }, UNREAD],
-  ["a timed-out ancestry read with exit 0", { [PR_ANCESTOR]: [0, "", "", true] }, DIFFERS],
-  ["a timed-out ancestry read with exit 1", { [PR_ANCESTOR]: [1, "", "", true] }, DIFFERS],
+  ["a timed-out ancestry read with exit 0", { [PR_ANCESTOR]: [0, "", "", true] }, UNREAD_ANCESTRY],
+  ["a timed-out ancestry read with exit 1", { [PR_ANCESTOR]: [1, "", "", true] }, UNREAD_ANCESTRY],
   ["completed reads", {}, { status: "resume", reason: null, pr: 5 }],
 ])("an open pull request resume after %s", async (_name, replies, expected) => {
   const result = await reconcileLoop({

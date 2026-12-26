@@ -132,6 +132,10 @@ function drainGraceOf(value) {
  *   The call then signals the process group it owns (POSIX) and ends that pipe.
  * - `KILL_GRACE_MS` bounds a child that no exit follows after `timeoutMs` or `signal`. The call
  *   settles as timed out or canceled with empty output, and the parent ends its pipe ends.
+ *   A child that exited keeps its output. When a pipe is still open at that time, and no open pipe
+ *   is paused or holds unread bytes, the open pipes end as above, and the result is marked timed
+ *   out or canceled. Otherwise the check repeats after another `KILL_GRACE_MS`. A pipe behind an
+ *   execa transform is not checked.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
  * of an exited child (ADR 0017).
  */
@@ -158,13 +162,27 @@ function settleWithin(
     clearTimeout(drainTimer);
     drainTimer = setTimeout(onDrainIdle, drainGraceMs);
   };
+  // The give-up flag of an exited child whose pipe this call ended.
+  let cutFlag;
   // Each later read restarts the idle bound, as the child exit does.
   const onRead = () => exited && armDrain();
   // Output already read stays in the result, and a downstream transform or reader still gets every byte.
   const endPipes = () => {
     for (const stream of pipes) stream.push(null);
   };
+  // A pipe that ended is not held.
+  const heldPipes = () => pipes.filter((stream) => !stream.readableEnded && !stream.destroyed);
+  // A paused pipe, or one with unread bytes, waits for the consumer of this process.
+  const awaitsConsumer = (held) =>
+    held.some((stream) => stream.isPaused() || stream.readableLength > 0);
+  // Reaches the process group on POSIX. Nothing reaches a descendant of an exited child on Windows.
+  const cutRead = () => {
+    subprocess.kill?.("SIGKILL");
+    // The descendant no longer holds the call.
+    endPipes();
+  };
   const giveUp = (reason) => {
+    if (exited) return giveUpExited(reason);
     logWarn(`${label}: the child did not exit ${killGraceMs}ms after ${reason}; not waiting`);
     endPipes();
     for (const stream of pipes) stream.destroy();
@@ -179,19 +197,29 @@ function settleWithin(
       stderr: "",
     });
   };
-  // A pipe that ended is not held. One that is paused or holds unread bytes waits for the consumer
-  // of this process, which ends on its own. Any other idle pipe is held by another process.
+  // The output of an exited child stays. The read is cut only when no open pipe waits for this
+  // process.
+  function giveUpExited(reason) {
+    const held = heldPipes();
+    if (held.length === 0 || awaitsConsumer(held)) {
+      after(killGraceMs, () => giveUpExited(reason));
+      return;
+    }
+    logWarn(
+      `${label}: the child exited, and a process keeps the output open after ${reason}; ending the read`,
+    );
+    cutFlag = reason === "the timeout" ? "timedOut" : "isCanceled";
+    cutRead();
+  }
+  // A consumer of this process ends on its own. Any other idle pipe is held by another process.
   function onDrainIdle() {
-    const held = pipes.filter((stream) => !stream.readableEnded && !stream.destroyed);
+    const held = heldPipes();
     if (held.length === 0) return;
-    if (held.some((stream) => stream.isPaused() || stream.readableLength > 0)) return armDrain();
+    if (awaitsConsumer(held)) return armDrain();
     logWarn(
       `${label}: a process holds the output open ${drainGraceMs}ms after the child exit; ending the process group and the read`,
     );
-    // Reaches the process group on POSIX. Nothing reaches a descendant of an exited child on Windows.
-    subprocess.kill?.("SIGKILL");
-    // The descendant no longer holds the call.
-    endPipes();
+    cutRead();
   }
   const onExit = () => {
     exited = true;
@@ -213,7 +241,12 @@ function settleWithin(
       ? new Promise((resolve, reject) => subprocess.then(resolve, reject))
       : Promise.resolve(subprocess);
   // Neither Node nor execa can reach a descendant that survives both bounds (ADR 0017).
-  return Promise.race([finished, gaveUp]).finally(() => {
+  // Execa reports no flag for a bound that it does not hold, such as `killBound`.
+  const marked = finished.then((result) => {
+    if (cutFlag && !result.timedOut && !result.isCanceled) result[cutFlag] = true;
+    return result;
+  });
+  return Promise.race([marked, gaveUp]).finally(() => {
     timers.forEach(clearTimeout);
     clearTimeout(drainTimer);
     for (const stream of pipes) stream.off("data", onRead);
@@ -565,5 +598,8 @@ export function execBounded(
   for (const method of ["then", "catch", "finally"]) {
     subprocess[method] = (...callbacks) => settled[method](...callbacks);
   }
+  // `await` and `Promise.resolve` take a native Promise as it is, and skip its own `then`, while its
+  // `constructor` is `Promise`. `undefined` makes them call that `then`.
+  subprocess.constructor = undefined;
   return subprocess;
 }

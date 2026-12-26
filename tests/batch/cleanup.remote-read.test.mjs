@@ -19,8 +19,8 @@ const remoteRead = vi.hoisted(() => ({
   ancestor: null,
 }));
 
-// The stub keeps the remote base read failing with the current credential-bearing URL, while every
-// other Git call of the cleanup checks stays real unless a case replaces it.
+// The stub fails the remote base read with the current credential-bearing URL and leaves every other
+// Git call of the cleanup checks real, unless a case queues a reply.
 vi.mock("../../src/batch/git.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {

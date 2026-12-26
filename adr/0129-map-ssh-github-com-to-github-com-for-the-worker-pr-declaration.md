@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0350: Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md). ADR 0350 replaces decision 5 for a timed-out or canceled `ssh -G` read of the worker PR match. In force: decisions 1 to 4, and decision 5 for a nonzero exit of a read that neither timed out nor was canceled, and for every other caller of `repoIdentity`.
 
 ## Supersedes
 
@@ -24,7 +26,7 @@ ADR 0043 decision 6 compared the two hosts as one literal string. The identities
 2. **SSH only.** The mapping applies to an SSH remote in the scp and `ssh:` forms. It covers a literal host and a host resolved through `ssh -G`. `URL.hostname` drops a port such as `:443` before the mapping.
 3. **Exact host.** The comparison is case-insensitive and matches the whole host. `ssh.github.example.com`, `ssh.ghe.example.com`, `github.example.com`, `ssh.github.com.example.com`, and `foo.ssh.github.com` keep their own identity.
 4. **Other forms.** An `https:`, `http:`, or `git:` remote keeps its host. The PR URL keeps its host in every case.
-5. **Failure.** A failed `ssh -G` read keeps the literal host, as ADR 0043 requires. The mapping then applies to that literal host.
+5. **Failure.** A failed `ssh -G` read keeps the literal host, as ADR 0043 requires. The mapping then applies to that literal host. A timed-out or canceled read of the worker PR match is superseded by [ADR 0350](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md).
 
 ## Consequences
 
@@ -52,4 +54,5 @@ Andro Marces
 - Implementation:
   - Source: `repoIdentity` in `src/lib/worker-pr.mjs`
   - Tests: `tests/lib/worker-pr.test.mjs`
+- Partially superseded by [ADR 0350](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md)
 - [ADR Index](README.md)

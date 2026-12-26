@@ -122,13 +122,18 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
   const moved = typeof loop.head === "string" && view.headRefOid !== loop.head;
   if (moved) {
     const recorded = loop.mode === "review-only" ? [] : await headsOf(loop);
-    const ownPush =
+    const recordedPush =
       loop.mode !== "review-only" &&
       state.head === view.headRefOid &&
       typeof loop.head === "string" &&
-      recorded.includes(view.headRefOid) &&
-      !isFailedRead(await git(["merge-base", "--is-ancestor", loop.head, state.head], repo));
-    if (!ownPush) {
+      recorded.includes(view.headRefOid);
+    const ancestry = recordedPush
+      ? await git(["merge-base", "--is-ancestor", loop.head, state.head], repo)
+      : null;
+    if (ancestry?.timedOut === true) {
+      return owner("the ancestry of the work tree head could not be read");
+    }
+    if (ancestry === null || isFailedRead(ancestry)) {
       return owner(
         `pull request ${loop.pr} head moved: the frozen head is ${loop.head}, the current head is ${view.headRefOid}`,
       );
@@ -183,6 +188,9 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
   }
   if (state.head !== remote.stdout) {
     const ancestor = await git(["merge-base", "--is-ancestor", remote.stdout, state.head], repo);
+    if (ancestor.timedOut === true) {
+      return owner("the ancestry of the work tree head could not be read");
+    }
     if (isFailedRead(ancestor)) return owner("the remote branch head differs from the local head");
   }
   return { status: "resume", reason: null, pr: loop.pr, ...keptEditsMark };
