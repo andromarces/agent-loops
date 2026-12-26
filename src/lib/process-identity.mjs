@@ -369,7 +369,7 @@ export async function ownerAlive(owner, cache) {
     // `pidAlive` cannot say whether that owner runs, so the read stays alive.
     // An unreadable reader namespace keeps the lock, because the reader cannot tell whose stamp it is, and other stamp kinds skip this step.
     // A crashed owner of another namespace keeps the lock, and so does a crashed owner here when the reader cannot read its namespace.
-    // A person then checks that the owner is gone and removes the lock file, plus any `.reap.<digest>` claim beside it.
+    // A person removes the lock file, plus any `.reap.<digest>` claim beside it, only while no process that uses the runs root runs, on the host or in a container (ADR 0324).
     return true;
   }
   if (!pidAlive(owner.pid)) {
