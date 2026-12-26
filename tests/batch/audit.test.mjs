@@ -11,6 +11,7 @@ import {
 } from "../../src/batch/audit-store.mjs";
 import { git, pathIdentity } from "../../src/batch/git.mjs";
 import { PROCESS_END_LOG_ENV, recordProcessEnd } from "../../src/lib/process-end-log.mjs";
+import { recordSystemState, SYSTEM_STATE_ENV } from "../../src/lib/system-state-record.mjs";
 import { unnamedHostRule } from "../../src/prompts/rules.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -216,6 +217,9 @@ async function preparedAudit({ ownWorkTree = false, ...overrides } = {}) {
 }
 
 const depsWith = (workTree) => ({ createWorkTree: async () => workTree });
+// A faked failed read must not start the real system reads where the CI step sets the opt-in.
+// A real read keeps the record, so that a recurrence on CI is recorded.
+const noRecord = async () => {};
 
 // Usefulness: an audit reviewer receives the audit prompt with safety rules, and Codex defaults to no sandbox (ADR 0038).
 test("an audit reviewer receives the reviewer prompt and codex defaults to no sandbox", async () => {
@@ -405,6 +409,7 @@ test("a failed post-reviewer read pauses and starts no later reviewer", async ()
     runsRoot,
     gh: gh.gh,
     deps: {
+      recordSystemState: noRecord,
       ...depsWith(prepared.workTree),
       runTurn: turns.runTurn,
       readCheckout: async () => ({ kind: "frozen" }),
@@ -447,6 +452,7 @@ test("a failed checkout read logs the record of its window, one line per entry",
       runsRoot,
       gh: gh.gh,
       deps: {
+        recordSystemState: noRecord,
         ...depsWith(prepared.workTree),
         runTurn: async () => {
           throw new Error("no turn expected");
@@ -505,6 +511,7 @@ test("the capture window starts before the first Git command of the read", async
       runsRoot,
       gh: gh.gh,
       deps: {
+        recordSystemState: noRecord,
         ...depsWith(prepared.workTree),
         runTurn: async () => {
           throw new Error("no turn expected");
@@ -528,6 +535,91 @@ test("the capture window starts before the first Git command of the read", async
   }
 });
 
+// The record of a CI Windows run on a fake failed read, with an injected runner.
+const systemState = (runner, env = { [SYSTEM_STATE_ENV]: "1", SystemRoot: "C:\\Windows" }) => ({
+  recordSystemState: (options) => recordSystemState({ ...options, runner, env, platform: "win32" }),
+});
+
+// Usefulness: the record adds log lines only. The stop, the exit code, and the saved state stay the
+// same with it on, off, and failing. Not redundant: the module tests reach no audit state.
+test("the system state record changes no stop, exit code, or saved state", async () => {
+  const started = [];
+  const answer = (command) => {
+    started.push(command);
+    return { exitCode: 0, stdout: command.startsWith("powershell") ? "1 2 3" : "" };
+  };
+  const failing = () => {
+    throw new Error("no process");
+  };
+  const stop = async (deps) => {
+    const prepared = await preparedAudit();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const { exitCode, summary, stderr } = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: fakeGh().gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        ...deps,
+        readCheckout: async () => ({
+          kind: "failed",
+          head: { exitCode: 0, timedOut: false },
+          status: { exitCode: 1, timedOut: false },
+        }),
+      },
+    });
+    const saved = await readAudit(runsRoot, prepared.id);
+    const {
+      createdAt: _createdAt,
+      updatedAt: _updatedAt,
+      workTreeRoot: _workTreeRoot,
+      ...state
+    } = saved;
+    return {
+      outcome: { exitCode, pauseReason: summary.pauseReason, reason: summary.reason, state },
+      lines: stderr.split("\n").filter((line) => line.includes("system state")),
+    };
+  };
+
+  const off = await stop(systemState(answer, {}));
+  expect(off.lines).toEqual([]);
+  expect(started).toEqual([]);
+  const on = await stop(systemState(answer));
+  expect(on.lines.join("\n")).toContain("audit 20260101-000000-test: system state commit: free");
+  expect(started).toHaveLength(2);
+  const broken = await stop(systemState(failing));
+  expect(broken.lines.join("\n")).toContain("system state commit read failed");
+  expect(on.outcome).toEqual(off.outcome);
+  expect(broken.outcome).toEqual(off.outcome);
+  expect(off.outcome.pauseReason).toBe("checkout-read-failed");
+});
+
+// Usefulness: only a failed read starts the record, never a frozen, dirty, or moved checkout. Not
+// redundant: the module tests do not choose the checkout kind.
+test.each([
+  [{ kind: "frozen" }],
+  [{ kind: "dirty", paths: 1 }],
+  [{ kind: "changed-head", head: "a".repeat(40), revision: "b".repeat(40) }],
+])("a $kind checkout starts no system state record", async (checkout) => {
+  const prepared = await preparedAudit();
+  const record = vi.fn(async () => {});
+  await runAuditCaptured({
+    prepared,
+    runsRoot: join(prepared.workTreeRoot, "runs"),
+    gh: fakeGh().gh,
+    deps: {
+      ...depsWith(prepared.workTree),
+      recordSystemState: record,
+      runTurn: fakeTurns({
+        reviewers: { claude: fenced({ findings: [] }), agy: fenced({ findings: [] }) },
+      }).runTurn,
+      readCheckout: async () => checkout,
+      readCheckoutAfterReview: async () => checkout,
+    },
+  });
+  expect(record).not.toHaveBeenCalled();
+});
+
 // Usefulness: a reviewer whose post-turn read failed is not succeeded, so a resume runs it again.
 test("a resume reruns a reviewer after a failed post-reviewer read", async () => {
   const prepared = await preparedAudit();
@@ -538,6 +630,7 @@ test("a resume reruns a reviewer after a failed post-reviewer read", async () =>
   });
   let afterReads = 0;
   const deps = {
+    recordSystemState: noRecord,
     ...depsWith(prepared.workTree),
     runTurn: turns.runTurn,
     readCheckout: async () => ({ kind: "frozen" }),
@@ -579,6 +672,7 @@ test("a failed read keeps saved findings and a later frozen read continues", asy
   const turns = fakeTurns({ reviewers: { agy: fenced({ findings: [] }) } });
   let reads = 0;
   const deps = {
+    recordSystemState: noRecord,
     ...depsWith(prepared.workTree),
     runTurn: turns.runTurn,
     readCheckoutAfterReview: async () => ({ kind: "frozen" }),
@@ -636,6 +730,7 @@ test("a cancel during a failed read keeps saved findings and approval", async ()
     gh: fakeGh().gh,
     signal: abort.signal,
     deps: {
+      recordSystemState: noRecord,
       readCheckout: async () => {
         abort.abort(new Error("stopped in the read"));
         return {
