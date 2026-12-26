@@ -22,6 +22,23 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+// `tmpdirRead.hook` runs inside each post-turn temporary directory read.
+const tmpdirRead = vi.hoisted(() => ({ hook: null }));
+vi.mock("../src/lib/evidence/tmpdir-entries.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  const hooked =
+    (read) =>
+    (...args) => {
+      tmpdirRead.hook?.();
+      return read(...args);
+    };
+  return {
+    ...real,
+    appearedInWorkerTmpdir: hooked(real.appearedInWorkerTmpdir),
+    appearedInInheritedTmpdir: hooked(real.appearedInInheritedTmpdir),
+  };
+});
+
 import { runChild } from "../src/child-turn.mjs";
 import { reviewedState, snapshot } from "../src/lib/snapshot.mjs";
 import { gateFromTranscript } from "../src/lib/gate.mjs";
@@ -41,6 +58,7 @@ import { gateRoles, REVIEW_ACCEPT, REVIEW_REJECT, SUMMARY } from "./run-fixtures
 // Every case starts with a fresh double, also after a case that fails before its cleanup.
 afterEach(() => {
   gitDouble.answer = null;
+  tmpdirRead.hook = null;
 });
 
 // Usefulness: verifies a worker turn that ran in a replacement conversation is followed by one
@@ -1865,6 +1883,144 @@ test.each(["worker", "reviewer"])(
       expect(calls[1]).not.toContain("Task A");
     } finally {
       gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// How each cancel timing ends the armed turn. `lookup` runs in the adapter lookup, before the
+// adapter call, and `run` runs in the adapter call. A null lookup result refuses the turn.
+const CANCEL_TIMINGS = {
+  "a cancel before the adapter call": { lookup: "cancel", sent: false },
+  "a cancel during the adapter call": { run: "cancel", sent: true },
+  "a refusal before the adapter call and a cancel in the reads that follow": {
+    lookup: "refuse",
+    sent: false,
+  },
+};
+
+// Cancels inside the first temporary directory read after the adapter lookup refused the turn, and
+// records that the signal was live when the read started.
+const cancelInReadAfterRefusal = (events, controller) => {
+  tmpdirRead.hook = () => {
+    if (!events.includes("refused") || controller.signal.aborted) return;
+    events.push("read started with a live signal");
+    controller.abort();
+    events.push("canceled inside the read");
+  };
+};
+const CANCELED_IN_READ = ["refused", "read started with a live signal", "canceled inside the read"];
+
+const canceledError = () => Object.assign(new Error("canceled."), { isCanceled: true });
+
+// Usefulness: verifies #2644: a canceled headless turn records the init task as sent only when its
+// prompt reached the adapter call.
+test.each(
+  ["worker", "reviewer"].flatMap((role) =>
+    Object.entries(CANCEL_TIMINGS).map(([timing, spec]) => [role, timing, spec]),
+  ),
+)("a headless %s turn with %s", async (roleName, _timing, { lookup, run, sent }) => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  const controller = new AbortController();
+  const prompts = [];
+  const events = [];
+  let armed = true;
+  const adapter = {
+    async run(state, prompt) {
+      prompts.push(prompt);
+      if (armed && run === "cancel") {
+        controller.abort();
+        throw canceledError();
+      }
+      return roleName === "worker" ? WORKER_REPORT : REVIEW_ACCEPT;
+    },
+  };
+  const action = roleName === "worker" ? "run_worker" : "run_reviewer";
+  const dispatchThenFinish = () =>
+    scripted([JSON.stringify({ action, prompt: "do the work" }), ORCHESTRATOR_FINISH]);
+  const agents = {
+    orch: dispatchThenFinish(),
+    get fake() {
+      if (armed && lookup === "cancel") {
+        controller.abort();
+        throw canceledError();
+      }
+      if (armed && lookup === "refuse") {
+        events.push("refused");
+        return undefined;
+      }
+      return adapter;
+    },
+  };
+  const roles = {
+    orchestrator: { kind: "orch", sessionId: null },
+    worker: { kind: "fake", sessionId: "kept", pendingFullRules: true },
+    reviewer: { kind: "fake", sessionId: "kept" },
+  };
+  const loop = (signal) =>
+    runLoop({ task: "Task A", cwd: repo, maxSteps: 1, roles, agents, signal });
+  cancelInReadAfterRefusal(events, controller);
+  try {
+    await expect(loop(controller.signal)).rejects.toMatchObject({ isCanceled: true });
+    expect(events).toEqual(lookup === "refuse" ? CANCELED_IN_READ : []);
+    expect(roles[roleName].taskSentTo).toBe(sent ? "kept" : undefined);
+
+    armed = false;
+    tmpdirRead.hook = null;
+    agents.orch = dispatchThenFinish();
+    const calls = prompts.length;
+    await loop();
+    expect(prompts).toHaveLength(calls + 1);
+    expect(prompts.at(-1).includes("Init task:\nTask A")).toBe(!sent);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies #2644 for the two turns that follow a replaced conversation: a refused one
+// with a later cancel records no delivery to the new conversation. The reviewer cancel lands in a
+// failed-turn read. A refused worker preamble turn does not fail the turn, so the worker cancel
+// lands in a post-turn read of the successful path.
+test.each(["worker", "reviewer"])(
+  "a refused %s turn after a replaced conversation, then canceled, records no task delivery",
+  async (roleName) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    const events = [];
+    let refuse = false;
+    const adapter = {
+      async run(state) {
+        state.sessionId = "replacement";
+        state.conversationReplaced = true;
+        refuse = true;
+        return roleName === "worker" ? WORKER_REPORT : REVIEW_ACCEPT;
+      },
+    };
+    cancelInReadAfterRefusal(events, controller);
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    try {
+      await expect(
+        runChild({
+          agents: {
+            get fake() {
+              if (!refuse) return adapter;
+              events.push("refused");
+              return undefined;
+            },
+          },
+          role,
+          roleName,
+          prompt: "do the work",
+          cwd: repo,
+          task: "Task A",
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ isCanceled: true });
+      expect(events).toEqual(CANCELED_IN_READ);
+      expect(role).toMatchObject({ sessionId: "replacement", taskSentTo: "gone" });
+    } finally {
       await removePath(repo);
     }
   },

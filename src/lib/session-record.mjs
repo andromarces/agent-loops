@@ -11,7 +11,8 @@ import { resolveWriteTarget, writeFileAtomic } from "./atomic-write.mjs";
 // for a headless run whose `--transcript` is inside it (ADR 0027). The mutation check of an
 // orchestrator or reviewer turn covers every file of the work tree, so the loop cannot write the
 // transcript there during such a turn. The record is untrusted input. It holds only the id, the
-// unconfirmed mark, and the fields that bind it to one transcript state.
+// unconfirmed mark, the pending-rules mark, the prompt byte sum of the session, and the fields that
+// bind it to one transcript state.
 
 const identity = (path) =>
   stat(path, { bigint: true }).then(
@@ -32,7 +33,10 @@ const FIELDS = [
   "version",
 ];
 const PENDING_FIELD = "pendingFullRules";
+const BYTES_FIELD = "sessionPromptBytes";
+const OPTIONAL_FIELDS = [PENDING_FIELD, BYTES_FIELD];
 const MAX_BYTES = 4096;
+const isByteSum = (value) => Number.isSafeInteger(value) && value >= 0;
 // A test on a non-string value would coerce it, so an array that holds a UUID would pass.
 export const isUuid = (value) => typeof value === "string" && UUID.test(value);
 
@@ -88,13 +92,22 @@ function recordPath(key) {
 /**
  * Replaces the record of `transcript`, atomically. `runNonce` is a random value of this run, which
  * the transcript file also holds. `transcriptSha256` is the digest of the transcript file that the
- * loop wrote last. Together they bind the record to one run and one state of the file.
+ * loop wrote last. Together they bind the record to one run and one state of the file. A
+ * `sessionPromptBytes` that is not a non-negative safe integer is left out.
  * @param {string} transcript
- * @param {{ cwd: string, runNonce: string, transcriptSha256: string, role: string, sessionId: string, pendingFullRules?: boolean }} fields
+ * @param {{ cwd: string, runNonce: string, transcriptSha256: string, role: string, sessionId: string, pendingFullRules?: boolean, sessionPromptBytes?: number }} fields
  */
 export async function writeSessionRecord(
   transcript,
-  { cwd, runNonce, transcriptSha256, role, sessionId, pendingFullRules = false },
+  {
+    cwd,
+    runNonce,
+    transcriptSha256,
+    role,
+    sessionId,
+    pendingFullRules = false,
+    sessionPromptBytes,
+  },
 ) {
   const key = await recordKey(transcript);
   const file = recordPath(key);
@@ -108,6 +121,7 @@ export async function writeSessionRecord(
     sessionId,
     sessionUnconfirmed: true,
     ...(pendingFullRules ? { [PENDING_FIELD]: true } : {}),
+    ...(isByteSum(sessionPromptBytes) ? { [BYTES_FIELD]: sessionPromptBytes } : {}),
   };
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   await writeFileAtomic(file, JSON.stringify(record));
@@ -120,14 +134,15 @@ export async function removeSessionRecord(transcript) {
 
 /**
  * The role and session id of the record of `transcript`, or null. The record counts only when all
- * of these hold: it is a small regular file of the current user, it has exactly the fields of
- * `writeSessionRecord` with string values of the right form, it names this transcript, `cwd`, and
- * `runNonce`, and its digest equals `digest`, the digest of the transcript bytes now. A later
- * transcript write changes the digest, so a stale record never binds, whatever the file times are.
+ * of these hold: it is a small regular file of the current user, it has only the fields of
+ * `writeSessionRecord`, each optional one absent or present, with values of the right form, it
+ * names this transcript, `cwd`, and `runNonce`, and its digest equals `digest`, the digest of the
+ * transcript bytes now. A later transcript write changes the digest, so a stale record never binds,
+ * whatever the file times are.
  * A record that fails any other test is refused with a warning.
  * @param {string} transcript
  * @param {{ digest: string, cwd: string, runNonce: unknown }} bound
- * @returns {Promise<{ role: string, sessionId: string, pendingFullRules?: true } | null>}
+ * @returns {Promise<{ role: string, sessionId: string, pendingFullRules?: true, sessionPromptBytes?: number } | null>}
  */
 export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
   let file;
@@ -151,10 +166,11 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
   let shaped = false;
   if (isJsonObject(record)) {
     const keys = Object.keys(record).sort();
-    const baseKeys = keys.filter((key) => key !== PENDING_FIELD);
+    const baseKeys = keys.filter((key) => !OPTIONAL_FIELDS.includes(key));
     shaped =
       baseKeys.join() === FIELDS.join() &&
       (!Object.hasOwn(record, PENDING_FIELD) || typeof record[PENDING_FIELD] === "boolean") &&
+      (!Object.hasOwn(record, BYTES_FIELD) || isByteSum(record[BYTES_FIELD])) &&
       record.version === 1 &&
       ROLES.includes(record.role) &&
       isUuid(record.sessionId) &&
@@ -175,6 +191,7 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
         role: record.role,
         sessionId: record.sessionId,
         ...(record.pendingFullRules === true ? { pendingFullRules: true } : {}),
+        ...(Object.hasOwn(record, BYTES_FIELD) ? { [BYTES_FIELD]: record[BYTES_FIELD] } : {}),
       }
     : null;
 }

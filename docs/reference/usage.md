@@ -356,7 +356,7 @@ On a worker or reviewer context-limit failure, the runtime clears that role sess
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 
-A fresh session starts a new sum, and so do a model or CLI change and a provider-safety switch. A replaced conversation holds only the prompts that reached the new conversation. The transcript role record and the role state store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` keep the sum. `--continue-from` keeps the stored value and refuses another value. The sum counts only a prompt that reached the agent adapter. A session that the bound starts, and whose first call reaches no adapter, is dropped: the earlier session and its sum stay.
+A fresh session starts a new sum, and so do a model or CLI change and a provider-safety switch. A replaced conversation holds only the prompts that reached the new conversation. The transcript role record, the role state, and the [session record](session-resume.md#session-resume-after-a-failed-turn) can store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` can keep the sum. `--continue-from` keeps the stored value and refuses another value. The sum counts only a prompt that reached the agent adapter. A session that the bound starts, and whose first call reaches no adapter, is dropped: the earlier session and its sum stay.
 
 ```json
 {

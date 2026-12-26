@@ -467,6 +467,9 @@ async function applySessionRecord(path, bytes, transcript) {
       sessionId: record.sessionId,
       sessionUnconfirmed: true,
       ...(record.pendingFullRules === true ? { pendingFullRules: true } : {}),
+      ...(record.sessionPromptBytes === undefined
+        ? {}
+        : { sessionPromptBytes: record.sessionPromptBytes }),
     };
   }
 }

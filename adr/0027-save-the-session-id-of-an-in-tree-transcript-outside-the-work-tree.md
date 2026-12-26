@@ -12,6 +12,8 @@ Partially superseded by [ADR 0255: Track role context use and recover from a con
 
 [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) partially supersedes this ADR for decision 7's record fields. The record adds `pendingFullRules` when the full rules are pending. The other parts of decision 7 and every other decision stay in force.
 
+[ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) partially supersedes this ADR for decision 7's record fields, as far as they do not list `sessionPromptBytes`. The record adds that field when the loop has a valid sum. The other parts of decision 7 and every other decision stay in force.
+
 ## Date
 
 2026-10-08
@@ -42,14 +44,14 @@ Two directions were weighed. The first exempts the transcript path from the chec
    - An orchestrator or reviewer turn with a transcript outside the work tree also writes the transcript file.
    - A transcript inside the work tree gets one write before the first turn, outside every mutation check. That write adds a top-level `runNonce`, a random UUID of this run. An orchestrator or reviewer first turn then writes a session record outside the tree. The mutation check has no exemption and no new parameter.
    - The record is the file `<tmpdir>/agent-loops/session-records/<key>.json`. The key is a digest of the identity of the transcript directory and the lowercase file name, so a case alias finds the same record.
-   - The record holds only `version`, `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, and `sessionUnconfirmed` (always `true`). It holds no task text and no other transcript content.
+   - The record holds only `version`, `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, and `sessionUnconfirmed` (always `true`). It holds no task text and no other transcript content. _As far as this list leaves out `sessionPromptBytes`, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)._
    - `transcriptSha256` is the digest of the transcript file that the loop wrote last. Every later transcript write changes it and removes the record. A removal that fails is harmless, because a changed digest makes the record stale.
    - `runNonce` is unique to the run. Two runs can have the same task, work tree, transcript path, and transcript bytes before the nonce. The nonce makes their records differ, so a record of one run never binds to another.
    - A rejected id removes the record. The loop never writes the transcript during the turn.
    - The loop decides "inside" by file identity (device and inode) along the ancestors of the real path and along the ancestors of the path as written. A case alias, a symlink, a directory inside a submodule, and a junction inside the tree all count as inside, whatever the target of the junction.
    - The record is untrusted input. `--continue-from` uses it only when every test passes:
      - The file is a small regular file of the current user.
-     - The file is valid JSON with exactly the fields above.
+     - The file is valid JSON with exactly the fields above. _As far as this rule refuses `sessionPromptBytes`, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)._
      - Each string field is a string of the right form. The role is the orchestrator or the reviewer. The id and the nonce are lowercase UUID strings. A value of another type, such as an array that holds a UUID, fails.
      - The key and `cwd` equal those of this transcript.
      - `runNonce` equals the `runNonce` of the transcript.
