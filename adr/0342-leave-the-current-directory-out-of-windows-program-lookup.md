@@ -52,6 +52,7 @@ Andro Marces
 ## Links
 
 - [Issue #2615: Do not start a same-named program from the current directory on Windows](https://github.com/andromarces/agent-loops/issues/2615)
+- [Pull request #2627](https://github.com/andromarces/agent-loops/pull/2627)
 - [ADR 0017: Run a test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0104: Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md)
 - [ADR 0208: Machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
