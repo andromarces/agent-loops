@@ -577,7 +577,7 @@ test("the runtime advisory reference states the left-out projects/ entry", async
 });
 
 // Usefulness: verifies issue #2620: the reference states where the recorded store is found, so a
-// parent knows which file a run below the work tree root reads.
+// parent knows which file the runtime reads.
 test("the runtime advisory reference states where the recorded store is found", async () => {
   const text = await readSectionText("runtime-advisory-fields.md");
   expectRuleInCopy(

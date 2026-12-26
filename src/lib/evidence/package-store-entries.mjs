@@ -61,8 +61,8 @@ function recordedStoreDir(text) {
 /**
  * Reads the recorded-store file below `cwd`, or, only when that file does not exist, the one below
  * the Git work tree root of `cwd`. No directory between them is read. Returns null when the file is
- * over the byte cap, or when `cwd` is the root and has none. Throws when a read fails, the root
- * included. The signal is checked before each call.
+ * over the byte cap, or when `cwd` is the root and has none. Throws on any other failure. No read
+ * starts after the signal aborts.
  */
 async function readRecord(cwd, signal) {
   const fileIn = (dir) => join(dir, "node_modules", ".modules.yaml");
@@ -86,10 +86,11 @@ async function readRecord(cwd, signal) {
  * store is recorded. The file is the one in `cwd`, which always wins when it exists, also when it
  * is unusable. Without it, the file is the one in the Git work tree root of `cwd` (see
  * `readRecord`). The root of the store is the parent of the recorded `storeDir`, which pnpm writes
- * as the version directory (`<root>/v11`). A missing, unreadable, oversized, malformed, or
- * store-less file, a path that is not absolute, or an unknown work tree root gives null. Throws
- * when the signal is aborted. The runtime does not predict which store a later install uses. The
- * result only names the recorded store, whatever selected it (config, the environment, or a flag).
+ * as the version directory (`<root>/v11`). A file missing from both places, an unreadable,
+ * oversized, malformed, or store-less file, a path that is not absolute, or a needed work tree root
+ * that is unknown gives null. A failure after the signal aborts is thrown. The runtime does not
+ * predict which store a later install uses. The result only names the recorded store, whatever
+ * selected it (config, the environment, or a flag).
  */
 // known-limit: an install into a store other than the recorded one gives no field, whatever
 // selected that store, and a work tree that never ran an install records none

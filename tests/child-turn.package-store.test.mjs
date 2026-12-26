@@ -446,8 +446,8 @@ describe("a run that starts below the work tree root", () => {
     expect(await snapshotPackageStore({ cwd: sub })).toBeNull();
   });
 
-  // Usefulness: verifies #2620 - a directory outside Git has no root to read, which is an unknown
-  // store and not a failed read, so it logs no warning.
+  // Usefulness: verifies #2620 - without the file in `cwd`, a directory outside Git has an unknown
+  // store, which logs no warning.
   test("gives null without a warning outside Git", async () => {
     rootIs(null);
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});

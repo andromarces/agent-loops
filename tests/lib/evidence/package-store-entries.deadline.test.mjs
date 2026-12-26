@@ -318,9 +318,9 @@ test("no call starts after a root read that passes the bound", async () => {
   expect(calls.rootSignal.aborted).toBe(true);
 });
 
-// Usefulness: verifies #2620 - when `cwd` is the work tree root, its absent file is opened once,
-// also when `git` prints an alias of `cwd` (a link here, as for `/var` or an 8.3 short path, and
-// another case on Windows).
+// Usefulness: verifies #2620 - when `cwd` is the work tree root, a lookup opens its absent file
+// once, also when `git` prints an alias of `cwd` (a link here, as for `/var` or an 8.3 short path,
+// and another case on Windows).
 test("opens the recorded store file once when cwd is the work tree root", async () => {
   await removePath(join(cwd, "node_modules"));
   const holder = await mkdtemp(join(tmpdir(), "package-store-alias-"));
