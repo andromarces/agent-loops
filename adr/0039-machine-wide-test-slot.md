@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0046](0046-default-the-test-slot-count-to-one.md): it replaces decision 3 (the default count). Partially superseded by [ADR 0104](0104-accept-a-test-slot-command-as-an-argument-vector.md): it adds an argument-vector form beside the one-argument shell-string command of decision 1. The one-string form, the `--slots` and `AGENT_LOOP_TEST_SLOTS` overrides, and every other decision hold.
+Partially superseded by [ADR 0046](0046-default-the-test-slot-count-to-one.md): it replaces decision 3 (the default count). Partially superseded by [ADR 0104](0104-accept-a-test-slot-command-as-an-argument-vector.md): it adds an argument-vector form beside the one-argument shell-string command of decision 1. Partially superseded by [ADR 0347](0347-keep-no-arrival-order-and-name-the-slot-holder.md): it replaces the part of decision 2 that limits the slot record and its held-slot read to those of `state-lock.mjs` as named there, and the sentence of decision 8 that no line holds the command text. In force: every other part of decisions 2 and 8, a wrapper logs no command text of its own, and the wait is not fair. The one-string form, the `--slots` and `AGENT_LOOP_TEST_SLOTS` overrides, and every other decision hold.
 
 ## Date
 
@@ -66,6 +66,7 @@ Andro Marces
 - [Issue #847](https://github.com/andromarces/agent-loops/issues/847)
 - [Issue #848](https://github.com/andromarces/agent-loops/issues/848)
 - [ADR 0046: Default the test slot count to one](0046-default-the-test-slot-count-to-one.md)
+- Superseded in part by [ADR 0347: Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md)
 - [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md)
 - [ADR 0017: Run a test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)

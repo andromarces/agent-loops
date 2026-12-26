@@ -8,7 +8,8 @@ import { readableErrorText } from "./error-message.mjs";
 import { logDebug, logInfo, logWarn } from "./log.mjs";
 import { ownerAlive, startTimeCache } from "./process-identity.mjs";
 import { slotsRoot } from "./root-pins.mjs";
-import { lockHeld, readLockOwner, tryStateLock } from "./state-lock.mjs";
+import { describeSlotMiss, slotCommandText } from "./slot-holder.mjs";
+import { readLockHolder, readLockOwner, tryStateLock } from "./state-lock.mjs";
 
 const DEFAULT_WAIT_SECONDS = 1800;
 // One slot on every host: 2 slots on a 16-CPU host gave 15 s test timeouts (ADR 0046).
@@ -69,19 +70,21 @@ export function testSlotOptions(
 
 // One pass under the short `acquire.lock`: counts the slot files held by live owners and, while
 // fewer than `slots` are held, takes the lowest free index (`tryStateLock` reclaims a dead
-// owner's file). Returns `{ index, lockFile, release, nonce }`, or null when the pass wins no slot.
-async function tryAcquireSlot(root, slots, cache) {
+// owner's file). Returns `{ slot, holder }`. `slot` is `{ index, lockFile, release, nonce }`, or
+// null when the pass wins no slot. `holder` is the `lastHolder` of the pass, or null when the pass
+// found the table lock busy.
+async function tryAcquireSlot(root, slots, cache, command) {
   const releaseTable = await tryStateLock(join(root, "acquire.lock"), {
     label: "Test slot table",
     noun: "test slot table",
   });
   if (!releaseTable) {
-    return null;
+    return { slot: null, holder: null };
   }
   const errors = [];
-  let slot = null;
+  let claim = { slot: null, holder: null };
   try {
-    slot = await claimSlot(root, slots, cache);
+    claim = await claimSlot(root, slots, cache, command);
   } catch (err) {
     errors.push(err);
   }
@@ -92,7 +95,7 @@ async function tryAcquireSlot(root, slots, cache) {
     // A slot taken under a table lock that fails to release is freed before the error
     // propagates, so the failure never leaks a held slot.
     try {
-      await slot?.release();
+      await claim.slot?.release();
     } catch (releaseErr) {
       errors.push(releaseErr);
     }
@@ -104,26 +107,41 @@ async function tryAcquireSlot(root, slots, cache) {
   if (errors.length === 1) {
     throw errors[0];
   }
-  return slot;
+  return claim;
 }
 
-// The indexes of the slot files that a live owner holds (`lockHeld`: an unreadable file counts, a
-// stale one does not). Throws when `root` cannot be read.
-async function heldSlotIndexes(root, cache) {
-  const held = new Set();
+// The slot files that a live owner holds, as index to owner record (`readLockHolder`: an
+// unreadable file counts with a null owner, a stale one does not). Throws when `root` cannot be
+// read.
+async function heldSlots(root, cache) {
+  const held = new Map();
   for (const entry of await readdir(root)) {
     const match = SLOT_FILE.exec(entry);
-    if (match && (await lockHeld(join(root, entry), cache))) {
-      held.add(Number(match[1]));
+    if (!match) {
+      continue;
+    }
+    const lock = await readLockHolder(join(root, entry), cache);
+    if (lock.held) {
+      held.set(Number(match[1]), lock.owner);
     }
   }
   return held;
 }
 
+// The held slot with the lowest index, with the count of the other held slots, or null for none.
+function lastHolder(held) {
+  if (held.size === 0) {
+    return null;
+  }
+  const index = Math.min(...held.keys());
+  return { index, owner: held.get(index), others: held.size - 1 };
+}
+
 // Counts the held slot files and, while fewer than `slots` are held, takes the lowest free index.
 // Runs under the table lock.
-async function claimSlot(root, slots, cache) {
-  const held = await heldSlotIndexes(root, cache);
+async function claimSlot(root, slots, cache, command) {
+  const held = await heldSlots(root, cache);
+  const holder = lastHolder(held);
   for (let index = 0; held.size < slots; index++) {
     if (held.has(index)) {
       continue;
@@ -132,36 +150,48 @@ async function claimSlot(root, slots, cache) {
     const release = await tryStateLock(lockFile, {
       label: `Test slot ${index}`,
       noun: "test slot",
+      command,
     });
     if (release) {
-      return { index, lockFile, release, nonce: release.nonce };
+      return { slot: { index, lockFile, release, nonce: release.nonce }, holder };
     }
-    held.add(index);
+    held.set(index, null);
   }
-  return null;
+  return { slot: null, holder };
 }
 
 // Polls `tryAcquireSlot` until `waitMs` ends. A slot won at or after the bound, for example by a
 // pass that a stale reclaim slowed, is freed unused. A `waitMs` of 0 is one pass with no bound
 // check. Returns the slot, or null at the bound or on an abort. The caller starts the command
-// with no further await, so the bound check is the last step before the start.
-async function acquireSlot({ root, slots, waitMs, signal }) {
-  const deadline = Date.now() + waitMs;
+// with no further await, so the bound check is the last step before the start. At the bound, and
+// never on an abort, `onMiss` gets the `describeSlotMiss` text. It names the holder of the latest
+// pass that saw one, a pass that won a slot too late included, or else `seen`.
+async function acquireSlot({ root, slots, waitMs, signal, command, seen, onMiss }) {
+  const startedAt = Date.now();
+  const deadline = startedAt + waitMs;
   // One cache for this wait, so each slot owner's start time is probed once per age window.
   const cache = startTimeCache();
   let waiting = false;
+  let lastSeen = seen;
+  const miss = () => {
+    if (!signal.aborted) {
+      onMiss?.(describeSlotMiss(lastSeen, Date.now() - startedAt));
+    }
+    return null;
+  };
   for (;;) {
-    const slot = await tryAcquireSlot(root, slots, cache);
+    const { slot, holder } = await tryAcquireSlot(root, slots, cache, command);
+    lastSeen = holder ?? lastSeen;
     if (slot && ((waitMs > 0 && Date.now() >= deadline) || signal.aborted)) {
       await slot.release();
-      return null;
+      return miss();
     }
     if (slot) {
       return slot;
     }
     const left = deadline - Date.now();
     if (left <= 0 || signal.aborted) {
-      return null;
+      return miss();
     }
     if (!waiting) {
       waiting = true;
@@ -175,14 +205,15 @@ async function acquireSlot({ root, slots, waitMs, signal }) {
   }
 }
 
-// True when any slot file under `root` is held by a live owner. A missing directory holds none.
-// Reads only, with no table lock, so a slot taken right after the read is not seen.
-async function anySlotHeld(root) {
+// The `lastHolder` of the slot files under `root`, null when no live owner holds one or the
+// directory is missing. Reads only, with no table lock, so a slot taken right after the read is not
+// seen.
+async function seenHolder(root) {
   try {
-    return (await heldSlotIndexes(root)).size > 0;
+    return lastHolder(await heldSlots(root));
   } catch (err) {
     if (err?.code === "ENOENT") {
-      return false;
+      return null;
     }
     throw err;
   }
@@ -209,9 +240,19 @@ async function heldByParent(marker) {
  * in the slot of the parent. Resolves null at the wait bound or on an abort of `signal`, with no
  * slot held. Throws when the slot directory cannot be used. With `ifHeld` and no slot held by a
  * live owner, resolves `{ env: undefined, nested: false, release }` with no slot taken, so the
- * command runs directly (ADR 0044).
+ * command runs directly (ADR 0044). `command` and `args` name what the slot runs, and the slot
+ * record holds them as `slotCommandText`. At the wait bound, `onMiss` gets the text that names the
+ * wait and the last holder seen, or says that none was seen (ADR 0347).
  */
-export async function holdTestSlot({ slots, waitSeconds, signal, ifHeld = false }) {
+export async function holdTestSlot({
+  slots,
+  waitSeconds,
+  signal,
+  ifHeld = false,
+  command,
+  args,
+  onMiss,
+}) {
   const marker = process.env[HELD_ENV];
   if (marker && (await heldByParent(marker))) {
     logDebug("a parent wrapper holds a test slot; running the command directly");
@@ -220,11 +261,20 @@ export async function holdTestSlot({ slots, waitSeconds, signal, ifHeld = false 
   if (marker) {
     logWarn(`ignoring ${HELD_ENV}: it names no test slot that a live wrapper holds`);
   }
-  if (ifHeld && !(await anySlotHeld(slotsRoot()))) {
+  const seen = ifHeld ? await seenHolder(slotsRoot()) : null;
+  if (ifHeld && !seen) {
     logInfo("no test slot is held; running the command directly");
     return { env: undefined, nested: false, release: async () => {} };
   }
-  const slot = await acquireSlot({ root: slotsRoot(), slots, waitMs: waitSeconds * 1000, signal });
+  const slot = await acquireSlot({
+    root: slotsRoot(),
+    slots,
+    waitMs: waitSeconds * 1000,
+    signal,
+    command: slotCommandText(command, args) || undefined,
+    seen,
+    onMiss,
+  });
   if (slot === null) {
     return null;
   }

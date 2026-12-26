@@ -1,0 +1,374 @@
+// The holder of a test slot as text (ADR 0347): the command that its slot record holds, and the
+// line that a waiter reports when it wins no slot.
+import { homedir } from "node:os";
+import { oneLine } from "./error-message.mjs";
+import { redactAndClean, redactEnvSecrets } from "./redact.mjs";
+
+const MAX_COMMAND_CHARS = 200;
+
+// The inline assignments that lose their value: `NAME=value` or `NAME+=value`, where the character
+// before NAME is not a letter, a digit, `_`, `-`, or `.`, and PowerShell `$env:NAME = value`. An
+// assignment that a file, an expansion, or program code builds does not count, because the text
+// alone cannot identify it.
+const ASSIGNMENT =
+  /\$[Ee][Nn][Vv]:[A-Za-z_]\w*[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=/gu;
+// Each shell family: its names, its command flag, a flag of its own, and the options that take one
+// separate argument. Any other word before the command flag means that no script follows.
+const SHELLS = [
+  {
+    names: "sh|bash|dash|zsh|ksh",
+    command: /^-(?![A-Za-z]*[oO])[A-Za-z]*c[A-Za-z]*$/,
+    flag: /^(?:[-+][A-Za-z]+|--[\w-]+)$/,
+    valued: /^(?:[-+][A-Za-z]*[oO]|--rcfile|--init-file)$/,
+  },
+  {
+    names: "powershell|pwsh",
+    command: /^(?:--?|\/)(?:c|command|cwa|commandwithargs)$/i,
+    // `-File` ends the options.
+    flag: /^(?:--?|\/)(?!(?:f|file)$)[a-z]+$/i,
+    valued:
+      /^(?:--?|\/)(?:wd|workingdirectory|ex|ep|executionpolicy|o|of|outputformat|inp|if|inputformat|w|windowstyle|config|configurationname|configurationfile|custompipename|settings|settingsfile|e|ec|encodedcommand|v|version|psconsolefile)$/i,
+    // The words after the command flag are one script.
+    joins: true,
+  },
+  { names: "cmd", command: /^\/[ck]$/i, flag: /^\/[a-z](?::\w+)?$/i },
+].map((shell) => ({ ...shell, name: new RegExp(`^(?:${shell.names})(?:\\.exe)?$`, "i") }));
+// A shell name in a shell text, a path or a quoted path included.
+const SHELL_IN_TEXT = new RegExp(
+  `(?<![^\\s"'\\\\/;&|(])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)["']?(?=\\s)`,
+  "gi",
+);
+// The next word of a shell text, quoted parts included. An operator or a lone quote is its own word.
+const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
+const SPACE = /\s+/y;
+const SET_PREFIX = /(?:^|[\s&|()@"'])set\s+$/i;
+const PREFIX_CHARS = 200;
+// What can follow the quote that closes a script, a value, and a `set "NAME=value"`.
+const SCRIPT_CLOSED = /^(?:$|[\s;&|<>)])/;
+const CLOSED = /^(?:$|[\s;&|<>)]|["'](?=$|[\s;&|<>)]))/;
+const SET_CLOSED = /^["']?[^\S\r\n]*(?:$|[&|)\r\n])/;
+
+const before = (text, end) => text.slice(Math.max(0, end - PREFIX_CHARS), end);
+
+const shellOf = (word) => SHELLS.find((shell) => shell.name.test(word.split(/[\\/]/).at(-1)));
+
+// The position of the command flag of `shell` in `words`, the `[position, word]` pairs that follow
+// the shell name, or null. Only options of the shell can stand before that flag. `walked` holds the
+// positions that an earlier call for the same shell passed, so their result is already known.
+function commandFlag(shell, words, walked = new Set()) {
+  let isValue = false;
+  for (const [at, word] of words) {
+    if (isValue) {
+      if (/^[;&|<>()"']$/.test(word)) return null;
+      isValue = false;
+    } else if (shell.valued?.test(word)) isValue = true;
+    else if (shell.command.test(word)) return at;
+    else if (!shell.flag.test(word)) return null;
+    if (!isValue) {
+      if (walked.has(at)) return null;
+      walked.add(at);
+    }
+  }
+  return null;
+}
+
+// The words of a shell text from `from`, each with the position after it.
+function* wordsFrom(text, from) {
+  WORD.lastIndex = from;
+  for (const match of text.matchAll(WORD)) yield [match.index + match[0].length, match[1]];
+}
+
+// The positions of a shell text where the script of a known shell starts.
+function scriptStarts(text) {
+  const starts = new Set();
+  const walked = new Map(SHELLS.map((shell) => [shell, new Set()]));
+  for (const match of text.matchAll(SHELL_IN_TEXT)) {
+    const from = match.index + match[0].length;
+    const shell = shellOf(match[1]);
+    const flagEnd = commandFlag(shell, wordsFrom(text, from), walked.get(shell));
+    if (flagEnd === null) continue;
+    SPACE.lastIndex = flagEnd;
+    if (SPACE.test(text)) starts.add(SPACE.lastIndex);
+  }
+  return starts;
+}
+
+// For each position of a shell text: `open` holds the quote around it as `{ mark, at }`, or null,
+// and `script` holds the quote that opens the shell script around it, or "". A script quote does not
+// count as open, so the script reads as shell text.
+function shellQuotes(text) {
+  const open = [];
+  const script = [];
+  const starts = scriptStarts(text);
+  let quote = null;
+  let outer = "";
+  for (const match of text.matchAll(/\\["']|[\s\S]/g)) {
+    const [token] = match;
+    for (let i = 0; i < token.length; i++) {
+      open.push(quote);
+      script.push(outer);
+    }
+    if (quote) {
+      if (token === quote.mark) quote = null;
+    } else if (token === outer && SCRIPT_CLOSED.test(text.slice(match.index + token.length))) {
+      outer = "";
+    } else if (/["']$/.test(token)) {
+      if (!outer && starts.has(match.index)) outer = token;
+      else quote = { mark: token, at: match.index };
+    }
+  }
+  return { open, script };
+}
+
+// The end of a value inside an open quote: the closing quote, or the end of the text when that
+// quote is in doubt.
+function quotedEnd(text, from, mark, closed) {
+  const close = text.indexOf(mark, from);
+  const sure =
+    close >= 0 && !/[\\^`]/.test(text[close - 1]) && closed.test(text.slice(close + mark.length));
+  return sure ? close : text.length;
+}
+
+// The end of an unquoted value: the first space or operator outside quotes, or the quote that closes
+// the script. It is the end of the text when an escape, an expansion, a bracket, or an open quote
+// puts that end in doubt.
+function wordEnd(text, from, script) {
+  for (let i = from; i < text.length; i++) {
+    const char = text[i];
+    if (/[\s;&|<>)]/.test(char)) return i;
+    if (script && text.startsWith(script, i)) {
+      if (SCRIPT_CLOSED.test(text.slice(i + script.length))) return i;
+    }
+    if (char === '"' || char === "'") {
+      const close = text.indexOf(char, i + 1);
+      if (close < 0 || /[\\^`]/.test(text[close - 1])) break;
+      if (/\$\(|`/.test(text.slice(i + 1, close))) break;
+      i = close;
+    } else if (/[`({]/.test(char)) {
+      break;
+    } else if (/[\\^]/.test(char) && /[\s"'`;&|<>()]/.test(text[i + 1] ?? "")) {
+      break;
+    }
+  }
+  return text.length;
+}
+
+// cmd.exe `set` takes the value up to the next operator outside double quotes, spaces included.
+function setEnd(text, from) {
+  let quoted = false;
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === '"') quoted = !quoted;
+    else if (!quoted && text[i] === "^") break;
+    else if (!quoted && /[&|\r\n]/.test(text[i])) return i;
+  }
+  return text.length;
+}
+
+// Keeps the name of each `ASSIGNMENT` match and drops its value. A `raw` text is a vector argument
+// that is no script: no shell reads it, so an unquoted value runs to its end. `openSet` is true when
+// a `set` value reaches the end of the text, so that the words after it belong to the value too.
+function dropAssignedValues(text, raw) {
+  const { open, script } = shellQuotes(text);
+  let out = "";
+  let done = 0;
+  let openSet = false;
+  for (const match of text.matchAll(ASSIGNMENT)) {
+    if (match.index < done) continue;
+    const from = match.index + match[0].length;
+    const quote = open[match.index];
+    let end;
+    if (quote) {
+      const closed = SET_PREFIX.test(before(text, quote.at)) ? SET_CLOSED : CLOSED;
+      end = quotedEnd(text, from, quote.mark, closed);
+    } else if (raw) {
+      end = text.length;
+    } else if (SET_PREFIX.test(before(text, match.index))) {
+      end = setEnd(text, from);
+      openSet ||= end === text.length;
+    } else {
+      end = wordEnd(text, from, script[match.index]);
+    }
+    if (end > from) {
+      out += `${text.slice(done, from)}...`;
+      done = end;
+    }
+  }
+  return { text: out + text.slice(done), openSet };
+}
+
+// The home paths that become `~`: the home directory of the current user in either slash form and
+// in the Git Bash drive form, and `<drive>:\Users\<name>`, `/<drive>/Users/<name>`,
+// `/Users/<name>`, and `/home/<name>`. A path outside these shapes does not count, because the text
+// alone cannot identify it.
+
+// The end of a path segment, so a home never matches the start of a longer name.
+const SEGMENT_END = "(?=$|[\\\\/\\s\"'`;:,&|<>()=\\]}\\[{*?])";
+
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The pattern of one home directory. A home with a drive matches in any case. Null for a file system
+// root and for a relative path.
+function homePattern(home) {
+  const segments = home.split(/[\\/]+/).filter(Boolean);
+  const drive = /^[A-Za-z]:$/.test(segments[0] ?? "") ? segments.shift()[0] : "";
+  if (segments.length === 0 || (!drive && !/^[\\/]/.test(home))) return null;
+  const path = segments.map(escapePattern).join("[\\\\/]+");
+  const root = drive
+    ? `(?:${drive}:|(?<![\\\\/])[\\\\/]+${drive})[\\\\/]+`
+    : "(?<![\\\\/])[\\\\/]+";
+  const flags = drive || process.platform === "win32" ? "gi" : "g";
+  return new RegExp(`${root}${path}${SEGMENT_END}`, flags);
+}
+
+// A path with no drive letter and colon starts only at a delimiter or after a short flag, so a
+// relative path such as `tests/home/x` stays whole.
+const PATH_START = "(?<=^|[\\s\"'`=:;,(<>&|\\[{@]|(?:^|\\s)-[A-Za-z])";
+// Each user directory shape up to the user name.
+const USER_PREFIXES = [
+  /[A-Za-z]:[\\/]+users[\\/]+/gi,
+  new RegExp(`${PATH_START}[\\\\/]+[A-Za-z][\\\\/]+users[\\\\/]+`, "gi"),
+  new RegExp(`${PATH_START}[\\\\/]+Users[\\\\/]+`, "g"),
+  new RegExp(`${PATH_START}/+home/+`, "g"),
+];
+
+// The user name that starts at a position: in a `raw` text up to a slash, inside quotes up to a
+// slash or the matching quote, and else up to a slash, white space, a quote, or an operator.
+function namePattern(raw, quote) {
+  if (raw) return /[^\\/]+/y;
+  if (quote) return new RegExp(`[^\\\\/${quote.mark.at(-1)}]+`, "y");
+  return /[^\\/\s"'`;&|<>()]+/y;
+}
+
+// The `[start, end)` ranges of the home paths in `text`, sorted by start.
+function homeRanges(text, raw) {
+  const ranges = [homedir(), process.env.HOME, process.env.USERPROFILE]
+    .filter(Boolean)
+    .map(homePattern)
+    .filter(Boolean)
+    .flatMap((pattern) => [...text.matchAll(pattern)])
+    .map((match) => [match.index, match.index + match[0].length]);
+  const { open } = shellQuotes(text);
+  for (const match of USER_PREFIXES.flatMap((pattern) => [...text.matchAll(pattern)])) {
+    const name = namePattern(raw, open[match.index]);
+    name.lastIndex = match.index + match[0].length;
+    if (name.test(text)) ranges.push([match.index, name.lastIndex]);
+  }
+  return ranges.sort((a, b) => a[0] - b[0]);
+}
+
+// Replaces the ranges of `homeRanges` with `~`. Overlapping ranges become one.
+function replaceHomes(text, raw) {
+  let out = "";
+  let done = 0;
+  for (const [start, end] of homeRanges(text, raw)) {
+    if (start >= done) out += `${text.slice(done, start)}~`;
+    done = Math.max(done, end);
+  }
+  return out + text.slice(done);
+}
+
+// The vector words that are the script of a known shell, as a map from index to shell.
+function vectorScripts(words) {
+  const scripts = new Map();
+  for (const [at, word] of words.entries()) {
+    const shell = shellOf(word);
+    if (!shell) continue;
+    const flag = commandFlag(shell, words.slice(at + 1).entries());
+    if (flag !== null) scripts.set(at + flag + 2, shell);
+  }
+  return scripts;
+}
+
+const quoted = (text) =>
+  /\s/.test(text) || text === "" ? `"${text.replaceAll('"', '\\"')}"` : text;
+
+// One readable line for an argument vector. The assignment and home path rules run on each argument
+// before the join quotes it, so no added quote reaches them.
+function vectorLine(command, args) {
+  const words = [command, ...args].map((arg) => redactAndClean(String(arg)));
+  const scripts = vectorScripts(words);
+  const parts = [];
+  let inSet = false;
+  for (const [index, word] of words.entries()) {
+    // The words after an open `set` value belong to it, up to an operator.
+    if (inSet && !/^[&|]+$/.test(word)) continue;
+    const shell = scripts.get(index);
+    // A PowerShell script in several words: all that follows the first assignment drops.
+    if (shell?.joins && index < words.length - 1) {
+      const joined = words
+        .slice(index)
+        .map((part, offset) => replaceHomes(part, offset > 0))
+        .join(" ");
+      const first = joined.matchAll(ASSIGNMENT).next().value;
+      if (first) {
+        parts.push(quoted(`${joined.slice(0, first.index + first[0].length)}...`));
+        break;
+      }
+    }
+    const raw = !shell;
+    const dropped = dropAssignedValues(word, raw);
+    inSet = dropped.openSet || (/^set$/i.test(words[index - 1] ?? "") && word.includes("="));
+    parts.push(quoted(replaceHomes(dropped.text, raw)));
+  }
+  return parts.join(" ");
+}
+
+const shellLine = (command) =>
+  replaceHomes(dropAssignedValues(redactAndClean(command), false).text, false);
+
+// One line with no control character, the redaction of this process (ADR 0017), and at most
+// `MAX_COMMAND_CHARS` characters plus `...`. It parses nothing, and a text that already has this form
+// stays unchanged when there is no value to redact.
+function boundedLine(text) {
+  // A newline and a tab become a space. The other control characters leave no space behind.
+  const flat = oneLine(redactAndClean(text).replace(/(?![\n\t])\p{Cc}/gu, ""));
+  // A removed character can join the text around it into a value.
+  const safe = redactAndClean(flat);
+  const cutBefore = safe.length <= MAX_COMMAND_CHARS + 3 && safe.endsWith("...");
+  if (safe.length <= MAX_COMMAND_CHARS || cutBefore) return safe;
+  // The cut and the ellipsis can form a value, so the cut text is redacted again.
+  const cut = safe.slice(0, MAX_COMMAND_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+  return redactEnvSecrets(`${cut}...`, undefined, { shrink: true });
+}
+
+// The text that `make` returns, or an empty string when it throws.
+function textOrEmpty(make) {
+  try {
+    return make();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The command of a slot holder as the text to store: one line of at most 200 characters plus `...`,
+ * with no control character. It applies the redaction of ADR 0017 (a secret-named value of 8
+ * characters or more), and the assignment and home path rules within the bounds above. Never
+ * throws; a command that is no string or cannot be processed gives an empty string.
+ */
+export function slotCommandText(command, args) {
+  if (typeof command !== "string") return "";
+  return textOrEmpty(() =>
+    boundedLine(args === undefined ? shellLine(command) : vectorLine(command, args)),
+  );
+}
+
+/**
+ * The report of one missed slot: the measured wait, and the holder that the wait last saw.
+ * `holder` is `{ index, owner, others }` with a null `owner` for an unreadable record, or null
+ * when no pass saw a holder. The stored command is not parsed again: the writer of the record
+ * already applied the rules of `slotCommandText`.
+ */
+export function describeSlotMiss(holder, waitedMs) {
+  const waited = `waited ${(waitedMs / 1000).toFixed(1)}s`;
+  if (holder === null) return `${waited}; no holder was seen`;
+  const { index, owner, others } = holder;
+  const more = others > 0 ? ` (and ${others} other held slot${others > 1 ? "s" : ""})` : "";
+  const seen = `${waited}; last seen holder: slot ${index}${more}`;
+  if (owner === null) return `${seen}, unreadable record`;
+  const stored = owner.command;
+  const command = typeof stored === "string" ? textOrEmpty(() => boundedLine(stored)) : "";
+  return command
+    ? `${seen}, pid ${owner.pid}, command: ${command}`
+    : `${seen}, pid ${owner.pid} (no command in its record)`;
+}

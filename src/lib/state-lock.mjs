@@ -87,11 +87,12 @@ async function requireLockParent(lockFile) {
  * (with `lockParentMissing: true`), so the caller can tell that the locked resource is gone. Every
  * other caller keeps the default. `onStaleRemoving` receives the stale owner's
  * `{ pid, startTime, nonce }`, with nulls for an owner that cannot be parsed, before the removal
- * attempt; a throw from it is ignored so the acquisition stands.
+ * attempt; a throw from it is ignored so the acquisition stands. A `command` is written into the
+ * owner record of this lock (ADR 0347), and never into a stale-removal claim.
  */
 export async function tryStateLock(
   lockFile,
-  { label = "State", noun = "state", createParent = true, onStaleRemoving } = {},
+  { label = "State", noun = "state", createParent = true, onStaleRemoving, command } = {},
 ) {
   if (createParent) {
     await mkdir(dirname(lockFile), { recursive: true });
@@ -100,7 +101,7 @@ export async function tryStateLock(
   }
   let nonce;
   try {
-    nonce = await acquireLock(lockFile, { label, noun, onStaleRemoving });
+    nonce = await acquireLock(lockFile, { label, noun, onStaleRemoving, command });
   } catch (err) {
     if (err?.lockBusy) {
       return null;
@@ -118,14 +119,23 @@ export async function tryStateLock(
  * across the passes of one wait.
  */
 export async function lockHeld(lockFile, cache) {
+  return (await readLockHolder(lockFile, cache)).held;
+}
+
+/**
+ * `lockHeld` with the owner record of the same read: `{ held, owner }`, where `owner` is null for
+ * a record that cannot be read or parsed.
+ */
+export async function readLockHolder(lockFile, cache) {
   let text;
   try {
     text = await readFile(lockFile, "utf8");
   } catch (err) {
-    return err?.code !== "ENOENT";
+    return { held: err?.code !== "ENOENT", owner: null };
   }
   const owner = parseLockOwner(text);
-  return owner ? ownerAlive(owner, cache) : !(await ownerless(lockFile));
+  const held = owner ? await ownerAlive(owner, cache) : !(await ownerless(lockFile));
+  return { held, owner };
 }
 
 /** The parsed owner record of `lockFile`, or null when it is missing or unparseable. */
@@ -165,9 +175,10 @@ async function acquireLock(
     depth = 0,
     rootLockFile = lockFile,
     onStaleRemoving,
+    command,
   } = {},
 ) {
-  const nonce = await createLock(lockFile);
+  const nonce = await createLock(lockFile, command);
   if (nonce !== null) {
     await pruneLockDirectory(lockFile, label, depth);
     return nonce;
@@ -212,7 +223,15 @@ async function acquireLock(
     rootLockFile,
     beforeUnlink: () => onStaleRemoving?.(staleOwner),
   });
-  return acquireLock(lockFile, { retry: false, label, noun, depth, rootLockFile, onStaleRemoving });
+  return acquireLock(lockFile, {
+    retry: false,
+    label,
+    noun,
+    depth,
+    rootLockFile,
+    onStaleRemoving,
+    command,
+  });
 }
 
 // Path of the claim that guards the removal of the file that holds `staleText`.
@@ -457,7 +476,7 @@ async function pruneOrphanClaims(lockFile, label, entries) {
 // means a contender won and the owner is readable the instant the lock exists. On a filesystem with no hard links, an exclusive create
 // and write keeps the lock usable at the cost of that window. Returns the nonce of
 // the content written, or null only when another owner already holds the lock.
-async function createLock(lockFile) {
+async function createLock(lockFile, command) {
   // The nonce makes every acquisition's content unique, so a re-read that matches
   // the stale content can only be the same file, never a later owner. A
   // lock written without one by an older version parses the same way.
@@ -467,6 +486,7 @@ async function createLock(lockFile) {
     startedAt: new Date().toISOString(),
     startTime: await ownRecordedStartTime(),
     nonce,
+    command,
   });
   const tempFile = `${lockFile}.${process.pid}.${LOCK_TEMP_TOKEN}.${lockTempCounter++}.tmp`;
   // The write is inside the guard because it creates the temp file: a write cut
