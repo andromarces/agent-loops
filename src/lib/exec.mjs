@@ -601,13 +601,13 @@ export async function exec(command, args = [], options = {}) {
 }
 
 /**
- * Runs `command` and returns the execa result: the caller reads `exitCode`, `timedOut`,
- * `isCanceled`, and the output. No nonzero exit, timeout, or cancel throws. `timeoutMs` and
- * `signal` kill the child on every platform: SIGTERM then SIGKILL after 1 s on POSIX,
- * `taskkill /T /F` on Windows. `windowsEndLabel` runs the Windows turn end step before that kill,
- * and without `killBound` the first trigger then names `timedOut` and `isCanceled` (ADR 0367).
- * With `killBound`, `killAfterStep(killSignal)` on the returned subprocess sends the caller's own
- * kill after that step. `settleWithin` and the step log about the child, never its output, so a
+ * Returns the execa result of `command`, never throwing for a nonzero exit, timeout, or cancel: read
+ * `exitCode`, `timedOut`, `isCanceled`, and the output. `timeoutMs` and `signal` kill the child on
+ * every platform: SIGTERM then SIGKILL after 1 s on POSIX, `taskkill /T /F` on Windows.
+ * `windowsEndLabel` runs the Windows turn end step before that kill (ADR 0367). Without `killBound`,
+ * the first trigger then names `timedOut` and `isCanceled` only if the step ran or execa reports the
+ * abort. With `killBound`, `killAfterStep(killSignal)` on the returned subprocess sends the caller's
+ * own kill after that step. `settleWithin` and the step log about the child, never its output, so a
  * caller that reads sensitive output controls what is logged of it.
  * @param {string} command
  * @param {string[]} args
@@ -635,7 +635,8 @@ export function execBounded(
   // Other keys of the options pass to execa, such as `stripFinalNewline`.
   const options = { cwd, reject: false, cleanup: true, killDescendants: true, ...execaOptions };
   // `killBound` arms the give-up bound for a caller that sends its own kill. Its values reach
-  // `settleWithin` and never execa. The caller's own SIGKILL is then the only kill.
+  // `settleWithin` and never execa. The caller's SIGKILL is then the only kill, except that the step
+  // of `windowsEndLabel` on Windows also runs `taskkill` and ends held processes.
   const bound = {
     timeoutMs: killBound?.timeoutMs ?? timeoutMs,
     signal: killBound?.signal ?? signal,
@@ -689,7 +690,7 @@ export function execBounded(
     let timer;
     let onAbort;
     if (controller) {
-      // The first trigger names the result, whatever the child state, and disarms the other one.
+      // Only the first trigger can name the result, whatever the child state. It disarms the other.
       const end = (trigger) => {
         first = trigger;
         clearTimeout(timer);
@@ -703,7 +704,7 @@ export function execBounded(
       }
     }
     // The call settles only after the step, so no caller runs beside a step that still ends
-    // processes. The step can end the child before execa sees the abort, so the trigger decides.
+    // processes.
     settled = settled
       .finally(async () => {
         clearTimeout(timer);
@@ -711,7 +712,10 @@ export function execBounded(
         await windows.step;
       })
       .then((result) => {
-        if (first) {
+        // The step can end the shell before execa sees the abort, so the trigger names that result.
+        // With no step, it does so only when execa reports the abort. Otherwise the shell ended
+        // first, and the flags of execa and `settleWithin` stay.
+        if (first && (windows.step || result.isCanceled)) {
           result.timedOut = first === "timeout";
           result.isCanceled = first === "cancel";
         }

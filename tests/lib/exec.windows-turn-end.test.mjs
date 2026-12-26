@@ -1,4 +1,8 @@
+import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough, Writable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 
 vi.mock("execa", () => ({ execa: vi.fn() }));
@@ -11,6 +15,9 @@ import { execa } from "execa";
 import { exec, execBounded, KILL_GRACE_MS } from "../../src/lib/exec.mjs";
 import { cancelOnSigInt, forceCancelSignal, ownForceCancel } from "../../src/lib/sigint.mjs";
 import { endWindowsTurn, TURN_END_DEADLINE_MS } from "../../src/lib/windows-turn-end.mjs";
+
+// The installed execa, loaded before a test stubs the platform.
+const { execa: installedExeca } = await vi.importActual("execa");
 
 const platform = process.platform;
 beforeEach(() => Object.defineProperty(process, "platform", { value: "win32" }));
@@ -178,13 +185,13 @@ test.each(["win32", "linux"])("hands a null forceKillAfterDelay to execa on %s",
 const bounded = (options) =>
   execBounded("cmd.exe", [], { windowsEndLabel: "setup command", ...options });
 
-// Requirement: a bounded call names its result by the trigger and settles after the step, which execa alone cannot do.
+// Requirement: a bounded call settles after its step, which execa alone cannot do, and aborts execa after it.
 test.each([
   // The step ends the child before execa sees the abort.
   ["cancel", { isCanceled: true, timedOut: false }, { exitCode: 1, isCanceled: false }],
   // The result of execa reports the abort of its own signal as a cancel.
   ["timeout", { isCanceled: false, timedOut: true }, { exitCode: 1, isCanceled: true }],
-])("classifies a bounded call by its %s after the step ends", async (kind, fields, raw) => {
+])("settles a bounded call at its %s after the step ends", async (kind, fields, raw) => {
   vi.useFakeTimers();
   const { state, finish } = child();
   const step = Promise.withResolvers();
@@ -289,7 +296,7 @@ test.each([
   expect(execa).not.toHaveBeenCalled();
 });
 
-// Requirement: forced cleanup calls `kill` itself, so no step delays or swallows that kill.
+// Requirement: a `killBound` call keeps `kill` immediate, and the step leaves its result flags alone.
 test("keeps `kill` immediate beside the step of a `killBound` call", async () => {
   const { kill, finish } = child();
   const step = Promise.withResolvers();
@@ -304,8 +311,9 @@ test("keeps `kill` immediate beside the step of a `killBound` call", async () =>
   outcome.kill("SIGTERM");
   expect(kill.mock.calls).toEqual([[], ["SIGTERM"]]);
   step.resolve();
-  finish({ exitCode: 1 });
-  await outcome;
+  // The flag of a give-up of `settleWithin`, which no trigger of this call replaces.
+  finish({ exitCode: 1, timedOut: true });
+  expect(await outcome).toMatchObject({ timedOut: true });
   expect(kill.mock.calls).toEqual([[], ["SIGTERM"], ["SIGKILL"]]);
 });
 
@@ -328,25 +336,120 @@ test("runs the bounded kill at once when the forced signal aborts during the ste
   await outcome;
 });
 
-// Requirement: the first trigger of a bounded call decides its result, for a live and an exited child.
-test.each([
-  ["live", "cancel", { isCanceled: true, timedOut: false }],
-  ["live", "timeout", { isCanceled: false, timedOut: true }],
-  ["exited", "cancel", { isCanceled: true, timedOut: false }],
-  ["exited", "timeout", { isCanceled: false, timedOut: true }],
-])(
-  "names a bounded call of the %s child by its first trigger, a %s",
-  async (life, first, fields) => {
-    vi.useFakeTimers();
-    const { node, finish } = child();
-    endWindowsTurn.mockResolvedValueOnce();
-    if (life === "exited") node.exitCode = 0;
-    const controller = new AbortController();
-    const outcome = bounded({ timeoutMs: 5000, signal: controller.signal });
-    if (first === "cancel") controller.abort();
-    await vi.advanceTimersByTimeAsync(5000);
-    controller.abort();
-    finish({ exitCode: 0, timedOut: false, isCanceled: false });
-    expect(await outcome).toMatchObject(fields);
+// A shell with no process for the installed execa. `end` leaves its output held until `close`.
+function shell(pid) {
+  const node = Object.assign(new EventEmitter(), {
+    pid,
+    exitCode: null,
+    signalCode: null,
+    stdin: new Writable({ write: (_chunk, _encoding, done) => done() }),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  });
+  node.stdio = [node.stdin, node.stdout, node.stderr];
+  node.close = () => {
+    node.stdout.end();
+    node.stderr.end();
+  };
+  node.end = (exitCode, signalCode = null) => {
+    if (node.exitCode !== null || node.signalCode !== null) return false;
+    Object.assign(node, { exitCode, signalCode });
+    node.stdin.end();
+    node.emit("exit", exitCode, signalCode);
+    return true;
+  };
+  node.kill = () => node.end(1);
+  return node;
+}
+
+const SHELL_EVENTS = {
+  "exit 0": (node) => node.end(0),
+  "exit 7": (node) => node.end(7),
+  signal: (node) => node.end(null, "SIGSEGV"),
+  close: (node) => node.close(),
+  fail: (node) => {
+    node.exitCode = -2;
+    node.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }));
+    node.stdin.end();
+    node.close();
   },
-);
+};
+const TIMED_OUT = { timedOut: true, isCanceled: false };
+const CANCELED = { timedOut: false, isCanceled: true };
+const NEITHER = { timedOut: false, isCanceled: false };
+
+// Requirement: a setup command reports the flags, exit code, and stderr of execa for each event order.
+test.each([
+  [["exit 0", "timeout"], TIMED_OUT, 0],
+  [["exit 0", "cancel"], CANCELED, 0],
+  [["exit 7", "timeout"], NEITHER, 7],
+  [["exit 7", "cancel"], NEITHER, 7],
+  [["signal", "timeout"], NEITHER, undefined],
+  [["signal", "cancel"], NEITHER, undefined],
+  [["exit 0", "cancel", "timeout"], CANCELED, 0],
+  [["exit 0", "timeout", "cancel"], TIMED_OUT, 0],
+  [["exit 0", "close", "cancel"], NEITHER, 0],
+  [["exit 7", "close", "timeout"], NEITHER, 7],
+  [["timeout"], TIMED_OUT, 1],
+  [["cancel"], CANCELED, 1],
+  [["cancel", "timeout"], CANCELED, 1],
+  [["timeout", "cancel"], TIMED_OUT, 1],
+  [["fail", "timeout"], NEITHER, undefined],
+  [["fail", "cancel"], NEITHER, undefined],
+  [["cancel", "fail"], CANCELED, undefined],
+])("reports %j of a bounded call as execa alone does", async (events, flags, exitCode) => {
+  // A failed start has no pid. Every other pid is past each real pid range.
+  const failed = events.includes("fail");
+  const shells = [];
+  const { spawn } = childProcess;
+  childProcess.spawn = () => {
+    shells.push(shell(failed ? undefined : 2 ** 31 - 1 - shells.length));
+    return shells.at(-1);
+  };
+  syncBuiltinESMExports();
+  execa.mockImplementation((...args) => installedExeca(...args));
+  // The step ends the tree of a live shell with exit code 1, as `taskkill` does, and returns later.
+  endWindowsTurn.mockImplementation(async ({ rootPid }) => {
+    shells.find((node) => node.pid === rootPid)?.end(1);
+    await delay(10);
+  });
+  onTestFinished(() => {
+    childProcess.spawn = spawn;
+    syncBuiltinESMExports();
+    execa.mockReset();
+    endWindowsTurn.mockReset();
+  });
+  const controller = new AbortController();
+  const timeoutMs = events.includes("timeout") ? 200 : 60_000;
+  // One call with no label, which is the plain path of execa, and one call with the step.
+  const calls = [undefined, "setup command"].map((windowsEndLabel) => {
+    const call = execBounded("cmd.exe", [], {
+      windowsEndLabel,
+      timeoutMs,
+      signal: controller.signal,
+      // The kill of execa then reaches the shell alone, and no pid.
+      killDescendants: false,
+      stripFinalNewline: false,
+    });
+    if (!failed) {
+      shells.at(-1).emit("spawn");
+      shells.at(-1).stderr.write("partial\n");
+    }
+    return call;
+  });
+  for (const event of events) {
+    if (event === "cancel") controller.abort();
+    else if (event === "timeout") await delay(timeoutMs + 50);
+    else shells.forEach(SHELL_EVENTS[event]);
+    await delay(10);
+  }
+  shells.forEach((node) => node.close());
+  const [plain, stepped] = (await Promise.all(calls)).map((result) => ({
+    timedOut: result.timedOut,
+    isCanceled: result.isCanceled,
+    exitCode: result.exitCode,
+    stderr: result.stderr,
+  }));
+  expect(plain).toMatchObject({ ...flags, exitCode });
+  expect(stepped).toEqual(plain);
+});
