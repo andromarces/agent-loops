@@ -497,6 +497,12 @@ export async function main(
     return;
   }
 
+  if (argv[0] === "status") {
+    const { runStatusCommand } = await import("./status/command.mjs");
+    process.exitCode = await runStatusCommand(argv.slice(1));
+    return;
+  }
+
   if (argv[0] === "install") {
     const { runInstallCommand } = await import("./install/commands.mjs");
     await runInstallCommand(argv.slice(1));
