@@ -396,6 +396,36 @@ const CLASS_MARKS = ["transient", "refusal", "refusedModel", "errorKind", "quota
 const classMarks = (payload) =>
   Object.fromEntries(CLASS_MARKS.filter((key) => key in payload).map((key) => [key, payload[key]]));
 
+// Dispatches one reviewer turn and returns its envelope with the runtime result of its transcript.
+const transcribedReviewerTurn = async (repo, agents) => {
+  const path = join(statePaths({ cwd: repo }).stateDir, "task-turn.jsonl");
+  const { payload } = await reviewerTurn(repo, agents, ["--transcript", path]);
+  const events = (await readFile(path, "utf8")).trim().split("\n").map(JSON.parse);
+  return { payload, result: events.find((event) => event.type === "result").result };
+};
+
+// Usefulness: verifies #2589: a task-only turn that times out reports `timedOut` in its runtime
+// result and keeps the error text that names the failed turn, which no review turn timeout covers.
+test("a timed-out task-only turn reports timedOut and keeps the task turn error", async () => {
+  const repo = await newCleanRepo();
+  const reviewer = recordingAdapter([
+    ACCEPT,
+    replaceConversation(ACCEPT),
+    () => {
+      throw Object.assign(new Error("turn failed"), { timedOut: true });
+    },
+  ]);
+  const agents = { fake1: recordingAdapter([]), fake2: reviewer };
+
+  await workerTurn(repo, agents, INIT_OVERRIDES);
+  await reviewerTurn(repo, agents);
+  const { payload, result } = await transcribedReviewerTurn(repo, agents);
+
+  const error = "the task turn in the new conversation failed: turn failed";
+  expect(result).toMatchObject({ status: "error", timedOut: true, error });
+  expect(payload).toMatchObject({ status: "error", error });
+});
+
 // Usefulness: verifies #2561: a failed task-only turn keeps each class mark of its first error, as a
 // failed review turn does, so the parent can tell a quota stop or a refusal from a plain failure.
 test.each([
@@ -414,16 +444,18 @@ test.each([
     const agents = { fake1: recordingAdapter([]), fake2: recordingAdapter([ACCEPT, ...replies]) };
     await workerTurn(repo, agents, INIT_OVERRIDES);
     await reviewerTurn(repo, agents);
-    return (await reviewerTurn(repo, agents)).payload;
+    return transcribedReviewerTurn(repo, agents);
   };
 
   // A resumed review turn that fails at the context limit is rerun once, so the rerun fails too.
   const review = await failedReviewTurn([fail, fail]);
   const task = await failedReviewTurn([replaceConversation(ACCEPT), fail]);
 
-  expect(classMarks(review)).toStrictEqual(mark);
-  expect(classMarks(task)).toStrictEqual(mark);
-  expect(task.error).toBe("the task turn in the new conversation failed: turn failed");
+  expect(classMarks(review.payload)).toStrictEqual(mark);
+  expect(classMarks(task.payload)).toStrictEqual(mark);
+  expect(task.payload.error).toBe("the task turn in the new conversation failed: turn failed");
+  // #2589: a failure that is no timeout carries no `timedOut`.
+  expect(task.result).not.toHaveProperty("timedOut");
 });
 
 // Usefulness: a verdict counts toward a finish only when the conversation that gave it had the

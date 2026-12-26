@@ -626,6 +626,8 @@ export async function runChild(options) {
   // becomes an ok result. A cancel counts as delivered and keeps the replacement mark. A turn that
   // runs in a third conversation delivers the task there, and the verdict of the conversation that
   // gave it never counts, because that conversation did not get the task.
+  // The error of a failed task-only turn. Its message names the failed turn, so a timeout keeps it.
+  let taskTurnFailure = null;
   const sendTaskToReplacement = async () => {
     if (!taskNeeded()) return;
     const verdictSession = role.sessionId;
@@ -652,7 +654,12 @@ export async function runChild(options) {
       const failure = new Error(`the task turn in the new conversation failed: ${errorLine(err)}`, {
         cause: err,
       });
-      throw Object.assign(failure, errorMarks(err));
+      taskTurnFailure = Object.assign(
+        failure,
+        errorMarks(err),
+        readProp(err, "timedOut") === true ? { timedOut: true } : {},
+      );
+      throw taskTurnFailure;
     }
     if (role.sessionId !== verdictSession) {
       throw new Error(
@@ -986,10 +993,11 @@ export async function runChild(options) {
     // The result carries text, so a non-string message is its JSON form.
     let errorMessage = readableErrorText(err);
     const timedOut = readProp(err, "timedOut");
-    if (timedOut) {
+    const replaceMessage = timedOut && err !== taskTurnFailure;
+    if (replaceMessage) {
       errorMessage = `${roleName} timed out after ${timeout} seconds`;
     }
-    logWarn(timedOut ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
+    logWarn(replaceMessage ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
     if (timedOut) {
       // The adapter stamps the window at child launch, within milliseconds of the timer start,
       // so an earlier step stays outside it. A timeout that carries no stamps gives no figure.

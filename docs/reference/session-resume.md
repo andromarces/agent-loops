@@ -66,7 +66,7 @@ The worker role record also keeps `bodyEditRulesPending` when a full turn render
 
 For a worker, the runtime then runs one preamble-only turn in the new conversation, in the same step. It never reruns the task, so its edits are not repeated. Limits: the task prompt reaches the new conversation before the preamble. The preamble-only turn can still write, because a worker turn has no mutation check.
 
-A failed preamble turn only warns. The preamble-only turn carries the `Init task:` block with the preamble. A reviewer gets a task-only turn instead, in the same step: it carries the `Init task:` block and asks for no review and no verdict, and its reply is dropped. It costs one extra child turn and runs under its own mutation check, apart from the review turn. A failed task-only turn, other than by a cancel, records no delivery and makes the whole reviewer turn an error result with no verdict. That result carries the same class marks as a failed review turn.
+A failed preamble turn only warns. The preamble-only turn carries the `Init task:` block with the preamble. A reviewer gets a task-only turn instead, in the same step: it carries the `Init task:` block and asks for no review and no verdict, and its reply is dropped. It costs one extra child turn and runs under its own mutation check, apart from the review turn. A failed task-only turn, other than by a cancel, records no delivery and makes the whole reviewer turn an error result with no verdict. That result carries the same class marks and the same `timedOut` flag as a failed review turn.
 
 A failed preamble turn keeps the mark and does not count the task as sent. The next worker turn sends the full rule set with the task.
 

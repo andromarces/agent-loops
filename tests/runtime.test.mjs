@@ -385,6 +385,7 @@ function trackingWorker(replies) {
 
 async function runTimeoutCase({
   workerReplies,
+  reviewerReplies = [CHILD_REPORT],
   orchestratorReplies,
   fallbackWorkerModel = null,
   maxSteps = 8,
@@ -418,7 +419,7 @@ async function runTimeoutCase({
       agents: {
         orch: orchestrator,
         work: worker,
-        rev: scripted([CHILD_REPORT]),
+        rev: scripted(reviewerReplies),
       },
     });
     return { result, roles, worker, orchestrator, reports, events, modelChanges };
@@ -787,17 +788,19 @@ test("an ok turn or another error between two timeouts resets the count", async 
   }
 });
 
-// Usefulness: a reviewer turn between two worker timeouts neither counts nor resets, so the
-// second worker timeout still switches the model.
+// Usefulness: a reviewer turn between two worker timeouts neither counts nor resets, also when the
+// reviewer turn itself times out (#2589), so the second worker timeout switches at a count of two.
 test("a reviewer turn between two timeouts does not reset the count", async () => {
   const repo = await cleanRepo();
   const state = await runTimeoutCase({
     cwd: repo,
     fallbackWorkerModel: "fallback",
     workerReplies: [timeoutError, timeoutError, CHILD_REPORT],
+    reviewerReplies: [CHILD_REPORT, timeoutError],
     orchestratorReplies: [
       workAction("one"),
       reviewAction("inspect"),
+      reviewAction("inspect again"),
       workAction("two"),
       workAction("three"),
       WORKER_TIMEOUT_FINISH,
