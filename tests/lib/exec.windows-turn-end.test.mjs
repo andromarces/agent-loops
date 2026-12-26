@@ -334,16 +334,19 @@ test.each([
   ["live", "timeout", { isCanceled: false, timedOut: true }],
   ["exited", "cancel", { isCanceled: true, timedOut: false }],
   ["exited", "timeout", { isCanceled: false, timedOut: true }],
-])("names a bounded call of a %s child by its first trigger, a %s", async (life, first, fields) => {
-  vi.useFakeTimers();
-  const { node, finish } = child();
-  endWindowsTurn.mockResolvedValueOnce();
-  if (life === "exited") node.exitCode = 0;
-  const controller = new AbortController();
-  const outcome = bounded({ timeoutMs: 5000, signal: controller.signal });
-  if (first === "cancel") controller.abort();
-  await vi.advanceTimersByTimeAsync(5000);
-  controller.abort();
-  finish({ exitCode: 0, timedOut: false, isCanceled: false });
-  expect(await outcome).toMatchObject(fields);
-});
+])(
+  "names a bounded call of the %s child by its first trigger, a %s",
+  async (life, first, fields) => {
+    vi.useFakeTimers();
+    const { node, finish } = child();
+    endWindowsTurn.mockResolvedValueOnce();
+    if (life === "exited") node.exitCode = 0;
+    const controller = new AbortController();
+    const outcome = bounded({ timeoutMs: 5000, signal: controller.signal });
+    if (first === "cancel") controller.abort();
+    await vi.advanceTimersByTimeAsync(5000);
+    controller.abort();
+    finish({ exitCode: 0, timedOut: false, isCanceled: false });
+    expect(await outcome).toMatchObject(fields);
+  },
+);
