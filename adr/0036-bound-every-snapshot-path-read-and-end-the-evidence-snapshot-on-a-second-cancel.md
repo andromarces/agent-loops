@@ -47,7 +47,7 @@ Times are in ms, as min / median / p95 / max.
 
 - The query time includes the load of the `CimCmdlets` module.
 - The longest product-shaped read, split or whole `readProcessTable()`, took 950 ms.
-- Controls: a 500 ms delay in the query part raised the query time by 483 to 535 ms, and one before the first mark raised the start time by 495 to 534 ms. The other time stayed in its normal range. An empty command showed a start time within 14 ms of the full command and no query time.
+- Controls, as differences between the medians of a condition and shard. A 500 ms delay in the query part raised the query time by 483 to 535 ms, and the start time changed by -3 to 0 ms idle and -16 to +12 ms under load. A 500 ms delay before the first mark raised the start time by 495 to 534 ms, and the query time changed by +12 to +23 ms idle and -36 to +35 ms under load. An empty command, which runs no query, showed a start time -7 to +14 ms from that of the full command.
 - Limits: the runner image is not shown to equal the one of the failures in issue #2170. No sample reproduced a read of 4 s. No cause of those failures is shown.
 
 ## Alternatives
