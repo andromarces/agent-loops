@@ -259,7 +259,8 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0328 — [Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) — accepted
 - 0332 — [Let a batch turn off the copy of local files](0332-let-a-batch-turn-off-the-copy-of-local-files.md) — accepted
 - 0335 — [Count an empty line after its appended row as a first-read line](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md) — accepted
-- 0337 — [Leave another project out of the package store field](0337-leave-another-project-out-of-the-package-store-field.md) — accepted
+- 0337 — [Leave another project out of the package store field](0337-leave-another-project-out-of-the-package-store-field.md) — partially-superseded — Partially superseded by [ADR 0349](0349-find-the-package-store-from-the-git-work-tree-root.md).
 - 0338 — [Refuse the OpenCode harness from a backslash package root](0338-refuse-the-opencode-harness-from-a-backslash-package-root.md) — accepted
 - 0339 — [End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md) — accepted
 - 0341 — [Record the system state at a failed audit checkout read on Windows CI](0341-record-the-system-state-at-a-failed-audit-checkout-read.md) — accepted
+- 0349 — [Find the package store from the Git work tree root](0349-find-the-package-store-from-the-git-work-tree-root.md) — accepted

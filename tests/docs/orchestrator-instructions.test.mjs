@@ -576,6 +576,20 @@ test("the runtime advisory reference states the left-out projects/ entry", async
   );
 });
 
+// Usefulness: verifies issue #2620: the reference states where the recorded store is found, so a
+// parent knows which file a run below the work tree root reads.
+test("the runtime advisory reference states where the recorded store is found", async () => {
+  const text = await readSectionText("runtime-advisory-fields.md");
+  expectRuleInCopy(
+    "runtime-advisory-fields.md",
+    text,
+    /file in `cwd`/i,
+    /only when `cwd` has none/i,
+    /Git work tree root/i,
+  );
+  expectRuleInCopy("runtime-advisory-fields.md", text, /missing from both places/i, /no field/i);
+});
+
 // Usefulness: verifies issue #2577: a turn whose only change is a left-out link carries no field, so
 // no copy promises the field on every turn. Each copy is checked alone.
 test.each([

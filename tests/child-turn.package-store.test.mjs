@@ -28,7 +28,7 @@ import { setVerbose } from "../src/lib/log.mjs";
 import { MutationError } from "../src/lib/snapshot.mjs";
 import { scripted } from "./agent-doubles.mjs";
 import { removePath } from "./fs-helpers.mjs";
-import { createCleanRepoDir, untrackedFilesGit } from "./git-helpers.mjs";
+import { createCleanRepoDir, createLinkedWorkTree, untrackedFilesGit } from "./git-helpers.mjs";
 
 // A turn reads the host's literal `/tmp` roots, whose churn these assertions do not cover (issue
 // #1713).
@@ -64,14 +64,22 @@ afterEach(async () => {
   await removePath(store);
 });
 
-const turn = (roleName, act) =>
+const turn = (roleName, act, cwd = repo) =>
   runChild({
     agents: { fake: scripted([act]) },
     role: { kind: "fake", sessionId: null },
     roleName,
     prompt: "go",
-    cwd: repo,
+    cwd,
   });
+
+// The work tree root that the double reports. Null is a directory outside Git.
+const rootIs = (root) => {
+  gitDouble.answer = (command, args, options) =>
+    args.includes("--show-toplevel")
+      ? { exitCode: root === null ? 128 : 0, stdout: root ?? "", stderr: "" }
+      : untrackedFilesGit(command, args, options);
+};
 
 const install = async () => {
   await mkdir(join(store, "v11", "projects", "hash1"));
@@ -375,6 +383,101 @@ storeDir: ${join(store, "v11")}
   });
 });
 
+// Issue #2620: a directory below the work tree root often has no recorded-store file of its own.
+describe("a run that starts below the work tree root", () => {
+  let other;
+  let sub;
+  const recordAt = async (dir, text) => {
+    await mkdir(join(dir, "node_modules"), { recursive: true });
+    await writeFile(join(dir, "node_modules", ".modules.yaml"), text);
+  };
+  const naming = (storeRoot) => JSON.stringify({ storeDir: join(storeRoot, "v11") });
+  beforeEach(async () => {
+    other = await mkdtemp(join(tmpdir(), "package-store-nested-"));
+    await mkdir(join(other, "v11"));
+    sub = join(repo, "packages", "a");
+    await mkdir(sub, { recursive: true });
+    rootIs(repo);
+  });
+  afterEach(async () => {
+    await removePath(other);
+  });
+
+  // Usefulness: verifies #2620 - a reviewer install into the store that the root records is
+  // reported, and a directory between `cwd` and the root is not read.
+  test("finds the store of the root, not of a directory between", async () => {
+    await recordAt(join(repo, "packages"), naming(other));
+    const result = await turn(
+      "reviewer",
+      async () => {
+        await install();
+        return "done";
+      },
+      sub,
+    );
+    expect(result.packageStoreEntries).toEqual(INSTALL_NAMES);
+    await removePath(modulesFile());
+    expect(await snapshotPackageStore({ cwd: sub })).toBeNull();
+  });
+
+  // Usefulness: verifies #2620 - a file in `cwd` still wins over the file of the root.
+  test("reads a valid file in cwd over the file of the root", async () => {
+    await recordAt(sub, naming(other));
+    expect((await snapshotPackageStore({ cwd: sub })).root).toBe(other);
+  });
+
+  // Usefulness: verifies #2620 - a file in `cwd` that exists is final, so an unusable one never
+  // falls back to the valid file of the root. The byte cap of the `cwd` read stays.
+  test.each([
+    ["is malformed", (file) => writeFile(file, "{")],
+    ["names no store", (file) => writeFile(file, '{ "layoutVersion": 5 }')],
+    ["names a relative store", (file) => writeFile(file, '{ "storeDir": "relative/store" }')],
+    ["is over the byte cap", (file) => writeFile(file, `${naming(other)}${" ".repeat(2 << 20)}`)],
+    ["is a directory", (file) => mkdir(file)],
+  ])("gives no field when the file in cwd %s", async (_name, arrange) => {
+    await mkdir(join(sub, "node_modules"));
+    await arrange(join(sub, "node_modules", ".modules.yaml"));
+    expect(await snapshotPackageStore({ cwd: sub })).toBeNull();
+  });
+
+  // Usefulness: verifies #2620 - the byte cap applies to the read of the root file too.
+  test("gives no field when the file of the root is over the byte cap", async () => {
+    await record(`${naming(store)}${" ".repeat(2 << 20)}`);
+    expect(await snapshotPackageStore({ cwd: sub })).toBeNull();
+  });
+
+  // Usefulness: verifies #2620 - a directory outside Git has no root to read, which is an unknown
+  // store and not a failed read, so it logs no warning.
+  test("gives null without a warning outside Git", async () => {
+    rootIs(null);
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await snapshotPackageStore({ cwd: sub })).toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // Usefulness: verifies #2620 - a linked work tree reads its own root. Real `git` is needed,
+  // because it resolves the root from the `.git` file of the tree, which a double would only echo.
+  test("reads the root of a linked work tree, not the main work tree", async () => {
+    gitDouble.answer = null;
+    const { base, main, linked } = await createLinkedWorkTree();
+    try {
+      const nested = join(linked, "packages", "a");
+      await mkdir(nested, { recursive: true });
+      await recordAt(main, naming(other));
+      await recordAt(linked, naming(store));
+      expect((await snapshotPackageStore({ cwd: nested })).root).toBe(store);
+      await removePath(join(linked, "node_modules"));
+      expect(await snapshotPackageStore({ cwd: nested })).toBeNull();
+    } finally {
+      await removePath(base);
+    }
+  });
+});
+
 // Usefulness: verifies requirement "the after-read runs on a cancel too, under its own bound"
 // (issue #1045): a canceled reviewer turn keeps the field, as `inheritedTmpdirEntries` does, even
 // though the turn signal is aborted.
@@ -459,13 +562,6 @@ describe("a new projects/ link", () => {
     await act();
     return changedInPackageStore(before, { cwd, turnDirs });
   };
-  const rootIs = (root) => {
-    gitDouble.answer = (command, args, options) =>
-      args.includes("--show-toplevel")
-        ? { exitCode: root === null ? 128 : 0, stdout: root ?? "", stderr: "" }
-        : untrackedFilesGit(command, args, options);
-  };
-
   // Usefulness: verifies #2577 — an install of another work tree is not named.
   test("to a directory outside the run is left out", async () => {
     expect(await changedBy(() => project(other))).toEqual([]);
