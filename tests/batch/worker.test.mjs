@@ -586,3 +586,63 @@ test("parseWorkerTimeoutReport validates the IPC report shape", () => {
     expect(parseWorkerTimeoutReport(message), JSON.stringify(message)).toBeNull();
   }
 });
+
+// Usefulness: verifies the copy opt-out adds exactly one flag to the child of every item kind and
+// mode, review-only included, because a review-only child copies local files too.
+test("every child receives --no-copy-local-files and no other change", () => {
+  for (const kind of ["issue", "pr", "task"]) {
+    for (const mode of ["work-first", "review-first", "review-only"]) {
+      const options = {
+        loop: { remainingSteps: 5, kind, mode, pr: kind === "pr" ? 7 : null, head: "a" },
+        workTree: "C:/work",
+        transcript: "run.json",
+        maxSteps: 9,
+        resume: { continueFrom: null, pr: null },
+      };
+      const without = childArguments({ ...options, prepared });
+      const withFlag = childArguments({
+        ...options,
+        prepared: { ...prepared, noCopyLocalFiles: true },
+      });
+      expect(withFlag.filter((arg) => arg !== "--no-copy-local-files")).toEqual(without);
+      expect(withFlag).toHaveLength(without.length + 1);
+    }
+  }
+});
+
+// Usefulness: verifies a child without the copy opt-out keeps its exact arguments and order, for a
+// fresh launch, a continuation, a review-only item, and a pull request item.
+test("a child without the copy opt-out keeps its exact arguments", () => {
+  const roles = "--orchestrator codex --worker claude --reviewer agy --cwd C:/work --task work";
+  const run = "--max-steps 9 --transcript run.json";
+  const fresh = { continueFrom: null, pr: null };
+  const cases = [
+    [{ kind: "issue" }, fresh, `${run} --require-accept --timeout 60`, "--worker-no-shell"],
+    [
+      { kind: "issue" },
+      { continueFrom: "run.json", pr: 7 },
+      `${run} --require-accept --timeout 60`,
+      "--worker-no-shell --continue-from run.json --pr 7 --require-ci 7",
+    ],
+    [{ kind: "issue", mode: "review-only" }, fresh, `${run} --mode review-only --timeout 60`, ""],
+    [
+      { kind: "pr", mode: "review-first", pr: 7, head: "a" },
+      fresh,
+      `${run} --mode review-first --require-accept --timeout 60`,
+      "--worker-no-shell --pr 7 --require-ci 7",
+    ],
+  ];
+  for (const setting of [{}, { noCopyLocalFiles: false }]) {
+    for (const [loop, resume, middle, tail] of cases) {
+      const args = childArguments({
+        prepared: { ...prepared, workerNoShell: true, ...setting },
+        loop: { remainingSteps: 5, task: "work", ...loop },
+        workTree: "C:/work",
+        transcript: "run.json",
+        maxSteps: 9,
+        resume,
+      });
+      expect(args).toEqual(`${roles} ${middle} ${tail}`.trim().split(" "));
+    }
+  }
+});

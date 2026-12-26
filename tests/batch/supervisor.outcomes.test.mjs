@@ -88,6 +88,7 @@ function storedManifest(prepared, issues, settings = {}, extra = {}) {
       reportFormat: "json",
       workerNoShell: false,
       workerNoBrowser: false,
+      noCopyLocalFiles: false,
       roles: prepared.roles,
       ...settings,
     },
@@ -403,6 +404,7 @@ test("a child that exits 1 after an abort is aborted on the normal path", async 
 test("a reviewer refusal relaunches once with the fallback reviewer on the same work tree", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
+    noCopyLocalFiles: true,
     fallbackReviewer: "claude",
     fallbackReviewerModel: "claude-sonnet-5-5",
   });
@@ -430,6 +432,8 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
     expect(valueAfter(resumed.calls[0].args, "--reviewer")).toBe("claude");
     expect(valueAfter(resumed.calls[0].args, "--reviewer-model")).toBe("claude-sonnet-5-5");
     expect(resumed.calls[0].args).toContain("--continue-from");
+    expect(refused.calls[0].args).toContain("--no-copy-local-files");
+    expect(resumed.calls[0].args).toContain("--no-copy-local-files");
     expect(summary.loops[0]).toMatchObject({ status: "succeeded", fallbackUsed: true });
     const status = await readBatchStatus({ runsRoot, id: prepared.id });
     expect(status.loops[0].fallbackUsed).toBe(true);
@@ -654,6 +658,7 @@ test("an earlier-segment refusal with a final non-child abort does not relaunch"
 test("a worker model refusal continues with the fallback worker model on the same transcript and PR", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
+    noCopyLocalFiles: true,
     worker: "opencode",
     workerModel: "p/m1",
     workerEffort: "high",
@@ -687,6 +692,8 @@ test("a worker model refusal continues with the fallback worker model on the sam
     expect(exitCode).toBe(0);
     expect(refused.calls).toHaveLength(1);
     expect(resumed.calls).toHaveLength(1);
+    expect(refused.calls[0].args).toContain("--no-copy-local-files");
+    expect(resumed.calls[0].args).toContain("--no-copy-local-files");
     expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
     expect(valueAfter(resumed.calls[0].args, "--worker-effort")).toBe("high");
     expect(valueAfter(resumed.calls[0].args, "--transcript")).toBe(
@@ -2320,6 +2327,7 @@ test("batch resume keeps the active fallback worker model for a queued item", as
       reportFormat: "json",
       workerNoShell: false,
       workerNoBrowser: false,
+      noCopyLocalFiles: false,
       roles: prepared.roles,
       fallbackWorkerModel: "p/m2",
     },
@@ -3078,6 +3086,7 @@ test("batch set-task after a successful fallback worker turn launches with the f
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     loops: 1,
+    noCopyLocalFiles: true,
     worker: "opencode",
     workerModel: "p/m1",
     fallbackWorkerModel: "p/m2",
@@ -3120,6 +3129,7 @@ test("batch set-task after a successful fallback worker turn launches with the f
     expect(created.created).toBe(true);
     const { summary } = await run;
     expect(replaced.calls).toHaveLength(1);
+    expect(replaced.calls[0].args).toContain("--no-copy-local-files");
     expect(valueAfter(replaced.calls[0].args, "--worker-model")).toBe("p/m2");
     expect(valueAfter(replaced.calls[0].args, "--continue-from")).toBe(
       valueAfter(fallbackTurn.calls[0].args, "--transcript"),
@@ -3324,6 +3334,7 @@ test("batch resume keeps both fallback selections for the next attempt", async (
       reportFormat: "json",
       workerNoShell: false,
       workerNoBrowser: false,
+      noCopyLocalFiles: false,
       roles: prepared.roles,
       fallbackReviewer,
       fallbackWorkerModel: "p/m2",

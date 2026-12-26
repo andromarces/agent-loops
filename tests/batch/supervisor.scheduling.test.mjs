@@ -4,6 +4,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
 import { resumeBatch } from "../../src/batch/cli.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
 import {
@@ -18,6 +19,31 @@ import {
   waitForLaunch,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
+
+/** The complete arguments of a fresh default launch of an issue loop with these stored paths. */
+function defaultArgs(loop, task) {
+  return [
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--cwd",
+    loop.workTree.path,
+    "--task",
+    task,
+    "--max-steps",
+    "10",
+    "--transcript",
+    loop.transcript,
+    "--require-accept",
+    "--timeout",
+    "3600",
+    "--report-format",
+    "json",
+  ];
+}
 
 // Usefulness: a real spawn failure fails the loop with its code and no started line.
 test("a real spawn failure fails the loop with its code and no started line", async () => {
@@ -95,15 +121,20 @@ test("a timed-out base commit read fails the loop and spawns no child", async ()
   }
 });
 
-// Usefulness: three issues get three work trees, three branches, and one child each.
+// Usefulness: three issues get three work trees, three branches, and one child each, and a fresh
+// default launch passes exactly these arguments.
 test("three selected issues create three work trees and one child each", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1, 2, 3]);
+  const prepared = await preparedFor(repo, [1, 2, 3], {
+    taskTemplate: "Work {issue} on {branch}",
+    reportFormat: "json",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
   const child = childDouble();
   try {
     const { exitCode, summary } = await runBatch({
       prepared,
-      runsRoot: join(prepared.workTreeRoot, "runs"),
+      runsRoot,
       gh: fakeGh(),
       deps: {
         notifier: noNotify,
@@ -125,7 +156,10 @@ test("three selected issues create three work trees and one child each", async (
       expect(call.maxSteps).toBe("10");
       expect((await stat(call.transcript)).isFile()).toBe(true);
       const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"], call.cwd)).stdout;
-      expect(branch).toBe(`batch/${prepared.id}/${call.cwd.split("issue-")[1]}`);
+      const issue = Number(call.cwd.split("issue-")[1]);
+      expect(branch).toBe(`batch/${prepared.id}/${issue}`);
+      const stored = await readLoop(runsRoot, prepared.id, issue);
+      expect(call.args).toEqual(defaultArgs(stored, `Work ${issue} on ${branch}`));
     }
   } finally {
     await cleanupRepo(repo);
@@ -472,7 +506,11 @@ test("a missing or blank issue title falls back to the issue number", async () =
 // (ADR 0247, ADR 0249).
 test("a --worker-no-shell --worker-no-browser start stores both policies and passes them to the worker child", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { workerNoShell: true, workerNoBrowser: true });
+  const prepared = await preparedFor(repo, [1], {
+    workerNoShell: true,
+    workerNoBrowser: true,
+    noCopyLocalFiles: true,
+  });
   const child = childDouble();
   try {
     const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -485,9 +523,13 @@ test("a --worker-no-shell --worker-no-browser start stores both policies and pas
     expect(exitCode).toBe(0);
     expect(child.calls[0].args).toContain("--worker-no-shell");
     expect(child.calls[0].args).toContain("--worker-no-browser");
+    expect(child.calls[0].args).toContain("--no-copy-local-files");
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.settings.workerNoShell).toBe(true);
     expect(manifest.settings.workerNoBrowser).toBe(true);
+    expect(manifest.settings.noCopyLocalFiles).toBe(true);
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.settings.noCopyLocalFiles).toBe(true);
   } finally {
     await cleanupRepo();
   }
@@ -499,7 +541,11 @@ test("a --worker-no-shell --worker-no-browser start stores both policies and pas
 // (ADR 0247, ADR 0249).
 test("a resumed batch child receives the stored worker shell and browser policies", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { workerNoShell: true, workerNoBrowser: true });
+  const prepared = await preparedFor(repo, [1], {
+    workerNoShell: true,
+    workerNoBrowser: true,
+    noCopyLocalFiles: true,
+  });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const first = childDouble({ hold: true });
   const controller = new AbortController();
@@ -532,9 +578,11 @@ test("a resumed batch child receives the stored worker shell and browser policie
     expect(resumed.calls).toHaveLength(1);
     expect(resumed.calls[0].args).toContain("--worker-no-shell");
     expect(resumed.calls[0].args).toContain("--worker-no-browser");
+    expect(resumed.calls[0].args).toContain("--no-copy-local-files");
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.settings.workerNoShell).toBe(true);
     expect(manifest.settings.workerNoBrowser).toBe(true);
+    expect(manifest.settings.noCopyLocalFiles).toBe(true);
   } finally {
     await cleanupRepo();
   }
@@ -554,6 +602,7 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
     items,
     workerNoShell: true,
     workerNoBrowser: true,
+    noCopyLocalFiles: true,
   });
   const child = childDouble();
   try {
@@ -573,6 +622,8 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
     expect(reviewOnly.args).not.toContain("--worker-no-browser");
     expect(work.args).toContain("--worker-no-shell");
     expect(work.args).toContain("--worker-no-browser");
+    expect(reviewOnly.args).toContain("--no-copy-local-files");
+    expect(work.args).toContain("--no-copy-local-files");
   } finally {
     await cleanupRepo();
   }

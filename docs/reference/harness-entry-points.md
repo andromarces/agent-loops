@@ -153,7 +153,7 @@ Five harnesses add a hard guard for the file-edit tools, and all share the decis
 
 ## Local files in a linked work tree
 
-`git worktree add` checks out tracked files only, so a run work tree lacks the untracked, ignored files that configure a child agent. When `--cwd` is a linked work tree, the runtime copies them from the main work tree once, at init, before the first child spawns and before the first snapshot. The copy is on by default. `--no-copy-local-files` on the headless `agent-loop` command, or as an init field of `agent-loop role`, turns it off ([ADR 0018](https://github.com/andromarces/agent-loops/blob/main/adr/0018-copy-local-files-into-a-linked-run-work-tree.md)).
+`git worktree add` checks out tracked files only, so a run work tree lacks the untracked, ignored files that configure a child agent. When `--cwd` is a linked work tree, the runtime copies them from the main work tree once, at init, before the first child spawns and before the first snapshot. The copy is on by default. `--no-copy-local-files` on the headless `agent-loop` command or on `batch start`, or as an init field of `agent-loop role`, turns it off ([ADR 0018](https://github.com/andromarces/agent-loops/blob/main/adr/0018-copy-local-files-into-a-linked-run-work-tree.md)).
 
 A file is copied only when it exists in the main work tree, is untracked there, and is ignored in `--cwd` by any ignore source (`.gitignore` of the branch in `--cwd`, `.git/info/exclude`, `core.excludesFile`). An untracked file that is not ignored in `--cwd` is skipped and reported. A target that already exists as a plain ignored file is not copied: it is reported as `existing` when it passes every other copy rule, and as `skipped` otherwise.
 
