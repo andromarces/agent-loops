@@ -2,15 +2,8 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
-import {
-  batchPaths,
-  createBatchStore,
-  readLoop,
-  readManifest,
-  updateLoop,
-} from "../../src/batch/store.mjs";
-import { queuedLoop } from "../../src/batch/loop-records.mjs";
-import { resumeBatch, storedBatchSettings } from "../../src/batch/cli.mjs";
+import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
+import { resumeBatch } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
@@ -601,60 +594,4 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
   } finally {
     await cleanupRepo();
   }
-});
-
-// Usefulness: verifies a stored batch without the copy setting resumes with the copy on.
-test("a resume of a stored batch without the copy setting passes no flag", async () => {
-  const prepared = await waitPrepared([1]);
-  const { id, repo, repoKey, base, workTreeRoot, roles } = prepared;
-  const runsRoot = join(workTreeRoot, "runs");
-  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
-  const manifest = {
-    id,
-    repo,
-    repoKey,
-    base,
-    workTreeRoot,
-    createdAt: new Date().toISOString(),
-    issues: [1],
-    items: [item],
-    skipped: [],
-    status: "interrupted",
-    completionNotified: false,
-    settings: {
-      loops: 1,
-      maxSteps: 10,
-      taskTemplate: "Work {issue} on {branch}",
-      requireSpecification: false,
-      trialMerge: false,
-      setupCmd: null,
-      setupTimeout: 600,
-      testCmd: null,
-      testCmdTimeout: null,
-      timeout: 3600,
-      reviewerSandbox: null,
-      reportFormat: "json",
-      workerNoShell: false,
-      workerNoBrowser: false,
-      roles,
-    },
-  };
-  await createBatchStore(runsRoot, manifest, [queuedLoop(batchPaths(runsRoot), id, item, 10)]);
-
-  const resumed = childDouble();
-  const settings = storedBatchSettings(await readManifest(runsRoot, id));
-  await runBatch({
-    prepared: { ...prepared, ...settings, resume: true },
-    runsRoot,
-    gh: fakeGh(),
-    deps: {
-      ...fakeGitDeps,
-      notifier: noNotify,
-      spawn: resumed.spawn,
-      installSignal: false,
-    },
-  });
-  expect(resumed.calls).toHaveLength(1);
-  const stored = await readLoop(runsRoot, id, 1);
-  expect(resumed.calls[0].args).toEqual(defaultArgs(stored, `Work 1 on batch/${id}/1`));
 });

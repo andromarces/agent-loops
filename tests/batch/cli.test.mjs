@@ -16,6 +16,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { removeBatch } from "../../src/batch/remove.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
+import { childArguments } from "../../src/batch/worker.mjs";
 import { refuseRootInGitWorkTree } from "../../src/batch/args.mjs";
 import { tryStateLock as acquireStateLock } from "../../src/lib/state-lock.mjs";
 import { writeAudit } from "../../src/batch/audit-store.mjs";
@@ -1582,17 +1583,79 @@ test("a resume takes no --worker-no-shell", async () => {
   expect(code).toBe(2);
 });
 
-// Usefulness: verifies a resume keeps the stored copy opt-out, reads a state without it as copy on,
-// and takes no settings flag for it.
+// Usefulness: verifies a resume keeps the stored copy opt-out and takes no settings flag for it.
 test("a resume keeps the stored copy opt-out and takes no --no-copy-local-files", async () => {
   const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
   const settings = { loops: 1, maxSteps: 5 };
   const stored = { settings: { ...settings, noCopyLocalFiles: true } };
   expect(storedBatchSettings(stored).noCopyLocalFiles).toBe(true);
-  expect(storedBatchSettings({ settings }).noCopyLocalFiles).toBe(false);
   const { code, err } = await runQuiet(["resume", "--batch", "known", "--no-copy-local-files"]);
   expect(code).toBe(2);
   expect(err.flat().join("\n")).toContain("Unknown argument: --no-copy-local-files");
+});
+
+// Usefulness: verifies a stored batch without the copy setting reads as copy on, so a child that a
+// resume launches, fresh or continued, gets the default arguments.
+test("a stored batch without the copy setting builds the default child arguments", async () => {
+  const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
+  const roles = {
+    orchestrator: { kind: "codex", model: null, effort: null },
+    worker: { kind: "claude", model: null, effort: null },
+    reviewer: { kind: "agy", model: null, effort: null },
+  };
+  const manifest = {
+    settings: {
+      loops: 1,
+      maxSteps: 10,
+      taskTemplate: "Work {issue}",
+      requireSpecification: false,
+      trialMerge: false,
+      setupCmd: null,
+      setupTimeout: 600,
+      testCmd: null,
+      testCmdTimeout: null,
+      timeout: 3600,
+      reviewerSandbox: null,
+      reportFormat: "json",
+      workerNoShell: false,
+      workerNoBrowser: false,
+      roles,
+    },
+  };
+  const prepared = { ...storedBatchSettings(manifest), roles };
+  const loop = { kind: "issue", mode: "work-first", task: "work", attempts: 0, remainingSteps: 10 };
+  const expected = [
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--cwd",
+    "C:/work",
+    "--task",
+    "work",
+    "--max-steps",
+    "10",
+    "--transcript",
+    "run.json",
+    "--require-accept",
+    "--timeout",
+    "3600",
+    "--report-format",
+    "json",
+  ];
+  const argsOf = (continueFrom) =>
+    childArguments({
+      prepared,
+      loop,
+      workTree: "C:/work",
+      transcript: "run.json",
+      maxSteps: prepared.maxSteps,
+      resume: { continueFrom, pr: null },
+    });
+  expect(argsOf(null)).toEqual(expected);
+  expect(argsOf("run.json")).toEqual([...expected, "--continue-from", "run.json"]);
 });
 
 // Usefulness: verifies a resume rebuilds the worker browser policy from the stored batch settings
