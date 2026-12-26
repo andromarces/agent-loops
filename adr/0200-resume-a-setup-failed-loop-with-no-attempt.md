@@ -69,9 +69,21 @@ the same kept work tree is enough.
    recorded work-tree path through the existing setup helper. It creates no new work tree and does
    not change the branch. This replaces decision 4's setup-once rule for this loop. A SIGINT
    cancel during the re-setup writes the loop back as `failed` with reason `setup-failed`,
-   `setupDone: false`, and `attempts: 0`, and releases the claim. A stop after the setup succeeded
-   leaves the recorded queued retry state and releases the claim, so the next resume starts the
-   child without rerunning setup.
+   `setupDone: false`, and `attempts: 0`. A stop after the setup succeeded leaves the recorded
+   queued retry state, so the next resume starts the child without rerunning setup.
+   - A retry that ends retry-eligible starts no child and releases its claim, at each interrupt
+     point before the child start. The next sub-item states the one exception.
+   - A `queued` retry with a pending owner request keeps its claim until the next resume applies
+     it. An earlier release can record a kept claim with no claim file. It can also let another
+     batch take the item before the request applies. A malformed or unreadable request also keeps
+     the claim. A `failed` retry releases its claim, because a resume drops a request for a
+     `failed` loop. A request that arrives after this check is an accepted limit.
+   - An applied owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an
+     interrupt follows it.
+   - A replaced task ends the retry. Its queued loop keeps the claim, also when an interrupt
+     follows the replacement.
+   - A failed GitHub or work tree read during an interrupt can end a queued retry `needs-owner`.
+     That loop keeps its claim by ADR 0106.
 5. **Launch after a successful setup.** A successful setup records `setupDone` and starts the
    first attempt, so `attempts` becomes 1. From then on the loop uses the normal attempt and
    finish paths.
@@ -173,6 +185,8 @@ Andro Marces
 
 - [Issue #2165: A setup-failed loop has no recovery path inside its batch](https://github.com/andromarces/agent-loops/issues/2165)
 - [Pull request #2166: Retry a setup-failed batch loop with no attempt](https://github.com/andromarces/agent-loops/pull/2166)
+- [Issue #2663: Release the claim on each interrupt path of a setup retry](https://github.com/andromarces/agent-loops/issues/2663)
+- [Pull request #2670: Release the claim on each interrupt path of a setup retry](https://github.com/andromarces/agent-loops/pull/2670)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - Code:

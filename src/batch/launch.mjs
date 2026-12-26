@@ -7,10 +7,11 @@ import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
 import { supervisorStartTime } from "../lib/process-identity.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
+import { readControlRequest } from "./controls.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
-import { progress, workerModelLabel } from "./loop-records.mjs";
+import { isSetupRetry, progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
@@ -142,6 +143,16 @@ export function createLoopLauncher({
       throw Object.assign(new Error(`the open pull request read failed: ${err.message}`), {
         batchWide: true,
       });
+    }
+  };
+
+  // Whether an owner request of the loop waits to be applied. An unreadable file counts as one.
+  const controlRequestPending = async (issue) => {
+    try {
+      return (await readControlRequest({ paths, batchId, item: issue })) !== null;
+    } catch (err) {
+      logWarn(`issue ${issue}: the control request could not be read: ${err?.message ?? err}`);
+      return true;
     }
   };
 
@@ -465,7 +476,10 @@ export function createLoopLauncher({
       pr: freshRecovery.pr ?? loop.pr,
       ...clearUndeclared(freshRecovery.pr ?? loop.pr),
     });
-    return { loop, continuation, freshRecovery };
+    // A later stop restores the status and report of a retry, so both match this checkpoint. A
+    // fresh launch keeps its own record.
+    const stored = retrySetup ? { ...loop, status: "queued", report: null } : loop;
+    return { loop: stored, continuation, freshRecovery };
   };
 
   // The start step continues a transcript, runs the setup, or spawns the child.
@@ -482,10 +496,7 @@ export function createLoopLauncher({
       await continueLoop(issue, loop);
       return;
     }
-    if (isStopped()) {
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      return;
-    }
+    if (isStopped()) return;
     // Mark the batch running only when the retry actually starts work. A lost claim, an
     // ineligible item, or a work-tree refusal then leaves the failed batch untouched
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
@@ -500,8 +511,8 @@ export function createLoopLauncher({
         deps,
       });
       if (!setup.ok && isStopped()) {
-        // A canceled retry must stay retry-eligible. Otherwise a canceled setup stays queued,
-        // which would lose the retry; write the setup failure back and release the claim
+        // A canceled retry must stay retry-eligible. Otherwise a canceled setup stays queued, and
+        // the retry is lost, so write the setup failure back. `launchIssue` releases the claim
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup) {
           await changeLoop(issue, {
@@ -513,7 +524,6 @@ export function createLoopLauncher({
             pid: null,
             startTime: null,
           });
-          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
         }
         return;
       }
@@ -524,19 +534,15 @@ export function createLoopLauncher({
           reason: "setup-failed",
           report: setupFailureReport(cause),
         });
-        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
         logError(`issue ${issue}: failed (setup-failed: ${setupFailureLine(setup)})`);
         return;
       }
       await changeLoop(issue, { setupDone: true });
       if (await flushControl(issue)) return;
     }
-    if (isStopped()) {
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      return;
-    }
+    if (isStopped()) return;
     if (await flushControl(issue)) return;
-    return startChild(issue, loop, { resume: freshRecovery, retrySetup });
+    return startChild(issue, loop, { resume: freshRecovery });
   };
 
   const launchIssue = async (issue, { recovery = null, retrySetup = false } = {}) => {
@@ -582,18 +588,29 @@ export function createLoopLauncher({
       });
       if (launched === null) return;
       loop = launched.loop;
-      return launchStart(issue, {
+      await launchStart(issue, {
         loop,
         continuation: launched.continuation,
         freshRecovery: launched.freshRecovery,
         recovery: null,
         retrySetup,
       });
+      // A retry-eligible loop started no child and releases its claim. A queued one with a pending
+      // request keeps it for the resume that applies the request
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      const ended = loops.get(issue);
+      if (
+        isSetupRetry(ended) &&
+        (ended.status === "failed" || !(await controlRequestPending(issue)))
+      ) {
+        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      }
+      return;
     }
     return launchStart(issue, { loop, continuation: false, freshRecovery: null, recovery });
   };
 
-  const startChild = async (issue, loop, { resume, retrySetup = false }) => {
+  const startChild = async (issue, loop, { resume }) => {
     // A child that declares a PR whose rulesets cannot be read compares that head instead. A child
     // that declares none compares the recorded undeclared PR, which needs no gate read.
     const pr = childPr({ loop, resume });
@@ -607,10 +624,7 @@ export function createLoopLauncher({
             gh,
           });
     // A cancel here records no attempt, so a resume starts the loop again.
-    if (isStopped()) {
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      return false;
-    }
+    if (isStopped()) return false;
     if (await flushControl(issue)) return false;
     const previousAttempts = loop.attempts;
     const attempt = previousAttempts + 1;
@@ -639,7 +653,6 @@ export function createLoopLauncher({
     // A stop here restores the whole former checkpoint before any child starts.
     if (isStopped()) {
       await writeFormer();
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
     const logPath = paths.log(batchId, issue, attempt);
@@ -668,7 +681,6 @@ export function createLoopLauncher({
     });
     if (isStopped()) {
       await writeFormer();
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
     // The last store reads before admission: refused worker models stored by another supervisor,
@@ -678,7 +690,6 @@ export function createLoopLauncher({
     await refreshRefusedWorkerModels();
     if (isStopped()) {
       await writeFormer();
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
     // A control that already settled the checkpoint keeps its outcome status and report field,
@@ -712,7 +723,6 @@ export function createLoopLauncher({
     }
     if (isStopped()) {
       await writeFormer();
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
     // The kept-edits launch re-checks its claim at the last admission point. A stop that released

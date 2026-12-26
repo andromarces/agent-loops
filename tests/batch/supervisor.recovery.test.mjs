@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
 import { git, pathIdentity } from "../../src/batch/git.mjs";
@@ -52,6 +52,19 @@ import {
 } from "./supervisor-helpers.mjs";
 
 const lockHook = vi.hoisted(() => ({ current: null }));
+const controlListHook = vi.hoisted(() => ({ current: null }));
+
+// Lets one case act at the directory read of one control pass.
+vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    listControlRequests: async (options) => {
+      await controlListHook.current?.();
+      return actual.listControlRequests(options);
+    },
+  };
+});
 const pollSpan = vi.hoisted(() => ({ inPoll: false }));
 
 // Marks the async span of the wait poll, so a lock hook can tell the pending-decision lock check
@@ -2481,6 +2494,425 @@ test("a cancel during re-setup keeps the loop retryable and releases its claim",
   }
 });
 
+const setupOk = async () => ({ exitCode: 0, isCanceled: false });
+const resumedDecision = (pr = null) => ({ status: "resume", reason: null, pr, requireCi: null });
+
+// Fails the setup of one loop, then resumes it with the deps and gh that `arrange` returns.
+async function resumeFailedSetup(arrange) {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const base = { ...fakeGitDeps, notifier: noNotify, installSignal: false };
+  const resume = (gh, deps) =>
+    runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh, deps });
+  await runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...base, execBounded: async () => ({ exitCode: 1, isCanceled: false }) },
+  });
+  const controller = new AbortController();
+  const child = childDouble();
+  const { gh = fakeGh(), deps = {} } = await arrange({
+    prepared,
+    runsRoot,
+    abort: () => controller.abort(),
+  });
+  const { summary } = await resume(gh, {
+    ...base,
+    signal: controller.signal,
+    spawn: child.spawn,
+    execBounded: setupOk,
+    ...deps,
+  });
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  return { prepared, runsRoot, base, resume, child, summary, claimFile };
+}
+
+// Resumes again with no interrupt and returns the setup and child counts with the loop entry.
+async function resumeAgain({ base, resume }) {
+  let setups = 0;
+  const child = childDouble();
+  const { summary } = await resume(fakeGh(), {
+    ...base,
+    spawn: child.spawn,
+    execBounded: async () => {
+      setups += 1;
+      return setupOk();
+    },
+  });
+  return {
+    setups,
+    children: child.calls.length,
+    args: child.calls[0]?.args,
+    loop: summary.loops[0],
+  };
+}
+
+// The compare head read of a resumed pull request is the first gh call after reconciliation.
+function atCompareRead(interrupt) {
+  let armed = false;
+  const reply = fakeGh();
+  return {
+    gh: (...call) => {
+      if (armed) {
+        armed = false;
+        interrupt();
+      }
+      return reply(...call);
+    },
+    deps: {
+      reconcileLoop: async () => {
+        armed = true;
+        return resumedDecision(41);
+      },
+    },
+  };
+}
+
+// `setImmediate` runs after the pending microtasks and before the next file read settles, so the
+// next `flushControl` sees the interrupt first.
+const interruptedRetries = [
+  {
+    point: "before the setup",
+    setupDone: false,
+    arrange: ({ abort }) => ({
+      deps: {
+        reconcileLoop: async () => {
+          abort();
+          return resumedDecision();
+        },
+      },
+    }),
+  },
+  {
+    point: "after the setup",
+    setupDone: true,
+    arrange: ({ abort }) => ({
+      deps: {
+        execBounded: async () => {
+          setImmediate(abort);
+          return setupOk();
+        },
+      },
+    }),
+  },
+  {
+    point: "at the compare head read",
+    setupDone: true,
+    arrange: ({ abort }) => atCompareRead(abort),
+  },
+  {
+    point: "after the compare head read",
+    setupDone: true,
+    arrange: ({ abort }) => atCompareRead(() => setImmediate(abort)),
+  },
+];
+
+// Usefulness: each interrupt of a setup retry before its child releases the claim. Not redundant: the cancel test interrupts only the setup.
+test.each(interruptedRetries)(
+  "an interrupt $point of a setup retry releases the claim",
+  async ({ arrange, setupDone }) => {
+    try {
+      const run = await resumeFailedSetup(arrange);
+      expect(run.child.calls).toHaveLength(0);
+      expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+        status: "queued",
+        reason: "setup-failed",
+        attempts: 0,
+        setupDone,
+      });
+      await expect(stat(run.claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+
+      const later = await resumeAgain(run);
+      expect(later).toMatchObject({
+        setups: setupDone ? 0 : 1,
+        children: 1,
+        loop: { status: "succeeded", attempts: 1 },
+      });
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: the release of an interrupted retry keeps a claim of another batch. Not redundant: the store test covers no launch path.
+test("an interrupted setup retry leaves a claim of another batch unchanged", async () => {
+  try {
+    let foreign;
+    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => ({
+      deps: {
+        execBounded: async () => {
+          const file = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+          const record = JSON.parse(await readFile(file, "utf8"));
+          foreign = JSON.stringify({ ...record, batchId: "another-batch" });
+          await writeFile(file, foreign);
+          setImmediate(abort);
+          return setupOk();
+        },
+      },
+    }));
+    expect(run.child.calls).toHaveLength(0);
+    expect(await readFile(run.claimFile, "utf8")).toBe(foreign);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Sends one control request during the setup of a retry. `interruptAfter` names the progress line
+// of the applied request that the interrupt follows.
+async function controlledRetry(request, interruptAfter) {
+  let spy;
+  try {
+    return await resumeFailedSetup(({ prepared, runsRoot, abort }) => {
+      const write = process.stderr.write.bind(process.stderr);
+      spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
+        if (interruptAfter !== null && String(chunk).includes(interruptAfter)) abort();
+        return write(chunk, ...rest);
+      });
+      return {
+        deps: {
+          execBounded: async () => {
+            await requestControl(prepared, runsRoot, request);
+            return setupOk();
+          },
+        },
+      };
+    });
+  } finally {
+    spy?.mockRestore();
+  }
+}
+
+// Usefulness: an owner stop of a setup retry keeps its claim option, also before an interrupt. Not redundant: no stop test retries a setup.
+test.each([
+  { keepClaim: true, interruptAfter: null, claimState: "kept", when: "with no interrupt" },
+  {
+    keepClaim: true,
+    interruptAfter: "stopped (",
+    claimState: "kept",
+    when: "and then interrupted",
+  },
+  {
+    keepClaim: false,
+    interruptAfter: "stopped (",
+    claimState: "released",
+    when: "and then interrupted",
+  },
+])(
+  "a setup retry stopped by its owner $when leaves the claim $claimState",
+  async ({ keepClaim, interruptAfter, claimState }) => {
+    try {
+      const request = { kind: "stop", reason: "probe", keepClaim };
+      const run = await controlledRetry(request, interruptAfter);
+      expect(run.summary.status === "interrupted").toBe(interruptAfter !== null);
+      expect(run.child.calls).toHaveLength(0);
+      expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+        status: "stopped",
+        claimState,
+      });
+      const claim = await readClaim(run.runsRoot, run.prepared.repoKey, 1);
+      expect(claim.record?.batchId ?? null).toBe(keepClaim ? run.prepared.id : null);
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: a replaced task ends the retry and its queued loop keeps the claim. Not redundant: no replacement test retries a setup.
+test("an interrupt after a task replacement of a setup retry keeps the claim", async () => {
+  try {
+    const run = await controlledRetry(replacement(), "task replaced");
+    expect(run.summary.status).toBe("interrupted");
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "queued",
+      reason: null,
+      setupDone: true,
+    });
+    const claim = await readClaim(run.runsRoot, run.prepared.repoKey, 1);
+    expect(claim.record?.batchId).toBe(run.prepared.id);
+    expect(await resumeAgain(run)).toMatchObject({ setups: 0, children: 1 });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: ADR 0200 decision 4 keeps the claim of a needs-owner queued retry. Not redundant: no test interrupts its reconciliation.
+test("an interrupted read of a queued setup retry ends needs-owner and keeps the claim", async () => {
+  try {
+    const run = await resumeFailedSetup(async ({ prepared, runsRoot, abort }) => {
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "queued" }));
+      const reply = fakeGh();
+      return {
+        gh: (args, ...rest) => {
+          if (args[0] === "pr" && args[1] === "list" && args.includes("--head")) abort();
+          return reply(args, ...rest);
+        },
+        deps: {
+          reconcileLoop: undefined,
+          pathIdentity: async () => ({ dev: "1", ino: "1" }),
+          canonicalPath: async (path) => path,
+          git: async () => ({ exitCode: 0, stdout: `batch/${prepared.id}/1`, stderr: "" }),
+        },
+      };
+    });
+    expect(run.child.calls).toHaveLength(0);
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "the pull request list read failed: the call was canceled",
+    });
+    const claim = await readClaim(run.runsRoot, run.prepared.repoKey, 1);
+    expect(claim.record?.batchId).toBe(run.prepared.id);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Runs `write` during the setup of a retry, which succeeds, then interrupts before `flushControl`.
+const interruptedAfterSetup = (write) =>
+  resumeFailedSetup(({ prepared, runsRoot, abort }) => ({
+    deps: {
+      execBounded: async () => {
+        await write(prepared, runsRoot);
+        setImmediate(abort);
+        return setupOk();
+      },
+    },
+  }));
+
+// Stands in for the exit of the interrupted batch process, so a later resume can take its claim.
+async function endClaimOwner(claimFile) {
+  const record = JSON.parse(await readFile(claimFile, "utf8"));
+  await writeFile(claimFile, JSON.stringify({ ...record, pid: 2147483646, startTime: null }));
+}
+
+// Usefulness: a pending owner request keeps the claim until a resume applies it. Not redundant: the other stop cases apply first.
+test.each([
+  {
+    name: "a keep-claim stop",
+    request: () => ({ kind: "stop", reason: "probe", keepClaim: true }),
+    later: { setups: 0, children: 0, loop: { status: "stopped", claimState: "kept" } },
+    claimLeft: true,
+  },
+  {
+    name: "a release-claim stop",
+    request: () => ({ kind: "stop", reason: "probe", keepClaim: false }),
+    later: { setups: 0, children: 0, loop: { status: "stopped", claimState: "released" } },
+    claimLeft: false,
+  },
+  {
+    name: "a task replacement",
+    request: replacement,
+    later: {
+      setups: 0,
+      children: 1,
+      args: expect.arrayContaining([expect.stringContaining("Replacement task.")]),
+      loop: { status: "succeeded" },
+    },
+  },
+])(
+  "an interrupted setup retry with $name pending keeps the claim",
+  async ({ request, later, claimLeft }) => {
+    try {
+      const run = await interruptedAfterSetup((prepared, runsRoot) =>
+        requestControl(prepared, runsRoot, request()),
+      );
+      expect(run.child.calls).toHaveLength(0);
+      expect((await readClaim(run.runsRoot, run.prepared.repoKey, 1)).record?.batchId).toBe(
+        run.prepared.id,
+      );
+
+      await endClaimOwner(run.claimFile);
+      expect(await resumeAgain(run)).toMatchObject(later);
+      if (claimLeft !== undefined) {
+        const claim = await readClaim(run.runsRoot, run.prepared.repoKey, 1);
+        expect(claim.exists).toBe(claimLeft);
+      }
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: a request file that cannot be parsed or read keeps the claim. Not redundant: the valid requests take another branch.
+test.each([
+  { name: "a malformed", write: (file) => writeFile(file, "not json") },
+  { name: "an unreadable", write: (file) => mkdir(file) },
+])("an interrupted setup retry with $name request file keeps the claim", async ({ write }) => {
+  try {
+    const run = await interruptedAfterSetup(async (prepared, runsRoot) => {
+      const file = batchPaths(runsRoot).control(prepared.id, 1);
+      await mkdir(dirname(file), { recursive: true });
+      await write(file);
+    });
+    expect(run.summary.status).toBe("interrupted");
+    expect((await readClaim(run.runsRoot, run.prepared.repoKey, 1)).record?.batchId).toBe(
+      run.prepared.id,
+    );
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: no request acts on a failed loop, so a canceled setup releases its claim. Not redundant: the cancel test sends no request.
+test("a canceled setup retry with a stop request pending releases the claim", async () => {
+  try {
+    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => ({
+      deps: {
+        execBounded: async () => {
+          await requestControl(prepared, runsRoot, {
+            kind: "stop",
+            reason: "probe",
+            keepClaim: true,
+          });
+          abort();
+          return setupOk();
+        },
+      },
+    }));
+    await expect(stat(run.claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await resumeAgain(run)).toMatchObject({
+      setups: 1,
+      children: 1,
+      loop: { status: "succeeded" },
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a restored checkpoint of a setup retry stays queued, as ADR 0200 decision 4 states. Not redundant: no case restores one.
+test("an interrupt at the last admission flush of a setup retry leaves a queued retry", async () => {
+  try {
+    let admissionFlushes = 0;
+    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => {
+      // Only the last admission flush runs while the loop is `running`.
+      controlListHook.current = async () => {
+        const loop = await readLoop(runsRoot, prepared.id, 1);
+        if (loop?.status !== "running") return;
+        admissionFlushes += 1;
+        abort();
+      };
+      return {};
+    });
+    controlListHook.current = null;
+    expect(admissionFlushes).toBe(1);
+    expect(run.child.calls).toHaveLength(0);
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "queued",
+      reason: "setup-failed",
+      attempts: 0,
+      setupDone: true,
+      report: null,
+    });
+    await expect(stat(run.claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await resumeAgain(run)).toMatchObject({ setups: 0, children: 1 });
+  } finally {
+    controlListHook.current = null;
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a closed issue leaves a setup retry untouched, with no
 // checkpoint write, no manifest write, and the failed exit code. Not redundant: no other test
 // closes the issue before a retry.
@@ -4303,11 +4735,13 @@ const requestControl = (prepared, runsRoot, fields) =>
     record: { batchId: prepared.id, item: 1, createdAt: new Date().toISOString(), ...fields },
   });
 
-const replacement = () => ({
-  kind: "set-task",
-  task: "Replacement task.",
-  source: { kind: "inline", name: null, at: new Date().toISOString() },
-});
+function replacement() {
+  return {
+    kind: "set-task",
+    task: "Replacement task.",
+    source: { kind: "inline", name: null, at: new Date().toISOString() },
+  };
+}
 
 // Usefulness: issue #2584 — a resumed attempt that exited 0 without a compare, and whose
 // supervisor ended before the settlement, gives no closing evidence for the recorded number. Not
