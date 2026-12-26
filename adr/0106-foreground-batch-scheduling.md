@@ -653,6 +653,21 @@ be used alone.
   a well-formed transcript edit can (ADR 0026). The live path, identity, work tree, and
   remote checks fail closed on every mismatch.
 
+## Live probes (2026-12-26)
+
+A foreground batch with two independent issues was interrupted and resumed (issue #710) on the private Free-plan repository `andromarces/agent-loops-live-tests`. Source `140133d6`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, gh 2.108.0, agent-loop 0.10.0, Claude Code 2.1.358. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. Times are UTC. One attempt.
+
+- Batch `20261226-000555-6c03e9ac`, two `--issue` items, `--loops 2 --max-steps 8 --timeout 360 --work-tree-root <dir> --task-template <text>`, started 2026-12-26 00:05:55 in its own console. The template was the default issue template plus one line of rules on environment values, tokens, and `.env` files.
+- One Ctrl+C event at 00:07:23. Each loop then had one worker result, a dispatched reviewer turn, a clean pushed work tree, and no finish action. Exit 130, batch status `interrupted`.
+- After the interrupt, each loop was `interrupted` with `attempts: 1`, `stepsUsed: 2`, and `remainingSteps: 6`. Both work trees stayed, clean, at the same heads, and both claims stayed. The process check found no process of the batch.
+- `batch resume`, 00:07:49 to 00:09:32, exit 0, batch status `completed`. Each resumed child got `--max-steps 6` and `--continue-from`, and each transcript holds one `continued` event.
+- Budget of each loop: the first segment has one result and one dispatched turn without a result (2 steps). The second segment has one result (1 step). The loop ended with `stepsUsed: 3` and `remainingSteps: 5`.
+- After the resume, both loops were `succeeded` with `cleanup.removed: true`. `git worktree list` named only the main work tree, and no claim file remained. The root passed with `--work-tree-root` stayed.
+- Report at the interrupt, in `batch start` and `batch status`: `state: "read"`, `summary: null` (so no `notes`), `error: "Interrupted by SIGINT"`, `failedTurnTest: null`, `warnings: []`, `warningsOverflow: 0`, and `lastTurnItems` of the worker turn.
+- Report after the resume, in `batch resume` and `batch status`: `state: "read"`, a finish summary with `notes`, `error: null`, `failedTurnTest: null`, `warnings: []`, and `warningsOverflow: 0`.
+- Control, an uninterrupted batch `20261226-001014-30926f8f` with one issue that needs no change and `--max-steps 8`: exit 0, `attempts: 1`, one child with `--max-steps 8` and no `--continue-from`, no `continued` event.
+- The resume did not keep the undeclared pull request of either loop and ran no head compare. See the [record in ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md#live-probes-2026-12-26).
+
 ## Alternatives
 
 1. **A GitHub label as the claim.** Rejected. The repository forbids creating labels without

@@ -32,6 +32,18 @@ A batch `pr` item in `work-first` or `review-first` passes `--pr <n> --require-c
 - The transcript of a fallback child holds no `pr-declared` event. The batch still names the PR from the item number or the earlier declaration.
 - A compare of another PR beside a continuation stays refused.
 
+## Live probes (2026-12-26)
+
+A batch `pr` item ran in `work-first` and in `review-first` on the private Free-plan repository `andromarces/agent-loops-live-tests` (the test repository), whose `rulesets` and `rules/branches/main` reads answered HTTP 403 (issue #710). Source `140133d6`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, gh 2.108.0, agent-loop 0.10.0, Claude Code 2.1.358. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. Times are UTC. One attempt.
+
+- Batch `20261225-234921-13c7f76a`, `--items-file` with two `pr` items, `--loops 2 --max-steps 6 --timeout 240 --work-tree-root <dir>`, 2026-12-25 23:49:21 to 23:52:40, exit 0.
+- Each launch logged `the rulesets of PR <n> cannot be read, so the child compares the PR head at finish instead of declaring it`. Each child got `--compare-head <n>`, with no `--pr` and no `--require-ci`.
+- `work-first`, PR 35 of the test repository: worker, reviewer (accept), a `head-compare` event, `succeeded`, 2 steps. Reviewed head and PR head `729b5b3f429c4c08de2deda25089e82c7b7d972a`.
+- `review-first`, PR 36 of the test repository: reviewer (reject), worker, reviewer (accept), a `head-compare` event, `succeeded`, 3 steps. Reviewed head and PR head `dfd99f760ba94b4f96ce07ed5824f1e44f34fdac`.
+- No transcript holds a `pr-declared`, `pr-undeclared`, or `unresolved-compare` event.
+- `batch status` showed `succeeded` with `pr` 35 and 36, and `prUndeclared: null`.
+- Control, on PR 35 of the test repository after the batch: a headless run with `--pr 35 --require-ci 35` and no `--compare-head`, 2026-12-25 23:53:16 to 23:53:19, exit 1, no event and no turn. The error starts with `--pr 35 is refused: the repository rulesets could not be read`.
+
 ## Alternatives
 
 1. **Fall back inside the child runtime.** Rejected. The fallback child still receives `--pr`, and the refused declaration stays in its argv.
