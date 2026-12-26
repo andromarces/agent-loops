@@ -272,3 +272,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0352 — [End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) — accepted
 - 0354 — [Keep the hook commands and name `cmd.exe` by its system path for user commands](0354-keep-the-hook-commands-and-name-cmd-exe-by-its-system-path.md) — accepted
 - 0355 — [Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) — accepted
+- 0360 — [Add a read-only status command for batches and role runs](0360-add-a-read-only-status-command-for-batches-and-role-runs.md) — accepted

@@ -119,6 +119,7 @@ file that you edited after install.
   behavior.
 - [Batch runs](docs/reference/batch.md): run several loops in one foreground
   supervisor.
+- [Status](docs/reference/status.md): see every batch and role run with `agent-loop status`.
 - [Test slot](docs/reference/test-slot.md): limit concurrent full test suite runs through shared test slots.
 - [Develop from a clone](docs/reference/development.md#from-a-clone-development)
 - [Architecture Decision Records](https://github.com/andromarces/agent-loops/blob/main/adr/README.md)

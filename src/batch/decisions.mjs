@@ -57,7 +57,7 @@ export function recommendedOf(options) {
 
 const nonEmpty = (value) => typeof value === "string" && value.trim() !== "";
 const ITEM_KEY = /^(?:pr|task)-[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const isItemKey = (value) => (Number.isInteger(value) && value >= 1) || ITEM_KEY.test(value);
+export const isItemKey = (value) => (Number.isInteger(value) && value >= 1) || ITEM_KEY.test(value);
 
 /**
  * The id of one decision state. The batch, issue, attempt, and a short reason hash keep it unique

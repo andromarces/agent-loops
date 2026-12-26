@@ -4,22 +4,19 @@
 // The caller runs the numbered prompt when the terminal cannot host the list.
 import { emitKeypressEvents } from "node:readline";
 import { HARNESS_META, HARNESS_ORDER } from "../lib/harnesses.mjs";
+import {
+  canEnterRawMode,
+  guardLateOutputError,
+  rawTerminalSupported,
+  writeSettled,
+} from "../lib/terminal.mjs";
+
+/** True when the streams and terminal support the raw-mode checkbox list. */
+export { rawTerminalSupported as checkboxSupported };
 
 const HIDE_CURSOR = "\x1b[?25l";
 const SHOW_CURSOR = "\x1b[?25h";
 const HEADER = "Select harnesses: Up/Down move, Space toggles, Enter confirms.";
-const LATE_ERROR_GUARD = Symbol.for("agent-loop.late-output-error");
-
-// A stream that stays open after the prompt can emit an error with no reader.
-// Node turns that event into an uncaught exception, so keep one inert listener
-// on the stream once its prompt has settled.
-function guardLateOutputError(output) {
-  if (!output?.on || output[LATE_ERROR_GUARD]) {
-    return;
-  }
-  output[LATE_ERROR_GUARD] = true;
-  output.on("error", () => {});
-}
 
 /**
  * Builds the checkbox rows in HARNESS_ORDER. `markDetected` labels the checked
@@ -38,37 +35,12 @@ export function harnessCheckboxItems({
   }));
 }
 
-/** True when the streams and terminal support the raw-mode checkbox list. */
-export function checkboxSupported({
-  input = process.stdin,
-  output = process.stdout,
-  env = process.env,
-} = {}) {
-  return Boolean(
-    input?.isTTY && output?.isTTY && env?.TERM !== "dumb" && typeof input.setRawMode === "function",
-  );
-}
-
 /** Rows that a block of lines occupies on a terminal of `columns` columns. */
 function wrappedRows(lines, columns) {
   if (!(Number.isInteger(columns) && columns > 0)) {
     return lines.length;
   }
   return lines.reduce((rows, line) => rows + Math.max(1, Math.ceil(line.length / columns)), 0);
-}
-
-/** True when the input TTY accepts raw mode now. Leaves raw mode off again. */
-function canEnterRawMode(input) {
-  if (!input?.isTTY || typeof input.setRawMode !== "function") {
-    return false;
-  }
-  try {
-    input.setRawMode(true);
-    input.setRawMode(false);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -84,7 +56,7 @@ export async function askHarnessCheckboxes({
   env = process.env,
 } = {}) {
   const rawMode = canEnterRawMode(input);
-  if (!checkboxSupported({ input, output, env }) || !rawMode) {
+  if (!rawTerminalSupported({ input, output, env }) || !rawMode) {
     return { supported: false, rawModeUnavailable: !rawMode };
   }
   try {
@@ -116,28 +88,6 @@ export async function askHarnessCheckboxes({
       input.off?.("end", onEnd);
       input.off?.("close", onEnd);
     };
-
-    // Writes one cleanup chunk and resolves with its error, if any. The write
-    // callback always fires, and the stream error event covers an early failure.
-    const writeCleanup = (text) =>
-      new Promise((resolve) => {
-        let done = false;
-        const finish = (err) => {
-          if (done) {
-            return;
-          }
-          done = true;
-          output.off?.("error", onWriteError);
-          resolve(err ?? null);
-        };
-        const onWriteError = (err) => finish(err);
-        output.on?.("error", onWriteError);
-        try {
-          output.write(text, finish);
-        } catch (err) {
-          finish(err);
-        }
-      });
 
     const render = () => {
       const lines = [
@@ -190,7 +140,7 @@ export async function askHarnessCheckboxes({
       chunks.push(SHOW_CURSOR);
       try {
         for (const chunk of chunks) {
-          const writeError = await writeCleanup(chunk);
+          const writeError = await writeSettled(output, chunk);
           failure ??= writeError;
         }
       } finally {

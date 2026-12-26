@@ -153,7 +153,7 @@ export async function removeSupervisorLease(file) {
  * Whether a live supervisor holds a lease for the batch. A crash leaves a lease whose owner is
  * dead, so only a readable record with a live owner counts.
  */
-export async function supervisorLive({ paths, batchId }) {
+export async function supervisorLive({ paths, batchId, alive = ownerAlive }) {
   let entries;
   try {
     entries = await readdir(paths.supervisors(batchId));
@@ -172,7 +172,7 @@ export async function supervisorLive({ paths, batchId }) {
       continue;
     }
     if (!isJsonObject(record) || !Number.isInteger(record.pid)) continue;
-    if (await ownerAlive({ pid: record.pid, startTime: record.startTime ?? null })) return true;
+    if (await alive({ pid: record.pid, startTime: record.startTime ?? null })) return true;
   }
   return false;
 }
