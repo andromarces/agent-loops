@@ -54,7 +54,7 @@ export function trustedMsysInstall({
     if (!exists(ps)) continue;
     const resolved = canonical(ps);
     const tree = canonical(cwd).toLowerCase();
-    if (isInside(tree, resolved.toLowerCase())) return null;
+    if (isInside(tree, resolved.toLowerCase(), win32)) return null;
     return { root: canonical(root), ps: resolved };
   }
   return null;
@@ -130,7 +130,7 @@ function foreignShells(tree, windows, root, canonical) {
     .filter(({ pid }) => {
       const image = windows.get(pid)?.image ?? "";
       if (!/^(?:ba)?sh\.exe$/i.test(win32.basename(image))) return false;
-      return !isInside(root.toLowerCase(), canonical(image).toLowerCase());
+      return !isInside(root.toLowerCase(), canonical(image).toLowerCase(), win32);
     })
     .map(({ pid }) => pid);
 }
