@@ -45,6 +45,7 @@ Andro Marces
 ## Links
 
 - [Issue #2577](https://github.com/andromarces/agent-loops/issues/2577)
+- [Pull request #2605](https://github.com/andromarces/agent-loops/pull/2605)
 - [ADR 0047](0047-give-each-codex-turn-a-private-temporary-directory.md)
 - [ADR 0068](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md)
 - [ADR 0257](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md)
