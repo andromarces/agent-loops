@@ -931,24 +931,59 @@ test.each([
   expect(await recordedCommand(ctx, options)).toBe(expected);
 });
 
-// Usefulness: issue #2611 — the written record holds the name of each inline assignment and no part
-// of its value, for each string or vector form, quote style, shell script or not, and `set`.
+// The written record of each `[command, args, expected]` row, with the expected texts.
+async function recordedRows(ctx, rows) {
+  const written = [];
+  for (const [command, args] of rows) {
+    written.push(await recordedCommand(ctx, { command, args: args ?? undefined }));
+  }
+  return [written, rows.map((row) => row[2])];
+}
+
+// Usefulness: issue #2611 — the written record holds the exact text for each clause of the inline
+// assignment bound: each start character, quote style, string, vector, and script form, `set`,
+// and `$env:`, and ordinary commands stay whole.
 test("the slot record drops the value of each inline assignment form", async () => {
   const ctx = await setup();
-  // Each row is the command, its vector arguments or null, and the expected record.
   const rows = [
-    // Shell string.
-    ["A=s3c cmd", null, "A=... cmd"],
+    // Each group of characters before a name.
+    ["MODE=s3c cmd", null, "MODE=... cmd"],
+    ["x\tMODE=s3c cmd", null, "x MODE=... cmd"],
+    ["`MODE=s3c cmd`", null, "`MODE=... cmd`"],
+    ["true;MODE=s3c cmd", null, "true;MODE=... cmd"],
+    ["true&&MODE=s3c cmd", null, "true&&MODE=... cmd"],
+    ["true|MODE=s3c cmd", null, "true|MODE=... cmd"],
+    ["(MODE=s3c cmd)", null, "(MODE=... cmd)"],
+    ["case x in x)MODE=s3c npm test;; esac", null, "case x in x)MODE=... npm test;; esac"],
+    ["<MODE=s3c >MODE=s3c cmd", null, "<MODE=... >MODE=... cmd"],
+    ["{MODE=s3c cmd;}", null, "{MODE=... cmd;}"],
+    ["x:MODE=s3c y/MODE=s3c a,MODE=s3c cmd", null, "x:MODE=... y/MODE=... a,MODE=... cmd"],
+    ["$MODE=s3c cmd", null, "$MODE=... cmd"],
+    ["NAME+=s3c cmd", null, "NAME+=... cmd"],
+    // A letter, digit, `_`, `-`, or `.` before the name keeps the text.
+    ["cmd --reporter=dot -Dx.y=z --a-B=1", null, "cmd --reporter=dot -Dx.y=z --a-B=1"],
+    ["1A=v \u00e9B=v cmd", null, "1A=v \u00e9B=v cmd"],
+    // Accepted losses.
+    ["curl http://h/p?key=s3c", null, "curl http://h/p?key=..."],
+    ["msbuild /p:Name=s3c x.sln", null, "msbuild /p:Name=... x.sln"],
+    // PowerShell.
+    ['$env:MODE = "s3c r3t"; npm test', null, "$env:MODE = ...; npm test"],
+    ["$Env:MODE= 's3c r3t'", null, "$Env:MODE= ..."],
+    ["$env:MODE=s3c npm test", null, "$env:MODE=... npm test"],
+    ['pwsh -c "$env:MODE = s3c; npm test"', null, 'pwsh -c "$env:MODE = ...; npm test"'],
+    // Quote styles of a shell string.
     ['A="s3c r3t" cmd', null, "A=... cmd"],
     ["A='s3c r3t' cmd", null, "A=... cmd"],
     ['A=pre"s3c r3t"post cmd', null, "A=... cmd"],
     ['env A="s3c r3t" cmd', null, "env A=... cmd"],
     ['env "A=s3c r3t" cmd', null, 'env "A=..." cmd'],
     ["env 'A=s3c r3t' cmd", null, "env 'A=...' cmd"],
+    ['env "--x=A=s3c r3t" cmd', null, 'env "--x=A=..." cmd'],
+    ['echo "a; A=s3c r3t" z', null, 'echo "a; A=..." z'],
     ['tool -c "A=s3c r3t" x', null, 'tool -c "A=..." x'],
     ["B=s3c C=r3t cmd --reporter=dot;E=s3c", null, "B=... C=... cmd --reporter=dot;E=..."],
     ["A=C:\\s3c\\r3t cmd", null, "A=... cmd"],
-    // Shell string, an end in doubt.
+    // An end in doubt drops more.
     ["A=$(echo s3c r3t) cmd", null, "A=..."],
     ["A=${X:-s3c r3t} cmd", null, "A=..."],
     ["A=`echo s3c r3t` cmd", null, "A=..."],
@@ -959,6 +994,8 @@ test("the slot record drops the value of each inline assignment form", async () 
     ['env "A=s3c""r3t" x', null, 'env "A=...'],
     // Shell string with a shell script.
     ['bash -c "CI=s3c npm test"', null, 'bash -c "CI=... npm test"'],
+    ['bash -c "npm test CI=s3c"', null, 'bash -c "npm test CI=..."'],
+    ['bash -c "A=s3c" && B=r3t z', null, 'bash -c "A=..." && B=... z'],
     ["sh -c 'A=\"s3c r3t\" npm test'", null, "sh -c 'A=... npm test'"],
     ["/usr/bin/bash -lc \"A='s3c r3t' npm test\"", null, '/usr/bin/bash -lc "A=... npm test"'],
     [
@@ -974,7 +1011,7 @@ test("the slot record drops the value of each inline assignment form", async () 
     ['cmd /c "set "A=s3c r3t" && npm test"', null, 'cmd /c "set "A=..." && npm test"'],
     ['cmd.exe /d /s /c "set A=s3c r3t"', null, 'cmd.exe /d /s /c "set A=...'],
     ["(set A=s3c r3t) & cmd", null, "(set A=...& cmd"],
-    ['echo "set A=s3c r3t"', null, 'echo "set A=...'],
+    ['echo "set A=s3c r3t"', null, 'echo "set A=..."'],
     ['set "A=s3c" r3t" && cmd', null, 'set "A=...'],
     ['set A="s3c&r3t" && cmd', null, "set A=...&& cmd"],
     ["set A=s3c^&r3t && cmd", null, "set A=..."],
@@ -982,6 +1019,11 @@ test("the slot record drops the value of each inline assignment form", async () 
     ["bash", ["-c", 'A="s3c r3t" npm test'], 'bash -c "A=... npm test"'],
     ["bash", ["-c", "A='s3c r3t' npm test"], 'bash -c "A=... npm test"'],
     ["bash", ["-c", "CI=s3c npm test"], 'bash -c "CI=... npm test"'],
+    [
+      "bash",
+      ["-c", "case x in x)MODE=s3c npm test;; esac"],
+      'bash -c "case x in x)MODE=... npm test;; esac"',
+    ],
     ["env", ["bash", "-c", "CI=s3c npm test"], 'env bash -c "CI=... npm test"'],
     ["C:\\Git\\bin\\sh.exe", ["-e", "-c", "A=s3c x"], 'C:\\Git\\bin\\sh.exe -e -c "A=... x"'],
     ["cmd", ["/c", "set A=s3c r3t && npm test"], 'cmd /c "set A=...&& npm test"'],
@@ -992,83 +1034,133 @@ test("the slot record drops the value of each inline assignment form", async () 
     ["env", ["A=s3c r3t", "node", "--reporter=dot", "a b"], 'env A=... node --reporter=dot "a b"'],
     ["tool", ["-c", "A=s3c r3t"], "tool -c A=..."],
     ["ssh", ["host", "A=s3c r3t"], "ssh host A=..."],
+    ["tool", ["--env=A=s3c r3t", "x"], "tool --env=A=... x"],
+    ["tool", ["x)MODE=s3c r3t"], "tool x)MODE=..."],
     ["tool", ['run "A=s3c r3t" now'], 'tool "run \\"A=...\\" now"'],
     ["tool", ["run 'A=s3c r3t' now"], "tool \"run 'A=...' now\""],
+    // Ordinary commands stay whole.
+    [
+      "node node_modules/vite-plus/bin/vp test run",
+      null,
+      "node node_modules/vite-plus/bin/vp test run",
+    ],
+    [
+      "pnpm exec vp test run tests/a.test.mjs --reporter=dot",
+      null,
+      "pnpm exec vp test run tests/a.test.mjs --reporter=dot",
+    ],
+    ["cargo test --workspace -- --nocapture", null, "cargo test --workspace -- --nocapture"],
+    [
+      "node",
+      ["node_modules/vite-plus/bin/vp", "test", "run"],
+      "node node_modules/vite-plus/bin/vp test run",
+    ],
   ];
 
-  const written = [];
-  for (const [command, args] of rows) {
-    written.push(await recordedCommand(ctx, { command, args: args ?? undefined }));
-  }
-
-  expect(written).toEqual(rows.map((row) => row[2]));
+  const [written, expected] = await recordedRows(ctx, rows);
+  expect(written).toEqual(expected);
 });
 
-// Usefulness: issue #2611 — the record holds no home path, in each shape, slash, and drive case,
-// quoted or not, and a path outside the shapes stays whole.
+// Usefulness: issue #2611 — the written record holds the exact text for each clause of the home
+// path bound: each shape, slash, and drive case, the end of the name in a raw argument, inside
+// quotes, and unquoted, and a path outside the shapes stays whole.
 test("the slot record replaces each home path form with ~", async () => {
   const ctx = await setup();
   vi.stubEnv("HOME", "/srv/al");
   vi.stubEnv("USERPROFILE", "D:\\people\\Jo Doe");
   const rows = [
     // The home of the current user, with a drive.
-    ["D:\\people\\Jo Doe", "~"],
-    ["D:/people/Jo Doe/x", "~/x"],
-    ["d:\\PEOPLE\\jo doe\\x", "~\\x"],
-    ["d:/people/JO DOE", "~"],
-    ["/d/people/Jo Doe/x", "~/x"],
-    ["/D/People/jo doe", "~"],
-    ['"D:\\people\\Jo Doe"', '"~"'],
+    ["D:\\people\\Jo Doe", null, "~"],
+    ["D:/people/Jo Doe/x", null, "~/x"],
+    ["d:\\PEOPLE\\jo doe\\x", null, "~\\x"],
+    ["d:/people/JO DOE", null, "~"],
+    ["/d/people/Jo Doe/x", null, "~/x"],
+    ["/D/People/jo doe", null, "~"],
+    ['"D:\\people\\Jo Doe"', null, '"~"'],
     // The home of the current user, with no drive.
-    ["/srv/al", "~"],
-    ["\\srv\\al\\x", "~\\x"],
-    ['"/srv/al"', '"~"'],
-    // <drive>:\Users\<name>
-    ["C:\\Users\\bob", "~"],
-    ["c:/users/bob/x", "~/x"],
-    ["C:\\Users\\RUNNER~1\\x", "~\\x"],
-    ["C:\\Users\\Two Words\\x", "~\\x"],
-    ['"C:\\Users\\Two Words"', '"~"'],
-    ["'c:/Users/Two Words'", "'~'"],
-    ['"--dir=C:\\Users\\Two Words"', '"--dir=~"'],
-    ['cd \\"C:\\Users\\Two Words\\"', 'cd \\"~\\"'],
-    // /<drive>/Users/<name>
-    ["/c/Users/bob", "~"],
-    ["/C/users/Two Words/x", "~/x"],
-    ['"/c/Users/Two Words"', '"~"'],
-    ["'/C/Users/Two Words'", "'~'"],
-    // /Users/<name>
-    ["/Users/bob", "~"],
-    ["\\Users\\bob\\x", "~\\x"],
-    ["/Users/Two Words/x", "~/x"],
-    ['"/Users/Two Words"', '"~"'],
-    ["--dir=/Users/RUNNER~1/x", "--dir=~/x"],
-    // /home/<name>
-    ["/home/bob", "~"],
-    ["-I/home/bob/x", "-I~/x"],
-    ["/home/Two Words/x", "~/x"],
-    ['"/home/Two Words"', '"~"'],
-    ["'/home/srv al'", "'~'"],
+    ["/srv/al", null, "~"],
+    ["\\srv\\al\\x", null, "~\\x"],
+    ['"/srv/al"', null, '"~"'],
+    // Each shape and slash.
+    ["C:\\Users\\bob", null, "~"],
+    ["c:/users/bob/x", null, "~/x"],
+    ["C:\\Users\\RUNNER~1\\x", null, "~\\x"],
+    ["/c/Users/bob", null, "~"],
+    ["/C/users/bob/x", null, "~/x"],
+    ["/Users/bob", null, "~"],
+    ["\\Users\\bob\\x", null, "~\\x"],
+    ["--dir=/Users/RUNNER~1/x", null, "--dir=~/x"],
+    ["/home/bob", null, "~"],
+    ["-I/home/bob/x", null, "-I~/x"],
+    // Inside quotes of a shell string, the name ends at a slash or the matching quote.
+    ['"C:\\Users\\Two Words"', null, '"~"'],
+    ["'c:/Users/Two Words'", null, "'~'"],
+    ['"--dir=C:\\Users\\Two Words"', null, '"--dir=~"'],
+    ['cd \\"C:\\Users\\Two Words\\"', null, 'cd \\"~\\"'],
+    ['"/c/Users/A (B)"', null, '"~"'],
+    ['"/Users/A & B"', null, '"~"'],
+    ['"C:\\Users\\A, B\\x"', null, '"~\\x"'],
+    ['"/home/O\'Example/x"', null, '"~/x"'],
+    ["'/home/Jo \"J\" Doe'", null, "'~'"],
+    // Unquoted in a shell string, the name ends at white space, a quote, or an operator.
+    ["C:\\Users\\Two Words\\x", null, "~ Words\\x"],
+    ["/home/bob x", null, "~ x"],
+    ['/home/bob"x"', null, '~"x"'],
+    ["/home/bob'x'", null, "~'x'"],
+    ["/home/bob;x", null, "~;x"],
+    ["/home/bob&x", null, "~&x"],
+    ["/home/bob|x", null, "~|x"],
+    ["/home/bob<x", null, "~<x"],
+    ["/home/bob>x", null, "~>x"],
+    ["(cd /home/bob)", null, "(cd ~)"],
+    ["cd /home/bob(x", null, "cd ~(x"],
+    ["/home/A,B:c/x", null, "~/x"],
+    // A shell script.
+    ['bash -c "cd /home/bob && ls"', null, 'bash -c "cd ~ && ls"'],
+    ["bash -c \"cd '/home/Jo Doe' && ls\"", null, "bash -c \"cd '~' && ls\""],
+    ["sh -c 'ls \"/home/A & B/x\"'", null, "sh -c 'ls \"~/x\"'"],
+    ["bash", ["-c", "cd /home/bob && ls"], 'bash -c "cd ~ && ls"'],
+    ["bash", ["-c", 'ls "/home/A (B)/x"'], 'bash -c "ls \\"~/x\\""'],
+    // A vector argument that is no script: the name ends at a slash or the end of the argument.
+    ["node", ["C:\\Users\\O'Example\\suite.mjs"], "node ~\\suite.mjs"],
+    ["ls", ["/home/A, B"], "ls ~"],
+    ["ls", ["/Users/A & B/x"], "ls ~/x"],
+    ["ls", ["/c/Users/A (B)"], "ls ~"],
+    ["ls", ["D:\\people\\Jo Doe\\a b"], 'ls "~\\a b"'],
     // Outside the shapes.
-    ["/srv/alice/x", "/srv/alice/x"],
-    ["tests/home/foo.test.mjs", "tests/home/foo.test.mjs"],
-    ["src/Users/foo", "src/Users/foo"],
+    ["/srv/alice/x", null, "/srv/alice/x"],
+    ["tests/home/foo.test.mjs", null, "tests/home/foo.test.mjs"],
+    ["src/Users/foo", null, "src/Users/foo"],
   ];
 
-  const written = [];
-  for (const [command] of rows) written.push(await recordedCommand(ctx, { command }));
-  // A vector argument with a space is quoted, so its name ends at the closing quote.
-  written.push(await recordedCommand(ctx, { command: "ls", args: ["/home/Two Words"] }));
+  const [written, expected] = await recordedRows(ctx, rows);
+  expect(written).toEqual(expected);
+});
 
-  expect(written).toEqual([...rows.map((row) => row[1]), 'ls "~"']);
+// Usefulness: issue #2611 — a read parses no stored text, so the display quotes of the join and a
+// cut text never change the report.
+test.each([
+  ["a shell script", { command: "bash", args: ["-c", 'env "CI=1" npm test'] }],
+  ["a cmd.exe script", { command: "cmd", args: ["/c", 'set "CI=1" && npm test'] }],
+  ["a cut command", { command: `${"x".repeat(199)}\u{1F600}${"y".repeat(20)}` }],
+])("a waiter shows the stored command of %s unchanged", async (_name, options) => {
+  const ctx = await setup();
+  const holder = await holdWithCommand(ctx, options);
+  const { command } = await slotRecord(ctx);
+  const miss = await missOf(ctx);
+  expect(miss.slice(miss.indexOf("command: ") + "command: ".length)).toBe(command);
+  await holder.release();
 });
 
 // Usefulness: issue #2611 — a record comes from another process with another environment, so the
-// waiter makes its command safe again before it prints it.
-test("a waiter makes the command of a holder record safe again", async () => {
+// waiter redacts it with its own, makes it one line with no control character, and limits it.
+test("a waiter redacts and bounds the command of a holder record", async () => {
   const ctx = await setup();
-  await holdSlot(ctx.root, { ...liveOwner(), command: "A=hidden\n\u001b[31m /home/other/x" });
-  expect(await missOf(ctx)).toMatch(/command: A=\.\.\. \[31m ~\/x$/);
+  vi.stubEnv("SLOT_TEST_TOKEN", "s3cr3t-value-123");
+  const stored = `A=1 /home/other/x s3cr3t-value-123\n\u001b[31m${"y".repeat(300)}`;
+  await holdSlot(ctx.root, { ...liveOwner(), command: stored });
+  const shown = "A=1 /home/other/x [redacted:SLOT_TEST_TOKEN] [31m";
+  expect(await missOf(ctx)).toContain(`command: ${shown}${"y".repeat(200 - shown.length)}...`);
 });
 
 // Usefulness: issue #2611 — the command field belongs to the slot record: the retry after a stale

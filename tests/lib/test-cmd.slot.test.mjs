@@ -71,7 +71,8 @@ async function setup() {
 // Starts a command that holds the only slot for `ms`, and resolves once that command runs. The
 // pending run is wrapped, so the caller does not wait for it to end.
 async function holdSlot({ cwd, scratch, busy }, ms) {
-  const holder = runTestCmd({ command: busy(ms), cwd });
+  // The first words name the holder: both platform shells accept them.
+  const holder = runTestCmd({ command: `echo slot-holder && ${busy(ms)}`, cwd });
   while (!(await exists(join(scratch, "busy")))) {
     await delay(20);
   }
@@ -107,8 +108,9 @@ test("a slot wait that reaches its bound reports slot-timeout and runs no comman
   });
   expect(run.summary).toMatch(/did not run/);
   expect(run.summary).toMatch(/neither a pass nor a failure/);
+  // The limit keeps the start of the command, and may cut a long temporary path.
   const miss = new RegExp(
-    `waited \\d+\\.\\ds; last seen holder: slot 0, pid ${process.pid}, command: node "`,
+    `waited \\d+\\.\\ds; last seen holder: slot 0, pid ${process.pid}, command: echo slot-holder && `,
   );
   expect(run.summary).toMatch(miss);
   const warn = warns.mock.calls.flat().find((line) => line.includes("no test slot won"));

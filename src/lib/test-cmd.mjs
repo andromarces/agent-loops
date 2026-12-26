@@ -94,8 +94,8 @@ function notRunResult(command, status, summary, durationMs) {
 /**
  * Holds a machine-wide test slot for one run of the command (ADR 0040). The wait has its own
  * bound, `AGENT_LOOP_TEST_SLOT_WAIT` or 1800 s, before `timeoutSeconds` starts. Returns the slot,
- * or a result for a command that did not run: `slot-timeout` at the wait bound, whose summary names
- * the wait and the last slot holder (ADR 0347), and `error` when
+ * or a result for a command that did not run: `slot-timeout` at the wait bound, whose summary holds
+ * the `describeSlotMiss` text (ADR 0347), and `error` when
  * the slot cannot be acquired, so the command never runs unthrottled. A cancel during the wait
  * throws a cancel error that carries a `canceled` result, with no slot held.
  */

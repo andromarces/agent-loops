@@ -67,7 +67,8 @@ Exit codes:
   <command's code>     The command ran. A command ended by a signal gives 128 + the signal number.
   64                   Usage error. The command did not run.
   75                   No slot was won within the wait bound. The command did not run. The error
-                       line names the wait time and the last holder seen: its pid and command.
+                       line names the wait time and the last holder seen (pid, and command when
+                       its record holds one), an unreadable record, or that no holder was seen.
   130, 143             SIGINT or SIGTERM reached the wrapper.
   1                    Any other wrapper failure, such as a slot directory that cannot be written.
 `.trim();

@@ -242,7 +242,7 @@ async function heldByParent(marker) {
  * live owner, resolves `{ env: undefined, nested: false, release }` with no slot taken, so the
  * command runs directly (ADR 0044). `command` and `args` name what the slot runs, and the slot
  * record holds them as `slotCommandText`. At the wait bound, `onMiss` gets the text that names the
- * wait and the last holder seen (ADR 0347).
+ * wait and the last holder seen, or says that none was seen (ADR 0347).
  */
 export async function holdTestSlot({
   slots,
