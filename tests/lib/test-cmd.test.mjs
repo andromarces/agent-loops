@@ -454,6 +454,13 @@ test(
 // abort handler disabled, the test failed at the `gate-expired.txt` line:
 // `promise resolved "''" instead of rejecting`. After the test, no process ran from `steps.js` or from
 // the test directory. The gate had ended itself at its 5 s bound, so the check does not show a leaked gate.
+// Windows check, 2026-12-26, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, commit 9326cac3
+// (issue #709): a temporary copy had a 120 s gate bound and no `subprocess.kill` call in `requestKill`.
+// In 3 of 3 runs, the test failed by its 45 s timeout, then an `afterAll` hook timed out. No assertion
+// ran. `execBounded` logged that it stopped waiting 10 s after the cancel, but the `await` in
+// `runTestCmd` did not end. After the test process ended, the process list showed the gate still live.
+// Control, the same 120 s bound with the kill in place: 3 of 3 runs passed, and no process named the
+// test directory.
 test(
   "an abort signal during the command startup kills the command",
   async () => {

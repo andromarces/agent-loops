@@ -45,9 +45,17 @@ The probe records these results.
 - The probe recorded no transcript at the signal or at the end of the watch. The killed parent wrote no result, so no clean tree report preceded the write in that probe.
 - A `SIGINT` of the parent still runs `cancelOnSigInt`, and a second `SIGINT` still ends the live trees (ADR 0033). A `SIGTERM` received by the parent still runs the ADR 0071 walk for the Codex child. An `opencode` child keeps the execa group signal.
 - Reopen this decision on one of three events. A portable parent-death signal exists for the adapters. The runtime starts a supervisor that ends with the parent. A probe records a live `opencode` command tree after a parent signal other than `SIGKILL`.
-- Not verified: Linux, Windows, a `SIGTERM` or `SIGINT` received by an `opencode` parent with a shell tree, and the parent link of the opencode server. The issue #708 item `macOS or Linux: SIGTERM or SIGINT a live opencode orchestrator parent with a shell command tree` tracks the probe.
+- Not verified: Linux, Windows except one `Ctrl+C` of the parent, a `SIGTERM` or `SIGINT` received by an `opencode` parent with a shell tree, and the parent link of the opencode server. The issue #708 item `macOS or Linux: SIGTERM or SIGINT a live opencode orchestrator parent with a shell command tree` tracks the probe.
   - Result (2026-11-02): the macOS probe of issue #1339 verifies a `SIGTERM` and one `SIGINT` of an `opencode` parent with a shell tree. It also verifies the server ancestry. Linux and Windows remain unverified.
-- A parent `SIGTERM` or one `SIGINT` of an `opencode` orchestrator leaves no command tree or server on macOS. The operator check of ADR 0034 decision 4 still covers a `SIGKILL`, Linux, and Windows.
+  - Result (2026-12-26): the Windows probe of issue #709 verifies one `Ctrl+C` to the console of an `opencode` parent with a shell tree. It also verifies the server ancestry. Linux remains unverified.
+    - Host and tools: Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, Git 2.56.1.windows.2, PowerShell 7.6.11, opencode v0.0.0-dev-1614, repository commit `9326cac3`, and model `opencode-go/deepseek-v4.1-flash`.
+    - Each run used a disposable Git repository, a new console, and a committed `check.sh` that sleeps 60 s, plus a per-run fraction under 0.1 s that identifies the `sleep.exe` process, and then writes `orphan-write.txt`. A helper attached to the console sent the event. The driver recorded each process by pid and creation time.
+    - `Ctrl+C`: the parent exited 130 after 566, 724, and 468 ms in 3 of 3 runs. The CLI, the server, its `opencode-pty.exe` daemon, the shell, `sh ./check.sh`, and `sleep` were live before the event. No process of the run was live at the first check, 2.3 s after the event, or at a later check up to 78 s. No `orphan-write.txt` appeared. At 30 s in one run, the driver also listed a `sleep 30` of another process, which it had attributed through a reused parent pid.
+    - Console: in each run, the process list of the parent console held only the parent and the helper, so the `Ctrl+C` reached no process of the CLI, the server, or the script tree. The parent log reports the canceled turn and names no kill call.
+    - Server ancestry, first valid run: parent 5208, `cmd.exe` of the `opencode.CMD` shim 40824, CLI `opencode.exe` 66260, server `opencode.exe serve --stdio` 66840, `opencode-pty.exe` 76500, `bash.exe` 47772 and 23720, and `sh ./check.sh` 23324, each a child of the one before it. `sleep.exe` 74896 named a parent pid that no record holds. The run started the server, and the background service that ran before the probe stayed live.
+    - Control: a forced end of the parent pid alone, with exit code 1. The CLI, the server, and the script tree were among 14 processes live at 2.3, 4.3, 8.2, 9.2, 15.3, and 30.3 s. The shell wrote `orphan-write.txt` 54399 ms after the end, and no process of the run was live at 60 s. No transcript was written.
+    - One further attempt sent no event, because the driver did not identify the `sleep.exe` process.
+- A parent `SIGTERM` or one `SIGINT` of an `opencode` orchestrator leaves no command tree or server on macOS. On Windows, one `Ctrl+C` of the parent leaves none either. The operator check of ADR 0034 decision 4 still covers a `SIGKILL`, Linux, and any other parent end on Windows.
 
 ## Alternatives
 
@@ -71,6 +79,7 @@ Andro Marces
 - [Issue #1333: An orchestrator command writes to the work tree after the headless parent is killed](https://github.com/andromarces/agent-loops/issues/1333)
 - [Issue #1339: Extend the ADR 0071 tree end to the opencode orchestrator if its command tree outlives a parent signal](https://github.com/andromarces/agent-loops/issues/1339)
 - [Issue #708: Verification checklist: macOS](https://github.com/andromarces/agent-loops/issues/708)
+- [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [Issue #1326: End the Codex reviewer command tree on POSIX after a parent signal](https://github.com/andromarces/agent-loops/issues/1326)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
