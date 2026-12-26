@@ -12,9 +12,8 @@ const MAX_COMMAND_CHARS = 200;
 // alone cannot identify it.
 const ASSIGNMENT =
   /\$[Ee][Nn][Vv]:[A-Za-z_]\w*[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=/gu;
-// A PowerShell `$env:` assignment over several words of a script: quotes and escapes can stand
-// between the name and its `=`. `NO_VALUE` is what can follow the name in a word that holds no value,
-// and `EMPTY_STRING` is a pair of quotes, which is a value.
+// A PowerShell `$env:` assignment over several words: quotes and escapes can stand before its `=`.
+// `NO_VALUE` follows the name in a word with no value. A pair of quotes is a value.
 const SPLIT_ASSIGNMENT = /(\$env:[A-Za-z_]\w*)[\s"'\\`]*\+?=[^\S\r\n]*/gi;
 const NO_VALUE = /^[\s"'\\`]*(?:\+?=[\s"'\\`]*)?$/;
 const EMPTY_STRING = /(["'])[\s\\`]*\1/;
@@ -123,17 +122,8 @@ function shellQuotes(text) {
       else quote = { mark: token, at: match.index };
     }
   }
+  script.push(outer);
   return { open, script, starts };
-}
-
-// The end of the quote or shell script around `from`, or the end of the text when none is around it.
-function enclosingEnd(text, from, { open, script }) {
-  const quote = open[from];
-  const mark = quote?.mark ?? script[from];
-  if (!mark) return text.length;
-  let end = from;
-  while (end < text.length && (quote ? open[end]?.at === quote.at : script[end] === mark)) end++;
-  return text.slice(0, end).endsWith(mark) ? end - mark.length : end;
 }
 
 // The words of the script at `from`, as `[start, end]` pairs, up to the operator or the line break
@@ -151,8 +141,8 @@ function scriptWords(text, from) {
   return words;
 }
 
-// True when a word of a script holds no value after the `$env:` name that ends at `nameEnd`. The
-// quote that closes the word is no part of a value.
+// True when `word` holds no value after the name that ends at `nameEnd`. The quote that closes the
+// word is no part of a value.
 function holdsNoValue(word, nameEnd) {
   const tail = word.slice(nameEnd);
   if (!NO_VALUE.test(tail)) return false;
@@ -165,29 +155,30 @@ function holdsNoValue(word, nameEnd) {
 }
 
 // The PowerShell `$env:` assignments whose value is in a later word of their script, in text order,
-// each as `{ index, at, end }`: its position, the position after its `=`, and the end of its script.
-// A script inside the words of an earlier one, in the same quote, is not read again.
-function splitAssignments(text, quotes) {
+// each as `{ at, end }`: the position after its `=` and the end of its script. A call inside a quote
+// that is no script gives none.
+function splitAssignments(text, { open, script, starts }) {
   const found = [];
-  const walked = new Map();
-  const ends = new Map();
-  for (const [from, shell] of quotes.starts) {
-    const mark = quotes.open[from]?.mark ?? quotes.script[from];
-    if (!shell.joins || from < (walked.get(mark) ?? 0)) continue;
-    // One scan to the end of a quote serves each script inside it.
-    if (!(from < ends.get(mark))) ends.set(mark, enclosingEnd(text, from, quotes));
-    const words = scriptWords(text.slice(0, ends.get(mark)), from);
+  // Each word and each closing quote is searched once. A script closes where `script` turns empty.
+  const read = new Map();
+  let closing = 0;
+  for (const [from, shell] of starts) {
+    const mark = script[from];
+    if (!shell.joins || open[from] || from < (read.get(mark) ?? 0)) continue;
+    if (mark && from >= closing) closing = script.indexOf("", from) - mark.length;
+    if (closing < 0) closing = text.length;
+    const words = scriptWords(mark ? text.slice(0, closing) : text, from);
     if (words.length === 0) continue;
-    const scope = text.slice(0, words.at(-1)[1]);
-    walked.set(mark, scope.length);
+    const end = words.at(-1)[1];
+    read.set(mark, end);
     SPLIT_ASSIGNMENT.lastIndex = from;
     let at = 0;
-    for (const match of scope.matchAll(SPLIT_ASSIGNMENT)) {
+    for (const match of text.slice(0, end).matchAll(SPLIT_ASSIGNMENT)) {
       while (words[at][1] <= match.index) at++;
       if (at === words.length - 1) break;
       const [start, stop] = words[at];
       if (holdsNoValue(text.slice(start, stop), match.index + match[1].length - start)) {
-        found.push({ index: match.index, at: match.index + match[0].length, end: scope.length });
+        found.push({ at: match.index + match[0].length, end });
       }
     }
   }
@@ -241,13 +232,12 @@ function setEnd(text, from) {
 // Keeps the name of each `ASSIGNMENT` match and drops its value. A `raw` text is a vector argument
 // that is no script: no shell reads it, so an unquoted value runs to its end. `openSet` is true when
 // a `set` value reaches the end of the text, so that the words after it belong to the value too.
-// `cut` is true when a value in a later script word drops all that follows its `=`. A value of
-// another assignment that goes on past that `=` adds no such drop. Inside a quote or a `raw` text,
-// a value, the own one included, does so only when it drops to the end of the script.
+// `cut` is true when a value in a later script word drops all that follows its `=`, which does not
+// happen where an earlier value already drops to the end of that script.
 function dropAssignedValues(text, raw) {
   const quotes = shellQuotes(text);
   const { open, script } = quotes;
-  const splits = splitAssignments(text, quotes);
+  const splits = raw ? [] : splitAssignments(text, quotes);
   let next = 0;
   let out = "";
   let done = 0;
@@ -255,6 +245,7 @@ function dropAssignedValues(text, raw) {
   for (const match of text.matchAll(ASSIGNMENT)) {
     if (match.index < done) continue;
     const from = match.index + match[0].length;
+    if (from >= splits[next]?.at) break;
     const quote = open[match.index];
     let end;
     if (quote) {
@@ -268,14 +259,10 @@ function dropAssignedValues(text, raw) {
     } else {
       end = wordEnd(text, from, script[match.index]);
     }
-    const split = splits[next];
-    // The assignment itself can drop its split value through a quote or a `raw` text around it.
-    const holds = (quote || raw) && match.index === split?.index && end >= split.end;
-    if (from >= split?.at && !holds) break;
     if (end > from) {
       out += `${text.slice(done, from)}...`;
       done = end;
-      while (done > splits[next]?.at && (!quote || done >= splits[next].end)) next++;
+      while (splits[next]?.end <= done) next++;
     }
   }
   const split = splits[next];
