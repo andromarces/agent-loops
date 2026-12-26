@@ -101,6 +101,8 @@ const TASK_ONLY_REVIEW =
 /**
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
+ * The prompt bytes join `state.sessionPromptBytes`, and `onSend` runs, only after the startup-file
+ * check admits the call.
  */
 export async function invoke({
   agents,
@@ -111,14 +113,13 @@ export async function invoke({
   onEvent,
   stepsUsed,
   onReturn,
+  onSend,
 }) {
   delete state.usage;
   delete state.assistantMessages;
   delete state.shellDenied;
   delete state.contextTokens;
   const promptBytes = byteLength(prompt);
-  const priorBytes = Number.isSafeInteger(state.sessionPromptBytes) ? state.sessionPromptBytes : 0;
-  state.sessionPromptBytes = priorBytes + promptBytes;
   const emit = (status) => {
     const contextTokens =
       typeof state.contextTokens === "number" && Number.isFinite(state.contextTokens)
@@ -177,6 +178,9 @@ export async function invoke({
         deps: startupGuard.deps,
       });
   }
+  const priorBytes = Number.isSafeInteger(state.sessionPromptBytes) ? state.sessionPromptBytes : 0;
+  state.sessionPromptBytes = priorBytes + promptBytes;
+  onSend?.();
   let response;
   try {
     response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents, onReturn);
@@ -469,6 +473,9 @@ export async function runChild(options) {
         },
         onEvent,
         stepsUsed,
+        onSend: () => {
+          lastPromptBytes = byteLength(finalPrompt);
+        },
       });
     } finally {
       if (role.conversationReplaced === true) markPendingFullRules();
@@ -505,7 +512,6 @@ export async function runChild(options) {
       if (isWorker && !first && bodyEditGateOpen && role.bodyEditRulesPending === true) {
         bodyEditRulesCarried = true;
       }
-      lastPromptBytes = byteLength(finalPrompt);
       const response = await invokeRole(finalPrompt);
       failedTurn = null;
       delete role.failedTurnSavedPrompt;
