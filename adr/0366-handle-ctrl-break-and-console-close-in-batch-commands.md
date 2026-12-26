@@ -27,11 +27,14 @@ On Windows, `batch start`, `batch resume`, and `batch audit` registered no liste
 ## Decision
 
 1. **Callers.** The supervisor of `batch start` and `batch resume` handles both events. `batch audit start`, `resume`, and `approve` opt in to `cancelOnSigInt` with `consoleEvents`. The other `batch` commands register no listener for these events.
+   - The listeners exist from the start of the supervisor or the audit run. An earlier Ctrl+Break or close ends the command by default, as Ctrl+C does.
+   - That earlier phase reads Git, the stored batch or audit state, and sometimes the repository slug through `gh`. It writes no batch store, no audit state, and no claim.
+   - `batch start` and `batch resume` can have started the idle-sleep helper in that phase.
 2. **Platform.** The listeners exist on `win32` only. POSIX gets no new listener.
 3. **Ctrl+Break.** `SIGBREAK` counts as a SIGINT. In a batch, the first of either event cancels the loops, and a later one ends the child trees. In an audit, decision 3 of ADR 0339 applies. A first Ctrl+Break therefore also runs the turn end step of ADR 0352.
-4. **Console close of a batch.** `SIGHUP` runs the SIGINT listener of the supervisor twice. The second run ends each headless child tree with `taskkill` before the listener returns. The batch waits for no graceful cancel, because Windows ends the process a few seconds after a close.
+4. **Console close of a batch.** `SIGHUP` runs the SIGINT listener of the supervisor twice. The second run ends each registered headless child tree with `taskkill` before the listener returns. A child that is still in its spawn gets a hard kill when it registers. The batch waits for no graceful cancel, because Windows ends the process a few seconds after a close.
 5. **Console close of an audit.** The forced steps of decision 4 of ADR 0339 apply.
-6. **Ctrl+C.** Ctrl+C keeps its result, exit code, and log text.
+6. **Ctrl+C.** Ctrl+C keeps its result, exit code, and log text. A second Ctrl+C also gives the hard kill to a child that registers after it.
 7. **Recovery.** A close adds no recovery step. `batch resume` and `batch audit resume` continue from what the runtime left.
 
 ## Probe (2026-12-26)
@@ -43,21 +46,23 @@ UTC date. GitHub Actions `windows-latest`, image `windows-2025-vs2026`, Windows 
 - For Ctrl+C and Ctrl+Break, a helper attached to the console of the CLI and called `GenerateConsoleCtrlEvent`. Only the CLI was on that console.
 - For a close, the CLI ran in a pseudoconsole, and `ClosePseudoConsole` closed it. That call sends `CTRL_CLOSE_EVENT` to the attached process.
 - The probe listed the processes 8 s after the event. Then it ran `batch resume` or `batch audit resume` with agents that did not hang.
+- "Call to exit" runs from the `GenerateConsoleCtrlEvent` or `ClosePseudoConsole` call to the recorded exit of the CLI.
+- The `after` rows measured the source of commit 8e9dff2a. The hard kill at registration of decision 4 came later. An in-process test covers it, and no row measured it.
 
-| Code   | Command | Event      | Exit code    | Event to exit | Processes left | State after the event         | Resume                                    |
-| ------ | ------- | ---------- | ------------ | ------------- | -------------- | ----------------------------- | ----------------------------------------- |
-| before | batch   | Ctrl+C     | 130          | 1706 ms       | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
-| before | batch   | Ctrl+Break | `0xC000013A` | 36 ms         | 9              | loops `running`, 3 claims     | a, b `failed` (`exit-1`), c `needs-owner` |
-| before | batch   | close      | 1            | 139 ms        | 9              | loops `running`, 3 claims     | a, b `failed` (`exit-1`), c `needs-owner` |
-| before | audit   | Ctrl+C     | 130          | 724 ms        | 0              | audit `interrupted`           | `created`                                 |
-| before | audit   | Ctrl+Break | `0xC000013A` | 22 ms         | 3              | audit `running`, lock stays   | `created`                                 |
-| before | audit   | close      | 1            | 43 ms         | 3              | audit `running`, lock stays   | `created`                                 |
-| after  | batch   | Ctrl+C     | 130          | 1638 ms       | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
-| after  | batch   | Ctrl+Break | 130          | 1635 ms       | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
-| after  | batch   | close      | 130          | 323 ms        | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
-| after  | audit   | Ctrl+C     | 130          | 721 ms        | 0              | audit `interrupted`           | `created`                                 |
-| after  | audit   | Ctrl+Break | 130          | 702 ms        | 0              | audit `interrupted`           | `created`                                 |
-| after  | audit   | close      | 130          | 222 ms        | 0              | audit `running`, lock stays   | `created`                                 |
+| Code   | Command | Event      | Exit code    | Call to exit | Processes left | State after the event         | Resume                                    |
+| ------ | ------- | ---------- | ------------ | ------------ | -------------- | ----------------------------- | ----------------------------------------- |
+| before | batch   | Ctrl+C     | 130          | 1706 ms      | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
+| before | batch   | Ctrl+Break | `0xC000013A` | 36 ms        | 9              | loops `running`, 3 claims     | a, b `failed` (`exit-1`), c `needs-owner` |
+| before | batch   | close      | 1            | 40 ms        | 9              | loops `running`, 3 claims     | a, b `failed` (`exit-1`), c `needs-owner` |
+| before | audit   | Ctrl+C     | 130          | 724 ms       | 0              | audit `interrupted`           | `created`                                 |
+| before | audit   | Ctrl+Break | `0xC000013A` | 22 ms        | 3              | audit `running`, lock stays   | `created`                                 |
+| before | audit   | close      | 1            | 24 ms        | 3              | audit `running`, lock stays   | `created`                                 |
+| after  | batch   | Ctrl+C     | 130          | 1638 ms      | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
+| after  | batch   | Ctrl+Break | 130          | 1635 ms      | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
+| after  | batch   | close      | 130          | 316 ms       | 0              | loops `interrupted`, 3 claims | a, b `succeeded`, c `needs-owner`         |
+| after  | audit   | Ctrl+C     | 130          | 721 ms       | 0              | audit `interrupted`           | `created`                                 |
+| after  | audit   | Ctrl+Break | 130          | 702 ms       | 0              | audit `interrupted`           | `created`                                 |
+| after  | audit   | close      | 130          | 145 ms       | 0              | audit `running`, lock stays   | `created`                                 |
 
 - Item c stopped as `needs-owner` because its work tree held the uncommitted file. It did so after each event, Ctrl+C included.
 - The claims of each batch row named a dead process after the event. One claim, of item c, stayed after the resume.
@@ -79,17 +84,20 @@ An earlier run, [52016653041](https://github.com/andromarces/agent-loops/actions
 - known-limit: a close of a batch runs no turn end step of ADR 0352. A Git Bash command that `taskkill` misses can then stay, as after a second Ctrl+C. The fake agents used no Git Bash.
 - An audit close leaves the audit `running` with its lock file. `batch audit resume` reclaims the lock of the dead process.
 - known-limit: Windows can end the runtime before it writes the checkpoints of a close. A loop then stays `running` with a dead pid. No run measured this case with the child trees ended.
+- known-limit: Windows can end the runtime before a child in its spawn registers. No runtime code then ends that child tree. No run measured this case.
 - known-limit: the close runs one `taskkill` per live headless child, each bounded at 5 s. On a loaded host, Windows can end the runtime before the last one. The agent processes of a missed child then stay.
 - known-limit: the run signal ends a setup command or a `gh` call asynchronously. A close can end the runtime before that kill completes.
 - known-limit: a `TerminateProcess` or a crash of the runtime can still leave agent processes (decision 4 of ADR 0028). `batch resume` then fails such a loop.
 
 Not measured: a close of a `conhost.exe` or Windows Terminal window, and a second Ctrl+Break on a real console. Also not measured: a real agent CLI, a loaded host, and an event during a setup command or a batch wait. No run sent an event during an audit consolidation or an issue creation. The Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)) holds these cases.
 
+Also not measured: a console event sent to an active `batch resume` or `batch audit resume`. No run measured a real recovery of a `running` checkpoint with a dead pid and no leftover process. `batch resume` runs the supervisor of `batch start`, and `batch audit resume` installs the listeners of `batch audit start`. That shared code path is the reason for the expected result, not a measurement. In-process tests cover a close of a resumed batch and a resume past a dead pid. The same checklist holds both cases.
+
 ## Alternatives
 
 1. **No close handler for a batch.** Rejected. The old code left agent processes, and `batch resume` failed loops.
 2. **A graceful cancel on a close.** Rejected. Windows ends the process a few seconds after a close, and a batch cancel waits up to 30 s.
-3. **`cancelOnSigInt` in the batch supervisor.** Rejected. The supervisor already holds both steps in its SIGINT listener.
+3. **`cancelOnSigInt` in the batch supervisor.** Rejected. The supervisor already holds both steps in its SIGINT listener. A second SIGINT of `cancelOnSigInt` exits at once. That changes a second Ctrl+C of a batch, which ends the child trees and then writes the checkpoints.
 4. **A resume that ends a leftover session holder.** Rejected. It ends a process that the resume did not start.
 
 ## Authors
@@ -106,5 +114,5 @@ Andro Marces
 - [ADR 0033: Cancel a run on SIGINT and escalate on a second SIGINT](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - [ADR 0352: End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md)
-- Implementation: `runBatchWithListeners` in `src/batch/supervisor.mjs` and `runAuditCommand` in `src/batch/cli.mjs`. Tests: `tests/batch/supervisor.bounded-reads.test.mjs` and `tests/batch/cli.test.mjs`
+- Implementation: `runBatchWithListeners` in `src/batch/supervisor.mjs`, `createLoopLauncher` in `src/batch/launch.mjs`, and `runAuditCommand` in `src/batch/cli.mjs`. Tests: `tests/batch/supervisor.bounded-reads.test.mjs` and `tests/batch/cli.test.mjs`
 - [ADR Index](README.md)
