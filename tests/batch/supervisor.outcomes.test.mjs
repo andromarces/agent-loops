@@ -2691,52 +2691,55 @@ test("a refusal stored by another supervisor during launch preparation skips the
   }
 });
 
-// Usefulness: issue #2616 forbids a line that says `work tree kept` for a leftover directory, and
-// requires the late refusal line to keep the whole reason, past the warn length bound.
-test("a late refusal skip prints a leftover reason in full", async () => {
-  const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], {
-    loops: 1,
-    worker: "opencode",
-    workerModel: "p/m1",
-  });
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const reason = `Git no longer lists the work tree; leftover directory ${"held/".repeat(80)}end`;
+// Usefulness: issue #2616 keeps an ordinary late-refusal cleanup line bounded, and requires a
+// leftover line to name the path and not to say `work tree kept`.
+test("a late refusal skip line is bounded and names a leftover path", async () => {
+  const leftover = "leftover directory held/tree: Git no longer lists the work tree";
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    await runBatch({
-      prepared,
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        createWorkTree: async (request) => {
-          await updateManifest(runsRoot, prepared.id, (value) => ({
-            ...value,
-            refusedWorkerModels: ["p/m1"],
-          }));
-          return fakeGitDeps.createWorkTree(request);
+    for (const reason of [
+      `the work tree is not clean ${"x".repeat(400)}`,
+      `${leftover}: a real file remains; git worktree remove failed: ${"y".repeat(400)}`,
+    ]) {
+      const prepared = await waitPrepared([1]);
+      prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
+      const runsRoot = join(prepared.workTreeRoot, "runs");
+      errorSpy.mockClear();
+      await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          createWorkTree: async (request) => {
+            await updateManifest(runsRoot, prepared.id, (value) => ({
+              ...value,
+              refusedWorkerModels: ["p/m1"],
+            }));
+            return fakeGitDeps.createWorkTree(request);
+          },
+          cleanupLoop: async () => ({ removed: false, reason }),
+          notifier: noNotify,
+          spawn: childDouble({ exitCode: 0 }).spawn,
+          installSignal: false,
         },
-        cleanupLoop: async () => ({ removed: false, reason }),
-        notifier: noNotify,
-        spawn: childDouble({ exitCode: 0 }).spawn,
-        installSignal: false,
-      },
-    });
-    const lines = errorSpy.mock.calls.map(([line]) => String(line));
-    expect(lines).toContain(`[agent-loop] warn: issue 1: skipped work tree not removed: ${reason}`);
-    expect(lines.join("\n")).not.toContain("work tree kept");
+      });
+      const line = errorSpy.mock.calls
+        .map(([text]) => String(text))
+        .find((text) => text.includes("skipped work tree not removed: "));
+      expect(line.length).toBeLessThan(340);
+      expect(line).toContain(reason.slice(0, 60));
+      expect(line).not.toContain("work tree kept");
+    }
   } finally {
     errorSpy.mockRestore();
-    await cleanupRepo();
   }
 });
 
 // Usefulness: issue #2616 forbids a success line that says `work tree kept` for a leftover.
 test("a success with a leftover directory does not report a kept work tree", async () => {
-  const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { loops: 1 });
-  const reason = "Git no longer lists the work tree; leftover directory held";
+  const prepared = await waitPrepared([1]);
+  const reason = "leftover directory held: Git no longer lists the work tree";
   const written = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   try {
     await runBatch({
@@ -2756,7 +2759,6 @@ test("a success with a leftover directory does not report a kept work tree", asy
     expect(output).not.toContain("work tree kept");
   } finally {
     written.mockRestore();
-    await cleanupRepo();
   }
 });
 

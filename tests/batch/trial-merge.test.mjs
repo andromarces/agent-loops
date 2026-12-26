@@ -1,4 +1,13 @@
-import { chmod, lstat, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -6,6 +15,7 @@ import { afterAll, expect, test, vi } from "vite-plus/test";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import {
+  removeTrialWorkTree,
   trialMergeGroupsOf,
   trialMergeNotRunOf,
   trialMergePlanOf,
@@ -370,59 +380,83 @@ test("a failed listing records a cleanup error", async () => {
   }
 });
 
-// Runs one trial whose test run locks its work tree, so the Git removal fails. Returns the
-// cleanup error and the work tree path, then drops the lock and the leftover.
-async function lockedTrial(deps) {
-  const { main, base } = await trialRepo();
-  const root = await workTreeRoot();
-  let workTree;
-  try {
-    const [result] = await trialMergeGroupsOf({
-      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
-      loops: [loop(11), loop(12)],
-      repo: main,
-      base,
-      workTreeRoot: root,
-      testCmd: PASS,
-      deps: {
-        ...deps(main),
-        runTestCmd: async ({ cwd }) => {
-          workTree = cwd;
-          await execa("git", ["worktree", "lock", "."], { cwd });
-          return { status: "pass" };
-        },
-      },
-    });
-    return { error: result.cleanupError, workTree };
-  } finally {
-    if (workTree !== undefined) {
-      await execa("git", ["worktree", "unlock", workTree], { cwd: main, reject: false });
-      await removePath(workTree);
-      await execa("git", ["worktree", "prune"], { cwd: main });
-    }
-  }
+// Removes a temporary folder through `removeTrialWorkTree` with a failing Git removal. Git, the
+// listing, and `rm` are injected, so no process starts. `listings` answers each list read in turn,
+// and its last entry repeats. `link` reaches the folder through a linked parent in the listing.
+async function failedTrialRemoval({ listings, keepFolder = false, stderr = "simulated" }) {
+  const base = await workTreeRoot();
+  const root = join(base, "real");
+  const alias = join(base, "alias");
+  await mkdir(root);
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  const workTree = join(root, "trial-merge-case");
+  await mkdir(workTree);
+  const main = `worktree ${base}\n`;
+  const replies = {
+    main,
+    listed: `${main}worktree ${join(alias, "trial-merge-case")}\n`,
+  };
+  let reads = 0;
+  const { error } = await removeTrialWorkTree(base, workTree, {
+    gitRunner: async (_command, args) =>
+      args[1] === "remove"
+        ? { exitCode: 255, stdout: "", stderr }
+        : { exitCode: 0, stdout: "", stderr: "" },
+    listWorkTrees: async () => {
+      const reply = listings[Math.min(reads++, listings.length - 1)];
+      return reply in replies
+        ? { exitCode: 0, stdout: replies[reply], stderr: "" }
+        : { exitCode: 1, stdout: "", stderr: reply };
+    },
+    ...(keepFolder ? { rm: async () => {} } : {}),
+  });
+  return { error, workTree };
 }
 
 // Usefulness: issue #2616 requires the trial cleanup error to say that Git still lists a work tree
-// whose folder is gone, with its path and the Git error, and not to say that the folder remains.
+// whose folder is gone, also through a linked parent, and not to say that the folder remains.
 test("a trial work tree that Git still lists is named in the cleanup error", async () => {
-  const { error, workTree } = await lockedTrial(() => ({}));
-  expect(error).toContain(
-    `Git still lists the temporary work tree ${workTree} after cleanup; git worktree remove failed: `,
+  const { error, workTree } = await failedTrialRemoval({ listings: ["listed"] });
+  expect(error).toBe(
+    `Git still lists the temporary work tree ${workTree} after cleanup; git worktree remove failed: simulated`,
   );
-  expect(error).not.toContain("leftover");
 });
 
 // Usefulness: issue #2616 requires the trial cleanup error to name a folder that Git no longer
 // lists as a leftover directory with its path and the Git error.
 test("a trial folder that Git no longer lists is named as a leftover", async () => {
-  const { error, workTree } = await lockedTrial((main) => ({
-    rm: async () => {},
-    listWorkTrees: async () => ({ exitCode: 0, stdout: `worktree ${main}\n`, stderr: "" }),
-  }));
-  expect(error).toContain(
-    `leftover directory ${workTree}: Git no longer lists it; git worktree remove failed: `,
+  const { error, workTree } = await failedTrialRemoval({ listings: ["main"], keepFolder: true });
+  expect(error).toBe(
+    `leftover directory ${workTree}: Git no longer lists the temporary work tree; git worktree remove failed: simulated`,
   );
+});
+
+// Usefulness: issue #2616 requires a failed listing after a failed removal to keep both errors and
+// the unknown state, and a trial with nothing left to report no error.
+test("a failed listing after a failed trial removal keeps both errors", async () => {
+  const { error, workTree } = await failedTrialRemoval({ listings: ["listing failed"] });
+  expect(error).toBe(
+    `the registration state of the temporary work tree ${workTree} is not known: git worktree list failed: listing failed; git worktree remove failed: simulated`,
+  );
+  const gone = await failedTrialRemoval({ listings: ["listing failed", "main"] });
+  expect(gone.error).toBe(null);
+});
+
+// Usefulness: the trial cleanup error reaches stored batch state and JSON output, so secret values
+// in it must be redacted.
+test("a trial cleanup error redacts secret environment values", async () => {
+  const secret = "dummy-trial-secret-2616";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  try {
+    const { error } = await failedTrialRemoval({
+      listings: ["listed"],
+      stderr: `fatal: ${secret}`,
+    });
+    expect(error).not.toContain(secret);
+    expect(error).toContain("fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 // Usefulness: a group with a failing test command reports failed instead of passed.

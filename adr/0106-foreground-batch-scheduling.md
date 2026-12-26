@@ -536,11 +536,16 @@ first prove that it holds only directories and links, then delete without follow
 with the same identity check. A real file that remains stops the removal and is reported.
 The batch never removes the main work tree or any work tree outside its own root.
 
-When the command fails and the directory remains, the batch reads the registration again. The
-reason keeps the Git error and says one of three things: Git still lists the work tree, the
-registration state is not known, or Git no longer lists it. The first two delete nothing. The
-third gets one link-safe removal with the same identity check, and a directory that remains is
-named with its path as a leftover directory. The batch runs no later cleanup of it.
+After every failed command, also when the directory is gone, the batch reads the registration
+again. A reason states one of three results first and keeps the Git error last, with secret
+environment values redacted: Git still lists the work tree, the registration state is not known,
+or Git no longer lists it. The first two delete nothing, and the first also says when the
+directory is gone. When Git no longer lists the work tree, a missing directory counts as removed,
+and a present one gets one link-safe removal with the same identity check. A directory that
+remains is named with its path as a leftover directory. The batch runs no later cleanup of it,
+and this cleanup runs no `git worktree prune`. In the trial merge of
+[ADR 0191](0191-trial-merge-and-test-each-batch-overlap-group.md), a failed list read
+after a failed removal reports an unknown registration state with both errors, redacted.
 
 A `failed`, `interrupted`, `needs-owner`, or live loop keeps its work tree. A `succeeded`
 loop whose push, identity, or lock proof fails also keeps its work tree and reports why. A

@@ -1,12 +1,13 @@
 // Trial-merges each batch overlap group in a detached work tree
 // (adr/0191-trial-merge-and-test-each-batch-overlap-group.md). It pushes nothing.
-import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { logInfo, logWarn } from "../lib/log.mjs";
-import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
+import { samePath } from "../lib/canonical-path.mjs";
 import { runTestCmd } from "../lib/test-cmd.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
-import { git, isFailedRead, pathIdentity } from "./git.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
+import { canonicalFolder, git, isFailedRead, pathIdentity } from "./git.mjs";
 
 const MERGE_IDENTITY = ["-c", "user.name=agent-loop", "-c", "user.email=agent-loop@localhost"];
 const DEFAULT_TIMEOUT_SECONDS = 600;
@@ -252,21 +253,17 @@ async function runTests(options) {
   }
 }
 
-/** The canonical path through the parent, so it holds after the folder is gone. */
-async function canonicalFolder(path) {
-  return join(await canonicalPath(dirname(path)), basename(path));
-}
-
 /**
  * The folder and registration state: whether either remains, and whether Git lists the work tree.
- * A failed read reports an error and counts as remaining.
+ * `folder` is the resolved path of the work tree, or null when its parent did not resolve. A failed
+ * read reports an error and counts as remaining.
  */
-async function trialWorkTreeState(repo, workTree, deps) {
+async function trialWorkTreeState(repo, workTree, folder, deps) {
   try {
     const identity = await pathIdentity(workTree);
     const list = deps?.listWorkTrees
       ? await deps.listWorkTrees(repo)
-      : await git(["worktree", "list", "--porcelain"], repo);
+      : await git(["worktree", "list", "--porcelain"], repo, { runner: deps?.gitRunner });
     if (list.timedOut || list.exitCode !== 0 || list.stdout.trim() === "") {
       const reason = list.timedOut
         ? "git worktree list timed out"
@@ -280,9 +277,9 @@ async function trialWorkTreeState(repo, workTree, deps) {
       .split("\n")
       .filter((line) => line.startsWith("worktree "))
       .map((line) => line.slice("worktree ".length));
-    const wanted = await canonicalFolder(workTree);
+    if (folder === null) throw new Error("the work tree root did not resolve");
     for (const path of listed) {
-      if (samePath(await canonicalFolder(path), wanted)) {
+      if (samePath(await canonicalFolder(path), folder)) {
         return { remains: true, listed: true, error: null };
       }
     }
@@ -323,21 +320,30 @@ async function addOwnerWrite(path) {
 /**
  * Removes the detached work tree, its registration, and the allocated directory. A read-only
  * leftover gets owner write permission on its directories, then node removes it. A failed listing
- * fails closed. Returns a cleanup error or null. The error for a work tree that remains says
- * whether Git still lists it, names its path, and adds a failed `git worktree remove`.
+ * fails closed. Returns a cleanup error or null, with secret environment values redacted. The error
+ * for a work tree that remains names its path, says whether Git still lists it, and ends with a
+ * failed `git worktree remove`. A failed listing after a failed removal reads as an unknown
+ * registration state. `deps.gitRunner`, `deps.listWorkTrees`, and `deps.rm` are test seams.
  */
-async function removeTrialWorkTree(repo, workTree, deps) {
+export async function removeTrialWorkTree(repo, workTree, deps) {
+  const run = (args) => git(args, repo, { runner: deps?.gitRunner });
+  // Resolved before the removal, while the parent exists.
+  const folder = await canonicalFolder(workTree, realpath).catch(() => null);
   let cleanupError = null;
   let removeFailure = "";
+  const readError = (error) =>
+    removeFailure === ""
+      ? error
+      : `the registration state of the temporary work tree ${workTree} is not known: ${error}${removeFailure}`;
   try {
-    const removed = await git(["worktree", "remove", "--force", workTree], repo);
+    const removed = await run(["worktree", "remove", "--force", workTree]);
     if (removed.exitCode !== 0) removeFailure = "; " + gitError("worktree remove", removed);
-    await git(["worktree", "prune"], repo);
+    await run(["worktree", "prune"]);
   } catch (err) {
     logWarn("trial merge: the work tree removal failed: " + (err?.message ?? err));
   }
-  let state = await trialWorkTreeState(repo, workTree, deps);
-  if (state.error !== null) cleanupError = state.error;
+  let state = await trialWorkTreeState(repo, workTree, folder, deps);
+  if (state.error !== null) cleanupError = readError(state.error);
   if (state.remains) {
     await addOwnerWrite(workTree);
     try {
@@ -347,23 +353,27 @@ async function removeTrialWorkTree(repo, workTree, deps) {
       logWarn("trial merge: the directory removal failed: " + (err?.message ?? err));
     }
     try {
-      await git(["worktree", "prune"], repo);
+      await run(["worktree", "prune"]);
     } catch (err) {
       logWarn("trial merge: the work tree prune failed: " + (err?.message ?? err));
     }
-    state = await trialWorkTreeState(repo, workTree, deps);
-    if (state.error !== null) cleanupError = state.error;
+    state = await trialWorkTreeState(repo, workTree, folder, deps);
+    if (state.error !== null) cleanupError = readError(state.error);
     else if (state.remains) {
       cleanupError =
         (state.listed
           ? `Git still lists the temporary work tree ${workTree} after cleanup`
-          : `the temporary work tree remains as the leftover directory ${workTree}: Git no longer lists it`) +
+          : `leftover directory ${workTree}: Git no longer lists the temporary work tree`) +
         removeFailure;
+    } else if (removeFailure !== "") {
+      // Nothing is left, so the failed removal has nothing to report.
+      cleanupError = null;
     }
   }
   if (cleanupError !== null) {
-    logWarn("trial merge: " + cleanupError);
-    return { error: cleanupError };
+    const error = redactEnvSecrets(cleanupError);
+    logWarn("trial merge: " + error);
+    return { error };
   }
   return { error: null };
 }
