@@ -189,7 +189,8 @@ function commandStreams(io = {}) {
 /**
  * Runs `agent-loop install`. Without `--harness` and `--yes`, it prompts on a TTY stdin. It refuses
  * when `--yes` is set or stdin is not a TTY. It sets `process.exitCode` to 1 for a refusal or a
- * failed install.
+ * failed install. `io.packageRoot` and `io.platform` replace the package root and the platform of
+ * the OpenCode root refusal, for tests.
  */
 export async function runInstallCommand(argv, io = {}) {
   const options = parseCommand(argv, [
@@ -230,7 +231,8 @@ export async function runInstallCommand(argv, io = {}) {
       // Node resolves the script into the pnpm virtual store, while
       // `process.argv[1]` keeps the path it was called with, which a pnpm 12
       // project bin shim points at the project link.
-      packageRoot: stablePackageRoot(PACKAGE_ROOT, process.argv[1]),
+      packageRoot: io.packageRoot ?? stablePackageRoot(PACKAGE_ROOT, process.argv[1]),
+      platform: io.platform,
       dryRun: options.dryRun,
     });
   } catch (err) {

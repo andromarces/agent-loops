@@ -162,7 +162,7 @@ test("rendered targets carry absolute package paths and no placeholders", async 
 });
 
 // Usefulness: verifies the #2323 rendering. A POSIX backslash root renders
-// bootstrap commands and an OpenCode plugin that imports through the root alias.
+// bootstrap commands, and on macOS an OpenCode plugin that imports through the root alias.
 test("POSIX package roots with backslashes render bootstrap paths", async () => {
   const templateDir = join(PACKAGE_ROOT, "src/install/templates");
   for (const root of ["/opt/we\\ird/pkg", "/opt/we\\\\ird/pkg"]) {
@@ -176,7 +176,7 @@ test("POSIX package roots with backslashes render bootstrap paths", async () => 
     const claude = await buildTargets("claude", options);
     const codex = await buildTargets("codex", options);
     const antigravity = await buildTargets("antigravity", options);
-    const opencode = await buildTargets("opencode", options);
+    const opencode = await buildTargets("opencode", { ...options, platform: "darwin" });
     const copilot = await buildTargets("copilot", options);
 
     const guard = posix.join(root, "src/hook/parent-guard.bootstrap.cjs");
