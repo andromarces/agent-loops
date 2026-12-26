@@ -115,11 +115,26 @@ describe("bounded batch reads", () => {
     expect(process.listenerCount("SIGBREAK")).toBe(before);
   });
 
+  // Usefulness: issue #2664, a console close on Windows ends the child trees of a batch at once.
+  test("a console close on Windows acts as both SIGINT presses of a batch", async () => {
+    const before = process.listeners("SIGHUP");
+    const added = () => process.listeners("SIGHUP").filter((entry) => !before.includes(entry));
+    const { exitCode, summary } = await runWithHeldChild("close", "win32", (stops) => {
+      // Only the batch listeners run, so no listener of the test runner sees the event.
+      for (const listener of added()) listener("SIGHUP");
+      expect(stops).toEqual(["SIGINT", "SIGKILL"]);
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(added()).toEqual([]);
+  });
+
   // Usefulness: issue #2664, a batch on POSIX registers no listener beyond SIGINT.
-  test.each(["linux", "darwin"])("a batch on %s registers no SIGBREAK listener", async (name) => {
-    const before = process.listenerCount("SIGBREAK");
-    await runWithHeldChild(`no-break-${name}`, name, () => {
-      expect(process.listenerCount("SIGBREAK")).toBe(before);
+  test.each(["linux", "darwin"])("a batch on %s registers no console listener", async (name) => {
+    const counts = () => ["SIGBREAK", "SIGHUP"].map((signal) => process.listenerCount(signal));
+    const before = counts();
+    await runWithHeldChild(`no-console-${name}`, name, () => {
+      expect(counts()).toEqual(before);
     });
   });
 

@@ -570,17 +570,26 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
   const onExternalAbort = () => interrupt(deps.signal.reason);
+  // A console close leaves a few seconds, so it acts as both SIGINT presses at once. The second
+  // press ends each child tree before it returns (ADR 0366).
+  const onConsoleClose = () => {
+    onSigInt();
+    onSigInt();
+  };
   // On Windows, Ctrl+Break counts as a SIGINT of the batch (ADR 0366).
-  const signalNames =
-    (deps.platform ?? process.platform) === "win32" ? ["SIGINT", "SIGBREAK"] : ["SIGINT"];
-  const installedSignals = deps.installSignal === false ? [] : signalNames;
+  const signalListeners = { SIGINT: onSigInt };
+  if ((deps.platform ?? process.platform) === "win32") {
+    signalListeners.SIGBREAK = onSigInt;
+    signalListeners.SIGHUP = onConsoleClose;
+  }
+  const installedSignals = deps.installSignal === false ? [] : Object.entries(signalListeners);
   const stopListening = () => {
-    for (const name of installedSignals) process.removeListener(name, onSigInt);
+    for (const [name, listener] of installedSignals) process.removeListener(name, listener);
     if (deps.signal) deps.signal.removeEventListener("abort", onExternalAbort);
   };
   run.hasLiveChildren = () => children.size > 0;
   run.stopListening = stopListening;
-  for (const name of installedSignals) process.on(name, onSigInt);
+  for (const [name, listener] of installedSignals) process.on(name, listener);
   if (deps.signal) {
     if (deps.signal.aborted) interrupt(deps.signal.reason);
     else deps.signal.addEventListener("abort", onExternalAbort, { once: true });

@@ -180,7 +180,8 @@ Subcommands:
                                 Exits 0 when every item succeeded, was skipped, or was
                                 stopped by its owner. It exits 1 on a failed loop or an owner
                                 decision or merge, 2 for a refused setting, and 130 on SIGINT.
-                                On Windows, Ctrl+Break acts as SIGINT.
+                                On Windows, Ctrl+Break acts as SIGINT, and a console close
+                                ends the batch at once.
   agent-loop batch answer       Answer one pending decision with one listed option.
                                 Requires --batch <id>, --decision <id>, and --option <key>.
                                 An unknown, answered, or foreign decision exits 2 and

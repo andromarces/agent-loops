@@ -195,13 +195,15 @@ Exit codes:
 - `0`: every selected issue ended `succeeded`, `skipped`, or was stopped by its owner.
 - `1`: a loop ended `failed` or `needs-owner`, the batch waits on a decision or merge, or the queue paused.
 - `2`: a refused setting, or a refusal before any state write.
-- `130`: SIGINT ended the batch.
+- `130`: SIGINT ended the batch. On Windows, Ctrl+Break or a console close also ends it.
 
 ## Interruption and resume
 
 A resume that finds the batch store removed recreates no batch store, checkpoint, claim, or lease, and exits with the unknown-batch usage error (exit 2). Every store write on that path takes a lock that does not create a missing parent and maps the missing-store error to that usage error. A resume with actionable work, and an idle resume whose loop lock another process holds, take the supervisor lease; the already-ended finalization takes none. A removal that runs after the lease sees it and keeps the store. Concurrent lease-less finalizations can still recreate the default work-tree root during a trial merge; that window applies to `completed` batches.
 
 The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes the changed checkpoints, marks the loop of each signaled child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), keeps every work tree and claim (a canceled setup retry can release its claim), and exits 130. A second SIGINT ends the child trees without waiting. A hard kill runs no handler; the next `batch resume` checks process ownership before anything else.
+
+On Windows, `batch start` and `batch resume` count Ctrl+Break as a SIGINT. A console close acts as two SIGINT presses at once. Windows ends the process a few seconds after a close, and `batch resume` continues the batch. See [ADR 0366](https://github.com/andromarces/agent-loops/blob/main/adr/0366-handle-ctrl-break-and-console-close-in-batch-commands.md).
 
 A run that throws while a child is live stops that child the same way, writes the same checkpoints, and rethrows the error.
 
@@ -337,6 +339,6 @@ Exit codes:
 - `0`: the audit created its issue set, or `remove` deleted a finished audit.
 - `1`: the audit paused at a failed audit, a failed consolidation, a failed read, or a failed creation. It also stopped as `needs-owner` at a changed checkout, or `remove` kept the audit.
 - `2`: a refused setting, or a refusal before any state write.
-- `130`: SIGINT ended the audit.
+- `130`: SIGINT ended the audit. On Windows, Ctrl+Break counts as a SIGINT, and a console close forces the exit at once. `batch audit resume` continues the audit.
 
 The audit keeps its work tree and store for inspection until the owner removes them. `agent-loop batch audit remove --audit <id>` removes both only for a finished audit: status `created`, a frozen issue set, and no unreconciled issue write. It removes the work tree first, then the store, and the audit root only when it is empty. A `paused`, `needs-owner`, `interrupted`, or running audit, and an audit whose issue write is unreconciled, keeps both and the summary names the reason. The removal checks the recorded path, root, identity, registration, frozen revision, cleanliness, and work-tree lock, and it follows no link or junction. When that removal fails, the store stays and the summary reason states the registration result above, with the Git error redacted. The owner removes a leftover directory by hand after the process that holds it ends, then runs `batch audit remove` again. When Git still lists a work tree whose directory is gone, a retry is refused with `Git still registers the work tree`, or `the work tree is locked by a live run` for a locked one. The removal runs no prune: the owner runs `git worktree prune`, after `git worktree unlock <path>` when it is locked, then runs `batch audit remove` again. The audit creates no label, comments on no issue, and edits no issue.

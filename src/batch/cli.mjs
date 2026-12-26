@@ -230,7 +230,7 @@ Exit codes: 0 every item succeeded, was skipped, or was stopped by its owner, or
 created its issue set. 1 a
 loop failed, the batch waits on an owner decision or merge, the queue paused, or an audit
 paused. 2 a refused setting or a refusal before any state write. 130 SIGINT, or on Windows
-Ctrl+Break, or a console close of an audit.
+Ctrl+Break or a console close.
 `.trim();
 
 const AUDIT_USAGE = `
