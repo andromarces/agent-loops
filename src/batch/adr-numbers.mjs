@@ -18,11 +18,15 @@ const ORIGIN_BRANCHES = "+refs/heads/*:refs/remotes/origin/*";
 const PER_PAGE = 100;
 const LIST_ATTEMPTS = 3;
 
+// How a Git call ended, without its stderr. An absent result has no exit code.
+function callEnd(result) {
+  if (result?.timedOut === true) return "timed out";
+  if (result?.exitCode === null || result?.exitCode === undefined) return "no exit code";
+  return `exit ${result.exitCode}`;
+}
+
 function readFailure(label, result) {
-  let code = `exit ${result.exitCode}`;
-  if (result.timedOut === true) code = "timed out";
-  else if (result.exitCode === null || result.exitCode === undefined) code = "no exit code";
-  return usage(`The ADR ${label} failed: ${code}`);
+  return usage(`The ADR ${label} failed: ${callEnd(result)}`);
 }
 
 /** Whether one item can receive a reservation. A pull request and a review-only item cannot. */
@@ -247,28 +251,19 @@ async function forkAdrFiles(gh, repo, gitRun, signal) {
       }
     }
     const canceled = signal?.aborted === true || (failure !== null && isCancelError(failure));
+    const deleteFailed = !removed || isFailedRead(removed);
     if (canceled) {
-      if (removalError !== null || removed?.isCanceled === true || removed?.exitCode !== 0) {
+      if (removalError !== null || removed?.isCanceled === true || deleteFailed) {
         logWarn(
-          `The ADR temporary ref ${ref} was left behind after a canceled read: ${
-            removed?.exitCode === null || removed?.exitCode === undefined
-              ? "no exit code"
-              : `exit ${removed.exitCode}`
-          }`,
+          `The ADR temporary ref ${ref} was left behind after a canceled read: ${callEnd(removed)}`,
         );
       }
       throw failure !== null && isCancelError(failure) ? failure : canceledSignal(signal);
     }
     if (removalError !== null) throw removalError;
     if (removed?.isCanceled === true) throw canceledResult(removed);
-    if (removed?.exitCode !== 0) {
-      throw usage(
-        `The ADR temporary ref ${ref} could not be removed: ${
-          removed?.exitCode === null || removed?.exitCode === undefined
-            ? "no exit code"
-            : `exit ${removed.exitCode}`
-        }`,
-      );
+    if (deleteFailed) {
+      throw usage(`The ADR temporary ref ${ref} could not be removed: ${callEnd(removed)}`);
     }
     if (failure !== null) throw failure;
   }
@@ -290,10 +285,10 @@ async function forkAdrFiles(gh, repo, gitRun, signal) {
  * `skipAdr` list holds numbers to leave unused: each assigned number advances past every listed
  * number, consecutive ones included, without raising the highest; a number at or below the highest
  * has no effect. A failed fetch, ref
- * list, tree read, repository location, or list read, a timed-out Git read or fetch, also with
- * exit 0, or a nonzero or absent exit code of a temporary-ref removal throws a usage error that
- * names the failed read or the leftover ref, before any state write, and holds no raw stderr or
- * absolute path. Such a removal failure after a cancel logs one warning that names the leftover
+ * list, tree read, repository location, or list read, a timed-out Git read, fetch, or
+ * temporary-ref removal, also with exit 0, or a nonzero or absent exit code of that removal throws
+ * a usage error that names the failed
+ * read or the leftover ref, before any state write, and holds no raw stderr or absolute path. Such a removal failure after a cancel logs one warning that names the leftover
  * ref and keeps the cancel. A `gh` runner is required for the fork read; a direct caller that
  * passes none keeps the remote-branch reading only.
  * @returns {Promise<Map<number|string, number>>}

@@ -325,9 +325,15 @@ async function auditWith(late = {}) {
 }
 
 // Usefulness: issue #2614 refuses an audit start on a timed-out work tree list, default-branch, or
-// revision read, also with exit 0 and a usable answer.
+// revision read, also with exit 0 and a usable answer. Issue #2640 names the timeout of the list
+// read, also with stderr and a nonzero exit.
 test.each([
-  ["worktree", { timedOut: true }, "--repo is not a Git work tree: git worktree failed: timed out"],
+  ["worktree", { timedOut: true }, "The work tree list read of --repo timed out."],
+  [
+    "worktree",
+    { timedOut: true, exitCode: 128, stderr: "fatal: injected" },
+    "The work tree list read of --repo timed out.",
+  ],
   [
     "symbolic-ref",
     { timedOut: true },

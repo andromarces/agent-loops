@@ -1459,3 +1459,122 @@ test("a pull request item resumes on a pushed branch in a single-branch clone", 
   });
   expect(result).toEqual({ status: "resume", reason: null, pr: 5 });
 });
+
+const LS_REMOTE = '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]';
+const REMOTE_HEAD = '["rev-parse","--verify","--quiet","refs/remotes/origin/batch/1/7"]';
+const UNREAD = { status: "needs-owner", reason: "the remote branch could not be read", pr: null };
+const RESUMED = { status: "resume", reason: null, pr: null };
+
+// Usefulness: issue #2640 never counts a timed-out ancestry read, with exit 0 or 1, as the loop's
+// own push of a moved pull request head.
+test.each([0, 1])(
+  "a timed-out own-push ancestry read with exit %i keeps head moved",
+  async (code) => {
+    const result = await reconcileLoop({
+      loop: prLoop(),
+      repo: "C:\\repo",
+      base: "main",
+      gh: ghReplies({ details: { 5: { state: "OPEN", headRefOid: NEW, mergeCommit: null } } }),
+      deps: {
+        ...deps({
+          '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+          '["rev-parse","HEAD"]': [0, NEW],
+          '["status","--porcelain"]': [0, ""],
+          [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [code, "", "", true],
+        }),
+        recordedHeads: async () => [NEW],
+      },
+    });
+    expect(result).toEqual({
+      status: "needs-owner",
+      reason: `pull request 5 head moved: the frozen head is ${HEAD}, the current head is ${NEW}`,
+      pr: null,
+    });
+  },
+);
+
+const PR_REMOTE_HEAD = '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]';
+const PR_ANCESTOR = `["merge-base","--is-ancestor","${OTHER}","${NEW}"]`;
+const DIFFERS = { ...UNREAD, reason: "the remote branch head differs from the local head" };
+
+// Usefulness: issue #2640 resumes an open pull request only when the fetch, the remote head read,
+// and the ancestry read all completed. The last row keeps the resume of completed reads.
+test.each([
+  ["a timed-out fetch", { [fetchKey("feature")]: [0, "", "", true] }, UNREAD],
+  ["a timed-out remote head read", { [PR_REMOTE_HEAD]: [0, OTHER, "", true] }, UNREAD],
+  ["a timed-out ancestry read with exit 0", { [PR_ANCESTOR]: [0, "", "", true] }, DIFFERS],
+  ["a timed-out ancestry read with exit 1", { [PR_ANCESTOR]: [1, "", "", true] }, DIFFERS],
+  ["completed reads", {}, { status: "resume", reason: null, pr: 5 }],
+])("an open pull request resume after %s", async (_name, replies, expected) => {
+  const result = await reconcileLoop({
+    loop: prLoop(),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: { 5: { state: "OPEN", headRefOid: HEAD, headRefName: "feature" } },
+    }),
+    deps: deps({
+      '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+      '["rev-parse","HEAD"]': [0, NEW],
+      '["status","--porcelain"]': [0, ""],
+      [fetchKey("feature")]: [0, ""],
+      [PR_REMOTE_HEAD]: [0, OTHER],
+      [PR_ANCESTOR]: [0, ""],
+      ...replies,
+    }),
+  });
+  expect(result).toEqual(expected);
+});
+
+const resumeWithoutPr = (overrides, replies) =>
+  reconcileLoop({
+    loop: loopWithBase(HEAD, overrides),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(baseGit(HEAD, replies)),
+  });
+
+// Usefulness: issue #2640 marks a timed-out fetch or head read of a resume with no pull request as
+// a failed remote read, also after an attempt (ADR 0228).
+test.each([
+  ["a timed-out fetch", {}, { [fetchKey(BRANCH)]: [0, "", "", true] }],
+  ["a timed-out head read", {}, { [REMOTE_HEAD]: [0, HEAD, "", true] }],
+  [
+    "a timed-out fetch after an attempt",
+    { attempts: 1 },
+    { [fetchKey(BRANCH)]: [0, "", "", true], [LS_REMOTE]: [2, ""] },
+  ],
+])("a resume with no pull request stops on %s", async (_name, overrides, replies) => {
+  expect(await resumeWithoutPr(overrides, replies)).toEqual(UNREAD);
+});
+
+const TIMED_OUT_FETCH = { [fetchKey(BRANCH)]: [0, "", "", true], [REMOTE_HEAD]: [1, ""] };
+
+// Usefulness: issue #2640 accepts an absent branch on a setup retry only from a completed
+// `ls-remote`, also after a timed-out fetch that reports exit 0 (ADR 0200, ADR 0228 decision 4).
+test.each([
+  [
+    "a timed-out absence read",
+    { [fetchKey(BRANCH)]: [1, "", "network down"], [LS_REMOTE]: [2, "", "", true] },
+    UNREAD,
+  ],
+  [
+    "a timed-out fetch and a timed-out absence read",
+    { ...TIMED_OUT_FETCH, [LS_REMOTE]: [2, "", "", true] },
+    UNREAD,
+  ],
+  [
+    "a timed-out fetch and a present branch",
+    { ...TIMED_OUT_FETCH, [LS_REMOTE]: [0, `${HEAD}\trefs/heads/${BRANCH}`] },
+    UNREAD,
+  ],
+  [
+    "a timed-out fetch and a confirmed absence",
+    { ...TIMED_OUT_FETCH, [LS_REMOTE]: [2, ""] },
+    RESUMED,
+  ],
+])("a setup retry after %s", async (_name, replies, expected) => {
+  const setup = { status: "failed", reason: "setup-failed", attempts: 0 };
+  expect(await resumeWithoutPr(setup, replies)).toEqual(expected);
+});

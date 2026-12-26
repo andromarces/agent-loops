@@ -11,7 +11,13 @@ import { removePath } from "../fs-helpers.mjs";
 
 const SECRET = "user:secret";
 const TOKEN = "token=secret";
-const remoteRead = vi.hoisted(() => ({ stderr: "", registered: false, removals: 0 }));
+const remoteRead = vi.hoisted(() => ({
+  stderr: "",
+  registered: false,
+  removals: 0,
+  replies: null,
+  ancestor: null,
+}));
 
 // The stub keeps the remote base read failing with the current credential-bearing URL, while every
 // other Git call of the cleanup checks stays real unless a case replaces it.
@@ -20,6 +26,7 @@ vi.mock("../../src/batch/git.mjs", async (importOriginal) => {
   return {
     ...real,
     fetchRemoteBranch: async () => null,
+    isAncestor: async (...args) => remoteRead.ancestor ?? real.isAncestor(...args),
     findRegisteredWorkTrees: async (...args) =>
       remoteRead.registered
         ? { own: [{ locked: false }], reason: null }
@@ -31,6 +38,9 @@ vi.mock("../../src/batch/git.mjs", async (importOriginal) => {
       return real.removeWorkTree(...args);
     },
     git: async (args, cwd, options) => {
+      // A queued reply list per command serves the base tip reads of one case, in call order.
+      const queued = remoteRead.replies?.[args[0]];
+      if (queued) return queued.shift();
       if (args[0] === "ls-remote") {
         return { exitCode: 128, stdout: "", stderr: remoteRead.stderr, timedOut: false };
       }
@@ -459,4 +469,47 @@ test("the cleanup state reads name a failed read and keep the work tree", async 
   }
   expect(remoteRead.removals).toBe(0);
   expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+const TIP = `${PRINTED_ID}\trefs/heads/base`;
+const late = (exitCode, stdout = "") => ended(exitCode, { stdout, timedOut: true });
+const missing = () => ended(1);
+const TIMED_OUT = "the remote read failed: timed out";
+
+// Usefulness: issue #2640 never takes a base tip from a timed-out `ls-remote`, `cat-file`, or fetch
+// as pushed proof, so no work tree removal runs. The last two rows keep the tip of completed reads.
+test.each([
+  ["a timed-out ls-remote with exit 0", { "ls-remote": [late(0, TIP)] }, TIMED_OUT],
+  [
+    "a timed-out ls-remote with exit 2 and stderr",
+    { "ls-remote": [ended(2, { stderr: "fatal: partial", timedOut: true })] },
+    TIMED_OUT,
+  ],
+  ["a timed-out first cat-file", { "cat-file": [late(0)], fetch: [late(0)] }, TIMED_OUT],
+  ["a timed-out fetch", { "cat-file": [missing()], fetch: [late(0)] }, TIMED_OUT],
+  [
+    "a timed-out second cat-file",
+    { "cat-file": [missing(), late(0)], fetch: [ended(0)] },
+    TIMED_OUT,
+  ],
+  [
+    "a timed-out first cat-file and completed fetch reads",
+    { "cat-file": [late(0), ended(0)], fetch: [ended(0)] },
+    "removal stub",
+  ],
+  ["completed reads", { "cat-file": [ended(0)] }, "removal stub"],
+])("the base tip proof after %s", async (_name, replies, reason) => {
+  remoteRead.replies = { "ls-remote": [ended(0, { stdout: TIP })], ...replies };
+  remoteRead.ancestor = true;
+  remoteRead.registered = true;
+  remoteRead.removals = 0;
+  try {
+    expect(await runCleanup({ runner: stateRunner([]) })).toEqual({ removed: false, reason });
+    expect(remoteRead.removals).toBe(reason === "removal stub" ? 1 : 0);
+    expect(Object.values(remoteRead.replies).flat()).toEqual([]);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.ancestor = null;
+    remoteRead.registered = false;
+  }
 });
