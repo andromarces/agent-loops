@@ -74,7 +74,7 @@ Not measured, and held by the Windows verification checklist ([issue #709](https
 
 1. **Keep the limit.** Not taken. The 7 s step deadline is inside the present 10 s give-up bound.
 2. **Run the step for every bounded call.** Rejected. The issue covers operator commands. A timeout of a runtime read, such as `git` or `gh`, then pays the step time too.
-3. **Replace `subprocess.kill` for the test command.** Rejected. `killTree` calls `kill` on Windows when no absolute `SystemRoot` exists, also from the exit handler. A replaced `kill` delays that forced kill, and an exit handler does not wait for a step.
+3. **Replace `subprocess.kill` for the test command.** Rejected. `killTree` calls `kill` on Windows when neither `SystemRoot` nor `windir` is a drive-absolute path, also from the exit handler. A replaced `kill` delays that forced kill, and an exit handler does not wait for a step.
 
 ## Authors
 
