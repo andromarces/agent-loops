@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
 import { supervisorStartTime } from "../lib/process-identity.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
+import { readControlRequest } from "./controls.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
@@ -142,6 +143,16 @@ export function createLoopLauncher({
       throw Object.assign(new Error(`the open pull request read failed: ${err.message}`), {
         batchWide: true,
       });
+    }
+  };
+
+  // Whether an owner request of the loop waits to be applied. An unreadable file counts as one.
+  const controlRequestPending = async (issue) => {
+    try {
+      return (await readControlRequest({ paths, batchId, item: issue })) !== null;
+    } catch (err) {
+      logWarn(`issue ${issue}: the control request could not be read: ${err?.message ?? err}`);
+      return true;
     }
   };
 
@@ -465,7 +476,10 @@ export function createLoopLauncher({
       pr: freshRecovery.pr ?? loop.pr,
       ...clearUndeclared(freshRecovery.pr ?? loop.pr),
     });
-    return { loop, continuation, freshRecovery };
+    // A later stop restores the status and report of a retry, so both match this checkpoint. A
+    // fresh launch keeps its own record.
+    const stored = retrySetup ? { ...loop, status: "queued", report: null } : loop;
+    return { loop: stored, continuation, freshRecovery };
   };
 
   // The start step continues a transcript, runs the setup, or spawns the child.
@@ -520,7 +534,6 @@ export function createLoopLauncher({
           reason: "setup-failed",
           report: setupFailureReport(cause),
         });
-        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
         logError(`issue ${issue}: failed (setup-failed: ${setupFailureLine(setup)})`);
         return;
       }
@@ -582,9 +595,14 @@ export function createLoopLauncher({
         recovery: null,
         retrySetup,
       });
-      // A loop that is still retry-eligible started no child, so it holds no claim, also after an
-      // interrupt (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      if (isSetupRetry(loops.get(issue))) {
+      // A retry-eligible loop started no child and releases its claim. A queued one with a pending
+      // request keeps it for the resume that applies the request
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      const ended = loops.get(issue);
+      if (
+        isSetupRetry(ended) &&
+        (ended.status === "failed" || !(await controlRequestPending(issue)))
+      ) {
         await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       }
       return;

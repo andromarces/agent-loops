@@ -72,9 +72,14 @@ the same kept work tree is enough.
    `setupDone: false`, and `attempts: 0`. A stop after the setup succeeded leaves the recorded
    queued retry state, so the next resume starts the child without rerunning setup.
    - A retry that ends retry-eligible starts no child and releases its claim, at each interrupt
-     point before the child start.
-   - An owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an interrupt
-     follows it.
+     point before the child start. The next sub-item states the one exception.
+   - A `queued` retry with a pending owner request keeps its claim until the next resume applies
+     it. An earlier release can record a kept claim with no claim file. It can also let another
+     batch take the item before the request applies. A malformed or unreadable request also keeps
+     the claim. A `failed` retry releases its claim, because a resume drops a request for a
+     `failed` loop. A request that arrives after this check is an accepted limit.
+   - An applied owner stop keeps its `--keep-claim` or `--release-claim` handling, also when an
+     interrupt follows it.
    - A replaced task ends the retry. Its queued loop keeps the claim, also when an interrupt
      follows the replacement.
    - A failed GitHub or work tree read during an interrupt can end a queued retry `needs-owner`.

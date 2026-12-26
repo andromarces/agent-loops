@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
 import { git, pathIdentity } from "../../src/batch/git.mjs";
@@ -52,6 +52,19 @@ import {
 } from "./supervisor-helpers.mjs";
 
 const lockHook = vi.hoisted(() => ({ current: null }));
+const controlListHook = vi.hoisted(() => ({ current: null }));
+
+// Lets one case act at the directory read of one control pass.
+vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    listControlRequests: async (options) => {
+      await controlListHook.current?.();
+      return actual.listControlRequests(options);
+    },
+  };
+});
 const pollSpan = vi.hoisted(() => ({ inPoll: false }));
 
 // Marks the async span of the wait poll, so a lock hook can tell the pending-decision lock check
@@ -2528,7 +2541,12 @@ async function resumeAgain({ base, resume }) {
       return setupOk();
     },
   });
-  return { setups, children: child.calls.length, loop: summary.loops[0] };
+  return {
+    setups,
+    children: child.calls.length,
+    args: child.calls[0]?.args,
+    loop: summary.loops[0],
+  };
 }
 
 // The compare head read of a resumed pull request is the first gh call after reconciliation.
@@ -2746,6 +2764,151 @@ test("an interrupted read of a queued setup retry ends needs-owner and keeps the
     const claim = await readClaim(run.runsRoot, run.prepared.repoKey, 1);
     expect(claim.record?.batchId).toBe(run.prepared.id);
   } finally {
+    await cleanupRepo();
+  }
+});
+
+// Runs `write` during the setup of a retry, which succeeds, then interrupts before `flushControl`.
+const interruptedAfterSetup = (write) =>
+  resumeFailedSetup(({ prepared, runsRoot, abort }) => ({
+    deps: {
+      execBounded: async () => {
+        await write(prepared, runsRoot);
+        setImmediate(abort);
+        return setupOk();
+      },
+    },
+  }));
+
+// Stands in for the exit of the interrupted batch process, so a later resume can take its claim.
+async function endClaimOwner(claimFile) {
+  const record = JSON.parse(await readFile(claimFile, "utf8"));
+  await writeFile(claimFile, JSON.stringify({ ...record, pid: 2147483646, startTime: null }));
+}
+
+// Usefulness: a pending owner request keeps the claim until a resume applies it. Not redundant: the other stop cases apply first.
+test.each([
+  {
+    name: "a keep-claim stop",
+    request: () => ({ kind: "stop", reason: "probe", keepClaim: true }),
+    later: { setups: 0, children: 0, loop: { status: "stopped", claimState: "kept" } },
+    claimLeft: true,
+  },
+  {
+    name: "a release-claim stop",
+    request: () => ({ kind: "stop", reason: "probe", keepClaim: false }),
+    later: { setups: 0, children: 0, loop: { status: "stopped", claimState: "released" } },
+    claimLeft: false,
+  },
+  {
+    name: "a task replacement",
+    request: replacement,
+    later: {
+      setups: 0,
+      children: 1,
+      args: expect.arrayContaining([expect.stringContaining("Replacement task.")]),
+      loop: { status: "succeeded" },
+    },
+  },
+])(
+  "an interrupted setup retry with $name pending keeps the claim",
+  async ({ request, later, claimLeft }) => {
+    try {
+      const run = await interruptedAfterSetup((prepared, runsRoot) =>
+        requestControl(prepared, runsRoot, request()),
+      );
+      expect(run.child.calls).toHaveLength(0);
+      expect((await readClaim(run.runsRoot, run.prepared.repoKey, 1)).record?.batchId).toBe(
+        run.prepared.id,
+      );
+
+      await endClaimOwner(run.claimFile);
+      expect(await resumeAgain(run)).toMatchObject(later);
+      if (claimLeft !== undefined) {
+        const claim = await readClaim(run.runsRoot, run.prepared.repoKey, 1);
+        expect(claim.exists).toBe(claimLeft);
+      }
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: a request file that cannot be parsed or read keeps the claim. Not redundant: the valid requests take another branch.
+test.each([
+  { name: "a malformed", write: (file) => writeFile(file, "not json") },
+  { name: "an unreadable", write: (file) => mkdir(file) },
+])("an interrupted setup retry with $name request file keeps the claim", async ({ write }) => {
+  try {
+    const run = await interruptedAfterSetup(async (prepared, runsRoot) => {
+      const file = batchPaths(runsRoot).control(prepared.id, 1);
+      await mkdir(dirname(file), { recursive: true });
+      await write(file);
+    });
+    expect(run.summary.status).toBe("interrupted");
+    expect((await readClaim(run.runsRoot, run.prepared.repoKey, 1)).record?.batchId).toBe(
+      run.prepared.id,
+    );
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: no request acts on a failed loop, so a canceled setup releases its claim. Not redundant: the cancel test sends no request.
+test("a canceled setup retry with a stop request pending releases the claim", async () => {
+  try {
+    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => ({
+      deps: {
+        execBounded: async () => {
+          await requestControl(prepared, runsRoot, {
+            kind: "stop",
+            reason: "probe",
+            keepClaim: true,
+          });
+          abort();
+          return setupOk();
+        },
+      },
+    }));
+    await expect(stat(run.claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await resumeAgain(run)).toMatchObject({
+      setups: 1,
+      children: 1,
+      loop: { status: "succeeded" },
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a restored checkpoint of a setup retry stays queued, as ADR 0200 decision 4 states. Not redundant: no case restores one.
+test("an interrupt at the last admission flush of a setup retry leaves a queued retry", async () => {
+  try {
+    let admissionFlushes = 0;
+    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => {
+      // Only the last admission flush runs while the loop is `running`.
+      controlListHook.current = async () => {
+        const loop = await readLoop(runsRoot, prepared.id, 1);
+        if (loop?.status !== "running") return;
+        admissionFlushes += 1;
+        abort();
+      };
+      return {};
+    });
+    controlListHook.current = null;
+    expect(admissionFlushes).toBe(1);
+    expect(run.child.calls).toHaveLength(0);
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "queued",
+      reason: "setup-failed",
+      attempts: 0,
+      setupDone: true,
+      report: null,
+    });
+    await expect(stat(run.claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await resumeAgain(run)).toMatchObject({ setups: 0, children: 1 });
+  } finally {
+    controlListHook.current = null;
     await cleanupRepo();
   }
 });
@@ -4572,11 +4735,13 @@ const requestControl = (prepared, runsRoot, fields) =>
     record: { batchId: prepared.id, item: 1, createdAt: new Date().toISOString(), ...fields },
   });
 
-const replacement = () => ({
-  kind: "set-task",
-  task: "Replacement task.",
-  source: { kind: "inline", name: null, at: new Date().toISOString() },
-});
+function replacement() {
+  return {
+    kind: "set-task",
+    task: "Replacement task.",
+    source: { kind: "inline", name: null, at: new Date().toISOString() },
+  };
+}
 
 // Usefulness: issue #2584 — a resumed attempt that exited 0 without a compare, and whose
 // supervisor ended before the settlement, gives no closing evidence for the recorded number. Not
