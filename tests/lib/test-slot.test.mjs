@@ -1196,6 +1196,37 @@ test("the slot record drops a PowerShell value split into several words", async 
     ["ssh host \"pwsh -c '$env:A='\" && npm test", 'ssh host "pwsh -c \'$env:A=..." && npm test'],
     ["pwsh -c '$env:A=s3c; npm test' x", "pwsh -c '$env:A=...; npm test' x"],
     ["pwsh -File run.ps1 '$env:A=' x", "pwsh -File run.ps1 '$env:A=' x"],
+    // A split assignment inside the value of another one adds no drop.
+    ["CMD=\"pwsh -c '$env:A=' 's3c'\" npm test", "CMD=... npm test"],
+    ["env NOTE=\"pwsh -c '$env:A=' x\" npm test", "env NOTE=... npm test"],
+    ["cmd /c \"set A=run pwsh -c '$env:B=' 's3c' && npm test\"", 'cmd /c "set A=...&& npm test"'],
+    ["CMD=\"pwsh -c '$env:A=' 's3c'\" pwsh -c '$env:B=' 'r3t'", "CMD=... pwsh -c '$env:B=..."],
+    ["pwsh -c X=\"$env:A=\" '$env:B=' 'r3t'", "pwsh -c X=... '$env:B=..."],
+    ["pwsh -c X=\"$env:A=\" pwsh -c '$env:B=' 'r3t'", "pwsh -c X=... pwsh -c '$env:B=..."],
+    // A value that stops before the split value does not hold it.
+    ["pwsh -c '$env:A=$env:B=' 's3c'", "pwsh -c '$env:A=..."],
+    ["pwsh -c 'y' '$env:B=x; $env:A=' 's3c'", "pwsh -c 'y' '$env:B=..."],
+    // A quote around the call that is no script holds the split value.
+    ["echo \"pwsh -c '$env:A=' 's3c'\" && npm test", 'echo "pwsh -c \'$env:A=..." && npm test'],
+    [
+      "git commit -m \"pwsh -c '$env:A=' x\" && npm test",
+      'git commit -m "pwsh -c \'$env:A=..." && npm test',
+    ],
+    ["ssh host \"pwsh -c '$env:A' '=' 's3c'\" && npm test", "ssh host \"pwsh -c '$env:A' '=..."],
+    // An empty string is a value in the word itself.
+    ["pwsh -c '$env:A=\"\"' '; x'", "pwsh -c '$env:A=...' '; x'"],
+    ["pwsh -c '$env:A+=\"\"' '; x'", "pwsh -c '$env:A+=...' '; x'"],
+    ["pwsh -c \"$env:A=''\" '; x'", "pwsh -c \"$env:A=...\" '; x'"],
+    ["pwsh -c '$env:A = \"\"' '; x'", "pwsh -c '$env:A = ...' '; x'"],
+    ["pwsh -c '$env:A= \"\" ' x", "pwsh -c '$env:A= ... ' x"],
+    ['pwsh -c $env:A="" x', "pwsh -c $env:A=... x"],
+    // One unmatched quote and the quote that closes the word are no value.
+    ["pwsh -c 'npm test;' '$env:A=\"' 's3c\"'", "pwsh -c 'npm test;' '$env:A=..."],
+    ['bash -c "pwsh -Command \\"\\$env:A=\\" \\"s3c\\""', 'bash -c "pwsh -Command \\"\\$env:A=...'],
+    // A redirect, a comment, and a line continuation are later words.
+    ["pwsh -c '$env:A=' > log", "pwsh -c '$env:A=..."],
+    ["pwsh -c '$env:A=' # note", "pwsh -c '$env:A=..."],
+    ["pwsh -c '$env:A=' \\\n", "pwsh -c '$env:A=..."],
   ].map(([command, expected]) => [command, null, expected]);
   const vectors = [
     ["pwsh", ["-c", "$env:A+=", "s3c"], 'pwsh -c "$env:A+= ..."'],
@@ -1203,6 +1234,24 @@ test("the slot record drops a PowerShell value split into several words", async 
     ["bash", ["-c", "pwsh -c '$env:A' '=' 's3c'", "r3t"], "bash -c \"pwsh -c '$env:A' '=...\""],
     ["ssh", ["host", "pwsh -Command '$env:A=' 's3c'"], 'ssh host "pwsh -Command \'$env:A=..."'],
     ["ssh", ["host", "pwsh -c '$env:A' '=' 's3c'", "r3t"], "ssh host \"pwsh -c '$env:A' '=...\""],
+    // A vector argument that is no script holds the split value, as a quote does.
+    [
+      "git",
+      ["commit", "-m", "pwsh -c '$env:A=' 's3c'", "--", "f"],
+      'git commit -m "pwsh -c \'$env:A=..." -- f',
+    ],
+    ["tool", ["pwsh -c $env:A= s3c", "tail"], 'tool "pwsh -c $env:A= ..." tail'],
+    ["env", ["NOTE=pwsh -c '$env:A=' x", "npm", "test"], "env NOTE=... npm test"],
+    [
+      "cmd",
+      ["/c", "set A=run pwsh -c '$env:B=' 's3c'", "&&", "npm", "test"],
+      'cmd /c "set A=..." && npm test',
+    ],
+    [
+      "bash",
+      ["-c", "pwsh -c '$env:A=\"\"' '; x'", "name"],
+      "bash -c \"pwsh -c '$env:A=...' '; x'\" name",
+    ],
   ];
 
   const [written, expected] = await recordedRows(ctx, [...strings, ...vectors]);

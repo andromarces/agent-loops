@@ -13,9 +13,11 @@ const MAX_COMMAND_CHARS = 200;
 const ASSIGNMENT =
   /\$[Ee][Nn][Vv]:[A-Za-z_]\w*[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=/gu;
 // A PowerShell `$env:` assignment over several words of a script: quotes and escapes can stand
-// between the name and its `=`. `NO_VALUE` is what follows the name in a word that holds no value.
+// between the name and its `=`. `NO_VALUE` is what can follow the name in a word that holds no value,
+// and `EMPTY_STRING` is a pair of quotes, which is a value.
 const SPLIT_ASSIGNMENT = /(\$env:[A-Za-z_]\w*)[\s"'\\`]*\+?=[^\S\r\n]*/gi;
 const NO_VALUE = /^[\s"'\\`]*(?:\+?=[\s"'\\`]*)?$/;
+const EMPTY_STRING = /(["'])[\s\\`]*\1/;
 // Each shell family: its names, its command flag, a flag of its own, and the options that take one
 // separate argument. Any other word before the command flag means that no script follows.
 const SHELLS = [
@@ -149,11 +151,24 @@ function scriptWords(text, from) {
   return words;
 }
 
-// The position after the `=` of the first PowerShell `$env:` assignment whose value is in a later
-// word of its script, or the length of the text when there is none. A script inside the words of an
-// earlier one, in the same quote, is not read again.
-function splitValueStart(text, quotes) {
-  let cut = text.length;
+// True when a word of a script holds no value after the `$env:` name that ends at `nameEnd`. The
+// quote that closes the word is no part of a value.
+function holdsNoValue(word, nameEnd) {
+  const tail = word.slice(nameEnd);
+  if (!NO_VALUE.test(tail)) return false;
+  const equals = word.indexOf("=", nameEnd);
+  if (equals < 0) return true;
+  let value = word.slice(equals + 1);
+  const closes = /["']$/.test(value) && word.slice(0, equals).split(word.at(-1)).length % 2 === 0;
+  if (closes) value = value.slice(0, -1);
+  return !EMPTY_STRING.test(value);
+}
+
+// The PowerShell `$env:` assignments whose value is in a later word of their script, in text order,
+// each as `{ index, at, end }`: its position, the position after its `=`, and the end of its script.
+// A script inside the words of an earlier one, in the same quote, is not read again.
+function splitAssignments(text, quotes) {
+  const found = [];
   const walked = new Map();
   const ends = new Map();
   for (const [from, shell] of quotes.starts) {
@@ -170,13 +185,13 @@ function splitValueStart(text, quotes) {
     for (const match of scope.matchAll(SPLIT_ASSIGNMENT)) {
       while (words[at][1] <= match.index) at++;
       if (at === words.length - 1) break;
-      if (NO_VALUE.test(text.slice(match.index + match[1].length, words[at][1]))) {
-        cut = Math.min(cut, match.index + match[0].length);
-        break;
+      const [start, stop] = words[at];
+      if (holdsNoValue(text.slice(start, stop), match.index + match[1].length - start)) {
+        found.push({ index: match.index, at: match.index + match[0].length, end: scope.length });
       }
     }
   }
-  return cut;
+  return found.sort((a, b) => a.at - b.at);
 }
 
 // The end of a value inside an open quote: the closing quote, or the end of the text when that
@@ -226,18 +241,20 @@ function setEnd(text, from) {
 // Keeps the name of each `ASSIGNMENT` match and drops its value. A `raw` text is a vector argument
 // that is no script: no shell reads it, so an unquoted value runs to its end. `openSet` is true when
 // a `set` value reaches the end of the text, so that the words after it belong to the value too.
-// `cut` is true when a value in a later script word drops all that follows its `=`.
+// `cut` is true when a value in a later script word drops all that follows its `=`. A value of
+// another assignment that goes on past that `=` adds no such drop. Inside a quote or a `raw` text,
+// a value, the own one included, does so only when it drops to the end of the script.
 function dropAssignedValues(text, raw) {
   const quotes = shellQuotes(text);
   const { open, script } = quotes;
-  const limit = splitValueStart(text, quotes);
+  const splits = splitAssignments(text, quotes);
+  let next = 0;
   let out = "";
   let done = 0;
   let openSet = false;
   for (const match of text.matchAll(ASSIGNMENT)) {
     if (match.index < done) continue;
     const from = match.index + match[0].length;
-    if (from >= limit) break;
     const quote = open[match.index];
     let end;
     if (quote) {
@@ -251,14 +268,20 @@ function dropAssignedValues(text, raw) {
     } else {
       end = wordEnd(text, from, script[match.index]);
     }
+    const split = splits[next];
+    // The assignment itself can drop its split value through a quote or a `raw` text around it.
+    const holds = (quote || raw) && match.index === split?.index && end >= split.end;
+    if (from >= split?.at && !holds) break;
     if (end > from) {
       out += `${text.slice(done, from)}...`;
       done = end;
+      while (done > splits[next]?.at && (!quote || done >= splits[next].end)) next++;
     }
   }
-  const cut = limit < text.length;
+  const split = splits[next];
+  const cut = split !== undefined;
   if (!cut) out += text.slice(done);
-  else if (done < limit) out += `${text.slice(done, limit)}...`;
+  else if (done < split.at) out += `${text.slice(done, split.at)}...`;
   return { text: out, openSet, cut };
 }
 
