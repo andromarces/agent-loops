@@ -42,6 +42,7 @@ Andro Marces
 ## Links
 
 - [Issue #2592: Do not count a restored blank line as an appended separator in body-lock](https://github.com/andromarces/agent-loops/issues/2592)
+- [Pull request #2603: Count a restored blank line as the line it restores in body-lock](https://github.com/andromarces/agent-loops/pull/2603)
 - [ADR 0321: Accept an empty row as a separator in a body-lock append file](0321-accept-an-empty-row-as-a-separator-in-a-body-lock-append-file.md)
 - [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md)
 - Implementation:
