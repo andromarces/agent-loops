@@ -240,8 +240,8 @@ async function removeLocked(
     );
   }
   // The holder guard is the init guard of ADR 0032: the current and archived state files name the
-  // Claude sessions that an earlier hard kill can leave running. Unlike init, a removal must fail
-  // closed when the process table cannot be read.
+  // Claude sessions that an earlier hard kill can leave running on macOS. Unlike init, a removal
+  // must fail closed when the process table cannot be read.
   try {
     await refuseHeldIds(await readClaudeSessions(paths.stateDir), {
       readProcessCommands,

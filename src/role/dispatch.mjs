@@ -746,8 +746,8 @@ async function recoverLifecycle(state, args, { paths, signal, readProcessCommand
         "Previous turn is interrupted. Use abort, or dispatch --resume-interrupted to continue.",
       );
     }
-    // A hard kill of the dispatch leaves its claude child running, and the CLI accepts a resume of
-    // that session. The check comes before the step is charged (ADR 0031).
+    // On macOS, a hard kill of the dispatch leaves its claude child running, and the CLI accepts a
+    // resume of that session. The check comes before the step is charged (ADR 0031).
     await refuseHeldSessions(
       { [roleName]: state.roles[roleName] },
       { signal, flag: "--resume-interrupted", readProcessCommands },
@@ -860,8 +860,9 @@ async function applyInitSideEffects(
 ) {
   let localFiles = null;
   let localFilesDiffer = [];
-  // A hard kill of an earlier run can leave its `claude` child alive and writing to this work
-  // tree. A live holder of a session that the earlier states recorded refuses the init (ADR 0032).
+  // On macOS, a hard kill of an earlier run can leave its `claude` child alive and writing to this
+  // work tree. A live holder of a session that the earlier states recorded refuses the init
+  // (ADR 0032).
   await refuseHeldIds(await readClaudeSessions(paths.stateDir), {
     readProcessCommands,
     signal,
