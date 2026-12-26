@@ -44,13 +44,13 @@ UTC date. Item "Forced transcript write against a pending write (live)" of [issu
 
 Method:
 
-- The headless command, `node src/cli.mjs --mode work-first --transcript <dir>/t.json`, ran with a scripted stand-in for the `claude` CLI and a transcript outside the work tree. Each run had its own `conhost.exe` window. Before the first event, the console process list held only the CLI, the launcher, and the driver.
-- To hold a write pending, the driver opened the transcript with read and write sharing and no delete sharing, so a rename over it fails with a sharing conflict. About 250 ms after it saw the temp file of the write, it released the handle and sent the event.
+- The headless command, `node src/cli.mjs --mode work-first --transcript <dir>/t.json`, ran with a scripted stand-in for the `claude` CLI and a transcript outside the work tree. Each run had its own `conhost.exe` window. In each run that saved the console process list, the list before the first event held only the CLI, the launcher, and the driver.
+- To hold a write pending, the driver opened the transcript with read and write sharing and no delete sharing, so a rename over it fails with a sharing conflict. Not earlier than 250 ms after the creation of the temp file of the write, it released the handle and sent the event.
 - While each attempt fails with a retry code, the retry delays add to 385 ms, so the last attempt is not earlier than that. The open handle, the times, the retained temp file, and the log of the forced exit support a retry that is pending at the event.
 - A run is valid when the events under test were sent less than 385 ms after the temp file was created and that temp file stayed beside the transcript. A retained temp file shows only that it was never renamed onto the transcript. A failed attempt can leave it.
 - Final write: a first Ctrl+C or Ctrl+Break started the cancel, the handle held the final write, which holds `exitCode` 130, and the second event was sent in the window. For the close case, the first event was Ctrl+C.
 - Worker session write: the handle held the write of the worker session id, which holds `exitCode` 1, and both Ctrl+C events, both Ctrl+Break events, or one close were sent in the window.
-- Watch: one run of each table row and every no-pending control also had a `ReadDirectoryChangesW` watch on the transcript directory, from before the first event to after the last read, with no overflow or error. A create and a rename made by the driver proved the watch. These runs read the console process list again before each event.
+- Watch: one run of each table row and 3 no-pending controls for each event also had a `ReadDirectoryChangesW` watch on the transcript directory, from before the first event to after the last read, with no overflow or error. A create and a rename made by the driver proved the watch. These runs read the console process list again before each event under test.
 
 | Event under test  | Pending write        | Valid runs | With watch | Sent after temp creation | Leftover temp `exitCode` |
 | ----------------- | -------------------- | ---------- | ---------- | ------------------------ | ------------------------ |
@@ -67,7 +67,7 @@ In each watched pending run, the watch shows the creation of `.1.tmp` before the
 
 Controls:
 
-- No pending write, watched, 3 runs for each event: two Ctrl+C or two Ctrl+Break, sent 16 to 37 ms apart, or one close, during a hanging turn. The watch shows no temp file created from its start to the last event, and after it one temp file, `.1.tmp`, renamed onto the transcript. Each exited 130 with `exitCode` 130 and the error. In 4 of these runs, the console list before the second event also held a `taskkill.exe` child of the CLI.
+- No pending write, watched, 3 runs for each event: two Ctrl+C or two Ctrl+Break, sent 16 to 37 ms apart, or one close, during a hanging turn. The watch shows no temp file created from its start to the last event, and after it one temp file, `.1.tmp`, renamed onto the transcript. Each exited 130 with `exitCode` 130 and the error. In 4 of these runs, the console list before the second event also held `taskkill.exe`, which the driver identified as a child of a probe process.
 - No hold and no watch, 3 runs for each event, the double events 15.7 to 53.7 ms apart: each exited 130 with `exitCode` 130 and the error, and left no `.tmp` file. These runs show that no hold was set, not that no write was pending.
 - Pending final write and no second event, 2 runs: the driver ended the CLI with `TerminateProcess`, exit code 1. The transcript kept the earlier content with `exitCode` 1, and the temp file holding `exitCode` 130 stayed.
 - Handle held through the forced write, 1 run: the run logged `second SIGINT: the final write failed: EPERM`, exited 130, and left the transcript unchanged.
@@ -78,7 +78,7 @@ Attempts with no result:
 - One close run missed: the driver saw no temp file within its 3 s wait after the first Ctrl+C, so it sent no close. The CLI logged a failed transcript write with `EPERM` and exited 130, and the transcript held `exitCode` 1.
 - Three worker session close runs stopped: the driver saw no temp file and sent no event, and the CLI did not exit within 30 s. The driver ended the processes.
 - Two two-Ctrl+Break runs with a pending worker session write missed: the process exited 130, the transcript held 130 and `Interrupted by SIGINT`, and no temp file was left. The pending state is not determined.
-- Four watched no-pending runs stopped, one two-Ctrl+C and three two-Ctrl+Break: before the second event, the console list held a process the driver did not know, so it sent no second event.
+- Four no-pending runs stopped, one two-Ctrl+C and three two-Ctrl+Break: before the second event, the console list held a process the driver did not know, so it sent no second event.
 
 Limits: no real agent CLI ran. The probe holds no rename inside the OS, so it does not show the loss that decision 2 prevents.
 
