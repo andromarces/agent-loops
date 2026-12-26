@@ -14,6 +14,7 @@ import {
   writeJson,
   readText,
   claudeSeed,
+  antigravitySeed,
   targetPaths,
 } from "./install-helpers.mjs";
 
@@ -97,6 +98,32 @@ test("an upgrade over a user-edited settings file keeps the edit", async () => {
   // The seed had an empty `hooks.PreToolUse`; install did not create it, so
   // uninstall removes only the guard entry and keeps the user's container.
   expect(after.hooks?.PreToolUse ?? []).toHaveLength(0);
+});
+
+// Requirement: `install` writes the new matcher over an unchanged, installer-owned Antigravity hook; no other test upgrades that keyed entry.
+test("an upgrade of an unchanged, installer-owned Antigravity hook writes the new matcher", async () => {
+  const oldMatcher =
+    "write_to_file|replace_file_content|multi_replace_file_content|sed_file|notebook_edit|invoke_subagent|send_message";
+  const home = await makeHome();
+  const hooksPath = join(home, ".gemini", "config", "hooks.json");
+  await writeJson(hooksPath, antigravitySeed());
+  await install({ harnesses: ["antigravity"], home, packageRoot: PACKAGE_ROOT });
+
+  const manifest = await readManifest(home);
+  const record = manifest.harnesses.antigravity.settings[0];
+  record.entry.PreToolUse[0].matcher = oldMatcher;
+  const settings = JSON.parse(await readText(hooksPath));
+  settings["agent-loop-parent-guard"] = record.entry;
+  await writeJson(hooksPath, settings);
+  record.shaAfter = sha256(await readText(hooksPath));
+  await writeFile(manifestPath(home), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+
+  await install({ harnesses: ["antigravity"], home, packageRoot: PACKAGE_ROOT });
+  const after = JSON.parse(await readText(hooksPath));
+  expect(after["agent-loop-parent-guard"].PreToolUse[0].matcher.split("|")).toEqual(
+    expect.arrayContaining([...oldMatcher.split("|"), "write_file", "edit_file"]),
+  );
+  expect(after["other-group"]).toEqual(antigravitySeed()["other-group"]);
 });
 
 // Usefulness: verifies "no harness installs an entry point without its guard" —
