@@ -14,7 +14,7 @@ On Windows, a program that is started by bare name is searched in the current di
 
 ## Decision
 
-1. **One module.** `protectProgramLookup` in `src/lib/program-lookup.mjs` sets `NoDefaultCurrentDirectoryInExePath=1` on Windows, with the marker `AGENT_LOOP_SET_NO_CWD=1`. A value that the caller set, of any content, stays, with no marker. macOS and Linux change nothing.
+1. **One module.** `protectProgramLookup` in `src/lib/program-lookup.mjs` sets `NoDefaultCurrentDirectoryInExePath=1` on Windows, with the marker `AGENT_LOOP_SET_NO_CWD=1`, when the environment does not hold the variable. It keeps an existing value, of any content, and adds no marker. An inherited marker stays in the environment of the runtime, also beside a changed caller value, and `withCallerLookup` then hides only the marker from the user command. macOS and Linux change nothing.
 2. **Entry points.** An entry is a tracked file that a person, Git, a package manager script, or an agent CLI runs directly as a process, and that starts a program, or starts a tool that starts one. Files under `node_modules`, the generated `.vite-hooks/_` files, GitHub workflow steps, test files, and modules that load inside another program are not entries. `src/cli.mjs`, `src/entrypoints/copilot.mjs`, `.vite-hooks/install.mjs`, and `scripts/test-duration.mjs` call `protectProgramLookup` before their first start. Each bootstrap reaches it through the module that it loads. The parent guard hooks and `src/lib/turn-tmpdir-remove.mjs` start no program. `.vite-hooks/pre-commit` and `.vite-hooks/pre-push` run under `sh -e`, in a process that no installer protects, and a shell file cannot import the module. Each therefore starts with this line:
 
    ```sh
@@ -23,9 +23,9 @@ On Windows, a program that is started by bare name is searched in the current di
 
    On Windows, it sets the variable, with no marker, unless the environment holds the name in any spelling, an empty value included. macOS and Linux change nothing.
 
-3. **No `PATH` lookup in the exec code.** One variable in the environment of the runtime covers every start of the runtime, on every admitted Node version (probe below). A start therefore passes its program name unchanged.
+3. **No `PATH` lookup in the exec code.** One variable in the environment of the runtime covers every start of the runtime except a user command, on every admitted Node version (probe below). A start therefore passes its program name unchanged.
 4. **User commands.** `--test-cmd`, `--setup-cmd`, `test-slot`, and `body-lock` commands start through `withCallerLookup`. On Windows with the marker present, it removes the marker from the environment of the runtime for that one start, and the variable only when its value is exactly `1`, the value that the runtime sets. It restores them before any other code runs. A variable of any other value is the caller's: it stays, in its spelling. Without the marker, and off Windows, nothing changes. Snapshots and every other start keep the protection.
-5. **Inheritance.** Agent CLIs and batch loop children inherit the variable and the marker. A nested `agent-loop` keeps both and applies Decision 4 to its user commands. A caller value is therefore a value that differs from `1`, or any value with no marker. Under an inherited marker, a caller's `1` cannot be told from the runtime's `1`, so it counts as the runtime's. This is accepted, because the entry points set exactly `1`.
+5. **Inheritance.** Agent CLIs and batch loop children inherit the variable, and the marker when the runtime holds it. A nested `agent-loop` keeps both and applies Decision 4 to its user commands. A caller value is therefore a value that differs from `1`, or any value with no marker. Under an inherited marker, a caller's `1` cannot be told from the runtime's `1`, so it counts as the runtime's. This is accepted, because the entry points set exactly `1`.
 6. **Module inside another program.** `.markdownlint-cli2.mjs` runs inside `markdownlint-cli2`, so it changes no environment variable. It starts `git` by the `PATH` file that `programOnPath` names, and fails as not found when `PATH` holds none.
 
 ## Probe (2026-12-26)
@@ -35,11 +35,11 @@ UTC date. Windows 11 10.0.26320. Node 24.11.0 (libuv 1.51.0) and 26.0.0 (libuv 1
 - Stand-ins: a `.exe`, a `.cmd`, and a `.bat` file named `git`, `gh`, `powershell`, and `claude` in a directory, and a `.exe` of each name in a `PATH` directory.
 - Starts: `spawnSync`, `execaSync`, and `cmd.exe /d /c`, each with the files in the current directory of the process, in the `cwd` option, and with an `env` option that holds no variable.
 - With the variable unset, the three versions gave the same results. `spawnSync` ran the `.exe` stand-in. `execaSync` and `cmd.exe` ran each of the three stand-ins.
-- With the variable set in the parent, every start ran the `PATH` program, except `cmd.exe` with its own `env` that lacked the variable: `cmd.exe` reads the variable from its own environment. No start of the runtime passes `cmd.exe` such an environment, because each child environment holds the inherited variables.
+- With the variable set in the parent, every start ran the `PATH` program, except `cmd.exe` with its own `env` that lacked the variable: `cmd.exe` reads the variable from its own environment. Of the starts of the runtime, only a user command (Decision 4) can pass `cmd.exe` such an environment.
 
 ## Consequences
 
-- A same-named program in the current directory does not run for a start of the runtime.
+- A same-named program in the current directory does not run for a start of the runtime other than a user command.
 - On Windows, a `cmd.exe` shell of an agent CLI runs a program of its current directory only by a path, such as `.\build.cmd`.
 - A new entry point that starts a program calls `protectProgramLookup`, or, for a shell file, starts with the line of Decision 2. A new start of a user command goes through `withCallerLookup`.
 - A new start that gives a child an environment without the inherited variables must keep this variable.

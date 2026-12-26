@@ -6,8 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, expect, test } from "vite-plus/test";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 
-const hook = (name) =>
-  fileURLToPath(new URL(`../../.vite-hooks/${name}`, import.meta.url)).replaceAll("\\", "/");
+const HOOKS = fileURLToPath(new URL("../../.vite-hooks", import.meta.url)).replaceAll("\\", "/");
 
 const dirs = [];
 afterEach(async () => {
@@ -45,7 +44,7 @@ test("each Git hook protects the program lookup on Windows only and keeps a call
     { mode: 0o755 },
   );
   const runs = ["pre-commit", "pre-push"].flatMap((name) =>
-    cases.map(([setup]) => `echo "== ${name}"\n(set -e; ${setup}; . '${hook(name)}')\n`),
+    cases.map(([setup]) => `echo "== ${name}"\n(set -e; ${setup}; . "$HOOKS/${name}")\n`),
   );
   await writeFile(join(root, "run.sh"), `PATH="$(pwd)/bin:$PATH"\n${runs.join("")}`);
   const env = Object.fromEntries(
@@ -53,6 +52,8 @@ test("each Git hook protects the program lookup on Windows only and keeps a call
       ([name]) => !/^(NoDefaultCurrentDirectoryInExePath|AGENT_LOOP_SET_NO_CWD)$/i.test(name),
     ),
   );
+  // The checkout path reaches the shell as a value, never as source text.
+  env.HOOKS = HOOKS;
 
   const { stdout } = await promisify(execFile)(
     "git",

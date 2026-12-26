@@ -276,14 +276,17 @@ test.skipIf(process.platform !== "win32")(
   process.exit(0);
 }\n`,
     );
-    const script = '@echo off\r\necho %~f0\r\necho %~f0>>"%AL_RAN_LOG%"\r\n';
+    // A batch stand-in records a fixed identity, so no character of its path reaches the batch text.
+    const script = (id) => `@echo off\r\necho ${id}\r\necho ${id}>>"%AL_RAN_LOG%"\r\n`;
     for (const name of names) {
       await link(stand, join(bin, `${name}.exe`));
       await link(stand, join(poison.exe, `${name}.exe`));
-      await writeFile(join(poison.cmd, `${name}.cmd`), script);
-      await writeFile(join(poison.bat, `${name}.bat`), script);
+      await writeFile(join(poison.cmd, `${name}.cmd`), script(`poison-cmd/${name}.cmd`));
+      await writeFile(join(poison.bat, `${name}.bat`), script(`poison-bat/${name}.bat`));
     }
-    for (const dir of [bin, poison.cmd]) await writeFile(join(dir, "copilot.cmd"), script);
+    for (const dir of [bin, poison.cmd]) {
+      await writeFile(join(dir, "copilot.cmd"), script(`${basename(dir)}/copilot.cmd`));
+    }
     // The Windows sleep helper starts `cmd.exe`, which then looks up `powershell.exe`. The helper
     // ignores its output, so the exit code tells the programs apart: Node refuses the PowerShell
     // options with code 9, the poison `cmd.exe` exits 0, and the poison `powershell.exe`, a copy

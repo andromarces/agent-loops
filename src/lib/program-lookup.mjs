@@ -16,9 +16,9 @@ const spellings = (env, name) =>
   Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
 
 /**
- * Sets the variable and its marker in `env` on Windows. An existing value of the variable, of any
- * content, stays. Every entry point that starts a program calls this before its first start. A
- * module that runs inside another program never calls it.
+ * Sets the variable and its marker in `env` on Windows. With an existing value of the variable, of
+ * any content, `env` does not change. Every JavaScript entry point that starts a program calls this
+ * before its first start. A module that runs inside another program never calls it.
  */
 export function protectProgramLookup({ platform = process.platform, env = process.env } = {}) {
   if (platform !== "win32" || spellings(env, NO_CWD_VARIABLE).length > 0) return;
