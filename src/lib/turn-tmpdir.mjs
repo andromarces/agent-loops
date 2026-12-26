@@ -2,6 +2,7 @@ import { lstat, mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runnableEntry } from "./entrypoint.mjs";
 import { errorLine } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
 import { INHERITED_TMPDIR_ENV, inheritedTmpdirsForChild } from "./inherited-tmpdir.mjs";
@@ -18,7 +19,7 @@ import {
   unregisterTurnTmpdir,
 } from "./turn-tmpdir-registry.mjs";
 
-const REMOVER = fileURLToPath(new URL("./turn-tmpdir-remove.mjs", import.meta.url));
+const REMOVER = runnableEntry(fileURLToPath(new URL("./turn-tmpdir-remove.mjs", import.meta.url)));
 const REMOVER_REFUSED = 3;
 // The removal helper normally ends in milliseconds. A turn waits this long at most, then 1 s more
 // for the forced end that `execBounded` sends after a refused SIGTERM.
