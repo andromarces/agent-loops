@@ -50,6 +50,7 @@ Andro Marces
 ## Links
 
 - [Issue #2584](https://github.com/andromarces/agent-loops/issues/2584)
+- [Pull request #2598](https://github.com/andromarces/agent-loops/pull/2598)
 - Supersedes (partially): [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md), [ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md), [ADR 0178](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md), [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
 - Implementation: `startChild` in `src/batch/launch.mjs`, `pullRequestOf` in `src/batch/supervisor.mjs`; documented in `docs/reference/batch.md` and `docs/reference/usage.md`
 - Tests: `tests/batch/supervisor.recovery.test.mjs`, `tests/runtime.compare-head.test.mjs`, `tests/runtime.declare-pr.test.mjs`
