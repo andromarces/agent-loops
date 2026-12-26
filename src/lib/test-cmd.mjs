@@ -1,6 +1,7 @@
 import { readableErrorText } from "./error-message.mjs";
 import { execBounded, KILL_GRACE_MS } from "./exec.mjs";
-import { logError, logInfo, logWarn } from "./log.mjs";
+import { logError, logInfo, logWarnFull } from "./log.mjs";
+import { withCallerLookup } from "./program-lookup.mjs";
 import { recordProcessEnd } from "./process-end-log.mjs";
 import { redactAndClean } from "./redact.mjs";
 import { beginEvidenceRead, canceledError, forceCancelSignal } from "./sigint.mjs";
@@ -94,7 +95,8 @@ function notRunResult(command, status, summary, durationMs) {
 /**
  * Holds a machine-wide test slot for one run of the command (ADR 0040). The wait has its own
  * bound, `AGENT_LOOP_TEST_SLOT_WAIT` or 1800 s, before `timeoutSeconds` starts. Returns the slot,
- * or a result for a command that did not run: `slot-timeout` at the wait bound, and `error` when
+ * or a result for a command that did not run: `slot-timeout` at the wait bound, whose summary holds
+ * the `describeSlotMiss` text (ADR 0347), and `error` when
  * the slot cannot be acquired, so the command never runs unthrottled. A cancel during the wait
  * throws a cancel error that carries a `canceled` result, with no slot held.
  */
@@ -102,9 +104,15 @@ async function holdSlotFor(command, signal) {
   const startedAt = Date.now();
   let options;
   let slot;
+  let miss;
   try {
     options = testSlotOptions();
-    slot = await holdTestSlot({ ...options, signal: signal ?? new AbortController().signal });
+    slot = await holdTestSlot({
+      ...options,
+      command,
+      signal: signal ?? new AbortController().signal,
+      onMiss: (text) => (miss = text),
+    });
   } catch (err) {
     const reason = redactAndClean(readableErrorText(err));
     logError(`test slot acquisition failed; the test command did not run: ${reason}`);
@@ -131,12 +139,15 @@ async function holdSlotFor(command, signal) {
       ),
     });
   }
-  logWarn(`no test slot won within ${options.waitSeconds}s; the test command did not run`);
+  // In full: the holder command is bounded, and a cut would drop the end of the line.
+  logWarnFull(
+    `no test slot won within ${options.waitSeconds}s; ${miss}; the test command did not run`,
+  );
   return {
     testRun: notRunResult(
       command,
       "slot-timeout",
-      `the command did not run, because no test slot was free within ${options.waitSeconds} seconds; this is neither a pass nor a failure`,
+      `the command did not run, because no test slot was free within ${options.waitSeconds} seconds (${miss}); this is neither a pass nor a failure`,
       durationMs,
     ),
   };
@@ -220,19 +231,21 @@ async function runInSlot({
   const startedAt = Date.now();
   logInfo(`test command started (bound ${timeoutSeconds}s)`);
 
-  const subprocess = execBounded(command, [], {
-    cwd,
-    env: env === undefined ? slotEnv : { ...slotEnv, ...env },
-    shell: true,
-    stdin: "ignore",
-    all: true,
-    buffer: false,
-    // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
-    // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
-    // so a command that no kill ends settles 10 s later.
-    killBound: { timeoutMs: timeoutSeconds * 1000, signal },
-    killGraceMs,
-  });
+  const subprocess = withCallerLookup(() =>
+    execBounded(command, [], {
+      cwd,
+      env: env === undefined ? slotEnv : { ...slotEnv, ...env },
+      shell: true,
+      stdin: "ignore",
+      all: true,
+      buffer: false,
+      // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
+      // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
+      // so a command that no kill ends settles 10 s later.
+      killBound: { timeoutMs: timeoutSeconds * 1000, signal },
+      killGraceMs,
+    }),
+  );
   // The runtime owns the bound and the cancel, and kills what it owns and nothing else. execa
   // starts the command as the leader of a process group of its own on POSIX, so SIGKILL to that
   // group reaches the command and the descendants and orphans that stayed in the group. On Windows

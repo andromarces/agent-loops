@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import { isEntryPoint } from "../src/lib/entrypoint.mjs";
+import { protectProgramLookup } from "../src/lib/program-lookup.mjs";
 
 const SLOWEST = 20;
 
@@ -139,4 +140,7 @@ async function main() {
   }
 }
 
-if (isEntryPoint(import.meta.filename)) main();
+if (isEntryPoint(import.meta.filename)) {
+  protectProgramLookup();
+  main();
+}

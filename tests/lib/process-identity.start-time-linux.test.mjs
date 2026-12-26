@@ -524,10 +524,8 @@ test("a batch loop child under an ancestor /proc view records no start stamp", a
   expect(child.startTime).toBeNull();
 });
 
-// Usefulness: verifies the batch claim, which another batch reads to decide whether its owner runs,
-// carries the namespace.
-test("a batch claim under an ancestor /proc view records the PID namespace", async () => {
-  setAncestorProc();
+// Launches one item up to its claim and returns the claim record.
+async function heldClaim() {
   const { createLoopLauncher } = await import("../../src/batch/launch.mjs");
   const { batchPaths } = await import("../../src/batch/store.mjs");
   const root = await trackedTempDir("claim-linux-", dirs);
@@ -546,10 +544,33 @@ test("a batch claim under an ancestor /proc view records the PID namespace", asy
       throw new Error("stop after the claim");
     },
   });
-
   await launchIssue(1);
+  return claim;
+}
 
-  expect(claim.startTime).toBe(`linux-pidns:${NAMESPACE}`);
+// Usefulness: requirement "a namespace-only own stamp is not kept for a supervisor record", so one
+// failed namespace lookup with readable ticks costs no full stamp; the other cases read a stable /proc.
+test("a supervisor lease and claim record the full stamp after one failed namespace lookup", async () => {
+  setProc(987_654);
+  failingNamespaceReads = 1;
+  // The first lock of the process takes the failed lookup.
+  await expect(heldOwner()).resolves.toHaveProperty("startTime", `linux-pidns:${NAMESPACE}`);
+  const root = await trackedTempDir("lease-linux-", dirs);
+
+  const file = await createSupervisorLease({ paths: { supervisors: () => root }, batchId: "b" });
+  const claim = await heldClaim();
+
+  const stamp = `linux-proc:${NAMESPACE}:${BOOT_ID}:987654`;
+  expect(JSON.parse(await realFs.readFile(file, "utf8")).startTime).toBe(stamp);
+  expect(claim.startTime).toBe(stamp);
+});
+
+// Usefulness: verifies the batch claim, which another batch reads to decide whether its owner runs,
+// carries the namespace.
+test("a batch claim under an ancestor /proc view records the PID namespace", async () => {
+  setAncestorProc();
+
+  await expect(heldClaim()).resolves.toHaveProperty("startTime", `linux-pidns:${NAMESPACE}`);
 });
 
 // Usefulness: verifies the body-lock event log names the same holder stamp as the lock content, also

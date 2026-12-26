@@ -4,6 +4,7 @@ import { constants } from "node:os";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
 import { logError, logInfo, setLogsToStderr } from "./log.mjs";
+import { withCallerLookup } from "./program-lookup.mjs";
 import { recordSlotInterval } from "./test-slot-log.mjs";
 import { holdTestSlot, slotCount, testSlotOptions, usageError, waitSeconds } from "./test-slot.mjs";
 
@@ -66,7 +67,9 @@ Exit codes:
 
   <command's code>     The command ran. A command ended by a signal gives 128 + the signal number.
   64                   Usage error. The command did not run.
-  75                   No slot was won within the wait bound. The command did not run.
+  75                   No slot was won within the wait bound. The command did not run. The error
+                       line names the wait time and the last holder seen (pid, and command when
+                       its record holds one), an unreadable record, or that no holder was seen.
   130, 143             SIGINT or SIGTERM reached the wrapper.
   1                    Any other wrapper failure, such as a slot directory that cannot be written.
 `.trim();
@@ -140,18 +143,20 @@ const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
 // Runs the command with the `--test-cmd` runner semantics: a shell string in the platform shell,
 // or an argument vector spawned without a shell, and a tree that `killLiveTrees` ends. A top-level
 // run leads a process group of its own on POSIX. A nested run (`ownGroup` false) stays in the
-// group of the outer wrapper's command, so the outer kill reaches it. The command text is never
-// logged.
+// group of the outer wrapper's command, so the outer kill reaches it. The wrapper never logs its
+// own command text.
 async function runCommand({ command, args }, { env, ownGroup }) {
   logInfo("test slot command started");
-  const result = await execBounded(command, args ?? [], {
-    shell: args === undefined,
-    stdin: "ignore",
-    stdout: "inherit",
-    stderr: "inherit",
-    env,
-    killDescendants: ownGroup,
-  });
+  const result = await withCallerLookup(() =>
+    execBounded(command, args ?? [], {
+      shell: args === undefined,
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+      env,
+      killDescendants: ownGroup,
+    }),
+  );
   if (typeof result.exitCode === "number") {
     logInfo(`test slot command finished: exit ${result.exitCode}`);
     return result.exitCode;
@@ -203,8 +208,13 @@ export async function runTestSlot(argv) {
   process.on("SIGTERM", onSignal);
   try {
     let slot;
+    let miss;
     try {
-      slot = await holdTestSlot({ ...options, signal: controller.signal });
+      slot = await holdTestSlot({
+        ...options,
+        signal: controller.signal,
+        onMiss: (text) => (miss = text),
+      });
     } catch (err) {
       logError(`test slot acquisition failed; the command did not run: ${err?.message ?? err}`);
       return 1;
@@ -213,7 +223,7 @@ export async function runTestSlot(argv) {
       if (received) {
         return signalExit(received);
       }
-      logError(`no test slot won within ${options.waitSeconds}s; the command did not run`);
+      logError(`no test slot won within ${options.waitSeconds}s; the command did not run; ${miss}`);
       return TEST_SLOT_TIMEOUT_EXIT;
     }
     const startedAt = Date.now();

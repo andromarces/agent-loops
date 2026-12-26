@@ -11,8 +11,14 @@ import { deadPid, processExists } from "../process-helpers.mjs";
 // Delays each in-process lock attempt by `ms`, so a test can make one acquisition pass end
 // after the wait bound. With `failTableRelease`, the release of the short acquisition lock
 // removes the lock and then throws. With `failSlotLock`, an attempt on a slot file throws.
-// Every spawned wrapper uses the real module.
-const slowLock = vi.hoisted(() => ({ ms: 0, failTableRelease: false, failSlotLock: false }));
+// With `tableQueue` set to a promise, in-process passes take the acquisition lock in turn, so none
+// finds it busy. Every spawned wrapper uses the real module.
+const slowLock = vi.hoisted(() => ({
+  ms: 0,
+  failTableRelease: false,
+  failSlotLock: false,
+  tableQueue: null,
+}));
 vi.mock("../../src/lib/state-lock.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -21,6 +27,17 @@ vi.mock("../../src/lib/state-lock.mjs", async (importOriginal) => {
       await new Promise((resolve) => setTimeout(resolve, slowLock.ms));
       if (slowLock.failSlotLock && !lockFile.endsWith("acquire.lock")) {
         throw new Error("slot lock failed");
+      }
+      if (slowLock.tableQueue && lockFile.endsWith("acquire.lock")) {
+        const turn = slowLock.tableQueue;
+        let done;
+        slowLock.tableQueue = new Promise((resolve) => (done = resolve));
+        await turn;
+        const release = await real.tryStateLock(lockFile, ...rest);
+        return async () => {
+          await release();
+          done();
+        };
       }
       const release = await real.tryStateLock(lockFile, ...rest);
       if (release && slowLock.failTableRelease && lockFile.endsWith("acquire.lock")) {
@@ -63,7 +80,9 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
 
 import { parseTestSlotArgs, runTestSlot } from "../../src/lib/test-slot-cli.mjs";
 import { SLOT_LOG_ENV } from "../../src/lib/test-slot-log.mjs";
+import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { holdTestSlot } from "../../src/lib/test-slot.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const SLOT_ENV = [
@@ -85,9 +104,11 @@ afterEach(async () => {
   slowLock.ms = 0;
   slowLock.failTableRelease = false;
   slowLock.failSlotLock = false;
+  slowLock.tableQueue = null;
   gate.order.length = 0;
   gate.pending.clear();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) {
       delete process.env[name];
@@ -718,4 +739,531 @@ test("--if-held=1 keeps its unknown-option refusal", () => {
 // form. An inline flag before --help does not hide the help text.
 test("--help after an inline value flag prints help", () => {
   expect(parseTestSlotArgs(["--slots=3", "--help", "x"], {})).toEqual({ help: true });
+});
+
+// The error lines of each wrapper run, collected while `console.error` stays quiet.
+function captureErrors() {
+  const lines = [];
+  vi.spyOn(console, "error").mockImplementation((line) => lines.push(String(line)));
+  return lines;
+}
+
+const missLines = (lines) => lines.filter((line) => line.includes("no test slot won within"));
+
+// Holds slot 0 through the real hold, with `options` naming the command of the holder.
+function holdWithCommand(ctx, options) {
+  for (const name of SLOT_ENV) delete process.env[name];
+  process.env.AGENT_LOOP_TEST_SLOTS_ROOT = ctx.root;
+  return holdTestSlot({
+    slots: 1,
+    waitSeconds: 0,
+    signal: new AbortController().signal,
+    ...options,
+  });
+}
+
+// The miss text of one hold that wins no slot, or null when it reports none.
+async function missOf(ctx, options = {}) {
+  let miss = null;
+  const slot = await holdWithCommand(ctx, { ...options, onMiss: (text) => (miss = text) });
+  expect(slot).toBeNull();
+  return miss;
+}
+
+const slotRecord = async (ctx) => JSON.parse(await readFile(join(ctx.root, "slot-0.lock"), "utf8"));
+
+// The command that the slot record holds for one hold with `options`.
+async function recordedCommand(ctx, options) {
+  const slot = await holdWithCommand(ctx, options);
+  const { command } = await slotRecord(ctx);
+  await slot.release();
+  return command;
+}
+
+// Usefulness: issue #2611 — with one held slot and the default count, each of several waiters
+// exits 75 and names the holder pid, the holder command, and its own wait time.
+test("each waiter behind one held slot names the holder and its own wait time", async () => {
+  const ctx = await setup();
+  const holder = await holdWithCommand(ctx, { command: "node suite.mjs --reporter=dot" });
+  const lines = captureErrors();
+  // No pass of one waiter meets the busy table lock of another, so each first pass sees the holder.
+  slowLock.tableQueue = Promise.resolve();
+  const waits = [0, 0.2, 1.2];
+
+  const results = await Promise.all(
+    waits.map(async (wait) => {
+      const startedAt = Date.now();
+      const code = await runTestSlot(["--wait", String(wait), "--", "gate-command", "x"]);
+      return { code, elapsed: (Date.now() - startedAt) / 1000 };
+    }),
+  );
+  expect(results.map((result) => result.code)).toEqual([75, 75, 75]);
+
+  expect(gate.order).toEqual([]);
+  for (const [index, wait] of waits.entries()) {
+    const line = missLines(lines).find((text) => text.includes(`within ${wait}s`));
+    expect(line).toContain(
+      `last seen holder: slot 0, pid ${process.pid}, command: node suite.mjs --reporter=dot`,
+    );
+    const waited = Number(/waited (\d+\.\d)s/.exec(line)[1]);
+    expect(waited).toBeGreaterThanOrEqual(wait);
+    expect(waited).toBeLessThanOrEqual(results[index].elapsed + 0.05);
+  }
+  await holder.release();
+}, 30_000);
+
+// Usefulness: issue #2611 — a record from an older version, or with an unusable command, gives the
+// pid only.
+test.each([undefined, "", 7, { a: 1 }])(
+  "a holder record with command %j gives the pid only",
+  async (command) => {
+    const ctx = await setup();
+    await holdSlot(ctx.root, { ...liveOwner(), command });
+    expect(await missOf(ctx)).toMatch(
+      new RegExp(`holder: slot 0, pid ${process.pid} \\(no command in its record\\)$`),
+    );
+  },
+);
+
+// Usefulness: issue #2611 — a holder whose record cannot be read or parsed is reported as such.
+test.each([
+  ["unreadable", (path) => mkdir(path, { recursive: true })],
+  ["unparseable", (path) => writeFile(path, "{", "utf8")],
+])("an %s holder record is named as unreadable", async (_name, write) => {
+  const ctx = await setup();
+  await mkdir(ctx.root, { recursive: true });
+  await write(join(ctx.root, "slot-0.lock"));
+  expect(await missOf(ctx)).toMatch(/last seen holder: slot 0, unreadable record$/);
+});
+
+// Usefulness: issue #2611 — a wait whose passes all find the acquisition lock busy saw no holder,
+// and the report invents none.
+test("a wait that saw no holder says so", async () => {
+  const ctx = await setup();
+  await mkdir(ctx.root, { recursive: true });
+  await writeFile(join(ctx.root, "acquire.lock"), JSON.stringify(liveOwner()), "utf8");
+  expect(await missOf(ctx)).toMatch(/^waited \d+\.\ds; no holder was seen$/);
+});
+
+// Usefulness: issue #2611 — a later pass that sees no holder keeps the holder of an earlier pass.
+test("a later pass with no holder in sight keeps the last seen holder", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { ...liveOwner(), command: "node earlier.mjs" });
+  const logs = [];
+  for (const name of ["log", "error"]) {
+    vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line)));
+  }
+  const miss = missOf(ctx, { waitSeconds: 5 });
+  await vi.waitFor(() => expect(logs.join("\n")).toMatch(/waiting for a test slot/), {
+    timeout: 10_000,
+  });
+  await writeFile(join(ctx.root, "acquire.lock"), JSON.stringify(liveOwner()), "utf8");
+  await removePath(join(ctx.root, "slot-0.lock"));
+  expect(await miss).toContain("command: node earlier.mjs");
+}, 30_000);
+
+// Usefulness: issue #2611 — a pass that wins a slot at or after the bound frees it, and the report
+// of each caller still names the holder that this pass saw.
+test.each([
+  [
+    "test-slot",
+    async (ctx, lines) => {
+      const code = await runInProcess(ctx, ["--slots", "2", "--wait", "0.05", "--", "x"]);
+      expect(code).toBe(75);
+      return missLines(lines)[0];
+    },
+  ],
+  [
+    "--test-cmd",
+    async (ctx) => {
+      await runInProcess(ctx, ["--help"]);
+      process.env.AGENT_LOOP_TEST_SLOTS = "2";
+      process.env.AGENT_LOOP_TEST_SLOT_WAIT = "0.05";
+      return (await runTestCmd({ command: "x", cwd: ctx.cwd })).summary;
+    },
+  ],
+])("a late win of a second slot keeps the holder in the %s report", async (_caller, report) => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { ...liveOwner(), command: "node first.mjs" });
+  const lines = captureErrors();
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  slowLock.ms = 120;
+
+  expect(await report(ctx, lines)).toContain(
+    `last seen holder: slot 0, pid ${process.pid}, command: node first.mjs`,
+  );
+  expect(existsSync(join(ctx.root, "slot-1.lock"))).toBe(false);
+});
+
+// Usefulness: issue #2611 — with several held slots the report names the lowest index and counts
+// the others.
+test("several held slots name the lowest index and count the others", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { ...liveOwner(), command: "second" }, 2);
+  await holdSlot(ctx.root, { ...liveOwner(), command: "first" }, 1);
+  expect(await missOf(ctx, { slots: 2 })).toContain(
+    `slot 1 (and 1 other held slot), pid ${process.pid}, command: first`,
+  );
+});
+
+// Usefulness: issue #2611 — a cancel is not a missed slot, so it reports none.
+test("a canceled wait reports no miss", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, liveOwner());
+  const controller = new AbortController();
+  controller.abort();
+  expect(await missOf(ctx, { signal: controller.signal, waitSeconds: 5 })).toBeNull();
+});
+
+// Usefulness: issue #2611 — the record holds one bounded line with no secret value, no assigned
+// value, and no control character, because other processes and OS users can read it.
+test.each([
+  [
+    "a secret-named environment value",
+    { command: "deploy s3cr3t-value-123" },
+    "deploy [redacted:SLOT_TEST_TOKEN]",
+  ],
+  ["control characters", { command: "a\u0007b\r\nc\u009fd\te" }, "ab cd e"],
+  ["a long command", { command: "x".repeat(500) }, `${"x".repeat(200)}...`],
+])("the slot record keeps %s safe", async (_name, options, expected) => {
+  const ctx = await setup();
+  vi.stubEnv("SLOT_TEST_TOKEN", "s3cr3t-value-123");
+  expect(await recordedCommand(ctx, options)).toBe(expected);
+});
+
+// The written record of each `[command, args, expected]` row, with the expected texts.
+async function recordedRows(ctx, rows) {
+  const written = [];
+  for (const [command, args] of rows) {
+    written.push(await recordedCommand(ctx, { command, args: args ?? undefined }));
+  }
+  return [written, rows.map((row) => row[2])];
+}
+
+// Usefulness: issue #2611 — the written record holds the exact text for each clause of the inline
+// assignment bound: each start character, quote style, string, vector, and script form, `set`,
+// and `$env:`, and ordinary commands stay whole.
+test("the slot record drops the value of each inline assignment form", async () => {
+  const ctx = await setup();
+  const rows = [
+    // Each group of characters before a name.
+    ["MODE=s3c cmd", null, "MODE=... cmd"],
+    ["x\tMODE=s3c cmd", null, "x MODE=... cmd"],
+    ["`MODE=s3c cmd`", null, "`MODE=... cmd`"],
+    ["true;MODE=s3c cmd", null, "true;MODE=... cmd"],
+    ["true&&MODE=s3c cmd", null, "true&&MODE=... cmd"],
+    ["true|MODE=s3c cmd", null, "true|MODE=... cmd"],
+    ["(MODE=s3c cmd)", null, "(MODE=... cmd)"],
+    ["case x in x)MODE=s3c npm test;; esac", null, "case x in x)MODE=... npm test;; esac"],
+    ["<MODE=s3c >MODE=s3c cmd", null, "<MODE=... >MODE=... cmd"],
+    ["{MODE=s3c cmd;}", null, "{MODE=... cmd;}"],
+    ["x:MODE=s3c y/MODE=s3c a,MODE=s3c cmd", null, "x:MODE=... y/MODE=... a,MODE=... cmd"],
+    ["$MODE=s3c cmd", null, "$MODE=... cmd"],
+    ["NAME+=s3c cmd", null, "NAME+=... cmd"],
+    // A letter, digit, `_`, `-`, or `.` before the name keeps the text.
+    ["cmd --reporter=dot -Dx.y=z --a-B=1", null, "cmd --reporter=dot -Dx.y=z --a-B=1"],
+    ["1A=v \u00e9B=v cmd", null, "1A=v \u00e9B=v cmd"],
+    // Accepted losses.
+    ["curl http://h/p?key=s3c", null, "curl http://h/p?key=..."],
+    ["msbuild /p:Name=s3c x.sln", null, "msbuild /p:Name=... x.sln"],
+    // PowerShell.
+    ['$env:MODE = "s3c r3t"; npm test', null, "$env:MODE = ...; npm test"],
+    ["$Env:MODE= 's3c r3t'", null, "$Env:MODE= ..."],
+    ["$env:MODE=s3c npm test", null, "$env:MODE=... npm test"],
+    ['pwsh -c "$env:MODE = s3c; npm test"', null, 'pwsh -c "$env:MODE = ...; npm test"'],
+    // Quote styles of a shell string.
+    ['A="s3c r3t" cmd', null, "A=... cmd"],
+    ["A='s3c r3t' cmd", null, "A=... cmd"],
+    ['A=pre"s3c r3t"post cmd', null, "A=... cmd"],
+    ['env A="s3c r3t" cmd', null, "env A=... cmd"],
+    ['env "A=s3c r3t" cmd', null, 'env "A=..." cmd'],
+    ["env 'A=s3c r3t' cmd", null, "env 'A=...' cmd"],
+    ['env "--x=A=s3c r3t" cmd', null, 'env "--x=A=..." cmd'],
+    ['echo "a; A=s3c r3t" z', null, 'echo "a; A=..." z'],
+    ['tool -c "A=s3c r3t" x', null, 'tool -c "A=..." x'],
+    ["B=s3c C=r3t cmd --reporter=dot;E=s3c", null, "B=... C=... cmd --reporter=dot;E=..."],
+    ["A=C:\\s3c\\r3t cmd", null, "A=... cmd"],
+    // An end in doubt drops more.
+    ["A=$(echo s3c r3t) cmd", null, "A=..."],
+    ["A=${X:-s3c r3t} cmd", null, "A=..."],
+    ["A=`echo s3c r3t` cmd", null, "A=..."],
+    ["A=s3c\\ r3t cmd", null, "A=..."],
+    ["A=s3c^ r3t cmd", null, "A=..."],
+    ['A="s3c \\" r3t" cmd', null, "A=..."],
+    ['A="s3c r3t', null, "A=..."],
+    ['env "A=s3c""r3t" x', null, 'env "A=...'],
+    // Shell string with a shell script.
+    ['bash -c "CI=s3c npm test"', null, 'bash -c "CI=... npm test"'],
+    ['bash -c "npm test CI=s3c"', null, 'bash -c "npm test CI=..."'],
+    ['bash -c "A=s3c" && B=r3t z', null, 'bash -c "A=..." && B=... z'],
+    ["sh -c 'A=\"s3c r3t\" npm test'", null, "sh -c 'A=... npm test'"],
+    ["/usr/bin/bash -lc \"A='s3c r3t' npm test\"", null, '/usr/bin/bash -lc "A=... npm test"'],
+    [
+      'pwsh -NoProfile -Command "A=s3c npm test"',
+      null,
+      'pwsh -NoProfile -Command "A=... npm test"',
+    ],
+    ['bash -c "A=\\"s3c r3t\\" npm test"', null, 'bash -c "A=...'],
+    // cmd.exe `set`.
+    ["set A=s3c r3t&& cmd", null, "set A=...&& cmd"],
+    ['set "A=s3c r3t" && cmd', null, 'set "A=..." && cmd'],
+    ['cmd /c "set A=s3c r3t && npm test"', null, 'cmd /c "set A=...&& npm test"'],
+    ['cmd /c "set "A=s3c r3t" && npm test"', null, 'cmd /c "set "A=..." && npm test"'],
+    ['cmd.exe /d /s /c "set A=s3c r3t"', null, 'cmd.exe /d /s /c "set A=...'],
+    ["(set A=s3c r3t) & cmd", null, "(set A=...& cmd"],
+    ['echo "set A=s3c r3t"', null, 'echo "set A=..."'],
+    ['set "A=s3c" r3t" && cmd', null, 'set "A=...'],
+    ['set A="s3c&r3t" && cmd', null, "set A=...&& cmd"],
+    ["set A=s3c^&r3t && cmd", null, "set A=..."],
+    // Argument vector with a shell script.
+    ["bash", ["-c", 'A="s3c r3t" npm test'], 'bash -c "A=... npm test"'],
+    ["bash", ["-c", "A='s3c r3t' npm test"], 'bash -c "A=... npm test"'],
+    ["bash", ["-c", "CI=s3c npm test"], 'bash -c "CI=... npm test"'],
+    [
+      "bash",
+      ["-c", "case x in x)MODE=s3c npm test;; esac"],
+      'bash -c "case x in x)MODE=... npm test;; esac"',
+    ],
+    ["env", ["bash", "-c", "CI=s3c npm test"], 'env bash -c "CI=... npm test"'],
+    ["C:\\Git\\bin\\sh.exe", ["-e", "-c", "A=s3c x"], 'C:\\Git\\bin\\sh.exe -e -c "A=... x"'],
+    ["cmd", ["/c", "set A=s3c r3t && npm test"], 'cmd /c "set A=...&& npm test"'],
+    ["cmd", ["/c", 'set "A=s3c r3t" && npm test'], 'cmd /c "set \\"A=...\\" && npm test"'],
+    ["cmd", ["/c", "set A=s3c", "r3t"], 'cmd /c "set A=..."'],
+    ["cmd", ["/c", "set", "A=s3c", "r3t", "&&", "npm"], "cmd /c set A=... && npm"],
+    // Argument vector with no shell script.
+    ["env", ["A=s3c r3t", "node", "--reporter=dot", "a b"], 'env A=... node --reporter=dot "a b"'],
+    ["tool", ["-c", "A=s3c r3t"], "tool -c A=..."],
+    ["ssh", ["host", "A=s3c r3t"], "ssh host A=..."],
+    ["tool", ["--env=A=s3c r3t", "x"], "tool --env=A=... x"],
+    ["tool", ["x)MODE=s3c r3t"], "tool x)MODE=..."],
+    ["tool", ['run "A=s3c r3t" now'], 'tool "run \\"A=...\\" now"'],
+    ["tool", ["run 'A=s3c r3t' now"], "tool \"run 'A=...' now\""],
+    // Shell options before the command flag, each POSIX option that takes an argument included.
+    ...[
+      "-o pipefail",
+      "+o posix",
+      "-O extglob",
+      "+O extglob",
+      "--rcfile ./tests/bashrc",
+      "--init-file ./rc",
+      "-eo pipefail",
+      "-euo pipefail",
+    ].flatMap((options) => [
+      [`bash ${options} -c 'CI=1 npm test'`, null, `bash ${options} -c 'CI=... npm test'`],
+      [
+        "bash",
+        [...options.split(" "), "-c", "CI=1 npm test"],
+        `bash ${options} -c "CI=... npm test"`,
+      ],
+    ]),
+    [
+      "bash --rcfile ./tests/bashrc -ic 'CI=1 npm test'",
+      null,
+      "bash --rcfile ./tests/bashrc -ic 'CI=... npm test'",
+    ],
+    ["bash", ["-lc", "CI=1 npm test"], 'bash -lc "CI=... npm test"'],
+    ["bash -ce 'CI=1 npm test'", null, "bash -ce 'CI=... npm test'"],
+    // A quoted option argument with a space.
+    [
+      "bash --rcfile 'my dir/rc' -c 'CI=1 npm test'",
+      null,
+      "bash --rcfile 'my dir/rc' -c 'CI=... npm test'",
+    ],
+    [
+      "pwsh -WorkingDirectory \"packages/my web\" -c 'A=1; npm test'",
+      null,
+      "pwsh -WorkingDirectory \"packages/my web\" -c 'A=...; npm test'",
+    ],
+    [
+      "pwsh",
+      ["-wd", "packages/my web", "-c", "A=1; npm test"],
+      'pwsh -wd "packages/my web" -c "A=...; npm test"',
+    ],
+    // PowerShell parameters that take a value, with aliases, in any letter case.
+    [
+      "pwsh -WorkingDirectory packages/web -Command '$env:CI = 1; npm test'",
+      null,
+      "pwsh -WorkingDirectory packages/web -Command '$env:CI = ...; npm test'",
+    ],
+    [
+      "pwsh",
+      ["-WorkingDirectory", "packages/web", "-Command", "$env:CI = 1; npm test"],
+      'pwsh -WorkingDirectory packages/web -Command "$env:CI = ...; npm test"',
+    ],
+    [
+      "powershell.exe",
+      ["-NoProfile", "-EP", "Bypass", "-OutputFormat", "Text", "-COMMAND", "A=1; npm test"],
+      'powershell.exe -NoProfile -EP Bypass -OutputFormat Text -COMMAND "A=...; npm test"',
+    ],
+    ...[
+      "-wd d -ex v -ep v -ExecutionPolicy v -o v -of v -OutputFormat v -inp v -if v",
+      "-InputFormat v -w v -WindowStyle v -config v -ConfigurationName v",
+      "-ConfigurationFile v -CustomPipeName v -settings v -SettingsFile v -e v -ec v",
+      "-EncodedCommand v -v v -Version v -PSConsoleFile v /nop --NoLogo",
+    ].map((options) => [
+      `pwsh ${options} -C 'A=1; npm test'`,
+      null,
+      `pwsh ${options} -C 'A=...; npm test'`,
+    ]),
+    ["pwsh -cwa 'A=1; npm test'", null, "pwsh -cwa 'A=...; npm test'"],
+    // cmd.exe switches take no separate argument.
+    ['cmd /v:on /d /c "set A=1&& npm test"', null, 'cmd /v:on /d /c "set A=...&& npm test"'],
+    // No script: `-File`, a script file before the flag, and an unknown option argument.
+    ['pwsh -File run.ps1 -Command "A=s3c r3t"', null, 'pwsh -File run.ps1 -Command "A=..."'],
+    ["pwsh", ["-f", "run.ps1", "-c", "A=s3c r3t"], "pwsh -f run.ps1 -c A=..."],
+    ['bash run.sh -c "A=s3c r3t"', null, 'bash run.sh -c "A=..."'],
+    ["bash", ["run.sh", "-c", "A=s3c r3t"], "bash run.sh -c A=..."],
+    ['bash -x run.sh -c "A=s3c r3t"', null, 'bash -x run.sh -c "A=..."'],
+    ["bash", ["-x", "run.sh", "-c", "A=s3c r3t"], "bash -x run.sh -c A=..."],
+    ["bash", ["--unknown", "v", "-c", "A=s3c r3t"], "bash --unknown v -c A=..."],
+    // A PowerShell script in several vector arguments.
+    ["pwsh", ["-Command", "$env:A", "=", "s3c", "r3t"], 'pwsh -Command "$env:A = ..."'],
+    ["pwsh", ["-c", "$env:A=", "s3c r3t"], 'pwsh -c "$env:A= ..."'],
+    [
+      "pwsh",
+      ["-wd", "d", "-Command", "$env:A = 's3c", "r3t';", "npm", "test"],
+      'pwsh -wd d -Command "$env:A = ..."',
+    ],
+    ["pwsh", ["-Command", "npm", "test"], "pwsh -Command npm test"],
+    // Ordinary commands stay whole.
+    [
+      "node node_modules/vite-plus/bin/vp test run",
+      null,
+      "node node_modules/vite-plus/bin/vp test run",
+    ],
+    [
+      "pnpm exec vp test run tests/a.test.mjs --reporter=dot",
+      null,
+      "pnpm exec vp test run tests/a.test.mjs --reporter=dot",
+    ],
+    ["cargo test --workspace -- --nocapture", null, "cargo test --workspace -- --nocapture"],
+    [
+      "node",
+      ["node_modules/vite-plus/bin/vp", "test", "run"],
+      "node node_modules/vite-plus/bin/vp test run",
+    ],
+  ];
+
+  const [written, expected] = await recordedRows(ctx, rows);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2611 — the written record holds the exact text for each clause of the home
+// path bound: each shape, slash, and drive case, the end of the name in a raw argument, inside
+// quotes, and unquoted, and a path outside the shapes stays whole.
+test("the slot record replaces each home path form with ~", async () => {
+  const ctx = await setup();
+  vi.stubEnv("HOME", "/srv/al");
+  vi.stubEnv("USERPROFILE", "D:\\people\\Jo Doe");
+  const rows = [
+    // The home of the current user, with a drive.
+    ["D:\\people\\Jo Doe", null, "~"],
+    ["D:/people/Jo Doe/x", null, "~/x"],
+    ["d:\\PEOPLE\\jo doe\\x", null, "~\\x"],
+    ["d:/people/JO DOE", null, "~"],
+    ["/d/people/Jo Doe/x", null, "~/x"],
+    ["/D/People/jo doe", null, "~"],
+    ['"D:\\people\\Jo Doe"', null, '"~"'],
+    // The home of the current user, with no drive.
+    ["/srv/al", null, "~"],
+    ["\\srv\\al\\x", null, "~\\x"],
+    ['"/srv/al"', null, '"~"'],
+    // Each shape and slash.
+    ["C:\\Users\\bob", null, "~"],
+    ["c:/users/bob/x", null, "~/x"],
+    ["C:\\Users\\RUNNER~1\\x", null, "~\\x"],
+    ["/c/Users/bob", null, "~"],
+    ["/C/users/bob/x", null, "~/x"],
+    ["/Users/bob", null, "~"],
+    ["\\Users\\bob\\x", null, "~\\x"],
+    ["--dir=/Users/RUNNER~1/x", null, "--dir=~/x"],
+    ["/home/bob", null, "~"],
+    ["-I/home/bob/x", null, "-I~/x"],
+    // Inside quotes of a shell string, the name ends at a slash or the matching quote.
+    ['"C:\\Users\\Two Words"', null, '"~"'],
+    ["'c:/Users/Two Words'", null, "'~'"],
+    ['"--dir=C:\\Users\\Two Words"', null, '"--dir=~"'],
+    ['cd \\"C:\\Users\\Two Words\\"', null, 'cd \\"~\\"'],
+    ['"/c/Users/A (B)"', null, '"~"'],
+    ['"/Users/A & B"', null, '"~"'],
+    ['"C:\\Users\\A, B\\x"', null, '"~\\x"'],
+    ['"/home/O\'Example/x"', null, '"~/x"'],
+    ["'/home/Jo \"J\" Doe'", null, "'~'"],
+    // Unquoted in a shell string, the name ends at white space, a quote, or an operator.
+    ["C:\\Users\\Two Words\\x", null, "~ Words\\x"],
+    ["/home/bob x", null, "~ x"],
+    ['/home/bob"x"', null, '~"x"'],
+    ["/home/bob'x'", null, "~'x'"],
+    ["/home/bob;x", null, "~;x"],
+    ["/home/bob&x", null, "~&x"],
+    ["/home/bob|x", null, "~|x"],
+    ["/home/bob<x", null, "~<x"],
+    ["/home/bob>x", null, "~>x"],
+    ["(cd /home/bob)", null, "(cd ~)"],
+    ["cd /home/bob(x", null, "cd ~(x"],
+    ["/home/A,B:c/x", null, "~/x"],
+    // A shell script.
+    ['bash -c "cd /home/bob && ls"', null, 'bash -c "cd ~ && ls"'],
+    ["bash -c \"cd '/home/Jo Doe' && ls\"", null, "bash -c \"cd '~' && ls\""],
+    ["sh -c 'ls \"/home/A & B/x\"'", null, "sh -c 'ls \"~/x\"'"],
+    ["bash", ["-c", "cd /home/bob && ls"], 'bash -c "cd ~ && ls"'],
+    ["bash", ["-c", 'ls "/home/A (B)/x"'], 'bash -c "ls \\"~/x\\""'],
+    // A vector argument that is no script: the name ends at a slash or the end of the argument.
+    ["node", ["C:\\Users\\O'Example\\suite.mjs"], "node ~\\suite.mjs"],
+    ["ls", ["/home/A, B"], "ls ~"],
+    ["ls", ["/Users/A & B/x"], "ls ~/x"],
+    ["ls", ["/c/Users/A (B)"], "ls ~"],
+    ["ls", ["D:\\people\\Jo Doe\\a b"], 'ls "~\\a b"'],
+    // Outside the shapes.
+    ["/srv/alice/x", null, "/srv/alice/x"],
+    ["tests/home/foo.test.mjs", null, "tests/home/foo.test.mjs"],
+    ["src/Users/foo", null, "src/Users/foo"],
+  ];
+
+  const [written, expected] = await recordedRows(ctx, rows);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2611 — a read parses no stored text, so the display quotes of the join and a
+// cut text never change the report.
+test.each([
+  ["a shell script", { command: "bash", args: ["-c", 'env "CI=1" npm test'] }],
+  ["a cmd.exe script", { command: "cmd", args: ["/c", 'set "CI=1" && npm test'] }],
+  ["a cut command", { command: `${"x".repeat(199)}\u{1F600}${"y".repeat(20)}` }],
+])("a waiter shows the stored command of %s unchanged", async (_name, options) => {
+  const ctx = await setup();
+  const holder = await holdWithCommand(ctx, options);
+  const { command } = await slotRecord(ctx);
+  const miss = await missOf(ctx);
+  expect(miss.slice(miss.indexOf("command: ") + "command: ".length)).toBe(command);
+  await holder.release();
+});
+
+// Usefulness: issue #2611 — a record comes from another process with another environment, so the
+// waiter redacts it with its own, makes it one line with no control character, and limits it.
+test("a waiter redacts and bounds the command of a holder record", async () => {
+  const ctx = await setup();
+  vi.stubEnv("SLOT_TEST_TOKEN", "s3cr3t-value-123");
+  const stored = `A=1 /home/other/x s3cr3t-value-123\n\u001b[31m${"y".repeat(300)}`;
+  await holdSlot(ctx.root, { ...liveOwner(), command: stored });
+  const shown = "A=1 /home/other/x [redacted:SLOT_TEST_TOKEN] [31m";
+  expect(await missOf(ctx)).toContain(`command: ${shown}${"y".repeat(200 - shown.length)}...`);
+});
+
+// Usefulness: issue #2611 — the command field belongs to the slot record: the retry after a stale
+// removal keeps it, and another lock user writes none.
+test("a reclaimed slot records the command, and another lock records none", async () => {
+  const ctx = await setup();
+  await holdSlot(ctx.root, { pid: await deadPid(), startedAt: new Date().toISOString() });
+  const slot = await holdWithCommand(ctx, { command: "node reclaim.mjs" });
+  expect((await slotRecord(ctx)).command).toBe("node reclaim.mjs");
+  await slot.release();
+  const release = await tryStateLock(join(ctx.root, "other.lock"));
+  expect(Object.keys(JSON.parse(await readFile(join(ctx.root, "other.lock"), "utf8")))).toEqual([
+    "pid",
+    "startedAt",
+    "startTime",
+    "nonce",
+  ]);
+  await release();
 });

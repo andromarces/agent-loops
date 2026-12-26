@@ -78,6 +78,19 @@ Item "OpenCode plugin root alias on Linux (live)" of [issue #707](https://github
 - Runs of the temporary branch `probe/2587-turn-tmpdir-removal`: four, each one attempt, none canceled, each concluded `success`. [Run 51878053192](https://github.com/andromarces/agent-loops/actions/runs/51878053192) ran the new tests without the fix: 3 failed and 3 passed. [Run 51879153132](https://github.com/andromarces/agent-loops/actions/runs/51879153132) is not quoted, because `role dispatch` refused the `--orchestrator` that its probe passed. [Run 51879338178](https://github.com/andromarces/agent-loops/actions/runs/51879338178) is not quoted, because its probe recorded no exit code for the version reads and the before counts. The quoted result is [run 51881866002](https://github.com/andromarces/agent-loops/actions/runs/51881866002).
 - Limits: scripted stand-ins, no harness CLI ran a hook, the Codex hook trust step was not run, and macOS was not run.
 
+### macOS live check of the operator install from a backslash clone, 2026-12-26
+
+[Issue #708](https://github.com/andromarces/agent-loops/issues/708), source [#2587](https://github.com/andromarces/agent-loops/issues/2587), product commit `9326cac34fa96ac693fd101fd489d6cccd7695b8` (version `0.10.0` in its `package.json`).
+
+- Host: macOS 26.7.3 build 25G342 (arm64, kernel `25.6.0`) on GitHub Actions `macos-latest`, runner image `macos26` version `20261215.0569.1`, Node `v24.24.0`, npm `11.21.3`, pnpm `12.21.0`, git `2.56.1`.
+- Setup: a clone in a directory named `a\b` (name bytes `61 5c 62` in the listing of its parent, with no `a/b` directory) and `pnpm install --frozen-lockfile --prod --ignore-scripts` in it. An isolated home and runs root, and `NODE_OPTIONS`, `NODE_PATH`, and `AGENT_LOOP_CANCEL_FILE` unset.
+- Install: `node ./src/cli.bootstrap.cjs install --harness claude --yes` in the clone root exited 0 and wrote `.claude/settings.json`, `.claude/skills/agent-loop/SKILL.md`, and `.agent-loops/install.json`. The installed hook command was `node "<temp>/pkg/a\b/src/hook/parent-guard.bootstrap.cjs"`.
+- Hook: `/bin/sh -c` ran that command unchanged with a `PreToolUse` `Edit` payload. During an active run of that session it exited 0 with a deny decision. The run came from `role dispatch` of the `a\b` clone with a scripted `claude` stand-in, and the run state named the session with lifecycle `active`. With no active run, and for another session during the run, it exited 0 with no output.
+- Controls on the `a\b` clone: the install through `src/cli.mjs` exited 1 with `ERR_INVALID_MODULE_SPECIFIER` and wrote no file. The hook command with `parent-guard.mjs` in place of the bootstrap, during the active run, exited 1 with that error and no deny decision.
+- Control on a clone with no backslash: the same install exited 0 and named `parent-guard.mjs`. Its hook command denied the session of the active run, and printed nothing with no active run or for another session.
+- Runs of the temporary branch `probe/708-backslash-and-case`: one, one attempt, concluded `success`, with no canceled or failed attempt. [Run 51948138075](https://github.com/andromarces/agent-loops/actions/runs/51948138075) holds this check and the other macOS check of that date for issue #708.
+- Limits: a scripted stand-in, and no harness CLI ran a hook.
+
 ## Alternatives
 
 1. **Refuse backslash package roots before any write.** Rejected. The owner chose to keep the documented preservation guarantee.

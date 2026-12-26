@@ -7,6 +7,7 @@ import { execa } from "execa";
 import { isEntryPoint } from "../lib/entrypoint.mjs";
 import { readProp, redactedText, UNSERIALIZABLE_MESSAGE } from "../lib/error-message.mjs";
 import { parentInstructionParts } from "../lib/parent-instructions.mjs";
+import { protectProgramLookup } from "../lib/program-lookup.mjs";
 
 // Resolve the shipped instructions relative to this file, so the launcher works
 // from any directory, not only from a clone of this repository. The file lives
@@ -113,5 +114,6 @@ export function reportFailure(error) {
 }
 
 if (isEntryPoint(import.meta.filename)) {
+  protectProgramLookup();
   main().catch(reportFailure);
 }

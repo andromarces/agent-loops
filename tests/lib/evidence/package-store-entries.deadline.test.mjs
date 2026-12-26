@@ -17,6 +17,9 @@ const calls = vi.hoisted(() => ({
   stall: null,
   refuse: null,
   monotonicMs: 0,
+  opens: [],
+  rootTree: null,
+  rootSignal: null,
 }));
 // Moves the monotonic clock by the stall, and the wall clock by `wallMs`. `timerPending` runs no
 // timer, so the call settles past the deadline before the timer callback runs.
@@ -39,7 +42,10 @@ const linkCall = vi.hoisted(() => (key, run) => {
   return call;
 });
 vi.mock("../../../src/lib/snapshot.mjs", () => ({
-  workTreeRoot: (cwd) => linkCall("root tree", () => cwd),
+  workTreeRoot: (cwd, { signal }) => {
+    calls.rootSignal = signal;
+    return linkCall("root tree", () => calls.rootTree ?? cwd);
+  },
 }));
 // A stall keyed `compare` passes the deadline inside the containment comparison of an entry.
 vi.mock("../../../src/lib/canonical-path.mjs", async (importOriginal) => {
@@ -95,7 +101,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     opendir,
     readdir: counted(real.readdir),
     stat: counted(real.stat),
-    open: counted(real.open),
+    open: counted((path, ...rest) => {
+      calls.opens.push(path);
+      return real.open(path, ...rest);
+    }),
     readlink: (path) =>
       linkCall(`readlink ${path.split(/[\\/]/).at(-1)}`, () => real.readlink(path)),
     // A path outside `projects/` is the work tree root.
@@ -129,6 +138,8 @@ afterEach(async () => {
   calls.slowPath = null;
   calls.stall = null;
   calls.refuse = null;
+  calls.rootTree = null;
+  calls.rootSignal = null;
   vi.restoreAllMocks();
   vi.useRealTimers();
   await removePath(store);
@@ -136,7 +147,7 @@ afterEach(async () => {
 });
 
 // Usefulness: verifies requirement "the read stops at its time bound" (issue #1045): after the
-// bound the traversal itself ends, so no file system call starts once the snapshot has returned.
+// bound the traversal itself ends, so only a handle close can start once the snapshot has returned.
 test("the traversal starts no file system call after the time bound", async () => {
   expect(await snapshotPackageStore({ cwd, boundMs: 0 })).toBeNull();
   const atReturn = calls.count;
@@ -165,8 +176,8 @@ test("a read inside the bound lists every version directory", async () => {
 });
 
 // Usefulness: verifies requirement "no file system call may start after the bound" (issue #1045)
-// for the call that resolves the store: a call that is slow past the bound must not be followed
-// by another call.
+// for the call that resolves the store: a call that is slow past the bound must be followed
+// by no call but its handle close.
 test("no call starts after a slow read of the recorded store file outlasts the bound", async () => {
   calls.slowPath = join(cwd, "node_modules", ".modules.yaml");
   await snapshotPackageStore({ cwd, boundMs: 20 });
@@ -285,4 +296,46 @@ test("the link reads get only the time that the store read left", async () => {
   // The second store read stalls 3 s on the fake clock, then one link read stalls 3 s more.
   const stall = { keys: [store, "realpath a"], ms: 3_000 };
   expect(await changedProjects(stall)).toEqual(BOTH);
+});
+
+// Usefulness: verifies #2620 - a root read that passes the bound ends the store read with the bound
+// warning, gets the abort signal of the read, and is followed by no file system call.
+test("no call starts after a root read that passes the bound", async () => {
+  await removePath(join(cwd, "node_modules"));
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  calls.linkReads.length = 0;
+  calls.inflight.length = 0;
+  calls.stall = { keys: ["root tree"], ms: 6_000 };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const before = calls.count;
+  expect(await snapshotPackageStore({ cwd })).toBeNull();
+  await settleLinkCalls();
+  expect(warn).toHaveBeenCalledWith(
+    "[agent-loop] warn: package store not read: read took over 5000 ms",
+  );
+  expect(calls.linkReads).toEqual(["root tree"]);
+  expect(calls.count - before).toBe(1);
+  expect(calls.rootSignal.aborted).toBe(true);
+});
+
+// Usefulness: verifies #2620 - when `cwd` is the work tree root, a lookup opens its absent file
+// once, also when `git` prints an alias of `cwd` (a link here, as for `/var` or an 8.3 short path,
+// and another case on Windows).
+test("opens the recorded store file once when cwd is the work tree root", async () => {
+  await removePath(join(cwd, "node_modules"));
+  const holder = await mkdtemp(join(tmpdir(), "package-store-alias-"));
+  try {
+    const alias = join(holder, "alias");
+    await symlink(cwd, alias, "junction");
+    const roots = [cwd, alias];
+    if (process.platform === "win32") roots.push(cwd.toUpperCase());
+    for (const root of roots) {
+      calls.rootTree = root;
+      calls.opens.length = 0;
+      expect(await snapshotPackageStore({ cwd })).toBeNull();
+      expect(calls.opens).toHaveLength(1);
+    }
+  } finally {
+    await removePath(holder);
+  }
 });

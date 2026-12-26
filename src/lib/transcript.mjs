@@ -63,6 +63,9 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
   // The digest of the transcript file that this run wrote last. A session record binds to it.
   let transcriptDigest = null;
 
+  // Set by the forced write. It ends every asynchronous write of the file that has not renamed.
+  let forced = false;
+
   const transcriptText = () => {
     const bounded = boundedWarnings(transcriptData.warnings);
     const base = {
@@ -90,7 +93,11 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
       const text = transcriptText();
       // Atomic, because the file can be the --continue-from source: a crash or a
       // failed write must leave the earlier record whole.
-      await writeFileAtomic(options.transcript, text);
+      const written = await writeFileAtomic(options.transcript, text, {
+        superseded: () => forced,
+      });
+      // A skipped write leaves the forced content, so no digest or record change follows.
+      if (written === false) return;
       transcriptDigest = sha256(text);
       await removeSessionRecord(options.transcript);
     } catch (err) {
@@ -104,11 +111,13 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
   };
 
   // A second SIGINT writes the transcript as the run holds it, with exit 130. The write is
-  // synchronous and skips the session-record removal, which is async (ADR 0033).
+  // synchronous and skips the session-record removal, which is async (ADR 0033). No earlier or
+  // later asynchronous write replaces its content (ADR 0345).
   const writeOnForceExit = () => {
     if (!options.transcript) return;
     transcriptData.exitCode = 130;
     transcriptData.error = SIGINT_MESSAGE;
+    forced = true;
     writeFileAtomicSync(options.transcript, transcriptText());
   };
 

@@ -423,6 +423,7 @@ async function dispatchLocked(
   rememberSavedBudget(savedBudget, state);
 
   const role = { ...state.roles[roleName] };
+  const bytesBeforeTurn = role.sessionPromptBytes;
   const declaredPr = state.pr ?? null;
   const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
   let result;
@@ -466,6 +467,8 @@ async function dispatchLocked(
       onSessionAssigned: async (id) => {
         recordRoleSession(state.roles[roleName], {
           sessionId: id,
+          // The bytes of the prompt that the CLI is about to receive under this id.
+          sessionPromptBytes: role.sessionPromptBytes,
           ...pickUnconfirmed(role, id),
           pendingFullRules: role.pendingFullRules === true,
           bodyEditRulesPending: role.bodyEditRulesPending === true,
@@ -473,20 +476,31 @@ async function dispatchLocked(
         await writeState(paths.stateFile, state);
       },
       // The record of the private turn directory is written before the CLI starts. A dispatch
-      // that dies mid-turn leaves it for the call that marks the run `interrupted`.
+      // that dies mid-turn leaves it for the call that marks the run `interrupted`. The same write
+      // holds the prompt bytes of a turn that resumes the stored id. A turn of another conversation
+      // leaves the sum of the stored id unchanged.
       // The write is a precondition of the spawn: a failure starts no child and removes the turn
       // directory. `runChild` then handles it as any failed turn, so the run returns to `active`
       // with the step charged and an error result.
       onTurnTmpdir: async (record) => {
         state.lastDispatch.turnTmpdir = record;
+        const stored = state.roles[roleName];
+        const earlierBytes = stored.sessionPromptBytes;
+        if (role.sessionId && role.sessionId === stored.sessionId) {
+          stored.sessionPromptBytes = role.sessionPromptBytes;
+        }
         try {
           await writeState(paths.stateFile, state);
         } catch (err) {
           // The turn directory is removed on this failure, so no later write can save its record.
           delete state.lastDispatch.turnTmpdir;
+          setSessionPromptBytes(stored, earlierBytes);
           throw err;
         }
       },
+      // The write above counted the prompt for the stored id, which did not receive it. No write
+      // here: the next one holds the corrected sum.
+      onResumeMissed: () => setSessionPromptBytes(state.roles[roleName], bytesBeforeTurn),
       // The child pid and start time go in after the spawn. The recovery can then tell a dead turn
       // from a dispatcher killed while its child still runs. A failed write leaves the record
       // without a child, and the recovery then keeps the directory.
@@ -911,7 +925,7 @@ async function applyInitSideEffects(
       onEvent({ type: "local-files", ...localFiles });
     }
   }
-  // Capture the startup-file baseline after copying ignored local files and before archiving the
+  // Capture the startup-file baseline after any copy of ignored local files and before archiving the
   // prior state or publishing the session entry (ADR 0317).
   if (afterLocalFilesCopy) {
     await afterLocalFilesCopy();
@@ -957,6 +971,12 @@ async function applyInitSideEffects(
   await acquireWorkTreeLock(args.cwd, { signal });
   logInfo(`initialized run state (mode: ${state.mode}, maxSteps: ${state.maxSteps})`);
   return { localFiles, localFilesDiffer };
+}
+
+/** Sets the prompt byte sum of a role record. An undefined sum leaves the field absent. */
+function setSessionPromptBytes(record, bytes) {
+  if (bytes === undefined) delete record.sessionPromptBytes;
+  else record.sessionPromptBytes = bytes;
 }
 
 /** The unconfirmed mark that goes with `id`: only a non-null id the adapter marked carries it. */

@@ -9,6 +9,7 @@ import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
 import { isJsonObject, tryParseJson } from "./json.mjs";
 import { logError, logInfo, logWarn, setLogsToStderr } from "./log.mjs";
+import { withCallerLookup } from "./program-lookup.mjs";
 import { DEFAULT_BODY_LOCK_WAIT_SECONDS, holdBodyLock } from "./body-lock.mjs";
 import { usageError, waitSeconds } from "./test-slot.mjs";
 
@@ -522,7 +523,8 @@ export async function appendSharedBody({
   for (const line of rereadLines) {
     rereadCounts.set(line, (rereadCounts.get(line) ?? 0) + 1);
   }
-  // An appended separator never stands in for a lost empty line of the first read.
+  // When the re-read holds the row of an appended separator, the separator matches no empty line
+  // after both the last copy of that row and the last line that the written lines lack (ADR 0335).
   const separators = survivingSeparators([...bodyLines, ...added], bodyLines.length, rereadLines);
   if (separators > 0) rereadCounts.set("", rereadCounts.get("") - separators);
   const firstSeen = new Map();
@@ -593,14 +595,16 @@ async function runCommand({ command, args }, { env, ownGroup }) {
   // killDescendants is set, and a read from a terminal in a background group stops it with
   // SIGTTIN. A piped or redirected stdin is inherited, so the command reads the caller's bytes.
   const stdin = process.stdin.isTTY ? "ignore" : "inherit";
-  const result = await execBounded(command, args ?? [], {
-    shell: args === undefined,
-    stdin,
-    stdout: "inherit",
-    stderr: "inherit",
-    env,
-    killDescendants: ownGroup,
-  });
+  const result = await withCallerLookup(() =>
+    execBounded(command, args ?? [], {
+      shell: args === undefined,
+      stdin,
+      stdout: "inherit",
+      stderr: "inherit",
+      env,
+      killDescendants: ownGroup,
+    }),
+  );
   if (typeof result.exitCode === "number") {
     logInfo(`body lock command finished: exit ${result.exitCode}`);
     return result.exitCode;

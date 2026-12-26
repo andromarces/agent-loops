@@ -422,7 +422,7 @@ test("returns null and changes nothing when cwd is the main work tree", async ()
 async function createSeed(base) {
   const seed = join(base, "seed");
   await mkdir(seed);
-  await git(seed, "init");
+  await git(seed, "init", "--initial-branch=main");
   await git(seed, "config", "user.name", "Tester");
   await git(seed, "config", "user.email", "test@example.com");
   await writeFile(join(seed, "a.txt"), "a\n");
@@ -479,7 +479,7 @@ test("copies nothing and reports it for a submodule", async () => {
   created.push(base);
   const library = join(base, "library");
   await mkdir(library);
-  await git(library, "init");
+  await git(library, "init", "--initial-branch=main");
   await git(
     library,
     "-c",
@@ -1064,7 +1064,8 @@ async function createLinkedWithGitFile() {
   const main = join(base, "main");
   const linked = join(base, "linked");
   await mkdir(main);
-  await execa("git", ["init", "--separate-git-dir", join(base, "gitdir"), main]);
+  const gitDir = join(base, "gitdir");
+  await execa("git", ["init", "--initial-branch=main", "--separate-git-dir", gitDir, main]);
   await git(main, "config", "user.name", "Tester");
   await git(main, "config", "user.email", "test@example.com");
   await writeFile(join(main, "init.txt"), "hello\n");

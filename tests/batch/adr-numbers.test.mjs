@@ -1191,3 +1191,44 @@ test("a cancel with a failed ref removal exits 130 and warns the ref", async () 
     spy.mockRestore();
   }
 });
+
+/** A reservation served in process. `late` names the one Git read that reports a timeout. */
+function timedOutReservation(late) {
+  const gitRun = async (args) => {
+    const [command] = args;
+    let key = command;
+    if (command === "fetch") {
+      key = args.at(-1).startsWith("refs/pull/") ? "fork-fetch" : "fetch";
+    }
+    const stdout = {
+      "ls-tree": "adr/0003-third.md\0",
+      "for-each-ref": "refs/remotes/origin/main\n",
+      remote: ORIGIN_URL,
+    }[command];
+    return { exitCode: 0, stdout: stdout ?? "", stderr: "", timedOut: key === late };
+  };
+  return reserveAdrNumbers({
+    repo: "/repo",
+    base: "main",
+    items: [issueItem],
+    gitRun,
+    gh: pullsGh([[[forkPull(7)]], [[forkPull(7)]]]),
+  });
+}
+
+// Usefulness: issue #2614 refuses a reservation on a timed-out Git read that reports exit 0, and
+// names that read.
+test.each([
+  ["fetch", "The ADR reservation fetch of origin failed: timed out"],
+  ["ls-tree", "The ADR tree read of refs/remotes/origin/main failed: timed out"],
+  ["for-each-ref", "The ADR ref list of origin failed: timed out"],
+  ["remote", "The ADR repository location read timed out"],
+  ["fork-fetch", "The ADR fork head fetch of pull request 7 failed: timed out"],
+])("a timed-out %s read refuses the reservation", async (late, message) => {
+  await expect(timedOutReservation(late)).rejects.toMatchObject({ message, usage: true });
+});
+
+// Usefulness: issue #2614 keeps the number of a reservation whose reads all completed.
+test("completed reservation reads give the next number", async () => {
+  await expect(timedOutReservation(null)).resolves.toEqual(new Map([[1, 4]]));
+});

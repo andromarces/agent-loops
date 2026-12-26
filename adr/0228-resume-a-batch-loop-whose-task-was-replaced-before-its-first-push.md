@@ -91,6 +91,16 @@ only this loop's local commits from a head that was reset to other work.
 - A loop record from before the work-tree record held the base commit keeps the `needs-owner`
   result, because its ancestry cannot be read.
 
+## Windows live probe (2026-12-26)
+
+The runs used live agent CLIs (issue #710) and checked decision 1 with every clause met and with a failed ancestry clause, the base record of decision 2, and the `set-task` relaunch of decision 5. They did not check the other refusal clauses of decision 1, or decisions 3, 4, and 6. Product commit `9326cac3`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, gh 2.108.0, agent-loop 0.10.0, Claude Code 2.1.358. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. The remote was the private Free-plan repository `andromarces/agent-loops-live-tests`, whose rulesets read answers HTTP 403, so each pull request that a loop opened stayed undeclared. Times are UTC.
+
+Each run was one batch with one `--issue` item: `--issue <n> --task-template <text> --loops 1 --max-steps 10 --timeout 600 --work-tree-root <dir>`. The original task and the replacement task each started with a long foreground sleep and named different files. `batch set-task` ran during attempt 1, when `git ls-remote --exit-code` for the loop branch exited 2 with empty output and no pull request existed. The live supervisor relaunched the loop with the replacement text. One real Ctrl+C interrupted attempt 2 while the work tree was clean, the head equaled the recorded base commit `a186891c`, and the branch and pull request were still absent (exit 130, loop `interrupted`). `batch resume` followed.
+
+- b1, batch `20261226-103432-2edd9381`, issue 62. `set-task` 10:35:21, Ctrl+C 10:37:03, resume (attempt 3) 10:37:28 to 10:43:54, exit 0. No checkpoint held a decision, and `batch status` showed no `needs-owner` entry during the resumed attempt or after it. The three children got `--max-steps` 10, 9, and 8, and the last two got the replacement text and `--continue-from`. The loop ended `succeeded` with PR 66, one `head-compare` event, `stepsUsed: 4`, and `remainingSteps: 6`. The pushed head `e47715eb` holds the replacement file and no original file.
+- b3, control, batch `20261226-104501-f6d3c994`, issue 67. `set-task` 10:45:43, Ctrl+C 10:46:41. Before the resume, the work tree head was moved to commit `deda3114`, which has no parent, with a clean work tree. `batch resume` exited 1, launched no child, and left the loop `needs-owner` with `the work tree head does not descend from the base commit recorded at work-tree creation`. The `abandon` answer set the loop to `failed` with `owner-abandoned`. `batch status` then read `waiting` for the batch.
+- b2, extra control, batch `20261226-103432-852fb87c`, issue 61, head moved to `bd869cbf`. The orchestrator, not a worker, ran the sleep in both attempts, so no step was charged. The resume result was the same as b3. The first `batch answer` call passed no decision id and exited 2. A `batch resume` with the decision still pending exited 1 with no child. A second `batch answer` with the id ended the loop as `failed` with `owner-abandoned`.
+
 ## Alternatives
 
 1. **Accept every absent branch after an attempt.** Not taken. A branch absent from the remote can

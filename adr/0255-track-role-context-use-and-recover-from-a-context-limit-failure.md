@@ -12,6 +12,8 @@ Partially superseded by [ADR 0322: Give a quota stop its own envelope field and 
 
 Partially superseded by [ADR 0325: Give a replaced headless conversation the latest worker report](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md). The replaced part is decision 8's two sentences about orchestrator replacement sums, as far as they contradict this rule: after a call that lands in another conversation, the sum holds the prompt of that call, and each further call in that conversation adds its prompt. The rest of those sentences, the rest of decision 8, and every other decision, consequence, and alternative, stay in force.
 
+Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) in part: decision 6's fresh session and sum reset, decision 8's zero for a call with no session id, and decision 8's rule that every session set goes through the helper or `clearRoleSession`, each only for a byte-bound fresh call that reaches no adapter. The rest of decisions 6 and 8 and every other decision stay in force.
+
 ## Date
 
 2026-12-15
@@ -42,14 +44,14 @@ The CLIs report token use in different ways. Codex and Copilot report cumulative
    - A canceled rerun that reported a new session id keeps `conversationReplaced`, so the next worker turn sends the preamble again.
 5. **Headless orchestrator recovery.** A headless orchestrator context-limit failure starts a fresh orchestrator conversation through the replaced-conversation path in `src/runtime.mjs`. It gets a checkpoint seeded from the latest child report, including one restored by `--continue-from`. A second context-limit failure fails the run.
 6. **Configured bound.** The optional init flag `--session-prompt-bytes <n>` is accepted by `role` init and the headless command. The value is a positive integer, and the default is off.
-   - The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint. A fresh session resets the sum.
+   - The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint. A fresh session resets the sum. _[ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) keeps the earlier session and sum when the fresh call of the bound reaches no adapter._
    - The sum lives in the role state and the transcript role record as `sessionPromptBytes`. It survives a separation of `role dispatch` processes and `--continue-from`.
    - The sum resets to zero when a role session is cleared or replaced. This covers a replaced conversation, a model or CLI change, a provider-safety switch, and a fresh-session rerun.
    - `--continue-from` keeps the stored option and refuses another value. A state update runs only when a stored value changes.
 7. **Turn history.** The role turn record keeps the fixed shape of ADR 0008 and adds `errorKind` on a failed context-limit turn.
 8. **Session prompt-byte accounting.** One helper, `settleSessionPromptBytes`, keeps the sum for the session that the next call resumes. A call that ends with no session id stores zero, a launch failure included. A replacement replaces the old sum with the prompts that ran in the new session, whichever call replaced it. A canceled call that returned a replacement id settles the new bytes before the cancel exit.
    - A first-call orchestrator replacement stores the bytes of its own prompt. A later replacement stores that prompt plus any replacement rerun prompt. _[ADR 0325](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md) supersedes both sentences as far as they contradict this rule: after a call that lands in another conversation, the sum holds the prompt of that call, and each further call in that conversation adds its prompt._
-   - Every session set, clear, or replacement in `src/child-turn.mjs`, `src/runtime.mjs`, and `src/role/` goes through the helper or `clearRoleSession`.
+   - Every session set, clear, or replacement in `src/child-turn.mjs`, `src/runtime.mjs`, and `src/role/` goes through the helper or `clearRoleSession`. _[ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) restores the earlier session without the helper, and without a zero sum, when the fresh call of the bound reaches no adapter._
    - A continuation restores the latest child report from the older transcript events. A different transcript stores the latest report and its time for each role. A later continuation then selects the true latest report.
    - A result event without a time uses its order. A timestamp tie compares event order after the time. The restored role records carry that order for a later continuation.
    - The checkpoint applies `redactAndClean` to report text. No path shortening exists in the role envelope, so an ordinary absolute path stays unchanged.

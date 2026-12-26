@@ -1,1 +1,2 @@
+[ "$OS" != Windows_NT ] || env | grep -qi ^NoDefaultCurrentDirectoryInExePath= || export NoDefaultCurrentDirectoryInExePath=1
 pnpm exec vp staged

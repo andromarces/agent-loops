@@ -246,6 +246,15 @@ export function ownRecordedStartTime() {
   return ownRecordedStartTimeQuery;
 }
 
+/**
+ * The stamp of this process for a supervisor lease or item claim, or null. Only a start-time stamp
+ * is kept: after a null or `linux-pidns` result, the next call reads again.
+ */
+export const supervisorStartTime = memoizeRead(
+  async () => (await ownStartTime()) ?? (await recordedStartTime(process.pid)),
+  (stamp) => stamp !== null && !stamp.startsWith("linux-pidns:"),
+);
+
 // Longest time one cached start-time stamp is used before a fresh probe. It bounds the
 // window in which a pid reuse reads as the recorded owner.
 export const START_TIME_CACHE_MAX_AGE_MS = 5000;

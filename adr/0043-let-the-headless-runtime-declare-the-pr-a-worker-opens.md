@@ -64,5 +64,5 @@ Andro Marces
 - Implementation:
   - Source: `resolveWorkerPr` in `src/lib/worker-pr.mjs`, `runLoop` in `src/runtime.mjs`, `declaredPrFromTranscript` in `src/lib/gate.mjs`
   - Tests: `tests/runtime.declare-pr.test.mjs`, `tests/cli.continue-from.declared-pr.test.mjs`, `tests/lib/continuation.test.mjs`
-  - Docs: `docs/orchestrator-instructions.md` (A headless task whose worker opens the PR), `docs/reference/usage.md`
+  - Docs: `docs/reference/usage.md` (A headless task whose worker opens the PR)
 - [ADR Index](README.md)

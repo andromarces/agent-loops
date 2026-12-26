@@ -1,7 +1,7 @@
 import { open, opendir, readlink, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { isInside } from "../canonical-path.mjs";
+import { isInside, samePath } from "../canonical-path.mjs";
 import { errorLine } from "../error-message.mjs";
 import { reportedEntryNames } from "./entry-report.mjs";
 import { tryParseJson } from "../json.mjs";
@@ -59,19 +59,45 @@ function recordedStoreDir(text) {
 }
 
 /**
- * Resolves the root of the store that `node_modules/.modules.yaml` of the work tree records, or
- * null when no store is recorded. The file is read up to a byte cap. The root is the parent of the
- * recorded `storeDir`, which pnpm writes as the version directory (`<root>/v11`). A missing,
- * unreadable, oversized, malformed, or store-less file, or a path that is not absolute, gives
- * null. The runtime does not predict which store a later install uses. The result only names the
- * recorded store, whatever selected it (config, the environment, or a flag).
+ * Reads the recorded-store file below `cwd`, or, only when that file does not exist, the one below
+ * the Git work tree root of `cwd`. No directory between them is read. Returns null when the file is
+ * over the byte cap, or when `cwd` is the root and has none. Throws on any other failure. No read
+ * starts after the signal aborts.
+ */
+async function readRecord(cwd, signal) {
+  const fileIn = (dir) => join(dir, "node_modules", ".modules.yaml");
+  try {
+    return await readCapped(fileIn(cwd), signal);
+  } catch (err) {
+    // A `node_modules` that is a file gives ENOTDIR on POSIX and ENOENT on Windows.
+    if (err?.code !== "ENOENT" && err?.code !== "ENOTDIR") throw err;
+  }
+  signal.throwIfAborted();
+  const tree = await workTreeRoot(cwd, { signal });
+  signal.throwIfAborted();
+  const root = await realpath(tree);
+  signal.throwIfAborted();
+  if (samePath(root, await realpath(cwd))) return null;
+  return readCapped(fileIn(root), signal);
+}
+
+/**
+ * Resolves the root of the pnpm store that `node_modules/.modules.yaml` records, or null when no
+ * store is recorded. The file is the one in `cwd`, which always wins when it exists, also when it
+ * is unusable. Without it, the file is the one in the Git work tree root of `cwd` (see
+ * `readRecord`). The root of the store is the parent of the recorded `storeDir`, which pnpm writes
+ * as the version directory (`<root>/v11`). A file missing from both places, an unreadable,
+ * oversized, malformed, or store-less file, a path that is not absolute, or a needed work tree root
+ * that is unknown gives null. A failure after the signal aborts is thrown. The runtime does not
+ * predict which store a later install uses. The result only names the recorded store, whatever
+ * selected it (config, the environment, or a flag).
  */
 // known-limit: an install into a store other than the recorded one gives no field, whatever
 // selected that store, and a work tree that never ran an install records none
 async function packageStoreRoot(cwd, signal) {
   let dir = null;
   try {
-    const text = await readCapped(join(cwd, "node_modules", ".modules.yaml"), signal);
+    const text = await readRecord(cwd, signal);
     dir = text === null ? null : recordedStoreDir(text);
   } catch (err) {
     if (signal.aborted) throw err;

@@ -20,6 +20,7 @@ function assertion(fullName, duration) {
 
 // Usefulness: verifies a failing CI run keeps its annotation, detail, summary, and exits nonzero.
 // One process-level run is the only way to observe the child exit code and CI annotation.
+// The same run verifies that the test run gets the lookup variable on Windows only.
 test("a failing CI run reports the failure and removes its report", () => {
   const dir = mkdtempSync(join(tmpdir(), "test-duration-run-"));
   const reportPattern = /^agent-loops-test-duration-\d+\.json$/;
@@ -30,18 +31,25 @@ test("a failing CI run reports the failure and removes its report", () => {
     writeFileSync(join(dir, "vitest.config.mjs"), "export default { test: { globals: true } };\n");
     writeFileSync(
       join(dir, "failing.test.mjs"),
-      'test("fixture failure", () => {\n  throw new Error("fixture failure marker");\n});\n',
+      'test("fixture failure", () => {\n  throw new Error(`fixture failure marker lookup=${process.env.NoDefaultCurrentDirectoryInExePath ?? "unset"}`);\n});\n',
+    );
+    // The test shell can hold the lookup variable, so the script inherits neither of its names.
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !/^(NoDefaultCurrentDirectoryInExePath|AGENT_LOOP_SET_NO_CWD)$/i.test(name),
+      ),
     );
 
     const result = spawnSync(process.execPath, [scriptPath, "--root", dir], {
       encoding: "utf8",
-      env: { ...process.env, GITHUB_ACTIONS: "true" },
+      env: { ...inherited, GITHUB_ACTIONS: "true" },
       timeout: 120000,
     });
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(1);
     expect(output).toContain("fixture failure marker");
+    expect(output).toContain(`lookup=${process.platform === "win32" ? "1" : "unset"}`);
     expect(output).toMatch(/^::error file=.*failing\.test\.mjs.*::/m);
     expect(output).toContain("Total wall time:");
     expect(output).toContain("Slowest test files:");

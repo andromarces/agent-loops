@@ -1,9 +1,9 @@
 // Git and work-tree operations of one batch loop. Every call is a bounded Git process, and a
 // work tree is created from `origin/<base>` on a deterministic branch.
 import { randomUUID } from "node:crypto";
-import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { canonicalPath } from "../lib/canonical-path.mjs";
+import { lstat as lstatRaw, mkdir, readdir, realpath, rmdir, stat, unlink } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import {
   CONFIRM_HEAD_ARGS,
   parseConfirmedHead,
@@ -13,6 +13,7 @@ import {
 } from "../lib/git-read.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
 
 const GIT_TIMEOUT_MS = 120_000;
 // The bound on Git's wait for the packed-refs lock during the temporary-ref delete.
@@ -56,22 +57,43 @@ export async function git(
   };
 }
 
-function gitExitError(args, { exitCode, stderr }) {
-  return Object.assign(new Error(`git ${args[0]} failed: ${stderr || `exit ${exitCode}`}`), {
-    exitCode,
+/** The cause of a failed Git call. A timed-out call never names exit 0 or a missing exit code. */
+export function gitFailureDetail({ exitCode, stderr, timedOut }) {
+  if (timedOut === true && (exitCode === 0 || !stderr)) return "timed out";
+  return stderr || `exit ${exitCode}`;
+}
+
+/** The error of a failed Git call, with the `exitCode` and `timedOut` of its result. */
+export function gitExitError(args, result) {
+  return Object.assign(new Error(`git ${args[0]} failed: ${gitFailureDetail(result)}`), {
+    exitCode: result.exitCode,
+    timedOut: result.timedOut === true,
   });
 }
 
-/** Runs one Git command and throws on any nonzero exit, with the `exitCode` on the error. */
+/**
+ * Runs one Git command and throws on a timeout, also with exit 0, or on any nonzero exit. The
+ * error holds the `exitCode` and `timedOut` of the call.
+ */
 export async function gitOrThrow(args, cwd, { signal = null, runner } = {}) {
   const result = await git(args, cwd, { signal, runner });
-  if (result.exitCode !== 0) throw gitExitError(args, result);
+  if (isFailedRead(result)) throw gitExitError(args, result);
   return result.stdout;
 }
 
-/** The registered work trees of the repository at `repo`. `runner` is a test seam. */
-export async function readRegisteredWorkTrees(repo, { runner } = {}) {
-  const read = (args) => gitOrThrow(args, repo, { runner });
+/**
+ * The registered work trees of the repository at `repo`. `run` executes each Git command and
+ * returns its result. `runner` is a test seam of the default `run`.
+ */
+export async function readRegisteredWorkTrees(
+  repo,
+  { runner, run = (args, cwd) => git(args, cwd, { runner }) } = {},
+) {
+  const read = async (args) => {
+    const result = await run(args, repo);
+    if (isFailedRead(result)) throw gitExitError(args, result);
+    return result.stdout;
+  };
   const stdout = await readWorkTreeList(
     () => read(["worktree", "list", "--porcelain", "-z"]),
     () => read(["version"]),
@@ -200,9 +222,11 @@ export async function branchCheckedOutElsewhere(
  * tree, is refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the
  * loop's kept checkout, which a setup retry accepts as its own. `run` executes every command and
  * returns its result, so a caller can interleave another command between the fetch and the head
- * read. The delete waits for the packed-refs lock within `core.packedRefsTimeout`; a delete that
- * still fails logs one warning that names the ref and its exit code, and leaves the plan outcome
- * unchanged.
+ * read. A fetch or read (the ref read, the work tree list, the local head, and the ancestor read)
+ * that times out, also with exit 0 or 1, or that ends with an exit code that answers nothing throws
+ * a read failure without a skip code. The delete waits for the packed-refs lock within
+ * `core.packedRefsTimeout`. It logs one warning that names the ref and its exit code when that code
+ * is not 0, and leaves the plan outcome unchanged.
  * @returns {Promise<{ fetched: string, localHead: string | null, fastForward: boolean }>}
  */
 export async function planPrWorkTree({
@@ -216,9 +240,14 @@ export async function planPrWorkTree({
   const ref = `refs/batch-pr-head/${process.pid}-${randomUUID()}/${number}`;
   const runOrThrow = async (args) => {
     const result = await run(args, repo);
-    if (result.exitCode !== 0) {
-      throw new Error(`git ${args[0]} failed: ${result.stderr || `exit ${result.exitCode}`}`);
-    }
+    if (isFailedRead(result)) throw gitExitError(args, result);
+    return result.stdout;
+  };
+  // For a read whose exit 1 is an answer. An ended process can report exit 1 too.
+  const runOrNull = async (args) => {
+    const result = await run(args, repo);
+    if (result.timedOut !== true && result.exitCode === 1) return null;
+    if (isFailedRead(result)) throw gitExitError(args, result);
     return result.stdout;
   };
   let fetched = null;
@@ -257,24 +286,23 @@ export async function planPrWorkTree({
     throw error;
   }
   const target = `refs/heads/${branch}`;
-  const entries = await readRegisteredWorkTrees(repo);
+  const entries = await readRegisteredWorkTrees(repo, { run });
   if (await branchCheckedOutElsewhere(entries, branch, ownWorkTree)) {
     throw prBranchError(
       "pr-branch-checked-out",
       `branch ${branch} is checked out in another work tree`,
     );
   }
-  const local = await git(["rev-parse", "--verify", "--quiet", target], repo);
-  if (local.exitCode !== 0) return { fetched, localHead: null, fastForward: false };
-  if (local.stdout === fetched) return { fetched, localHead: local.stdout, fastForward: false };
-  const ancestor = await git(["merge-base", "--is-ancestor", local.stdout, fetched], repo);
-  if (ancestor.exitCode !== 0) {
+  const localHead = await runOrNull(["rev-parse", "--verify", "--quiet", target]);
+  if (localHead === null) return { fetched, localHead: null, fastForward: false };
+  if (localHead === fetched) return { fetched, localHead, fastForward: false };
+  if ((await runOrNull(["merge-base", "--is-ancestor", localHead, fetched])) === null) {
     throw prBranchError(
       "pr-branch-diverged",
-      `branch ${branch} has commits the frozen head lacks: local ${local.stdout}, frozen ${fetched}`,
+      `branch ${branch} has commits the frozen head lacks: local ${localHead}, frozen ${fetched}`,
     );
   }
-  return { fetched, localHead: local.stdout, fastForward: true };
+  return { fetched, localHead, fastForward: true };
 }
 
 /**
@@ -385,44 +413,128 @@ export function fetchBranchArgs(branch) {
   ];
 }
 
-/** Fetches one branch from `origin` into its remote-tracking ref and returns that head, or null. */
-export async function fetchRemoteBranch(repo, branch) {
-  const fetched = await git(fetchBranchArgs(branch), repo);
-  if (fetched.exitCode !== 0) return null;
-  const head = await git(
+/**
+ * Fetches one branch from `origin` into its remote-tracking ref and returns that head, or null on
+ * a failed or timed-out command. `runner` is a test seam.
+ */
+export async function fetchRemoteBranch(repo, branch, { runner = git } = {}) {
+  const fetched = await runner(fetchBranchArgs(branch), repo);
+  if (isFailedRead(fetched)) return null;
+  const head = await runner(
     ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`],
     repo,
   );
-  return head.exitCode === 0 ? head.stdout : null;
+  return isFailedRead(head) ? null : head.stdout;
 }
 
-/** True when `ancestor` is reachable from `descendant`. */
+/** True when `ancestor` is reachable from `descendant`. A failed or timed-out read is false. */
 export async function isAncestor(ancestor, descendant, cwd, { runner = git } = {}) {
   if (!ancestor || !descendant) return false;
   const result = await runner(["merge-base", "--is-ancestor", ancestor, descendant], cwd);
-  return result.exitCode === 0;
+  return !isFailedRead(result);
 }
 
-/** The number of commits that `to` holds and `from` lacks. */
+/** The number of commits that `to` holds and `from` lacks, or null on a failed or timed-out read. */
 export async function commitsAhead(from, to, cwd, { runner = git } = {}) {
   const result = await runner(["rev-list", "--count", `${from}..${to}`], cwd);
-  return result.exitCode === 0 && /^\d+$/.test(result.stdout) ? Number(result.stdout) : null;
+  return !isFailedRead(result) && /^\d+$/.test(result.stdout) ? Number(result.stdout) : null;
+}
+
+/**
+ * Whether a registered path names one of the recorded paths of a work tree. Git can report a path
+ * in another form than the recorded one, such as a resolved /private/var path on macOS or a long
+ * temp path on Windows. The direct forms are compared, then the canonical parent plus the folder
+ * name, because the folder itself can be missing. A candidate that is not a string is skipped.
+ */
+export async function sameRecordedWorkTree(entryPath, candidates) {
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    if (samePath(resolve(entryPath), resolve(candidate))) return true;
+    const entryParent = await canonicalPath(dirname(entryPath));
+    const candidateParent = await canonicalPath(dirname(candidate));
+    const entryReal = join(entryParent, basename(entryPath));
+    const candidateReal = join(candidateParent, basename(candidate));
+    if (samePath(entryReal, candidateReal)) return true;
+  }
+  return false;
 }
 
 /**
  * Removes a linked work tree with `git worktree remove --force`. A directory that Git leaves
- * behind is removed only when it holds no real file and still has `identity`.
+ * behind is removed only when it holds no real file and still has `identity`. After a failed
+ * or timed-out command, the registration is read, also when the directory is gone. The result is
+ * `removed` only when the directory is gone and Git no longer lists it. A listed work tree and an
+ * unknown registration state delete nothing. The reason states the result first and the Git error last,
+ * with secret environment values redacted. `identity.canonicalPath` is the canonical path recorded
+ * while the folder existed. `runner`, `readRegistrations`, and `removeDirectory` are test seams.
  * @returns {Promise<{ removed: boolean, reason: string | null }>}
  */
-export async function removeWorkTree(repo, workTree, identity) {
-  const result = await git(["worktree", "remove", "--force", workTree], repo);
+export async function removeWorkTree(
+  repo,
+  workTree,
+  identity,
+  {
+    runner = git,
+    readRegistrations = readRegisteredWorkTrees,
+    removeDirectory = removeDirectoryWithoutLinks,
+  } = {},
+) {
+  const result = await runner(["worktree", "remove", "--force", workTree], repo);
+  if (isFailedRead(result)) {
+    const failure = `git worktree remove failed: ${gitFailureDetail(result)}`;
+    const seams = { readRegistrations, removeDirectory };
+    const left = await removeAfterFailure(repo, workTree, identity, seams);
+    if (left.removed) return left;
+    return { removed: false, reason: redactEnvSecrets(`${left.reason}; ${failure}`) };
+  }
   if ((await pathIdentity(workTree)) === null) {
     return { removed: true, reason: null };
   }
-  if (result.exitCode !== 0) {
-    return { removed: false, reason: `git worktree remove failed: ${result.stderr}` };
-  }
   return removeDirectoryWithoutLinks(workTree, identity);
+}
+
+// What is left after a failed `git worktree remove`, without the Git error. A directory is deleted
+// only when a successful read no longer lists it, and then only through the link-safe removal. No
+// error of these steps escapes.
+async function removeAfterFailure(repo, workTree, identity, seams) {
+  const left = (reason) => ({ removed: false, reason });
+  const unknown = (error) =>
+    left(`the registration state of the work tree ${workTree} is not known: ${error}`);
+  let missing;
+  let listed;
+  try {
+    missing = (await pathIdentity(workTree)) === null;
+    // `realpath` throws, so an unresolved present directory never reads as an unlisted one.
+    const real = missing ? null : await realpath(workTree);
+    const found = await findRegisteredWorkTrees(repo, real, seams);
+    if (found.reason !== null) return unknown(found.reason);
+    // Git always lists the main work tree, so an empty list is a failed read.
+    if (found.entries.length === 0) return unknown("the work tree list named no work tree");
+    listed = found.own?.length > 0;
+    for (const entry of found.entries) {
+      listed ||= await sameRecordedWorkTree(entry.path, [workTree, identity.canonicalPath]);
+    }
+  } catch (err) {
+    return unknown(err.message);
+  }
+  if (listed) {
+    const gone = missing ? ", and its directory is gone" : "";
+    return left(`Git still lists the work tree ${workTree}${gone}`);
+  }
+  if (missing) return { removed: true, reason: null };
+  let removal;
+  try {
+    removal = await seams.removeDirectory(workTree, identity);
+  } catch (err) {
+    removal = left(err.message);
+  }
+  if (removal.removed) {
+    logWarn(`git worktree remove failed; removed the unlisted directory ${workTree}`);
+    return removal;
+  }
+  return left(
+    `leftover directory ${workTree}: Git no longer lists the work tree: ${removal.reason}`,
+  );
 }
 
 /**

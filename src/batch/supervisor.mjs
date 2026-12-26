@@ -1764,7 +1764,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript,
       });
       progress(
-        `issue ${issue}: succeeded${cleanup.removed ? " (work tree removed)" : ` (work tree kept: ${cleanup.reason})`}`,
+        `issue ${issue}: succeeded${cleanup.removed ? " (work tree removed)" : ` (work tree not removed: ${cleanup.reason})`}`,
       );
       return;
     }

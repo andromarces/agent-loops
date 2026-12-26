@@ -25,6 +25,8 @@ A value flag also accepts the inline form `--flag=value`, for example
 the inline form. This applies to every flag, including `--harness` for
 `install` and `uninstall`.
 
+A Claude orchestrator or reviewer runs in plan mode, where Claude Code runs Sonnet for the `--orchestrator-model` or `--reviewer-model` alias `haiku` (tested with Claude Code 2.1.358). The full model id keeps Haiku, for example `claude-haiku-5-5`, and the id changes with each release.
+
 `--fallback-worker-model <model>` names the model the worker switches to after two worker turns in a row end by `--timeout`. It keeps the worker CLI and effort, starts a new worker session with the init task and a short note to read `git status` and `git diff` first and keep the timed-out turns' uncommitted edits, and records the fallback in the transcript worker role. It is validated like `--worker-model`, including the shared same-model and OpenCode variant/effort checks. Any other worker result resets the timeout count, a reviewer turn neither counts nor resets it, and a switch resets it. A non-empty `mainWorkTreeChanged` or no remaining step prevents the switch. Without the flag, or when no usable fallback remains, the run changes no model or session; a timeout records no refused model. The child reports a streak of two or more to its batch supervisor over Node IPC, which prints one progress line per count and sends one desktop notification at count 2.
 
 ## Host sleep
@@ -32,6 +34,10 @@ the inline form. This applies to every flag, including `--harness` for
 A headless run, `agent-loop role dispatch` (also the default operation), and `agent-loop role wait-checks` hold a system sleep assertion until the process ends. The other `role` operations start no helper. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows that runs through `cmd.exe` and exits shortly after the process ends. A host that cannot take one logs one warning and continues.
 
 On macOS, a timed-out child turn logs the part of its window that the host spent asleep, read from `pmset -g log`. Other platforms log that the asleep time is not known.
+
+## Program lookup on Windows
+
+`agent-loop` and `agent-loop-copilot` set `NoDefaultCurrentDirectoryInExePath=1` unless it is already set. A file in the current directory then does not run in place of a program that is started by name, such as `git`, `gh`, `powershell.exe`, or an agent CLI. Agent CLIs inherit the variable, so their `cmd.exe` shells run a script of the current directory only by a path such as `.\build.cmd`. The runtime marks a value that it sets with `AGENT_LOOP_SET_NO_CWD`. A `--test-cmd`, `--setup-cmd`, `test-slot`, or `body-lock` command does not receive the marker, and does not receive the variable when the marker is present and its value is exactly `1`. A value of the caller stays: a value that differs from `1`, or any value with no marker. In a shell that inherits the marker, a `1` that the caller sets counts as the value of the runtime. macOS and Linux do not change ([ADR 0342](https://github.com/andromarces/agent-loops/blob/main/adr/0342-leave-the-current-directory-out-of-windows-program-lookup.md)).
 
 ## Continue a run
 
@@ -348,7 +354,7 @@ On a worker or reviewer context-limit failure, the runtime clears that role sess
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 
-A fresh session resets the sum. A model or CLI change, a provider-safety switch, and a replaced conversation also reset the sum. The transcript role record and the role state store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` keep the sum. `--continue-from` keeps the stored value and refuses another value.
+A fresh session starts a new sum, and so do a model or CLI change and a provider-safety switch. A replaced conversation holds only the prompts that reached the new conversation. The transcript role record and the role state store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` keep the sum. `--continue-from` keeps the stored value and refuses another value. The sum counts only a prompt that reached the agent adapter. A session that the bound starts, and whose first call reaches no adapter, is dropped: the earlier session and its sum stay.
 
 ```json
 {

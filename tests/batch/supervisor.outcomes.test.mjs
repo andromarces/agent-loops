@@ -2691,6 +2691,129 @@ test("a refusal stored by another supervisor during launch preparation skips the
   }
 });
 
+// Usefulness: issue #2616 keeps the late-refusal cleanup line bounded without `work tree kept`, and
+// keeps the whole reason, with a leftover path past the warning bound, in the skipped checkpoint.
+test("a late refusal skip bounds its line and records the whole reason", async () => {
+  const leftover = `leftover directory ${"held/".repeat(80)}tree: Git no longer lists the work tree`;
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const reason of [
+      `the work tree is not clean ${"x".repeat(400)}`,
+      `${leftover}: a real file remains; git worktree remove failed: simulated`,
+    ]) {
+      const prepared = await waitPrepared([1]);
+      prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
+      const runsRoot = join(prepared.workTreeRoot, "runs");
+      errorSpy.mockClear();
+      await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          createWorkTree: async (request) => {
+            await updateManifest(runsRoot, prepared.id, (value) => ({
+              ...value,
+              refusedWorkerModels: ["p/m1"],
+            }));
+            return fakeGitDeps.createWorkTree(request);
+          },
+          cleanupLoop: async () => ({ removed: false, reason }),
+          notifier: noNotify,
+          spawn: childDouble({ exitCode: 0 }).spawn,
+          installSignal: false,
+        },
+      });
+      const line = errorSpy.mock.calls
+        .map(([text]) => String(text))
+        .find((text) => text.includes("skipped work tree not removed: "));
+      expect(line.length).toBeLessThan(340);
+      expect(line).toContain(reason.slice(0, 60));
+      expect(line).not.toContain("work tree kept");
+      expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+        status: "skipped",
+        skipReason: "worker-model-unavailable",
+        cleanup: { removed: false, reason },
+      });
+    }
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+// Usefulness: issue #2616 stores the late-refusal cleanup reason, so a secret environment value in
+// a guard reason or a thrown error must be redacted in the checkpoint and the summary.
+test("a late refusal skip redacts its stored cleanup reason", async () => {
+  const secret = "dummy-late-refusal-secret-2616";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const cleanupLoop of [
+      async () => ({ removed: false, reason: `the work tree list read failed: ${secret}` }),
+      async () => {
+        throw new Error(`the cleanup failed: ${secret}`);
+      },
+    ]) {
+      const prepared = await waitPrepared([1]);
+      prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
+      const runsRoot = join(prepared.workTreeRoot, "runs");
+      const { summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          createWorkTree: async (request) => {
+            await updateManifest(runsRoot, prepared.id, (value) => ({
+              ...value,
+              refusedWorkerModels: ["p/m1"],
+            }));
+            return fakeGitDeps.createWorkTree(request);
+          },
+          cleanupLoop,
+          notifier: noNotify,
+          spawn: childDouble({ exitCode: 0 }).spawn,
+          installSignal: false,
+        },
+      });
+      for (const { cleanup } of [await readLoop(runsRoot, prepared.id, 1), summary.loops[0]]) {
+        expect(cleanup.removed).toBe(false);
+        expect(cleanup.reason).toContain("[redacted:AGENT_LOOP_DUMMY_TOKEN]");
+        expect(cleanup.reason).not.toContain(secret);
+      }
+    }
+  } finally {
+    errorSpy.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: issue #2616 forbids a success line that says `work tree kept` for a leftover.
+test("a success with a leftover directory does not report a kept work tree", async () => {
+  const prepared = await waitPrepared([1]);
+  const reason = "leftover directory held: Git no longer lists the work tree";
+  const written = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  try {
+    await runBatch({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        cleanupLoop: async () => ({ removed: false, reason }),
+        notifier: noNotify,
+        spawn: childDouble({ exitCode: 0, steps: 1 }).spawn,
+        installSignal: false,
+      },
+    });
+    const output = written.mock.calls.map(([chunk]) => String(chunk)).join("");
+    expect(output).toContain(`issue 1: succeeded (work tree not removed: ${reason})`);
+    expect(output).not.toContain("work tree kept");
+  } finally {
+    written.mockRestore();
+  }
+});
+
 // Usefulness: a late refusal that skips an older queued record without a report field keeps the
 // report absent and computes no report for the item that never started a child.
 test("a late refusal skip keeps an older queued record's report absent", async () => {

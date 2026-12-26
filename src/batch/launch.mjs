@@ -5,7 +5,8 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
-import { recordedStartTime } from "../lib/process-identity.mjs";
+import { supervisorStartTime } from "../lib/process-identity.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
@@ -34,12 +35,6 @@ export const PR_BRANCH_REFUSALS = new Set([
   "pr-branch-diverged",
   "pr-branch-checked-out",
 ]);
-
-let ownStamp;
-function ownStartTimeOnce() {
-  ownStamp ??= recordedStartTime(process.pid);
-  return ownStamp;
-}
 
 /**
  * Returns the stale-claim rule of one batch and item: this batch's own dead claim, a dead claim
@@ -168,12 +163,18 @@ export function createLoopLauncher({
       try {
         cleanup = await cleanupSkippedWorkTree({ ...loop, status: "succeeded" });
         if (!cleanup.removed) {
-          logWarn(`issue ${issue}: skipped work tree kept: ${cleanup.reason ?? "not removed"}`);
+          logWarn(
+            `issue ${issue}: skipped work tree not removed: ${cleanup.reason ?? "not removed"}`,
+          );
         }
       } catch (err) {
         cleanup = { removed: false, reason: err?.message ?? String(err) };
         logWarn(`issue ${issue}: skipped work tree cleanup failed: ${cleanup.reason}`);
       }
+    }
+    // A guard reason or a thrown error can hold a secret, and the checkpoint stores it.
+    if (typeof cleanup.reason === "string") {
+      cleanup = { ...cleanup, reason: redactEnvSecrets(cleanup.reason) };
     }
     const reason = `worker model ${workerModelLabel(model)} was refused by the provider`;
     await changeLoop(
@@ -184,6 +185,7 @@ export function createLoopLauncher({
         skipReason: "worker-model-unavailable",
         reason,
         workTree: cleanup.removed ? null : (loop.workTree ?? null),
+        cleanup,
       },
       { skipReport: true },
     );
@@ -317,7 +319,7 @@ export function createLoopLauncher({
             repo: prepared.repo,
             workTree: prepared.workTreeRoot,
             pid: process.pid,
-            startTime: await ownStartTimeOnce(),
+            startTime: await supervisorStartTime(),
           },
           { onStale: staleClaimRule({ runsRoot, batchId, issue, repo: prepared.repo }) },
         );
