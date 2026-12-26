@@ -149,6 +149,20 @@ test("a successful or otherwise failed list reads no Git version", async () => {
   expect(reads).toBe(0);
 });
 
+// Usefulness: verifies a timed-out list with exit code 129 keeps its own error and reads no Git
+// version (#2640). Not redundant: every other exit 129 case is a completed read.
+test("a timed-out refused list reads no Git version", async () => {
+  const late = Object.assign(new Error("list failed"), { exitCode: 129, timedOut: true });
+  const readVersion = vi.fn(async () => "git version 2.25.1\n");
+
+  await expect(
+    readWorkTreeList(async () => {
+      throw late;
+    }, readVersion),
+  ).rejects.toBe(late);
+  expect(readVersion).not.toHaveBeenCalled();
+});
+
 // Usefulness: verifies a canceled version read rejects with its cancel error, not the list error
 // (#2545). Not redundant: the failed reads above keep the list error.
 test("a canceled version read rejects as a cancel", async () => {

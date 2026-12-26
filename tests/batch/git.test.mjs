@@ -1232,3 +1232,20 @@ test("a failed removal reason redacts secret environment values", async () => {
     vi.unstubAllEnvs();
   }
 });
+
+// Usefulness: issue #2640 warns the leftover ref of a timed-out temporary-ref delete, also with
+// exit 0, names the timeout with no stderr, and keeps the plan. The last row keeps a good delete
+// silent.
+test.each([
+  [{ timedOut: true }, "failed delete: timed out"],
+  [{ timedOut: true, exitCode: 1, stderr: "fatal: packed-refs" }, "failed delete: timed out"],
+  [{}, null],
+])("a pull request plan after the temporary-ref delete %o", async (reply, cause) => {
+  const { result, lines } = await withWarnings(() => plan({ delete: reply }));
+
+  expect(result).toEqual({ fetched: HEAD, localHead: LOCAL, fastForward: true });
+  const warnings = lines.filter((line) => line.includes("The temporary ref refs/batch-pr-head/"));
+  expect(warnings).toHaveLength(cause === null ? 0 : 1);
+  if (cause !== null) expect(warnings[0]).toContain(cause);
+  expect(lines.join("\n")).not.toContain("packed-refs");
+});

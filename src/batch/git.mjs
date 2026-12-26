@@ -259,8 +259,8 @@ export async function branchCheckedOutElsewhere(
  * read. A fetch or read (the ref read, the work tree list, the local head, and the ancestor read)
  * that times out, also with exit 0 or 1, or that ends with an exit code that answers nothing throws
  * a read failure without a skip code. The delete waits for the packed-refs lock within
- * `core.packedRefsTimeout`. It logs one warning that names the ref and its exit code when that code
- * is not 0, and leaves the plan outcome unchanged.
+ * `core.packedRefsTimeout`. A failed or timed-out delete logs one warning that names the ref and
+ * its exit code or `timed out`, and leaves the plan outcome unchanged.
  * @returns {Promise<{ fetched: string, localHead: string | null, fastForward: boolean }>}
  */
 export async function planPrWorkTree({
@@ -306,8 +306,9 @@ export async function planPrWorkTree({
       repo,
     );
   }
-  if (removed.exitCode !== 0) {
-    logWarn(`The temporary ref ${ref} remains after a failed delete: exit ${removed.exitCode}`);
+  if (isFailedRead(removed)) {
+    const cause = gitFailureDetail({ ...removed, stderr: "" });
+    logWarn(`The temporary ref ${ref} remains after a failed delete: ${cause}`);
   }
   if (failure !== null) throw failure;
   if (typeof head !== "string" || head.trim() === "" || fetched !== head) {
