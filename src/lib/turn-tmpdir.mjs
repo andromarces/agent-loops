@@ -357,7 +357,7 @@ function laterProcessSecond(rootPid, table, childSecond) {
 
 /**
  * The first live process that descends from `rootPid` through the parent pids of `table`, with
- * the pid, parent pid, and creation time of its row, or null.
+ * the pid, parent pid, creation time, and name of its row, or null.
  * Each link of the walk applies the creation filter: a process created before the child started
  * cannot descend from it. When the row of `rootPid` is proven to be a later process, a direct
  * child of `rootPid` is also left out only when it was created strictly after that later process;
@@ -387,13 +387,15 @@ function liveBelow(rootPid, table, childStartTime) {
   const pid = reached.values().next().value;
   if (pid === undefined) return null;
   const row = table.find((entry) => entry.pid === pid);
-  return { pid, ppid: row?.ppid, created: row?.created };
+  return { pid, ppid: row?.ppid, created: row?.created, name: row?.name };
 }
 
-// The warning text for one found process: its pid, parent pid, and creation time, or that the
-// creation time is unreadable.
+// The warning text for one found process: its pid, parent pid, creation time, and image name. An
+// unreadable creation time or name is stated as such.
 function foundProcessText(found) {
   const created = rowCreationSecond({ created: found.created });
   const creation = created === null ? "creation time unreadable" : `created ${created}`;
-  return `pid ${found.pid}, parent pid ${found.ppid ?? "unknown"}, ${creation}`;
+  const readable = typeof found.name === "string" && found.name.trim() !== "";
+  const name = readable ? `name ${found.name}` : "name unreadable";
+  return `pid ${found.pid}, parent pid ${found.ppid ?? "unknown"}, ${creation}, ${name}`;
 }
