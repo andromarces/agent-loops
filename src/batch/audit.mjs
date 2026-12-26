@@ -10,6 +10,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { logError, logInfo, logWarn } from "../lib/log.mjs";
 import { formatProcessEnd, readProcessEnds } from "../lib/process-end-log.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
 import { recordSystemState } from "../lib/system-state-record.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
@@ -39,17 +40,21 @@ import {
   validateMergedFindings,
 } from "./audit-prompts.mjs";
 import { readGhJson } from "./gh-read.mjs";
-import { identityEqual, pathIdentity } from "./git.mjs";
+import { identityEqual, pathIdentity, workTreeFailureText } from "./git.mjs";
 import { progress } from "./loop-records.mjs";
 import { runSetup, setupFailureLine } from "./worker.mjs";
 
 const ISSUE_PAGE_LIMIT = 1000;
 
-/** A pause that names its reason code, so the checkpoint keeps a short value and a detail. */
+/**
+ * A pause that names its reason code, so the checkpoint keeps a short value and a detail. `leftover`
+ * names what a failed step can leave, and an interrupted stop keeps it.
+ */
 class Pause extends Error {
-  constructor(reason, message) {
+  constructor(reason, message, leftover) {
     super(message);
     this.pauseReason = reason;
+    this.leftover = leftover;
   }
 }
 
@@ -488,7 +493,11 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           workTree: join(prepared.workTreeRoot, "revision"),
         });
       } catch (err) {
-        throw new Pause("work-tree-failed", `the audit work tree was not created: ${err.message}`);
+        throw new Pause(
+          "work-tree-failed",
+          `the audit work tree was not created: ${workTreeFailureText(err)}`,
+          err.leftover,
+        );
       }
       state = { ...state, workTree };
       await writeState(runsRoot, state);
@@ -938,7 +947,9 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         ...(err?.needsOwner ? discardSavedFindings(state) : state),
         status: "interrupted",
         pauseReason: "interrupted",
-        reason: "interrupted by SIGINT",
+        reason: err?.leftover
+          ? redactEnvSecrets(`interrupted by SIGINT: ${err.leftover}`)
+          : "interrupted by SIGINT",
       };
       await writeState(runsRoot, interrupted);
       return { exitCode: 130, summary: auditSummary(interrupted) };
