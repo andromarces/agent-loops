@@ -77,6 +77,7 @@ Andro Marces
 ## Links
 
 - [Issue #2643: Do not start node or cmd.exe from the current directory for hook and shell commands on Windows](https://github.com/andromarces/agent-loops/issues/2643)
+- [Pull request #2651](https://github.com/andromarces/agent-loops/pull/2651)
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0104: Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
