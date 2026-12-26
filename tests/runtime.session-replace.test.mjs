@@ -22,6 +22,23 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+// `tmpdirRead.hook` runs inside each post-turn temporary directory read.
+const tmpdirRead = vi.hoisted(() => ({ hook: null }));
+vi.mock("../src/lib/evidence/tmpdir-entries.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  const hooked =
+    (read) =>
+    (...args) => {
+      tmpdirRead.hook?.();
+      return read(...args);
+    };
+  return {
+    ...real,
+    appearedInWorkerTmpdir: hooked(real.appearedInWorkerTmpdir),
+    appearedInInheritedTmpdir: hooked(real.appearedInInheritedTmpdir),
+  };
+});
+
 import { runChild } from "../src/child-turn.mjs";
 import { reviewedState, snapshot } from "../src/lib/snapshot.mjs";
 import { gateFromTranscript } from "../src/lib/gate.mjs";
@@ -41,6 +58,7 @@ import { gateRoles, REVIEW_ACCEPT, REVIEW_REJECT, SUMMARY } from "./run-fixtures
 // Every case starts with a fresh double, also after a case that fails before its cleanup.
 afterEach(() => {
   gitDouble.answer = null;
+  tmpdirRead.hook = null;
 });
 
 // Usefulness: verifies a worker turn that ran in a replacement conversation is followed by one
@@ -1881,6 +1899,18 @@ const CANCEL_TIMINGS = {
   },
 };
 
+// Cancels inside the first temporary directory read after the adapter lookup refused the turn, and
+// records that the signal was live when the read started.
+const cancelInReadAfterRefusal = (events, controller) => {
+  tmpdirRead.hook = () => {
+    if (!events.includes("refused") || controller.signal.aborted) return;
+    events.push("read started with a live signal");
+    controller.abort();
+    events.push("canceled inside the read");
+  };
+};
+const CANCELED_IN_READ = ["refused", "read started with a live signal", "canceled inside the read"];
+
 const canceledError = () => Object.assign(new Error("canceled."), { isCanceled: true });
 
 // Usefulness: verifies #2644: a canceled headless turn records the init task as sent only when its
@@ -1894,6 +1924,7 @@ test.each(
   const repo = await createCleanRepoDir();
   const controller = new AbortController();
   const prompts = [];
+  const events = [];
   let armed = true;
   const adapter = {
     async run(state, prompt) {
@@ -1915,7 +1946,11 @@ test.each(
         controller.abort();
         throw canceledError();
       }
-      return armed && lookup === "refuse" ? undefined : adapter;
+      if (armed && lookup === "refuse") {
+        events.push("refused");
+        return undefined;
+      }
+      return adapter;
     },
   };
   const roles = {
@@ -1925,33 +1960,35 @@ test.each(
   };
   const loop = (signal) =>
     runLoop({ task: "Task A", cwd: repo, maxSteps: 1, roles, agents, signal });
-  const error = vi.spyOn(console, "error").mockImplementation((line) => {
-    if (String(line).includes("Unsupported agent")) controller.abort();
-  });
+  cancelInReadAfterRefusal(events, controller);
   try {
     await expect(loop(controller.signal)).rejects.toMatchObject({ isCanceled: true });
+    expect(events).toEqual(lookup === "refuse" ? CANCELED_IN_READ : []);
     expect(roles[roleName].taskSentTo).toBe(sent ? "kept" : undefined);
 
     armed = false;
+    tmpdirRead.hook = null;
     agents.orch = dispatchThenFinish();
     const calls = prompts.length;
     await loop();
     expect(prompts).toHaveLength(calls + 1);
     expect(prompts.at(-1).includes("Init task:\nTask A")).toBe(!sent);
   } finally {
-    error.mockRestore();
     await removePath(repo);
   }
 });
 
 // Usefulness: verifies #2644 for the two turns that follow a replaced conversation: a refused one
-// with a later cancel records no delivery to the new conversation.
+// with a later cancel records no delivery to the new conversation. The reviewer cancel lands in a
+// failed-turn read. A refused worker preamble turn does not fail the turn, so the worker cancel
+// lands in a post-turn read of the successful path.
 test.each(["worker", "reviewer"])(
   "a refused %s turn after a replaced conversation, then canceled, records no task delivery",
   async (roleName) => {
     gitDouble.answer = cleanRepoGit;
     const repo = await createCleanRepoDir();
     const controller = new AbortController();
+    const events = [];
     let refuse = false;
     const adapter = {
       async run(state) {
@@ -1961,16 +1998,16 @@ test.each(["worker", "reviewer"])(
         return roleName === "worker" ? WORKER_REPORT : REVIEW_ACCEPT;
       },
     };
-    const error = vi.spyOn(console, "error").mockImplementation((line) => {
-      if (String(line).includes("Unsupported agent")) controller.abort();
-    });
+    cancelInReadAfterRefusal(events, controller);
     const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
     try {
       await expect(
         runChild({
           agents: {
             get fake() {
-              return refuse ? undefined : adapter;
+              if (!refuse) return adapter;
+              events.push("refused");
+              return undefined;
             },
           },
           role,
@@ -1981,9 +2018,9 @@ test.each(["worker", "reviewer"])(
           signal: controller.signal,
         }),
       ).rejects.toMatchObject({ isCanceled: true });
+      expect(events).toEqual(CANCELED_IN_READ);
       expect(role).toMatchObject({ sessionId: "replacement", taskSentTo: "gone" });
     } finally {
-      error.mockRestore();
       await removePath(repo);
     }
   },

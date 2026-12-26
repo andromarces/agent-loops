@@ -14,9 +14,10 @@ conversation shows the task under its own `Init task:` label, before `Instructio
 - A resumed turn that ran in a replacement conversation carries no task, so it records nothing. A task-only
   turn in the same dispatch then delivers it: the preamble-only turn for a worker, and a turn with the
   `Init task:` block and no review for a reviewer.
-- A cancel never repeats a delivered task, and the next turn shows an undelivered one. A canceled turn
-  delivers its task only if the prompt reached the adapter. Known limit: the CLI can drop that prompt, so that
-  conversation never sees it.
+- After an unsuccessful full worker turn, the next worker turn can send the preamble again. It leaves the
+  task out when the record names the session that it resumes.
+- A canceled turn records its task only if the prompt reached the adapter in a session with a known id.
+  Known limit: the CLI can drop that prompt, so that conversation can miss the task.
 - A hard kill of the dispatch records no delivery, so the next turn can send the task again.
 - The task-only reviewer turn runs under its own read-only check, apart from the
   review turn, so a write in either turn halts the run. The replacement has the task

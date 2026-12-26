@@ -14,7 +14,7 @@ Partially superseded by [ADR 0325: Give a replaced headless conversation the lat
 
 Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) in part: decision 6's fresh session and sum reset, decision 8's zero for a call with no session id, and decision 8's rule that every session set goes through the helper or `clearRoleSession`, each only for a byte-bound fresh call that reaches no adapter. The rest of decisions 6 and 8 and every other decision stay in force.
 
-Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decision 6's list of the places that hold the sum, as far as it names only the role state and the transcript role record. The session record holds it too. The rest of decision 6 and every other decision stay in force.
+Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decision 6's list of the places that hold the sum, as far as it names only the role state and the transcript role record. The session record can hold it too. The rest of decision 6 and every other decision stay in force.
 
 ## Date
 

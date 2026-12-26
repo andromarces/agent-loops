@@ -729,10 +729,9 @@ export async function runChild(options) {
   // next dispatch, and a run can finish first. A task-only turn delivers it before the
   // verdict counts. It runs under its own mutation check, so a write in either turn is seen alone.
   // A failed turn throws, so the verdict of an undelivered conversation never becomes an ok result.
-  // A cancel counts the task delivered only when its prompt reached the adapter call, and it leaves
-  // the full rules pending, unless a saved-prompt signal clears them. A turn that runs in a third
-  // conversation delivers the task there, and the verdict of the conversation that gave it never
-  // counts, because that conversation did not get the task.
+  // A cancel counts the task delivered only when its prompt reached the adapter call. A turn that runs
+  // in a third conversation delivers the task there, and the verdict of the conversation that gave it
+  // never counts, because that conversation did not get the task.
   const sendTaskToReplacement = async () => {
     if (!taskNeeded()) return;
     const verdictSession = role.sessionId;
