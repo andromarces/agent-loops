@@ -76,6 +76,7 @@ An earlier run, [52016653041](https://github.com/andromarces/agent-loops/actions
 - A Ctrl+Break or a console close leaves a batch that `batch resume` continues. No process stayed in the measured cases.
 - A first Ctrl+Break gives each loop the graceful cancel of a first Ctrl+C.
 - A close gives no graceful cancel. Uncommitted edits of a turn stay, and that loop then stops as `needs-owner`, as after Ctrl+C.
+- known-limit: a close of a batch runs no turn end step of ADR 0352. A Git Bash command that `taskkill` misses can then stay, as after a second Ctrl+C. The fake agents used no Git Bash.
 - An audit close leaves the audit `running` with its lock file. `batch audit resume` reclaims the lock of the dead process.
 - known-limit: Windows can end the runtime before it writes the checkpoints of a close. A loop then stays `running` with a dead pid. No run measured this case with the child trees ended.
 - known-limit: the close runs one `taskkill` per live headless child, each bounded at 5 s. On a loaded host, Windows can end the runtime before the last one. The agent processes of a missed child then stay.
