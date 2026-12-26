@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 // Answers `git` from memory (`untrackedFilesGit`): the turn snapshots a directory that holds the
@@ -423,4 +423,216 @@ test("a recorded store that changes between the reads gives no field", async () 
   } finally {
     await removePath(other);
   }
+});
+
+// Issue #2577: a new `projects/` entry is a link to the directory that an install recorded.
+describe("a new projects/ link", () => {
+  let other;
+  let extra;
+  beforeEach(async () => {
+    other = await mkdtemp(join(tmpdir(), "package-store-project-"));
+    extra = [other];
+  });
+  afterEach(async () => {
+    for (const dir of extra) await removePath(dir);
+  });
+
+  // A junction on Windows, which needs no privilege. The type is ignored elsewhere.
+  const link = (target, path) => symlink(target, path, "junction");
+  const project = (target, name = "hash1") => link(target, join(store, "v11", "projects", name));
+  const directory = async (...parts) => {
+    const dir = join(...parts);
+    await mkdir(dir, { recursive: true });
+    return dir;
+  };
+  // The record that `withTurnTmpdir` gives `onTurnTmpdir`, and the path that it names.
+  const turnRecord = async () => {
+    const parent = await mkdtemp(join(tmpdir(), "package-store-turn-"));
+    extra.push(parent);
+    const dir = await directory(parent, "al-turn01");
+    const record = { dir, parentReal: await realpath(parent) };
+    return { record, path: join(record.parentReal, basename(dir)) };
+  };
+  // The changed names between two reads around `act`.
+  const changedBy = async (act, { cwd = repo, turnDirs = [] } = {}) => {
+    const before = await snapshotPackageStore({ cwd });
+    await act();
+    return changedInPackageStore(before, { cwd, turnDirs });
+  };
+  const rootIs = (root) => {
+    gitDouble.answer = (command, args, options) =>
+      args.includes("--show-toplevel")
+        ? { exitCode: root === null ? 128 : 0, stdout: root ?? "", stderr: "" }
+        : untrackedFilesGit(command, args, options);
+  };
+
+  // Usefulness: verifies #2577 — an install of another work tree is not named.
+  test("to a directory outside the run is left out", async () => {
+    expect(await changedBy(() => project(other))).toEqual([]);
+  });
+
+  // Usefulness: verifies an install of the reviewed run stays named, also when the run starts in a
+  // subdirectory of the work tree.
+  test("into the work tree of the run is reported", async () => {
+    const sub = await directory(repo, "sub");
+    await mkdir(join(sub, "node_modules"));
+    await writeFile(
+      join(sub, "node_modules", ".modules.yaml"),
+      JSON.stringify({ storeDir: join(store, "v11") }),
+    );
+    rootIs(repo);
+    const names = await changedBy(
+      async () => {
+        await project(repo, "root");
+        await project(await directory(repo, "packages", "a"), "nested");
+      },
+      { cwd: sub },
+    );
+    expect(names).toEqual(["v11/projects/nested", "v11/projects/root"]);
+  });
+
+  // Usefulness: verifies an install of the reviewer in its private temporary directory stays named,
+  // while the directory exists and after its removal.
+  test("into a private turn directory is reported", async () => {
+    const kept = await turnRecord();
+    const removed = await turnRecord();
+    const names = await changedBy(
+      async () => {
+        await project(await directory(kept.path, "probe"), "kept");
+        await project(await directory(removed.path, "probe"), "removed");
+        await removePath(removed.record.dir);
+      },
+      { turnDirs: [kept.path, removed.path] },
+    );
+    expect(names).toEqual(["v11/projects/kept", "v11/projects/removed"]);
+  });
+
+  // Usefulness: verifies the compare is by path segment, so a sibling with the work tree path as a
+  // text prefix is another project.
+  test("to a sibling with the same prefix as the work tree is left out", async () => {
+    const sibling = await directory(`${repo}-other`);
+    extra.push(sibling);
+    expect(await changedBy(() => project(sibling))).toEqual([]);
+  });
+
+  // Usefulness: verifies an entry that is not proven to be another project stays named.
+  test("to a missing target, and an entry that is not a link, are reported", async () => {
+    const names = await changedBy(async () => {
+      const gone = await directory(other, "gone");
+      await project(gone, "gone");
+      await removePath(gone);
+      await mkdir(join(store, "v11", "projects", "plain"));
+    });
+    expect(names).toEqual(["v11/projects/gone", "v11/projects/plain"]);
+  });
+
+  // Usefulness: verifies #2577 — a `links/`, `index.db`, or vanished entry stays named beside a
+  // left-out entry.
+  test("leaves the other changed entries reported", async () => {
+    await project(other, "old");
+    const names = await changedBy(async () => {
+      await removePath(join(store, "v11", "projects", "old"));
+      await project(other);
+      await link(other, join(store, "v11", "links", "linked"));
+      await writeFile(join(store, "v11", "index.db"), "index grew");
+    });
+    expect(names).toEqual(["v11/index.db", "v11/links/linked", "v11/projects/old"]);
+  });
+
+  // Usefulness: verifies an unknown turn directory or work tree root keeps the entry.
+  test("is reported when the turn directories or the work tree root are unknown", async () => {
+    expect(await changedBy(() => project(other), { turnDirs: null })).toEqual([
+      "v11/projects/hash1",
+    ]);
+    rootIs(null);
+    expect(await changedBy(() => project(other, "hash2"))).toEqual(["v11/projects/hash2"]);
+    rootIs(join(other, "missing"));
+    expect(await changedBy(() => project(other, "hash3"))).toEqual(["v11/projects/hash3"]);
+  });
+
+  // Usefulness: verifies both sides of the compare are canonical, so an alias of the work tree
+  // (a link here, as for `/var` or an 8.3 short path, and another case on Windows) is the same place.
+  test("compares the work tree and the target by their real paths", async () => {
+    const alias = join(other, "alias");
+    await link(repo, alias);
+    const inside = await directory(repo, "inside");
+    rootIs(alias);
+    expect(await changedBy(() => project(inside, "real"))).toEqual(["v11/projects/real"]);
+    rootIs(await realpath(repo));
+    expect(await changedBy(() => project(join(alias, "inside"), "aliased"))).toEqual([
+      "v11/projects/aliased",
+    ]);
+    if (process.platform === "win32") {
+      expect(await changedBy(() => project(inside.toUpperCase(), "cased"))).toEqual([
+        "v11/projects/cased",
+      ]);
+    }
+  });
+
+  // Usefulness: verifies left-out entries take no place under the cap of 20.
+  test("takes no place in the capped list", async () => {
+    const names = await changedBy(async () => {
+      for (let i = 0; i < 25; i++) await project(other, `a${String(i).padStart(2, "0")}`);
+      await mkdir(join(store, "v11", "projects", "zzz"));
+    });
+    expect(names).toEqual(["v11/projects/zzz"]);
+  });
+
+  // A reviewer turn whose adapter reports its private directory, as `runAgent` does.
+  const reviewerTurn = (act, options) =>
+    runChild({
+      agents: { fake: scripted([act].flat()) },
+      role: { kind: "fake", sessionId: null },
+      roleName: "reviewer",
+      prompt: "go",
+      cwd: repo,
+      ...options,
+    });
+
+  // Usefulness: verifies the turn gives the read its private directory, and the caller callback
+  // still receives the record.
+  test("is left out or reported by a reviewer turn", async () => {
+    const { record, path } = await turnRecord();
+    const seen = [];
+    const outside = await reviewerTurn(
+      async (_state, _prompt, options) => {
+        await options.onTurnTmpdir?.(record);
+        await project(other, "outside");
+        return "done";
+      },
+      { onTurnTmpdir: async (value) => seen.push(value) },
+    );
+    expect(outside.status).toBe("ok");
+    expect(outside).not.toHaveProperty("packageStoreEntries");
+    expect(seen).toEqual([record]);
+    const inside = await reviewerTurn(async (_state, _prompt, options) => {
+      await options.onTurnTmpdir?.(record);
+      await project(await directory(path, "probe"), "inside");
+      return "done";
+    });
+    expect(inside.packageStoreEntries).toEqual(["v11/projects/inside"]);
+  });
+
+  // Usefulness: verifies every child call of a turn counts: a rerun keeps the directory of the
+  // first call, and one call with no usable record keeps every entry.
+  test.each([
+    ["gives a record", true, ["v11/projects/first"]],
+    ["gives no record", false, ["v11/projects/first", "v11/projects/outside"]],
+  ])("is judged against each child call when the rerun %s", async (_name, records, expected) => {
+    const first = await turnRecord();
+    const second = await turnRecord();
+    const result = await reviewerTurn([
+      async (_state, _prompt, options) => {
+        await options.onTurnTmpdir?.(first.record);
+        throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+      },
+      async (_state, _prompt, options) => {
+        await options.onTurnTmpdir?.(records ? second.record : { dir: second.record.dir });
+        await project(await directory(first.path, "probe"), "first");
+        await project(other, "outside");
+        return "done";
+      },
+    ]);
+    expect(result.packageStoreEntries).toEqual(expected);
+  });
 });

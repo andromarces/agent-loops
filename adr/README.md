@@ -255,3 +255,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0324 — [Record the PID namespace when the start ticks cannot be read](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) — accepted
 - 0325 — [Give a replaced headless conversation the latest worker report](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md) — accepted
 - 0326 — [Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md) — accepted
+- 0337 — [Leave another project out of the package store field](0337-leave-another-project-out-of-the-package-store-field.md) — accepted

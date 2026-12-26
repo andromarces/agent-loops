@@ -1,16 +1,18 @@
-import { open, opendir, stat } from "node:fs/promises";
+import { open, opendir, readlink, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
+import { isInside } from "../canonical-path.mjs";
 import { errorLine } from "../error-message.mjs";
 import { reportedEntryNames } from "./entry-report.mjs";
 import { tryParseJson } from "../json.mjs";
 import { logDebug, logWarn } from "../log.mjs";
+import { workTreeRoot } from "../snapshot.mjs";
 import { withTimeBound } from "../time-bound.mjs";
 
 // A directory with more entries than this is not read, so the read stays bounded in size. The
 // limit covers every directory read, the store root included.
 const SCAN_LIMIT = 10_000;
-// The whole read ends at this bound. Every file system call checks it before it starts, so no
-// call starts after the bound.
+// The whole read ends at this bound, the link reads after a turn included. Every file system call
+// and Git call checks it before it starts, so no call starts after the bound.
 const READ_BOUND_MS = 5_000;
 // The recorded-store file is read up to this many bytes. A longer file counts as oversized.
 const MAX_CONFIG_BYTES = 1 << 20;
@@ -18,6 +20,7 @@ const MAX_CONFIG_BYTES = 1 << 20;
 // it holds the package content, one directory per hash prefix, and an install shows in the others.
 const WATCHED_DIRS = ["links", "projects"];
 const VERSION_DIR = /^v\d+$/;
+const PROJECT_ENTRY = /^v\d+\/projects\//;
 
 /**
  * Reads a file as text up to `MAX_CONFIG_BYTES`, or returns null when it is longer. A growing file
@@ -161,23 +164,76 @@ export async function snapshotPackageStore({
 }
 
 /**
+ * Deletes from `names` each entry of `added` whose link target is proven to lie outside the work
+ * tree of `cwd` and every directory of `turnDirs`. Both sides are compared as real paths. An entry
+ * that is not proven stays: not a link, a failed read, an unknown work tree root, or the bound.
+ */
+async function leaveOutOtherProjects(names, added, { root, cwd, turnDirs, boundMs }) {
+  try {
+    await withTimeBound(boundMs, "read took over the package store bound", (bound) => {
+      const { signal, stopped } = bound;
+      const read = (async () => {
+        signal.throwIfAborted();
+        const tree = await workTreeRoot(cwd, { signal });
+        signal.throwIfAborted();
+        const own = [await realpath(tree), ...turnDirs];
+        for (const name of added) {
+          const entry = join(root, name);
+          let target;
+          try {
+            signal.throwIfAborted();
+            await readlink(entry);
+            signal.throwIfAborted();
+            // The real path of the entry, not of the link text: a relative link resolves against
+            // the real parent of the entry.
+            target = await realpath(entry);
+          } catch {
+            signal.throwIfAborted();
+            continue;
+          }
+          signal.throwIfAborted();
+          if (own.every((dir) => !isInside(dir, target))) names.delete(name);
+        }
+      })();
+      read.catch(() => {});
+      return Promise.race([read, stopped]);
+    });
+  } catch (err) {
+    logWarn(`package store project links not read: ${errorLine(err)}`);
+  }
+}
+
+/**
  * Names the package store entries that appeared, changed, or vanished since `before`, sorted, at
  * most 20, each redacted like the test command output (ADR 0017), because a name is chosen by the
  * turn. The names are advisory only: the store is shared with every other process on the host,
- * so the runtime cannot attribute a change to the turn and never reverts one.
+ * so the runtime cannot attribute a change to the turn and never reverts one. A new `projects/`
+ * entry that links to another project is left out (see `leaveOutOtherProjects`), before the cap.
  * Returns [] when either read failed, or when the two reads saw different store roots.
  * @param {{ root: string, entries: Map<string, string> } | null} before
- * @param {{ cwd?: string }} [options] as for `snapshotPackageStore`
+ * @param {{ cwd?: string, scanLimit?: number, boundMs?: number, turnDirs?: string[] | null }} [options]
+ *   as for `snapshotPackageStore`; `boundMs` covers the store read and the link reads together.
+ *   `turnDirs` holds the real paths of the private temporary directories of the turn, and null,
+ *   when one is unknown, leaves no entry out.
  * @returns {Promise<string[]>}
  */
-export async function changedInPackageStore(before, options) {
+export async function changedInPackageStore(
+  before,
+  { cwd = process.cwd(), scanLimit, boundMs = READ_BOUND_MS, turnDirs = null } = {},
+) {
   if (before === null) return [];
-  const after = await snapshotPackageStore(options);
+  const deadlineMs = Date.now() + boundMs;
+  const after = await snapshotPackageStore({ cwd, scanLimit, boundMs });
   if (after === null || after.root !== before.root) return [];
   const names = new Set();
   for (const [name, signature] of after.entries) {
     if (before.entries.get(name) !== signature) names.add(name);
   }
+  const added = [...names].filter((name) => PROJECT_ENTRY.test(name) && !before.entries.has(name));
   for (const name of before.entries.keys()) if (!after.entries.has(name)) names.add(name);
+  const leftMs = deadlineMs - Date.now();
+  if (turnDirs !== null && added.length > 0 && leftMs > 0) {
+    await leaveOutOtherProjects(names, added, { root: after.root, cwd, turnDirs, boundMs: leftMs });
+  }
   return reportedEntryNames(names);
 }

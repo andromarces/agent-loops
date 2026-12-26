@@ -1,10 +1,32 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath } from "../../fs-helpers.mjs";
 
-const calls = vi.hoisted(() => ({ count: 0, dirReads: 0, slowPath: null }));
+// `linkReads` lists the reads of the `projects/` link step. `stall` advances the fake clock inside
+// one call, and `refuse` makes one call fail.
+const calls = vi.hoisted(() => ({
+  count: 0,
+  dirReads: 0,
+  slowPath: null,
+  linkReads: [],
+  stall: null,
+  refuse: null,
+}));
+const linkCall = vi.hoisted(() => async (kind, path) => {
+  calls.linkReads.push(`${kind} ${path.split(/[\\/]/).at(-1)}`);
+  const key = calls.linkReads.at(-1);
+  if (calls.refuse === key) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+  const { vi: clock } = await import("vite-plus/test");
+  if (calls.stall?.keys.includes(key)) await clock.advanceTimersByTimeAsync(calls.stall.ms);
+});
+vi.mock("../../../src/lib/snapshot.mjs", () => ({
+  workTreeRoot: async (cwd) => {
+    await linkCall("root", "tree");
+    return cwd;
+  },
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal();
   const slow = async (path) => {
@@ -21,6 +43,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const opendir = async (path, ...rest) => {
     calls.count++;
     await slow(path);
+    if (calls.stall?.keys.includes(path)) await vi.advanceTimersByTimeAsync(calls.stall.ms);
     const handle = await real.opendir(path, ...rest);
     const read = async () => {
       calls.dirReads++;
@@ -48,9 +71,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     readdir: counted(real.readdir),
     stat: counted(real.stat),
     open: counted(real.open),
+    readlink: async (path) => {
+      await linkCall("readlink", path);
+      return real.readlink(path);
+    },
+    realpath: async (path) => {
+      // The work tree root read canonicalizes `cwd`, which is not an entry.
+      if (path.includes("projects")) await linkCall("realpath", path);
+      return real.realpath(path);
+    },
   };
 });
-const { snapshotPackageStore } =
+const { changedInPackageStore, snapshotPackageStore } =
   await import("../../../src/lib/evidence/package-store-entries.mjs");
 
 let store;
@@ -72,6 +104,9 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   calls.slowPath = null;
+  calls.stall = null;
+  calls.refuse = null;
+  vi.useRealTimers();
   await removePath(store);
   await removePath(cwd);
 });
@@ -125,4 +160,67 @@ test("no directory read starts after a slow directory open outlasts the bound", 
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(calls.dirReads).toBe(atReturn);
   expect(atReturn).toBe(0);
+});
+
+// Two new links to a project outside `cwd`, read by the link step on a fake clock (issue #2577).
+async function changedProjects() {
+  const outside = await mkdtemp(join(tmpdir(), "package-store-outside-"));
+  try {
+    const before = await snapshotPackageStore({ cwd });
+    for (const name of ["a", "b"]) {
+      await symlink(outside, join(store, "v0", "projects", name), "junction");
+    }
+    calls.linkReads.length = 0;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const names = await changedInPackageStore(before, { cwd, turnDirs: [] });
+    vi.useRealTimers();
+    // Time for a read that the bound left in flight to start another call, when it would.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return names;
+  } finally {
+    await removePath(outside);
+  }
+}
+
+// Usefulness: verifies a link that cannot be read, or a target that cannot be resolved, stays named.
+test.each([
+  ["readlink a", ["v0/projects/a"]],
+  ["realpath b", ["v0/projects/b"]],
+])("a failed %s keeps that entry", async (refused, expected) => {
+  calls.refuse = refused;
+  expect(await changedProjects()).toEqual(expected);
+});
+
+// Usefulness: verifies the bound of the link step: every entry not yet proven outside stays named,
+// and no file system call or Git call starts after the bound.
+test.each([
+  ["root tree", ["v0/projects/a", "v0/projects/b"], ["root tree"]],
+  ["readlink a", ["v0/projects/a", "v0/projects/b"], ["root tree", "readlink a"]],
+  [
+    "realpath b",
+    ["v0/projects/b"],
+    ["root tree", "readlink a", "realpath a", "readlink b", "realpath b"],
+  ],
+])("a %s that outlasts the bound keeps the unproven entries", async (key, expected, reads) => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  calls.stall = { keys: [key], ms: 6_000 };
+  expect(await changedProjects()).toEqual(expected);
+  expect(calls.linkReads).toEqual(reads);
+});
+
+// Usefulness: verifies the link step shares the deadline of the post-turn store read, not a second
+// full bound.
+test("the link reads get only the time that the store read left", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  // The second store read stalls 3 s on the fake clock, then one link read stalls 3 s more.
+  const outside = await mkdtemp(join(tmpdir(), "package-store-outside-"));
+  try {
+    const before = await snapshotPackageStore({ cwd });
+    await symlink(outside, join(store, "v0", "projects", "a"), "junction");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    calls.stall = { keys: [store, "realpath a"], ms: 3_000 };
+    expect(await changedInPackageStore(before, { cwd, turnDirs: [] })).toEqual(["v0/projects/a"]);
+  } finally {
+    await removePath(outside);
+  }
 });
