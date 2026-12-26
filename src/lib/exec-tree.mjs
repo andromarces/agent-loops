@@ -21,14 +21,19 @@ const commandTrees = new Set();
 let exitHandlerInstalled = false;
 let sigTermHandlerInstalled = false;
 
-// Same root test as execa: a drive-absolute directory, so the exit handler never runs a
-// `taskkill` that a relative path or a `PATH` lookup resolves.
-function taskkillFile() {
-  const root = [process.env.SystemRoot, process.env.windir].find(
-    (dir) => dir && isAbsolute(dir) && /^[a-z]:/i.test(dir),
+/**
+ * The absolute path of a `System32` program, or undefined when no root names one. The root test is
+ * the one of execa: a drive-absolute directory, so no caller runs a program that a relative path or
+ * a `PATH` lookup resolves. `paths` is the path flavor of the root.
+ */
+export function system32File(name, env = process.env, paths = { isAbsolute, join }) {
+  const root = [env.SystemRoot, env.windir].find(
+    (dir) => dir && paths.isAbsolute(dir) && /^[a-z]:/i.test(dir),
   );
-  return root === undefined ? undefined : join(root, "System32", "taskkill.exe");
+  return root === undefined ? undefined : paths.join(root, "System32", name);
 }
+
+const taskkillFile = () => system32File("taskkill.exe");
 
 /**
  * Parses `ps -eo pid=,ppid=,lstart=` output into a map of pid to its parent pid and start stamp.

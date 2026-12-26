@@ -10,6 +10,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { logError, logInfo, logWarn } from "../lib/log.mjs";
 import { formatProcessEnd, readProcessEnds } from "../lib/process-end-log.mjs";
+import { recordSystemState } from "../lib/system-state-record.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { auditReviewerPrompt } from "../prompts/reviewer.mjs";
@@ -203,8 +204,9 @@ const PROCESS_END_WINDOW_MS = 5000;
  * the read's window, so the 300-character cut of a log line never drops a pid. A pid match is a
  * correlation, not proof: a taskkill can exit 128 and kill nothing, and a missing entry can come
  * from the record's tail bound. The reason names only exit codes, byte counts, durations, and pids.
+ * `startRecord` then starts the system state record and does not wait for it (ADR 0341).
  */
-function checkoutReadFailure(auditId, checkout) {
+function checkoutReadFailure(auditId, checkout, startRecord) {
   const reason = checkoutStopReason(checkout);
   logWarn(`audit ${auditId}: ${reason}`);
   // The window starts at the read's first Git command, not at an estimate from the end and the
@@ -217,11 +219,11 @@ function checkoutReadFailure(auditId, checkout) {
   });
   if (entries.length === 0) {
     logWarn(`audit ${auditId}: no process-tree end recorded in the read window`);
-    return reason;
   }
   for (const entry of entries) {
     logWarn(`audit ${auditId}: process-tree end ${formatProcessEnd(entry)}`);
   }
+  startRecord({ label: `audit ${auditId}`, startedAt });
   return reason;
 }
 
@@ -438,6 +440,15 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     return { exitCode: 1, summary: auditSummary(paused) };
   }
 
+  // The system state record of a failed checkout read. It never settles the outcome: its faults are
+  // swallowed, and it is awaited after the stop is saved and the lock release is attempted. A failed
+  // release still waits for it, then gives its own error.
+  const record = deps.recordSystemState ?? recordSystemState;
+  let systemState;
+  const startRecord = (options) => {
+    systemState = (async () => record({ ...options, signal }))().catch(() => {});
+  };
+
   try {
     let state = await readAudit(runsRoot, prepared.id);
     if (state !== null && state.status === "created") {
@@ -499,7 +510,10 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     const ensureFrozenCheckout = async () => {
       const checkout = await readCheckout(state.workTree.path, state.revision);
       if (checkout.kind === "failed") {
-        throw new Pause("checkout-read-failed", checkoutReadFailure(state.id, checkout));
+        throw new Pause(
+          "checkout-read-failed",
+          checkoutReadFailure(state.id, checkout, startRecord),
+        );
       }
       if (!checkoutIsFrozen(checkout)) {
         const reason = checkoutStopReason(checkout);
@@ -578,7 +592,10 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         }
         const after = await readCheckoutAfterReview(state.workTree.path, state.revision);
         if (after.kind === "failed") {
-          throw new Pause("checkout-read-failed", checkoutReadFailure(state.id, after));
+          throw new Pause(
+            "checkout-read-failed",
+            checkoutReadFailure(state.id, after, startRecord),
+          );
         }
         if (!checkoutIsFrozen(after)) {
           throw new NeedsOwner("work-tree-changed", checkoutStopReason(after));
@@ -946,7 +963,11 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     await writeState(runsRoot, paused);
     return { exitCode: 1, summary: auditSummary(paused) };
   } finally {
-    await release();
+    try {
+      await release();
+    } finally {
+      await systemState;
+    }
   }
 }
 
