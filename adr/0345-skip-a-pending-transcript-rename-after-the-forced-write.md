@@ -93,6 +93,7 @@ Andro Marces
 - [Issue #2588: End the test command tree on Ctrl+Break and console close on Windows](https://github.com/andromarces/agent-loops/issues/2588)
 - [Pull request #2608](https://github.com/andromarces/agent-loops/pull/2608)
 - [Pull request #2624](https://github.com/andromarces/agent-loops/pull/2624)
+- [Pull request #2656: Record Windows live checks](https://github.com/andromarces/agent-loops/pull/2656)
 - [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
 - [ADR 0033: Cancel a run on SIGINT and escalate on a second SIGINT](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)
