@@ -50,16 +50,15 @@ Entries rendered from a clone point at that clone. After the clone moves, run
 plain `npm link` fails with `EEXIST` on Windows when a shim already exists.
 `--force` overwrites the shim.
 `pnpm link` is not a supported path: pnpm 12 `link` has no global mode. Without a
-link, call the CLI entry directly and quote the repository path so a path with
-spaces works:
+link, call the CLI entry from the repository root:
 
 ```bash
-node "<repo>/src/cli.bootstrap.cjs" install --harness claude --yes
+node ./src/cli.bootstrap.cjs install --harness claude --yes
 ```
 
-`pnpm agent-loop` still runs the CLI entry from the repository root. From
-a clone path that holds a backslash, the `NODE_OPTIONS` that `pnpm run` sets makes it
-fail, so use the command above. The
+`pnpm agent-loop` still runs the CLI entry from the repository root. On
+Linux, from a clone path that holds a backslash, the `NODE_OPTIONS` that `pnpm run`
+sets makes it fail, so use the command above. The
 repository Git hooks format staged files on commit, and check formatting and
 lint on push. A lint warning blocks the push. They need `pnpm install` to have completed, because its `prepare`
 script installs the Vite+ hook dispatcher (`vp config`). The hook scripts live
