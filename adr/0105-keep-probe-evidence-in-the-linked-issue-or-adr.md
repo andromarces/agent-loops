@@ -446,3 +446,20 @@ Moved from `docs/reference/parent-guard.md` on 2026-11-12.
 - The base survey ran on 2026-09-21 against current vendor docs, current binaries, and the installed Copilot CLI 1.0.87-0 binary.
 - The Antigravity survey ran again on 2026-09-25 on Antigravity CLI 1.2.10.
 - The survey covers all five harnesses in the page table.
+
+### Antigravity file tool names (2026-12-26)
+
+UTC date. Antigravity CLI 1.6.4 on macOS 27.4 (build 26D5036l). A hook in the `.agents/hooks.json` of a disposable repository, matcher `.*`, recorded each tool name and its argument keys. Each operation was one `--print` run, and the file state was read after it. No probe prompt named a tool. The models were the default, Gemini Neon (High), and Claude Sonnet 5.5 (Low).
+
+| Operation                  | Tool that did the work | Argument keys                                     | Gemini runs | Claude runs |
+| -------------------------- | ---------------------- | ------------------------------------------------- | ----------- | ----------- |
+| Create a file              | `write_file`           | `Content`, `Path`                                 | 2 of 2      | 1 of 1      |
+| One change in a file       | `edit_file`            | `Path`, `Replacement`, `Target`                   | 4 of 4      | 1 of 1      |
+| Two changes in one file    | `edit_file`            | `Edits`, `Path`                                   | 2 of 2      | 0 of 1      |
+| Delete a file (shell tool) | `run_command`          | `CommandLine`, `WaitMsBeforeAsync`, `toolSummary` | 2 of 2      | 1 of 1      |
+
+- The Claude model made the two changes with `sed` through `run_command`. The guard does not guard the shell tool, so a shell edit or delete passes.
+- The `init` event of `--output-format stream-json` lists `write_to_file`, and neither `write_file` nor `edit_file`. So that list does not give the names that a hook receives.
+- Live deny check: a temporary home held the installer output, and a workspace `.agents/hooks.json` held a copy. `role dispatch` with stand-in adapters registered the `agy` conversation as the parent. The guard denied `write_file` and `edit_file`, and no file changed. After `role finish`, `write_file` created the file.
+- The edit and delete names were not recorded on Windows.
+- [Issue #2661](https://github.com/andromarces/agent-loops/issues/2661).

@@ -7,7 +7,7 @@ The parent rule ("the orchestrator never edits files") is prompt-only, so a drif
   `apply_patch`, which its hook input reports as `tool_name: "apply_patch"`.
   Copilot CLI uses `Edit|Write`, which covers the current built-in edit and create
   tools. Antigravity CLI uses
-  `write_to_file|replace_file_content|multi_replace_file_content|sed_file|notebook_edit|invoke_subagent|send_message`
+  `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|sed_file|notebook_edit|invoke_subagent|send_message`
   in its shipped `src/install/templates/antigravity/hooks.json` group.
   `Bash` stays allowed because the parent needs it to run `agent-loop role`;
   a shell-based edit bypasses all guards. Full enforcement needs a harness that
