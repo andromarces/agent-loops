@@ -222,7 +222,7 @@ function inheritedTmpdirRule(mode) {
 const PACKAGE_STORE_RULE = [
   "- A reviewer envelope carries packageStoreEntries only when entries changed in the pnpm package store. An install that wrote to the store is one cause. The field names the entries, relative to the store root, redacted like the test command output, and never their content, at most 20.",
   "- It is advisory: the store is shared with other processes, so the runtime cannot attribute a change and does not revert one.",
-  "- Every reviewer turn that read the store before it started carries the field, a failed, halted, or canceled turn too.",
+  "- A failed, halted, or canceled reviewer turn can carry the field too.",
   "- Report packageStoreEntries in the finish summary under open, and do not treat it as a reason to reject.",
 ].join("\n");
 

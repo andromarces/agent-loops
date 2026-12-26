@@ -47,6 +47,8 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * @property {string[] | undefined} tmpdirLiteralRoots
  * @property {number} tmpdirReadBoundMs the worker inherited read bound; a reviewer read has none
  * @property {object | null} storeBefore
+ * @property {() => string[] | null} turnDirs the real paths of the private temporary directories of
+ *   the child calls so far, or null when one is unknown
  * @property {object | null} advisory
  * @property {string[] | null} sharedGitItems
  */
@@ -297,7 +299,10 @@ async function readInheritedTmpdirEntries(state) {
  * @param {ChildEvidenceState} state
  */
 async function readPackageStoreEntries(state) {
-  const entries = await changedInPackageStore(state.storeBefore, { cwd: state.cwd });
+  const entries = await changedInPackageStore(state.storeBefore, {
+    cwd: state.cwd,
+    turnDirs: state.turnDirs(),
+  });
   if (entries.length > 0) {
     logDebug(`reviewer: package store entries changed: ${entries.length}`);
   }
@@ -378,7 +383,8 @@ async function readFailedTurnEvidence(state) {
  * @param {{ cwd: string, signal?: AbortSignal, forceSignal?: AbortSignal, isWorker: boolean,
  *   localFilesCopied: string[],
  *   sharedGitReadBoundMs: number, tmpdirReadBoundMs?: number, mainWatchDeadlineMs?: number | null,
- *   mainReadDeadlineMs?: number | null, tmpdirLiteralRoots?: string[] }} options
+ *   mainReadDeadlineMs?: number | null, tmpdirLiteralRoots?: string[],
+ *   turnDirs?: () => string[] | null }} options
  */
 export function createTurnEvidence({
   cwd,
@@ -393,6 +399,7 @@ export function createTurnEvidence({
   // The literal system temporary directories to read beside the inherited one. A test names them
   // so the churn of the host's `/tmp` stays out of the report.
   tmpdirLiteralRoots,
+  turnDirs = () => null,
 }) {
   const state = {
     cwd,
@@ -422,6 +429,7 @@ export function createTurnEvidence({
     tmpdirLiteralRoots,
     tmpdirReadBoundMs,
     storeBefore: null,
+    turnDirs,
     // The post-turn advisory lists, kept once read so a cancel after the reads reuses them.
     advisory: null,
     // The post-turn shared Git items, kept once read so a cancel after the read reuses them.

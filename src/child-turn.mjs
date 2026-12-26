@@ -1,3 +1,4 @@
+import { basename, join } from "node:path";
 import { defaultAgents, runAgent } from "./agents/index.mjs";
 import {
   byteLength,
@@ -438,7 +439,23 @@ export async function runChild(options) {
   // below still wraps the turn, and the orchestrator path never sets this input (ADR 0019, 0038).
   const sandbox = isReviewer ? reviewerSandbox : null;
 
+  // The real path of the private temporary directory of each reviewer child call, for the package
+  // store read. One call with no usable record makes the set unknown.
+  const turnDirs = [];
+  let turnDirUnknown = false;
+
   const invokeRole = async (finalPrompt) => {
+    let recorded = false;
+    const tmpdirCallback = isReviewer
+      ? async (record) => {
+          // The directory is gone by the time of the read, so its path comes from the record.
+          if (typeof record?.dir === "string" && typeof record.parentReal === "string") {
+            recorded = true;
+            turnDirs.push(join(record.parentReal, basename(record.dir)));
+          }
+          await onTurnTmpdir?.(record);
+        }
+      : onTurnTmpdir;
     try {
       return await invoke({
         agents,
@@ -462,7 +479,7 @@ export async function runChild(options) {
                 },
               }
             : {}),
-          ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
+          ...(tmpdirCallback ? { onTurnTmpdir: tmpdirCallback } : {}),
           ...(onTurnChild ? { onTurnChild } : {}),
           ...(onTurnEvidence ? { onTurnEvidence } : {}),
           ...(keepsTurnEndPids
@@ -478,6 +495,7 @@ export async function runChild(options) {
         },
       });
     } finally {
+      if (!recorded) turnDirUnknown = true;
       if (role.conversationReplaced === true) markPendingFullRules();
     }
   };
@@ -738,6 +756,7 @@ export async function runChild(options) {
     mainWatchDeadlineMs,
     mainReadDeadlineMs,
     tmpdirLiteralRoots,
+    turnDirs: () => (turnDirUnknown ? null : turnDirs),
   });
 
   // The hook evidence of this turn: the Git trace2 hook events of each child call, and the

@@ -101,13 +101,12 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
   whatever selected that store (`pnpm_config_store_dir`, `PNPM_HOME`, `XDG_DATA_HOME`, a config
   file, or a `--store-dir` flag), and so does a work tree that never ran an install. A recorded
   store that config selected is reported like any other.
-  - The field names the entries relative to the parent of the recorded `storeDir`, at most 20. Examples are `v11/projects/<hash>`, `v11/links/<package>`, and `v11/index.db`. The names are redacted like the test command output and never hold content. It is advisory: the store is shared with other processes, so the runtime cannot attribute a change and does not revert one. The runtime reads names, sizes, and times only, never file content.
-  - The read has a 5-second bound and a 10,000-entry bound per directory, the store root included. No file system call starts after that bound. A store that it cannot read within the bound carries no field. The recorded file is read up to 1 MiB. A file that is missing, unreadable, longer than that, or without a store, or not valid JSON, carries no field. A store path that is not absolute carries no field.
+  - The field names the entries relative to the parent of the recorded `storeDir`, at most 20. Examples are `v11/projects/<hash>`, `v11/links/<package>`, and `v11/index.db`. The names are redacted like the test command output and never hold content. It is advisory: the store is shared with other processes, so the runtime cannot attribute a change and does not revert one. The runtime reads names, sizes, times, and new `projects/` link targets, never file content.
+  - The runtime leaves out a new `projects/` link whose target resolves outside the run work tree and the turn temporary directories, a third-place install of the reviewer included. An entry that it cannot prove so, a missing target included, stays named.
+  - The read has a 5-second bound and a 10,000-entry bound per directory, the store root included. No file system call starts after the runtime sees that bound pass. A store read that the bound stops carries no field. The recorded file is read up to 1 MiB. A file that is missing, unreadable, longer than that, or without a store, or not valid JSON, carries no field. A store path that is not absolute carries no field.
   - The runtime parses the file strictly. The two reads of a turn must see the same root, or the
     turn carries no field. The read has its own bound and takes
-    no turn signal. Every reviewer turn that read the store before it started carries the field: an
-    ok turn, a handled error, a turn that a mutation or a snapshot error halted, and a canceled
-    turn. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
+    no turn signal. An ok, failed, halted, or canceled reviewer turn can carry the field. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
     interrupted dispatch.
   - The parent runs the dependency install of a new run's work tree before it dispatches a
     reviewer turn of a concurrent run, where it can.

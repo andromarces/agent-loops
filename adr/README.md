@@ -259,3 +259,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0328 — [Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) — accepted
 - 0332 — [Let a batch turn off the copy of local files](0332-let-a-batch-turn-off-the-copy-of-local-files.md) — accepted
 - 0335 — [Count an empty line after its appended row as a first-read line](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md) — accepted
+- 0337 — [Leave another project out of the package store field](0337-leave-another-project-out-of-the-package-store-field.md) — accepted
