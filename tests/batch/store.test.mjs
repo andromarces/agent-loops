@@ -218,7 +218,7 @@ test("a release between the claim snapshot and the held result lets the acquisit
 });
 
 // Usefulness: a reap in the last counted attempt must not end the acquisition when a rival
-// acquires and releases; the fast path leaves both attempts of main's loop.
+// acquires and releases; the uncounted fast path leaves both attempts of the acquisition loop.
 test("a rival release after a reap leaves the challenger able to acquire", async () => {
   const root = await tempRoot();
   try {

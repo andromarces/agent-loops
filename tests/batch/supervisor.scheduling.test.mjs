@@ -272,9 +272,9 @@ test("a failed loop does not stop or retry another loop", async () => {
   }
 });
 
-// Usefulness: SIGINT stops launches, marks each unfinished loop interrupted, keeps the work tree
-// and claim, and exits 130.
-test("SIGINT marks unfinished loops interrupted and exits 130", async () => {
+// Usefulness: SIGINT stops launches, marks the loop of a signaled child interrupted, keeps the
+// work tree and claim, and exits 130.
+test("SIGINT marks the loop of a signaled child interrupted and exits 130", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);
   const child = childDouble({ hold: true });

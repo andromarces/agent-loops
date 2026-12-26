@@ -11,9 +11,11 @@ This ADR partially supersedes
 The replaced parts are decision 4's rule that `--setup-cmd` runs once in the new work tree, and
 decision 12's sentences that a failed setup gets no retry and that a failed loop releases its claim
 because no work remains. For a `setup-failed` loop with `attempts: 0`, a `batch resume` now reruns
-the setup in the kept work tree after it takes the claim again. Every other decision, consequence,
-and acceptance check of ADR 0106 stays in force, including the no-automatic-retry rule and the
-claim release for every other failed loop.
+the setup in the kept work tree after it takes the claim again. They also include the claim clause
+of decision 9 and acceptance check 9, for a setup retry that the interrupt stops before its child
+starts: it releases its claim. Every other decision, consequence, and acceptance check of ADR 0106
+stays in force, including the no-automatic-retry rule and the claim release for every other failed
+loop.
 
 This ADR also partially supersedes
 [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md).
