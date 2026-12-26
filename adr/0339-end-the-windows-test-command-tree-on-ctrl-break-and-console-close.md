@@ -23,8 +23,8 @@ On Windows, Ctrl+Break and a closed console window ended `role dispatch` and the
 
 1. **Callers.** `role dispatch` and the headless command opt in with `consoleEvents`. `batch`, `test-slot`, `body-lock`, `harness-check`, and the other `role` operations register no listener for these events.
 2. **Platform.** The listeners exist on `win32` only. On POSIX, this decision registers no `SIGHUP` listener.
-3. **Ctrl+Break.** `SIGBREAK` counts as a SIGINT. The first of either event cancels the run, and a later one forces the exit, with the deferral of ADR 0036 while an evidence read runs. Ctrl+Break has no close deadline. The result and exit code are those of a SIGINT.
-4. **Console close.** `SIGHUP` runs the forced steps of ADR 0033 at once, also while an evidence read runs or an exit is deferred. It waits for no graceful cancel. The run signal aborts after the tree end and before any forced write. The abort starts a kill by execa of the same trees, so it follows the tree end. While the exit waits for a write in flight, the run signal is already aborted. Exit code 130.
+3. **Ctrl+Break.** `SIGBREAK` counts as a SIGINT. The first of either event cancels the run, and a later one forces the exit, with the deferral of ADR 0036 while an evidence read runs. Ctrl+Break has no close deadline. The runtime handles it as a SIGINT, with exit code 130.
+4. **Console close.** `SIGHUP` runs the forced steps of ADR 0033 at once, also while an evidence read runs or an exit is deferred. It waits for no graceful cancel. The run signal aborts after the kill pass of the forced steps and before any forced write, because the abort can start another kill of the same trees by execa. The runtime then exits with code 130, unless Windows ends it first.
 5. **One path.** The events add no cleanup path. The function that removes the SIGINT listener removes these listeners too.
 6. **Text.** When Ctrl+Break or a close forces the exit, the log line names `SIGBREAK` or `SIGHUP`. A new cancel result of the forced steps holds the error `Interrupted by SIGINT`, for every event. The forced steps write no second `role dispatch` envelope: they keep a finished one, and they wait at most 2 s for one in flight. A headless run with no `--transcript` writes no error record. A `role dispatch` envelope of a canceled test command holds `test command canceled`, on Ctrl+Break as on Ctrl+C.
 7. SIGINT keeps its result, exit code, and log text on every platform.
@@ -72,11 +72,11 @@ Not measured: a second Ctrl+Break, a close during a deferred exit or after a Ctr
 
 ## Consequences
 
-- `role dispatch` and the headless command end the test command tree on Ctrl+Break and on a console close.
+- On Ctrl+Break and a console close, `role dispatch` and the headless command kill the test command tree before they exit. The limits below state when a tree can survive.
 - A close keeps and drops what the immediate forced exit of a second SIGINT does (ADR 0033, decisions 4 to 8). It does not use the deferral of ADR 0036 during an evidence read.
 - A test slot that the runtime still holds at its exit keeps its file, which is then stale ([ADR 0039](0039-machine-wide-test-slot.md)).
-- known-limit: the forced steps run one `taskkill` per live child, each bounded at 5 s. Windows can end the runtime before they finish when a `taskkill` is slow or many children are live.
-- known-limit: the forced write of the headless transcript is synchronous. An asynchronous transcript write that the OS already took can finish its rename after it, which leaves the earlier content while the process exits 130. A second SIGINT has the same window, through the same write (ADR 0033).
+- known-limit: the kill pass runs one `taskkill` per live child, each bounded at 5 s. A `taskkill` that fails or times out can leave its tree. On a close, Windows can end the runtime before the kill pass completes, and the exit code is then not 130.
+- known-limit: the forced write of the headless transcript is synchronous. An asynchronous transcript write that the OS already took can finish its rename after it, which leaves the earlier content. A second SIGINT has the same window, through the same write (ADR 0033).
 - A hard kill of the runtime can still leave a tree (ADR 0028, decision 4).
 - Nothing reaches the descendants of a root that already exited.
 - `batch`, `test-slot`, `body-lock`, `harness-check`, and the other `role` operations have no handler for these events.
@@ -85,7 +85,7 @@ Not measured: a second Ctrl+Break, a close during a deferred exit or after a Ctr
 
 1. **No handler.** Rejected. The handler is small, reuses the exit path, and ended the tree in every cff09946 run of the table.
 2. **Cancel first on a close, as on Ctrl+C.** Rejected. Windows ends the process a few seconds after a close, and the graceful cancel has no such bound.
-3. **Abort before the tree end on a close.** Rejected. The abort starts a kill by execa that competes with the tree end.
+3. **Abort before the kill pass on a close.** Rejected. The abort starts a kill by execa that competes with the kill pass.
 4. **A job object.** Rejected in ADR 0028 for its cost.
 5. **A handler for every entry point.** Rejected here. `test-slot` and `body-lock` wrap another command, and `batch` forwards a cancel to its child loops, so each needs its own decision.
 
