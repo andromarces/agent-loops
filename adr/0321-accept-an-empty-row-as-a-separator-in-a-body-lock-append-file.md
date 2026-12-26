@@ -4,11 +4,11 @@
 
 partially-superseded
 
-Superseded by [ADR 0335](0335-leave-out-a-separator-only-when-its-row-does-not-occur-only-before-it.md) in part. The replaced parts are the last two sentences of decision 4, on the alignment and the fewest separators, and the second known limit in Consequences. In force: every other part of decision 4, and every other decision, consequence, and alternative.
+Superseded by [ADR 0335](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md) in part. The replaced parts are the last two sentences of decision 4, on the alignment and the fewest separators, and the second known limit in Consequences. In force: every other part of decision 4, and every other decision, consequence, and alternative.
 
 ## Superseded by
 
-[ADR 0335: Count an empty line as a separator only when its row does not occur only before it](0335-leave-out-a-separator-only-when-its-row-does-not-occur-only-before-it.md) partially supersedes this ADR. The replaced parts are the last two sentences of decision 4, on the alignment and the fewest separators, and the second known limit in Consequences. Every other part of decision 4, and every other decision, consequence, and alternative, stays in force.
+[ADR 0335: Count an empty line after its appended row as a first-read line](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md) partially supersedes this ADR. The replaced parts are the last two sentences of decision 4, on the alignment and the fewest separators, and the second known limit in Consequences. Every other part of decision 4, and every other decision, consequence, and alternative, stays in force.
 
 ## Supersedes
 
@@ -27,7 +27,7 @@ ADR 0271 refuses every empty row of an `--append-file`. The append form also app
 1. **Empty row as separator.** An empty row is accepted when a non-empty row follows it directly. That covers one empty row between two non-empty rows and one empty row before the first non-empty row of the file.
 2. **Remaining refusals.** Two empty rows in a row, an empty row at the end, and a file with only empty rows are usage errors, exit 64, before the lock and before any `gh` call. `--append ""` stays refused under decision 1 of [ADR 0238](0238-add-an-append-mode-to-body-lock.md).
 3. **Write rule.** A separator belongs to the next non-empty row and is written only when that row is written. It is left out when the text directly before it already ends with a blank or whitespace-only line. When every non-empty row is present, the command writes nothing.
-4. **Not an appended line.** A separator is not an appended line. Decisions 4 and 5 of ADR 0238, which append only missing lines and verify every appended line, stay in force for every non-empty row. The checks for the lines of the first read are unchanged. To count those lines, the re-read check aligns the re-read with the written lines by their longest common subsequence. Among the longest alignments it takes the one with the fewest separators, and it leaves the separators of that alignment out of the count of empty lines. _The last two sentences, on the alignment and the fewest separators, are superseded by [ADR 0335](0335-leave-out-a-separator-only-when-its-row-does-not-occur-only-before-it.md)._
+4. **Not an appended line.** A separator is not an appended line. Decisions 4 and 5 of ADR 0238, which append only missing lines and verify every appended line, stay in force for every non-empty row. The checks for the lines of the first read are unchanged. To count those lines, the re-read check aligns the re-read with the written lines by their longest common subsequence. Among the longest alignments it takes the one with the fewest separators, and it leaves the separators of that alignment out of the count of empty lines. _The last two sentences, on the alignment and the fewest separators, are superseded by [ADR 0335](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md)._
 5. **Worker rule and reference.** The worker rule, the shared-tracking reference, `body-lock --help`, and the body-lock reference state that an empty row gives a blank line.
 
 ## Consequences
@@ -35,7 +35,7 @@ ADR 0271 refuses every empty row of an `--append-file`. The append form also app
 - One append adds a new section with a blank line before and after its heading.
 - A partial retry writes only the missing rows and their own separators.
 - **Known limit:** the re-read check compares non-empty appended rows. A restore re-adds a missing appended row and may leave out its separator.
-- **Known limit:** some re-reads fit both the loss of a separator and the loss of a first-read blank line with the same bytes. No check can tell them apart, so the empty line counts as the first-read line. _This known limit is superseded by [ADR 0335](0335-leave-out-a-separator-only-when-its-row-does-not-occur-only-before-it.md)._
+- **Known limit:** some re-reads fit both the loss of a separator and the loss of a first-read blank line with the same bytes. No check can tell them apart, so the empty line counts as the first-read line. _This known limit is superseded by [ADR 0335](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md)._
 
 ## Alternatives
 

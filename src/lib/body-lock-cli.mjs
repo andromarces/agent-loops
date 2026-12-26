@@ -346,9 +346,9 @@ function bodyLineEnding(body) {
 /**
  * The number of appended separators that a re-read still holds. A separator is an empty line of
  * `written` at or after index `firstAdded`, and its row is the next line of `written`. The re-read
- * is aligned with `written` by their longest common subsequence, where a separator cannot match an
- * empty line when its row occurs in the re-read only before that line. Among the longest alignments
- * the one with the fewest separators counts.
+ * is aligned with `written` by their longest common subsequence, and among the longest alignments
+ * the one with the fewest separators counts. A separator cannot match an empty line that follows
+ * every copy of its row and every line that `written` lacks: a restore writes only at the end.
  */
 function survivingSeparators(written, firstAdded, reread) {
   const isSeparator = (line, index) => index >= firstAdded && line === "";
@@ -356,6 +356,8 @@ function survivingSeparators(written, firstAdded, reread) {
   const unchanged =
     written.length === reread.length && written.every((line, index) => line === reread[index]);
   if (total === 0 || unchanged) return total;
+  const known = new Set(written);
+  const lastForeign = reread.findLastIndex((line) => !known.has(line));
   // A match scores `weight`, a separator match one less. `weight` exceeds the number of separators,
   // so the best score is matches * weight - separator matches.
   const weight = total + 1;
@@ -368,8 +370,8 @@ function survivingSeparators(written, firstAdded, reread) {
     let diagonal = 0;
     for (let j = 1; j <= reread.length; j++) {
       const above = best[j];
-      const rowBefore = rowAt !== -1 && rowAt < j - 1;
-      const matched = line === reread[j - 1] && !rowBefore ? diagonal + score : 0;
+      const restoredSpot = rowAt !== -1 && j - 1 > Math.max(rowAt, lastForeign);
+      const matched = line === reread[j - 1] && !restoredSpot ? diagonal + score : 0;
       best[j] = Math.max(above, best[j - 1], matched);
       diagonal = above;
     }

@@ -249,10 +249,10 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0316 — [Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md) — partially-superseded — Partially superseded by [ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md).
 - 0317 — [Refuse later turns after a startup file change on policy runs](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md) — accepted
 - 0318 — [Require Git 2.36.0 and name it when the work tree list refuses -z](0318-require-git-2-36-and-name-it-when-worktree-list-refuses-z.md) — accepted
-- 0321 — [Accept an empty row as a separator in a body-lock append file](0321-accept-an-empty-row-as-a-separator-in-a-body-lock-append-file.md) — partially-superseded — Partially superseded by [ADR 0335](0335-leave-out-a-separator-only-when-its-row-does-not-occur-only-before-it.md).
+- 0321 — [Accept an empty row as a separator in a body-lock append file](0321-accept-an-empty-row-as-a-separator-in-a-body-lock-append-file.md) — partially-superseded — Partially superseded by [ADR 0335](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md).
 - 0322 — [Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md) — accepted
 - 0323 — [State the bound of an open-ended finding class at its first valid reject](0323-state-the-bound-of-an-open-ended-finding-class.md) — partially-superseded — Partially superseded by [ADR 0325](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md).
 - 0324 — [Record the PID namespace when the start ticks cannot be read](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) — accepted
 - 0325 — [Give a replaced headless conversation the latest worker report](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md) — accepted
 - 0326 — [Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md) — accepted
-- 0335 — [Count an empty line as a separator only when its row does not occur only before it](0335-leave-out-a-separator-only-when-its-row-does-not-occur-only-before-it.md) — accepted
+- 0335 — [Count an empty line after its appended row as a first-read line](0335-count-an-empty-line-after-its-appended-row-as-a-first-read-line.md) — accepted

@@ -1,4 +1,4 @@
-# 0335. Count an empty line as a separator only when its row does not occur only before it
+# 0335. Count an empty line after its appended row as a first-read line
 
 ## Status
 
@@ -19,21 +19,23 @@ A restore of the `body-lock` append form adds the missing lines at the end of th
 ## Decision
 
 1. **Written lines.** The re-read check aligns the re-read with the written lines, which are the first-read lines followed by the appended lines. A separator is an appended empty line, and its row is the next written line.
-2. **Row order.** A separator can match an empty line of the re-read only when its row occurs in the re-read after that line, or does not occur in the re-read at all. When the row occurs only before the empty line, the two lines are no match. The row does not have to follow the empty line directly.
+2. **Row order.** A separator cannot match an empty line of the re-read when its row occurs in the re-read, and the empty line stands after every copy of that row and after the last line that the written lines do not hold. In every other case the two empty lines can match. A restore writes only at the end of the body, so no line of another writer follows a restored line in a recheck.
 3. **Count.** The alignment is the longest common subsequence under decision 2. Among the longest alignments the check takes the one with the fewest separators, and it leaves the separators of that alignment out of the count of empty lines.
 4. **Writes.** The append and the restore write the appended lines and the restored lines at the end of the body. The check adds no read and no write.
 
 ## Consequences
 
 - A recheck of a restored body counts a restored blank line after the appended row as the first-read line.
-- A lost blank line is still reported when only an appended separator remains, also when another writer adds a line between the separator and its row.
+- A lost blank line is still reported when the appended lines keep their place after the first-read lines, also with a line of another writer between the separator and its row.
 - **Known limit:** some re-reads fit both the loss of a separator and the loss of a first-read blank line with the same bytes. Between alignments of equal length, the empty line counts as the first-read line.
 - **Known limit:** when a blank line and an appended row are both lost, the restore can write the blank line directly before that row. Those bytes can equal a body where only the separator stayed. So the line counts as the separator, and a recheck reports the first-read line.
+- **Known limit:** when another writer moves the appended row before its separator, the first-read blank line is lost, and no line that the written lines do not hold follows the separator, that separator counts as the first-read line, because the bytes can equal a restored body. This count can apply when another line is lost too.
 
 ## Alternatives
 
 1. **Require the row directly after the empty line.** Not taken. Another writer can insert a line between them, and the separator would then stand in for a lost blank line.
-2. **Change the restore position.** Not taken. A restore would have to place each line inside a body that another writer changed, and it would change the bytes that the command writes.
+2. **Refuse the match whenever the row stands only before the empty line.** Not taken. A line that the written lines do not hold, after the empty line, shows that no restore wrote the empty line. The alternative would drop a report that those bytes allow.
+3. **Change the restore position.** Not taken. A restore would have to place each line inside a body that another writer changed, and it would change the bytes that the command writes.
 
 ## Authors
 

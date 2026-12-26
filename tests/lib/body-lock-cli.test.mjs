@@ -1281,11 +1281,22 @@ test("a restored blank line passes the recheck and a repeated append", async () 
       initial: ["A", "", "B", "", "C"],
       reread: ["A", "## New", "B", "", "C"],
     },
+    {
+      label: "row moved before a lost blank line",
+      initial: ["Intro", "", "Old"],
+      reread: ["## New", "Intro", "Old"],
+    },
+    {
+      label: "two separators",
+      initial: ["Intro", "", "Old"],
+      reread: ["## New", "- new", "Intro", "Old"],
+      lines: ["", "## New", "", "- new"],
+    },
   ];
   for (const eol of ["\n", "\r\n"]) {
-    for (const { label, initial, reread } of cases) {
+    for (const { label, initial, reread, lines = ["", "## New"] } of cases) {
       const name = `${label} ${JSON.stringify(eol)}`;
-      const options = { ...APPEND_OPTIONS, lines: ["", "## New"] };
+      const options = { ...APPEND_OPTIONS, lines };
       const restored = [...reread, ""].map((line) => `${line}${eol}`).join("");
       const first = fakeGh(initial.join(eol), { edits: [() => reread.join(eol)] });
       captureErrors();
@@ -1312,8 +1323,8 @@ test("a restored blank line passes the recheck and a repeated append", async () 
   }
 });
 
-// Usefulness: issue #2592 — an appended separator that stays with its row, or that lost its row,
-// never stands in for a lost blank line, also with another writer's line after it.
+// Usefulness: issue #2592 — a lost blank line is reported while its separator stays before its row,
+// loses its row, or has a line of another writer after it.
 test("a lost blank line is reported when only an appended separator remains", async () => {
   const short = ["Intro", "", "Old"];
   const long = ["A", "", "B", "", "C"];
@@ -1343,6 +1354,12 @@ test("a lost blank line is reported when only an appended separator remains", as
       reread: ["Intro", "Old", "", "## New", ""],
     },
     { label: "row moved up", initial: short, reread: ["Intro", "", "## New", "Old"] },
+    {
+      label: "row moved up, another line at the end",
+      initial: short,
+      reread: ["Intro", "## New", "Old", "", "theirs"],
+      lost: [2],
+    },
   ];
   for (const eol of ["\n", "\r\n"]) {
     for (const { label, initial, reread, lost = [], rows = [] } of cases) {
