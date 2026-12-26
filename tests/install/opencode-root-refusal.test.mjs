@@ -43,7 +43,7 @@ const tempDir = async () => realpath(await trackedTempDir("agent-loop-opencode-r
 async function packageRoot(name) {
   if (WINDOWS) return PACKAGE_ROOT;
   const root = join(await tempDir(), name);
-  await populateStore(root);
+  await populateStore(root, [], join(root, "node_modules"));
   return root;
 }
 
