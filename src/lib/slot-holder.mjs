@@ -6,15 +6,20 @@ import { redactAndClean, redactEnvSecrets } from "./redact.mjs";
 
 const MAX_COMMAND_CHARS = 200;
 
-// The inline assignments that lose their value: `NAME=value` or `NAME+=value`, where the character
-// before NAME is not a letter, a digit, `_`, `-`, or `.`, and PowerShell `$env:NAME = value`. An
-// assignment that a file, an expansion, or program code builds does not count, because the text
-// alone cannot identify it.
-const ASSIGNMENT =
-  /\$[Ee][Nn][Vv]:[A-Za-z_]\w*[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=/gu;
-// A PowerShell `$env:` assignment over several words: quotes and escapes can stand before its `=`.
+// A braced PowerShell `env:` name after its `$`. It holds no brace, so a scan stops at the next one.
+const BRACED_ENV = String.raw`\{[Ee][Nn][Vv]:[A-Za-z_][^{}=\r\n]*\}`;
+const ENV_NAME = String.raw`(?:[Ee][Nn][Vv]:[A-Za-z_]\w*|${BRACED_ENV})`;
+// The inline assignments that lose their value are `NAME=value` and `NAME+=value`, where no letter,
+// digit, `_`, `-`, or `.` stands before NAME. PowerShell `$env:NAME = value` and
+// `${env:NAME} = value` count too. An assignment that a file, an expansion, or program code builds
+// does not count, because the text alone cannot identify it.
+const ASSIGNMENT = new RegExp(
+  String.raw`\$${ENV_NAME}[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=`,
+  "gu",
+);
+// A PowerShell env assignment over several words: quotes and escapes can stand before its `=`.
 // `NO_VALUE` follows the name in a word with no value. A pair of quotes is a value.
-const SPLIT_ASSIGNMENT = /(\$env:[A-Za-z_]\w*)[\s"'\\`]*\+?=[^\S\r\n]*/gi;
+const SPLIT_ASSIGNMENT = new RegExp(String.raw`(\$${ENV_NAME})[\s"'\\\x60]*\+?=[^\S\r\n]*`, "g");
 const NO_VALUE = /^[\s"'\\`]*(?:\+?=[\s"'\\`]*)?$/;
 const EMPTY_STRING = /(["'])[\s\\`]*\1/;
 // Each shell family: its names, its command flag, a flag of its own, and the options that take one
@@ -40,11 +45,17 @@ const SHELLS = [
 ].map((shell) => ({ ...shell, name: new RegExp(`^(?:${shell.names})(?:\\.exe)?$`, "i") }));
 // A shell name in a shell text, a path or a quoted path included.
 const SHELL_IN_TEXT = new RegExp(
-  `(?<![^\\s"'\\\\/;&|(])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)["']?(?=\\s)`,
+  `(?<![^\\s"'\\\\/;&|(])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)(?:\\\\?["'])?(?=\\s)`,
   "gi",
 );
-// The next word of a shell text, quoted parts included. An operator or a lone quote is its own word.
-const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
+// The next word of a shell text, quoted parts and braced names included. An operator or a lone
+// quote is its own word.
+const WORD = new RegExp(
+  String.raw`\s*((?:"[^"]*"|'[^']*'|\$${BRACED_ENV}|\$|[^\s"';&|<>()$]+)+|\S)`,
+  "gy",
+);
+// A word in quotes or in escaped quotes. The second group is its text.
+const QUOTED_WORD = /^(\\?["'])([^]*)\1$/;
 const SPACE = /\s+/y;
 const SET_PREFIX = /(?:^|[\s&|()@"'])set\s+$/i;
 const PREFIX_CHARS = 200;
@@ -57,18 +68,19 @@ const before = (text, end) => text.slice(Math.max(0, end - PREFIX_CHARS), end);
 
 const shellOf = (word) => SHELLS.find((shell) => shell.name.test(word.split(/[\\/]/).at(-1)));
 
-// The position of the command flag of `shell` in `words`, the `[position, word]` pairs that follow
-// the shell name, or null. Only options of the shell can stand before that flag. `walked` holds the
-// positions that an earlier call for the same shell passed, so their result is already known.
+// The position of the command flag of `shell` in `words` that follow the shell name, or null. Each
+// entry is `[position, word, name]`: `name` is the word that the flag tests read, and defaults to
+// `word`. Only options of the shell can stand before that flag. `walked` holds the positions that
+// an earlier call for the same shell passed, so their result is already known.
 function commandFlag(shell, words, walked = new Set()) {
   let isValue = false;
-  for (const [at, word] of words) {
+  for (const [at, word, name = word] of words) {
     if (isValue) {
       if (/^[;&|<>()"']$/.test(word)) return null;
       isValue = false;
-    } else if (shell.valued?.test(word)) isValue = true;
-    else if (shell.command.test(word)) return at;
-    else if (!shell.flag.test(word)) return null;
+    } else if (shell.valued?.test(name)) isValue = true;
+    else if (shell.command.test(name)) return at;
+    else if (!shell.flag.test(name)) return null;
     if (!isValue) {
       if (walked.has(at)) return null;
       walked.add(at);
@@ -77,10 +89,14 @@ function commandFlag(shell, words, walked = new Set()) {
   return null;
 }
 
-// The words of a shell text from `from`, each with the position after it.
+// The words of a shell text from `from`, each with the position after it and its text without the
+// quotes around it.
 function* wordsFrom(text, from) {
   WORD.lastIndex = from;
-  for (const match of text.matchAll(WORD)) yield [match.index + match[0].length, match[1]];
+  for (const match of text.matchAll(WORD)) {
+    const [all, word] = match;
+    yield [match.index + all.length, word, word.replace(QUOTED_WORD, "$2")];
+  }
 }
 
 // The positions of a shell text where the script of a known shell starts, each with its shell.
