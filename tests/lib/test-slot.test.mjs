@@ -1247,8 +1247,30 @@ test("the slot record drops a PowerShell value split into several words", async 
     ["pwsh -c '$env:A=' > log", "pwsh -c '$env:A=..."],
     ["pwsh -c '$env:A=' # note", "pwsh -c '$env:A=..."],
     ["pwsh -c '$env:A=' \\\n", "pwsh -c '$env:A=..."],
+    // A shell name in an option value leaves the shell of the script as it is.
+    ...[
+      `pwsh -WorkingDirectory tests/bash -c '$env:APP_MODE=`,
+      `pwsh -wd "C:/repo/tests/sh" -c '$env:A+=`,
+      `pwsh -wd tests/zsh -c '$env:A' '=`,
+      `pwsh.exe -wd tests/cmd /c '$env:A=`,
+    ].map((head) => [`${head}' '"review"; npm test'`, `${head}...`]),
+    ...["--rcfile ./fixtures/pwsh", "--init-file ./fixtures/powershell.exe"].map((option) => {
+      const command = `bash ${option} -i -c 'printf "%s\\n" "$0"' '$env:A' '=' 'demo'`;
+      return [command, command];
+    }),
   ].map(([command, expected]) => [command, null, expected]);
   const vectors = [
+    [
+      "bash",
+      ["-c", "pwsh -wd tests/bash -c '$env:A=' 's3c'", "tail"],
+      `bash -c "pwsh -wd tests/bash -c '$env:A=..."`,
+    ],
+    ["pwsh", ["-wd", "tests/bash", "-c", "$env:A=", "s3c"], 'pwsh -wd tests/bash -c "$env:A= ..."'],
+    [
+      "bash",
+      ["--rcfile", "./fixtures/pwsh", "-i", "-c", "echo $0", "$env:A", "=", "demo"],
+      'bash --rcfile ./fixtures/pwsh -i -c "echo $0" $env:A = demo',
+    ],
     ["pwsh", ["-c", "$env:A+=", "s3c"], 'pwsh -c "$env:A+= ..."'],
     ["bash", ["-c", "pwsh -Command '$env:A=' 's3c'"], 'bash -c "pwsh -Command \'$env:A=..."'],
     ["bash", ["-c", "pwsh -c '$env:A' '=' 's3c'", "r3t"], "bash -c \"pwsh -c '$env:A' '=...\""],

@@ -93,7 +93,8 @@ function scriptStarts(text) {
     const flagEnd = commandFlag(shell, wordsFrom(text, from), walked.get(shell));
     if (flagEnd === null) continue;
     SPACE.lastIndex = flagEnd;
-    if (SPACE.test(text)) starts.set(SPACE.lastIndex, shell);
+    // A shell name in an option value reaches the same script, so the first shell keeps it.
+    if (SPACE.test(text) && !starts.has(SPACE.lastIndex)) starts.set(SPACE.lastIndex, shell);
   }
   return starts;
 }
@@ -350,7 +351,7 @@ function vectorScripts(words) {
     const shell = shellOf(word);
     if (!shell) continue;
     const flag = commandFlag(shell, words.slice(at + 1).entries());
-    if (flag !== null) scripts.set(at + flag + 2, shell);
+    if (flag !== null && !scripts.has(at + flag + 2)) scripts.set(at + flag + 2, shell);
   }
   return scripts;
 }
