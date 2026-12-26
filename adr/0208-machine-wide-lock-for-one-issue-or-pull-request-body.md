@@ -96,6 +96,10 @@ repository and number instead of a slot table.
   as the test-slot root does.
 - The prompt rule is advisory: a worker that skips the wrapper writes under no lock.
 
+## Live probe (2026-12-27)
+
+On Windows, three concurrent batch workers each added a line to one shared issue body through `body-lock`, and every line stayed with no restore turn. See the [record in ADR 0234](0234-trace-each-body-lock-event-in-a-log-under-the-lock-root.md#live-probe-2026-12-27) (issue #710).
+
 ## Alternatives
 
 1. **Assign each shared body to one owner and fold in the other loops' items from comments.** This

@@ -45,6 +45,22 @@ A stale removal is a normal reclaim after a crashed or killed holder. On macOS `
 - Shared helper callers keep their base result and errors, so batch recovery, remove-state, and test slots are unaffected.
 - The log holds no body or command text, so a trace can be shared without the content of a private body.
 
+## Live probe (2026-12-27)
+
+The trace was checked on a live batch with concurrent workers that edited one issue body (issue #710). Source `2ed5176d`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, gh 2.108.0, agent-loop 0.10.0, Claude Code 2.1.358. Every role requested `haiku`. The transcripts record `claude-haiku-5-5` for the workers and `claude-sonnet-5-6` for the orchestrators and reviewers. The times are 2026-12-26 18:35 to 18:40 UTC.
+
+- Setup: one `batch start` with three task items and `--loops 3` on the private repository `andromarces/agent-loops-live-tests`. Each task added one line to the body of issue 68 there and named no `body-lock` command. The lock root was the empty directory `<probe>/locks-batch`, set with `AGENT_LOOP_BODY_LOCKS_ROOT`. Exit 0, three loops `succeeded`. The three worker sessions overlapped from 18:36:04.977 to 18:36:25.442.
+- Each worker ran `<node> <repo>/src/cli.mjs body-lock --repo andromarces/agent-loops-live-tests --number 68 --append-file <path> --kind issue`, the append form that its prompt rendered (one worker put `--kind issue` first). No other command in the recorded sessions wrote the body.
+- `<lock hash>.events.log` held nine lines, three each of `acquired`, `releasing`, and `released`, and no other event. Times of 2026-12-26, with the pid and the nonce prefix:
+  - 73892 `d987786b`: `acquired` 18:36:11.894, `releasing` 18:36:15.562, `released` 18:36:15.566.
+  - 81740 `370546cb`: `acquired` 18:36:17.135, `releasing` 18:36:23.247, `released` 18:36:23.251.
+  - 92600 `3eb537fe`: `acquired` 18:36:26.556, `releasing` 18:36:38.524, `released` 18:36:38.528.
+- Each `acquired` followed the previous `releasing`. The log stayed after the batch ended, and no `.1` file existed.
+- The issue edit history held three edits. Each added one of the three lines inside one lock interval, removed no line, and left no duplicate line. No worker output named a restore.
+- The third worker printed `waiting for the body lock` and then `removing stale body lock (dead pid 81740)`. The log holds `releasing` and `released` lines for that pid and no `stale-owner-removing` line, so it records no stale removal. `state-lock.mjs` prints that warning before it confirms the lock file content under the removal claim.
+- Controls: an order and pairing check of the log passed. It failed on a copy with the second `acquired` line moved before the first `releasing` line, and on a copy with one `releasing` line removed. On issue 69 of the same repository, two read, wait, and write edits with a separate lock root each had overlapping intervals and kept only the second line. With one shared lock root, the intervals did not overlap and both lines stayed. Every writer exited 0.
+- Attempts: one batch run and one control run. Two evidence script runs were repeated: one read a directory that is not a batch, and one secret scan matched the letters `sk-` inside the word `task-`.
+
 ## Alternatives
 
 1. **Write the event to the batch loop transcript.** Not taken. The transcript of a loop holds the events of that loop only, so correlating two loops needs a join after the run, and a body-lock call started by hand has no transcript.
