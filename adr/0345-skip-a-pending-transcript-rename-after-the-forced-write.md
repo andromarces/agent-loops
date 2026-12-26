@@ -23,7 +23,7 @@ A second SIGINT, a Ctrl+Break, and a console close write the headless transcript
 
 1. The transcript writer owns the coordination. The forced write sets a flag before it writes.
 2. An asynchronous transcript write keeps its asynchronous temp-file write. Before each rename attempt, the first and each retry, it checks the flag and renames synchronously in the same tick. One thread runs both, so the rename is complete before the forced write or never starts.
-3. A skipped write removes its temp file on a best-effort basis: a removal that fails with `EPERM`, `EACCES`, or `EBUSY` is retried once, and the file then stays. A skip is not a write failure, with or without `strict`, and it changes no session record.
+3. A skipped write removes its temp file on a best-effort basis. A skip is not a write failure, with or without `strict`, and it changes no session record.
 4. The retry codes, the retry delays, and the symlink resolution stay. The forced write stays synchronous, with no wait and no retry.
 5. Every other caller of `writeFileAtomic` keeps the asynchronous rename.
 
