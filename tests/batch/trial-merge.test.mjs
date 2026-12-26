@@ -11,7 +11,6 @@ import {
   trialMergePlanOf,
   trialMergeSkippedGroupsOf,
 } from "../../src/batch/trial-merge.mjs";
-import { execBounded } from "../../src/lib/exec.mjs";
 
 const PASS = 'node -e "process.exit(0)"';
 const FAIL = 'node -e "process.exit(1)"';
@@ -234,6 +233,8 @@ test("a timed-out FETCH_HEAD read fails that pull request and merges the next", 
   const { main, base, heads } = await trialRepo();
   const root = await workTreeRoot();
   const warnings = vi.spyOn(console, "error").mockImplementation(() => {});
+  // The head reads run in the merge order.
+  const reads = [11, 12];
   try {
     const result = await trialMergeGroupsOf({
       groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
@@ -244,9 +245,9 @@ test("a timed-out FETCH_HEAD read fails that pull request and merges the next", 
       testCmd: PASS,
       testCmdTimeout: 60,
       deps: {
-        fetchHeadRunner: async (command, args, options) => {
-          const read = await execBounded(command, args, options);
-          return read.stdout.trim() === heads.get(11) ? { ...read, timedOut: true } : read;
+        fetchHeadRunner: async () => {
+          const pr = reads.shift();
+          return { exitCode: 0, stdout: heads.get(pr), stderr: "", timedOut: pr === 11 };
         },
       },
     });

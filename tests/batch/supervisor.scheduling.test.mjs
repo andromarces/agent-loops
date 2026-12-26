@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
@@ -6,7 +6,6 @@ import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/
 import { resumeBatch } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
-import { execBounded } from "../../src/lib/exec.mjs";
 import {
   BODY,
   batchRepo,
@@ -68,9 +67,10 @@ test("a timed-out base commit read fails the loop and spawns no child", async ()
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);
   const child = childDouble();
-  const runner = async (command, args, options) => {
-    const result = await execBounded(command, args, options);
-    return args[0] === "rev-parse" ? { ...result, timedOut: true } : result;
+  const runner = async (command, args) => {
+    if (args[0] === "worktree") await mkdir(args.at(-2));
+    const timedOut = args[0] === "rev-parse";
+    return { exitCode: 0, stdout: "a".repeat(40), stderr: "", timedOut };
   };
   try {
     const { exitCode, summary } = await runBatch({

@@ -17,7 +17,6 @@ import {
   removeDirectoryTree,
   removeDirectoryWithoutLinks,
 } from "../../src/batch/git.mjs";
-import { execBounded } from "../../src/lib/exec.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -638,16 +637,18 @@ test.each([
 // Usefulness: issue #2591 fails a work tree creation on a timed-out base commit read, also one that
 // reports exit 0 with a commit id, and keeps the nonzero-exit error and the good result.
 test("a loop work tree takes its base commit only from a read that did not fail", async () => {
-  const repo = await copySeed(seedRepo);
   const root = await mkdtemp(join(tmpdir(), "batch-loop-work-"));
   scenarioDirs.push(root);
-  const create = (name, override = {}) =>
+  const commit = "a".repeat(40);
+  const create = (name, read = {}) =>
     createLoopWorkTree(
-      { repo, base: "main", workTree: join(root, name), branch: `loop-${name}` },
+      { repo: root, base: "main", workTree: join(root, name), branch: `loop-${name}` },
       {
-        runner: async (command, args, options) => {
-          const result = await execBounded(command, args, options);
-          return args[0] === "rev-parse" ? { ...result, ...override } : result;
+        runner: async (command, args) => {
+          const result = { exitCode: 0, stdout: commit, stderr: "", timedOut: false };
+          if (args[0] === "rev-parse") return { ...result, ...read };
+          await mkdir(args.at(-2));
+          return result;
         },
       },
     );
@@ -660,5 +661,5 @@ test("a loop work tree takes its base commit only from a read that did not fail"
   await expect(
     create("nonzero", { timedOut: true, exitCode: 128, stderr: "fatal: injected" }),
   ).rejects.toMatchObject({ message: "git rev-parse failed: fatal: injected", exitCode: 128 });
-  expect((await create("good")).base).toBe(mainHead);
+  expect((await create("good")).base).toBe(commit);
 });
