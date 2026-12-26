@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { removePath } from "../fs-helpers.mjs";
-import { pollUntil } from "../wait-helpers.mjs";
+import { pollUntil, within } from "../wait-helpers.mjs";
 import {
   batchRepo,
   childDouble,
@@ -72,24 +72,34 @@ describe("bounded batch reads", () => {
   });
 
   // Runs one batch with a held child and calls `during` while that child runs. `holdSpawn` calls it
-  // while the child is still in its spawn, until `release` runs. The `finally` ends the batch also
-  // after a failed assertion.
-  const runWithHeldChild = async (name, platform, during, { holdSpawn = false, batch } = {}) => {
+  // while the child is still in its spawn, until `release` runs. A live child that gets a cancel
+  // runs the `canceled` double, which writes its transcript, and then ends. The `finally` also ends
+  // the batch after a failed assertion, and waits for the child to settle.
+  const runWithHeldChild = async (name, platform, during, options = {}) => {
+    const { holdSpawn = false, batch, canceled } = options;
     const one = batch ?? { ...prepared, id: newBatchId() };
     const stops = [];
     const exited = deferred();
+    const settled = deferred();
     const spawnGate = deferred();
     let spawning = false;
     if (!holdSpawn) spawnGate.resolve();
-    const spawn = async () => {
+    const spawn = async (launch) => {
       spawning = true;
       await spawnGate.promise;
+      let dead = false;
       return {
         pid: process.pid,
         startTime: null,
         done: exited.promise,
-        kill: (signal) => stops.push(signal),
+        kill: (signal) => {
+          stops.push(signal);
+          // A child that a hard kill ended writes no transcript.
+          if (dead || canceled === undefined) return;
+          void canceled.spawn(launch).then(() => exited.resolve({ exitCode: 130 }));
+        },
         hardKill: () => {
+          dead = true;
           stops.push("SIGKILL");
           exited.resolve({ exitCode: 130 });
         },
@@ -103,8 +113,18 @@ describe("bounded batch reads", () => {
       prepared: one,
       runsRoot,
       gh: fakeGh(),
-      deps: { ...fakeGitDeps, notifier: noNotify, spawn, platform },
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        platform,
+        unlinkLoopLock: async (release) => {
+          await release();
+          settled.resolve();
+        },
+      },
     });
+    let unsettled = null;
     try {
       // The child is registered before its PID checkpoint is written.
       await pollUntil(
@@ -126,7 +146,12 @@ describe("bounded batch reads", () => {
       exited.resolve({ exitCode: 0 });
       // The assertion error of `during` stays the failure of the test.
       await run.catch(() => {});
+      // A hard stop returns `run` before the child settles. The loop lock release ends that work.
+      await within(settled.promise, 10_000, "the child settlement").catch((err) => {
+        unsettled = err;
+      });
     }
+    expect(unsettled).toBeNull();
     expect(added()).toEqual([]);
     return run;
   };
@@ -155,38 +180,34 @@ describe("bounded batch reads", () => {
     expect(summary.status).toBe("interrupted");
   });
 
-  // Usefulness: issue #2664, a child still in its spawn at a close is ended when it registers.
-  test("a close during a child spawn hard-kills that child when it registers", async () => {
+  // Usefulness: issue #2664, a late child at a close gets a graceful cancel, so a resume works.
+  test("a close during a child spawn cancels the late child and a resume continues it", async () => {
+    const one = { ...prepared, id: newBatchId() };
+    let sent;
     const { exitCode, summary } = await runWithHeldChild(
       "close-spawn",
       "win32",
       async (stops, { close, release }) => {
+        sent = stops;
         close();
         expect(stops).toEqual([]);
         release();
         await pollUntil(() => (stops.length > 0 ? true : undefined), 10_000);
-        expect(stops[0]).toBe("SIGKILL");
       },
-      { holdSpawn: true },
+      { holdSpawn: true, batch: one, canceled: childDouble({ exitCode: 130 }) },
     );
     expect(exitCode).toBe(130);
     expect(summary.status).toBe("interrupted");
-  });
-
-  // Usefulness: issue #2664, one press during a spawn keeps the graceful cancel of that child.
-  test("one SIGBREAK during a child spawn cancels that child with no hard kill", async () => {
-    const { exitCode } = await runWithHeldChild(
-      "break-spawn",
-      "win32",
-      async (stops, { release }) => {
-        process.emit("SIGBREAK");
-        release();
-        await pollUntil(() => (stops.length > 0 ? true : undefined), 10_000);
-        expect(stops).toEqual(["SIGINT"]);
-      },
-      { holdSpawn: true },
-    );
-    expect(exitCode).toBe(130);
+    const next = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...one, resume: true },
+      runsRoot: runsRootFor("close-spawn"),
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: next.spawn, installSignal: false },
+    });
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
+    expect(next.calls[0].args).toContain("--continue-from");
+    expect(sent).toEqual(["SIGINT"]);
   });
 
   // Usefulness: issue #2664, a console close ends a resumed batch as it ends a started one.

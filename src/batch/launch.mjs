@@ -85,9 +85,9 @@ function clearUndeclared(pr) {
 
 /**
  * The loop launch of one batch. `loops`, `slots`, `waiting`, `children`, and `active` belong to the
- * running batch. `isStopped` reads its interruption state, `isHardStopped` reads its second
- * interrupt, and `setPausedReason` records a batch-wide pause. `finishSuccess`, `continueLoop`,
- * `markNeedsOwner`, and `settleChild` hand a decided loop back to the run.
+ * running batch. `isStopped` reads its interruption state and `setPausedReason` records a batch-wide
+ * pause. `finishSuccess`, `continueLoop`, `markNeedsOwner`, and `settleChild` hand a decided loop
+ * back to the run.
  */
 export function createLoopLauncher({
   runsRoot,
@@ -103,7 +103,6 @@ export function createLoopLauncher({
   active,
   signal,
   isStopped,
-  isHardStopped,
   changeLoop,
   notify,
   planTree,
@@ -852,8 +851,6 @@ export function createLoopLauncher({
     // charged, the transcript is read, and the claim is released only after the child exits.
     children.set(issue, child);
     slots.add(issue);
-    // A second interrupt during the spawn found no child to end (ADR 0366).
-    if (isHardStopped()) child.hardKill?.();
     await flushControl(issue, { controlsOnly: true });
     if (isStopped()) child.kill?.("SIGINT");
     await changeLoop(issue, {

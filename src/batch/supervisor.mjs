@@ -571,8 +571,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
   const onExternalAbort = () => interrupt(deps.signal.reason);
   // A console close leaves a few seconds, so it acts as both SIGINT presses at once. The second
-  // press ends each registered child tree before it returns. The launcher ends a child that is
-  // still in its spawn when it registers it (ADR 0366).
+  // press makes one synchronous, bounded kill attempt per registered child tree. A child still in
+  // its spawn gets the cooperative cancel when it registers (ADR 0366).
   const onConsoleClose = () => {
     onSigInt();
     onSigInt();
@@ -2570,7 +2570,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     active,
     signal: controller.signal,
     isStopped: () => interrupted || hard,
-    isHardStopped: () => hard,
     changeLoop,
     notify: sendNotification,
     planTree,
