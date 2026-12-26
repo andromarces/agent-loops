@@ -1,5 +1,6 @@
 import { open, opendir, readlink, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { isInside } from "../canonical-path.mjs";
 import { errorLine } from "../error-message.mjs";
 import { reportedEntryNames } from "./entry-report.mjs";
@@ -11,8 +12,8 @@ import { withTimeBound } from "../time-bound.mjs";
 // A directory with more entries than this is not read, so the read stays bounded in size. The
 // limit covers every directory read, the store root included.
 const SCAN_LIMIT = 10_000;
-// The whole read ends at this bound. Every file system call checks it before it starts, so no
-// call starts after the bound. The link reads after a turn share it and check the clock too.
+// Time bound of the whole read. The store scan stops when the timer aborts its signal. The link
+// reads after a turn share the bound and check the elapsed time too.
 const READ_BOUND_MS = 5_000;
 // The recorded-store file is read up to this many bytes. A longer file counts as oversized.
 const MAX_CONFIG_BYTES = 1 << 20;
@@ -134,7 +135,7 @@ async function readStore(root, scanLimit, signal) {
  * snapshots of different stores are never compared. A missing store reads as empty. Reads names,
  * sizes, and times only, never store file content. The read has its own time bound and takes no
  * turn signal, so a canceled turn is read too and the read never changes the cancel outcome.
- * `boundMs` ends the read itself: no file system call starts after it.
+ * `boundMs` ends the read itself: the store scan stops when the timer aborts its signal.
  * @param {{ cwd?: string, scanLimit?: number, boundMs?: number }} [options]
  * @returns {Promise<{ root: string, entries: Map<string, string> } | null>}
  */
@@ -167,16 +168,17 @@ export async function snapshotPackageStore({
  * Deletes from `names` each entry of `added` whose link target is proven to lie outside the work
  * tree of `cwd` and every directory of `turnDirs`. Both sides are compared as real paths. An entry
  * that is not proven stays: not a link, a failed read, an unknown work tree root, or the bound.
- * After `deadlineMs` by the clock, no call of these reads starts and no name is deleted.
+ * Each call and each removal here follows a check of the elapsed time and the abort signal.
+ * `deadlineMs` is a `performance.now()` time.
  */
 async function leaveOutOtherProjects(names, added, { root, cwd, turnDirs, deadlineMs }) {
   const late = "read took over the package store bound";
   try {
-    await withTimeBound(deadlineMs - Date.now(), late, ({ signal, stopped }) => {
-      // A busy process runs the timer late, so the clock is read too.
+    await withTimeBound(deadlineMs - performance.now(), late, ({ signal, stopped }) => {
+      // A busy process runs the timer late, so the monotonic clock is read too.
       const check = () => {
         signal.throwIfAborted();
-        if (Date.now() >= deadlineMs) throw new Error(late);
+        if (performance.now() >= deadlineMs) throw new Error(late);
       };
       const read = (async () => {
         check();
@@ -197,8 +199,10 @@ async function leaveOutOtherProjects(names, added, { root, cwd, turnDirs, deadli
             check();
             continue;
           }
-          check();
-          if (own.every((dir) => !isInside(dir, target))) names.delete(name);
+          if (own.every((dir) => !isInside(dir, target))) {
+            check();
+            names.delete(name);
+          }
         }
       })();
       read.catch(() => {});
@@ -228,7 +232,7 @@ export async function changedInPackageStore(
   { cwd = process.cwd(), scanLimit, boundMs = READ_BOUND_MS, turnDirs = null } = {},
 ) {
   if (before === null) return [];
-  const deadlineMs = Date.now() + boundMs;
+  const deadlineMs = performance.now() + boundMs;
   const after = await snapshotPackageStore({ cwd, scanLimit, boundMs });
   if (after === null || after.root !== before.root) return [];
   const names = new Set();

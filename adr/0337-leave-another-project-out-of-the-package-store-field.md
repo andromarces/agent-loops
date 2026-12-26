@@ -19,15 +19,15 @@ No ADR states the content of the field. [ADR 0257](0257-move-rare-field-format-a
 1. **Left-out entry.** The field leaves out a new `<version>/projects/<name>` entry only when the entry is a readable link, its target resolves to a real path, and that path is outside both the work tree of the run and every private temporary directory of the turn. The filter runs before the sort and the cap of 20.
 2. **Real paths.** The target is the `realpath` of the entry, not a text resolve of the link, because pnpm writes relative links on POSIX. The work tree is the `realpath` of the Git work tree root of `cwd`. A private directory is the real parent and the name that its creation record holds, because the directory is usually gone at the read. The filter compares with the Git root, so an install at the root stays reported when `cwd` records the store.
 3. **Unknown keeps the entry.** The entry stays when it is not a link, the link read or a `realpath` fails, the work tree root cannot be read, or a child call of the turn has no usable directory record.
-4. **Other entries.** A changed or vanished `projects/` entry, and every `links/`, `index.db`, and other entry, stays reported.
-5. **Bound.** One `readlink` for each new `projects/` entry. The link reads share the one 5-second deadline of the post-turn store read and check it by the clock and the abort signal before each call and each removal. After it, no call of the link reads starts and no name is left out, so an entry not yet proven outside stays. The store scan stops on its timer only.
+4. **Other entries.** Entries under `projects/` and `links/` are compared by name. A new or vanished `links/` entry, a vanished `projects/` entry, and a new, changed, or vanished `index.db` stay reported.
+5. **Bound.** One `readlink` for each new `projects/` entry. The link reads share the one 5-second bound of the post-turn store read. Each call and each removal of the link reads follows a check of the elapsed time and the abort signal. A failed check stops the link reads, so an entry not yet proven outside stays. The store scan stops when the timer aborts its signal.
 6. **Worker turns** carry no field.
 
 ## Consequences
 
-- An install in another work tree adds no `projects/` name. A `links/` or `index.db` change of the same install is named.
+- An install in another work tree adds no `projects/` name. A new `links/` entry or an `index.db` change of the same install is named.
 - A target that no longer exists stays reported, also when it was the directory of another loop.
-- An install by the reviewer into a third place, outside both the work tree and the turn directories, adds no `projects/` name. Its `links/` and `index.db` changes are named.
+- An install by the reviewer into a third place, outside both the work tree and the turn directories, adds no `projects/` name. Its new `links/` entries and `index.db` changes are named.
 - The runtime reads link targets of new `projects/` entries. It reads no file content of the store.
 - The parent rule for its own dependency install applies to an entry that stays.
 - The store is found only from `node_modules/.modules.yaml` directly below `cwd`. A run that starts in a directory without that file carries no field.

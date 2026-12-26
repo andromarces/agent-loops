@@ -1,11 +1,13 @@
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { removePath } from "../../fs-helpers.mjs";
 
 // `linkReads` lists the calls of the `projects/` link step, and `inflight` holds their promises.
-// `stall` moves the fake clock inside one call, and `refuse` makes one call fail.
+// `stall` moves the clocks inside one call, and `refuse` makes one call fail. `monotonicMs` is the
+// time that `performance.now` returns in a case that fakes it.
 const calls = vi.hoisted(() => ({
   count: 0,
   dirReads: 0,
@@ -14,14 +16,16 @@ const calls = vi.hoisted(() => ({
   inflight: [],
   stall: null,
   refuse: null,
+  monotonicMs: 0,
 }));
-// Moves the fake clock by the stall. `timerPending` moves the clock only, so the call settles past
-// the deadline before the timer callback runs.
+// Moves the monotonic clock by the stall, and the wall clock by `wallMs`. `timerPending` runs no
+// timer, so the call settles past the deadline before the timer callback runs.
 const passTime = vi.hoisted(() => async () => {
   const { vi: clock } = await import("vite-plus/test");
-  const { ms, timerPending } = calls.stall;
-  if (timerPending) clock.setSystemTime(Date.now() + ms);
-  else await clock.advanceTimersByTimeAsync(ms);
+  const { ms, timerPending, wallMs = ms } = calls.stall;
+  calls.monotonicMs += ms;
+  clock.setSystemTime(Date.now() + wallMs);
+  if (!timerPending) await clock.advanceTimersByTimeAsync(ms);
 });
 // Records the call at its start, then runs it after its stall.
 const linkCall = vi.hoisted(() => (key, run) => {
@@ -37,6 +41,17 @@ const linkCall = vi.hoisted(() => (key, run) => {
 vi.mock("../../../src/lib/snapshot.mjs", () => ({
   workTreeRoot: (cwd) => linkCall("root tree", () => cwd),
 }));
+// A stall keyed `compare` passes the deadline inside the containment comparison of an entry.
+vi.mock("../../../src/lib/canonical-path.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    isInside: (parent, child) => {
+      if (calls.stall?.keys.includes("compare")) calls.monotonicMs += calls.stall.ms;
+      return real.isInside(parent, child);
+    },
+  };
+});
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal();
   const slow = async (path) => {
@@ -114,6 +129,7 @@ afterEach(async () => {
   calls.slowPath = null;
   calls.stall = null;
   calls.refuse = null;
+  vi.restoreAllMocks();
   vi.useRealTimers();
   await removePath(store);
   await removePath(cwd);
@@ -188,6 +204,8 @@ async function changedProjects(stall = null) {
     calls.linkReads.length = 0;
     calls.inflight.length = 0;
     calls.stall = stall;
+    calls.monotonicMs = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => calls.monotonicMs);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const names = await changedInPackageStore(before, { cwd, turnDirs: [] });
     await settleLinkCalls();
@@ -228,6 +246,27 @@ describe.each([
     expect(await changedProjects({ keys: [key], ms: 6_000, timerPending })).toEqual(expected);
     expect(calls.linkReads).toEqual(reads);
   });
+});
+
+// Usefulness: verifies the deadline is monotonic: a wall clock that steps back does not extend the
+// budget, so no later call starts and no name is left out.
+test.each([
+  ["readlink a", [...ROOT, "readlink a"]],
+  ["realpath a", FIRST],
+])("a wall clock that steps back during %s does not extend the budget", async (key, reads) => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const stall = { keys: [key], ms: 6_000, wallMs: -60_000, timerPending: true };
+  expect(await changedProjects(stall)).toEqual(BOTH);
+  expect(calls.linkReads).toEqual(reads);
+});
+
+// Usefulness: verifies the deadline is checked between the comparison and the removal, so a
+// deadline that passes in the comparison removes no name.
+test("a deadline that passes in the comparison removes no name", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const stall = { keys: ["compare"], ms: 6_000, timerPending: true };
+  expect(await changedProjects(stall)).toEqual(BOTH);
+  expect(calls.linkReads).toEqual(FIRST);
 });
 
 // Usefulness: verifies no call of the link step starts when the store read itself settles after the

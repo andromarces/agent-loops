@@ -526,9 +526,9 @@ describe("a new projects/ link", () => {
     expect(names).toEqual(["v11/projects/gone", "v11/projects/plain"]);
   });
 
-  // Usefulness: verifies #2577 — a `links/`, `index.db`, or vanished entry stays named beside a
-  // left-out entry.
-  test("leaves the other changed entries reported", async () => {
+  // Usefulness: verifies #2577 — a new `links/` entry, a vanished `projects/` entry, and `index.db`
+  // stay named beside a left-out entry.
+  test("leaves a new links/ entry, a vanished entry, and index.db reported", async () => {
     await project(other, "old");
     const names = await changedBy(async () => {
       await removePath(join(store, "v11", "projects", "old"));
