@@ -38,6 +38,44 @@ The session records of ADR 0033, decision 8, need no change. A record counts onl
 - known-limit: while a transcript rename stalls in the OS, the event loop is blocked. The handling of a SIGINT, a Ctrl+Break, or a console close, with its kill pass, and the 5 s fallback exit of [ADR 0036](0036-bound-every-snapshot-path-read-and-end-the-evidence-snapshot-on-a-second-cancel.md) wait until that rename returns. On a console close, Windows can end the runtime first. For a stalled rename only, this qualifies decision 4 of ADR 0339 (the forced steps run at once) and the fallback of ADR 0036, decision 4. ADR 0033, decision 7, already accepts an unbounded stall of the forced write.
 - Runs that share one transcript path still have no write coordination.
 
+## Windows probe of a pending write (2026-12-26)
+
+UTC date. Item "Forced transcript write against a pending write (live)" of [issue #709](https://github.com/andromarces/agent-loops/issues/709). Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, Git 2.56.1.windows.2, Python 3.14.3 (probe driver), product commit 2ed5176d.
+
+Method:
+
+- The headless command, `node src/cli.mjs --mode work-first --transcript <dir>/t.json`, ran with a scripted stand-in for the `claude` CLI and a transcript outside the work tree. Each run had its own `conhost.exe` window. Before the first event, the console process list held only the CLI, the launcher, and the driver.
+- To hold a write pending, the driver opened the transcript with read and write sharing and no delete sharing, so each rename failed and the write waited between retries. About 250 ms after the temp file of the write appeared, the driver released the handle and sent the event. The retry delays add to 385 ms, so the last rename attempt is never earlier than that.
+- A run is valid when the events under test were sent less than 385 ms after the temp file was created and that temp file stayed beside the transcript. The leftover file shows that its rename never ran.
+- Final write: a first Ctrl+C or Ctrl+Break started the cancel, the handle held the final write, which holds `exitCode` 130, and the second event was sent in the window. For the close case, the first event was Ctrl+C.
+- Worker session write: the handle held the write of the worker session id, which holds `exitCode` 1, and both Ctrl+C events, both Ctrl+Break events, or one close were sent in the window.
+
+| Event under test  | Pending write        | Valid runs | Sent after temp creation | Leftover temp `exitCode` |
+| ----------------- | -------------------- | ---------- | ------------------------ | ------------------------ |
+| second Ctrl+C     | final write          | 3          | 251 to 291 ms            | 130                      |
+| second Ctrl+Break | final write          | 3          | 251 to 260 ms            | 130                      |
+| console close     | final write          | 5          | 251 to 261 ms            | 130                      |
+| two Ctrl+C        | worker session write | 3          | 251 to 275 ms            | 1                        |
+| two Ctrl+Break    | worker session write | 3          | 256 to 308 ms            | 1                        |
+| console close     | worker session write | 3          | 250 to 251 ms            | 1                        |
+
+Result: every valid run exited 130, and its transcript parsed and held `exitCode` 130 and the error `Interrupted by SIGINT`. Each run logged the forced steps, `second SIGINT`, `SIGBREAK`, or `SIGHUP`. One `t.json.<pid>.1.tmp` file stayed beside the transcript. It held the content of the pending write, not the earlier transcript. With a pending final write, the pending and the forced content both hold `exitCode` 130, so only the leftover file shows which write did not rename. With a pending worker session write, the transcript also shows that the pending `exitCode` 1 content did not replace the forced content.
+
+Controls:
+
+- No pending write, 3 runs for each event: two Ctrl+C or two Ctrl+Break 15 ms apart, or one close, during a hanging turn. Each exited 130 with `exitCode` 130 and the error, and left no `.tmp` file.
+- Pending final write and no second event, 2 runs: the driver ended the CLI with `TerminateProcess`, exit code 1. The transcript kept the earlier content with `exitCode` 1, and the temp file holding `exitCode` 130 stayed.
+- Handle held through the forced write, 1 run: the run logged `second SIGINT: the final write failed: EPERM`, exited 130, and left the transcript unchanged.
+
+Attempts with no result:
+
+- One second Ctrl+C run stopped: the driver ended with exit code 130 after its first event and wrote no record.
+- One close run missed: no temp file appeared within the 3 s driver wait after the first Ctrl+C, so no close was sent. The CLI later logged a failed transcript write with `EPERM` and exited 130, and the transcript held `exitCode` 1.
+- Three worker session close runs stopped: no temp file appeared, no event was sent, and the CLI did not exit within the 30 s driver wait. The driver ended the processes.
+- Two two-Ctrl+Break runs missed: no temp file stayed, so the write is not shown pending at the second event.
+
+Limits: no real agent CLI ran. The probe holds a write between rename attempts. It does not hold a rename inside the OS, so it does not show the loss that decision 2 prevents.
+
 ## Alternatives
 
 1. **Check the flag, then rename asynchronously.** Rejected. The OS can hold a rename that started before the forced write.
