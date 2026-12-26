@@ -3,10 +3,18 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execa } from "execa";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { execBounded } from "../../src/lib/exec.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
+import { overlapReportOf } from "../../src/role/overlap.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
+
+// Passes through, so only a test that sets an implementation replaces a Git read.
+vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, execBounded: vi.fn(real.execBounded) };
+});
 
 const dirs = [];
 
@@ -292,4 +300,22 @@ test("fewer than two work trees is a usage error", async () => {
   expect(exitCode).toBe(1);
   expect(payload.status).toBe("error");
   expect(payload.error).toContain("two or more --cwd");
+});
+
+// Usefulness: a Git read that the bound gave up on names that cause, never a missing work tree.
+test.each([
+  ["timedOut", "git rev-parse timed out after 120000 ms"],
+  ["isCanceled", "git rev-parse was canceled"],
+])("a Git read with %s reports the work trees unknown with the cause", async (flag, cause) => {
+  const gaveUp = { exitCode: undefined, stdout: "", stderr: "", [flag]: true };
+  vi.mocked(execBounded).mockResolvedValueOnce(gaveUp).mockResolvedValueOnce(gaveUp);
+  const warnings = [];
+
+  const report = await overlapReportOf({
+    cwds: ["a", "b"],
+    warn: (message) => warnings.push(message),
+  });
+
+  expect(report).toEqual({ groups: [], unknown: ["a", "b"] });
+  expect(warnings).toEqual([`work tree a: ${cause}`, `work tree b: ${cause}`]);
 });

@@ -565,5 +565,8 @@ export function execBounded(
   for (const method of ["then", "catch", "finally"]) {
     subprocess[method] = (...callbacks) => settled[method](...callbacks);
   }
+  // `await` and `Promise.resolve` take a native Promise as it is, and skip its own `then`, while its
+  // `constructor` is `Promise`. `undefined` makes them call that `then`.
+  subprocess.constructor = undefined;
   return subprocess;
 }

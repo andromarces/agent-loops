@@ -85,3 +85,82 @@ test("exec cuts an idle open pipe of an exited child and spares a paused one", a
   pipe.destroy();
   outcome.catch(() => {});
 });
+
+// The form that execa returns: a native Promise with the subprocess properties on it.
+function nativeChild(promise = new Promise(() => {})) {
+  const subprocess = Object.assign(promise, {
+    pid: 4242,
+    kill: vi.fn(() => true),
+    nodeChildProcess: new EventEmitter(),
+    all: {},
+    stdin: {},
+    stdout: {},
+    stderr: {},
+  });
+  execa.mockReturnValue(subprocess);
+  return subprocess;
+}
+
+// Settles the outcome of a real `await`, so a test asserts it and never hangs on it.
+function awaited(value) {
+  const seen = {};
+  void (async () => {
+    try {
+      seen.result = await value;
+    } catch (error) {
+      seen.error = error;
+    }
+  })();
+  return seen;
+}
+
+// Usefulness: `await` of a native Promise must reach the give-up bound after a timeout (issue #2639).
+test("await of execBounded ends at the give-up bound after a timeout", async () => {
+  vi.useFakeTimers();
+  nativeChild();
+  const seen = awaited(execBounded("git", [], { timeoutMs: 5000, killGraceMs: 10 }));
+  await vi.advanceTimersByTimeAsync(5010);
+  expect(seen.result).toMatchObject({ timedOut: true, isCanceled: false });
+});
+
+// Usefulness: the same bound must end a canceled `await`, and it must read as a cancel.
+test("await of execBounded ends at the give-up bound after a cancel", async () => {
+  vi.useFakeTimers();
+  nativeChild();
+  const controller = new AbortController();
+  const seen = awaited(execBounded("git", [], { signal: controller.signal, killGraceMs: 10 }));
+  controller.abort();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(seen.result).toMatchObject({ isCanceled: true, timedOut: false });
+});
+
+// Usefulness: the promise combinators must not bypass the bound.
+test("race, all, and resolve of execBounded end at the give-up bound", async () => {
+  vi.useFakeTimers();
+  nativeChild();
+  const value = execBounded("git", [], { timeoutMs: 5000, killGraceMs: 10 });
+  // oxlint-disable-next-line unicorn/no-single-promise-in-promise-methods -- each combinator is the subject
+  const all = [Promise.race([value]), Promise.all([value]), Promise.resolve(value)];
+  const seen = all.map(awaited);
+  await vi.advanceTimersByTimeAsync(5010);
+  expect(seen.map(({ result }) => [result].flat()[0]?.timedOut)).toEqual([true, true, true]);
+});
+
+// Usefulness: a run that ends on its own keeps its result object and the live subprocess members.
+test("await of an ended execBounded run keeps its result and the subprocess members", async () => {
+  const result = { exitCode: 0, stdout: "out" };
+  const subprocess = nativeChild(Promise.resolve(result));
+  const members = { ...subprocess };
+  const value = execBounded("git", [], { timeoutMs: 1000 });
+  expect(await value).toBe(result);
+  for (const [name, member] of Object.entries(members)) {
+    if (!["then", "catch", "finally"].includes(name)) expect(value[name]).toBe(member);
+  }
+});
+
+// Usefulness: a rejection of the subprocess stays a rejection with the same error.
+test("await of a rejected execBounded run rejects with the same error", async () => {
+  const error = new Error("spawn failed");
+  nativeChild(Promise.reject(error));
+  await expect((async () => await execBounded("git", []))()).rejects.toBe(error);
+});
