@@ -12,8 +12,11 @@ advance of a pull request is in [`batch status --batch <id>`](batch.md).
 The first list has one headline and one line per batch or role run. It shows the entries
 that need the owner first, then the running ones, the waiting and paused batches, and the
 ended ones, newest first in each group. A batch is as new as its `createdAt`. A role run
-stores no start time, so it is as new as `lastDispatch.at`. A repository name is cut only
-when its line does not fit the terminal, and the task title of a role run is cut before it.
+stores no start time, so it is as new as `lastDispatch.at`, the time of its latest dispatch.
+A repository name is cut only when its line does not fit the terminal, and the task title of
+a role run is cut before it. When a line or a detail header might not fit up to its state
+word, the word comes directly after the symbol, or after the kind on a list line, and the cut
+takes the end of the names. A character outside ASCII counts as two columns for this.
 
 | Symbol | State words                                               |
 | ------ | --------------------------------------------------------- |
@@ -33,8 +36,9 @@ group. Stale means that the recorded owner process is gone: the supervisor of a 
 batch, the process of a `running` loop, or the dispatch of a `dispatched` role run. A
 `running` loop with no recorded process is stale when its batch is stale.
 
-A key that `items`, `issues`, or `skipped` of a batch manifest names is always a loop. It is
-`unreadable` when it has no record and none can be built.
+An item key is a positive integer, its digit string, or a `pr-` or `task-` id. Each item key
+that `items`, `issues`, or `skipped` of a batch manifest names is a loop. It is `unreadable`
+when it has no record and none can be built. Any other value names no item.
 
 | Key      | Action                                     |
 | -------- | ------------------------------------------ |
@@ -55,8 +59,12 @@ options, the recommendation, and the `agent-loop batch answer` command, plus the
 decision or answer that is damaged, or that names another item, is `malformed` and offers
 no option and no command.
 
-A terminal of at least 40 columns by 10 rows never gets more rows than it has, and no
-command or next step is cut. A detail text that is taller than the window scrolls by rows.
+On a terminal of at least 40 columns by 10 rows, each line that shows a state shows the
+symbol and the word, a command and a next step are never cut, and the screen never takes more
+rows than the terminal has. Names and other text can be cut. A detail text that is taller than
+the window scrolls by rows. The view turns the automatic line wrap of the terminal off, except
+around a command or a next step, and turns it on again when it ends. A batch id longer than
+128 characters gets no resume command.
 
 ## JSON output
 

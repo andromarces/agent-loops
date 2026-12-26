@@ -333,3 +333,50 @@ test("a stopped batch screen stays within 40 by 10", () => {
   expect(rows).toBeLessThanOrEqual(10);
   expect(out[1]).toBe(`agent-loop batch resume --batch ${id}`);
 });
+
+// Usefulness: the state word of every state line shows however long the names before it are.
+test("the state word comes first when the names before it do not fit", () => {
+  const id = "20261226-163613-5beb4dab";
+  const key = `task-${"k".repeat(64)}`;
+  const long = loop(key, "running");
+  const target = batch(id, "interrupted", [long, loop("5", "succeeded", { pr: 3 })]);
+  for (const columns of [80, 40]) {
+    const size = { columns };
+    const drawn = lines(batchScreen(target, columns), size);
+    const [first, second] = drawn.filter((line) => /^[ >] /.test(line));
+    expect(first).toMatch(/^> > running {2}task-k+\.\.\.$/);
+    expect(second).toBe("  + done  5  PR #3");
+    expect(lines(loopScreen(target, long, columns), size)[0]).toMatch(
+      /^> running · task-k+\.\.\.$/,
+    );
+  }
+  const listed = lines(listScreen({ batches: [target], roleRuns: [] }, 40), { columns: 40 });
+  expect(listed[2]).toMatch(/^> ! batch {2}interrupted {2}20261226/);
+  const gone = batch(`${id}-${id}`, "unreadable", []);
+  const unread = lines(listScreen({ batches: [gone], roleRuns: [] }, 40), { columns: 40 });
+  expect(unread[2]).toMatch(/^> ! batch {2}unreadable {2}20261226/);
+  const role = run("r", "stale", { repo: "a-repository-with-a-very-long-name" });
+  expect(lines(roleScreen(role, 40), { columns: 40 })[0]).toMatch(
+    /^! stale · role · a-repository.*\.\.\.$/,
+  );
+  const listedRole = lines(listScreen({ batches: [], roleRuns: [role] }, 40), { columns: 40 });
+  expect(listedRole[2]).toMatch(/^> ! role {3}stale {2}a-repository/);
+});
+
+// Usefulness: a character that the width table misjudges never adds a row.
+test("row counts hold for characters that the width table takes as narrow", () => {
+  expect(textWidth("\ufe10\ufe19")).toBe(4);
+  const repo = "\u2600".repeat(40);
+  const role = run("r", "stale", { repo, next: "\u2600".repeat(200) });
+  const listed = lines(listScreen({ batches: [], roleRuns: [role] }, 80), { columns: 80 });
+  expect(listed[2]).toMatch(/^> ! role {3}stale {2}/);
+  const screen = roleScreen(role, 40);
+  for (let offset = 0; offset < 20; offset += 1) {
+    const drawn = frame(screen, { cursor: 0, offset, columns: 40, rows: 10 });
+    const rows = drawn.lines.reduce((sum, line, i) => {
+      const most = [...line].reduce((all, char) => all + (char.charCodeAt(0) < 0x7f ? 1 : 2), 0);
+      return sum + (drawn.wraps.has(i) ? Math.max(1, Math.ceil(most / 40)) : 1);
+    }, 0);
+    expect(rows).toBeLessThanOrEqual(10);
+  }
+});

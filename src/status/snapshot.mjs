@@ -7,7 +7,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { supervisorLive } from "../batch/controls.mjs";
-import { readDecision } from "../batch/decisions.mjs";
+import { isItemKey, readDecision } from "../batch/decisions.mjs";
 import { readLoopView } from "../batch/status.mjs";
 import { batchPaths, readManifest } from "../batch/store.mjs";
 import { isJsonObject } from "../lib/json.mjs";
@@ -189,26 +189,36 @@ async function loopSnapshot(context, issue) {
   }
 }
 
+// The item key that one manifest value names, or undefined. A string of digits names its number.
+function itemKeyOf(value) {
+  const key = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return (typeof key === "string" || Number.isInteger(key)) && isItemKey(key) ? key : undefined;
+}
+
 // The item keys that any of the three manifest lists still names, in list order and once each, with
-// the keys that can run and the stored records of the other keys.
+// the items, the keys that can run, and the stored records of the other keys, all by item key.
 function manifestKeys(manifest) {
-  const items = list(manifest.items).filter(isJsonObject);
-  const issues = list(manifest.issues);
-  const skipped = list(manifest.skipped).filter(isJsonObject);
-  const named = new Map();
-  for (const key of [...items, ...issues.map((key) => ({ key })), ...skipped].map((e) => e.key)) {
-    const isKey = typeof key === "string" || Number.isInteger(key);
-    if (isKey && !named.has(String(key))) named.set(String(key), key);
-  }
-  const keys = [...named.values()];
-  const inIssues = new Set(issues.map(String));
-  const records = new Map(skipped.map((loop) => [String(loop.key), loop]));
-  const isSkipped = (key) => records.has(String(key)) && !inIssues.has(String(key));
+  const keyed = (values) =>
+    list(values)
+      .filter(isJsonObject)
+      .map((entry) => ({ ...entry, key: itemKeyOf(entry.key) }))
+      .filter((entry) => entry.key !== undefined);
+  const items = keyed(manifest.items);
+  const issues = list(manifest.issues)
+    .map(itemKeyOf)
+    .filter((key) => key !== undefined);
+  const skipped = keyed(manifest.skipped);
+  const keys = [
+    ...new Set([...items.map((item) => item.key), ...issues, ...skipped.map((loop) => loop.key)]),
+  ];
+  const inIssues = new Set(issues);
+  const records = new Map(skipped.map((loop) => [loop.key, loop]));
+  const isSkipped = (key) => records.has(key) && !inIssues.has(key);
   return {
     items,
     keys,
     runnable: new Set(keys.filter((key) => !isSkipped(key))),
-    skipped: new Map(keys.filter(isSkipped).map((key) => [key, records.get(String(key))])),
+    skipped: new Map(keys.filter(isSkipped).map((key) => [key, records.get(key)])),
   };
 }
 

@@ -19,10 +19,9 @@ accepted
 3. **Needs the owner.** An entry needs the owner when a batch is interrupted or holds a `needs-owner` or stale loop, or a role run is interrupted or stale. A stale batch and an unreadable entry are in the same group.
 4. **Stale.** Stale means that the recorded owner process is gone: no live supervisor lease for a batch whose stored status is `running`, the loop rule of `batch status`, and no live owner of `state.lock` for a `dispatched` role run. A `running` loop with no pid in a stale batch is stale too, because the supervisor was its only owner. A record that reads as stale is read and probed once more, so an end or a new owner between the two reads does not show as stale.
 5. **A snapshot with no timer.** Each screen shows the last read. `r` reads the whole store again. The terminal is in raw mode from before the first read. A session that ends during a read ends the process.
-6. **One unreadable record hides nothing.** An unreadable manifest, loop, or role state shows as `unreadable`, a damaged decision or answer, or a decision of another item, shows as `malformed`, and the other entries still show. A key that `items`, `issues`, or `skipped` of a manifest names stays visible.
-
-7. **Newest first.** A batch is as new as `createdAt`. The state of a role run stores no start time, so a role run is as new as `lastDispatch.at`, its only time.
-8. **Terminal bound.** A terminal of at least 40 columns by 10 rows never gets more rows than it has and never a cut command or next step. A smaller terminal only does not throw and is restored.
+6. **One unreadable record hides nothing.** An unreadable manifest, loop, or role state shows as `unreadable`, a damaged decision or answer, or a decision of another item, shows as `malformed`, and the other entries still show. Each item key (a positive integer, its digit string, or a `pr-` or `task-` id) that `items`, `issues`, or `skipped` of a manifest names stays visible, and any other value names no item.
+7. **Newest first.** A batch is as new as `createdAt`. A role run is as new as `lastDispatch.at`, the time of its latest dispatch. No start time is stored.
+8. **Terminal bound.** On a terminal of at least 40 columns by 10 rows, each line that shows a state shows the symbol and the word, a command and a next step are never cut, and the screen never takes more rows than the terminal has. Names and other text can be cut. Automatic wrap is off except around a command or a next step, so the width table affects only where a cut falls. A smaller terminal only does not throw and is restored.
 
 ## Consequences
 

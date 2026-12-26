@@ -32,7 +32,7 @@ const stateOf = (state) => STATES.get(state) ?? ["?", state, 7];
 const segments = new Intl.Segmenter();
 const ZERO_WIDTH = /^[\p{Mn}\p{Me}\p{Cf}]+$/u;
 const WIDE =
-  /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1aff0}-\u{1b16f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]|\ufe0f|\p{Emoji_Presentation}/u;
+  /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1aff0}-\u{1b16f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]|\ufe0f|\p{Emoji_Presentation}/u;
 const graphemeWidth = (grapheme) => (ZERO_WIDTH.test(grapheme) ? 0 : WIDE.test(grapheme) ? 2 : 1);
 
 /** The terminal columns that `text` takes. */
@@ -56,13 +56,17 @@ function cut(text, width) {
   return `${head}${ellipsis}`;
 }
 
-// `text` as the rows that a terminal of `columns` columns gives it. A wide character that does not
-// fit at the end of a row starts the next one.
+// The most columns that any terminal gives `text`: one for each ASCII character and two for each
+// other one. Row counts and the place of a state word use it, so no width table can break them.
+const widthBound = (text) =>
+  [...text].reduce((sum, char) => sum + (char.codePointAt(0) < 0x7f ? 1 : 2), 0);
+
+// `text` as rows that each fit a terminal of `columns` columns.
 function rowsIn(text, columns) {
   const rows = [""];
   let used = 0;
   for (const { segment } of segments.segment(text)) {
-    const width = graphemeWidth(segment);
+    const width = widthBound(segment);
     if (used + width > columns && used > 0) {
       rows.push("");
       used = 0;
@@ -149,15 +153,34 @@ function listHeadline(ordered) {
 const doneText = (loops) =>
   `${loops.filter((loop) => loop.state === "succeeded").length}/${loops.length} done`;
 
-// Columns that a list line keeps for a repository name on a terminal too narrow for the line.
-const REPO_FLOOR = 8;
+// One line that shows a state: `lead`, the names, the state word, and the tail. `shown` are the
+// names as the usual layout cuts them. When the part up to the word can pass `width` with the whole
+// `names`, or the ellipsis of a cut line can reach the word, the word comes before the names, so the
+// cut takes their end.
+function stateLine({
+  lead,
+  names,
+  shown = names,
+  word,
+  wordWidth = 0,
+  tail = [],
+  width,
+  separator,
+}) {
+  const join = (parts) => `${lead}${joined(parts, separator ?? "  ")}`;
+  const usual = join([...shown, pad(word, wordWidth), ...tail]).trimEnd();
+  const ellipsis = textWidth(usual) > width ? 3 : 0;
+  if (widthBound(join([...names, word])) + ellipsis <= width) return usual;
+  return join([word, ...names.map((name) => name.trimEnd()), ...tail]).trimEnd();
+}
+
 // The cursor mark that `frame` puts before a list line.
 const CURSOR_WIDTH = 2;
 
 /**
  * The first screen: one headline, then one line per batch and role run. A repository name is cut
- * only when its line would not fit in `columns`. The task title of a role run ends its line and
- * gives way first.
+ * when its line would not fit in `columns`. The task title of a role run ends its line and gives
+ * way first.
  */
 export function listScreen(snapshot, columns = Infinity) {
   const ordered = orderEntries(snapshot);
@@ -165,25 +188,33 @@ export function listScreen(snapshot, columns = Infinity) {
   const wordWidth = (kind) =>
     widest(ordered.filter((item) => item.kind === kind).map((item) => stateOf(item.state)[1]));
   const widths = { batch: wordWidth("batch"), role: wordWidth("role") };
+  const width = columns - CURSOR_WIDTH;
   const body = ordered.map(({ kind, entry, state }) => {
     const [symbol, word] = stateOf(state);
-    const line = (parts) => `${symbol} ${pad(kind, 5)}  ${joined(parts, "  ")}`.trimEnd();
-    // `parts(repo)` is the columns of one line; `fixed` of them may not be pushed off it.
-    const fitted = (parts, fixed) => {
-      const rest = textWidth(line(parts("x").slice(0, fixed))) - 1;
-      const room = Math.max(REPO_FLOOR, columns - CURSOR_WIDTH - rest);
-      return line(parts(pad(cut(entry.repo ?? "", room), Math.min(repoWidth, room))));
+    const lead = `${symbol} ${pad(kind, 5)}  `;
+    // The repository column in the columns that the rest of the usual layout leaves.
+    const fitted = (before, after) => {
+      const name = entry.repo ?? "";
+      const rest = joined([...before, "x", pad(word, widths[kind]), ...after], "  ");
+      const room = width - textWidth(`${lead}${rest}`) + 1;
+      return room > 0 ? pad(cut(name, room), Math.min(repoWidth, room)) : name;
     };
+    const line = (names, shown, tail) =>
+      stateLine({ lead, names, shown, word, wordWidth: widths[kind], tail, width });
     let text;
     if (kind === "role") {
       const pr = prText(entry.pr);
-      const parts = (repo) => [repo, pad(word, widths.role), pr || entry.title];
-      text = entry.repo === undefined ? line(parts(entry.id)) : fitted(parts, pr === "" ? 2 : 3);
+      const tail = [pr || entry.title];
+      text =
+        entry.repo === undefined
+          ? line([entry.id], undefined, tail)
+          : line([entry.repo], [fitted([], [pr])], tail);
     } else if (state === "unreadable") {
-      text = line([entry.id, word]);
+      text = line([entry.id], undefined, []);
     } else {
-      const parts = (repo) => [entry.id, repo, pad(word, widths.batch), doneText(entry.loops)];
-      text = fitted(parts, 4);
+      const done = doneText(entry.loops);
+      const names = [entry.id, entry.repo ?? ""];
+      text = line(names, [entry.id, fitted([entry.id], [done])], [done]);
     }
     return { id: `${kind}:${entry.id}`, text };
   });
@@ -226,11 +257,15 @@ export function batchScreen(batch, columns) {
   const queued = batch.loops.length - shown.length;
   const body = shown.map((loop) => {
     const [symbol, word] = stateOf(loop.state);
-    const rest = joined([prText(loop.pr), loopNote(loop)], "  ");
-    return {
-      id: loop.key,
-      text: `${symbol} ${pad(loop.key, keyWidth)}  ${pad(word, wordWidth)}  ${rest}`.trimEnd(),
-    };
+    const text = stateLine({
+      lead: `${symbol} `,
+      names: [pad(loop.key, keyWidth)],
+      word,
+      wordWidth,
+      tail: [prText(loop.pr), loopNote(loop)],
+      width: columns - CURSOR_WIDTH,
+    });
+    return { id: loop.key, text };
   });
   if (queued > 0) body.push({ text: `. ${queued} queued` });
   const needsOwner = batch.loops.filter((loop) => NEEDS_OWNER.has(loop.state)).length;
@@ -275,10 +310,17 @@ function decisionLines(decision) {
   ];
 }
 
+// The header of a detail screen: the symbol, the names, and the state word.
+function detailHeader(state, names, columns) {
+  const [symbol, word] = stateOf(state);
+  const lead = `${symbol} `;
+  return lines(stateLine({ lead, names, word, width: columns, separator: " · " }), "");
+}
+
 /** One loop of a batch: state, pull request, reason, next step, and its decision. */
-export function loopScreen(batch, loop) {
+export function loopScreen(batch, loop, columns = Infinity) {
   return {
-    header: lines(`${stateOf(loop.state)[0]} ${loop.key} · ${stateOf(loop.state)[1]}`, ""),
+    header: detailHeader(loop.state, [loop.key], columns),
     body: [
       ...(loop.pr === undefined ? [] : lines(prText(loop.pr))),
       ...labelled("Reason", loop.reason ?? loop.decision?.reason),
@@ -290,12 +332,9 @@ export function loopScreen(batch, loop) {
 }
 
 /** One role run: state, pull request, task, reason, and next step. */
-export function roleScreen(run) {
+export function roleScreen(run, columns = Infinity) {
   return {
-    header: lines(
-      `${stateOf(run.state)[0]} role · ${run.repo ?? run.id} · ${stateOf(run.state)[1]}`,
-      "",
-    ),
+    header: detailHeader(run.state, ["role", run.repo ?? run.id], columns),
     body: [
       ...(run.pr === undefined ? [] : lines(prText(run.pr))),
       ...labelled("Task", run.title),
@@ -308,9 +347,9 @@ export function roleScreen(run) {
 
 /**
  * Lays one screen out on a terminal. A screen with selectable items marks the item at `cursor` and
- * scrolls to show it. A screen without them scrolls to `offset`. Returns the lines to draw and the
- * offset in use.
- * @returns {{ lines: string[], offset: number }}
+ * scrolls to show it. A screen without them scrolls to `offset`. Returns the lines to draw, the
+ * indexes of those that must wrap, and the offset in use.
+ * @returns {{ lines: string[], wraps: Set<number>, offset: number }}
  */
 export function frame({ header, body, footer }, { cursor, offset, columns, rows }) {
   const ids = body.filter((item) => item.id !== undefined).map((item) => item.id);
@@ -322,7 +361,7 @@ export function frame({ header, body, footer }, { cursor, offset, columns, rows 
     ids.length === 0
       ? body.flatMap((item) =>
           room > 0 && rowsOf(item) > room
-            ? rowsIn(item.text, columns).map((text) => ({ text }))
+            ? rowsIn(item.text, columns).map((text) => ({ text, wrap: item.wrap }))
             : [item],
         )
       : body.map((item) => ({
@@ -347,10 +386,10 @@ export function frame({ header, body, footer }, { cursor, offset, columns, rows 
     if (visible.length > 0 && used > room) break;
     visible.push(item);
   }
+  const drawn = [...header, ...visible, ...footer];
   return {
-    lines: [...header, ...visible, ...footer].map((item) =>
-      item.wrap ? item.text : cut(item.text, columns),
-    ),
+    lines: drawn.map((item) => (item.wrap ? item.text : cut(item.text, columns))),
+    wraps: new Set(drawn.flatMap((item, index) => (item.wrap ? [index] : []))),
     offset: first,
   };
 }

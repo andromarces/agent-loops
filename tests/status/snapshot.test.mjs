@@ -389,3 +389,34 @@ test("a secret with an escape sequence is redacted", async () => {
   expect(text).not.toContain("efghijkl");
   expect(text).toContain("STATUS_TEST_TOKEN");
 });
+
+// Usefulness: a digit string names the same item and loop file as its number.
+test("a digit string item key reads the stored loop of its number", async () => {
+  const root = await tempRoot();
+  await writeBatch(root, "b1", {
+    status: "completed",
+    loops: { 7: { status: "failed", reason: "aborted" } },
+    items: [{ key: "7", kind: "issue", number: 7 }],
+    issues: [7],
+  });
+  const loops = (await read(root)).batches[0].loops;
+  expect(loops.map((loop) => [loop.key, loop.state])).toEqual([["7", "failed"]]);
+});
+
+// Usefulness: a value that is no item key names nothing and hides no valid key beside it.
+test("a manifest value that is no item key is skipped", async () => {
+  const root = await tempRoot();
+  const own = { toString: 1 };
+  await writeBatch(root, "b1", {
+    status: "completed",
+    items: [{ key: own }, { key: ["pr-1"] }, { key: 0 }],
+    issues: [[7], own, null, 1.5, -1, "x", "8", "task-a"],
+    skipped: [{ key: 7, skipReason: "closed" }, { key: own }, { key: [9] }],
+  });
+  const loops = (await read(root)).batches[0].loops;
+  expect(loops.map((loop) => [loop.key, loop.state])).toEqual([
+    ["8", "unreadable"],
+    ["task-a", "unreadable"],
+    ["7", "unknown"],
+  ]);
+});

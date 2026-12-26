@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { expect, test } from "vite-plus/test";
 import { runStatusSession } from "../../src/status/session.mjs";
 
-const LEAVE = "\x1b[?25h\x1b[?1049l";
+const LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l";
 const CLEAR = "\x1b[H\x1b[2J";
 
 class FakeInput extends EventEmitter {
@@ -174,7 +174,7 @@ test("a resize redraws without a read", async () => {
   await session.done;
 });
 
-// Usefulness: every end of the session restores the terminal and removes its listeners.
+// Usefulness: every end of the session restores the terminal and removes its handlers.
 test.each([
   ["end of input", (s) => s.input.emit("end"), 0],
   ["a closed input", (s) => s.input.emit("close"), 0],
@@ -249,5 +249,21 @@ test("an output error during the first read restores the terminal", async () => 
 test("an empty first read ends the session with 0", async () => {
   const session = await start({ snapshot: { batches: [], roleRuns: [] } });
   expect(await session.done).toBe(0);
+  expectRestored(session);
+});
+
+// Usefulness: only a command or a next step wraps, and the session turns wrapping off otherwise.
+test("automatic wrap is off except around a line that must wrap", async () => {
+  const snapshot = snapshotOf("running", "active");
+  snapshot.roleRuns[0].next = "agent-loop role abort --reason <reason>";
+  const session = await start({ snapshot });
+  expect(session.output.chunks[0]).toBe("\x1b[?1049h\x1b[?25l\x1b[?7l");
+  expect(session.output.screen).not.toContain("\x1b[?7h");
+  await session.press("down", "return");
+  expect(session.output.screen).toContain(
+    "\x1b[?7hNext: agent-loop role abort --reason <reason>\x1b[?7l\n",
+  );
+  expect(session.output.screen.split("\x1b[?7h")).toHaveLength(2);
+  await session.press("q");
   expectRestored(session);
 });

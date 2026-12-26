@@ -1,7 +1,7 @@
 // `agent-loop status`: chooses between the terminal session and the JSON document.
 import { logError, setLogsToStderr } from "../lib/log.mjs";
 import { stateRoot } from "../lib/runstate.mjs";
-import { canEnterRawMode, rawTerminalSupported } from "../lib/terminal.mjs";
+import { rawTerminalSupported } from "../lib/terminal.mjs";
 import { runStatusSession } from "./session.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { EMPTY_STORE, jsonDocument } from "./view.mjs";
@@ -61,15 +61,21 @@ export async function runStatusCommand(
   };
   let code = 0;
   try {
-    const interactive =
-      !argv.includes("--json") &&
-      rawTerminalSupported({ input, output, env }) &&
-      canEnterRawMode(input);
-    if (interactive) {
-      const onEmpty = () => print(EMPTY_STORE);
-      code = await runStatusSession({ input, output, signals, read, onEmpty });
-    } else {
+    // Null when no terminal session runs: by choice, or because the input refuses raw mode.
+    const session =
+      !argv.includes("--json") && rawTerminalSupported({ input, output, env })
+        ? await runStatusSession({
+            input,
+            output,
+            signals,
+            read,
+            onEmpty: () => print(EMPTY_STORE),
+          })
+        : null;
+    if (session === null) {
       print(JSON.stringify(jsonDocument(await read()), null, 2));
+    } else {
+      code = session;
     }
   } catch (err) {
     logError(err?.message ?? String(err));

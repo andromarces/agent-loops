@@ -4,8 +4,12 @@ import { emitKeypressEvents } from "node:readline";
 import { guardLateOutputError, writeSettled } from "../lib/terminal.mjs";
 import { batchScreen, frame, listScreen, loopScreen, roleScreen } from "./view.mjs";
 
-const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l";
-const LEAVE_SCREEN = "\x1b[?25h\x1b[?1049l";
+// Automatic wrap is off for the session, so a character that the width table misjudges is clipped
+// and adds no row. It is on only around a line that must wrap.
+const WRAP_ON = "\x1b[?7h";
+const WRAP_OFF = "\x1b[?7l";
+const ENTER_SCREEN = `\x1b[?1049h\x1b[?25l${WRAP_OFF}`;
+const LEAVE_SCREEN = `${WRAP_ON}\x1b[?25h\x1b[?1049l`;
 const CLEAR = "\x1b[H\x1b[2J";
 const READING = "Reading...";
 
@@ -13,11 +17,18 @@ const level = (screen, more) => ({ screen, selected: undefined, index: 0, offset
 
 /**
  * Runs the screens until the user leaves. `read` returns a snapshot at the start and for each `r`.
- * A first snapshot with no entry ends the session with 0 and then calls `onEmpty`. Resolves the exit code: 0 for `q` and end of input, 130 for Ctrl+C and SIGINT, 143 for SIGTERM.
- * Rejects on a failed read, draw, or stream. Side effect: enables raw mode and the alternate
- * screen, and restores both before it settles.
+ * A first snapshot with no entry ends the session with 0 and then calls `onEmpty`. Resolves the
+ * exit code: 0 for `q` and end of input, 130 for Ctrl+C and SIGINT, 143 for SIGTERM. Resolves null,
+ * with nothing written and no handler added, when the input refuses raw mode. Rejects on a failed
+ * read, draw, or stream. Side effect: enables raw mode and the alternate screen, turns automatic
+ * wrap off, and restores all three before it settles.
  */
 export function runStatusSession({ input, output, signals = process, read, onEmpty }) {
+  try {
+    input.setRawMode(true);
+  } catch {
+    return Promise.resolve(null);
+  }
   return new Promise((resolve, reject) => {
     let held = null;
     let busy = false;
@@ -30,13 +41,13 @@ export function runStatusSession({ input, output, signals = process, read, onEmp
       if (screen === "list") return listScreen(held, columns());
       if (screen === "role") {
         const run = held.roleRuns.find((entry) => entry.id === roleId);
-        return run === undefined ? null : roleScreen(run);
+        return run === undefined ? null : roleScreen(run, columns());
       }
       const batch = held.batches.find((entry) => entry.id === batchId);
       if (batch === undefined) return null;
       if (screen === "batch") return batchScreen(batch, columns());
       const loop = batch.loops.find((entry) => entry.key === loopKey);
-      return loop === undefined ? null : loopScreen(batch, loop);
+      return loop === undefined ? null : loopScreen(batch, loop, columns());
     };
 
     const idsOf = (screen) =>
@@ -59,7 +70,10 @@ export function runStatusSession({ input, output, signals = process, read, onEmp
         rows: output.rows || 24,
       });
       top.offset = drawn.offset;
-      output.write(`${CLEAR}${drawn.lines.join("\n")}`);
+      const text = drawn.lines.map((line, index) =>
+        drawn.wraps.has(index) ? `${WRAP_ON}${line}${WRAP_OFF}` : line,
+      );
+      output.write(`${CLEAR}${text.join("\n")}`);
     };
 
     const settle = async (code, error, after) => {
@@ -156,7 +170,6 @@ export function runStatusSession({ input, output, signals = process, read, onEmp
     };
 
     try {
-      input.setRawMode(true);
       emitKeypressEvents(input);
       input.on("keypress", onKeypress);
       input.on("end", onEnd);

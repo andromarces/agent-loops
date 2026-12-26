@@ -91,7 +91,7 @@ test("an empty store prints empty lists or one message", async () => {
   expect(JSON.parse((await run([], runsRoot)).printed[0])).toEqual({ batches: [], roleRuns: [] });
   const interactive = await run([], runsRoot, terminal());
   expect(interactive.code).toBe(0);
-  expect(interactive.io.chunks.at(-1)).toBe("\x1b[?25h\x1b[?1049l");
+  expect(interactive.io.chunks.at(-1)).toBe("\x1b[?7h\x1b[?25h\x1b[?1049l");
   expect(interactive.printed).toEqual(["No batch or role run in the runs root."]);
   expect(await exists(runsRoot)).toBe(false);
 });
@@ -175,7 +175,7 @@ test.each([
   await vi.waitFor(() => expect(io.input.listenerCount("keypress")).toBe(1));
   end(io);
   expect(await pending).toBe(code);
-  expect(exits).toEqual([[code, "\x1b[?25h\x1b[?1049l"]]);
+  expect(exits).toEqual([[code, "\x1b[?7h\x1b[?25h\x1b[?1049l"]]);
 });
 
 // Usefulness: a session with no outstanding read ends by itself, with no forced exit.
@@ -193,4 +193,36 @@ test("a finished read needs no forced exit", async () => {
   io.input.emit("keypress", undefined, { name: "q" });
   expect(await pending).toBe(0);
   expect(exits).toEqual([]);
+});
+
+// Usefulness: raw mode is enabled once, so no earlier probe can disagree with the session.
+test("the session enables raw mode once", async () => {
+  const runsRoot = await seed();
+  const io = terminal();
+  let enabled = 0;
+  io.input.setRawMode = (value) => {
+    if (value) enabled += 1;
+    if (enabled > 1) throw new Error("EIO");
+  };
+  const pending = runStatusCommand([], { ...io, runsRoot, alive, print: () => {} });
+  await vi.waitFor(() => expect(io.chunks.at(-1)).toContain("need"));
+  io.input.emit("keypress", undefined, { name: "q" });
+  expect(await pending).toBe(0);
+  expect(enabled).toBe(1);
+});
+
+// Usefulness: a terminal that refuses raw mode still gets the document, and nothing is left behind.
+test("a refused raw mode prints the JSON document", async () => {
+  const runsRoot = await seed();
+  const io = terminal();
+  io.input.setRawMode = () => {
+    throw new Error("EIO");
+  };
+  const { code, printed } = await run([], runsRoot, io);
+  expect(code).toBe(0);
+  expect(Object.keys(JSON.parse(printed[0]))).toEqual(["batches", "roleRuns"]);
+  expect(io.chunks).toEqual([]);
+  expect(io.input.eventNames()).toEqual([]);
+  expect(io.output.eventNames()).toEqual([]);
+  expect(io.signals.eventNames()).toEqual([]);
 });
