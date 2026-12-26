@@ -3034,9 +3034,8 @@ test.each([
     const request = taskAt("Replacement task.", 2);
     try {
       const run = await resumeFailedSetup(async ({ prepared, runsRoot, abort }) => {
-        if (held !== undefined) {
-          await requestControl(prepared, runsRoot, { item: key, ...taskAt(held, 1) });
-        }
+        // A control pass drops a request for a `failed` loop, so the held task goes to the record.
+        if (held !== undefined) await peerTask(prepared, runsRoot, key, taskAt(held, 1));
         return {
           deps: {
             execBounded: async () => {
