@@ -1603,7 +1603,7 @@ const prView = {
   },
 };
 
-// Issue #2662: each reconcile read refuses a canceled reply. The timeout cases set no cancel.
+// Issue #2662: a canceled ancestry or explicit status read needs the owner, unlike a timeout case.
 test.each([
   [
     "base ancestry",
@@ -1671,7 +1671,7 @@ test("a canceled status read adds no uncommitted warning", async () => {
   expect(result.uncommitted).toBeUndefined();
 });
 
-// Issue #2662: the read reason holds no trimmed secret. No other test reads a secret there.
+// Issue #2662: the reason of a failed read holds no trimmed secret. This case sets no cancel.
 test("a failed read reason holds no secret that ends in a line break", async () => {
   const secret = "synthetic-2662-reconcile-value";
   vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
@@ -1693,7 +1693,8 @@ test("a failed read reason holds no secret that ends in a line break", async () 
   }
 });
 
-// Issue #2662: the read reason names a cancel and holds no secret. No other test cancels this read.
+// Issue #2662: the read reason holds no secret, and names a cancel unless the read timed out. No
+// other test cancels this read.
 test.each([
   [128, "the work tree read failed: canceled: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]", false],
   [0, "the work tree read failed: canceled", false],

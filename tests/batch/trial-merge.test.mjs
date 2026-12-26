@@ -827,7 +827,7 @@ test.each([0, 1, undefined])("a canceled merge with exit %s stops the group", as
   expect(result.commands.filter((line) => line.startsWith("diff"))).toEqual([]);
 });
 
-// Issue #2662: a merge error holds no trimmed secret. No other test reads a merge error secret.
+// Issue #2662: a trial merge entry error holds no trimmed secret. No other test reads one there.
 test("a trial merge error holds no secret that ends in a line break", async () => {
   const secret = "synthetic-2662-merge-value";
   vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);

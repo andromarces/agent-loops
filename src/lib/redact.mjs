@@ -100,10 +100,10 @@ function formsOf(value) {
 }
 
 /**
- * Replaces every occurrence of a secret-named environment variable value, raw and JSON-escaped,
- * so a decoded error leaks nothing. Each round finds every occurrence, merges the overlapping ones,
- * and replaces each merged run in one pass, as a linear scan per value. The first two rounds use
- * `[redacted:NAME]`, and a marker that contains a value becomes `[*]`. Later rounds use `[*]`, and
+ * Replaces each secret-named environment value, raw and JSON-escaped, and also trimmed when it ends
+ * in a line break (ADR 0361). Each round finds the occurrences, merges the overlapping ones, and
+ * replaces each merged run in one pass, with linear scans of the text. The first two rounds use
+ * `[redacted:NAME]`, and a marker that contains a complete value becomes `[*]`. Later rounds use `[*]`, and
  * after 5 rounds text that still holds a value becomes `[*]`, so the cost is bound for any input.
  * The result holds no complete value in either form, a second call returns it unchanged, and
  * `shrink` makes every marker `[*]`. The match is literal text, and a later change of the result
@@ -179,8 +179,8 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // Two variables with one value share one match, named for the first variable in the environment.
   const named = (run) => [...new Set([...run.names].map(markerFor))].join("");
 
-  // For one secret-named variable, the result is byte-identical when the raw and escaped occurrences
-  // do not overlap.
+  // For one secret-named variable with no final line break in its value, the result is byte-identical
+  // when the raw and escaped occurrences do not overlap.
   // It also needs no complete value in a marker or across a marker and its text.
   // With several values, marker text or an overlap can make the result differ. The differences are
   // not a closed list, and the tests pin examples.
@@ -233,7 +233,7 @@ export function redactJsonReplacer(_key, value) {
 
 // Control characters other than newline and tab never help a reviewer and can
 // hide text in a terminal, so they are dropped.
-function stripControl(text) {
+export function stripControl(text) {
   return (
     text
       .replaceAll("\r\n", "\n")

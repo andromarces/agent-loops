@@ -641,7 +641,7 @@ test.each(["MYPASSWORDS", "MONKEYS", "XCREDENTIALSX", "XOAUTHX"])(
 
 const TRIMMED = "synthetic-2662-value";
 
-// ADR 0361, issue #2662: a secret that ends in a line break is masked in trimmed text. No other test ends a value that way.
+// ADR 0361, issue #2662: a secret that ends in a line break is masked in trimmed text. No other redactor test varies the end.
 test.each([
   ["a line feed", `${TRIMMED}\n`],
   ["a carriage return and line feed", `${TRIMMED}\r\n`],
@@ -656,7 +656,7 @@ test.each([
   expect(redactEnvSecrets(out, env) === out).toBe(true);
 });
 
-// ADR 0361: a complete value keeps its present marker. No other test ends a complete value with a break.
+// ADR 0361: a complete value keeps its present marker. No other test escapes a complete value with a break.
 test("a complete value that ends in a line break keeps one marker", () => {
   const env = { SYNTH_TOKEN: `${TRIMMED}\n` };
   const escaped = JSON.stringify(`${TRIMMED}\n`).slice(1, -1);
@@ -682,7 +682,7 @@ test("a trimmed secret value below the minimum length is not masked alone", () =
   expect(eight === "x [redacted:SYNTH_TOKEN] y").toBe(true);
 });
 
-// ADR 0361: a trimmed form takes no marker from another variable. No other test crosses the forms.
+// ADR 0361: a trimmed form takes no marker from another variable. No other test gives two variables one text.
 test.each([
   [
     "the trimmed text is its own value",
@@ -718,7 +718,7 @@ test.each([
   expect(redactEnvSecrets(`x ${text} y`, env) === `x ${expected} y`).toBe(true);
 });
 
-// ADR 0361: a form that a marker holds is not added. No other test trims to marker text.
+// ADR 0361: a match of a form inside a marker is ignored. No other test trims to the marker word.
 test("a trimmed secret value that a marker holds leaves the markers unchanged", () => {
   const env = { A_TOKEN: "redacted\n", B_TOKEN: TRIMMED };
   const out = redactEnvSecrets(`x ${TRIMMED} y`, env);

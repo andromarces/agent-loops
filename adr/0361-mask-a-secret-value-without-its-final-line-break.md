@@ -29,9 +29,9 @@ A caller can trim a child text before it redacts it. The batch `git()` call trim
 
 ## Consequences
 
-- A caller of the shared redaction that trims a text is covered for a value that ends in a line break.
-- A common word with a final line break in a secret-named variable also masks that word. This is the over-redaction trade-off that ADR 0017 accepts.
-- A present marker stays, also when it holds such a word, so a second redaction returns the same text.
+- A caller of the shared redaction can trim a text first. A value that ends in a line break then still matches, when its second form meets the minimum.
+- A common word of 8 or more characters, with a final line break in a secret-named variable, also masks that word. This is the over-redaction trade-off that ADR 0017 accepts.
+- A marker that this redaction writes stays, also when it holds such a word, so a second redaction returns the same text.
 - A value with no final line break gets no second form.
 - A multi-line value that a caller cuts to one line stays unmatched, unless that caller redacts before the cut.
 

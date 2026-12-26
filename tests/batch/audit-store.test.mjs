@@ -680,7 +680,7 @@ test("an audit of another repository is refused", async () => {
   ).rejects.toThrow(`Audit ${state.id} belongs to ${repo}.`);
 });
 
-// Issue #2662: a canceled checkout read is never frozen. No other test cancels an audit read.
+// Issue #2662: a canceled checkout read is never frozen, also when its output shows no change.
 test.each(["rev-parse", "status"])("a canceled %s read is a failed checkout", async (command) => {
   const revision = "a".repeat(40);
   const checkout = await readAuditCheckout("work-tree", revision, {

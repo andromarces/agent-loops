@@ -396,7 +396,7 @@ export const WORK_TREE_READ_ARGS = {
   status: ["status", "--porcelain"],
 };
 
-/** True for a work tree state read that gave no answer. */
+/** True for a Git result with a timeout, a cancel, or a nonzero exit, so it holds no success. */
 export const isFailedRead = (result) =>
   result.timedOut === true || result.isCanceled === true || result.exitCode !== 0;
 

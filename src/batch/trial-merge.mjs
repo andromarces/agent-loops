@@ -157,11 +157,11 @@ function gitError(noun, result) {
 /**
  * Merges the group heads in manifest order, and returns the entries and whether every head merged
  * cleanly. A failed, timed-out, or canceled fetch or head read records an error and merges nothing
- * for that head. A conflict runs `merge --abort` and continues with the next head. A timed-out or
- * canceled merge is an error, not a conflict, and so is a failed read of the conflicted paths.
- * `merge --abort` follows each of these, but it does not undo a merge that committed. A timed-out or
- * canceled merge or timed-out abort can leave a commit, lock, or half-merged index, so each later
- * head records an error unmerged.
+ * for that head. A conflict runs `merge --abort` and continues with the next head, but not when that
+ * abort timed out. A timed-out or canceled merge is not a conflict: it records an error, as does a
+ * failed read of the conflicted paths. `merge --abort` runs after each, and it does not undo a merge
+ * that committed. After a timed-out or canceled merge or timed-out abort, which can leave a commit,
+ * lock, or half-merged index, later reached heads only record errors.
  */
 async function mergeHeads({ workTree, order, signal, label, runner, headRunner }) {
   const merges = [];

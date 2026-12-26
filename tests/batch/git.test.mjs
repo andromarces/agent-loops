@@ -1272,7 +1272,7 @@ test("a completed Git call keeps its result and reports no cancel", async () => 
 
 const canceled = (reply = {}) => ({ ...GOOD, isCanceled: true, ...reply });
 
-// Issue #2662: a canceled call fails with every exit code. No other test cancels `gitOrThrow`.
+// Issue #2662: a canceled call fails with every exit code. No other test covers each exit code.
 test.each([0, 128, undefined])("a canceled call with exit %s throws as a cancel", async (code) => {
   const runner = async () => canceled({ exitCode: code, stdout: "clean" });
 
@@ -1286,7 +1286,7 @@ test.each([0, 128, undefined])("a canceled call with exit %s throws as a cancel"
   });
 });
 
-// Issue #2662: stderr and a timeout outrank the cancel text. No other test sets both.
+// Issue #2662: the cancel text comes before stderr, and a timeout wins. No other test checks both.
 test("a canceled call keeps its stderr and yields to a timeout", async () => {
   const run = (reply) =>
     gitOrThrow(["status"], "work-tree", { runner: async () => canceled(reply) });
@@ -1337,7 +1337,7 @@ test("a canceled confirmation read is no unborn branch", async () => {
   );
 });
 
-// Issue #2662: a secret as last stderr text stays out of a report. No other test joins both.
+// Issue #2662: a secret as last stderr text stays out of a removal reason of `removeWorkTree`.
 test.each(["\n", "\r\n", "\n\n\n"])(
   "a secret that ends in %j stays out of a work tree removal reason",
   async (ending) => {
@@ -1368,7 +1368,7 @@ test.each(["\n", "\r\n", "\n\n\n"])(
   },
 );
 
-// Issue #2662: a thrown Git error holds no secret. No other test reads the error of a failed call.
+// Issue #2662: a thrown Git error holds no secret. No other test reads a `gitOrThrow` secret.
 test.each([
   ["a completed", {}, "git status failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]"],
   [

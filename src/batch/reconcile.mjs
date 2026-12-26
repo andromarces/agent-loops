@@ -243,7 +243,7 @@ async function reconcileLoopCore({
     }
     state = { branch: branch.stdout, head: head.stdout, clean: status.stdout === "" };
   } catch (err) {
-    // The message holds trimmed Git stderr, and the reason reaches the batch report.
+    // The message can hold trimmed Git stderr, and the reason reaches the batch report.
     return owner(redactEnvSecrets(`the work tree read failed: ${err.message}`));
   }
   const detached = loop.workTree?.detached === true;

@@ -537,7 +537,7 @@ test.each(["ls-remote", "cat-file"])("a canceled %s read keeps the work tree", a
   }
 });
 
-// Issue #2662: the remote read reason holds no trimmed secret. No other test reads one there.
+// Issue #2662: the remote read reason holds no trimmed secret. No other test keeps its marked line.
 test("the remote read reason holds no secret that ends in a line break", async () => {
   const secret = "synthetic-2662-remote-value";
   vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
@@ -553,7 +553,7 @@ test("the remote read reason holds no secret that ends in a line break", async (
   }
 });
 
-// Issue #2662: a canceled read with stderr names the cancel. The exit 0 rows hold no stderr line.
+// Issue #2662: a canceled read names the cancel. With exit 0, the text drops the stderr line.
 test.each([
   [128, "the remote read failed: canceled: fatal: injected"],
   [0, "the remote read failed: canceled"],
@@ -567,5 +567,99 @@ test.each([
   } finally {
     remoteRead.replies = null;
     remoteRead.registered = false;
+  }
+});
+
+// Replies that fail one of the three base reads with `stderr`.
+const failedRead = (site, stderr, isCanceled = false) => {
+  const failed = { ...ended(128, { stderr }), isCanceled };
+  const listed = [ended(0, { stdout: TIP })];
+  if (site === "ls-remote") return { "ls-remote": [failed] };
+  if (site === "fetch") return { "ls-remote": listed, "cat-file": [missing()], fetch: [failed] };
+  return { "ls-remote": listed, "cat-file": [missing(), failed], fetch: [ended(0)] };
+};
+
+const RECORD = "endpoint=https://host.example/api password=synthetic-2662-password";
+const oneLineRecord = { name: "CREDENTIALS", value: `${RECORD}\n`, stderr: RECORD };
+const TWO_LINES = "synthetic-2662-first\nsynthetic-2662-second";
+const twoLines = { name: "CREDENTIALS", value: `${TWO_LINES}\n`, stderr: TWO_LINES };
+const EXIT_STATUS = "exit status 128";
+
+// Issue #2662: a cut or a mask before the redaction shows no part of a secret. No other test splits
+// a secret value of a completed read. The last two rows keep the present text.
+test.each([
+  ["a one-line record at ls-remote", "ls-remote", oneLineRecord, "password", EXIT_STATUS],
+  ["a one-line record at fetch", "fetch", oneLineRecord, "password", EXIT_STATUS],
+  ["a one-line record at cat-file", "cat-file", oneLineRecord, "password", EXIT_STATUS],
+  ["a two-line value", "ls-remote", twoLines, "first", EXIT_STATUS],
+  [
+    "a two-line value with CRLF stderr",
+    "ls-remote",
+    { ...twoLines, stderr: TWO_LINES.replace("\n", "\r\n") },
+    "first",
+    EXIT_STATUS,
+  ],
+  [
+    "a variable that holds a URL start",
+    "ls-remote",
+    {
+      name: "AUTH_BASE_URL",
+      value: "https://host.example",
+      stderr: "fatal: unable to access 'https://host.example/r?key=synthetic-2662-cred': 403",
+    },
+    "cred",
+    EXIT_STATUS,
+  ],
+  [
+    "a secret inside a masked URL",
+    "ls-remote",
+    {
+      name: "AGENT_LOOP_DUMMY_TOKEN",
+      value: "synthetic-2662-query",
+      stderr: "fatal: unable to access 'https://host.example/r?key=synthetic-2662-query': 403",
+    },
+    "query",
+    "fatal: unable to access '<remote>': 403",
+  ],
+  [
+    "a stderr with no secret and a lone CR",
+    "ls-remote",
+    {
+      name: "AGENT_LOOP_DUMMY_TOKEN",
+      value: "synthetic-2662-unused",
+      stderr: "fatal: https://host.example/a\rdone",
+    },
+    "unused",
+    "fatal: <remote>done",
+  ],
+])("the remote read reason of %s", async (_name, site, secret, hidden, text) => {
+  vi.stubEnv(secret.name, secret.value);
+  remoteRead.replies = failedRead(site, secret.stderr);
+  remoteRead.registered = true;
+  try {
+    const { reason } = await runCleanup({ runner: stateRunner([]) });
+
+    expect(reason.includes(`synthetic-2662-${hidden}`)).toBe(false);
+    expect(reason === `the remote read failed: ${text}`).toBe(true);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
+  }
+});
+
+// Issue #2662: a canceled read with a split secret is `canceled` alone. No other test cancels one.
+test("a canceled read with a split secret value shows no stderr", async () => {
+  vi.stubEnv(oneLineRecord.name, oneLineRecord.value);
+  remoteRead.replies = failedRead("ls-remote", oneLineRecord.stderr, true);
+  remoteRead.registered = true;
+  try {
+    const { reason } = await runCleanup({ runner: stateRunner([]) });
+
+    expect(reason === "the remote read failed: canceled").toBe(true);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
   }
 });
