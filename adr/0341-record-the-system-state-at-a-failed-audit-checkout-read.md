@@ -64,6 +64,7 @@ Andro Marces
 
 - [Issue #2419: the false audit result on Windows](https://github.com/andromarces/agent-loops/issues/2419)
 - [Issue #1544: Windows and macOS CI failures](https://github.com/andromarces/agent-loops/issues/1544)
+- [PR #2612: the system state record](https://github.com/andromarces/agent-loops/pull/2612)
 - [ADR 0301: Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md)
 - [ADR 0272: Fall back to CIM CreationDate for the Windows start time](0272-fall-back-to-cim-creation-date-for-windows-start-time.md)
 - Implementation: `src/lib/system-state-record.mjs`, `checkoutReadFailure` in `src/batch/audit.mjs`, and the Windows test step in `.github/workflows/ci.yml`.
