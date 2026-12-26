@@ -215,8 +215,9 @@ async function acquireLock(
     : { pid: null, startTime: null, nonce: null };
   // The waiter that wins the removal claim writes the warn line and the event. Both follow the
   // content confirm and precede the unlink, so a loser writes neither. No acquired line precedes
-  // the event. `finally` keeps the event after a failed log write, and `removeStaleFile` swallows
-  // the throw. Traceability must never fail or delay the acquisition.
+  // the event. The line states a removal attempt, because the unlink can still fail after it.
+  // `finally` keeps the event after a failed log write, and `removeStaleFile` swallows the throw.
+  // Traceability must never fail or delay the acquisition.
   await removeStaleFile(lockFile, lockText, {
     label,
     depth,

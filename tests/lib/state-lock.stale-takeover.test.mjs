@@ -184,7 +184,7 @@ function captureWarn(onLine = () => {}) {
   return { lines, spy, stale: () => lines.filter((line) => line.includes("removing stale")) };
 }
 
-// Usefulness: #2668 — a waiter that removes nothing prints no stale line; no other test reads it.
+// Usefulness: #2668 — a failed content confirm prints no stale line; no other test reads it.
 test.each([
   ["changed", replaceWithLiveLock],
   ["vanished", rm],
