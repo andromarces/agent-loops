@@ -252,7 +252,7 @@ A failed, interrupted, `needs-owner`, or live loop keeps its tree, and so does a
 After every failed `git worktree remove`, also when the directory is gone, cleanup reads the registration again. A reason states one of three results first and keeps the Git error last, with secret environment values redacted:
 
 - Git still lists the work tree. Cleanup deletes nothing. The reason also says when the directory is gone.
-- The registration state is not known, with the read error. Cleanup deletes nothing. A failed or empty list, and a work tree path that cannot be resolved, give this state.
+- The registration state is not known, with the read error. Cleanup deletes nothing. A failed or empty list, and a work tree path that cannot be resolved, give this state. A missing parent folder does not: the path resolves through its nearest existing ancestor. A path below a link without a target cannot be resolved.
 - Git no longer lists the work tree. A missing directory counts as removed. For a present directory, cleanup attempts one link-safe removal, which refuses a changed directory and a real file. A directory that remains is named with its path as a leftover directory.
 
 The batch runs no later removal of a leftover directory. The owner removes it by hand after the process that holds it ends. Cleanup runs no `git worktree prune`. For a listed work tree whose directory is gone, the owner runs `git worktree prune`, after `git worktree unlock <path>` when it is locked.

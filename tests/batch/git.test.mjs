@@ -868,20 +868,83 @@ test("a missing folder below a linked parent is still listed", async () => {
   }
 });
 
-// Usefulness: issue #2616 forbids an unresolved path to read as an unlisted work tree.
-test("a failed removal with a missing parent reports an unknown state", async () => {
-  const root = await mkdtemp(join(tmpdir(), "batch-git-parent-"));
+// Removes `parent/tree` through a command that deletes `parent` and then fails. `parent` is
+// reached through `given`, and the listing holds `listed` beside the main work tree.
+async function removedWithParent(base, { given, listed = [] }) {
+  const workTree = join(given, "tree");
+  await mkdir(workTree, { recursive: true });
+  const result = await removeWorkTree(base, workTree, await pathIdentity(workTree), {
+    runner: removeThenFail(given),
+    readRegistrations: async () => [{ path: base }, ...listed.map((path) => ({ path }))],
+  });
+  return { workTree, result };
+}
+
+// Usefulness: issue #2616 keeps a removal that leaves nothing removed, also when the parent of the
+// work tree is gone too.
+test("a failed removal with a missing parent and no registration is removed", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-parent-"));
   try {
-    const workTree = join(root, "parent", "tree");
-    await mkdir(workTree, { recursive: true });
-    const result = await removeWorkTree(root, workTree, await pathIdentity(workTree), {
-      runner: removeThenFail(join(root, "parent")),
-      readRegistrations: async () => [{ path: root }],
-    });
-    expect(result.removed).toBe(false);
-    expect(result.reason).toContain(`state of the work tree ${workTree} is not known`);
+    const { result } = await removedWithParent(base, { given: join(base, "parent") });
+    expect(result).toEqual({ removed: true, reason: null });
   } finally {
-    await removePath(root);
+    await removePath(base);
+  }
+});
+
+// Usefulness: issue #2616 requires a registration to match through a short or linked ancestor also
+// when the folder and its parent are both gone.
+test("a missing parent below a linked ancestor is still listed", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-ancestor-"));
+  try {
+    const real = join(base, "real");
+    const alias = join(base, "alias");
+    await mkdir(real);
+    await symlink(real, alias, LINK_TYPE);
+    for (const [given, listed] of [
+      [real, alias],
+      [alias, real],
+    ]) {
+      const { workTree, result } = await removedWithParent(base, {
+        given: join(given, "parent"),
+        listed: [join(listed, "parent", "tree")],
+      });
+      expect(result.removed).toBe(false);
+      expect(result.reason).toContain(
+        `Git still lists the work tree ${workTree}, and its directory is gone`,
+      );
+    }
+  } finally {
+    await removePath(base);
+  }
+});
+
+// Usefulness: issue #2616 forbids an unresolved path to read as an unlisted work tree, for a link
+// loop and for a parent link whose target is gone.
+test("a failed removal below an unresolved link reports an unknown state", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-unresolved-"));
+  try {
+    const [first, second] = [join(base, "first"), join(base, "second")];
+    await symlink(second, first, LINK_TYPE);
+    await symlink(first, second, LINK_TYPE);
+    const target = join(base, "target");
+    const dangling = join(base, "dangling");
+    await mkdir(join(target, "tree"), { recursive: true });
+    await symlink(target, dangling, LINK_TYPE);
+    const cases = [
+      [join(first, "tree"), { dev: "1", ino: "1" }, first],
+      [join(dangling, "tree"), await pathIdentity(join(dangling, "tree")), target],
+    ];
+    for (const [workTree, identity, removed] of cases) {
+      const result = await removeWorkTree(base, workTree, identity, {
+        runner: removeThenFail(removed === first ? join(base, "nothing") : removed),
+        readRegistrations: async () => [{ path: base }],
+      });
+      expect(result.removed).toBe(false);
+      expect(result.reason).toContain(`state of the work tree ${workTree} is not known`);
+    }
+  } finally {
+    await removePath(base);
   }
 });
 

@@ -298,6 +298,32 @@ test("remove keeps the store for a leftover directory until it is deleted", asyn
   expect(await readAudit(runsRoot, state.id)).toBe(null);
 });
 
+// Usefulness: issue #2616 keeps the removal of a finished audit working after the owner deleted the
+// whole work tree root, so a missing parent is not an unknown registration state.
+// In-process: the registration reads and the Git removal are injected.
+test("remove deletes the store after the work tree root was deleted", async () => {
+  const { runsRoot, state } = await filesystemAudit();
+  await removePath(state.workTreeRoot);
+  const readRegistrations = async () => [{ path: state.repo, locked: false }];
+
+  const result = await removeAudit({
+    runsRoot,
+    id: state.id,
+    deps: {
+      readRegisteredWorkTrees: readRegistrations,
+      removeWorkTree: async (repo, path, identity) =>
+        removeWorkTree(repo, path, identity, {
+          runner: async () => ({ exitCode: 128, stdout: "", stderr: "not a working tree" }),
+          readRegistrations,
+        }),
+    },
+  });
+
+  expect(result.summary.reason).toBe(null);
+  expect(result.exitCode).toBe(0);
+  expect(await readAudit(runsRoot, state.id)).toBe(null);
+});
+
 // Usefulness: a moved folder must not hide the locked Git registration.
 // Otherwise remove deletes the store while Git still holds a locked work tree (ADR 0118 decision 3).
 // In-process: a recorded registration reply and an alternate path form stand in for Git, so this

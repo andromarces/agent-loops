@@ -412,10 +412,23 @@ export async function commitsAhead(from, to, cwd, { runner = git } = {}) {
 
 /**
  * The resolved parent of `path` plus its last name, so two forms of one folder compare equal also
- * when the folder is missing. With `realpath` as `resolveParent`, an unresolved parent throws.
+ * when the folder is missing. A missing parent resolves through its nearest existing ancestor. A
+ * link without a target and every `realpath` error other than ENOENT throw.
  */
-export async function canonicalFolder(path, resolveParent = canonicalPath) {
-  return join(await resolveParent(dirname(path)), basename(path));
+export async function canonicalFolder(path) {
+  const parent = dirname(path);
+  const resolved = await realpath(parent).catch(async (err) => {
+    // `lstat` finds a link without a target, which is not a missing name.
+    const missing =
+      err.code === "ENOENT" &&
+      (await lstatRaw(parent).then(
+        () => false,
+        (lstatError) => lstatError.code === "ENOENT",
+      ));
+    if (!missing || dirname(parent) === parent) throw err;
+    return canonicalFolder(parent);
+  });
+  return join(resolved, basename(path));
 }
 
 /**
@@ -463,8 +476,8 @@ async function removeAfterFailure(repo, workTree, identity, seams) {
   let listed;
   try {
     missing = (await pathIdentity(workTree)) === null;
-    // `realpath` throws, so an unresolved path never reads as an unlisted one.
-    const folder = await canonicalFolder(workTree, realpath);
+    // Both reads throw, so an unresolved path never reads as an unlisted one.
+    const folder = await canonicalFolder(workTree);
     const real = missing ? null : await realpath(workTree);
     const found = await findRegisteredWorkTrees(repo, real, seams);
     if (found.reason !== null) return unknown(found.reason);
@@ -472,7 +485,9 @@ async function removeAfterFailure(repo, workTree, identity, seams) {
     if (found.entries.length === 0) return unknown("the work tree list named no work tree");
     listed = found.own?.length > 0;
     for (const entry of found.entries) {
-      listed ||= samePath(await canonicalFolder(entry.path), folder);
+      // An unreadable unrelated entry keeps its own form and does not end the read.
+      const other = await canonicalFolder(entry.path).catch(() => resolve(entry.path));
+      listed ||= samePath(other, folder);
     }
   } catch (err) {
     return unknown(err.message);

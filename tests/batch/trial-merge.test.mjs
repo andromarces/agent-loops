@@ -383,7 +383,12 @@ test("a failed listing records a cleanup error", async () => {
 // Removes a temporary folder through `removeTrialWorkTree` with a failing Git removal. Git, the
 // listing, and `rm` are injected, so no process starts. `listings` answers each list read in turn,
 // and its last entry repeats. `link` reaches the folder through a linked parent in the listing.
-async function failedTrialRemoval({ listings, keepFolder = false, stderr = "simulated" }) {
+async function failedTrialRemoval({
+  listings,
+  keepFolder = false,
+  dropRoot = false,
+  stderr = "simulated",
+}) {
   const base = await workTreeRoot();
   const root = join(base, "real");
   const alias = join(base, "alias");
@@ -391,6 +396,7 @@ async function failedTrialRemoval({ listings, keepFolder = false, stderr = "simu
   await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
   const workTree = join(root, "trial-merge-case");
   await mkdir(workTree);
+  if (dropRoot) await removePath(root);
   const main = `worktree ${base}\n`;
   const replies = {
     main,
@@ -440,6 +446,13 @@ test("a failed listing after a failed trial removal keeps both errors", async ()
   );
   const gone = await failedTrialRemoval({ listings: ["listing failed", "main"] });
   expect(gone.error).toBe(null);
+});
+
+// Usefulness: issue #2616 gives a trial with nothing left no cleanup error, also when its work tree
+// root is gone.
+test("a failed trial removal with a missing root and no registration has no error", async () => {
+  const { error } = await failedTrialRemoval({ listings: ["main"], dropRoot: true });
+  expect(error).toBe(null);
 });
 
 // Usefulness: the trial cleanup error reaches stored batch state and JSON output, so secret values

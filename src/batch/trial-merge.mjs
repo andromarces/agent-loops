@@ -1,7 +1,7 @@
 // Trial-merges each batch overlap group in a detached work tree
 // (adr/0191-trial-merge-and-test-each-batch-overlap-group.md). It pushes nothing.
-import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { samePath } from "../lib/canonical-path.mjs";
 import { runTestCmd } from "../lib/test-cmd.mjs";
@@ -255,10 +255,9 @@ async function runTests(options) {
 
 /**
  * The folder and registration state: whether either remains, and whether Git lists the work tree.
- * `folder` is the resolved path of the work tree, or null when its parent did not resolve. A failed
- * read reports an error and counts as remaining.
+ * A failed read reports an error and counts as remaining.
  */
-async function trialWorkTreeState(repo, workTree, folder, deps) {
+async function trialWorkTreeState(repo, workTree, deps) {
   try {
     const identity = await pathIdentity(workTree);
     const list = deps?.listWorkTrees
@@ -277,9 +276,9 @@ async function trialWorkTreeState(repo, workTree, folder, deps) {
       .split("\n")
       .filter((line) => line.startsWith("worktree "))
       .map((line) => line.slice("worktree ".length));
-    if (folder === null) throw new Error("the work tree root did not resolve");
+    const wanted = await canonicalFolder(workTree);
     for (const path of listed) {
-      if (samePath(await canonicalFolder(path), folder)) {
+      if (samePath(await canonicalFolder(path).catch(() => resolve(path)), wanted)) {
         return { remains: true, listed: true, error: null };
       }
     }
@@ -327,8 +326,6 @@ async function addOwnerWrite(path) {
  */
 export async function removeTrialWorkTree(repo, workTree, deps) {
   const run = (args) => git(args, repo, { runner: deps?.gitRunner });
-  // Resolved before the removal, while the parent exists.
-  const folder = await canonicalFolder(workTree, realpath).catch(() => null);
   let cleanupError = null;
   let removeFailure = "";
   const readError = (error) =>
@@ -342,7 +339,7 @@ export async function removeTrialWorkTree(repo, workTree, deps) {
   } catch (err) {
     logWarn("trial merge: the work tree removal failed: " + (err?.message ?? err));
   }
-  let state = await trialWorkTreeState(repo, workTree, folder, deps);
+  let state = await trialWorkTreeState(repo, workTree, deps);
   if (state.error !== null) cleanupError = readError(state.error);
   if (state.remains) {
     await addOwnerWrite(workTree);
@@ -357,7 +354,7 @@ export async function removeTrialWorkTree(repo, workTree, deps) {
     } catch (err) {
       logWarn("trial merge: the work tree prune failed: " + (err?.message ?? err));
     }
-    state = await trialWorkTreeState(repo, workTree, folder, deps);
+    state = await trialWorkTreeState(repo, workTree, deps);
     if (state.error !== null) cleanupError = readError(state.error);
     else if (state.remains) {
       cleanupError =
