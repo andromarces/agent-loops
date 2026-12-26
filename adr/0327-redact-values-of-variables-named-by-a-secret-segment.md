@@ -60,6 +60,7 @@ Andro Marces
 ## Links
 
 - [Issue #2583: Redact the value of an environment variable that is named as a PAT](https://github.com/andromarces/agent-loops/issues/2583)
+- [PR #2595](https://github.com/andromarces/agent-loops/pull/2595)
 - Implementation: `redactEnvSecrets` in `src/lib/redact.mjs`
 - Test: `tests/lib/redact.test.mjs`
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
