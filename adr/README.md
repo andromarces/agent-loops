@@ -104,7 +104,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0126 — [Keep review-only reviewer items in separate report fields](0126-keep-review-only-reviewer-items-in-separate-report-fields.md) — accepted
 - 0127 — [Notify when only owner merges remain in a batch](0127-notify-when-only-owner-merges-remain.md) — accepted
 - 0128 — [Publish on Node 26 with a pnpm trust policy](0128-publish-on-node-26-with-a-pnpm-trust-policy.md) — accepted
-- 0129 — [Map ssh.github.com to github.com for the worker PR declaration](0129-map-ssh-github-com-to-github-com-for-the-worker-pr-declaration.md) — accepted
+- 0129 — [Map ssh.github.com to github.com for the worker PR declaration](0129-map-ssh-github-com-to-github-com-for-the-worker-pr-declaration.md) — partially-superseded — Partially superseded by [ADR 0350](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md).
 - 0130 — [Start the main work tree watch window from a bounded system-clock fraction](0130-start-the-main-work-tree-window-from-a-bounded-system-clock-fraction.md) — accepted
 - 0131 — [Name the undeclared pull request of a batch loop](0131-name-the-undeclared-pull-request-of-a-batch-loop.md) — partially-superseded — Partially superseded by [ADR 0328](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md).
 - 0132 — [Count a head on the base branch as pushed proof](0132-count-a-head-on-the-base-branch-as-pushed-proof.md) — partially-superseded — Partially superseded by [ADR 0210](0210-prove-a-push-from-an-open-pull-request.md).
@@ -268,3 +268,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0345 — [Skip a pending transcript rename after the forced write](0345-skip-a-pending-transcript-rename-after-the-forced-write.md) — accepted
 - 0347 — [Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md) — accepted
 - 0349 — [Find the package store from the Git work tree root](0349-find-the-package-store-from-the-git-work-tree-root.md) — accepted
+- 0350 — [Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md) — accepted
