@@ -106,9 +106,7 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
   - The read has a 5-second bound and a 10,000-entry bound per directory, the store root included. No file system call starts after that bound. A store that it cannot read within the bound carries no field. The recorded file is read up to 1 MiB. A file that is missing, unreadable, longer than that, or without a store, or not valid JSON, carries no field. A store path that is not absolute carries no field.
   - The runtime parses the file strictly. The two reads of a turn must see the same root, or the
     turn carries no field. The read has its own bound and takes
-    no turn signal. Every reviewer turn that read the store before it started carries the field: an
-    ok turn, a handled error, a turn that a mutation or a snapshot error halted, and a canceled
-    turn. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
+    no turn signal. An ok, failed, halted, or canceled reviewer turn can carry the field. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
     interrupted dispatch.
   - The parent runs the dependency install of a new run's work tree before it dispatches a
     reviewer turn of a concurrent run, where it can.

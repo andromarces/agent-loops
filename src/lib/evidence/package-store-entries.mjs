@@ -11,8 +11,8 @@ import { withTimeBound } from "../time-bound.mjs";
 // A directory with more entries than this is not read, so the read stays bounded in size. The
 // limit covers every directory read, the store root included.
 const SCAN_LIMIT = 10_000;
-// The whole read ends at this bound, the link reads after a turn included. Every file system call
-// and Git call checks it before it starts, so no call starts after the bound.
+// The whole read ends at this bound. Every file system call checks it before it starts, so no
+// call starts after the bound. The link reads after a turn share it and check the clock too.
 const READ_BOUND_MS = 5_000;
 // The recorded-store file is read up to this many bytes. A longer file counts as oversized.
 const MAX_CONFIG_BYTES = 1 << 20;
@@ -167,31 +167,37 @@ export async function snapshotPackageStore({
  * Deletes from `names` each entry of `added` whose link target is proven to lie outside the work
  * tree of `cwd` and every directory of `turnDirs`. Both sides are compared as real paths. An entry
  * that is not proven stays: not a link, a failed read, an unknown work tree root, or the bound.
+ * After `deadlineMs` by the clock, no call of these reads starts and no name is deleted.
  */
-async function leaveOutOtherProjects(names, added, { root, cwd, turnDirs, boundMs }) {
+async function leaveOutOtherProjects(names, added, { root, cwd, turnDirs, deadlineMs }) {
+  const late = "read took over the package store bound";
   try {
-    await withTimeBound(boundMs, "read took over the package store bound", (bound) => {
-      const { signal, stopped } = bound;
+    await withTimeBound(deadlineMs - Date.now(), late, ({ signal, stopped }) => {
+      // A busy process runs the timer late, so the clock is read too.
+      const check = () => {
+        signal.throwIfAborted();
+        if (Date.now() >= deadlineMs) throw new Error(late);
+      };
       const read = (async () => {
-        signal.throwIfAborted();
+        check();
         const tree = await workTreeRoot(cwd, { signal });
-        signal.throwIfAborted();
+        check();
         const own = [await realpath(tree), ...turnDirs];
         for (const name of added) {
           const entry = join(root, name);
           let target;
           try {
-            signal.throwIfAborted();
+            check();
             await readlink(entry);
-            signal.throwIfAborted();
+            check();
             // The real path of the entry, not of the link text: a relative link resolves against
             // the real parent of the entry.
             target = await realpath(entry);
           } catch {
-            signal.throwIfAborted();
+            check();
             continue;
           }
-          signal.throwIfAborted();
+          check();
           if (own.every((dir) => !isInside(dir, target))) names.delete(name);
         }
       })();
@@ -234,9 +240,8 @@ export async function changedInPackageStore(
     .filter((name) => PROJECT_ENTRY.test(name) && !before.entries.has(name))
     .sort();
   for (const name of before.entries.keys()) if (!after.entries.has(name)) names.add(name);
-  const leftMs = deadlineMs - Date.now();
-  if (turnDirs !== null && added.length > 0 && leftMs > 0) {
-    await leaveOutOtherProjects(names, added, { root: after.root, cwd, turnDirs, boundMs: leftMs });
+  if (turnDirs !== null && added.length > 0) {
+    await leaveOutOtherProjects(names, added, { root: after.root, cwd, turnDirs, deadlineMs });
   }
   return reportedEntryNames(names);
 }

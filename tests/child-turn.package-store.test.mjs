@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 // Answers `git` from memory (`untrackedFilesGit`): the turn snapshots a directory that holds the
@@ -471,8 +471,8 @@ describe("a new projects/ link", () => {
     expect(await changedBy(() => project(other))).toEqual([]);
   });
 
-  // Usefulness: verifies an install of the reviewed run stays named, also when the run starts in a
-  // subdirectory of the work tree.
+  // Usefulness: verifies the filter compares with the Git root, so an install at the root stays
+  // named when `cwd` is a subdirectory that records the store.
   test("into the work tree of the run is reported", async () => {
     const sub = await directory(repo, "sub");
     await mkdir(join(sub, "node_modules"));
@@ -569,6 +569,38 @@ describe("a new projects/ link", () => {
     }
   });
 
+  // Usefulness: verifies the target is the real path of the entry: pnpm writes a relative link on
+  // POSIX, and its text names another directory from a store path that goes through a link.
+  // Skipped on Windows, where a relative directory symlink needs a privilege.
+  test.skipIf(process.platform === "win32")(
+    "resolves a relative link against the real store path",
+    async () => {
+      const base = await realpath(other);
+      const realStore = join(base, "store");
+      for (const dir of ["links", "projects"]) await directory(realStore, "v11", dir);
+      // The alias is deeper than the store, so `..` segments climb to another place from it.
+      const alias = join(await directory(base, "x", "y"), "alias");
+      await symlink(realStore, alias);
+      await recordStore(join(alias, "v11"));
+      const relativeProject = async (target, name) => {
+        const projects = join(realStore, "v11", "projects");
+        const text = relative(projects, await realpath(target));
+        await symlink(text, join(projects, name));
+        return resolve(alias, "v11", "projects", text);
+      };
+      const outside = await directory(base, "target");
+      const inside = await directory(repo, "inside");
+      const names = await changedBy(async () => {
+        await relativeProject(outside, "out");
+        // A directory where the text lands from the alias, so a text resolve reads it as outside.
+        const textual = await relativeProject(inside, "in");
+        expect(relative(await realpath(repo), textual).startsWith("..")).toBe(true);
+        await directory(textual);
+      });
+      expect(names).toEqual(["v11/projects/in"]);
+    },
+  );
+
   // Usefulness: verifies left-out entries take no place under the cap of 20.
   test("takes no place in the capped list", async () => {
     const names = await changedBy(async () => {
@@ -590,7 +622,7 @@ describe("a new projects/ link", () => {
     });
 
   // Usefulness: verifies the turn gives the read its private directory, and the caller callback
-  // still receives the record.
+  // also receives the record.
   test("is left out or reported by a reviewer turn", async () => {
     const { record, path } = await turnRecord();
     const seen = [];

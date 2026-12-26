@@ -576,6 +576,23 @@ test("the runtime advisory reference states the left-out projects/ entry", async
   );
 });
 
+// Usefulness: verifies issue #2577: a turn whose only change is a left-out link carries no field, so
+// no copy promises the field on every turn. Each copy is checked alone.
+test.each([
+  ["runtime-advisory-fields.md", () => readSectionText("runtime-advisory-fields.md")],
+  ["src/prompts/orchestrator.mjs", async () => conditionalResultPrompt()],
+])(
+  "%s states that a failed reviewer turn can carry the package store field",
+  async (name, read) => {
+    expectRuleInCopy(
+      name,
+      await read(),
+      /failed, halted, or canceled reviewer turn/i,
+      /can carry the field/i,
+    );
+  },
+);
+
 // Usefulness: verifies inheritedTmpdirEntries covers direct entries in the inherited or a literal system directory.
 test("runtime advisory inheritedTmpdirEntries covers either temporary directory", async () => {
   const text = await readSectionText("runtime-advisory-fields.md");
