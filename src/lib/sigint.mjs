@@ -106,7 +106,8 @@ export function cancelOnSigInt(
     endCommandTrees();
     killLiveTrees();
     // Only a close arrives with a live signal. The abort follows the tree end, because it starts an
-    // asynchronous kill of the same trees, and precedes the write, so a waited write starts no child.
+    // asynchronous kill of the same trees, and precedes `onForceExit`, so the signal is aborted
+    // while the exit waits for a write in flight.
     controller.abort();
     let pending;
     try {
