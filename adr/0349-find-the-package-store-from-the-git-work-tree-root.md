@@ -43,6 +43,7 @@ Andro Marces
 
 - [Issue #2620](https://github.com/andromarces/agent-loops/issues/2620)
 - [Issue #2577](https://github.com/andromarces/agent-loops/issues/2577)
+- [Pull request #2631](https://github.com/andromarces/agent-loops/pull/2631)
 - [ADR 0337](0337-leave-another-project-out-of-the-package-store-field.md)
 - Implementation: `packageStoreRoot` in [`package-store-entries.mjs`](../src/lib/evidence/package-store-entries.mjs)
 - Documented in [runtime advisory fields](../docs/orchestrator/runtime-advisory-fields.md)
