@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execa } from "execa";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { initialPrompt, waitChecksCommand } from "../../src/prompts/orchestrator.mjs";
+import { initialPrompt, resultPrompt, waitChecksCommand } from "../../src/prompts/orchestrator.mjs";
 
 const WAIT_PREFIX = 'role wait-checks --cwd "/work tree"';
 
@@ -12,8 +12,8 @@ const WAIT_COMMAND = [
   { shell: "bash or cmd", command: `"/opt/node" "/opt/agent-loops/src/cli.mjs" ${WAIT_PREFIX}` },
 ];
 
-const waitPrompt = (timeout, extra = {}) =>
-  initialPrompt({
+const waitPrompt = (timeout, extra = {}, render = initialPrompt) =>
+  render({
     task: "T",
     maxSteps: 10,
     requireCi: 42,
@@ -23,6 +23,48 @@ const waitPrompt = (timeout, extra = {}) =>
     waitCommand: WAIT_COMMAND,
     ...extra,
   });
+
+// The three prompt surfaces that render a wait. `head` is the flag the surface adds after `--pr`.
+const SURFACES = [
+  {
+    name: "gate",
+    head: "",
+    render: (timeout, prompts = { initialPrompt }) =>
+      waitPrompt(timeout, {}, prompts.initialPrompt),
+  },
+  {
+    name: "compare-head",
+    head: " --head <reviewed.head>",
+    render: (timeout, prompts = { initialPrompt }) =>
+      waitPrompt(timeout, { requireCi: null, compareHead: 42 }, prompts.initialPrompt),
+  },
+  {
+    name: "undeclared PR",
+    head: " --head <reviewed.head>",
+    render: (timeout, prompts = { resultPrompt }) =>
+      prompts.resultPrompt({
+        result: { role: "worker", status: "ok", response: "opened PR #42" },
+        stepsUsed: 1,
+        maxSteps: 5,
+        undeclaredPr: 42,
+        orchestratorKind: "claude",
+        timeout,
+        waitCommand: WAIT_COMMAND,
+      }),
+  },
+];
+
+// The `--timeout` value of every copy that one shell form renders for one of the two waits. The
+// whole token must be a positive whole number, with at most a sentence period after it.
+const renderedBounds = (prompt, { shell, command }, flags, head) =>
+  prompt
+    .split(`${shell}: ${command}${flags} --pr 42${head} --timeout `)
+    .slice(1)
+    .map((rest) => {
+      const [token] = rest.match(/^\S*/);
+      expect(token).toMatch(/^[1-9]\d*\.?$/);
+      return Number.parseInt(token, 10);
+    });
 
 // Usefulness: verifies the headless wait runs through the runtime-owned command with a stated bound
 // below the turn timeout (issue #348). It never runs through an unbounded `gh` watch, so a wait
@@ -87,33 +129,32 @@ test("the headless wait states the childExitUnconfirmed rule", () => {
 // A constant change then leaves no stale number in the prompt text.
 // It also renders no fractional `--timeout`, which the CLI rejects (issue #736).
 test.each([
-  [5000, 7, "five"],
-  [2500, 7, "three"],
-  [12000, 4, "12"],
+  [5000, 7, "five", 1],
+  [2500, 7, "three", 2],
+  [12000, 4, "12", null],
 ])(
   "the headless wait prompt follows a %i ms child-exit ceiling",
-  async (ceilingMs, bound, word) => {
+  async (ceilingMs, bound, word, allBound) => {
     vi.resetModules();
     vi.doMock("../../src/lib/checks/check-wait.mjs", async (importOriginal) => ({
       ...(await importOriginal()),
       CHILD_EXIT_CEILING_MS: ceilingMs,
     }));
     try {
-      const { initialPrompt: render, headlessWaitSeconds } =
-        await import("../../src/prompts/orchestrator.mjs");
-      expect(headlessWaitSeconds(2 * (bound + Math.ceil(ceilingMs / 1000)))).toBe(bound);
-      const prompt = render({
-        task: "T",
-        maxSteps: 10,
-        requireCi: 42,
-        orchestratorKind: "claude",
-        reviewerKind: "claude",
-        timeout: 2 * (bound + Math.ceil(ceilingMs / 1000)),
-        waitCommand: WAIT_COMMAND,
-      }).replace(/\s+/g, " ");
-      expect(prompt).toMatch(new RegExp(`--pr 42 --timeout ${bound}(?![.\\d])`));
-      expect(prompt).toContain(`${bound} seconds plus ${word}, before this turn ends`);
-      expect(prompt).toContain(`${word}-second window expired`);
+      const prompts = await import("../../src/prompts/orchestrator.mjs");
+      const timeout = 2 * (bound + Math.ceil(ceilingMs / 1000));
+      expect(prompts.headlessWaitSeconds(timeout)).toBe(bound);
+      for (const { name, head, render } of SURFACES) {
+        const prompt = render(timeout, prompts);
+        expect(prompt, name).toContain(`${bound} seconds plus ${word}, before this turn ends`);
+        for (const form of WAIT_COMMAND) {
+          expect(renderedBounds(prompt, form, "", head), name).toEqual([bound]);
+          expect(renderedBounds(prompt, form, " --all", head), name).toEqual(
+            allBound === null ? [] : [allBound],
+          );
+        }
+      }
+      expect(SURFACES[0].render(timeout, prompts)).toContain(`${word}-second window expired`);
     } finally {
       vi.doUnmock("../../src/lib/checks/check-wait.mjs");
       vi.resetModules();
@@ -419,12 +460,12 @@ test("the default wait command names the Node binary and CLI script of this run"
 
 // Usefulness: verifies the `--all` fallback wait after a `noRequiredChecks` outcome renders the
 // same per-shell command as the required wait, with the Node binary, the CLI script, and the work
-// tree of the run, and the same bound (ADR 0013, issue #896). A bare `agent-loop role wait-checks
-// --all` is not on the PATH of a headless orchestrator, so it cannot run.
+// tree of the run, with its own bound (ADR 0013, ADR 0326, issue #896). A bare
+// `agent-loop role wait-checks --all` is not on the PATH of a headless orchestrator, so it cannot run.
 test("the headless --all wait renders the shell commands of the required wait", () => {
   const prompt = waitPrompt(100);
   for (const { command } of WAIT_COMMAND) {
-    expect(prompt).toContain(`${command} --all --pr 42 --timeout 45`);
+    expect(prompt).toContain(`${command} --all --pr 42 --timeout 20`);
   }
   expect(prompt).not.toContain("agent-loop role wait-checks --all");
 });
@@ -438,4 +479,94 @@ test("the headless noRequiredChecks rule states its outcome once, before the --a
   const rule = prompt.slice(start, prompt.indexOf("Run the same command once with --all", start));
   expect(rule.match(/It is no pass/g)).toHaveLength(1);
   expect(rule).toMatch(/It is no pass\. $/);
+});
+
+// Usefulness: verifies both waits of a one-wait turn end inside it with time left for the action, at
+// every such timeout and on every surface and shell form (issue #2563).
+test("both waits of a one-wait turn take at most three quarters of it", () => {
+  for (let timeout = 12; timeout <= 1219; timeout += 1) {
+    const required = Math.min(300, Math.floor(timeout / 2) - 5);
+    for (const { name, head, render } of SURFACES) {
+      const prompt = render(timeout);
+      const at = `${name} at ${timeout}`;
+      const stated = Number(prompt.match(/returns within (\d+) seconds plus five/)[1]);
+      for (const form of WAIT_COMMAND) {
+        expect(renderedBounds(prompt, form, "", head), at).toEqual([required]);
+        expect(required, at).toBeLessThanOrEqual(stated);
+        const all = renderedBounds(prompt, form, " --all", head);
+        if (all.length === 0) {
+          expect(required + 5 + 1 + 5, at).toBeGreaterThan((3 * timeout) / 4);
+          continue;
+        }
+        expect(all, at).toHaveLength(1);
+        expect(Number.isInteger(all[0]) && all[0] >= 1, at).toBe(true);
+        expect(all[0], at).toBeLessThanOrEqual(required);
+        expect(all[0], at).toBeLessThanOrEqual(stated);
+        expect(required + 5 + all[0] + 5, at).toBeLessThanOrEqual((3 * timeout) / 4);
+      }
+    }
+  }
+});
+
+// Usefulness: verifies the exact bounds at the edges of the rule: no wait, no `--all` wait, the first
+// `--all` wait, the cap, and the first two-wait turn (issue #2563).
+describe.each(SURFACES)("the $name wait bounds", ({ head, render }) => {
+  test.each([
+    [11, [], []],
+    [12, [1], []],
+    [22, [6], []],
+    [23, [6], [1]],
+    [30, [10], [2]],
+    [360, [175], [85]],
+    [1219, [300], [300]],
+    [1220, [300], [300]],
+  ])("at a %i second turn", (timeout, required, all) => {
+    const prompt = render(timeout);
+    for (const form of WAIT_COMMAND) {
+      expect(renderedBounds(prompt, form, "", head)).toEqual(required);
+      expect(renderedBounds(prompt, form, " --all", head)).toEqual(all);
+    }
+  });
+});
+
+// Usefulness: verifies a gate rule with no `--all` command holds no text about that wait, and keeps
+// the reviewer dispatch and the no-pass rules of both outcomes (issue #2563).
+test.each([12, 22])("the gate rule of a %i second turn names no --all wait", (timeout) => {
+  const prompt = waitPrompt(timeout);
+  expect(prompt).not.toMatch(
+    /--all|--expect|noCheckSource|The hold |types filter|holds the pass|either wait/,
+  );
+  expect(prompt).toContain("reports a merge conflict on the wait, so it stopped");
+  expect(prompt).toContain(
+    "It is no pass. Dispatch the reviewer. It reads the CI status itself. Never record the CI status as passed from the noRequiredChecks envelope.",
+  );
+  expect(prompt).toContain(
+    "That refusal is not a read failure. Dispatch the reviewer. Never record the CI status as passed from the refusal. Any other error stays an unresolved read. That includes",
+  );
+  expect(prompt).toContain("Treat that reply as that refusal. A readable source keeps");
+});
+
+// Usefulness: verifies a gate rule with no `--all` command keeps the rules that also govern the
+// required wait: the exit codes, the commit that `head` names, and `prFailures` (issue #2563).
+test.each([12, 22])(
+  "the gate rule of a %i second turn keeps the required-wait rules",
+  (timeout) => {
+    const prompt = waitPrompt(timeout);
+    expect(prompt).toContain(
+      '\n  - Exit 8 is pending. Any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.\n',
+    );
+    expect(prompt).toContain(
+      '\n  - The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.\n',
+    );
+  },
+);
+
+// Usefulness: verifies the compare-head and undeclared-PR waits replace the `--all` command with the
+// read of every check when no `--all` bound fits (issue #2563).
+test.each(SURFACES.slice(1))("the $name wait of a short turn names no --all wait", ({ render }) => {
+  const prompt = render(22);
+  expect(prompt).not.toMatch(/--all|all-checks/);
+  expect(prompt).toContain(
+    "When that wait refuses because no source can state the required checks, require a read of every check on the reviewed head instead.",
+  );
 });

@@ -3132,7 +3132,7 @@ test("compare-head prompt renders bounded wait commands or a full-suite requirem
     "agent-loop role wait-checks --cwd work --pr 42 --head <reviewed.head> --timeout 10",
   );
   expect(waiting).toContain(
-    "agent-loop role wait-checks --cwd work --all --pr 42 --head <reviewed.head> --timeout 10",
+    "agent-loop role wait-checks --cwd work --all --pr 42 --head <reviewed.head> --timeout 2",
   );
   expect(waiting).not.toContain("--timeout 300");
   expect(waiting).toContain("run the required wait on the reviewed head first");
@@ -3169,7 +3169,7 @@ test("a pr-undeclared result prompt carries the compare-head wait rule", () => {
     "agent-loop role wait-checks --cwd work --pr 42 --head <reviewed.head> --timeout 10",
   );
   expect(waiting).toContain(
-    "agent-loop role wait-checks --cwd work --all --pr 42 --head <reviewed.head> --timeout 10",
+    "agent-loop role wait-checks --cwd work --all --pr 42 --head <reviewed.head> --timeout 2",
   );
   expect(waiting).toContain("run the required wait on the reviewed head first");
   expect(waiting).toContain("run the all-checks wait on the same head");
