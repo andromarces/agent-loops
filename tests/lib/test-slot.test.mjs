@@ -1190,6 +1190,12 @@ test("the slot record drops a PowerShell value split into several words", async 
     ["pwsh -c 'A=' x", "pwsh -c 'A=' x"],
     ["pwsh -Command '$env:A='", "pwsh -Command '$env:A='"],
     ["bash -c \"pwsh -c '\\$env:A='\"", "bash -c \"pwsh -c '\\$env:A='\""],
+    // A script ends at its own closing quote, or at the end of the text when none closes it.
+    [
+      "bash -c \"pwsh -c '\\$env:A='\" && bash -c \"pwsh -c '\\$env:B=' 's3c'\"",
+      "bash -c \"pwsh -c '\\$env:A='\" && bash -c \"pwsh -c '\\$env:B=...",
+    ],
+    ["bash -c \"pwsh -c '\\$env:A=' 's3c'", "bash -c \"pwsh -c '\\$env:A=..."],
     ["pwsh -Command '$env:A=' && npm test", "pwsh -Command '$env:A=' && npm test"],
     ["pwsh -Command '$env:A=; npm test'", "pwsh -Command '$env:A=; npm test'"],
     ["pwsh -c '$env:A='\nnpm test", "pwsh -c '$env:A=' npm test"],
