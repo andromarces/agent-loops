@@ -31,6 +31,18 @@ The init copy, the work tree lock, batch, and audit read `git worktree list --po
 
 `readWorkTreeList` in `src/lib/git-read.mjs` makes the exit code check, the version check, and the refusal error for every caller of the `-z` read. Each caller supplies its reader.
 
+## Live probe (2026-12-27)
+
+The refusal was checked on a real Git below 2.36.0 (issue #710). Source `2ed5176d`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, agent-loop 0.10.0, Claude Code 2.1.358. The times are 2026-12-26 18:22 to 18:24 UTC.
+
+- Setup: MinGit 2.35.3 64-bit from the `v2.35.3.windows.1` release of `git-for-windows/git`. Its SHA-256, `9b88c81ad796acf9969825e8736b953cb0e0bfb4717be57fd59336ae94d521e4`, equals the value in the release notes. It was unpacked, not installed, and its `cmd` directory was first on `PATH` for the probe processes only. A throwaway local repository held a linked work tree. The probe used its own `AGENT_LOOP_RUNS_ROOT`.
+- The product `gitRead` resolved `git version 2.35.3.windows.1`. `git worktree list --porcelain -z` exited 129 with ``error: unknown switch `z'``.
+- `role dispatch --role worker` as the init of a run in the linked work tree, without `--no-copy-local-files`: exit 1, `{"status":"error","error":"git worktree list -z needs Git 2.36.0 or later, and the installed version is 2.35.3.windows.1"}`.
+- `batch start --repo <probe>/repo --issue 1 ... --base no-such-branch`: exit 2, `[agent-loop] error: git worktree list -z needs Git 2.36.0 or later, and the installed version is 2.35.3.windows.1`.
+- Left behind: the `role` init left one empty directory in the runs root, with no state file, session entry, or work tree lock, and it copied no file. The batch start wrote no file in the runs root.
+- Controls, the same commands with Git 2.56.1.windows.2: the list read exited 0. `batch start` exited 2 with `--base no-such-branch has no refs/remotes/origin/no-such-branch.`, a check that follows the work tree list read. `role dispatch` passed the local file copy (`local files: 0 copied, 0 existing, 0 skipped`), locked the work tree, and ran one `claude-haiku-5-5` worker turn to `status: "ok"`, exit 0. `role abort` then unlocked the work tree.
+- Failed attempts, four: a probe script got a `file:` URL where it takes a path (exit 1). The first old-Git `role dispatch` had no `--parent-session` and exited 1 with `Init requires --parent-session` before the list read. It also left only an empty directory in its runs root. The first `role abort` had no `--reason` (exit 1). The first version capture printed no version, because Git Bash rewrote the `cmd` switches.
+
 ## Alternatives
 
 1. **Check the version at startup.** Rejected: every command pays a process, including commands that read no work tree list.
