@@ -457,8 +457,8 @@ test(
 // Windows check, 2026-12-26, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, commit 9326cac3
 // (issue #709): a temporary copy had a 120 s gate bound and no `subprocess.kill` call in `requestKill`.
 // In 3 of 3 runs, the test failed by its 45 s timeout, then an `afterAll` hook timed out. No assertion
-// failed. `execBounded` logged that it stopped waiting 10 s after the cancel, but `runTestCmd` did not
-// return. After the test process ended, the process list showed the gate still live.
+// failed, and `runTestCmd` did not return before the test timeout. After the test process ended, the
+// process list showed the gate still live.
 // Control, the same 120 s bound with the kill in place: 3 of 3 runs passed, and no process named the
 // test directory.
 test(
