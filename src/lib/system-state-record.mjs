@@ -22,6 +22,9 @@ const KILL_GRACE_MS = 400;
 const EVENTS_BEFORE_MS = 60_000;
 const EVENTS_AFTER_MS = 5000;
 const EVENTS_LOGGED = 8;
+// An entry takes a moment to reach the System log: a query made 0.1 s after a Win32k 243 entry did
+// not return it. The event query waits this long, so that it can see an entry of the failed read.
+const EVENTS_WAIT_MS = 2000;
 
 const EVENTS = [
   { provider: "Application Popup", id: 26, label: "application-popup" },
@@ -95,6 +98,7 @@ export async function recordSystemState({
   now = Date.now,
   memory = { freemem, totalmem },
   log = logWarn,
+  eventsWaitMs = EVENTS_WAIT_MS,
 }) {
   if (platform !== "win32" || !env[SYSTEM_STATE_ENV]) return;
   const write = (text) => {
@@ -118,14 +122,17 @@ export async function recordSystemState({
   const onAbort = () => end("aborted");
   signal?.addEventListener("abort", onAbort, { once: true });
 
-  const read = async (name, command, args, parse) => {
+  const read = async (name, command, args, parse, waitedMs = 0) => {
     let lines = null;
     let failure = "unparseable output";
     try {
       const child = runner(command, args, {
         signal,
-        timeoutMs: DEADLINE_MS - SETTLE_MARGIN_MS,
+        timeoutMs: DEADLINE_MS - SETTLE_MARGIN_MS - waitedMs,
         killGraceMs: KILL_GRACE_MS,
+        // Neither program starts a child. A tree kill runs `taskkill`, which would hold this
+        // process after the record returned.
+        killDescendants: false,
         windowsHide: true,
       });
       const result = await Promise.race([child, ended]);
@@ -153,6 +160,23 @@ export async function recordSystemState({
   // Never a `PATH` or working-directory lookup: the audit runs in a repository.
   const wevtutil = system32File("wevtutil.exe", env, win32);
   if (wevtutil === undefined) write("events read failed: no system root");
+  const readEvents = async () => {
+    if (eventsWaitMs > 0) {
+      let wait;
+      const waited = new Promise((resolve) => (wait = setTimeout(resolve, eventsWaitMs)));
+      const cut = await Promise.race([waited, ended]);
+      clearTimeout(wait);
+      if (cut) return write(`events read failed: ${cut}`);
+    }
+    await read(
+      "events",
+      wevtutil,
+      // One more than the cap, so that a cut list is known.
+      ["qe", "System", `/q:${query}`, `/c:${EVENTS_LOGGED + 1}`, "/rd:true", "/f:xml"],
+      (stdout) => eventLines(stdout, `from ${since} to ${until}`),
+      eventsWaitMs,
+    );
+  };
   try {
     await Promise.all([
       read(
@@ -161,14 +185,7 @@ export async function recordSystemState({
         ["-NoProfile", "-NonInteractive", "-Command", COMMIT_COMMAND],
         commitLines,
       ),
-      wevtutil &&
-        read(
-          "events",
-          wevtutil,
-          // One more than the cap, so that a cut list is known.
-          ["qe", "System", `/q:${query}`, `/c:${EVENTS_LOGGED + 1}`, "/rd:true", "/f:xml"],
-          (stdout) => eventLines(stdout, `from ${since} to ${until}`),
-        ),
+      wevtutil && readEvents(),
     ]);
   } finally {
     clearTimeout(timer);

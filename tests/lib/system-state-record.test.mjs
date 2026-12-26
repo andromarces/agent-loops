@@ -34,6 +34,7 @@ async function record(options = {}) {
     now: () => FAILED_AT,
     memory: MEMORY,
     log: (line) => lines.push(line),
+    eventsWaitMs: 0,
     ...options,
   });
   return lines;
@@ -171,6 +172,40 @@ test("logs no message, path, computer name, or stderr text", async () => {
   const lines = await record({ runner });
   expect(lines.join("\n")).not.toMatch(/secret|Users|git\.exe/i);
   expect(lines.every((line) => line.length < 300)).toBe(true);
+});
+
+// Usefulness: a tree kill starts `taskkill`, which holds the process after the record returns.
+test("asks each read to end only its own process when its bound passes", async () => {
+  const { calls, runner } = fakeRunner();
+  await record({ runner });
+  expect(calls.map((call) => call.options.killDescendants)).toEqual([false, false]);
+});
+
+// Usefulness: a query made at once can miss an entry that the failed read caused.
+test("queries the event log 2 s after the commit read starts, inside the deadline", async () => {
+  vi.useFakeTimers();
+  const { calls, runner } = fakeRunner();
+  const done = record({ runner, eventsWaitMs: undefined });
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(calls.map((call) => isCommit(call.command))).toEqual([true]);
+  await vi.advanceTimersByTimeAsync(1);
+  await done;
+  expect(calls.map((call) => isCommit(call.command))).toEqual([true, false]);
+  expect(calls[1].options.timeoutMs).toBeLessThanOrEqual(2500);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+// Usefulness: a cancel during the wait starts no event query and leaves no timer.
+test("starts no event query when the audit is canceled during the wait", async () => {
+  vi.useFakeTimers();
+  const { calls, runner } = fakeRunner();
+  const controller = new AbortController();
+  const done = record({ runner, signal: controller.signal, eventsWaitMs: undefined });
+  await vi.advanceTimersByTimeAsync(500);
+  controller.abort();
+  expect(await done).toContain("audit 1: system state events read failed: aborted");
+  expect(calls).toHaveLength(1);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 // Usefulness: a child that never settles cannot hold the audit or hide the other value.

@@ -537,7 +537,8 @@ test("the capture window starts before the first Git command of the read", async
 
 // The record of a CI Windows run on a fake failed read, with an injected runner.
 const systemState = (runner, env = { [SYSTEM_STATE_ENV]: "1", SystemRoot: "C:\\Windows" }) => ({
-  recordSystemState: (options) => recordSystemState({ ...options, runner, env, platform: "win32" }),
+  recordSystemState: (options) =>
+    recordSystemState({ ...options, runner, env, platform: "win32", eventsWaitMs: 0 }),
 });
 
 // Usefulness: the record adds log lines only. The stop, the exit code, and the saved state stay the
