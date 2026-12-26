@@ -223,6 +223,8 @@ test("two batches for one issue produce one launch and one claimed skip", async 
     });
     await waitForLaunch(child);
     expect(child.calls).toHaveLength(1);
+    const claimFile = batchPaths(runsRoot).claim(first.repoKey, 1);
+    const held = await readFile(claimFile, "utf8");
     const childB = childDouble();
     const runB = await runBatch({
       prepared: second,
@@ -232,6 +234,8 @@ test("two batches for one issue produce one launch and one claimed skip", async 
     });
     expect(childB.calls).toHaveLength(0);
     expect(runB.summary.loops[0]).toMatchObject({ status: "skipped", skipReason: "claimed" });
+    // The claimed skip leaves the claim of the first batch byte-identical.
+    expect(await readFile(claimFile, "utf8")).toBe(held);
     child.pending[0].resolve({ exitCode: 0 });
     await runA;
   } finally {

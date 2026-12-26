@@ -156,13 +156,12 @@ export function createLoopLauncher({
     }
   };
 
-  // A skipped launch writes one checkpoint, releases the claim when asked, then reports one line.
-  const skipLoop = async (
-    issue,
-    { skipReason, reason, detail = null, extra = {}, release = false },
-  ) => {
+  // A skipped loop is terminal, so it releases the claim of this batch. A claim of another batch stays.
+  // A stop applied during the launch reads keeps its status and claim.
+  const skipLoop = async (issue, { skipReason, reason, detail = null, extra = {} }) => {
+    if ((await readLoop(runsRoot, batchId, issue))?.status === "stopped") return;
     await changeLoop(issue, { status: "skipped", skipReason, reason, ...extra });
-    if (release) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+    await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
     progress(`issue ${issue}: skipped (${detail ?? `${skipReason}: ${reason}`})`);
   };
 
@@ -396,7 +395,6 @@ export function createLoopLauncher({
           skipReason: err.code,
           reason: err.message,
           extra: { workTree: null, remainingSteps: loop.remainingSteps },
-          release: true,
         });
         return null;
       }
@@ -571,7 +569,6 @@ export function createLoopLauncher({
           reason: `worker model ${workerModelLabel(selected)} was refused by the provider`,
           detail: `worker-model-unavailable: ${workerModelLabel(selected)}`,
           extra: { remainingSteps: loop.remainingSteps },
-          release: true,
         });
         return;
       }

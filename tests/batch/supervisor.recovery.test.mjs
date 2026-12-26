@@ -2834,6 +2834,189 @@ test.each([
   },
 );
 
+// Resumes after the interrupt, expects the skip, and lets another batch take the freed claim.
+async function expectSkipFreesClaim({ runsRoot, prepared, claimFile }, key, skipReason, resume) {
+  const { summary } = await resume();
+  expect(summary.loops[0]).toMatchObject({ status: "skipped", skipReason });
+  await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+  const next = { batchId: "next-batch", pid: process.pid };
+  expect((await acquireClaim(runsRoot, prepared.repoKey, key, next)).acquired).toBe(true);
+}
+
+const malformedRequest = async (prepared, runsRoot) => {
+  const file = batchPaths(runsRoot).control(prepared.id, 1);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, "not json");
+};
+
+// Usefulness: a skip releases the claim that an interrupted retry kept. Not redundant: the pending cases keep an open issue.
+test.each([
+  {
+    name: "a pending task replacement",
+    write: (prepared, runsRoot) => requestControl(prepared, runsRoot, replacement()),
+  },
+  { name: "a malformed request", write: malformedRequest },
+])("a closed issue skip after a retry with $name releases the claim", async ({ write }) => {
+  try {
+    const run = await interruptedAfterSetup(write);
+    expect((await readClaim(run.runsRoot, run.prepared.repoKey, 1)).record?.batchId).toBe(
+      run.prepared.id,
+    );
+
+    await endClaimOwner(run.claimFile);
+    await expectSkipFreesClaim(run, 1, "closed", () =>
+      run.resume(fakeGh({ closed: new Set([1]) }), { ...run.base, spawn: childDouble().spawn }),
+    );
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a waiting loop that closes releases its kept claim. Not redundant: the poll skips the launch skip path.
+test("a closed poll of a waiting loop releases its kept claim", async () => {
+  try {
+    const run = await interruptedAfterSetup((prepared, runsRoot) =>
+      requestControl(prepared, runsRoot, replacement()),
+    );
+    await endClaimOwner(run.claimFile);
+    const blocked = fakeGh({ blocked: [{ number: 2, state: "OPEN" }] });
+    const gh = (args, ...rest) =>
+      args.includes("state,blockedBy")
+        ? { status: 0, stdout: '{"state":"CLOSED","blockedBy":{"nodes":[]}}', stderr: "" }
+        : blocked(args, ...rest);
+    let now = 0;
+    const sleep = async (ms) => {
+      now += ms;
+    };
+    await expectSkipFreesClaim(run, 1, "closed", () =>
+      run.resume(gh, {
+        ...run.base,
+        spawn: childDouble().spawn,
+        pollIntervalMs: 1000,
+        now: () => now,
+        sleep,
+      }),
+    );
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a stop applied during a skip read keeps its status and claim. Not redundant: the other stops apply before the read.
+test.each([
+  { read: "eligibility", fields: "state,blockedBy,body,title" },
+  { read: "wait poll", fields: "state,blockedBy" },
+])("a stop applied during the $read read keeps the kept claim", async ({ fields }) => {
+  try {
+    const run = await interruptedAfterSetup((prepared, runsRoot) =>
+      requestControl(prepared, runsRoot, replacement()),
+    );
+    await endClaimOwner(run.claimFile);
+    const blocked = fakeGh({ blocked: [{ number: 2, state: "OPEN" }] });
+    const gh = async (args, ...rest) => {
+      if (!args.includes(fields)) return blocked(args, ...rest);
+      await updateLoop(run.runsRoot, run.prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "stopped",
+        claimState: "kept",
+      }));
+      return { status: 0, stdout: '{"state":"CLOSED","blockedBy":{"nodes":[]}}', stderr: "" };
+    };
+    let now = 0;
+    const sleep = async (ms) => {
+      now += ms;
+    };
+    await run.resume(gh, {
+      ...run.base,
+      spawn: childDouble().spawn,
+      pollIntervalMs: 1000,
+      now: () => now,
+      sleep,
+    });
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "stopped",
+      claimState: "kept",
+    });
+    const claim = await readClaim(run.runsRoot, run.prepared.repoKey, 1);
+    expect(claim.record?.batchId).toBe(run.prepared.id);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: the branch refusal skip releases a claim that an interrupted launch kept. Not redundant: the others skip an issue item.
+test("a branch refusal skip after an interrupted launch releases the claim", async () => {
+  const item = {
+    kind: "pr",
+    number: 5,
+    key: "pr-5",
+    mode: "review-first",
+    task: null,
+    head: "pr-head",
+    headRefName: "fix-5",
+    foreign: false,
+  };
+  const view = { state: "OPEN", headRefOid: "pr-head", headRefName: "fix-5" };
+  const gh = (args) =>
+    args[0] === "pr" && args[1] === "view"
+      ? { status: 0, stdout: JSON.stringify(view), stderr: "" }
+      : fakeGh()(args);
+  const prepared = await waitPrepared([], {
+    items: [item],
+    loops: 1,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = new AbortController();
+  const base = {
+    ...fakeGitDeps,
+    git: scriptedGitReads(),
+    planPrWorkTree: async () => ({ fetched: "pr-head", localHead: null }),
+    notifier: noNotify,
+    installSignal: false,
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...base,
+        signal: controller.signal,
+        execBounded: async () => {
+          controller.abort();
+          return setupOk();
+        },
+      },
+    });
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, item.key);
+    expect((await readClaim(runsRoot, prepared.repoKey, item.key)).record?.batchId).toBe(
+      prepared.id,
+    );
+
+    const refusal = Object.assign(new Error("checked out"), { code: "pr-branch-checked-out" });
+    await expectSkipFreesClaim(
+      { runsRoot, prepared, claimFile },
+      item.key,
+      "pr-branch-checked-out",
+      () =>
+        runBatch({
+          prepared: { ...prepared, resume: true },
+          runsRoot,
+          gh,
+          deps: {
+            ...base,
+            planPrWorkTree: async () => {
+              throw refusal;
+            },
+          },
+        }),
+    );
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a request file that cannot be parsed or read keeps the claim. Not redundant: the valid requests take another branch.
 test.each([
   { name: "a malformed", write: (file) => writeFile(file, "not json") },

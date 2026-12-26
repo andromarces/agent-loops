@@ -6,7 +6,7 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { blockedNumbers } from "./eligibility.mjs";
 import { readGhJson } from "./gh-read.mjs";
-import { readLoop } from "./store.mjs";
+import { readLoop, releaseClaim } from "./store.mjs";
 
 /** The wait between two re-checks of a blocked issue (adr/0110-release-batch-slots-on-owner-decisions.md decision 5). */
 export const POLL_INTERVAL_MS = 15_000;
@@ -37,6 +37,7 @@ export function createWaitPolling({
   runsRoot,
   batchId,
   repo,
+  repoKey,
   gh,
   signal,
   issues,
@@ -91,6 +92,8 @@ export function createWaitPolling({
   // Applies one wait read in checkpoint order. A read that failed keeps the issue waiting.
   const applyWaitRead = async (issue, read) => {
     if (String(read.state).toUpperCase() !== "OPEN") {
+      // A stop applied during the wait read keeps its status and claim.
+      if ((await readLoopRecord(runsRoot, batchId, issue))?.status === "stopped") return "done";
       await changeLoop(issue, {
         status: "skipped",
         skipReason: "closed",
@@ -99,6 +102,8 @@ export function createWaitPolling({
         pid: null,
         startTime: null,
       });
+      // A waiting loop can hold the claim of an earlier launch.
+      await releaseClaim(runsRoot, repoKey, issue, { batchId });
       progress(`issue ${issue}: skipped (closed: the issue state is ${read.state})`);
       return "done";
     }

@@ -2642,6 +2642,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     runsRoot,
     batchId: id,
     repo: prepared.repo,
+    repoKey: prepared.repoKey,
     gh,
     signal: controller.signal,
     issues: () => manifest.issues,
