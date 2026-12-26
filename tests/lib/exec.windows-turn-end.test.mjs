@@ -275,7 +275,7 @@ test.each([
   expect(endWindowsTurn).not.toHaveBeenCalled();
 });
 
-// Requirement: a bounded call canceled at its start gets no step, so its child does no work meanwhile.
+// Requirement: a bounded call canceled at its start gets no step, so no step delays its kill.
 test("hands a bounded call with an aborted signal to execa", async () => {
   const { state, finish } = child();
   const controller = new AbortController();
@@ -398,7 +398,7 @@ test.each([
   [["fail", "cancel"], NEITHER, undefined],
   [["cancel", "fail"], CANCELED, undefined],
 ])("reports %j of a bounded call as execa alone does", async (events, flags, exitCode) => {
-  // A failed start has no pid. Every other pid is past each real pid range.
+  // A failed start has no pid. Each other pid is a large test value.
   const failed = events.includes("fail");
   const shells = [];
   const { spawn } = childProcess;

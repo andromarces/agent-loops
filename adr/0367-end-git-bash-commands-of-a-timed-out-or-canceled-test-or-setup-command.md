@@ -16,20 +16,20 @@ Partially supersedes [ADR 0352](0352-end-git-bash-commands-that-the-windows-tree
 
 `--test-cmd` and `--setup-cmd` run through `execBounded()`. At a timeout or a cancel, Windows ended their trees with `taskkill /T /F` alone. A nested Git Bash shell then ran its next step, for both commands and both triggers ([measured](#measured-2026-12-26), [issue #2666](https://github.com/andromarces/agent-loops/issues/2666)).
 
-ADR 0017 approved the limit that a Windows orphan whose parent exited survives, because no installed mechanism reached it. The step of ADR 0352 reaches such an orphan through its MSYS parent link.
+ADR 0017 approved the limit that a Windows orphan whose parent exited survives, because no installed mechanism reached it. The step of ADR 0352 reaches such an orphan when a chain of parent links through held processes ties it to the command.
 
 ## Decision
 
 1. **Two commands.** `execBounded()` takes the option `windowsEndLabel`. Only `runTestCmd` and `runSetup` set it, so the trial merge and `batch audit` get the step through them. Every other bounded call keeps its present kill.
-2. **Test command.** `runTestCmd` keeps its timer, its cancel listener, its `requested` record, and its SIGKILL. It sends that SIGKILL through `killAfterStep`, which first runs the step for a live child. `kill` stays immediate, so forced cleanup reaches the child at once. The result comes from `runTestCmd` as before, so a cancel during the step of a timeout gives `canceled`.
+2. **Test command.** `runTestCmd` keeps its timer, its cancel listener, its `requested` record, and its SIGKILL. It sends that SIGKILL through `killAfterStep`, which first runs the step for a live child. `kill` itself has no step, so no step delays a forced end that calls it. The result comes from `runTestCmd` as before, so a cancel during the step of a timeout gives `canceled`.
 3. **Setup command.** execa's own triggers kill the child before any step. So `execBounded()` holds the timeout and the cancel, and aborts the signal of execa after the step, as `exec` does. The first trigger disarms the other one. It names `timedOut` or `isCanceled` only when the step ran, or when execa reports the abort of this call. In every other case the shell ended first, and the flags of execa and `settleWithin` stay.
 4. **Skips and forced cancel.** The present kill runs at once for an exited child and for an aborted forced signal. A call whose signal is aborted at its start gets no step. In `execBounded()`, an abort of the forced signal during the step ends the step, and the kill runs. A second Ctrl+C of `batch` aborts that signal (ADR 0352 decision 13). `exec` and `execBounded()` share the skip rule in one function.
 5. **Bound.** The call settles only after the step ended or gave up. The give-up bound of 10 s from the trigger stays. The step has a 7 s deadline, and the force kill of a setup command follows its abort by 1 s.
-6. **Warnings.** The label is `test command` or `setup command`, never the command line (ADR 0352 decision 12). Where ADR 0352 says "turn", read the command.
+6. **Warnings.** The step warnings carry the label `test command` or `setup command` and hold no command line (ADR 0352 decision 12). Where ADR 0352 says "turn", read the command.
 
 The rest of ADR 0352 applies unchanged: the helper, the trusted `ps`, the links, the end order, the deadline, and the warnings. The `ps` lookup takes the work tree of the command. POSIX behavior and the result fields stay.
 
-After the step, the kill is that of execa. It runs no `taskkill` for a child whose exit Node has reported. An execa source comment states that Windows reserves a pid while a handle is open, and that Node closes its handle at the child exit. So the later kill adds no `taskkill` on a reassigned pid. This rests on that comment and was not measured.
+After the step, the kill is that of execa, for both commands. It starts no `taskkill` for a child whose exit Node has already reported. The check and the asynchronous `taskkill` are two operations. So a child that exits between them can leave a reassigned pid. This is the race that [ADR 0301](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md) decision 1 accepts, and the same kill had it before this change. The race was not measured.
 
 ## Measured (2026-12-26)
 
@@ -53,10 +53,10 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 
 ## Consequences
 
-- A canceled or timed-out test or setup command ends the Git Bash commands that ADR 0352 reaches. Each such trigger pays the step time, which ADR 0352 measured. A command that ends on its own starts no helper and reads no process table.
+- The step of a canceled or timed-out test or setup command ends the Git Bash commands that ADR 0352 reaches. A trigger that runs the step pays its time, which ADR 0352 measured. A command whose exit Node reports before a trigger starts no helper and reads no process table.
 - The known limits of ADR 0352 apply to both commands. So a group-only link, a `setsid` or `set -m` orphan, a late process, or a second MSYS install can keep its next step.
 - known-limit: a step that passes its 7 s deadline leaves the orphans to the present kill, and their next step can run.
-- known-limit: a command whose direct child exited at the trigger gets no step, also when a background process holds its output.
+- known-limit: a command whose direct child exit Node reported before the trigger gets no step, also when a background process holds its output.
 - A forced exit does not wait for the step.
 - A command that completes during the read of the step can still run its next step, as ADR 0352 accepts for a turn.
 - A command that ends by itself during the step keeps the status and cause of its trigger. A setup command then returns its own exit code and its late output. A test command still reports `exitCode: null`.
@@ -72,9 +72,9 @@ Not measured, and held by the Windows verification checklist ([issue #709](https
 
 ## Alternatives
 
-1. **Keep the limit.** Not taken. The step fits inside the present kill bound.
-2. **Run the step for every bounded call.** Rejected. A runtime read, such as `git` or `gh`, starts no nested shell, so a timeout there pays the step for nothing.
-3. **Replace `subprocess.kill` for the test command.** Rejected. `killTree` and the exit handler call `kill` too, so a replaced `kill` delays or swallows that forced kill.
+1. **Keep the limit.** Not taken. The 7 s step deadline is inside the present 10 s give-up bound.
+2. **Run the step for every bounded call.** Rejected. The issue covers operator commands. A timeout of a runtime read, such as `git` or `gh`, then pays the step time too.
+3. **Replace `subprocess.kill` for the test command.** Rejected. `killTree` calls `kill` on Windows when no absolute `SystemRoot` exists, also from the exit handler. A replaced `kill` delays that forced kill, and an exit handler does not wait for a step.
 
 ## Authors
 

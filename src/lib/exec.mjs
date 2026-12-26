@@ -601,12 +601,12 @@ export async function exec(command, args = [], options = {}) {
 }
 
 /**
- * Returns the execa result of `command`, never throwing for a nonzero exit, timeout, or cancel: read
- * `exitCode`, `timedOut`, `isCanceled`, and the output. `timeoutMs` and `signal` kill the child on
- * every platform: SIGTERM then SIGKILL after 1 s on POSIX, `taskkill /T /F` on Windows.
- * `windowsEndLabel` runs the Windows turn end step before that kill (ADR 0367). Without `killBound`,
- * the first trigger then names `timedOut` and `isCanceled` only if the step ran or execa reports the
- * abort. With `killBound`, `killAfterStep(killSignal)` on the returned subprocess sends the caller's
+ * Returns the execa result of `command`, with no rejection for exit, timeout, or cancel by default:
+ * read `exitCode`, `timedOut`, `isCanceled`, and the output. `timeoutMs` and `signal` kill the
+ * child, by `taskkill /T /F` on Windows, and by SIGTERM then SIGKILL on POSIX (1 s apart with
+ * `timeoutMs`). `windowsEndLabel` runs the Windows turn end step before that kill (ADR 0367).
+ * Without `killBound`, the first trigger then names `timedOut` and `isCanceled` only if the step ran
+ * or execa reports the abort. With `killBound`, `killAfterStep(killSignal)` on the returned subprocess sends the caller's
  * own kill after that step. `settleWithin` and the step log about the child, never its output, so a
  * caller that reads sensitive output controls what is logged of it.
  * @param {string} command
@@ -635,14 +635,14 @@ export function execBounded(
   // Other keys of the options pass to execa, such as `stripFinalNewline`.
   const options = { cwd, reject: false, cleanup: true, killDescendants: true, ...execaOptions };
   // `killBound` arms the give-up bound for a caller that sends its own kill. Its values reach
-  // `settleWithin` and never execa. The caller's SIGKILL is then the only kill, except that the step
-  // of `windowsEndLabel` on Windows also runs `taskkill` and ends held processes.
+  // `settleWithin` and never execa, so they add no execa kill. The step of `windowsEndLabel` on
+  // Windows also runs `taskkill` and ends held processes.
   const bound = {
     timeoutMs: killBound?.timeoutMs ?? timeoutMs,
     signal: killBound?.signal ?? signal,
   };
-  // A call with an already aborted signal takes the path of a plain call, so that child does no
-  // work while a step reads.
+  // A call with an already aborted signal takes the path of a plain call, so no step delays the
+  // kill of that child.
   const ownsWindowsEnd = Boolean(windowsEndLabel) && platform === "win32" && !bound.signal?.aborted;
   // Without `killBound`, execa holds the timeout and the cancel. This call then takes them over, and
   // execa gets a signal that is aborted after the step.
@@ -670,7 +670,7 @@ export function execBounded(
       })
     : null;
   // The entry for the own kill of a `killBound` caller: the step, if any, and then `kill`. Forced
-  // cleanup calls `kill` itself, so `kill` stays immediate.
+  // cleanup can call `kill`, so `kill` itself has no step.
   if (killBound) {
     subprocess.killAfterStep = (killSignal) => {
       const kill = () => subprocess.kill(killSignal);
@@ -703,8 +703,7 @@ export function execBounded(
         signal.addEventListener("abort", onAbort, { once: true });
       }
     }
-    // The call settles only after the step, so no caller runs beside a step that still ends
-    // processes.
+    // The call settles only after the step ended or gave up.
     settled = settled
       .finally(async () => {
         clearTimeout(timer);

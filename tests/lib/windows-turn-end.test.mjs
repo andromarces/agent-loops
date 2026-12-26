@@ -547,10 +547,10 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree", () => {
 });
 
 // The two runtime commands that run the step through `execBounded` (ADR 0367). The release file
-// stays under test control, so a shell that survives writes its next step only after the call
-// settled.
+// stays under test control. A shell that survives waits for it, for at most 300 rounds, before
+// its next step.
 describe.skipIf(process.platform !== "win32")("real Git Bash tree of a runtime command", () => {
-  // Usefulness: only a real `cmd.exe` tree proves the step for both commands. No double builds it.
+  // Usefulness: covers the step for both runtime commands on a real `cmd.exe` tree.
   test.each([
     ["test command", "timeout"],
     ["setup command", "cancel"],
@@ -573,7 +573,7 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree of a runtime c
       let settledCall;
       let bystanderDone;
       // Runs after a pass, a failed assertion, or a test timeout. A shell that survived leaves its
-      // loop, and every command ends before its directories go.
+      // loop, and both calls settle before the directories go.
       onTestFinished(async () => {
         try {
           await writeFile(release, "");
@@ -620,7 +620,7 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree of a runtime c
           ? { status: timedOut ? "timed-out" : "canceled", exitCode: null, timedOut }
           : { ok: false, timedOut, isCanceled: !timedOut },
       );
-      // The bystander writes 1 s after the release, so a surviving command has written first.
+      // The bystander writes 1 s after the release, which gives a surviving command time to write.
       await writeFile(release, "");
       await bystanderDone;
       expect(existsSync(other)).toBe(true);

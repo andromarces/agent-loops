@@ -163,9 +163,9 @@ async function holdSlotFor(command, signal) {
  * `exitCode: null`, whatever code the killed command exited with. A command that
  * no kill ends settles 10 s after the bound or the cancel.
  *
- * The kill reaches the process group of the command on POSIX. On Windows it reaches the tree of
- * the command and the Git Bash commands that the turn end step links to it (ADR 0367). An orphan
- * outside that group or unlinked on Windows can survive (ADR 0017).
+ * The kill reaches the process group of the command on POSIX. On Windows it reaches the command
+ * tree, and the turn end step tries to end linked Git Bash commands (ADR 0367). An orphan outside
+ * that group or unlinked on Windows can survive (ADR 0017).
  *
  * Output is read as a rolling window, so a noisy command cannot exhaust memory.
  * The work tree is compared before and after the command; the caller takes its
@@ -270,10 +270,10 @@ async function runInSlot({
   // execa runs `taskkill /T /F`, which walks the parent links of the command. The runtime never
   // signals a process by name, by environment, or by a host-wide scan.
   //
-  // On Windows, the turn end step runs before that kill and ends linked Git Bash commands whose
+  // On Windows, the turn end step can run before that kill, to end linked Git Bash commands whose
   // parent exited (ADR 0367). Approved limit (maintainer, 2026-10-04, ADR 0017): an orphan that
   // left the group, for example through `setsid`, survives on POSIX. An orphan that the step cannot
-  // link survives on Windows. Neither Node nor execa exposes a Windows job object.
+  // link can survive on Windows. Neither Node nor execa exposes a Windows job object.
   let timedOut = false;
   let canceled = false;
   // The request is recorded before the kill, so a later failed read can correlate the pid. The
