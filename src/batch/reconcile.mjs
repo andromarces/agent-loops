@@ -2,6 +2,7 @@
 // never force-pushes, resets, merges, or deletes a branch to make a state fit; an ambiguous state
 // stops the loop as needs-owner.
 import { isJsonObject } from "../lib/json.mjs";
+import { isFullSha } from "../lib/git-sha.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import { readGhJson } from "./gh-read.mjs";
 import { isSetupRetry } from "./loop-records.mjs";
@@ -33,7 +34,6 @@ async function ghJson(gh, args, cwd, label) {
 }
 
 const owner = (reason) => ({ status: "needs-owner", reason, pr: null });
-const isCommit = (value) => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value);
 
 /**
  * The reason that the work tree head does not prove the recorded base, or null when it does.
@@ -41,7 +41,7 @@ const isCommit = (value) => typeof value === "string" && /^[0-9a-f]{40}$/i.test(
  */
 async function baseAncestryReason(workTree, head, git) {
   const baseCommit = workTree.base;
-  if (!isCommit(baseCommit)) return "the ancestry of the work tree head could not be read";
+  if (!isFullSha(baseCommit)) return "the ancestry of the work tree head could not be read";
   if (head === baseCommit) return null;
   const ancestry = await git(["merge-base", "--is-ancestor", baseCommit, head], workTree.path);
   if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
@@ -143,11 +143,11 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
     }
     if (!state.clean || status.stdout !== "") {
       // A moved pull request head keeps main's refusal, even for the worker's own recorded push.
-      if (isCommit(loop.head) && loop.head !== view.headRefOid) {
+      if (isFullSha(loop.head) && loop.head !== view.headRefOid) {
         return owner("the work tree is not clean");
       }
       if (state.head !== view.headRefOid) {
-        if (!isCommit(loop.head)) {
+        if (!isFullSha(loop.head)) {
           return owner("the ancestry of the work tree head could not be read");
         }
         const ancestry = await git(["merge-base", "--is-ancestor", loop.head, state.head], repo);

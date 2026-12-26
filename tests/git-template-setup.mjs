@@ -19,6 +19,10 @@ const TURN_ENV_VARS = [
   "GIT_TRACE2_MAX_FILES",
 ];
 
+// Every repository that a test creates gets this object format, so it accepts a push from a
+// template copy. The variable wins over `init.defaultObjectFormat`.
+const OBJECT_FORMAT_ENV_VAR = "GIT_DEFAULT_HASH";
+
 /**
  * Seeds the one immutable git template of the run and provides its path to every test file.
  * Also seeds one main and linked work tree pair that an unseeded `createLinkedWorkTree` copy
@@ -26,7 +30,9 @@ const TURN_ENV_VARS = [
  * The teardown removes both on every run outcome, a failed seed included.
  */
 export default async function setup(project) {
-  const saved = Object.fromEntries(TURN_ENV_VARS.map((name) => [name, process.env[name]]));
+  const saved = Object.fromEntries(
+    [...TURN_ENV_VARS, OBJECT_FORMAT_ENV_VAR].map((name) => [name, process.env[name]]),
+  );
   const restore = () => {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
@@ -39,8 +45,13 @@ export default async function setup(project) {
     dir = await mkdtemp(join(tmpdir(), "runtime-test-template-"));
     // Cleared only after the first directory exists, and before any Git process runs.
     for (const name of TURN_ENV_VARS) delete process.env[name];
+    process.env[OBJECT_FORMAT_ENV_VAR] = "sha1";
     // The batch helper reads and writes loose refs. The variable wins over `init.defaultRefFormat`.
-    await execa("git", ["init"], { cwd: dir, env: { GIT_DEFAULT_REF_FORMAT: "files" } });
+    // The options win over `init.defaultBranch` and `init.defaultObjectFormat`.
+    await execa("git", ["init", "--initial-branch=main", "--object-format=sha1"], {
+      cwd: dir,
+      env: { GIT_DEFAULT_REF_FORMAT: "files" },
+    });
     // A commit must not start automatic maintenance, because its lock file can vanish
     // during the recursive copy of the template (issue #1458).
     await execa("git", ["config", "maintenance.auto", "false"], { cwd: dir });
