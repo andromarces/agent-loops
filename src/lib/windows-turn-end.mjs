@@ -1,20 +1,25 @@
 // The Windows end of a timed-out or canceled agent turn
 // (adr/0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md). MSYS (Git Bash) can leave a
 // command whose Windows parent exited, which `taskkill /T` does not reach. One helper process reads
-// the Windows and MSYS process tables, pins a pid with a handle, and ends a held handle. The runtime
-// runs `taskkill`. Every decision is made here.
+// the Windows and MSYS process tables, pins a pid with a handle, tells whether it exited, and ends a
+// held handle. The runtime runs `taskkill`. Every decision is made here.
 import { execFile, spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { win32 } from "node:path";
 import { isInside } from "./canonical-path.mjs";
 import { system32File, warnPids } from "./exec-tree.mjs";
-import { errorLine } from "./error-message.mjs";
 import { logDebug, logWarn } from "./log.mjs";
 import { recordProcessEnd } from "./process-end-log.mjs";
 
 /** The one deadline of the step, from the trigger to the end of the helper. */
 export const TURN_END_DEADLINE_MS = 7000;
+
+// An error with a constant text. Another error can quote a path of an environment value, so a warning
+// says only its code.
+class StepError extends Error {}
+const cause = (error) =>
+  error instanceof StepError ? error.message : `error ${error?.code ?? error?.name}`;
 
 // The largest difference, in 100 ns ticks, between the creation time of a table row and of a handle.
 const CREATED_TOLERANCE = 10n;
@@ -134,14 +139,14 @@ async function foreignShells(pids, windows, root, canonical) {
 }
 
 /**
- * Pins the processes that a chain of parent links from the root reaches. A Windows link leaves any
- * reached process. An MSYS parent link leaves only a held one, because the `ps` row of a pid that
- * changed can describe another process. A linked process was created at or after the linking one.
- * `held` lists the pinned pids in walk order. `unproven` lists the pids that only an MSYS process
- * group links, or that an MSYS parent link reaches with no readable creation time: they can belong
- * to the turn, and they extend no link.
+ * Pins the processes that a chain of parent links from the root reaches, and throws when the root is
+ * not held with its creation time. A Windows link and an MSYS parent link leave only a held process
+ * with a matching creation time, because a pid that changed, or one that is gone, can name another
+ * process. A linked process was created at or after the linking one. `held` lists the pinned pids in
+ * walk order. `unproven` lists the pids that are reached but not taken: they can belong to the turn,
+ * and they extend no link.
  */
-async function pinTree({ helper, rootPid, windows, rows, isLive, open, inTime }) {
+async function pinTree({ helper, rootPid, windows, rows, open, inTime }) {
   const children = Map.groupBy(windows.values(), (entry) => entry.ppid);
   const byWindows = new Map(rows.map((entry) => [entry.w, entry]));
   const reached = [rootPid];
@@ -153,29 +158,31 @@ async function pinTree({ helper, rootPid, windows, rows, isLive, open, inTime })
     const { created } = windows.get(pid);
     const pinned = await helper.pin(pid);
     inTime();
-    const delta = pinned.state === "held" ? pinned.start - created : undefined;
+    const delta = pinned.state === "held" && created ? pinned.start - created : undefined;
     const same = delta !== undefined && delta < CREATED_TOLERANCE && delta > -CREATED_TOLERANCE;
+    if (pid === rootPid && !same) {
+      throw new StepError(`the root process ${rootPid} was not pinned with its creation time`);
+    }
     if (same) held.push(pid);
     if (same || pinned.state === "denied") open.add(pid);
-    // A live root that is not held gives no walk. One that is gone has exited by itself.
-    if (pid === rootPid && !same && pinned.state !== "gone" && isLive()) {
-      throw new Error(`the root process ${rootPid} was not pinned`);
-    }
-    const take = (child) => {
-      const entry = windows.get(child);
-      if (!entry || seen.has(child) || entry.created < created) return;
-      seen.add(child);
-      reached.push(child);
+    const link = (child) => {
+      if (seen.has(child)) return;
+      const known = windows.get(child)?.created;
+      if (known && known < created) return;
+      if (same && known) {
+        seen.add(child);
+        reached.push(child);
+      } else if (same || known) {
+        unproven.add(child);
+      }
     };
-    for (const entry of children.get(pid) ?? []) take(entry.pid);
-    const self = same && byWindows.get(pid);
+    for (const entry of children.get(pid) ?? []) link(entry.pid);
+    const self = byWindows.get(pid);
     if (!self) continue;
-    linkers.push({ m: self.m, created });
+    if (same) linkers.push({ m: self.m, created });
     for (const entry of rows) {
       // MSYS reports parent 1 for a process with no MSYS parent.
-      if (entry.pp !== self.m || self.m === 1) continue;
-      if (windows.get(entry.w)?.created) take(entry.w);
-      else unproven.add(entry.w);
+      if (entry.pp === self.m && self.m !== 1) link(entry.w);
     }
   }
   for (const { m, created } of linkers) {
@@ -187,9 +194,24 @@ async function pinTree({ helper, rootPid, windows, rows, isLive, open, inTime })
   return { held, reached, unproven: [...unproven].filter((pid) => !seen.has(pid)) };
 }
 
-// Ends the tree of one turn through `helper`, and throws when it gives up before the end pass. `open`
-// holds each pid that a pin reached and that is not known to have ended. `inTime` throws past the
-// deadline, and each awaited stage calls it before the next one starts.
+// The held processes that the tree kill can still reach: the root, and each one with a chain of
+// Windows parent links through running held processes to it. A gone process breaks the chain.
+async function reachableByTreeKill({ helper, rootPid, windows, held, inTime }) {
+  const reachable = new Set();
+  const entries = held.map((pid) => ({ pid }));
+  for (const { pid } of parentsFirst(entries, (entry) => windows.get(entry.pid).ppid)) {
+    const { ppid, created } = windows.get(pid);
+    const linked = reachable.has(ppid) && created >= windows.get(ppid).created;
+    if (pid !== rootPid && !linked) continue;
+    if (!(await helper.exited(pid))) reachable.add(pid);
+    inTime();
+  }
+  return reachable;
+}
+
+// Ends the tree of one turn through `helper`, and throws when it gives up. `open` holds each pid that
+// a pin reached and that is not known to have ended, and `failed` each pid that an `end` did not end.
+// `inTime` throws past the deadline, and follows each awaited stage.
 async function endTree({
   helper,
   rootPid,
@@ -200,36 +222,50 @@ async function endTree({
   label,
   canonical,
   open,
+  failed,
   inTime,
 }) {
   const windows = await helper.windows();
   inTime();
   // A child that ended can leave a pid that another process holds. The root is a child of this one.
-  if (!isLive()) throw new Error("the child exited during the first read");
-  if (windows.get(rootPid)?.ppid !== ownerPid) throw new Error("no root row of this runtime");
+  if (!isLive()) throw new StepError("the child exited during the first read");
+  if (windows.get(rootPid)?.ppid !== ownerPid) throw new StepError("no root row of this runtime");
   const rows = await helper.msys();
   inTime();
-  const walk = { helper, rootPid, windows, rows, isLive, open, inTime };
-  const { held, reached, unproven } = await pinTree(walk);
+  const { held, reached, unproven } = await pinTree({
+    helper,
+    rootPid,
+    windows,
+    rows,
+    open,
+    inTime,
+  });
   warnPids(
-    "may belong to the turn, not ended by its link (process group or no creation time), pids",
+    "may belong to the turn, not ended by its link (process group, no creation time, or a parent that is not held), pids",
     unproven,
   );
   const shells = await foreignShells(reached, windows, install.root, canonical);
   inTime();
   warnPids("shell of another MSYS install, its commands are not covered, pids", shells);
+  let spared = new Set();
   // A child that exited by itself has no tree to kill. Its links are proven, so the rest still ends.
-  if (isLive() && held.includes(rootPid)) {
-    record({ pid: rootPid, status: await helper.taskkill(rootPid) });
+  if (isLive()) {
+    const status = await helper.taskkill(rootPid);
+    record({ pid: rootPid, status });
+    inTime();
+    // After a failed `taskkill`, the tree kill must still find the tree from the root.
+    if (status !== 0 && status !== 128) {
+      spared = await reachableByTreeKill({ helper, rootPid, windows, held, inTime });
+    }
   }
-  const entries = held.map((pid) => ({ pid }));
+  const entries = held.filter((pid) => !spared.has(pid)).map((pid) => ({ pid }));
   for (const { pid } of parentsFirst(entries, (entry) =>
     parentPid(rows, entry.pid, windows.get(entry.pid).ppid),
   )) {
+    if ((await helper.end(pid)) === "failed") failed.add(pid);
+    open.delete(pid);
     inTime();
-    if ((await helper.end(pid)) !== "failed") open.delete(pid);
   }
-  warnPids("pids not ended", [...open]);
   logDebug(`${label}: the turn end step held ${held.length} process(es)`);
 }
 
@@ -255,10 +291,11 @@ export async function endWindowsTurn({
 }) {
   const deadline = Date.now() + deadlineMs;
   const open = new Set();
+  const failed = new Set();
   let helper;
   let timer;
   let over = false;
-  const late = () => new Error(`no result within ${deadlineMs} ms`);
+  const late = () => new StepError(`no result within ${deadlineMs} ms`);
   const inTime = () => {
     if (over || Date.now() >= deadline) throw late();
   };
@@ -270,8 +307,9 @@ export async function endWindowsTurn({
       return;
     }
     helper = openHelper({ ps: install.ps, deadline });
+    inTime();
     const tree = { helper, rootPid, ownerPid, isLive, install, record, label, canonical };
-    await endTree({ ...tree, open, inTime });
+    await endTree({ ...tree, open, failed, inTime });
   };
   try {
     const expired = new Promise((_, reject) => {
@@ -282,19 +320,18 @@ export async function endWindowsTurn({
     });
     await Promise.race([step(), expired]);
   } catch (error) {
-    logWarn(
-      `${label}: the turn end step did not finish (${errorLine(error)}); using the tree kill`,
-    );
-    warnPids("pids not ended", [...open]);
+    logWarn(`${label}: the turn end step did not finish (${cause(error)}); using the tree kill`);
   } finally {
     clearTimeout(timer);
     // The helper is ended here, so a late step ends nothing afterwards.
     helper?.close();
+    warnPids("pids not ended", [...failed]);
+    warnPids("pids not known to have ended", [...open]);
   }
 }
 
 // The helper: one command line on stdin, then its data rows and one status line on stdout. It ends
-// when stdin closes, or 1 s after the deadline. The text holds no double quote, so it passes a Windows
+// when stdin closes, at a `pin` or an `end` past the deadline, or 1 s after the deadline. The text holds no double quote, so it passes a Windows
 // command line unchanged.
 const HELPER = `
 $ErrorActionPreference = 'Stop'
@@ -340,6 +377,7 @@ while ($true) {
         Send-Table $rows
       }
       'pin' {
+        if ((Get-Left) -le 0) { exit }
         try {
           $p = [Diagnostics.Process]::GetProcessById([int]$id)
           $null = $p.Handle
@@ -348,6 +386,7 @@ while ($true) {
           Send ('held ' + $start)
         } catch [ArgumentException] { Send 'gone' } catch { Send 'denied' }
       }
+      'exited' { if ($held[$id].HasExited) { Send 'ok 1' } else { Send 'ok 0' } }
       'end' {
         if ((Get-Left) -le 0) { exit }
         $p = $held[$id]
@@ -379,7 +418,7 @@ export function spawnTurnEndHelper({
 }) {
   const shell = system32File("WindowsPowerShell\\v1.0\\powershell.exe", env, win32);
   const taskkill = system32File("taskkill.exe", env, win32);
-  if (!shell || !taskkill) throw new Error("no absolute SystemRoot");
+  if (!shell || !taskkill) throw new StepError("no absolute SystemRoot");
   // Windows PowerShell 5.1 cannot load its modules from the `PSModulePath` of PowerShell 7.
   const childEnv = Object.fromEntries(
     Object.entries(env).filter(([name]) => name.toUpperCase() !== "PSMODULEPATH"),
@@ -405,12 +444,12 @@ export function spawnTurnEndHelper({
   };
   child.on("error", fail);
   // `exit` comes before `close`, which waits while another process holds the output.
-  child.on("exit", (code) => fail(new Error(`the helper ended with code ${code}`)));
+  child.on("exit", (code) => fail(new StepError(`the helper ended with code ${code}`)));
   child.stdin.on("error", fail);
   child.stdout.on("error", fail);
   const lines = createInterface({ input: child.stdout });
   lines.on("error", fail);
-  lines.on("close", () => fail(new Error("the helper closed its output")));
+  lines.on("close", () => fail(new StepError("the helper closed its output")));
   lines.on("line", (line) => {
     if (!pending) return;
     if (line.includes("\t")) {
@@ -418,7 +457,7 @@ export function spawnTurnEndHelper({
       return;
     }
     const [status, value] = line.split(" ");
-    if (status === "error") pending.reject(new Error(`the helper reported ${value}`));
+    if (status === "error") pending.reject(new StepError(`the helper reported ${value}`));
     else pending.resolve({ status, value, rows: pending.rows });
     pending = null;
   });
@@ -453,7 +492,7 @@ export function spawnTurnEndHelper({
     taskkill: (pid) =>
       new Promise((resolve, reject) => {
         if (failure || Date.now() >= deadline) {
-          reject(failure ?? new Error("no time left for taskkill"));
+          reject(failure ?? new StepError("no time left for taskkill"));
           return;
         }
         const args = ["/pid", String(pid), "/T", "/F"];
@@ -461,9 +500,10 @@ export function spawnTurnEndHelper({
           resolve(error ? (error.code ?? error.signal) : 0),
         );
       }),
+    exited: async (pid) => (await ask(`exited ${pid}`)).value === "1",
     end: async (pid) => (await ask(`end ${pid}`)).status,
     close: () => {
-      fail(new Error("the helper is closed"));
+      fail(new StepError("the helper is closed"));
       child.kill();
       child.stdin.destroy();
       child.stdout.destroy();

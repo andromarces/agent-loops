@@ -158,3 +158,13 @@ test("runs no step when the signal is aborted at the start", async () => {
   expect((await outcome).isCanceled).toBe(true);
   expect(endWindowsTurn).not.toHaveBeenCalled();
 });
+
+// Usefulness: execa rejects a `null` delay, so the default of the step must not replace it.
+test.each(["win32", "linux"])("hands a null forceKillAfterDelay to execa on %s", async (host) => {
+  Object.defineProperty(process, "platform", { value: host });
+  const { state, finish } = child();
+  const outcome = turn({ signal: new AbortController().signal, forceKillAfterDelay: null });
+  finish({ exitCode: 0 });
+  await outcome;
+  expect(state.options.forceKillAfterDelay).toBeNull();
+});

@@ -298,8 +298,8 @@ export function execFailureCause(command, failure, timeout) {
  * The option comments below state the contracts of `role`, `onSpawn`, `treeEnd`, `turnEnd`,
  * `onTurnEndSurvivors`, and `drainGraceMs`.
  * With `windowsTurnEnd` on Windows, the first `timeout` or `signal` trigger of a live child runs
- * `endWindowsTurn` before the abort. The call settles after that step, at most 7 s later, and
- * classifies the result from the trigger. Its `forceKillAfterDelay` defaults to 2000 ms. A forced
+ * `endWindowsTurn`, which has a 7 s deadline, before the abort. The call settles after that step and
+ * classifies the result from the trigger. An absent `forceKillAfterDelay` is 2000 ms there. A forced
  * cancel, or a `signal` that is aborted at the start, skips the step (ADR 0352).
  */
 export async function exec(command, args = [], options = {}) {
@@ -384,7 +384,11 @@ export async function exec(command, args = [], options = {}) {
 
   // Injectable so a test can shorten the delay; production keeps execa's 5000 ms default. A full
   // turn end step takes 7 s of `KILL_GRACE_MS`, so its force kill follows the abort sooner.
-  const killDelay = forceKillAfterDelay ?? (ownsWindowsEnd ? WINDOWS_FORCE_KILL_MS : undefined);
+  // Every given value, `null` included, reaches execa, which validates it.
+  const killDelay =
+    forceKillAfterDelay === undefined && ownsWindowsEnd
+      ? WINDOWS_FORCE_KILL_MS
+      : forceKillAfterDelay;
   if (killDelay !== undefined) {
     execaOptions.forceKillAfterDelay = killDelay;
   }

@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -47,6 +47,7 @@ function fakeHelper({ windows = nested(), msys = nestedMsys(), starts, ...overri
       ended.push(pid);
       return "ended";
     },
+    exited: async () => false,
     close: vi.fn(),
     ...overrides,
   };
@@ -100,13 +101,16 @@ test("ends a shell before its command when the table lists the command first", a
   expect(helper.ended).toEqual([ROOT, 200, 300, 400]);
 });
 
-// Usefulness: a pid reused between the table read and the handle must never be ended, and its
-// `ps` row can describe another process, so no MSYS link leaves it. A Windows link still does.
-test("extends no MSYS link from a pid that changed between the table and the pin", async () => {
-  const windows = nested().set(450, win(450, 300, 5));
+// Usefulness: a pid reused between the table read and the handle describes another process, so
+// neither a Windows nor an MSYS link leaves it. Its children are named, and an older row is not.
+test("takes no child of a pid that changed between the table and the pin", async () => {
+  const windows = nested()
+    .set(450, win(450, 300, 5))
+    .set(451, win(451, 300, 1));
   const helper = fakeHelper({ windows, starts: { 300: at(99) } });
   await run(helper);
-  expect(helper.ended).toEqual([ROOT, 200, 450]);
+  expect(helper.ended).toEqual([ROOT, 200]);
+  expect(warned()).toEqual([expect.stringMatching(/may belong to the turn.*: 450, 400$/)]);
 });
 
 // Usefulness: a Git Bash command of another loop is in the same MSYS table and must survive.
@@ -145,6 +149,50 @@ test("names and does not end an MSYS child with no readable creation time", asyn
   expect(warned()).toEqual([expect.stringMatching(/may belong to the turn.*: 600, 601$/)]);
 });
 
+// Usefulness: a pid that no end reached is not known to live, so the warning must not say it does.
+test("says of an unreadable process only that its end is not known", async () => {
+  const helper = fakeHelper();
+  const { pin } = helper;
+  helper.pin = async (pid) => (pid === 400 ? { state: "denied" } : pin(pid));
+  await run(helper);
+  expect(warned()).toEqual([expect.stringContaining("pids not known to have ended: 400")]);
+});
+
+// Usefulness: a helper that starts past the deadline must get no command.
+test("asks nothing of a helper that started after the deadline", async () => {
+  const windows = vi.fn(async () => nested());
+  const helper = fakeHelper({ windows });
+  const openHelper = () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    return helper;
+  };
+  await run(helper, { openHelper });
+  expect(windows).not.toHaveBeenCalled();
+  expect(warned()).toEqual([expect.stringContaining("no result within")]);
+});
+
+// Usefulness: a step that ran past its deadline must say so, also when the last end was the late one.
+test("warns when the last end answers after the deadline", async () => {
+  const helper = fakeHelper();
+  helper.end = async (pid) => {
+    if (pid === 400) vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    return "ended";
+  };
+  await run(helper);
+  expect(warned()).toEqual([expect.stringContaining("no result within")]);
+});
+
+// Usefulness: an error text of a spawn or a stream can hold a path of an environment value.
+test("prints only the code of a spawn failure", async () => {
+  const openHelper = () => {
+    const error = new Error("spawn C:\\SecretRoot\\powershell.exe ENOENT");
+    throw Object.assign(error, { code: "ENOENT" });
+  };
+  await run(undefined, { openHelper });
+  expect(warned()).toEqual([expect.stringContaining("(error ENOENT)")]);
+  expect(warned().join()).not.toContain("SecretRoot");
+});
+
 // Usefulness: acceptance item 2, a command that survives is named.
 test("names a held pid that the end call did not end", async () => {
   const helper = fakeHelper({ end: async (pid) => (pid === 400 ? "failed" : "ended") });
@@ -179,29 +227,85 @@ test.each([
   expect([...helper.calls, ...helper.ended]).toEqual([]);
 });
 
-// Usefulness: once the root is proven, its links are proven, so a child that ends by itself must
-// not leave the held orphans alive. Only the tree kill of its pid is skipped.
-test.each([
-  ["during the first ps", "msys"],
-  ["during the pins", "pin"],
-  ["before the exit is noticed", "gone"],
-])("ends the held processes when the child exits %s", async (_, moment) => {
+// Usefulness: once the root is held, its links are proven, so a child that ends by itself must not
+// leave the held orphans alive. Only the tree kill of its pid is skipped.
+test("ends the held processes when the child exits after the root pin", async () => {
   let live = true;
   const helper = fakeHelper();
-  const { msys, pin } = helper;
-  helper.msys = async () => {
-    if (moment === "msys") live = false;
-    return msys();
-  };
+  const { pin } = helper;
   helper.pin = async (pid) => {
-    if (moment === "pin" && pid === 200) live = false;
-    return pid === ROOT && (!live || moment === "gone") ? { state: "gone" } : pin(pid);
+    if (pid === 200) live = false;
+    return pin(pid);
   };
   await run(helper, { isLive: () => live });
   expect(helper.calls).toEqual([]);
-  // An exited root that was pinned before the exit is ended too, which its handle reports as gone.
-  expect(helper.ended.filter((pid) => pid !== ROOT)).toEqual([200, 300, 400]);
+  expect(helper.ended).toEqual([ROOT, 200, 300, 400]);
   expect(warned()).toEqual([]);
+});
+
+// Usefulness: a walk from a root that is not held with its creation time starts at a pid that can
+// name another process, whether the child still runs or not.
+test.each(
+  [
+    ["gone", { state: "gone" }],
+    ["denied", { state: "denied" }],
+    ["another process", { state: "held", start: at(99) }],
+    ["without a creation time", { state: "held", start: at(1) }, 0n],
+  ].flatMap((entry) => [
+    [...entry.slice(0, 2), entry[2], true],
+    [...entry.slice(0, 2), entry[2], false],
+  ]),
+)("gives up with one warning when the root pin is %s", async (name, answer, created, stays) => {
+  let live = true;
+  const windows = nested();
+  if (created !== undefined) windows.set(ROOT, { ...windows.get(ROOT), created });
+  const helper = fakeHelper({ windows });
+  const { pin } = helper;
+  helper.pin = async (pid) => {
+    if (pid !== ROOT) return pin(pid);
+    live = stays;
+    return answer;
+  };
+  await run(helper, { isLive: () => live });
+  expect(warned().filter((line) => line.includes("using the tree kill"))).toEqual([
+    expect.stringContaining("the root process 100 was not pinned"),
+  ]);
+  expect([...helper.calls, ...helper.ended]).toEqual([]);
+});
+
+// The root links a shell (200), its Windows child (210), and by MSYS a shell (300) with a Windows
+// child (310). Only the root, 200, and 210 hang on an unbroken chain of Windows parents.
+const mixed = () =>
+  nested()
+    .set(210, win(210, 200, 3))
+    .set(310, win(310, 300, 5));
+
+// Usefulness: after a `taskkill` that failed, the present kill still walks from the root, so a shell
+// that it can reach must stay as the link to its children. Only the rest ends here.
+test.each([1, 255, "ENOENT", "SIGTERM"])(
+  "leaves the Windows-linked processes to the tree kill after a taskkill status %s",
+  async (status) => {
+    const helper = fakeHelper({ windows: mixed(), taskkill: async () => status });
+    await run(helper);
+    expect(helper.ended).toEqual([300, 310, 400]);
+    expect(warned()).toEqual([
+      expect.stringContaining("pids not known to have ended: 100, 200, 210"),
+    ]);
+  },
+);
+
+// Usefulness: a status of 0 or 128 leaves no tree, and a failed status can follow a tree that did
+// end; the tree kill can then not walk from a gone process, so nothing may be left to it.
+test.each([
+  ["status 0", 0, [], [ROOT, 200, 210, 300, 400, 310]],
+  ["status 128", 128, [], [ROOT, 200, 210, 300, 400, 310]],
+  ["a gone root", 255, [ROOT], [ROOT, 200, 210, 300, 400, 310]],
+  ["a gone link", 255, [200], [200, 210, 300, 400, 310]],
+])("leaves no orphan after %s", async (_, status, gone, ended) => {
+  const exited = async (pid) => gone.includes(pid);
+  const helper = fakeHelper({ windows: mixed(), taskkill: async () => status, exited });
+  await run(helper);
+  expect(helper.ended.toSorted((a, b) => a - b)).toEqual(ended.toSorted((a, b) => a - b));
 });
 
 // Usefulness: an MSYS row of the root can order another process first, and the root is still killed.
@@ -258,9 +362,10 @@ test.each([
 // crash the runtime.
 test("falls back with one warning after an error of the helper output", async () => {
   const { helper, shell } = helperOver(() => ({ kill: vi.fn() }));
-  shell.stdin.once("data", () => shell.stdout.destroy(new Error("pipe broke")));
+  const broken = Object.assign(new Error("read C:\\SecretRoot"), { code: "EPIPE" });
+  shell.stdin.once("data", () => shell.stdout.destroy(broken));
   await run(helper, { deadlineMs: 2000 });
-  expect(warned()).toEqual([expect.stringContaining("pipe broke")]);
+  expect(warned()).toEqual([expect.stringContaining("(error EPIPE)")]);
 });
 
 // Usefulness: a lookup on a slow `PATH` entry must not start a step that the deadline gave up.
@@ -355,32 +460,36 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree", () => {
     const install = await trustedMsysInstall({ cwd: process.cwd() });
     const bash = join(install.root, "bin", "bash.exe");
     const dir = await mkdtemp(join(tmpdir(), "turn-end-"));
-    const marker = join(dir, "next").replaceAll("\\", "/");
-    const other = join(dir, "other").replaceAll("\\", "/");
-    let bystander;
-    let otherDone;
+    const [ready, release, next, other] = ["ready", "release", "next", "other"].map((name) =>
+      join(dir, name).replaceAll("\\", "/"),
+    );
+    // Waits for the release file, for at most 100 rounds of 0.2 s.
+    const untilReleased = `for i in {1..100}; do [ -e '${release}' ] && break; sleep 0.2; done`;
     const script = `require("child_process").spawn(${JSON.stringify(bash)}, ["-c", process.argv[1]], { stdio: "ignore" }); setTimeout(() => {}, 30000)`;
     const controller = new AbortController();
-    let cancel;
+    let bystander;
     try {
       const turn = exec(
         process.execPath,
-        ["-e", script, `bash -c "sleep 7; echo x > '${marker}'"; true`],
+        ["-e", script, `bash -c "echo x > '${ready}'; ${untilReleased}; echo x > '${next}'"; true`],
         { signal: controller.signal, windowsTurnEnd: true, cwd: dir },
       ).catch((error) => error);
-      // The bystander starts at the cancel and waits 2 s longer than the command, so it ends
-      // clearly after the time at which a surviving command writes its marker.
-      cancel = setTimeout(() => {
-        bystander = spawn(bash, ["-c", `sleep 9; echo x > '${other}'`], { stdio: "ignore" });
-        otherDone = new Promise((resolve) => bystander.once("exit", resolve));
-        controller.abort();
-      }, 2000);
+      bystander = spawn(bash, ["-c", `${untilReleased}; sleep 1; echo x > '${other}'`], {
+        stdio: "ignore",
+      });
+      const bystanderDone = new Promise((resolve) => bystander.once("exit", resolve));
+      // The cancel follows the start of the nested shell, so the orphan case is in place.
+      for (let round = 0; round < 200 && !existsSync(ready); round += 1) await settled(50);
+      expect(existsSync(ready)).toBe(true);
+      controller.abort();
       expect((await turn).isCanceled).toBe(true);
-      await otherDone;
+      // The bystander writes 1 s after the release, so a surviving command has written first.
+      await writeFile(release, "");
+      await bystanderDone;
       expect(existsSync(other)).toBe(true);
-      expect(existsSync(marker)).toBe(false);
+      expect(existsSync(next)).toBe(false);
     } finally {
-      clearTimeout(cancel);
+      controller.abort();
       if (bystander?.exitCode === null) {
         spawnSync(system32File("taskkill.exe"), ["/pid", String(bystander.pid), "/T", "/F"]);
       }
