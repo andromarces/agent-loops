@@ -287,6 +287,7 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null, runner 
   const removed = await removeWorkTree(manifest.repo, workTree.path, {
     dev: workTree.dev,
     ino: workTree.ino,
+    canonicalPath: workTree.canonicalPath,
   });
   if (!removed.removed) return keep(removed.reason ?? "the removal failed");
   await releaseClaim(runsRoot, manifest.repoKey, loop.issue, { batchId: manifest.id });

@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
@@ -788,15 +788,22 @@ test("a timed-out ancestry or commit count read gives no proof", async () => {
   await expect(commitsAhead("a", "b", "repo", { runner: runner(false) })).resolves.toBe(0);
 });
 
-// Usefulness: issue #2614 keeps the directory of a timed-out `worktree remove` that exits 0.
+// Usefulness: issues #2614 and #2616 keep the listed directory of a timed-out `worktree remove`
+// that exits 0, and the reason names the timeout.
 test("a timed-out work tree removal keeps the directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "batch-git-remove-"));
   scenarioDirs.push(root);
   const identity = await pathIdentity(root);
   const remove = (timedOut) =>
-    removeWorkTree("repo", root, identity, { runner: async () => ({ ...GOOD, timedOut }) });
+    removeWorkTree("repo", root, identity, {
+      runner: async () => ({ ...GOOD, timedOut }),
+      readRegistrations: async () => [{ path: "repo" }, { path: root }],
+    });
 
-  await expect(remove(true)).resolves.toMatchObject({ removed: false });
+  await expect(remove(true)).resolves.toEqual({
+    removed: false,
+    reason: `Git still lists the work tree ${root}; git worktree remove failed: timed out`,
+  });
   expect(await pathIdentity(root)).not.toBe(null);
   await expect(remove(false)).resolves.toEqual({ removed: true, reason: null });
 });
@@ -821,4 +828,347 @@ test("a timed-out work tree add fails a loop work tree creation", async () => {
 
   await expect(created).rejects.toThrow("git worktree failed: timed out");
   expect(await pathIdentity(workTree)).not.toBe(null);
+});
+
+const GIT_ERROR = "git worktree remove failed: error: failed to delete: Permission denied";
+
+// A work tree directory whose removal command fails, with a registration read that lists only the
+// main work tree unless `listed` is set. No Git process runs.
+async function failedRemoval(run, { listed = false, seams = {}, identity } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "batch-git-held-"));
+  try {
+    const workTree = join(root, "tree");
+    await mkdir(join(workTree, "nested"), { recursive: true });
+    const remove = async () =>
+      removeWorkTree(root, workTree, identity ?? (await pathIdentity(workTree)), {
+        runner: async () => ({
+          exitCode: 255,
+          stdout: "",
+          stderr: "error: failed to delete: Permission denied",
+        }),
+        readRegistrations: async () => [{ path: root }, ...(listed ? [{ path: workTree }] : [])],
+        ...seams,
+      });
+    await run({ root, workTree, remove });
+  } finally {
+    await removePath(root);
+  }
+}
+
+// Usefulness: issue #2616 requires a failed removal to say that Git still lists the work tree, and
+// to delete nothing then, also when the directory holds no real file.
+test("a failed removal of a listed work tree says so and deletes nothing", async () => {
+  await failedRemoval(
+    async ({ workTree, remove }) => {
+      expect(await remove()).toEqual({
+        removed: false,
+        reason: `Git still lists the work tree ${workTree}; ${GIT_ERROR}`,
+      });
+      expect(await pathIdentity(join(workTree, "nested"))).not.toBe(null);
+    },
+    { listed: true },
+  );
+});
+
+// Usefulness: issue #2616 requires a failed or empty registration read to report an unknown state
+// with the read error, and to delete nothing.
+test("a failed removal with a failed registration read reports an unknown state", async () => {
+  const cases = [
+    [
+      async () => {
+        throw new Error("simulated list failure");
+      },
+      "the work tree list read failed: simulated list failure",
+    ],
+    [async () => [], "the work tree list named no work tree"],
+  ];
+  for (const [readRegistrations, error] of cases) {
+    await failedRemoval(
+      async ({ workTree, remove }) => {
+        expect(await remove()).toEqual({
+          removed: false,
+          reason: `the registration state of the work tree ${workTree} is not known: ${error}; ${GIT_ERROR}`,
+        });
+        expect(await pathIdentity(join(workTree, "nested"))).not.toBe(null);
+      },
+      { seams: { readRegistrations } },
+    );
+  }
+});
+
+// Usefulness: issue #2616 requires a directory that Git no longer lists to be named as a leftover
+// with its path, and a real file in it to stay.
+test("a failed removal names an unlisted directory with a real file as a leftover", async () => {
+  await failedRemoval(async ({ workTree, remove }) => {
+    await writeFile(join(workTree, "nested", "real.txt"), "kept\n");
+    expect(await remove()).toEqual({
+      removed: false,
+      reason: `leftover directory ${workTree}: Git no longer lists the work tree: a real file remains; ${GIT_ERROR}`,
+    });
+    expect(await pathIdentity(join(workTree, "nested", "real.txt"))).not.toBe(null);
+  });
+});
+
+// Usefulness: issue #2616 keeps the identity check, so a replaced leftover directory stays.
+test("a failed removal keeps an unlisted directory whose identity changed", async () => {
+  await failedRemoval(
+    async ({ workTree, remove }) => {
+      expect((await remove()).reason).toContain(
+        `leftover directory ${workTree}: Git no longer lists the work tree: the directory identity changed`,
+      );
+      expect(await pathIdentity(join(workTree, "nested"))).not.toBe(null);
+    },
+    { identity: { dev: "0", ino: "0" } },
+  );
+});
+
+// Usefulness: issue #2616 allows one link-safe removal of a leftover, which never follows a link.
+test("a failed removal removes an unlisted directory of only directories and links", async () => {
+  await failedRemoval(async ({ root, workTree, remove }) => {
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "keep.txt"), "kept\n");
+    await symlink(
+      outside,
+      join(workTree, "nested", "link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(await remove()).toEqual({ removed: true, reason: null });
+    expect(await pathIdentity(workTree)).toBe(null);
+    expect(await pathIdentity(join(outside, "keep.txt"))).not.toBe(null);
+  });
+});
+
+// Usefulness: issue #2616 requires a throw of the leftover removal, such as EBUSY of a held
+// directory, to become the leftover result instead of reaching the caller.
+test("a throwing leftover removal becomes the leftover result", async () => {
+  await failedRemoval(
+    async ({ workTree, remove }) => {
+      expect(await remove()).toEqual({
+        removed: false,
+        reason: `leftover directory ${workTree}: Git no longer lists the work tree: EBUSY: resource busy; ${GIT_ERROR}`,
+      });
+    },
+    {
+      seams: {
+        removeDirectory: async () => {
+          throw new Error("EBUSY: resource busy");
+        },
+      },
+    },
+  );
+});
+
+const LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+
+// A failed removal command that has already deleted the directory, as Git on Windows can do.
+const removeThenFail = (workTree) => async () => {
+  await rm(workTree, { recursive: true, force: true });
+  return { exitCode: 255, stdout: "", stderr: "error: failed to delete: Permission denied" };
+};
+
+// Usefulness: issue #2616 requires a failed removal to read the registration also when the
+// directory is gone, and to report a listed work tree and an unknown state.
+test("a failed removal with a missing directory reports what the registration says", async () => {
+  const cases = [
+    {
+      listed: true,
+      expected: (workTree) => ({
+        removed: false,
+        reason: `Git still lists the work tree ${workTree}, and its directory is gone; ${GIT_ERROR}`,
+      }),
+    },
+    { listed: false, expected: () => ({ removed: true, reason: null }) },
+    {
+      readRegistrations: async () => {
+        throw new Error("simulated list failure");
+      },
+      expected: (workTree) => ({
+        removed: false,
+        reason: `the registration state of the work tree ${workTree} is not known: the work tree list read failed: simulated list failure; ${GIT_ERROR}`,
+      }),
+    },
+  ];
+  for (const { listed, readRegistrations, expected } of cases) {
+    const root = await mkdtemp(join(tmpdir(), "batch-git-gone-"));
+    try {
+      const workTree = join(root, "tree");
+      await mkdir(workTree);
+      const result = await removeWorkTree(root, workTree, await pathIdentity(workTree), {
+        runner: removeThenFail(workTree),
+        readRegistrations:
+          readRegistrations ??
+          (async () => [{ path: root }, ...(listed ? [{ path: workTree }] : [])]),
+      });
+      expect(result).toEqual(expected(workTree));
+    } finally {
+      await removePath(root);
+    }
+  }
+});
+
+// Usefulness: issue #2616 requires a missing folder below a short or linked parent to stay
+// listed, whichever side holds the other path form.
+test("a missing folder below a linked parent is still listed", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-alias-"));
+  try {
+    const real = join(base, "real");
+    const alias = join(base, "alias");
+    await mkdir(real);
+    await symlink(real, alias, LINK_TYPE);
+    for (const [given, listed] of [
+      [real, alias],
+      [alias, real],
+    ]) {
+      const workTree = join(given, "tree");
+      await mkdir(workTree);
+      const result = await removeWorkTree(base, workTree, await pathIdentity(workTree), {
+        runner: removeThenFail(workTree),
+        readRegistrations: async () => [{ path: base }, { path: join(listed, "tree") }],
+      });
+      expect(result.reason).toContain("Git still lists the work tree");
+    }
+  } finally {
+    await removePath(base);
+  }
+});
+
+// Removes `parent/tree` through a command that deletes `parent` and then fails. The identity holds
+// the canonical path read while the folder exists, and the listing holds `listed` beside the main
+// work tree.
+async function removedWithParent(base, { given, listed = () => [] }) {
+  const workTree = join(given, "tree");
+  await mkdir(workTree, { recursive: true });
+  const identity = { ...(await pathIdentity(workTree)), canonicalPath: await realpath(workTree) };
+  const result = await removeWorkTree(base, workTree, identity, {
+    runner: removeThenFail(given),
+    readRegistrations: async () => [
+      { path: base },
+      ...listed(identity.canonicalPath).map((path) => ({ path })),
+    ],
+  });
+  return { workTree, result };
+}
+
+// Usefulness: issue #2616 keeps a removal that leaves nothing removed, also when the parent of the
+// work tree is gone too.
+test("a failed removal with a missing parent and no registration is removed", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-parent-"));
+  try {
+    const { result } = await removedWithParent(base, { given: join(base, "parent") });
+    expect(result).toEqual({ removed: true, reason: null });
+  } finally {
+    await removePath(base);
+  }
+});
+
+// Usefulness: issue #2616 requires a registration to be found below a linked parent also when the
+// folder and its parent are both gone.
+test("a missing parent below a linked ancestor is still listed", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-ancestor-"));
+  try {
+    await mkdir(join(base, "real"));
+    await symlink(join(base, "real"), join(base, "alias"), LINK_TYPE);
+    const { workTree, result } = await removedWithParent(base, {
+      given: join(base, "alias", "parent"),
+      listed: (canonical) => [canonical],
+    });
+    expect(result.removed).toBe(false);
+    expect(result.reason).toContain(
+      `Git still lists the work tree ${workTree}, and its directory is gone`,
+    );
+  } finally {
+    await removePath(base);
+  }
+});
+
+// Usefulness: issue #2616 requires the recorded canonical path to find a registration when the
+// recorded path no longer resolves, as a short (8.3) name of a deleted parent does not.
+test("a missing directory with an unresolvable alias is listed by its canonical path", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-alias-gone-"));
+  try {
+    const workTree = join(base, "SHORTN~1", "tree");
+    const canonicalPath = join(base, "long-parent-name", "tree");
+    const result = await removeWorkTree(
+      base,
+      workTree,
+      { dev: "1", ino: "1", canonicalPath },
+      {
+        runner: async () => ({ exitCode: 255, stdout: "", stderr: "simulated" }),
+        readRegistrations: async () => [{ path: base }, { path: canonicalPath }],
+      },
+    );
+    expect(result).toEqual({
+      removed: false,
+      reason: `Git still lists the work tree ${workTree}, and its directory is gone; git worktree remove failed: simulated`,
+    });
+  } finally {
+    await removePath(base);
+  }
+});
+
+// Usefulness: issue #2616 reports a confirmed absence as removed, also below a link whose target
+// is gone.
+test("a missing directory below a link without a target and not listed is removed", async () => {
+  const base = await mkdtemp(join(tmpdir(), "batch-git-dangling-"));
+  try {
+    const target = join(base, "target");
+    const workTree = join(base, "dangling", "tree");
+    await mkdir(join(target, "tree"), { recursive: true });
+    await symlink(target, join(base, "dangling"), LINK_TYPE);
+    const identity = { ...(await pathIdentity(workTree)), canonicalPath: await realpath(workTree) };
+    expect(
+      await removeWorkTree(base, workTree, identity, {
+        runner: removeThenFail(target),
+        readRegistrations: async () => [{ path: base }],
+      }),
+    ).toEqual({ removed: true, reason: null });
+  } finally {
+    await removePath(base);
+  }
+});
+
+// Usefulness: issue #2616 reports only a failed removal, so a successful command with a gone
+// directory stays removed and reads no registration.
+test("a successful removal of a gone directory reads no registration", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-git-ok-"));
+  try {
+    const readRegistrations = vi.fn();
+    const result = await removeWorkTree(
+      root,
+      join(root, "tree"),
+      { dev: "1", ino: "1" },
+      { runner: async () => ({ exitCode: 0, stdout: "", stderr: "" }), readRegistrations },
+    );
+    expect(result).toEqual({ removed: true, reason: null });
+    expect(readRegistrations).not.toHaveBeenCalled();
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: the failed-removal reason reaches the checkpoint and the summary, so secret values
+// in the Git error and the read error must be redacted.
+test("a failed removal reason redacts secret environment values", async () => {
+  const secret = "dummy-removal-secret-2616";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  try {
+    await failedRemoval(
+      async ({ remove }) => {
+        const { reason } = await remove();
+        expect(reason).not.toContain(secret);
+        expect(reason.match(/\[redacted:AGENT_LOOP_DUMMY_TOKEN\]/g)).toHaveLength(2);
+      },
+      {
+        seams: {
+          runner: async () => ({ exitCode: 255, stdout: "", stderr: `fatal: ${secret}` }),
+          readRegistrations: async () => {
+            throw new Error(`read ${secret}`);
+          },
+        },
+      },
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
