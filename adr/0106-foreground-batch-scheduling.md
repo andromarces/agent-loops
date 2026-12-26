@@ -790,6 +790,7 @@ Andro Marces
 - [Issue #1728: Report paused when another resume holds the lock of a needs-owner batch loop](https://github.com/andromarces/agent-loops/issues/1728)
 - [PR #1730: Report paused when a held lock skips a needs-owner loop](https://github.com/andromarces/agent-loops/pull/1730)
 - [Issue #2616: Report a held batch work tree that Git no longer lists as a leftover directory](https://github.com/andromarces/agent-loops/issues/2616)
+- [PR #2630: Report what a failed batch work tree removal leaves](https://github.com/andromarces/agent-loops/pull/2630)
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [Issue #1735: State the held-lock paused rule of batch resume in the ADR and link PR #1730](https://github.com/andromarces/agent-loops/issues/1735)
 - [Implementation: batch supervisor](../src/batch/supervisor.mjs)
