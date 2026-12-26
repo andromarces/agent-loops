@@ -937,16 +937,19 @@ test("a timed-out base revision read names the failed read", async () => {
 });
 
 // Usefulness: issue #2640 names the timeout of a work tree list read, also with stderr and a nonzero
-// exit, and does not claim that --repo is no work tree. The last row keeps a completed read.
+// exit, and reads no Git version, so exit 129 on an old Git never claims the cause.
 test.each([
   [{ exitCode: 0 }],
   [{ exitCode: 128, stderr: "fatal: simulated failure\n" }],
   [{ exitCode: 129, stderr: "usage: git worktree list\n" }],
 ])("a timed-out work tree list read %o names the timeout", async (reply) => {
-  const runner = async (_file, args) =>
-    args[0] === "version"
-      ? { exitCode: 0, stdout: "git version 2.36.0\n", stderr: "" }
+  const calls = [];
+  const runner = async (_file, args) => {
+    calls.push(args[0]);
+    return args[0] === "version"
+      ? { exitCode: 0, stdout: "git version 2.25.1\n", stderr: "" }
       : { stdout: "worktree /repo\0\0", stderr: "", timedOut: true, ...reply };
+  };
 
   const read = workTreeEntries("/repo", (args, cwd) => gitOrThrow(args, cwd, { runner }));
 
@@ -954,6 +957,7 @@ test.each([
     message: "The work tree list read of --repo timed out.",
     usage: true,
   });
+  expect(calls).toEqual(["worktree"]);
 });
 
 // Usefulness: issue #2640 keeps the entries of a completed work tree list read.

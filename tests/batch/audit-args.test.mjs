@@ -275,26 +275,36 @@ test("a repeated worker flag with a conflicting value is a usage error", () => {
 });
 
 // Usefulness: verifies an audit start names an old Git and keeps every other list refusal (#2545).
+// A timed-out list with exit 129 names the timeout and reads no Git version (#2640).
 // Not redundant: the audit runner returns objects, so its errors differ from the batch reader.
 test.each([
   [
     129,
     "2.25.1",
+    false,
     "git worktree list -z needs Git 2.36.0 or later, and the installed version is 2.25.1",
   ],
-  [129, "2.36.0", "--repo is not a Git work tree: fatal: simulated failure"],
-  [128, "2.25.1", "--repo is not a Git work tree: fatal: simulated failure"],
-])("an audit work tree list exit %i on Git %s", async (exitCode, version, message) => {
-  const gitRun = async (args) =>
-    args[0] === "version"
-      ? { exitCode: 0, stdout: `git version ${version}\n`, stderr: "" }
-      : { exitCode, stdout: "", stderr: "fatal: simulated failure" };
+  [129, "2.36.0", false, "--repo is not a Git work tree: fatal: simulated failure"],
+  [128, "2.25.1", false, "--repo is not a Git work tree: fatal: simulated failure"],
+  [129, "2.25.1", true, "The work tree list read of --repo timed out."],
+])(
+  "an audit work tree list exit %i on Git %s, timed out %s",
+  async (exitCode, version, timedOut, message) => {
+    const calls = [];
+    const gitRun = async (args) => {
+      calls.push(args[0]);
+      return args[0] === "version"
+        ? { exitCode: 0, stdout: `git version ${version}\n`, stderr: "" }
+        : { exitCode, stdout: "", stderr: "fatal: simulated failure", timedOut };
+    };
 
-  await expect(prepareAudit({ repo: "." }, { gitRun })).rejects.toMatchObject({
-    message,
-    usage: true,
-  });
-});
+    await expect(prepareAudit({ repo: "." }, { gitRun })).rejects.toMatchObject({
+      message,
+      usage: true,
+    });
+    if (timedOut) expect(calls).toEqual(["worktree"]);
+  },
+);
 
 /** An audit prepared through an in-process Git runner, with `late` replies by command name. */
 async function auditWith(late = {}) {
