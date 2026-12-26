@@ -10,7 +10,7 @@ import { isJsonObject } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { repoIdentity } from "../lib/worker-pr.mjs";
 import { usage } from "./args.mjs";
-import { git } from "./git.mjs";
+import { git, isFailedRead } from "./git.mjs";
 import { apiRunner } from "./overlap.mjs";
 
 const ADR_FILE = /^adr\/(\d{4})-[^/]+\.md$/;
@@ -19,10 +19,9 @@ const PER_PAGE = 100;
 const LIST_ATTEMPTS = 3;
 
 function readFailure(label, result) {
-  const code =
-    result.exitCode === null || result.exitCode === undefined
-      ? "no exit code"
-      : `exit ${result.exitCode}`;
+  let code = `exit ${result.exitCode}`;
+  if (result.timedOut === true) code = "timed out";
+  else if (result.exitCode === null || result.exitCode === undefined) code = "no exit code";
   return usage(`The ADR ${label} failed: ${code}`);
 }
 
@@ -77,7 +76,8 @@ async function originLocation(repo, gitRun, signal) {
   const remote = await gitRun(["remote", "get-url", "origin"], repo, { signal });
   if (remote?.isCanceled === true) throw canceledResult(remote);
   const url = typeof remote?.stdout === "string" ? remote.stdout.trim() : "";
-  if (remote?.exitCode !== 0 || url === "") {
+  if (remote.timedOut === true) throw usage("The ADR repository location read timed out");
+  if (isFailedRead(remote) || url === "") {
     throw ghReadFailure("repository location");
   }
   let identity;
@@ -102,7 +102,7 @@ async function adrFiles(ref, repo, gitRun, label = `tree read of ${ref}`, signal
     signal,
   });
   if (result?.isCanceled === true) throw canceledResult(result);
-  if (result.exitCode !== 0) throw readFailure(label, result);
+  if (isFailedRead(result)) throw readFailure(label, result);
   return result.stdout.split("\0").filter((line) => ADR_FILE.test(line));
 }
 
@@ -230,7 +230,7 @@ async function forkAdrFiles(gh, repo, gitRun, signal) {
         { signal },
       );
       if (fetched?.isCanceled === true) throw canceledResult(fetched);
-      if (fetched.exitCode !== 0) {
+      if (isFailedRead(fetched)) {
         throw readFailure(`fork head fetch of pull request ${pr}`, fetched);
       }
       files.push(
@@ -290,11 +290,12 @@ async function forkAdrFiles(gh, repo, gitRun, signal) {
  * `skipAdr` list holds numbers to leave unused: each assigned number advances past every listed
  * number, consecutive ones included, without raising the highest; a number at or below the highest
  * has no effect. A failed fetch, ref
- * list, tree read, repository location, list read, or temporary-ref removal throws a usage error
- * that names the read, before any state write, and holds no raw stderr or absolute path. A failed
- * removal after a cancel logs one warning that names the leftover ref and keeps the cancel. A
- * `gh` runner is required for the fork read; a direct caller that passes none keeps the
- * remote-branch reading only.
+ * list, tree read, repository location, or list read, a timed-out Git read or fetch, also with
+ * exit 0, or a nonzero or absent exit code of a temporary-ref removal throws a usage error that
+ * names the failed read or the leftover ref, before any state write, and holds no raw stderr or
+ * absolute path. Such a removal failure after a cancel logs one warning that names the leftover
+ * ref and keeps the cancel. A `gh` runner is required for the fork read; a direct caller that
+ * passes none keeps the remote-branch reading only.
  * @returns {Promise<Map<number|string, number>>}
  */
 export async function reserveAdrNumbers({
@@ -324,7 +325,7 @@ export async function reserveAdrNumbers({
     { signal },
   );
   if (fetched?.isCanceled === true) throw canceledResult(fetched);
-  if (fetched.exitCode !== 0) throw readFailure("reservation fetch of origin", fetched);
+  if (isFailedRead(fetched)) throw readFailure("reservation fetch of origin", fetched);
   const baseRef = `refs/remotes/origin/${base}`;
 
   const baseFiles = await adrFiles(baseRef, repo, gitRun, undefined, signal);
@@ -340,7 +341,7 @@ export async function reserveAdrNumbers({
     },
   );
   if (listed?.isCanceled === true) throw canceledResult(listed);
-  if (listed.exitCode !== 0) throw readFailure("ref list of origin", listed);
+  if (isFailedRead(listed)) throw readFailure("ref list of origin", listed);
   const refs = [
     baseRef,
     ...listed.stdout
