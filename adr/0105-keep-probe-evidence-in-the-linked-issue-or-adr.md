@@ -462,4 +462,4 @@ UTC date. Antigravity CLI 1.6.4 on macOS 27.4 (build 26D5036l). A hook in the `.
 - The `init` event of `--output-format stream-json` lists `write_to_file`, and neither `write_file` nor `edit_file`. So that list does not give the names that a hook receives.
 - Live deny check: a temporary home held the installer output, and a workspace `.agents/hooks.json` held a copy. `role dispatch` with stand-in adapters registered the `agy` conversation as the parent. The guard denied `write_file` and `edit_file`, and no file changed. After `role finish`, `write_file` created the file.
 - The edit and delete names were not recorded on Windows.
-- [Issue #2661](https://github.com/andromarces/agent-loops/issues/2661).
+- [Issue #2661](https://github.com/andromarces/agent-loops/issues/2661) and [pull request #2672](https://github.com/andromarces/agent-loops/pull/2672).
