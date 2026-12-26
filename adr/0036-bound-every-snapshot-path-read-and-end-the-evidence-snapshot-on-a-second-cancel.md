@@ -33,6 +33,23 @@ A canceled turn needs one read that must still run. The after-turn and after-com
 - A process-table read now has a cancel path. `harness-check` exits 130 on a cancel.
 - Verified by tests with a hung `git` and a hung `ps` shim, and with real SIGINT runs of the CLI on POSIX. A real Windows console is not verified.
 
+## Windows live probe (2026-12-26)
+
+The cost of the Windows process-table read of decision 2 was measured on a GitHub runner (issue #709, issue #2170). Source `68698f26`, [probe run](https://github.com/andromarces/agent-loops/actions/runs/51906915657): `windows-latest`, image `windows-2025-vs2026` 20261213.340.1, Windows Server 2025 10.0.26100, Windows PowerShell 5.1.26100.34029, Node v26.15.1, 4 CPUs. No agent CLI took part. Each sample was a new `powershell.exe` process with the product flags and query, split by timing marks, in five shards, idle and during the test run of the shard.
+
+Times are in ms, as min / median / p95 / max.
+
+| Condition        | Samples | PowerShell start      | `Get-CimInstance Win32_Process` query |
+| ---------------- | ------- | --------------------- | ------------------------------------- |
+| Idle, all shards | 60      | 111 / 146 / 176 / 190 | 93 / 120 / 141 / 148                  |
+| Load, all shards | 108     | 138 / 253 / 372 / 433 | 124 / 227 / 402 / 449                 |
+| Load, shard 5    | 24      | 159 / 203 / 293 / 318 | 134 / 196 / 243 / 253                 |
+
+- The query time includes the load of the `CimCmdlets` module.
+- The longest product-shaped read, split or whole `readProcessTable()`, took 950 ms.
+- Controls: a 500 ms delay in the query part raised the query time by 483 to 535 ms, and one before the first mark raised the start time by 495 to 534 ms. The other time stayed in its normal range. An empty command showed a start time within 14 ms of the full command and no query time.
+- Limits: the runner image is not shown to equal the one of the failures in issue #2170. No sample reproduced a read of 4 s. No cause of those failures is shown.
+
 ## Alternatives
 
 1. **Honor the first cancel in the evidence snapshot**: rejected. It loses the changed paths of a canceled turn.

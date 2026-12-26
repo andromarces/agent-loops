@@ -668,6 +668,18 @@ A foreground batch with two independent issues was interrupted and resumed (issu
 - Control, an uninterrupted batch `20261226-001014-30926f8f` with one issue that needs no change and `--max-steps 8`: exit 0, `attempts: 1`, one child with `--max-steps 8` and no `--continue-from`, no `continued` event.
 - The resume did not keep the undeclared pull request of either loop and ran no head compare. See the [record in ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md#live-probes-2026-12-26).
 
+## Windows live probe (2026-12-26)
+
+Decisions 9 and 13 were checked on Windows with a real junction and a real console Ctrl+C (issue #709). Source `68698f26`, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.2, agent-loop 0.10.0. The agent CLI was a fake. The batch, its headless children, Git, and the console Ctrl+C were real. A probe junction sat at the ignored path `node_modules/dep` of a work tree. Its target, with a sentinel file, was outside the work tree.
+
+- Ctrl+C, two runs, three task items with `--loops 2`: exit 130, batch status `interrupted`, 1.9 s and 2.3 s after the sending helper started. The two live loops were `interrupted` with `attempts: 1` and `stepsUsed: 1`. Their work trees, junctions, and claims stayed. The item that never launched stayed `queued`, with no work tree and no claim. No recorded probe process was left.
+- The headless children did not share the batch console. The batch canceled them through the per-attempt cancel file, and each loop log reads `worker canceled by signal`.
+- Control, two uninterrupted batches with three items and no junction: exit 0, every loop `succeeded`, every work tree removed, no claim left.
+- Cleanup of a pushed success with a junction: `git worktree remove --force` exited 0 and left the junction, and the remainder path then unlinked it. The sentinel file was unchanged.
+- Controls: a probe delete that followed a junction lost the sentinel file, and one that unlinked it first kept the file. A success with no pushed proof kept its work tree.
+- Held work trees, one run: a second process used an ignored directory of one tree as its current directory, and another held a file open in the other tree. For both, `git worktree remove --force` exited 255, the runtime reported `work tree kept: git worktree remove failed`, and neither tree was in `git worktree list` afterward.
+- Limits: no real agent CLI took part. One further Ctrl+C attempt failed in the probe driver before the signal and is not counted.
+
 ## Alternatives
 
 1. **A GitHub label as the claim.** Rejected. The repository forbids creating labels without
