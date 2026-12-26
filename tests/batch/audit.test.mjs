@@ -11,7 +11,7 @@ import {
 } from "../../src/batch/audit-store.mjs";
 import { git, pathIdentity } from "../../src/batch/git.mjs";
 import { PROCESS_END_LOG_ENV, recordProcessEnd } from "../../src/lib/process-end-log.mjs";
-import { recordSystemState, SYSTEM_STATE_ENV } from "../../src/lib/system-state-record.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { unnamedHostRule } from "../../src/prompts/rules.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -535,65 +535,163 @@ test("the capture window starts before the first Git command of the read", async
   }
 });
 
-// The record of a CI Windows run on a fake failed read, with an injected runner.
-const systemState = (runner, env = { [SYSTEM_STATE_ENV]: "1", SystemRoot: "C:\\Windows" }) => ({
-  recordSystemState: (options) =>
-    recordSystemState({ ...options, runner, env, platform: "win32", eventsWaitMs: 0 }),
-});
+// Usefulness: the record is evidence only. Each case compares a whole stop with the record off.
+const FAILED_READ = {
+  kind: "failed",
+  head: { exitCode: 0, timedOut: false },
+  status: { exitCode: 1, timedOut: false },
+};
 
-// Usefulness: the record adds log lines only. The stop, the exit code, and the saved state stay the
-// same with it on, off, and failing. Not redundant: the module tests reach no audit state.
-test("the system state record changes no stop, exit code, or saved state", async () => {
-  const started = [];
-  const answer = (command) => {
-    started.push(command);
-    return { exitCode: 0, stdout: command.startsWith("powershell") ? "1 2 3" : "" };
+/** The deps that fail the checkout read at `caller`; `onRead` runs inside that read. */
+function failedReadAt(caller, onRead = () => {}) {
+  const fail = async () => {
+    onRead();
+    return FAILED_READ;
   };
-  const failing = () => {
-    throw new Error("no process");
+  if (caller === "entry") return { readCheckout: fail };
+  return {
+    readCheckout: async () => ({ kind: "frozen" }),
+    readCheckoutAfterReview: fail,
   };
-  const stop = async (deps) => {
-    const prepared = await preparedAudit();
-    const runsRoot = join(prepared.workTreeRoot, "runs");
-    const { exitCode, summary, stderr } = await runAuditCaptured({
-      prepared,
-      runsRoot,
-      gh: fakeGh().gh,
-      deps: {
-        ...depsWith(prepared.workTree),
-        ...deps,
-        readCheckout: async () => ({
-          kind: "failed",
-          head: { exitCode: 0, timedOut: false },
-          status: { exitCode: 1, timedOut: false },
-        }),
-      },
+}
+
+/** Polls `condition` for at most 5 s, so that a missing state fails with its name. */
+async function until(name, condition) {
+  const end = Date.now() + 5000;
+  while (!(await condition())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${name}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+const savedStop = async (runsRoot, id) =>
+  (await readAudit(runsRoot, id))?.pauseReason === "checkout-read-failed";
+
+/** One audit run that fails its read at `caller`, reduced to what the record must not change. */
+async function failedReadStop(caller, record, { cancelInRead = false, abort } = {}) {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = abort ?? new AbortController();
+  const turns = fakeTurns();
+  const { exitCode, summary } = await runAudit({
+    prepared,
+    runsRoot,
+    gh: fakeGh().gh,
+    signal: controller.signal,
+    deps: {
+      ...depsWith(prepared.workTree),
+      runTurn: turns.runTurn,
+      recordSystemState: (options) => record(options, { runsRoot, prepared, controller }),
+      ...failedReadAt(caller, () => {
+        if (cancelInRead) controller.abort();
+      }),
+    },
+  });
+  const {
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    workTreeRoot: _workTreeRoot,
+    ...state
+  } = await readAudit(runsRoot, prepared.id);
+  return {
+    exitCode,
+    status: summary.status,
+    pauseReason: summary.pauseReason,
+    reason: summary.reason,
+    state,
+    reviewerTurns: turns.calls.length,
+  };
+}
+
+describe.each(["entry", "post-reviewer"])(
+  "a failed %s read with the system state record",
+  (caller) => {
+    test("stops the same with a record that throws, rejects, or is canceled", async () => {
+      const off = await failedReadStop(caller, async () => {});
+      expect(off).toMatchObject({
+        exitCode: 1,
+        status: "paused",
+        pauseReason: "checkout-read-failed",
+        reviewerTurns: caller === "entry" ? 0 : 1,
+      });
+      if (caller === "post-reviewer") expect(off.state.reviewers[0].status).toBe("failed");
+
+      const throwing = await failedReadStop(caller, () => {
+        throw new Error("record broke");
+      });
+      const rejecting = await failedReadStop(caller, async () => {
+        throw new Error("record broke");
+      });
+      let ended = false;
+      const canceled = await failedReadStop(
+        caller,
+        async ({ signal }, { runsRoot, prepared, controller }) => {
+          await until("the saved stop", () => savedStop(runsRoot, prepared.id));
+          controller.abort();
+          ended = signal.aborted;
+        },
+      );
+      expect(ended).toBe(true);
+      expect(throwing).toEqual(off);
+      expect(rejecting).toEqual(off);
+      expect(canceled).toEqual(off);
     });
-    const saved = await readAudit(runsRoot, prepared.id);
-    const {
-      createdAt: _createdAt,
-      updatedAt: _updatedAt,
-      workTreeRoot: _workTreeRoot,
-      ...state
-    } = saved;
-    return {
-      outcome: { exitCode, pauseReason: summary.pauseReason, reason: summary.reason, state },
-      lines: stderr.split("\n").filter((line) => line.includes("system state")),
-    };
-  };
 
-  const off = await stop(systemState(answer, {}));
-  expect(off.lines).toEqual([]);
-  expect(started).toEqual([]);
-  const on = await stop(systemState(answer));
-  expect(on.lines.join("\n")).toContain("audit 20260101-000000-test: system state commit: free");
-  expect(started).toHaveLength(2);
-  const broken = await stop(systemState(failing));
-  expect(broken.lines.join("\n")).toContain("system state commit read failed");
-  expect(on.outcome).toEqual(off.outcome);
-  expect(broken.outcome).toEqual(off.outcome);
-  expect(off.outcome.pauseReason).toBe("checkout-read-failed");
-});
+    test("is interrupted by a cancel in the read, with the record off or slow", async () => {
+      const off = await failedReadStop(caller, async () => {}, { cancelInRead: true });
+      expect(off).toMatchObject({ exitCode: 130, status: "interrupted" });
+      const slow = await failedReadStop(
+        caller,
+        () => new Promise((resolve) => setTimeout(resolve, 50)),
+        { cancelInRead: true },
+      );
+      expect(slow).toEqual(off);
+    });
+
+    test("saves the stop and frees the lock before it waits for the record", async () => {
+      const prepared = await preparedAudit();
+      const runsRoot = join(prepared.workTreeRoot, "runs");
+      const { promise: recorded, resolve: endRecord } = Promise.withResolvers();
+      const deps = {
+        ...depsWith(prepared.workTree),
+        runTurn: fakeTurns().runTurn,
+        ...failedReadAt(caller),
+      };
+      let returned = false;
+      const first = runAudit({
+        prepared,
+        runsRoot,
+        gh: fakeGh().gh,
+        deps: { ...deps, recordSystemState: () => recorded },
+      }).then((result) => {
+        returned = true;
+        return result;
+      });
+      try {
+        await until("the saved stop", () => savedStop(runsRoot, prepared.id));
+        await until("the free lock", async () => {
+          const release = await tryStateLock(auditPaths(runsRoot).lock(prepared.id), {
+            label: "Audit",
+            noun: "audit",
+          });
+          await release?.();
+          return release !== null;
+        });
+        const resumed = await runAudit({
+          prepared: { ...prepared, mode: "resume" },
+          runsRoot,
+          gh: fakeGh().gh,
+          deps: { ...deps, recordSystemState: noRecord },
+        });
+        expect(resumed.summary.pauseReason).toBe("checkout-read-failed");
+        expect(returned).toBe(false);
+      } finally {
+        endRecord();
+      }
+      expect((await first).exitCode).toBe(1);
+    });
+  },
+);
 
 // Usefulness: only a failed read starts the record, never a frozen, dirty, or moved checkout. Not
 // redundant: the module tests do not choose the checkout kind.

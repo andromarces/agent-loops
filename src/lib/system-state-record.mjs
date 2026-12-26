@@ -3,27 +3,28 @@
 // does. It logs physical memory, the commit data of `Win32_OperatingSystem`, and the System log
 // entries 26 (Application Popup), 243 (Win32k), and 2004 (Resource-Exhaustion-Detector). A line
 // holds numbers, fixed labels, times, exit codes, and error codes only: the log of a CI run is
-// public, so no message, path, name, or stderr text is read into a line.
-import { freemem, totalmem } from "node:os";
+// public, so no message, path, name, or error output is read into a line.
+import { spawn } from "node:child_process";
+import { constants, freemem, totalmem } from "node:os";
 import { win32 } from "node:path";
-import { execBounded } from "./exec.mjs";
 import { system32File } from "./exec-tree.mjs";
 import { logWarn } from "./log.mjs";
 
 export const SYSTEM_STATE_ENV = "AGENT_LOOP_SYSTEM_STATE";
 
-// One bound for the whole record. Each read ends itself early enough for `execBounded` to give up
-// on a child that does not exit, and to clear its own timers, before the deadline.
+// One deadline for the whole record. A child that still runs `EXIT_WAIT_MS` before it is killed,
+// and its exit is awaited for the rest of the time, or for `EXIT_WAIT_MS` at most after a cancel.
 const DEADLINE_MS = 5000;
-const SETTLE_MARGIN_MS = 500;
-const KILL_GRACE_MS = 400;
+const EXIT_WAIT_MS = 500;
+const MAX_OUTPUT_BYTES = 262_144;
 
 // The event window: this long before the failed read started, to this long after it failed.
 const EVENTS_BEFORE_MS = 60_000;
 const EVENTS_AFTER_MS = 5000;
 const EVENTS_LOGGED = 8;
-// An entry takes a moment to reach the System log: a query made 0.1 s after a Win32k 243 entry did
-// not return it. The event query waits this long, so that it can see an entry of the failed read.
+// The event query waits this long. This rests on one observed Win32k 243 entry: earlier queries did
+// not list it, and a query that started 1,131 ms after its time returned it at 1,155 ms. It is no
+// bound of the log service, so an entry that Windows writes later can be missing.
 const EVENTS_WAIT_MS = 2000;
 
 const EVENTS = [
@@ -40,7 +41,26 @@ const COMMIT_COMMAND =
   "$o = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; " +
   '"$($o.FreeVirtualMemory) $($o.TotalVirtualMemorySize) $($o.NumberOfProcesses)"';
 
-const errorCode = (code) => (/^[A-Z][A-Z0-9_]{0,30}$/.test(code) ? code : "unknown");
+const KNOWN_CODES = new Set([...Object.keys(constants.errno), "UNKNOWN"]);
+
+/** The code of a spawn error when Node knows it, else `unknown`. It never throws. */
+function errorCode(error) {
+  try {
+    const { code } = error;
+    return KNOWN_CODES.has(code) ? code : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+// A request, not a wait: the exit of the child arrives as its `close` event.
+function kill(child) {
+  try {
+    child.kill();
+  } catch {
+    // The deadline releases a child that cannot be signaled.
+  }
+}
 
 /** The commit line of the CIM output, in MB from KB, or null when the output does not parse. */
 function commitLines(stdout) {
@@ -70,35 +90,24 @@ function eventLines(stdout, window) {
   return [`events: ${count} ${window}`, ...found.slice(0, EVENTS_LOGGED)];
 }
 
-// Ends the hold of an unsettled child on this process. The kill is a request, not a wait.
-function release(child) {
-  try {
-    child.kill?.();
-    child.stdout?.destroy?.();
-    child.stderr?.destroy?.();
-    (child.nodeChildProcess ?? child).unref?.();
-  } catch {
-    // A child that cannot be released is left to the bounds of `execBounded`.
-  }
-}
-
 /**
- * Logs the system state of one failed checkout read. Returns within `DEADLINE_MS` or at once on
- * `signal`, never throws, and changes nothing but the log. A canceled run starts no process.
- * `startedAt` is the wall-clock ms of the first Git command of the failed read.
+ * Logs the system state of one failed checkout read. Returns within `DEADLINE_MS` and never
+ * throws. It changes nothing but the log, and it starts only direct children, which it ends through
+ * their handles: at the deadline, on `signal`, or when `runtime` exits. A canceled run starts no
+ * process. `startedAt` is the wall-clock ms of the first Git command of the failed read.
  * @param {{ label: string, startedAt: number, signal?: AbortSignal | null }} options
  */
 export async function recordSystemState({
   label,
   startedAt,
   signal = null,
-  runner = execBounded,
+  start = spawn,
   platform = process.platform,
   env = process.env,
   now = Date.now,
   memory = { freemem, totalmem },
   log = logWarn,
-  eventsWaitMs = EVENTS_WAIT_MS,
+  runtime = process,
 }) {
   if (platform !== "win32" || !env[SYSTEM_STATE_ENV]) return;
   const write = (text) => {
@@ -117,38 +126,76 @@ export async function recordSystemState({
   }
   if (signal?.aborted) return;
 
-  const { promise: ended, resolve: end } = Promise.withResolvers();
-  const timer = setTimeout(() => end("timeout"), DEADLINE_MS);
+  const deadline = Date.now() + DEADLINE_MS;
+  const live = new Set();
+  const killLive = () => live.forEach(kill);
+  // `stopped` names why the reads end. `gaveUp` settles when the wait for the killed children ends.
+  let stopped = null;
+  let exitTimer;
+  const { promise: stop, resolve: onStop } = Promise.withResolvers();
+  const { promise: gaveUp, resolve: giveUp } = Promise.withResolvers();
+  const end = (reason) => {
+    if (stopped) return;
+    stopped = reason;
+    killLive();
+    onStop();
+    exitTimer = setTimeout(giveUp, Math.max(0, Math.min(EXIT_WAIT_MS, deadline - Date.now())));
+  };
+  const killTimer = setTimeout(end, DEADLINE_MS - EXIT_WAIT_MS, "timeout");
   const onAbort = () => end("aborted");
   signal?.addEventListener("abort", onAbort, { once: true });
+  runtime.on("exit", killLive);
 
-  const read = async (name, command, args, parse, waitedMs = 0) => {
-    let lines = null;
-    let failure = "unparseable output";
+  const read = async (name, file, args, parse) => {
+    const failed = (failure) => write(`${name} read failed: ${failure}`);
+    // Never a `PATH` or working-directory lookup: the audit runs in a repository.
+    if (file === undefined) return failed("no system root");
+    // The remaining time counts, not the timer: a blocked event loop delays both timers.
+    if (stopped || Date.now() >= deadline - EXIT_WAIT_MS) return failed(stopped ?? "timeout");
+    let child;
     try {
-      const child = runner(command, args, {
-        signal,
-        timeoutMs: DEADLINE_MS - SETTLE_MARGIN_MS - waitedMs,
-        killGraceMs: KILL_GRACE_MS,
-        // Neither program starts a child. A tree kill runs `taskkill`, which would hold this
-        // process after the record returned.
-        killDescendants: false,
-        windowsHide: true,
-      });
-      const result = await Promise.race([child, ended]);
-      if (typeof result === "string") {
-        release(child);
-        failure = result;
-      } else if (result.timedOut) failure = "timeout";
-      else if (result.isCanceled) failure = "aborted";
-      else if (!Number.isInteger(result.exitCode)) {
-        failure = `spawn error ${errorCode(result.code)}`;
-      } else if (result.exitCode !== 0) failure = `exit ${result.exitCode}`;
-      else lines = parse(String(result.stdout ?? ""));
-    } catch (err) {
-      failure = `spawn error ${errorCode(err?.code)}`;
+      child = start(file, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    } catch (error) {
+      return failed(`spawn error ${errorCode(error)}`);
     }
-    for (const line of lines ?? [`${name} read failed: ${failure}`]) write(line);
+    live.add(child);
+    const { promise: closed, resolve } = Promise.withResolvers();
+    const chunks = [];
+    let size = 0;
+    let complete = false;
+    let broken;
+    child.on("error", (error) => {
+      // A child with no pid never started. A later error of a started child is not a spawn error.
+      if (child.pid !== undefined) return;
+      broken = `spawn error ${errorCode(error)}`;
+      resolve({});
+    });
+    child.on("close", (code, ended) => resolve({ code, ended }));
+    child.stdout?.on("data", (chunk) => {
+      size += chunk.length;
+      if (size <= MAX_OUTPUT_BYTES) return chunks.push(chunk);
+      broken ??= "output over limit";
+      kill(child);
+    });
+    child.stdout?.on("error", () => (broken ??= "output error"));
+    child.stdout?.on("end", () => (complete = true));
+
+    const result = await Promise.race([closed, gaveUp]);
+    if (result) live.delete(child);
+    else {
+      child.stdout?.destroy();
+      child.unref();
+      write(`${name} child did not exit: handles released`);
+    }
+    const failure =
+      broken ??
+      stopped ??
+      (result.ended ? "signal end" : null) ??
+      (result.code !== 0 ? `exit ${result.code}` : null) ??
+      (complete ? null : "output error");
+    if (failure) return failed(failure);
+    const lines = parse(Buffer.concat(chunks).toString());
+    for (const line of lines ?? [`${name} read failed: unparseable output`]) write(line);
   };
 
   const since = new Date(startedAt - EVENTS_BEFORE_MS).toISOString();
@@ -157,38 +204,30 @@ export async function recordSystemState({
     ({ provider, id }) => `(Provider[@Name='${provider}'] and EventID=${id})`,
   ).join(" or ");
   const query = `*[System[(${pairs}) and TimeCreated[@SystemTime>='${since}' and @SystemTime<='${until}']]]`;
-  // Never a `PATH` or working-directory lookup: the audit runs in a repository.
-  const wevtutil = system32File("wevtutil.exe", env, win32);
-  if (wevtutil === undefined) write("events read failed: no system root");
   const readEvents = async () => {
-    if (eventsWaitMs > 0) {
-      let wait;
-      const waited = new Promise((resolve) => (wait = setTimeout(resolve, eventsWaitMs)));
-      const cut = await Promise.race([waited, ended]);
-      clearTimeout(wait);
-      if (cut) return write(`events read failed: ${cut}`);
-    }
+    let wait;
+    await Promise.race([new Promise((done) => (wait = setTimeout(done, EVENTS_WAIT_MS))), stop]);
+    clearTimeout(wait);
     await read(
       "events",
-      wevtutil,
+      system32File("wevtutil.exe", env, win32),
       // One more than the cap, so that a cut list is known.
       ["qe", "System", `/q:${query}`, `/c:${EVENTS_LOGGED + 1}`, "/rd:true", "/f:xml"],
       (stdout) => eventLines(stdout, `from ${since} to ${until}`),
-      eventsWaitMs,
     );
   };
-  try {
-    await Promise.all([
-      read(
-        "commit",
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", COMMIT_COMMAND],
-        commitLines,
-      ),
-      wevtutil && readEvents(),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
-  }
+  // `allSettled`: a fault in one read neither rejects the record nor ends the wait for the other.
+  await Promise.allSettled([
+    read(
+      "commit",
+      system32File("WindowsPowerShell\\v1.0\\powershell.exe", env, win32),
+      ["-NoProfile", "-NonInteractive", "-Command", COMMIT_COMMAND],
+      commitLines,
+    ),
+    readEvents(),
+  ]);
+  clearTimeout(killTimer);
+  clearTimeout(exitTimer);
+  signal?.removeEventListener("abort", onAbort);
+  runtime.removeListener("exit", killLive);
 }

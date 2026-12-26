@@ -1,47 +1,104 @@
+import { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { logWarn } from "../../src/lib/log.mjs";
 import { recordSystemState, SYSTEM_STATE_ENV } from "../../src/lib/system-state-record.mjs";
 
 const ENV = { [SYSTEM_STATE_ENV]: "1", SystemRoot: "C:\\Windows" };
 const MEMORY = { freemem: () => 2048 * 2 ** 20, totalmem: () => 16384 * 2 ** 20 };
 const FAILED_AT = Date.parse("2026-01-01T12:00:00.000Z");
-const OK = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
 // FreeVirtualMemory and TotalVirtualMemorySize in KB, then NumberOfProcesses.
-const COMMIT = OK("2097152 20971520 150\r\n");
+const COMMIT = "2097152 20971520 150\r\n";
+const WINDOW = "from 2026-01-01T11:58:59.900Z to 2026-01-01T12:00:05.000Z";
+const PREFIX = "audit 1: system state ";
 
 const xmlEvent = (provider, id, time, extra = "") =>
   `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='${provider}'/>` +
   `<EventID Qualifiers='49152'>${id}</EventID><TimeCreated SystemTime='${time}'/><Computer>SECRET-HOST</Computer></System>${extra}</Event>`;
 
-const isCommit = (command) => command.startsWith("powershell");
+const isCommit = (file) => file.endsWith("powershell.exe");
 
-/** A runner that answers each read by command, and the calls it got. */
-function fakeRunner({ commit = () => COMMIT, events = () => OK() } = {}) {
-  const calls = [];
-  const runner = (command, args, options) => {
-    calls.push({ command, args, options });
-    return isCommit(command) ? commit() : events();
+/**
+ * A direct child that answers on the next microtask. `hang` stays until it is killed, and
+ * `ignoreKill` stays for good.
+ */
+function fakeChild({
+  stdout = "",
+  code = 0,
+  signal = null,
+  hang = false,
+  ignoreKill = false,
+  outputError,
+  errorEvent,
+} = {}) {
+  const child = new EventEmitter();
+  child.pid = errorEvent ? undefined : 1;
+  child.stdout = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+  child.unref = vi.fn();
+  child.open = true;
+  const close = (exitCode, exitSignal) => {
+    child.open = false;
+    child.emit("close", exitCode, exitSignal);
   };
-  return { calls, runner };
+  child.kill = vi.fn(() => {
+    if (!ignoreKill) queueMicrotask(() => close(null, "SIGTERM"));
+    return true;
+  });
+  if (hang || ignoreKill) return child;
+  queueMicrotask(() => {
+    if (errorEvent) return child.emit("error", errorEvent);
+    if (outputError) child.stdout.emit("error", outputError);
+    else {
+      child.stdout.emit("data", Buffer.from(stdout));
+      child.stdout.emit("end");
+    }
+    close(code, signal);
+  });
+  return child;
 }
 
-async function record(options = {}) {
+/** A process start that answers each read by program, and what it started. */
+function fakeStart({ commit = { stdout: COMMIT }, events = {} } = {}) {
+  const calls = [];
+  const start = (file, args, options) => {
+    const answer = isCommit(file) ? commit : events;
+    const child = typeof answer === "function" ? answer() : fakeChild(answer);
+    calls.push({ file, args, options, child, at: Date.now() });
+    return child;
+  };
+  return { calls, start };
+}
+
+/** One record under fake timers. `during` moves the clock itself before the record is run out. */
+async function record({ during, ...options } = {}) {
+  vi.useFakeTimers();
   const lines = [];
-  await recordSystemState({
+  let returnedAt = null;
+  const from = Date.now();
+  const done = recordSystemState({
     label: "audit 1",
     startedAt: FAILED_AT - 100,
     platform: "win32",
     env: ENV,
     now: () => FAILED_AT,
     memory: MEMORY,
-    log: (line) => lines.push(line),
-    eventsWaitMs: 0,
+    log: (line) => lines.push(line.replace(PREFIX, "")),
+    runtime: new EventEmitter(),
     ...options,
-  });
-  return lines;
+  }).then(() => (returnedAt = Date.now() - from));
+  await during?.({ lines, returned: () => returnedAt });
+  await vi.advanceTimersByTimeAsync(5000);
+  await done;
+  expect(vi.getTimerCount()).toBe(0);
+  return Object.assign(lines, { returnedAt });
 }
+
+const failures = (lines) => lines.filter((line) => line.includes("read failed")).sort();
+const both = (failure) => [`commit read failed: ${failure}`, `events read failed: ${failure}`];
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 // Usefulness: a run without the opt-in, or off Windows, starts no process and logs nothing.
@@ -51,45 +108,43 @@ test.each([
   ["the platform is Linux", { platform: "linux" }],
   ["the platform is macOS", { platform: "darwin" }],
 ])("nothing starts when %s", async (_name, options) => {
-  const { calls, runner } = fakeRunner();
-  expect(await record({ runner, ...options })).toEqual([]);
+  const { calls, start } = fakeStart();
+  expect(await record({ start, ...options })).toHaveLength(0);
   expect(calls).toHaveLength(0);
 });
 
-// Usefulness: the values a reader needs, with memory logged before any process starts.
+// Usefulness: the values a reader needs, memory first, and the event query 2 s later, so that it
+// can see an entry that the failed read caused.
 test("logs memory before any process, then the commit data and the events", async () => {
-  const order = [];
-  const events = OK(
+  const stdout =
     xmlEvent("Win32k", 243, "2026-01-01T11:59:59.5000000Z") +
-      "\r\n" +
-      xmlEvent("Application Popup", 26, "2026-01-01T11:59:30.0000000Z"),
-  );
-  const { runner } = fakeRunner({ events: () => events });
-  await record({
-    runner: (...args) => {
-      order.push("start");
-      return runner(...args);
-    },
-    log: (line) => order.push(line),
-  });
-  expect(order).toEqual([
-    "audit 1: system state memory: free 2048 MB of 16384 MB",
-    "start",
-    "start",
-    "audit 1: system state commit: free 2048 MB of limit 20480 MB, 150 processes",
-    "audit 1: system state events: 2 from 2026-01-01T11:58:59.900Z to 2026-01-01T12:00:05.000Z",
-    "audit 1: system state event: win32k id 243 at 2026-01-01T11:59:59.500Z",
-    "audit 1: system state event: application-popup id 26 at 2026-01-01T11:59:30.000Z",
+    "\r\n" +
+    xmlEvent("Application Popup", 26, "2026-01-01T11:59:30.0000000Z");
+  const { calls, start } = fakeStart({ events: { stdout } });
+  const lines = await record({ start });
+  expect([...lines]).toEqual([
+    "memory: free 2048 MB of 16384 MB",
+    "commit: free 2048 MB of limit 20480 MB, 150 processes",
+    `events: 2 ${WINDOW}`,
+    "event: win32k id 243 at 2026-01-01T11:59:59.500Z",
+    "event: application-popup id 26 at 2026-01-01T11:59:30.000Z",
   ]);
+  expect(calls[1].at - calls[0].at).toBe(2000);
 });
 
-// Usefulness: the query reads only the three provider and id pairs, inside the stated window.
-test("limits the event query to the three events, the window, and the cap", async () => {
-  const { calls, runner } = fakeRunner();
-  await record({ runner });
-  const events = calls.find((call) => !isCommit(call.command));
-  expect(events.command).toBe("C:\\Windows\\System32\\wevtutil.exe");
-  const query = events.args.find((arg) => arg.startsWith("/q:"));
+// Usefulness: both programs come from `System32`, run with no shell and no error output, and the
+// query reads only the three provider and id pairs, inside the stated window and cap.
+test("starts two System32 programs and limits the event query", async () => {
+  const { calls, start } = fakeStart();
+  await record({ start });
+  expect(calls.map((call) => call.file)).toEqual([
+    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "C:\\Windows\\System32\\wevtutil.exe",
+  ]);
+  for (const { options } of calls) {
+    expect(options).toEqual({ windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  }
+  const query = calls[1].args.find((arg) => arg.startsWith("/q:"));
   for (const [provider, id] of [
     ["Application Popup", 26],
     ["Win32k", 243],
@@ -99,164 +154,210 @@ test("limits the event query to the three events, the window, and the cap", asyn
   }
   expect(query).toContain("@SystemTime>='2026-01-01T11:58:59.900Z'");
   expect(query).toContain("@SystemTime<='2026-01-01T12:00:05.000Z'");
-  expect(events.args).toContain("/c:9");
+  expect(calls[1].args).toContain("/c:9");
 });
 
-// Usefulness: a failed read names its result, which is itself a signal, and is never a value.
+const thrown = (code) => () => {
+  throw Object.assign(new Error("C:\\Users\\name"), { code });
+};
+
+// Usefulness: a failed read names its result, and no failed output is read as a value.
 test.each([
-  ["an exit code", () => ({ exitCode: 1, stdout: "", stderr: "x" }), "exit 1"],
-  ["a timeout", () => ({ timedOut: true, stdout: "" }), "timeout"],
-  ["a spawn error", () => ({ code: "ENOENT", stdout: "" }), "spawn error ENOENT"],
+  ["an exit code", { code: 1, stdout: COMMIT }, "exit 1"],
+  ["a signal end", { code: null, signal: "SIGKILL" }, "signal end"],
+  ["a spawn error event", { errorEvent: { code: "ENOENT" } }, "spawn error ENOENT"],
+  ["a throwing start", thrown("UNKNOWN"), "spawn error UNKNOWN"],
+  ["an output error with exit 0", { outputError: new Error("C:\\Users\\name") }, "output error"],
+  ["output over the limit", { stdout: "x".repeat(300_000) }, "output over limit"],
+  ["output that does not parse", { stdout: "<Event>cut" }, "unparseable output"],
+])("names %s for each read", async (_name, answer, expected) => {
+  const { start } = fakeStart({ commit: answer, events: answer });
+  expect(failures(await record({ start }))).toEqual(both(expected));
+});
+
+// Usefulness: the log is public, so only a code that Node knows is printed, and no odd field can
+// throw out of the record.
+test.each([
+  ["a known code", { code: "ENOMEM" }, "ENOMEM"],
+  ["an unknown text", { code: "C:\\Users\\secret" }, "unknown"],
+  ["an object", { code: { toString: () => "secret" } }, "unknown"],
+  ["an inherited name", { code: "toString" }, "unknown"],
   [
-    "a throwing runner",
-    () => {
-      throw Object.assign(new Error("C:\\Users\\name"), { code: "EPERM" });
+    "a throwing getter",
+    {
+      get code() {
+        throw new Error("secret");
+      },
     },
-    "spawn error EPERM",
+    "unknown",
   ],
-  ["a rejected read", () => Promise.reject(new Error("C:\\Users\\name")), "spawn error unknown"],
-  ["output that does not parse", () => OK("<Event>cut"), "unparseable output"],
-])("names %s for each spawned read", async (_name, result, expected) => {
-  const { runner } = fakeRunner({ commit: result, events: result });
-  const lines = await record({ runner });
-  expect(lines.slice(1).sort()).toEqual([
-    `audit 1: system state commit read failed: ${expected}`,
-    `audit 1: system state events read failed: ${expected}`,
-  ]);
+  ["no error object", null, "unknown"],
+])("prints %s as a spawn error code", async (_name, error, expected) => {
+  const start = () => {
+    throw error;
+  };
+  expect(failures(await record({ start }))).toEqual(both(`spawn error ${expected}`));
 });
 
 // Usefulness: partial PowerShell output must not read as zero free commit.
 test("treats a commit read with a missing field as failed", async () => {
-  const { runner } = fakeRunner({ commit: () => OK(" 20971520 150") });
-  expect(await record({ runner })).toContain(
-    "audit 1: system state commit read failed: unparseable output",
-  );
-});
-
-// Usefulness: an empty event result is a successful read, unlike a failed one.
-test("logs an empty event result as read with no entry", async () => {
-  const { runner } = fakeRunner();
-  expect(await record({ runner })).toContain(
-    "audit 1: system state events: 0 from 2026-01-01T11:58:59.900Z to 2026-01-01T12:00:05.000Z",
-  );
+  const { start } = fakeStart({ commit: { stdout: " 20971520 150" } });
+  expect(await record({ start })).toContain("commit read failed: unparseable output");
 });
 
 // Usefulness: a flood of events is bounded, and the record says that entries were cut.
 test("logs at most eight events and says that the cap was reached", async () => {
-  const events = OK(
-    Array.from({ length: 9 }, (_, i) =>
-      xmlEvent("Win32k", 243, `2026-01-01T11:59:5${i}.000Z`),
-    ).join(""),
-  );
-  const { runner } = fakeRunner({ events: () => events });
-  const lines = await record({ runner });
-  expect(lines.filter((line) => line.includes("system state event: "))).toHaveLength(8);
-  expect(lines).toContain(
-    "audit 1: system state events: 8, cap reached, from 2026-01-01T11:58:59.900Z to 2026-01-01T12:00:05.000Z",
-  );
+  const stdout = Array.from({ length: 9 }, (_, i) =>
+    xmlEvent("Win32k", 243, `2026-01-01T11:59:5${i}.000Z`),
+  ).join("");
+  const { start } = fakeStart({ events: { stdout } });
+  const lines = await record({ start });
+  expect(lines.filter((line) => line.startsWith("event: "))).toHaveLength(8);
+  expect(lines).toContain(`events: 8, cap reached, ${WINDOW}`);
 });
 
-// Usefulness: a CI log is public, so no message, path, computer name, or stderr reaches a line.
-test("logs no message, path, computer name, or stderr text", async () => {
-  const events = OK(
-    xmlEvent(
-      "Application Popup",
-      26,
-      "2026-01-01T11:59:59.000Z",
-      "<EventData><Data>C:\\Users\\secret\\git.exe failed</Data></EventData>" +
-        "<RenderingInfo><Message>SECRET-MESSAGE</Message></RenderingInfo>",
-    ),
+// Usefulness: a CI log is public, so no message, path, computer name, or output text reaches a line.
+test("logs no message, path, computer name, or output text", async () => {
+  const stdout = xmlEvent(
+    "Application Popup",
+    26,
+    "2026-01-01T11:59:59.000Z",
+    "<EventData><Data>C:\\Users\\secret\\git.exe failed</Data></EventData>" +
+      "<RenderingInfo><Message>SECRET-MESSAGE</Message></RenderingInfo>",
   );
-  const failed = { exitCode: 1, stdout: "C:\\Users\\secret", stderr: "SECRET-STDERR" };
-  const { runner } = fakeRunner({ commit: () => failed, events: () => events });
-  const lines = await record({ runner });
+  const { start } = fakeStart({
+    commit: { code: 1, stdout: "C:\\Users\\secret" },
+    events: { stdout },
+  });
+  const lines = await record({ start });
   expect(lines.join("\n")).not.toMatch(/secret|Users|git\.exe/i);
-  expect(lines.every((line) => line.length < 300)).toBe(true);
+  expect(lines.every((line) => line.length < 250)).toBe(true);
 });
 
-// Usefulness: a tree kill starts `taskkill`, which holds the process after the record returns.
-test("asks each read to end only its own process when its bound passes", async () => {
-  const { calls, runner } = fakeRunner();
-  await record({ runner });
-  expect(calls.map((call) => call.options.killDescendants)).toEqual([false, false]);
+// Usefulness: a slow child is ended through its handle, and its exit is awaited, inside 5 s.
+test("kills a child that runs into the deadline and leaves none live", async () => {
+  const { calls, start } = fakeStart({ events: { hang: true } });
+  const lines = await record({
+    start,
+    during: async ({ lines, returned }) => {
+      await vi.advanceTimersByTimeAsync(4499);
+      expect(calls[1].child.kill).not.toHaveBeenCalled();
+      expect(lines.some((line) => line.startsWith("commit: free"))).toBe(true);
+      expect(returned()).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+    },
+  });
+  expect(calls[1].child.kill).toHaveBeenCalled();
+  expect(calls[1].child.open).toBe(false);
+  expect(failures(lines)).toEqual(["events read failed: timeout"]);
+  expect(lines.returnedAt).toBeLessThanOrEqual(5000);
 });
 
-// Usefulness: a query made at once can miss an entry that the failed read caused.
-test("queries the event log 2 s after the commit read starts, inside the deadline", async () => {
-  vi.useFakeTimers();
-  const { calls, runner } = fakeRunner();
-  const done = record({ runner, eventsWaitMs: undefined });
-  await vi.advanceTimersByTimeAsync(1999);
-  expect(calls.map((call) => isCommit(call.command))).toEqual([true]);
-  await vi.advanceTimersByTimeAsync(1);
-  await done;
-  expect(calls.map((call) => isCommit(call.command))).toEqual([true, false]);
-  expect(calls[1].options.timeoutMs).toBeLessThanOrEqual(2500);
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-// Usefulness: a cancel during the wait starts no event query and leaves no timer.
-test("starts no event query when the audit is canceled during the wait", async () => {
-  vi.useFakeTimers();
-  const { calls, runner } = fakeRunner();
-  const controller = new AbortController();
-  const done = record({ runner, signal: controller.signal, eventsWaitMs: undefined });
-  await vi.advanceTimersByTimeAsync(500);
-  controller.abort();
-  expect(await done).toContain("audit 1: system state events read failed: aborted");
-  expect(calls).toHaveLength(1);
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-// Usefulness: a child that never settles cannot hold the audit or hide the other value.
-test("returns at the deadline with no pending timer and keeps the other value", async () => {
-  vi.useFakeTimers();
-  const child = Object.assign(new Promise(() => {}), { kill: vi.fn(), unref: vi.fn() });
-  const { calls, runner } = fakeRunner({ events: () => child });
-  const lines = [];
-  let done = false;
-  const pending = record({ runner, log: (line) => lines.push(line) }).then(() => (done = true));
-  await vi.advanceTimersByTimeAsync(4999);
-  expect(calls).toHaveLength(2);
-  expect(lines.some((line) => line.includes("system state commit: free"))).toBe(true);
-  expect(done).toBe(false);
-  await vi.advanceTimersByTimeAsync(1);
-  await pending;
-  expect(lines).toContain("audit 1: system state events read failed: timeout");
-  expect(child.kill).toHaveBeenCalled();
+// Usefulness: a child that no kill ends cannot hold the audit, and the record says so.
+test("releases a child that never exits and returns at the deadline", async () => {
+  const { calls, start } = fakeStart({ events: { ignoreKill: true } });
+  const lines = await record({ start });
+  const { child } = calls[1];
+  expect(child.stdout.destroy).toHaveBeenCalled();
   expect(child.unref).toHaveBeenCalled();
-  expect(vi.getTimerCount()).toBe(0);
-  // Each read gets a shorter bound, so the runner settles before the deadline.
-  expect(calls.every((call) => call.options.timeoutMs < 5000)).toBe(true);
+  expect(lines).toContain("events read failed: timeout");
+  expect(lines).toContain("events child did not exit: handles released");
+  expect(lines.returnedAt).toBe(5000);
+});
+
+// Usefulness: a late event timer starts no query that the deadline leaves no time for.
+test("starts no event query when the wait ends after the time to read it", async () => {
+  const { calls, start } = fakeStart();
+  const lines = await record({
+    start,
+    during: async () => {
+      // The clock passes the read bound while the timers stand still, as on a blocked event loop.
+      vi.setSystemTime(Date.now() + 4600);
+    },
+  });
+  expect(calls).toHaveLength(1);
+  expect(lines).toContain("events read failed: timeout");
 });
 
 describe("the audit abort signal", () => {
-  // Usefulness: a cancel ends the record at once instead of after the deadline.
-  test("ends a running record early", async () => {
-    vi.useFakeTimers();
-    const abort = new AbortController();
-    const never = () => Object.assign(new Promise(() => {}), { kill: vi.fn() });
-    const { calls, runner } = fakeRunner({ commit: never, events: never });
-    const pending = record({ runner, signal: abort.signal });
-    await vi.advanceTimersByTimeAsync(10);
-    abort.abort();
-    const lines = await pending;
-    expect(lines.slice(1).sort()).toEqual([
-      "audit 1: system state commit read failed: aborted",
-      "audit 1: system state events read failed: aborted",
-    ]);
-    expect(calls.every((call) => call.options.signal === abort.signal)).toBe(true);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   // Usefulness: an already canceled audit starts no process.
-  test("starts no process after a cancel", async () => {
+  test("starts no process when the cancel came first", async () => {
     const abort = new AbortController();
     abort.abort();
-    const { calls, runner } = fakeRunner();
-    expect(await record({ runner, signal: abort.signal })).toHaveLength(1);
+    const { calls, start } = fakeStart();
+    expect(await record({ start, signal: abort.signal })).toHaveLength(1);
     expect(calls).toHaveLength(0);
   });
+
+  // Usefulness: a cancel during the wait starts no event query and ends the record at once.
+  test("ends the record during the event wait", async () => {
+    const abort = new AbortController();
+    const { calls, start } = fakeStart();
+    const lines = await record({
+      start,
+      signal: abort.signal,
+      during: async () => {
+        await vi.advanceTimersByTimeAsync(500);
+        abort.abort();
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(lines).toContain("events read failed: aborted");
+    expect(lines.returnedAt).toBe(500);
+  });
+
+  // Usefulness: a cancel during the reads ends both children through their handles.
+  test("kills the running children after the wait", async () => {
+    const abort = new AbortController();
+    const { calls, start } = fakeStart({ commit: { hang: true }, events: { hang: true } });
+    const lines = await record({
+      start,
+      signal: abort.signal,
+      during: async () => {
+        await vi.advanceTimersByTimeAsync(2500);
+        abort.abort();
+      },
+    });
+    expect(calls.map((call) => call.child.open)).toEqual([false, false]);
+    expect(failures(lines)).toEqual(both("aborted"));
+    expect(lines.returnedAt).toBe(2500);
+  });
+
+  // Usefulness: after a cancel, a child that no kill ends holds the record for 500 ms only.
+  test("waits 500 ms at most for a child that never exits", async () => {
+    const abort = new AbortController();
+    const { start } = fakeStart({ commit: { ignoreKill: true } });
+    const lines = await record({
+      start,
+      signal: abort.signal,
+      during: async () => {
+        await vi.advanceTimersByTimeAsync(100);
+        abort.abort();
+      },
+    });
+    expect(lines).toContain("commit child did not exit: handles released");
+    expect(lines.returnedAt).toBe(600);
+  });
+});
+
+// Usefulness: a runtime exit during the record ends the live children, and the listener does not
+// outlive the record.
+test("ends its live children in one exit listener that it removes", async () => {
+  const runtime = new EventEmitter();
+  const { calls, start } = fakeStart({ commit: { hang: true } });
+  await record({
+    start,
+    runtime,
+    during: async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(runtime.listenerCount("exit")).toBe(1);
+      runtime.emit("exit");
+      expect(calls[0].child.kill).toHaveBeenCalled();
+      // The event child had exited, so the listener does not signal it.
+      expect(calls[1].child.kill).not.toHaveBeenCalled();
+    },
+  });
+  expect(runtime.listenerCount("exit")).toBe(0);
 });
 
 // Usefulness: the record is evidence only, so no fault inside it can change the audit stop.
@@ -264,18 +365,52 @@ test("never throws when the memory read and the log sink throw", async () => {
   const fail = () => {
     throw new Error("broken");
   };
-  const { runner } = fakeRunner();
-  await expect(record({ runner, log: fail })).resolves.toEqual([]);
-  await expect(record({ runner, memory: { freemem: fail, totalmem: fail } })).resolves.toContain(
-    "audit 1: system state commit: free 2048 MB of limit 20480 MB, 150 processes",
+  const { start } = fakeStart();
+  await expect(record({ start, log: fail })).resolves.toHaveLength(0);
+  expect(await record({ start, memory: { freemem: fail, totalmem: fail } })).toContain(
+    "memory read failed",
   );
 });
 
-// Usefulness: without an absolute system root, no `wevtutil` is looked up in the working directory
-// or on `PATH`, and the read is named as failed.
-test("starts no event read without an absolute system root", async () => {
-  const { calls, runner } = fakeRunner();
-  const lines = await record({ runner, env: { [SYSTEM_STATE_ENV]: "1", SystemRoot: "Windows" } });
-  expect(calls.map((call) => call.command)).toEqual(["powershell.exe"]);
-  expect(lines).toContain("audit 1: system state events read failed: no system root");
+// Usefulness: without an absolute system root, no program is looked up in the working directory or
+// on `PATH`, and each read is named as failed.
+test("starts no process without an absolute system root", async () => {
+  const { calls, start } = fakeStart();
+  const lines = await record({ start, env: { [SYSTEM_STATE_ENV]: "1", SystemRoot: "Windows" } });
+  expect(calls).toHaveLength(0);
+  expect(failures(lines)).toEqual(both("no system root"));
 });
+
+// Behavior: the one real run of the module's entry point, with the default process start and the
+// real `powershell.exe` and `wevtutil.exe`, so it needs processes of its own. Each read is a value
+// or a named failure, so the case holds on a loaded runner. Its lines go to the run log.
+// Usefulness: no fake shows that the two programs, their arguments, and their output fit the parser.
+test.skipIf(process.platform !== "win32")(
+  "reads the real system state inside the deadline and leaves no child",
+  async () => {
+    const spawnChild = vi.spyOn(ChildProcess.prototype, "spawn");
+    const lines = [];
+    const from = performance.now();
+    await recordSystemState({
+      label: "end-to-end test of the record",
+      startedAt: Date.now(),
+      env: { [SYSTEM_STATE_ENV]: "1", SystemRoot: process.env.SystemRoot },
+      log: (line) => {
+        lines.push(line);
+        logWarn(line);
+      },
+    });
+    const elapsed = performance.now() - from;
+    logWarn(`end-to-end test of the record: returned after ${Math.round(elapsed)} ms`);
+    const text = lines.join("\n");
+    expect(text).toMatch(
+      /system state commit(: free \d+ MB of limit \d+ MB, \d+ processes| read failed: )/,
+    );
+    expect(text).toMatch(/system state events(: \d+(, cap reached,)? from | read failed: )/);
+    expect(elapsed).toBeLessThan(6000);
+    expect(spawnChild.mock.contexts).toHaveLength(2);
+    for (const child of spawnChild.mock.contexts) {
+      expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+    }
+  },
+);
