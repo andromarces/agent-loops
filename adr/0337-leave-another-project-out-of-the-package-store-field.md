@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0349](0349-find-the-package-store-from-the-git-work-tree-root.md) in part. The replaced part is the Consequences bullet that finds the store only from `node_modules/.modules.yaml` directly below `cwd`. In force: every decision, every other consequence, and every alternative.
+
+## Superseded by
+
+[ADR 0349: Find the package store from the Git work tree root](0349-find-the-package-store-from-the-git-work-tree-root.md) partially supersedes this ADR. The replaced part is the Consequences bullet that finds the store only from `node_modules/.modules.yaml` directly below `cwd`. Every decision, every other consequence, and every alternative stays in force.
 
 ## Date
 
@@ -30,7 +36,7 @@ No ADR states the content of the field. [ADR 0257](0257-move-rare-field-format-a
 - An install by the reviewer into a third place, outside both the work tree and the turn directories, adds no `projects/` name. Its new `links/` entries and `index.db` changes are named.
 - The runtime reads link targets of new `projects/` entries. It reads no file content of the store.
 - The parent rule for its own dependency install applies to an entry that stays.
-- The store is found only from `node_modules/.modules.yaml` directly below `cwd`. A run that starts in a directory without that file carries no field.
+- The store is found only from `node_modules/.modules.yaml` directly below `cwd`. A run that starts in a directory without that file carries no field. _This consequence is superseded by [ADR 0349](0349-find-the-package-store-from-the-git-work-tree-root.md)._
 
 ### macOS live check of a project link spelled in another case, 2026-12-26
 
