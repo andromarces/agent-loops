@@ -1148,6 +1148,173 @@ test("the slot record drops the value of each inline assignment form", async () 
   expect(written).toEqual(expected);
 });
 
+// Usefulness: issue #2646 — a PowerShell `$env:` value in a later script word leaves the record in
+// each command form, and an assignment with no such word keeps its text.
+test("the slot record drops a PowerShell value split into several words", async () => {
+  const ctx = await setup();
+  // Rows of a shell string: the command and its record.
+  const strings = [
+    // Quote styles, operators, and the place of `=`.
+    ["pwsh -Command '$env:A=' 'plainvalue9'", "pwsh -Command '$env:A=..."],
+    ['pwsh -Command "$env:A=" "s3c"', 'pwsh -Command "$env:A=...'],
+    ["pwsh -Command $env:A= s3c", "pwsh -Command $env:A= ..."],
+    ["pwsh -c '$env:A+=' 's3c'", "pwsh -c '$env:A+=..."],
+    ["pwsh -c '$env:A =' 's3c'", "pwsh -c '$env:A =..."],
+    ["pwsh -c '$env:A= ' 's3c'", "pwsh -c '$env:A= ..."],
+    ["pwsh -Command '$env:A' '=' 's3c'", "pwsh -Command '$env:A' '=..."],
+    ["pwsh -c '$env:A' '= s3c'", "pwsh -c '$env:A' '= ..."],
+    ["pwsh -c '$env:A' '+=s3c'", "pwsh -c '$env:A' '+=..."],
+    ["pwsh -Command $env:A = s3c r3t", "pwsh -Command $env:A = ..."],
+    ["pwsh -c \"\\$env:A=\" 's3c'", 'pwsh -c "\\$env:A=...'],
+    // A call in a script of another shell.
+    ["bash -c \"pwsh -c '\\$env:A=' 's3c'\"", "bash -c \"pwsh -c '\\$env:A=..."],
+    ["bash -c \"pwsh -c '\\$env:A' '=' 's3c'\"", "bash -c \"pwsh -c '\\$env:A' '=..."],
+    // Shell names, options, and command flags.
+    ...[
+      "powershell -c",
+      "powershell.exe -Command",
+      "pwsh.exe -cwa",
+      "C:/tools/pwsh.exe -NoProfile -ep Bypass -CommandWithArgs",
+      "pwsh /c",
+      "pwsh --command",
+    ].map((call) => [`${call} '$env:A=' 's3c'`, `${call} '$env:A=...`]),
+    // Later script words, earlier values, several value words, and a continued line.
+    ["pwsh -c 'npm test;' '$env:A=' 's3c'", "pwsh -c 'npm test;' '$env:A=..."],
+    ["pwsh -c '$env:B=r3t;' '$env:A=' 's3c'", "pwsh -c '$env:B=...;' '$env:A=..."],
+    ["pwsh -c '$env:A=' 's3c' 'r3t' && npm test", "pwsh -c '$env:A=..."],
+    ["pwsh -c '$env:A=' \\\n 's3c'", "pwsh -c '$env:A=..."],
+    // No value in a later word of the same script.
+    ["A= npm test", "A= npm test"],
+    ["bash -c 'A= npm test'", "bash -c 'A= npm test'"],
+    ["env 'A=' npm test", "env 'A=' npm test"],
+    ["pwsh -c 'A=' x", "pwsh -c 'A=' x"],
+    ["pwsh -Command '$env:A='", "pwsh -Command '$env:A='"],
+    ["bash -c \"pwsh -c '\\$env:A='\"", "bash -c \"pwsh -c '\\$env:A='\""],
+    // A script ends at its own closing quote, or at the end of the text when none closes it.
+    [
+      "bash -c \"pwsh -c '\\$env:A='\" && bash -c \"pwsh -c '\\$env:B=' 's3c'\"",
+      "bash -c \"pwsh -c '\\$env:A='\" && bash -c \"pwsh -c '\\$env:B=...",
+    ],
+    ["bash -c \"pwsh -c '\\$env:A=' 's3c'", "bash -c \"pwsh -c '\\$env:A=..."],
+    ["pwsh -Command '$env:A=' && npm test", "pwsh -Command '$env:A=' && npm test"],
+    ["pwsh -Command '$env:A=; npm test'", "pwsh -Command '$env:A=; npm test'"],
+    ["pwsh -c '$env:A='\nnpm test", "pwsh -c '$env:A=' npm test"],
+    ["bash -c \"pwsh -c '\\$env:A='\" && npm test", "bash -c \"pwsh -c '\\$env:A='\" && npm test"],
+    ["ssh host \"pwsh -c '$env:A='\" && npm test", 'ssh host "pwsh -c \'$env:A=..." && npm test'],
+    ["pwsh -c '$env:A=s3c; npm test' x", "pwsh -c '$env:A=...; npm test' x"],
+    ["pwsh -File run.ps1 '$env:A=' x", "pwsh -File run.ps1 '$env:A=' x"],
+    // A split assignment inside the value of another one adds no drop.
+    ["CMD=\"pwsh -c '$env:A=' 's3c'\" npm test", "CMD=... npm test"],
+    ["env NOTE=\"pwsh -c '$env:A=' x\" npm test", "env NOTE=... npm test"],
+    ["cmd /c \"set A=run pwsh -c '$env:B=' 's3c' && npm test\"", 'cmd /c "set A=...&& npm test"'],
+    ["CMD=\"pwsh -c '$env:A=' 's3c'\" pwsh -c '$env:B=' 'r3t'", "CMD=... pwsh -c '$env:B=..."],
+    // A value that holds only a part of the script drops all that follows.
+    ["pwsh -c X=\"$env:A=\" '$env:B=' 'r3t'", "pwsh -c X=..."],
+    ["pwsh -c X=\"$env:A=\" pwsh -c '$env:B=' 'r3t'", "pwsh -c X=..."],
+    // A value that stops before the split value does not hold it.
+    ["pwsh -c '$env:A=$env:B=' 's3c'", "pwsh -c '$env:A=..."],
+    ["pwsh -c 'y' '$env:B=x; $env:A=' 's3c'", "pwsh -c 'y' '$env:B=..."],
+    // A quote around the call that is no script holds the split value.
+    ["echo \"pwsh -c '$env:A=' 's3c'\" && npm test", 'echo "pwsh -c \'$env:A=..." && npm test'],
+    [
+      "git commit -m \"pwsh -c '$env:A=' x\" && npm test",
+      'git commit -m "pwsh -c \'$env:A=..." && npm test',
+    ],
+    // A call inside a quote that is no script stays outside the rule.
+    [
+      "ssh host \"pwsh -c '$env:A' '=' 's3c'\" && npm test",
+      "ssh host \"pwsh -c '$env:A' '=' 's3c'\" && npm test",
+    ],
+    [
+      'echo \'Example: pwsh -c "$env:A" "=" "demo"\' && npm test',
+      'echo \'Example: pwsh -c "$env:A" "=" "demo"\' && npm test',
+    ],
+    [
+      'git commit -m \'Document pwsh -c "$env:A" "=" "demo"\' -- README.md',
+      'git commit -m \'Document pwsh -c "$env:A" "=" "demo"\' -- README.md',
+    ],
+    // An empty string is a value in the word itself.
+    ["pwsh -c '$env:A=\"\"' '; x'", "pwsh -c '$env:A=...' '; x'"],
+    ["pwsh -c '$env:A+=\"\"' '; x'", "pwsh -c '$env:A+=...' '; x'"],
+    ["pwsh -c \"$env:A=''\" '; x'", "pwsh -c \"$env:A=...\" '; x'"],
+    ["pwsh -c '$env:A = \"\"' '; x'", "pwsh -c '$env:A = ...' '; x'"],
+    ["pwsh -c '$env:A= \"\" ' x", "pwsh -c '$env:A= ... ' x"],
+    ['pwsh -c $env:A="" x', "pwsh -c $env:A=... x"],
+    // One unmatched quote and the quote that closes the word are no value.
+    ["pwsh -c 'npm test;' '$env:A=\"' 's3c\"'", "pwsh -c 'npm test;' '$env:A=..."],
+    ['bash -c "pwsh -Command \\"\\$env:A=\\" \\"s3c\\""', 'bash -c "pwsh -Command \\"\\$env:A=...'],
+    // A redirect, a comment, and a line continuation are later words.
+    ["pwsh -c '$env:A=' > log", "pwsh -c '$env:A=..."],
+    ["pwsh -c '$env:A=' # note", "pwsh -c '$env:A=..."],
+    ["pwsh -c '$env:A=' \\\n", "pwsh -c '$env:A=..."],
+    // A shell name in an option value leaves the shell of the script as it is.
+    ...[
+      `pwsh -WorkingDirectory tests/bash -c '$env:APP_MODE=`,
+      `pwsh -wd "C:/repo/tests/sh" -c '$env:A+=`,
+      `pwsh -wd tests/zsh -c '$env:A' '=`,
+      `pwsh.exe -wd tests/cmd /c '$env:A=`,
+    ].map((head) => [`${head}' '"review"; npm test'`, `${head}...`]),
+    ...["--rcfile ./fixtures/pwsh", "--init-file ./fixtures/powershell.exe"].map((option) => {
+      const command = `bash ${option} -i -c 'printf "%s\\n" "$0"' '$env:A' '=' 'demo'`;
+      return [command, command];
+    }),
+  ].map(([command, expected]) => [command, null, expected]);
+  const vectors = [
+    [
+      "bash",
+      ["-c", "pwsh -wd tests/bash -c '$env:A=' 's3c'", "tail"],
+      `bash -c "pwsh -wd tests/bash -c '$env:A=..."`,
+    ],
+    ["pwsh", ["-wd", "tests/bash", "-c", "$env:A=", "s3c"], 'pwsh -wd tests/bash -c "$env:A= ..."'],
+    [
+      "bash",
+      ["--rcfile", "./fixtures/pwsh", "-i", "-c", "echo $0", "$env:A", "=", "demo"],
+      'bash --rcfile ./fixtures/pwsh -i -c "echo $0" $env:A = demo',
+    ],
+    ["pwsh", ["-c", "$env:A+=", "s3c"], 'pwsh -c "$env:A+= ..."'],
+    ["bash", ["-c", "pwsh -Command '$env:A=' 's3c'"], 'bash -c "pwsh -Command \'$env:A=..."'],
+    ["bash", ["-c", "pwsh -c '$env:A' '=' 's3c'", "r3t"], "bash -c \"pwsh -c '$env:A' '=...\""],
+    ["ssh", ["host", "pwsh -Command '$env:A=' 's3c'"], 'ssh host "pwsh -Command \'$env:A=..."'],
+    // A vector argument that is no script stays outside the rule.
+    [
+      "ssh",
+      ["host", "pwsh -c '$env:A' '=' 's3c'", "r3t"],
+      "ssh host \"pwsh -c '$env:A' '=' 's3c'\" r3t",
+    ],
+    [
+      "git",
+      ["commit", "-m", "Document pwsh -c '$env:A' '=' 'demo'", "--", "README.md"],
+      "git commit -m \"Document pwsh -c '$env:A' '=' 'demo'\" -- README.md",
+    ],
+    [
+      "echo",
+      ['Example: pwsh -c "$env:A" "=" "demo"'],
+      'echo "Example: pwsh -c \\"$env:A\\" \\"=\\" \\"demo\\""',
+    ],
+    // A vector argument that is no script holds the split value, as a quote does.
+    [
+      "git",
+      ["commit", "-m", "pwsh -c '$env:A=' 's3c'", "--", "f"],
+      'git commit -m "pwsh -c \'$env:A=..." -- f',
+    ],
+    ["tool", ["pwsh -c $env:A= s3c", "tail"], 'tool "pwsh -c $env:A= ..." tail'],
+    ["env", ["NOTE=pwsh -c '$env:A=' x", "npm", "test"], "env NOTE=... npm test"],
+    [
+      "cmd",
+      ["/c", "set A=run pwsh -c '$env:B=' 's3c'", "&&", "npm", "test"],
+      'cmd /c "set A=..." && npm test',
+    ],
+    [
+      "bash",
+      ["-c", "pwsh -c '$env:A=\"\"' '; x'", "name"],
+      "bash -c \"pwsh -c '$env:A=...' '; x'\" name",
+    ],
+  ];
+
+  const [written, expected] = await recordedRows(ctx, [...strings, ...vectors]);
+  expect(written).toEqual(expected);
+});
+
 // Usefulness: issue #2611 — the written record holds the exact text for each clause of the home
 // path bound: each shape, slash, and drive case, the end of the name in a raw argument, inside
 // quotes, and unquoted, and a path outside the shapes stays whole.

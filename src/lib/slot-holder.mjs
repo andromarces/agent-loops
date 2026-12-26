@@ -12,6 +12,11 @@ const MAX_COMMAND_CHARS = 200;
 // alone cannot identify it.
 const ASSIGNMENT =
   /\$[Ee][Nn][Vv]:[A-Za-z_]\w*[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=/gu;
+// A PowerShell `$env:` assignment over several words: quotes and escapes can stand before its `=`.
+// `NO_VALUE` follows the name in a word with no value. A pair of quotes is a value.
+const SPLIT_ASSIGNMENT = /(\$env:[A-Za-z_]\w*)[\s"'\\`]*\+?=[^\S\r\n]*/gi;
+const NO_VALUE = /^[\s"'\\`]*(?:\+?=[\s"'\\`]*)?$/;
+const EMPTY_STRING = /(["'])[\s\\`]*\1/;
 // Each shell family: its names, its command flag, a flag of its own, and the options that take one
 // separate argument. Any other word before the command flag means that no script follows.
 const SHELLS = [
@@ -78,9 +83,9 @@ function* wordsFrom(text, from) {
   for (const match of text.matchAll(WORD)) yield [match.index + match[0].length, match[1]];
 }
 
-// The positions of a shell text where the script of a known shell starts.
+// The positions of a shell text where the script of a known shell starts, each with its shell.
 function scriptStarts(text) {
-  const starts = new Set();
+  const starts = new Map();
   const walked = new Map(SHELLS.map((shell) => [shell, new Set()]));
   for (const match of text.matchAll(SHELL_IN_TEXT)) {
     const from = match.index + match[0].length;
@@ -88,7 +93,8 @@ function scriptStarts(text) {
     const flagEnd = commandFlag(shell, wordsFrom(text, from), walked.get(shell));
     if (flagEnd === null) continue;
     SPACE.lastIndex = flagEnd;
-    if (SPACE.test(text)) starts.add(SPACE.lastIndex);
+    // A shell name in an option value reaches the same script, so the first shell keeps it.
+    if (SPACE.test(text) && !starts.has(SPACE.lastIndex)) starts.set(SPACE.lastIndex, shell);
   }
   return starts;
 }
@@ -117,7 +123,67 @@ function shellQuotes(text) {
       else quote = { mark: token, at: match.index };
     }
   }
-  return { open, script };
+  script.push(outer);
+  return { open, script, starts };
+}
+
+// The words of the script at `from`, as `[start, end]` pairs, up to the operator or the line break
+// that ends its command.
+function scriptWords(text, from) {
+  const words = [];
+  let last = from;
+  for (const [end, word] of wordsFrom(text, from)) {
+    const start = end - word.length;
+    if (/^[;&|)]$/.test(word)) break;
+    if (/[\r\n]/.test(text.slice(last, start)) && !/[\\`^]/.test(text[last - 1])) break;
+    words.push([start, end]);
+    last = end;
+  }
+  return words;
+}
+
+// True when `word` holds no value after the name that ends at `nameEnd`. The quote that closes the
+// word is no part of a value.
+function holdsNoValue(word, nameEnd) {
+  const tail = word.slice(nameEnd);
+  if (!NO_VALUE.test(tail)) return false;
+  const equals = word.indexOf("=", nameEnd);
+  if (equals < 0) return true;
+  let value = word.slice(equals + 1);
+  const closes = /["']$/.test(value) && word.slice(0, equals).split(word.at(-1)).length % 2 === 0;
+  if (closes) value = value.slice(0, -1);
+  return !EMPTY_STRING.test(value);
+}
+
+// The PowerShell `$env:` assignments whose value is in a later word of their script, in text order,
+// each as `{ at, end }`: the position after its `=` and the end of its script. A call inside a quote
+// that is no script gives none.
+function splitAssignments(text, { open, script, starts }) {
+  const found = [];
+  // Each word and each closing quote is searched once. A script closes where `script` turns empty.
+  const read = new Map();
+  let closing = 0;
+  for (const [from, shell] of starts) {
+    const mark = script[from];
+    if (!shell.joins || open[from] || from < (read.get(mark) ?? 0)) continue;
+    if (mark && from >= closing) closing = script.indexOf("", from) - mark.length;
+    if (closing < 0) closing = text.length;
+    const words = scriptWords(mark ? text.slice(0, closing) : text, from);
+    if (words.length === 0) continue;
+    const end = words.at(-1)[1];
+    read.set(mark, end);
+    SPLIT_ASSIGNMENT.lastIndex = from;
+    let at = 0;
+    for (const match of text.slice(0, end).matchAll(SPLIT_ASSIGNMENT)) {
+      while (words[at][1] <= match.index) at++;
+      if (at === words.length - 1) break;
+      const [start, stop] = words[at];
+      if (holdsNoValue(text.slice(start, stop), match.index + match[1].length - start)) {
+        found.push({ at: match.index + match[0].length, end });
+      }
+    }
+  }
+  return found.sort((a, b) => a.at - b.at);
 }
 
 // The end of a value inside an open quote: the closing quote, or the end of the text when that
@@ -167,14 +233,20 @@ function setEnd(text, from) {
 // Keeps the name of each `ASSIGNMENT` match and drops its value. A `raw` text is a vector argument
 // that is no script: no shell reads it, so an unquoted value runs to its end. `openSet` is true when
 // a `set` value reaches the end of the text, so that the words after it belong to the value too.
+// `cut` is true when a value in a later script word drops all that follows its `=`, which does not
+// happen where an earlier value already drops to the end of that script.
 function dropAssignedValues(text, raw) {
-  const { open, script } = shellQuotes(text);
+  const quotes = shellQuotes(text);
+  const { open, script } = quotes;
+  const splits = raw ? [] : splitAssignments(text, quotes);
+  let next = 0;
   let out = "";
   let done = 0;
   let openSet = false;
   for (const match of text.matchAll(ASSIGNMENT)) {
     if (match.index < done) continue;
     const from = match.index + match[0].length;
+    if (from >= splits[next]?.at) break;
     const quote = open[match.index];
     let end;
     if (quote) {
@@ -191,9 +263,14 @@ function dropAssignedValues(text, raw) {
     if (end > from) {
       out += `${text.slice(done, from)}...`;
       done = end;
+      while (splits[next]?.end <= done) next++;
     }
   }
-  return { text: out + text.slice(done), openSet };
+  const split = splits[next];
+  const cut = split !== undefined;
+  if (!cut) out += text.slice(done);
+  else if (done < split.at) out += `${text.slice(done, split.at)}...`;
+  return { text: out, openSet, cut };
 }
 
 // The home paths that become `~`: the home directory of the current user in either slash form and
@@ -274,7 +351,7 @@ function vectorScripts(words) {
     const shell = shellOf(word);
     if (!shell) continue;
     const flag = commandFlag(shell, words.slice(at + 1).entries());
-    if (flag !== null) scripts.set(at + flag + 2, shell);
+    if (flag !== null && !scripts.has(at + flag + 2)) scripts.set(at + flag + 2, shell);
   }
   return scripts;
 }
@@ -309,6 +386,7 @@ function vectorLine(command, args) {
     const dropped = dropAssignedValues(word, raw);
     inSet = dropped.openSet || (/^set$/i.test(words[index - 1] ?? "") && word.includes("="));
     parts.push(quoted(replaceHomes(dropped.text, raw)));
+    if (dropped.cut) break;
   }
   return parts.join(" ");
 }
