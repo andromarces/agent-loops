@@ -2,7 +2,7 @@ import { chmod, lstat, mkdtemp, readFile, readdir, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
-import { afterAll, expect, test } from "vite-plus/test";
+import { afterAll, expect, test, vi } from "vite-plus/test";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import {
@@ -225,6 +225,50 @@ test("a conflicted head lists its paths and skips the tests", async () => {
     { pr: 14, head: heads.get(14), conflicts: ["shared.txt"] },
   ]);
   expect(await readdir(root)).toEqual([]);
+});
+
+// Usefulness: issue #2591 marks a pull request failed when its `FETCH_HEAD` read timed out, also
+// with exit 0 and a commit id, and still merges the next head.
+test("a timed-out FETCH_HEAD read fails that pull request and merges the next", async () => {
+  const { main, base, heads } = await trialRepo();
+  const root = await workTreeRoot();
+  const warnings = vi.spyOn(console, "error").mockImplementation(() => {});
+  // The head reads run in the merge order.
+  const reads = [11, 12];
+  try {
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: PASS,
+      testCmdTimeout: 60,
+      deps: {
+        fetchHeadRunner: async () => {
+          const pr = reads.shift();
+          return { exitCode: 0, stdout: heads.get(pr), stderr: "", timedOut: pr === 11 };
+        },
+      },
+    });
+    expect(result[0].trialMerge).toEqual({
+      merges: [
+        {
+          pr: 11,
+          head: null,
+          conflicts: [],
+          error: "the work tree read failed: git rev-parse FETCH_HEAD timed out",
+        },
+        { pr: 12, head: heads.get(12), conflicts: [] },
+      ],
+      tests: "skipped",
+    });
+    const warned = warnings.mock.calls.filter(([line]) => String(line).includes("warn:"));
+    expect(warned).toHaveLength(1);
+    expect(warned[0][0]).toContain("pull request 11");
+  } finally {
+    warnings.mockRestore();
+  }
 });
 
 // Usefulness: a conflicted path that starts with a space keeps the space in the reported path.

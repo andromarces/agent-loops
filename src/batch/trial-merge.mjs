@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { runTestCmd } from "../lib/test-cmd.mjs";
-import { git, pathIdentity } from "./git.mjs";
+import { workTreeReadFailure } from "../lib/git-read.mjs";
+import { git, isFailedRead, pathIdentity } from "./git.mjs";
 
 const MERGE_IDENTITY = ["-c", "user.name=agent-loop", "-c", "user.email=agent-loop@localhost"];
 const DEFAULT_TIMEOUT_SECONDS = 600;
@@ -151,9 +152,10 @@ function gitError(noun, result) {
 
 /**
  * Merges the group heads in manifest order. Returns the merge entries and whether every head
- * merged cleanly. A conflict aborts its merge and continues with the next head.
+ * merged cleanly. A conflict aborts its merge and continues with the next head. A failed or
+ * timed-out head read records an error for that head and merges nothing for it.
  */
-async function mergeHeads({ workTree, order, signal, label }) {
+async function mergeHeads({ workTree, order, signal, label, runner }) {
   const merges = [];
   let clean = true;
   for (const pr of order) {
@@ -172,9 +174,13 @@ async function mergeHeads({ workTree, order, signal, label }) {
       logWarn("trial merge " + label + ": pull request " + pr + ": " + error);
       continue;
     }
-    const headRead = await git(["rev-parse", "FETCH_HEAD"], workTree, { signal });
-    if (headRead.exitCode !== 0) {
-      const error = gitError("rev-parse", headRead);
+    const headArgs = ["rev-parse", "FETCH_HEAD"];
+    const headRead = await git(headArgs, workTree, { signal, runner });
+    if (isFailedRead(headRead)) {
+      const error =
+        Number.isInteger(headRead.exitCode) && headRead.exitCode !== 0
+          ? gitError("rev-parse", headRead)
+          : workTreeReadFailure(headArgs, headRead);
       merges.push({ pr, head: null, conflicts: [], error });
       clean = false;
       logWarn("trial merge " + label + ": pull request " + pr + ": " + error);
@@ -365,7 +371,8 @@ async function trialMergeGroup(options) {
       logWarn("trial merge group " + label + ": " + failure);
     } else {
       const order = mergeOrderOf(group, loops);
-      const merged = await mergeHeads({ workTree, order, signal, label });
+      const runner = options.deps?.fetchHeadRunner;
+      const merged = await mergeHeads({ workTree, order, signal, label, runner });
       merges = merged.merges;
       if (merged.clean && !signal?.aborted) {
         tests = await runTests({ ...options, workTree, label });
