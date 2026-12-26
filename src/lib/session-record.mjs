@@ -135,9 +135,10 @@ export async function removeSessionRecord(transcript) {
 /**
  * The role and session id of the record of `transcript`, or null. The record counts only when all
  * of these hold: it is a small regular file of the current user, it has only the fields of
- * `writeSessionRecord`, each optional one absent or present, with values of the right form, it names this transcript, `cwd`, and
- * `runNonce`, and its digest equals `digest`, the digest of the transcript bytes now. A later
- * transcript write changes the digest, so a stale record never binds, whatever the file times are.
+ * `writeSessionRecord`, each optional one absent or present, with values of the right form, it
+ * names this transcript, `cwd`, and `runNonce`, and its digest equals `digest`, the digest of the
+ * transcript bytes now. A later transcript write changes the digest, so a stale record never binds,
+ * whatever the file times are.
  * A record that fails any other test is refused with a warning.
  * @param {string} transcript
  * @param {{ digest: string, cwd: string, runNonce: unknown }} bound

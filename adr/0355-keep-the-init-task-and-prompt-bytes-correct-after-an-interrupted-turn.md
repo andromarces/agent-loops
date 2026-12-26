@@ -22,18 +22,18 @@ A cancel of a turn that carried the init task recorded the task as sent, also wh
 
 The session record of an in-tree transcript held the session id and no `sessionPromptBytes`. A continuation after a parent crash in a first turn got the session with no sum, so the session prompt-byte bound of [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) applied late.
 
-A headless run writes no transcript directly before a resumed turn.
+In a headless run, no write runs between the count of a resumed prompt and its adapter call.
 
 ## Decision
 
-1. **A cancel counts only a prompt that reached the adapter call.** A canceled turn with no saved-prompt signal records the init task for its session only when its prompt reached the adapter call. A turn refused before that call records nothing, with or without a later cancel, and the next turn carries the task. This covers a startup-file refusal, an unsupported agent kind, and a failed turn-directory record write of an adapter that the runtime runs in a private directory. The preamble-only turn and the task-only turn follow the same rule.
+1. **A cancel counts only a prompt that reached the adapter call.** A canceled turn with no saved-prompt signal records the init task for its session only when its prompt reached the adapter call. A turn refused before that call records no delivery, with or without a later cancel, so a session that still needs the task gets it on its next turn. This covers a startup-file refusal, an unsupported agent kind, and a failed turn-directory record write of an adapter that the runtime runs in a private directory. The preamble-only turn and the task-only turn follow the same rule.
 2. **A canceled turn whose prompt reached the adapter call counts as delivered**, also when it is not known whether the CLI read the prompt. This includes a Codex turn whose own turn-directory record write fails inside the adapter.
 3. **The session record holds the sum.** The record takes an optional `sessionPromptBytes`, a non-negative safe integer, from the live sum of the role, which includes the prompt of the turn. A continuation gives it to the role with the id. Any other value refuses the whole record. A record without the field stays valid. The record version stays 1.
-4. **Add no write before a resumed headless turn.** The write before the first turn, the startup-guard write, the model-change write, and the finish write are the other transcript writes, and none of them runs directly before a resumed turn. A parent crash there loses the bytes of that prompt and each sum newer than the last write. The only effect is that a continuation which resumes the session starts a fresh session later than the bound asks. A new disk write before each turn is not worth that.
+4. **Add no write before a resumed headless turn.** The sum grows only in `invoke()`, directly before the adapter call. No write runs between that point and a resumed adapter call: `onSessionAssigned` is called only for a pre-assigned id, and the headless loop passes no `onTurnTmpdir`. A parent crash during a resumed turn loses the bytes of that prompt and each sum newer than the last write. The only effect is that a continuation which resumes the session starts a fresh session later than the bound asks. A new disk write before each turn is not worth that.
 
 ## Consequences
 
-- A refused turn that is then canceled gives the task to the next turn.
+- A refused turn that is then canceled records no delivery.
 - An agent-loop version that does not know `sessionPromptBytes` refuses a record that holds it, and then continues with no saved id.
 - A canceled prompt that the CLI dropped still leaves its conversation without the task.
 

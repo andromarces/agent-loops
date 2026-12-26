@@ -731,9 +731,9 @@ export async function runChild(options) {
   // verdict counts. It runs under its own mutation check, so a write in either turn is seen alone.
   // A failed turn records no delivery and throws, so the verdict of an undelivered conversation never
   // becomes an ok result. A cancel of a prompt that reached the adapter call counts as delivered.
-  // Every cancel keeps the replacement mark. A turn that
-  // runs in a third conversation delivers the task there, and the verdict of the conversation that
-  // gave it never counts, because that conversation did not get the task.
+  // Every cancel keeps the replacement mark. A turn that runs in a third conversation delivers the
+  // task there, and the verdict of the conversation that gave it never counts, because that
+  // conversation did not get the task.
   const sendTaskToReplacement = async () => {
     if (!taskNeeded()) return;
     const verdictSession = role.sessionId;

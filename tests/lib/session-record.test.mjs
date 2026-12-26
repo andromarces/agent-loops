@@ -140,7 +140,7 @@ test("a record written through a link is not accepted once the link is retargete
 const bound = () => ({ digest: "a".repeat(64), cwd: dir, runNonce: NONCE });
 
 // Usefulness: verifies #2644: the record gives back the prompt byte sum it was written with, and a
-// record with no sum reads as before.
+// record with no sum stays valid and returns no sum.
 test("a record round-trips the prompt byte sum, and a record without one stays valid", async () => {
   for (const sessionPromptBytes of [0, 4321]) {
     await writeSessionRecord(transcript, fields({ sessionPromptBytes }));
