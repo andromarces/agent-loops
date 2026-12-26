@@ -139,8 +139,8 @@ test("a timeout kill records the requested kill of the command pid", async () =>
   }
 });
 
-// Usefulness: the record is Windows-only, so a POSIX timeout kill writes nothing and keeps main's
-// behavior. Not redundant: the record test above asserts the Windows record, and POSIX is the path
+// Usefulness: the record is Windows-only, so a POSIX timeout kill writes nothing.
+// Not redundant: the record test above asserts the Windows record, and POSIX is the path
 // the guard excludes. In-process: only the record guard's platform is injected, the command child
 // is mocked, and Git returns a fixed settled result.
 test("a POSIX timeout kill writes no record", async () => {

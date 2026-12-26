@@ -142,7 +142,7 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readE
       return owner("the work tree status could not be read");
     }
     if (!state.clean || status.stdout !== "") {
-      // A moved pull request head keeps main's refusal, even for the worker's own recorded push.
+      // A moved pull request head refuses an unclean tree, even for the worker's own recorded push.
       if (isFullSha(loop.head) && loop.head !== view.headRefOid) {
         return owner("the work tree is not clean");
       }
@@ -473,8 +473,8 @@ async function reconcileLoopCore({
 /**
  * Reconciles one loop and adds the shared uncommitted warning of a task-replacement stop. The
  * explicit untracked read is independent of `status.showUntrackedFiles`, is read once, and also
- * decides the dirtiness proof of a worker-refusal exception. A pushed branch that resumes on main
- * keeps its result unchanged.
+ * decides the dirtiness proof of a worker-refusal exception. That exception changes nothing for a
+ * pushed branch with no open pull request.
  * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" }>}
  */
 export async function reconcileLoop(options) {
