@@ -127,7 +127,8 @@ directory name is preserved: a run of two or more backslashes is doubled in the
 shell commands, and the plugin string escapes each backslash.
 
 A backslash root runs the generated hook commands through a CommonJS bootstrap, and the
-OpenCode plugin loads the package through a backslash-free root alias. See
+OpenCode plugin imports the package through a backslash-free root alias. With OpenCode
+`v2.6.7` on Linux, that plugin did not load from such a root, so it denied no edit. See
 [ADR 0254](https://github.com/andromarces/agent-loops/blob/main/adr/0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md).
 
 ### Preloaded loader in NODE_OPTIONS
