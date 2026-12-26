@@ -385,11 +385,12 @@ function trackingWorker(replies) {
 
 async function runTimeoutCase({
   workerReplies,
-  reviewerReplies = [CHILD_REPORT],
   orchestratorReplies,
   fallbackWorkerModel = null,
   maxSteps = 8,
   workerNote = null,
+  reviewer = scripted([CHILD_REPORT]),
+  reviewerRole = {},
   cwd,
   cleanup,
 }) {
@@ -401,7 +402,7 @@ async function runTimeoutCase({
   const roles = {
     orchestrator: { kind: "orch", model: null, effort: null, sessionId: null },
     worker: { kind: "work", model: "primary", effort: "high", sessionId: null },
-    reviewer: { kind: "rev", model: null, effort: null, sessionId: null },
+    reviewer: { kind: "rev", model: null, effort: null, sessionId: null, ...reviewerRole },
   };
   try {
     const result = await runLoop({
@@ -419,7 +420,7 @@ async function runTimeoutCase({
       agents: {
         orch: orchestrator,
         work: worker,
-        rev: scripted(reviewerReplies),
+        rev: reviewer,
       },
     });
     return { result, roles, worker, orchestrator, reports, events, modelChanges };
@@ -788,19 +789,17 @@ test("an ok turn or another error between two timeouts resets the count", async 
   }
 });
 
-// Usefulness: a reviewer turn between two worker timeouts neither counts nor resets, also when the
-// reviewer turn itself times out (#2589), so the second worker timeout switches at a count of two.
+// Usefulness: a reviewer turn between two worker timeouts neither counts nor resets, so the
+// second worker timeout still switches the model.
 test("a reviewer turn between two timeouts does not reset the count", async () => {
   const repo = await cleanRepo();
   const state = await runTimeoutCase({
     cwd: repo,
     fallbackWorkerModel: "fallback",
     workerReplies: [timeoutError, timeoutError, CHILD_REPORT],
-    reviewerReplies: [CHILD_REPORT, timeoutError],
     orchestratorReplies: [
       workAction("one"),
       reviewAction("inspect"),
-      reviewAction("inspect again"),
       workAction("two"),
       workAction("three"),
       WORKER_TIMEOUT_FINISH,
@@ -811,6 +810,49 @@ test("a reviewer turn between two timeouts does not reset the count", async () =
     expect(state.reports).toEqual([{ count: 2, fallbackWorkerModel: "fallback" }]);
     expect(state.modelChanges).toHaveLength(1);
     expect(state.roles.worker.model).toBe("fallback");
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies #2589: a timed-out task-only reviewer turn reports `timedOut` and, as the
+// only turn between two worker timeouts, does not count toward the worker model switch.
+test("a timed-out reviewer task turn between two timeouts does not count", async () => {
+  const repo = await cleanRepo();
+  const replacedReview = (state) => {
+    state.sessionId = "replacement";
+    state.conversationReplaced = true;
+    return CHILD_REPORT;
+  };
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    workerReplies: [timeoutError, timeoutError, CHILD_REPORT],
+    reviewer: scripted([replacedReview, timeoutError]),
+    reviewerRole: { sessionId: "gone", taskSentTo: "gone" },
+    orchestratorReplies: [
+      workAction("one"),
+      reviewAction("inspect"),
+      workAction("two"),
+      workAction("three"),
+      WORKER_TIMEOUT_FINISH,
+    ],
+  });
+  try {
+    const review = state.events.find(
+      (event) => event.type === "result" && event.role === "reviewer",
+    );
+    expect(review.result).toMatchObject({
+      status: "error",
+      timedOut: true,
+      error: "the task turn in the new conversation failed: timeout",
+    });
+    expect(state.worker.calls.map(({ model, sessionId }) => ({ model, sessionId }))).toEqual([
+      { model: "primary", sessionId: null },
+      { model: "primary", sessionId: "worker-session" },
+      { model: "fallback", sessionId: null },
+    ]);
+    expect(state.reports).toEqual([{ count: 2, fallbackWorkerModel: "fallback" }]);
   } finally {
     await removePath(repo);
   }

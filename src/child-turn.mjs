@@ -619,6 +619,8 @@ export async function runChild(options) {
     return response;
   };
 
+  // The error of a failed task-only turn. Its message names the failed turn, so a timeout keeps it.
+  let taskTurnFailure = null;
   // A reviewer has no preamble, so a replacement conversation would get the init task only on the
   // next dispatch, and a run can finish first. A task-only turn delivers it before the
   // verdict counts. It runs under its own mutation check, so a write in either turn is seen alone.
@@ -626,8 +628,6 @@ export async function runChild(options) {
   // becomes an ok result. A cancel counts as delivered and keeps the replacement mark. A turn that
   // runs in a third conversation delivers the task there, and the verdict of the conversation that
   // gave it never counts, because that conversation did not get the task.
-  // The error of a failed task-only turn. Its message names the failed turn, so a timeout keeps it.
-  let taskTurnFailure = null;
   const sendTaskToReplacement = async () => {
     if (!taskNeeded()) return;
     const verdictSession = role.sessionId;
