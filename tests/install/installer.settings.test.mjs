@@ -100,8 +100,8 @@ test("an upgrade over a user-edited settings file keeps the edit", async () => {
   expect(after.hooks?.PreToolUse ?? []).toHaveLength(0);
 });
 
-// Requirement: `install` writes the new matcher over an installed Antigravity hook; no other test upgrades that keyed entry.
-test("an upgrade of an installed Antigravity hook writes the new matcher", async () => {
+// Requirement: `install` writes the new matcher over an unchanged, installer-owned Antigravity hook; no other test upgrades that keyed entry.
+test("an upgrade of an unchanged, installer-owned Antigravity hook writes the new matcher", async () => {
   const oldMatcher =
     "write_to_file|replace_file_content|multi_replace_file_content|sed_file|notebook_edit|invoke_subagent|send_message";
   const home = await makeHome();

@@ -625,7 +625,7 @@ test("Antigravity hook denies guarded tools from the parent and stays silent oth
   ).toBeNull();
 });
 
-// Requirement: deny agy's `write_file` and `edit_file` only during a run; literal names catch a removal that the matcher test misses.
+// Requirement: deny agy's `write_file` and `edit_file` only during a run; the `denies guarded tools` test reads names from the matcher and misses a removal.
 test("Antigravity hook denies the agy file tools only while a run is active", async () => {
   await setup();
   const repo = await newRepo();

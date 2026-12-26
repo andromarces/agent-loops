@@ -449,7 +449,7 @@ Moved from `docs/reference/parent-guard.md` on 2026-11-12.
 
 ### Antigravity file tool names (2026-12-26)
 
-UTC date. Antigravity CLI 1.6.4 on macOS 27.4 (build 26D5036l). A hook in the `.agents/hooks.json` of a disposable repository, matcher `.*`, recorded each tool name and its argument keys. Each operation was one `--print` run, and the file state was read after it. No probe prompt named a tool. The models were the default, Gemini Neon (High), and Claude Sonnet 5.5 (Low).
+UTC date. Antigravity CLI 1.6.4 on macOS 27.4 (build 26D5036l). A hook in the `.agents/hooks.json` of a disposable repository, matcher `.*`, recorded each tool name and its argument keys. Each operation was one `--print` run, and the file state was read after it. No probe prompt named a tool. The models were Gemini Neon (High), which was the default, and Claude Sonnet 5.5 (Low).
 
 | Operation                  | Tool that did the work | Argument keys                                     | Gemini runs | Claude runs |
 | -------------------------- | ---------------------- | ------------------------------------------------- | ----------- | ----------- |
