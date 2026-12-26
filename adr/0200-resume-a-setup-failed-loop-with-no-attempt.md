@@ -181,6 +181,7 @@ Andro Marces
 - [Issue #2165: A setup-failed loop has no recovery path inside its batch](https://github.com/andromarces/agent-loops/issues/2165)
 - [Pull request #2166: Retry a setup-failed batch loop with no attempt](https://github.com/andromarces/agent-loops/pull/2166)
 - [Issue #2663: Release the claim on each interrupt path of a setup retry](https://github.com/andromarces/agent-loops/issues/2663)
+- [Pull request #2670: Release the claim on each interrupt path of a setup retry](https://github.com/andromarces/agent-loops/pull/2670)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - Code:
