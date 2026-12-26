@@ -1267,6 +1267,108 @@ test("the first-read check leaves out the appended separators", async () => {
   }
 });
 
+// Usefulness: issue #2592 — a blank line that a restore added back counts as the first-read line, so
+// a recheck of the restored body reports no loss, and a repeated append writes nothing.
+test("a restored blank line passes the recheck and a repeated append", async () => {
+  const cases = [
+    {
+      label: "one blank line",
+      initial: ["Intro", "", "Old"],
+      reread: ["Intro", "## New", "Old"],
+    },
+    {
+      label: "several blank lines",
+      initial: ["A", "", "B", "", "C"],
+      reread: ["A", "## New", "B", "", "C"],
+    },
+  ];
+  for (const eol of ["\n", "\r\n"]) {
+    for (const { label, initial, reread } of cases) {
+      const name = `${label} ${JSON.stringify(eol)}`;
+      const options = { ...APPEND_OPTIONS, lines: ["", "## New"] };
+      const restored = [...reread, ""].map((line) => `${line}${eol}`).join("");
+      const first = fakeGh(initial.join(eol), { edits: [() => reread.join(eol)] });
+      captureErrors();
+      await appendSharedBody({ ...options, gh: first.gh });
+      expect(first.body(), name).toBe(restored);
+      vi.restoreAllMocks();
+
+      const view = { status: 0, stdout: JSON.stringify({ body: restored }), stderr: "" };
+      const recheck = fakeGh(initial.join(eol), { views: [null, view] });
+      const errors = captureErrors();
+      const result = await appendSharedBody({ ...options, gh: recheck.gh });
+      expect(result, name).toMatchObject({ ok: true, restored: false });
+      expect(recheck.editCalls(), name).toHaveLength(1);
+      expect(errors.join("\n"), name).not.toMatch(/re-read is missing/);
+
+      const again = fakeGh(restored);
+      expect(await appendSharedBody({ ...options, gh: again.gh }), name).toMatchObject({
+        ok: true,
+        missing: [],
+      });
+      expect(again.editCalls(), name).toHaveLength(0);
+      vi.restoreAllMocks();
+    }
+  }
+});
+
+// Usefulness: issue #2592 — an appended separator that stays with its row, or that lost its row,
+// never stands in for a lost blank line, also with another writer's line after it.
+test("a lost blank line is reported when only an appended separator remains", async () => {
+  const short = ["Intro", "", "Old"];
+  const long = ["A", "", "B", "", "C"];
+  const cases = [
+    {
+      label: "another line after the separator",
+      initial: short,
+      reread: ["Intro", "Old", "", "theirs", "## New"],
+      lost: [2],
+    },
+    {
+      label: "appended row lost too",
+      initial: short,
+      reread: ["Intro", "Old", ""],
+      lost: [2],
+      rows: ["## New"],
+    },
+    {
+      label: "one of several blank lines lost",
+      initial: long,
+      reread: ["A", "B", "", "C", "", "## New"],
+      lost: [4],
+    },
+    {
+      label: "another blank line after the row",
+      initial: short,
+      reread: ["Intro", "Old", "", "## New", ""],
+    },
+    { label: "row moved up", initial: short, reread: ["Intro", "", "## New", "Old"] },
+  ];
+  for (const eol of ["\n", "\r\n"]) {
+    for (const { label, initial, reread, lost = [], rows = [] } of cases) {
+      const name = `${label} ${JSON.stringify(eol)}`;
+      const text = (lines) => lines.map((line) => `${line}${eol}`).join("");
+      const view = { status: 0, stdout: JSON.stringify({ body: text(reread) }), stderr: "" };
+      const { gh, body, editCalls } = fakeGh(initial.join(eol), { views: [null, view] });
+      const errors = captureErrors();
+      await appendSharedBody({ ...APPEND_OPTIONS, lines: ["", "## New"], gh });
+      const toRestore = [...lost.map(() => ""), ...rows];
+      expect(editCalls(), name).toHaveLength(toRestore.length > 0 ? 2 : 1);
+      if (toRestore.length > 0) expect(body(), name).toBe(text([...reread, ...toRestore]));
+      const log = errors.join("\n");
+      expect(
+        [...log.matchAll(/missing line (\d+) of the first read/g)].map((match) => Number(match[1])),
+        name,
+      ).toEqual(lost);
+      expect(
+        [...log.matchAll(/missing the appended line: (.*)/g)].map((match) => match[1].trimEnd()),
+        name,
+      ).toEqual(rows);
+      vi.restoreAllMocks();
+    }
+  }
+});
+
 // Usefulness: issue #2367 — each refused file is exit 64 before the lock and before any gh call,
 // so a bad file never writes a body and never holds the lock.
 test("each refused append-file is exit 64 with no gh call and no lock", async () => {
