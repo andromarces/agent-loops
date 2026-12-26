@@ -33,9 +33,9 @@ test("the list orders by need, run, wait, end, then newest first", () => {
         batch("owner", "running", [loop(1, "needs-owner")]),
       ],
       roleRuns: [
-        run("r-done", "finished", { startedAt: "2026-12-26T00:00:00.000Z" }),
+        run("r-done", "finished", { lastDispatchAt: "2026-12-26T00:00:00.000Z" }),
         run("r-int", "interrupted", { title: "Fix the search index" }),
-        run("r-new", "dispatched", { pr: 2652, startedAt: "2026-12-27T00:00:00.000Z" }),
+        run("r-new", "dispatched", { pr: 2652, lastDispatchAt: "2026-12-27T00:00:00.000Z" }),
       ],
     },
     120,
@@ -199,7 +199,7 @@ test("a loop screen shows options, recommendation, and the unbroken answer comma
   expect(out).toContain(command);
   expect(out).toContain("agent-loop batch resume --batch b1");
   const text = out.join("\n");
-  expect(text).toContain("7 · needs you");
+  expect(text).toContain("! 7 · needs you");
   expect(text).toContain("PR #9");
   expect(text).toContain("resume   Resume the loop");
   expect(text).toContain("Recommended: resume");
@@ -223,7 +223,7 @@ test("a role screen shows state, pull request, reason, and next step when presen
   const full = lines(
     roleScreen(run("r", "halted", { pr: 3, reason: "boom", title: "Fix", next: "do this" }), 80),
   ).join("\n");
-  expect(full).toContain("role · docs-site · halted");
+  expect(full).toContain("x role · docs-site · halted");
   for (const part of ["PR #3", "Task: Fix", "Reason: boom", "do this"]) {
     expect(full).toContain(part);
   }
@@ -250,4 +250,86 @@ test("an empty store has a short message", () => {
   expect(lines(listScreen({ batches: [], roleRuns: [] }, 80))[0]).toBe(
     "No batch or role run in the runs root.",
   );
+});
+
+// Usefulness: a repository name is cut only when its line would not fit.
+test("the repository column takes the width that the terminal leaves", () => {
+  const repo = "a-repository-with-a-very-long-name";
+  const snapshot = {
+    batches: [batch("20261226-163613-5beb4dab", "running", done(2), { repo })],
+    roleRuns: [run("r", "active", { repo, pr: 12 })],
+  };
+  const wide = lines(listScreen(snapshot, 120), { columns: 120 }).slice(2, 4);
+  expect(wide.every((line) => line.includes(repo))).toBe(true);
+  const narrow = lines(listScreen(snapshot, 80), { columns: 80 }).slice(2, 4);
+  expect(narrow[0]).toMatch(/a-reposit.*\.\.\. {2}running {2}2\/2 done$/);
+  expect(narrow[1]).toContain(`${repo}  active`);
+  expect(narrow[1]).toContain("PR #12");
+});
+
+// Usefulness: a width below the ellipsis and supplementary kana keep the column count true.
+test("a tiny width and supplementary kana are measured", () => {
+  expect(textWidth("\u{1b000}\u{1b150}\u{1aff0}")).toBe(6);
+  const screen = listScreen({ batches: [], roleRuns: [run("r", "active")] }, 2);
+  expect(lines(screen, { columns: 2, rows: 10 }).every((line) => textWidth(line) <= 2)).toBe(true);
+  expect(() => lines(screen, { columns: 1, rows: 1 })).not.toThrow();
+});
+
+// Usefulness: at 40 by 10 the longest answer command shows whole and no screen has more rows.
+test("the longest answer command fits or scrolls by rows at 40 by 10", () => {
+  const id = "20261226-163613-5beb4dab";
+  const key = `task-${"k".repeat(64)}`;
+  const decision = `${id}-item-${key}-999-0123abcd-89abcdef`;
+  const command = `agent-loop batch answer --batch ${id} --decision ${decision} --option abandon`;
+  const target = loop(key, "needs-owner", {
+    pr: 9,
+    reason: "unverified-steps",
+    decision: {
+      id: decision,
+      state: "pending",
+      options: [{ key: "abandon", label: "Stop the loop as failed and keep its work tree" }],
+      recommended: "abandon",
+      command,
+      followUp: `agent-loop batch resume --batch ${id}`,
+    },
+  });
+  const screen = loopScreen(batch(id, "waiting", [target]), target);
+  const rowCount = (out) =>
+    out.reduce((sum, line) => sum + Math.max(1, Math.ceil(textWidth(line) / 40)), 0);
+  let whole = false;
+  const seen = new Set();
+  for (let offset = 0; offset < 30; offset += 1) {
+    const { lines: out } = frame(screen, { cursor: 0, offset, columns: 40, rows: 10 });
+    expect(rowCount(out)).toBeLessThanOrEqual(10);
+    whole ||= out.includes(command);
+    for (const line of out) seen.add(line);
+  }
+  expect(whole).toBe(true);
+  expect([...seen].join("\n")).toContain("agent-loop batch resume --batch");
+});
+
+// Usefulness: a next step taller than the window scrolls by rows, so no part of it is lost.
+test("a next step taller than the window scrolls by rows", () => {
+  const next = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
+  const screen = roleScreen(run("r", "stale", { next }));
+  let text = "";
+  let previous = -1;
+  for (let offset = 0; ; offset += 1) {
+    const drawn = frame(screen, { cursor: 0, offset, columns: 40, rows: 10 });
+    if (drawn.offset === previous) break;
+    previous = drawn.offset;
+    const body = drawn.lines.slice(2, -2);
+    expect(body.length).toBeLessThanOrEqual(6);
+    text += offset === 0 ? body.join("") : body.at(-1);
+  }
+  expect(text).toBe(`Next: ${next}`);
+});
+
+// Usefulness: a command of a stopped batch never pushes a 40 by 10 screen past its rows.
+test("a stopped batch screen stays within 40 by 10", () => {
+  const id = "b".repeat(128);
+  const out = lines(batchScreen(batch(id, "stale", done(10)), 40), { columns: 40, rows: 10 });
+  const rows = out.reduce((sum, line) => sum + Math.max(1, Math.ceil(textWidth(line) / 40)), 0);
+  expect(rows).toBeLessThanOrEqual(10);
+  expect(out[1]).toBe(`agent-loop batch resume --batch ${id}`);
 });

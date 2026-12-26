@@ -1,6 +1,6 @@
 // The screens of `agent-loop status` as pure functions from a snapshot to lines. A screen holds a
 // header, a body, and a footer. A body item with an id is selectable, and an item with `wrap` is
-// never cut, because it holds a command or a next step.
+// never cut, because it holds a command or a next step. One taller than the window scrolls by rows.
 import { batchResumeCommand } from "./snapshot.mjs";
 
 export const EMPTY_STORE = "No batch or role run in the runs root.";
@@ -32,7 +32,7 @@ const stateOf = (state) => STATES.get(state) ?? ["?", state, 7];
 const segments = new Intl.Segmenter();
 const ZERO_WIDTH = /^[\p{Mn}\p{Me}\p{Cf}]+$/u;
 const WIDE =
-  /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]|\ufe0f|\p{Emoji_Presentation}/u;
+  /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1aff0}-\u{1b16f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]|\ufe0f|\p{Emoji_Presentation}/u;
 const graphemeWidth = (grapheme) => (ZERO_WIDTH.test(grapheme) ? 0 : WIDE.test(grapheme) ? 2 : 1);
 
 /** The terminal columns that `text` takes. */
@@ -45,14 +45,32 @@ export function textWidth(text) {
 // `text` within `width` columns, cut between two characters as the reader sees them.
 function cut(text, width) {
   if (textWidth(text) <= width) return text;
+  const ellipsis = "...".slice(0, Math.max(0, width));
   let head = "";
   let used = 0;
   for (const { segment } of segments.segment(text)) {
     used += graphemeWidth(segment);
-    if (used > width - 3) break;
+    if (used > width - ellipsis.length) break;
     head += segment;
   }
-  return `${head}...`;
+  return `${head}${ellipsis}`;
+}
+
+// `text` as the rows that a terminal of `columns` columns gives it. A wide character that does not
+// fit at the end of a row starts the next one.
+function rowsIn(text, columns) {
+  const rows = [""];
+  let used = 0;
+  for (const { segment } of segments.segment(text)) {
+    const width = graphemeWidth(segment);
+    if (used + width > columns && used > 0) {
+      rows.push("");
+      used = 0;
+    }
+    rows[rows.length - 1] += segment;
+    used += width;
+  }
+  return rows;
 }
 
 const pad = (text, width) => text + " ".repeat(Math.max(0, width - textWidth(text)));
@@ -82,10 +100,10 @@ function listGroup(state) {
   return state === "waiting" || state === "paused" ? 2 : 3;
 }
 
-const startOf = (entry) => entry.createdAt ?? entry.startedAt ?? "";
+const startOf = (entry) => entry.createdAt ?? entry.lastDispatchAt ?? "";
 
 /** Every batch and role run in list order: by group, then newest first. */
-export function orderEntries({ batches, roleRuns }) {
+function orderEntries({ batches, roleRuns }) {
   return [
     ...batches.map((entry) => ({ kind: "batch", entry })),
     ...roleRuns.map((entry) => ({ kind: "role", entry })),
@@ -131,29 +149,43 @@ function listHeadline(ordered) {
 const doneText = (loops) =>
   `${loops.filter((loop) => loop.state === "succeeded").length}/${loops.length} done`;
 
-/** The first screen: one headline, then one line per batch and role run. */
-export function listScreen(snapshot) {
+// Columns that a list line keeps for a repository name on a terminal too narrow for the line.
+const REPO_FLOOR = 8;
+// The cursor mark that `frame` puts before a list line.
+const CURSOR_WIDTH = 2;
+
+/**
+ * The first screen: one headline, then one line per batch and role run. A repository name is cut
+ * only when its line would not fit in `columns`. The task title of a role run ends its line and
+ * gives way first.
+ */
+export function listScreen(snapshot, columns = Infinity) {
   const ordered = orderEntries(snapshot);
-  const repoWidth = Math.min(20, widest(ordered.map((item) => item.entry.repo ?? "")));
+  const repoWidth = widest(ordered.map((item) => item.entry.repo ?? ""));
   const wordWidth = (kind) =>
     widest(ordered.filter((item) => item.kind === kind).map((item) => stateOf(item.state)[1]));
   const widths = { batch: wordWidth("batch"), role: wordWidth("role") };
   const body = ordered.map(({ kind, entry, state }) => {
     const [symbol, word] = stateOf(state);
-    const repo = pad(cut(entry.repo ?? "", repoWidth), repoWidth);
-    let columns;
-    if (kind === "role") {
-      const name = entry.repo === undefined ? entry.id : repo;
-      columns = [name, pad(word, widths.role), prText(entry.pr) || entry.title];
-    } else if (state === "unreadable") {
-      columns = [entry.id, word];
-    } else {
-      columns = [entry.id, repo, pad(word, widths.batch), doneText(entry.loops)];
-    }
-    return {
-      id: `${kind}:${entry.id}`,
-      text: `${symbol} ${pad(kind, 5)}  ${joined(columns, "  ")}`.trimEnd(),
+    const line = (parts) => `${symbol} ${pad(kind, 5)}  ${joined(parts, "  ")}`.trimEnd();
+    // `parts(repo)` is the columns of one line; `fixed` of them may not be pushed off it.
+    const fitted = (parts, fixed) => {
+      const rest = textWidth(line(parts("x").slice(0, fixed))) - 1;
+      const room = Math.max(REPO_FLOOR, columns - CURSOR_WIDTH - rest);
+      return line(parts(pad(cut(entry.repo ?? "", room), Math.min(repoWidth, room))));
     };
+    let text;
+    if (kind === "role") {
+      const pr = prText(entry.pr);
+      const parts = (repo) => [repo, pad(word, widths.role), pr || entry.title];
+      text = entry.repo === undefined ? line(parts(entry.id)) : fitted(parts, pr === "" ? 2 : 3);
+    } else if (state === "unreadable") {
+      text = line([entry.id, word]);
+    } else {
+      const parts = (repo) => [entry.id, repo, pad(word, widths.batch), doneText(entry.loops)];
+      text = fitted(parts, 4);
+    }
+    return { id: `${kind}:${entry.id}`, text };
   });
   return {
     header: lines(ordered.length === 0 ? EMPTY_STORE : listHeadline(ordered), ""),
@@ -246,7 +278,7 @@ function decisionLines(decision) {
 /** One loop of a batch: state, pull request, reason, next step, and its decision. */
 export function loopScreen(batch, loop) {
   return {
-    header: lines(`${loop.key} · ${stateOf(loop.state)[1]}`, ""),
+    header: lines(`${stateOf(loop.state)[0]} ${loop.key} · ${stateOf(loop.state)[1]}`, ""),
     body: [
       ...(loop.pr === undefined ? [] : lines(prText(loop.pr))),
       ...labelled("Reason", loop.reason ?? loop.decision?.reason),
@@ -260,7 +292,10 @@ export function loopScreen(batch, loop) {
 /** One role run: state, pull request, task, reason, and next step. */
 export function roleScreen(run) {
   return {
-    header: lines(`role · ${run.repo ?? run.id} · ${stateOf(run.state)[1]}`, ""),
+    header: lines(
+      `${stateOf(run.state)[0]} role · ${run.repo ?? run.id} · ${stateOf(run.state)[1]}`,
+      "",
+    ),
     body: [
       ...(run.pr === undefined ? [] : lines(prText(run.pr))),
       ...labelled("Task", run.title),
@@ -279,16 +314,21 @@ export function roleScreen(run) {
  */
 export function frame({ header, body, footer }, { cursor, offset, columns, rows }) {
   const ids = body.filter((item) => item.id !== undefined).map((item) => item.id);
+  const rowsOf = (item) => (item.wrap ? rowsIn(item.text, columns).length : 1);
+  const sumRows = (list) => list.reduce((sum, item) => sum + rowsOf(item), 0);
+  const room = rows - sumRows(header) - sumRows(footer);
+  // A screen without selectable items splits an item taller than the window into its rows.
   const items =
     ids.length === 0
-      ? body
+      ? body.flatMap((item) =>
+          room > 0 && rowsOf(item) > room
+            ? rowsIn(item.text, columns).map((text) => ({ text }))
+            : [item],
+        )
       : body.map((item) => ({
           ...item,
           text: `${item.id !== undefined && item.id === ids[cursor] ? "> " : "  "}${item.text}`,
         }));
-  const rowsOf = (item) => (item.wrap ? Math.max(1, Math.ceil(textWidth(item.text) / columns)) : 1);
-  const sumRows = (list) => list.reduce((sum, item) => sum + rowsOf(item), 0);
-  const room = rows - sumRows(header) - sumRows(footer);
   // The first offset from which the rest of the body fits.
   let last = items.length;
   while (last > 0 && sumRows(items.slice(last - 1)) <= room) last -= 1;

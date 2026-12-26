@@ -84,7 +84,9 @@ function nextActionOf(loop) {
 
 /**
  * The status view of one item of a batch, without the live GitHub reads, or null when the manifest
- * names no record for the item. A running loop whose owner is gone reads `stale`.
+ * names no record for the item. A running loop whose owner is gone reads `stale`. With
+ * `supervisorGone`, a running loop with no pid reads `stale` too, because the supervisor was its
+ * only owner.
  */
 export async function readLoopView({
   runsRoot,
@@ -94,6 +96,7 @@ export async function readLoopView({
   runnable,
   skipped,
   alive = ownerAlive,
+  supervisorGone = false,
 }) {
   if (!runnable.has(issue)) {
     const skippedLoop = skipped.get(issue);
@@ -123,8 +126,8 @@ export async function readLoopView({
     blockingIssues: Array.isArray(loop.blockingIssues) ? loop.blockingIssues : [],
     requiredMerges: loop.status === "waiting" ? (loop.blockingIssues ?? []) : [],
   };
-  if (loop.status === "running" && loop.pid != null) {
-    const live = await alive({ pid: loop.pid, startTime: loop.startTime });
+  if (loop.status === "running" && (loop.pid != null || supervisorGone)) {
+    const live = loop.pid != null && (await alive({ pid: loop.pid, startTime: loop.startTime }));
     return {
       ...loopEntry(loop),
       ...waitDetails,

@@ -1,7 +1,8 @@
 // The store read of `agent-loop status`: one plain snapshot of every batch and role run in the runs
-// root. It takes no lock, creates no directory, writes nothing, and reads nothing from GitHub
-// (adr/0360-add-a-read-only-status-command-for-batches-and-role-runs.md). Every stored value in the
-// snapshot is cleaned, and no path, step count, or prompt is carried.
+// root. The state comes from the runs root only. The repository name also reads the Git pointer
+// files of the stored work tree. It takes no lock, creates no directory, writes nothing, and reads
+// nothing from GitHub (adr/0360-add-a-read-only-status-command-for-batches-and-role-runs.md). Every
+// stored value in the snapshot is cleaned, and no path, step count, or prompt is carried.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -22,14 +23,18 @@ const ROLE_DIR = /^[0-9a-f]{12}$/;
 const SAFE_ID = /^[A-Za-z0-9._-]+$/;
 const ANSWER_OPTIONS = new Set(["resume", "abandon", "skip"]);
 const TITLE_LENGTH = 200;
+// A longer batch id would give a resume command that no 40 by 10 terminal can hold.
+const BATCH_ID_LENGTH = 128;
 
 /**
  * One stored string as one display line, or undefined when nothing is left. Terminal escape
  * sequences, control and format characters, and secrets are removed.
  */
-export function cleanText(value) {
+function cleanText(value) {
   if (typeof value !== "string") return undefined;
-  const line = redactAndClean(stripVTControlCharacters(value))
+  // Redacted first, because removing an escape sequence changes a secret that holds one.
+  const redacted = redactTokenUrls(redactEnvSecrets(value));
+  const line = redactAndClean(stripVTControlCharacters(redacted))
     .replace(/[\u2028\u2029]/g, "")
     .replace(/\s+/g, " ")
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
@@ -43,7 +48,9 @@ const safeId = (id) => typeof id === "string" && SAFE_ID.test(id) && cleanText(i
 
 /** The resume command of one batch, or undefined when its id cannot be copied safely. */
 export function batchResumeCommand(id) {
-  return safeId(id) ? `agent-loop batch resume --batch ${id}` : undefined;
+  return safeId(id) && id.length <= BATCH_ID_LENGTH
+    ? `agent-loop batch resume --batch ${id}`
+    : undefined;
 }
 
 const prNumber = (...values) => values.find((value) => Number.isSafeInteger(value) && value > 0);
@@ -98,16 +105,19 @@ async function mainWorkTreeName(dir) {
   return cleanText(basename(dir));
 }
 
-async function decisionEntry({ runsRoot, batchId, batchState, view }) {
+async function decisionEntry({ runsRoot, batchId, batchState, view, issue }) {
   const { decision } = view;
   if (!isJsonObject(decision)) return undefined;
   const id = cleanText(decision.id);
+  if (decision.state !== "pending" && decision.state !== "answered") {
+    return { id, state: "malformed" };
+  }
+  const read = await readDecision(runsRoot, batchId, decision.id);
+  // A decision of another item offers nothing to this one.
+  if (!read?.ok || read.decision.issue !== issue) return { id, state: "malformed" };
   if (decision.state === "answered") {
     return { id, state: "answered", answer: cleanText(decision.answer?.option) };
   }
-  if (decision.state !== "pending") return { id, state: "malformed" };
-  const read = await readDecision(runsRoot, batchId, decision.id);
-  if (!read?.ok) return { id, state: "malformed" };
   const { options, recommended } = read.decision;
   const answerable =
     view.status === "needs-owner" &&
@@ -146,8 +156,18 @@ function waitsFor(view) {
 async function loopSnapshot(context, issue) {
   const key = cleanText(String(issue));
   try {
-    const view = await readLoopView({ ...context, id: context.batchId, issue });
-    if (view === null) return null;
+    const read = () =>
+      readLoopView({
+        ...context,
+        id: context.batchId,
+        issue,
+        supervisorGone: context.batchState === "stale",
+      });
+    let view = await read();
+    // A loop can end between its liveness probe and the next read.
+    if (view?.status === "stale") view = await read();
+    // The manifest names the item, so it stays visible with no record.
+    if (view === null) return { key, state: "unreadable" };
     const state = view.partial === true ? "partial" : (cleanText(view.status) ?? "unknown");
     let next;
     if (state === "stale") next = batchResumeCommand(context.batchId);
@@ -162,11 +182,34 @@ async function loopSnapshot(context, issue) {
         cleanText(view.skipReason) ??
         cleanText(list(view.partialReasons).join(", ")),
       next,
-      decision: await decisionEntry({ ...context, view }),
+      decision: await decisionEntry({ ...context, view, issue }),
     };
   } catch {
     return { key, state: "unreadable" };
   }
+}
+
+// The item keys that any of the three manifest lists still names, in list order and once each, with
+// the keys that can run and the stored records of the other keys.
+function manifestKeys(manifest) {
+  const items = list(manifest.items).filter(isJsonObject);
+  const issues = list(manifest.issues);
+  const skipped = list(manifest.skipped).filter(isJsonObject);
+  const named = new Map();
+  for (const key of [...items, ...issues.map((key) => ({ key })), ...skipped].map((e) => e.key)) {
+    const isKey = typeof key === "string" || Number.isInteger(key);
+    if (isKey && !named.has(String(key))) named.set(String(key), key);
+  }
+  const keys = [...named.values()];
+  const inIssues = new Set(issues.map(String));
+  const records = new Map(skipped.map((loop) => [String(loop.key), loop]));
+  const isSkipped = (key) => records.has(String(key)) && !inIssues.has(String(key));
+  return {
+    items,
+    keys,
+    runnable: new Set(keys.filter((key) => !isSkipped(key))),
+    skipped: new Map(keys.filter(isSkipped).map((key) => [key, records.get(String(key))])),
+  };
 }
 
 async function batchSnapshot(runsRoot, name, alive, repoName) {
@@ -175,34 +218,24 @@ async function batchSnapshot(runsRoot, name, alive, repoName) {
     let manifest = await readManifest(runsRoot, name);
     if (manifest === null) return null;
     let stale = false;
-    if (
-      manifest.status === "running" &&
-      !(await supervisorLive({ paths: batchPaths(runsRoot), batchId: name, alive }))
-    ) {
-      // The supervisor can store its final status and drop its lease between the two reads.
+    const supervised = () => supervisorLive({ paths: batchPaths(runsRoot), batchId: name, alive });
+    if (manifest.status === "running" && !(await supervised())) {
+      // The supervisor can store its final status and drop its lease between the two reads, and a
+      // new supervisor can start.
       manifest = (await readManifest(runsRoot, name)) ?? manifest;
-      stale = manifest.status === "running";
+      stale = manifest.status === "running" && !(await supervised());
     }
     const state = stale ? "stale" : (cleanText(manifest.status) ?? "unknown");
-    const items = list(manifest.items).filter(isJsonObject);
-    const issues = list(manifest.issues);
-    const keys = (Array.isArray(manifest.items) ? items.map((item) => item.key) : issues).filter(
-      (key) => typeof key === "string" || Number.isInteger(key),
-    );
+    const { items, keys, runnable, skipped } = manifestKeys(manifest);
     const context = {
       runsRoot,
       batchId: name,
       batchState: state,
       manifest: { items, settings: manifest.settings },
-      runnable: new Set(Array.isArray(manifest.issues) ? issues : keys),
-      skipped: new Map(
-        list(manifest.skipped)
-          .filter(isJsonObject)
-          .map((loop) => [loop.key, loop]),
-      ),
+      runnable,
+      skipped,
       alive,
     };
-    const loops = await mapInBatches(keys, READ_BATCH_SIZE, (key) => loopSnapshot(context, key));
     return {
       id,
       repo: await repoName(manifest.repo),
@@ -210,19 +243,38 @@ async function batchSnapshot(runsRoot, name, alive, repoName) {
       createdAt: cleanText(manifest.createdAt),
       pauseReason: cleanText(manifest.pauseReason),
       overlapGroups: list(manifest.overlapGroups).length || undefined,
-      loops: loops.filter((loop) => loop !== null),
+      loops: await mapInBatches(keys, READ_BATCH_SIZE, (key) => loopSnapshot(context, key)),
     };
   } catch {
     return { id, state: "unreadable", loops: [] };
   }
 }
 
-const RESUME_OR_ABORT = {
-  interrupted:
-    "in its work tree, add --resume-interrupted to the next agent-loop role dispatch, or end the run with agent-loop role abort --reason",
-  stale:
-    "in its work tree, run agent-loop role dispatch with --resume-interrupted twice (the first call only marks the run interrupted), or end the run with agent-loop role abort --reason",
-};
+// The next step of a stopped turn, with each flag that src/role requires and no stored value. A run
+// directory below the work tree root needs --cwd.
+async function roleNext(state, lifecycle) {
+  if (lifecycle !== "interrupted" && lifecycle !== "stale") return undefined;
+  const atRoot =
+    typeof state.cwd === "string" &&
+    (await stat(join(state.cwd, ".git")).then(
+      () => true,
+      () => false,
+    ));
+  const cwd = atRoot ? "" : " --cwd <run directory>";
+  const last = state.lastDispatch?.role;
+  const role = last === "worker" || last === "reviewer" ? last : "<worker|reviewer>";
+  // A reviewer dispatch of a run that set a test command must pass it again.
+  const testCmd =
+    !state.testCmdSha256 || role === "worker"
+      ? ""
+      : role === "reviewer"
+        ? ' --test-cmd "<command>"'
+        : ' (a reviewer also needs --test-cmd "<command>")';
+  const dispatch = `agent-loop role dispatch --role ${role} --prompt-file <file> --resume-interrupted${cwd}${testCmd}`;
+  const twice =
+    lifecycle === "stale" ? " twice (the first call only marks the run interrupted)" : "";
+  return `in its work tree, run ${dispatch}${twice} or end the run with agent-loop role abort --reason "<reason>"${cwd}`;
+}
 
 // The stored reason of a run that ended or stopped early.
 function roleReason(state, lifecycle) {
@@ -242,14 +294,12 @@ async function roleSnapshot(runsRoot, id, alive, repoName) {
     let state = await readState(stateFile);
     if (state === null) return null;
     let stale = false;
-    if (state.lifecycle === "dispatched") {
-      // The dispatch process holds the lock for the whole turn.
-      const { held } = await readLockHolder(join(dir, "state.lock"), undefined, alive);
-      if (!held) {
-        // The turn can end between the two reads.
-        state = (await readState(stateFile)) ?? state;
-        stale = state.lifecycle === "dispatched";
-      }
+    // The dispatch process holds the lock for the whole turn.
+    const held = async () => (await readLockHolder(join(dir, "state.lock"), undefined, alive)).held;
+    if (state.lifecycle === "dispatched" && !(await held())) {
+      // The turn can end between the two reads, and a new turn can start.
+      state = (await readState(stateFile)) ?? state;
+      stale = state.lifecycle === "dispatched" && !(await held());
     }
     const lifecycle = stale ? "stale" : (cleanText(state.lifecycle) ?? "unknown");
     // Redacted before the split, so a secret of several lines leaves no first line behind.
@@ -263,8 +313,9 @@ async function roleSnapshot(runsRoot, id, alive, repoName) {
       pr: prNumber(state.pr, workerPr, workerPr?.number),
       title: title?.slice(0, TITLE_LENGTH).toWellFormed(),
       reason: roleReason(state, lifecycle),
-      next: Object.hasOwn(RESUME_OR_ABORT, lifecycle) ? RESUME_OR_ABORT[lifecycle] : undefined,
-      startedAt: cleanText(list(state.turns)[0]?.at ?? state.lastDispatch?.at),
+      next: await roleNext(state, lifecycle),
+      // The state stores no start time.
+      lastDispatchAt: cleanText(state.lastDispatch?.at),
     };
   } catch {
     return { id, state: "unreadable" };

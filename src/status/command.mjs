@@ -11,8 +11,9 @@ Usage:
 
   agent-loop status [--json]
 
-Shows every batch and role run in the runs root. It reads the local store only and
-changes nothing. In a terminal, select an entry with Up, Down, and Enter; Esc goes
+Shows every batch and role run in the runs root and changes nothing. The state comes
+from the runs root only. The repository name also reads the Git pointer files of the
+stored work tree. In a terminal, select an entry with Up, Down, and Enter; Esc goes
 back, r reads the store again, and q quits.
 
   --json    Print one JSON document with the batches and the role runs. This is also
@@ -22,7 +23,8 @@ const FLAGS = new Set(["--json", "--help", "-h"]);
 
 /**
  * Runs `agent-loop status` and returns the exit code: 2 for a usage error, 1 for a failure, else 0
- * or the code of the terminal session.
+ * or the code of the terminal session. Side effect: when the session ends during a read, calls
+ * `exit` with that code, so the read does not hold the process.
  */
 export async function runStatusCommand(
   argv,
@@ -33,6 +35,7 @@ export async function runStatusCommand(
     env = process.env,
     signals = process,
     print = console.log,
+    exit = (code) => process.exit(code),
     alive,
   } = {},
 ) {
@@ -47,24 +50,32 @@ export async function runStatusCommand(
     print(STATUS_USAGE);
     return 0;
   }
+  let reading = 0;
+  const read = async () => {
+    reading += 1;
+    try {
+      return await readSnapshot({ runsRoot, alive });
+    } finally {
+      reading -= 1;
+    }
+  };
+  let code = 0;
   try {
-    const read = () => readSnapshot({ runsRoot, alive });
-    const snapshot = await read();
     const interactive =
       !argv.includes("--json") &&
       rawTerminalSupported({ input, output, env }) &&
       canEnterRawMode(input);
-    if (!interactive) {
-      print(JSON.stringify(jsonDocument(snapshot), null, 2));
-      return 0;
+    if (interactive) {
+      const onEmpty = () => print(EMPTY_STORE);
+      code = await runStatusSession({ input, output, signals, read, onEmpty });
+    } else {
+      print(JSON.stringify(jsonDocument(await read()), null, 2));
     }
-    if (snapshot.batches.length === 0 && snapshot.roleRuns.length === 0) {
-      print(EMPTY_STORE);
-      return 0;
-    }
-    return await runStatusSession({ input, output, signals, snapshot, read });
   } catch (err) {
     logError(err?.message ?? String(err));
-    return 1;
+    code = 1;
   }
+  // The command only reads, so an abandoned read loses nothing.
+  if (reading > 0) exit(code);
+  return code;
 }

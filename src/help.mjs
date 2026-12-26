@@ -56,7 +56,8 @@ Subcommands:
                                 except --help, which prints plain usage; logs on stderr.
   agent-loop status             Show every batch and role run in the runs root: an
                                 interactive view in a terminal, else one JSON document.
-                                --json prints the document in a terminal. Reads only.
+                                --json prints the document in a terminal. Changes
+                                nothing.
   agent-loop install            Install harness entry points and parent guards at user
                                 scope. Interactive, or --harness <list> --yes.
                                 Accepts -y, --dry-run, and --verbose.

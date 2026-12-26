@@ -50,24 +50,29 @@ const snapshotOf = (loopState, roleState) => ({
   roleRuns: [{ id: "r1", repo: "docs", state: roleState }],
 });
 
-function start({ snapshot = snapshotOf("running", "active"), read } = {}) {
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+async function start({ snapshot = snapshotOf("running", "active"), read } = {}) {
   const input = new FakeInput();
   const output = new FakeOutput();
   const signals = new EventEmitter();
   let next = snapshot;
   const reads = [];
+  let first = true;
   const done = runStatusSession({
     input,
     output,
     signals,
-    snapshot,
-    read:
-      read ??
-      (async () => {
-        reads.push(next);
-        return next;
-      }),
+    read: () => {
+      if (first) {
+        first = false;
+        return Promise.resolve(snapshot);
+      }
+      reads.push(next);
+      return read ? read() : Promise.resolve(next);
+    },
   });
+  await tick();
   return {
     input,
     output,
@@ -80,7 +85,7 @@ function start({ snapshot = snapshotOf("running", "active"), read } = {}) {
     async press(...names) {
       for (const name of names) {
         input.emit("keypress", undefined, { name });
-        await new Promise((resolve) => setImmediate(resolve));
+        await tick();
       }
     },
   };
@@ -99,7 +104,7 @@ function expectRestored({ input, output, signals }) {
 
 // Usefulness: the user opens a batch and a loop, goes back, opens a role run, and quits.
 test("navigation opens a batch, a loop, and a role run, and q exits 0", async () => {
-  const session = start();
+  const session = await start();
   await session.press("return");
   expect(session.output.screen).toContain("RUNNING · 0/1 done");
   await session.press("return");
@@ -115,7 +120,7 @@ test("navigation opens a batch, a loop, and a role run, and q exits 0", async ()
 
 // Usefulness: r shows a changed store on the list, batch, loop, and role screens.
 test("r reads again on every screen and keeps the selection", async () => {
-  const session = start();
+  const session = await start();
   await session.press("down");
   session.store(snapshotOf("succeeded", "halted"));
   await session.press("r");
@@ -138,7 +143,7 @@ test("r reads again on every screen and keeps the selection", async () => {
 
 // Usefulness: a removed open entry returns to the nearest list that exists.
 test("r leaves a screen whose entry is gone", async () => {
-  const session = start();
+  const session = await start();
   await session.press("return", "return");
   session.store({ batches: [], roleRuns: [] });
   await session.press("r");
@@ -149,7 +154,7 @@ test("r leaves a screen whose entry is gone", async () => {
 
 // Usefulness: keys wait for a read, and q and Ctrl+C still act during it.
 test("only q and Ctrl+C act during a read", async () => {
-  const session = start({ read: () => new Promise(() => {}) });
+  const session = await start({ read: () => new Promise(() => {}) });
   await session.press("r", "return");
   expect(session.output.screen).not.toContain("0/1 done ·");
   expect(session.output.screen).toContain("2 running");
@@ -160,7 +165,7 @@ test("only q and Ctrl+C act during a read", async () => {
 
 // Usefulness: a resize draws again from the held snapshot.
 test("a resize redraws without a read", async () => {
-  const session = start();
+  const session = await start();
   const before = session.output.chunks.length;
   session.output.emit("resize");
   expect(session.output.chunks.length).toBe(before + 1);
@@ -176,7 +181,7 @@ test.each([
   ["SIGINT", (s) => s.signals.emit("SIGINT"), 130],
   ["SIGTERM", (s) => s.signals.emit("SIGTERM"), 143],
 ])("%s restores the terminal", async (_name, end, code) => {
-  const session = start();
+  const session = await start();
   end(session);
   expect(await session.done).toBe(code);
   expectRestored(session);
@@ -184,7 +189,7 @@ test.each([
 
 // Usefulness: an output error ends the session, restores raw mode, and reaches the caller.
 test("an output error restores the terminal and rejects", async () => {
-  const session = start();
+  const session = await start();
   session.output.emit("error", new Error("EPIPE"));
   await expect(session.done).rejects.toThrow("EPIPE");
   expectRestored(session);
@@ -192,16 +197,57 @@ test("an output error restores the terminal and rejects", async () => {
 
 // Usefulness: a thrown read or draw error restores the terminal too.
 test("a failed read or draw restores the terminal and rejects", async () => {
-  const failedRead = start({ read: async () => Promise.reject(new Error("no store")) });
+  const failedRead = await start({ read: async () => Promise.reject(new Error("no store")) });
   const readDone = expect(failedRead.done).rejects.toThrow("no store");
   await failedRead.press("r");
   await readDone;
   expectRestored(failedRead);
 
-  const failedDraw = start();
+  const failedDraw = await start();
   failedDraw.output.fail = true;
   failedDraw.output.emit("resize");
   await expect(failedDraw.done).rejects.toThrow("write failed");
   expect(failedDraw.input.rawMode).toBe(false);
   expect(failedDraw.input.paused).toBe(true);
+});
+
+// Usefulness: the terminal is raw and every way out works before the first read ends.
+test.each([
+  ["q", (s) => s.input.emit("keypress", undefined, { name: "q" }), 0],
+  ["Ctrl+C", (s) => s.input.emit("keypress", "\x03", { name: "c", ctrl: true }), 130],
+  ["SIGINT", (s) => s.signals.emit("SIGINT"), 130],
+  ["SIGTERM", (s) => s.signals.emit("SIGTERM"), 143],
+  ["end of input", (s) => s.input.emit("end"), 0],
+  ["a closed input", (s) => s.input.emit("close"), 0],
+])("%s during the first read restores the terminal", async (_name, end, code) => {
+  const input = new FakeInput();
+  const output = new FakeOutput();
+  const signals = new EventEmitter();
+  const done = runStatusSession({ input, output, signals, read: () => new Promise(() => {}) });
+  expect(input.rawMode).toBe(true);
+  expect(output.screen).toContain("Reading...");
+  input.emit("keypress", undefined, { name: "return" });
+  output.emit("resize");
+  expect(output.screen).toContain("Reading...");
+  end({ input, output, signals });
+  expect(await done).toBe(code);
+  expectRestored({ input, output, signals });
+});
+
+// Usefulness: an output error during the first read ends the session like a later one.
+test("an output error during the first read restores the terminal", async () => {
+  const input = new FakeInput();
+  const output = new FakeOutput();
+  const signals = new EventEmitter();
+  const done = runStatusSession({ input, output, signals, read: () => new Promise(() => {}) });
+  output.emit("error", new Error("EPIPE"));
+  await expect(done).rejects.toThrow("EPIPE");
+  expectRestored({ input, output, signals });
+});
+
+// Usefulness: an empty first read leaves the screen at once.
+test("an empty first read ends the session with 0", async () => {
+  const session = await start({ snapshot: { batches: [], roleRuns: [] } });
+  expect(await session.done).toBe(0);
+  expectRestored(session);
 });

@@ -90,6 +90,8 @@ test("an empty store prints empty lists or one message", async () => {
   const runsRoot = join(await tempRoot(), "none");
   expect(JSON.parse((await run([], runsRoot)).printed[0])).toEqual({ batches: [], roleRuns: [] });
   const interactive = await run([], runsRoot, terminal());
+  expect(interactive.code).toBe(0);
+  expect(interactive.io.chunks.at(-1)).toBe("\x1b[?25h\x1b[?1049l");
   expect(interactive.printed).toEqual(["No batch or role run in the runs root."]);
   expect(await exists(runsRoot)).toBe(false);
 });
@@ -113,7 +115,7 @@ test("a session opens each screen and writes nothing", async () => {
   const before = await storeImage(runsRoot);
   const io = terminal();
   const pending = run([], runsRoot, io);
-  await vi.waitFor(() => expect(io.input.listenerCount("keypress")).toBe(1));
+  await vi.waitFor(() => expect(io.chunks.at(-1)).toContain("need"));
   const press = (name) => io.input.emit("keypress", undefined, { name });
   for (const name of ["return", "return", "escape", "escape", "down", "return"]) press(name);
   expect(io.chunks.at(-1)).toContain("role · ");
@@ -150,4 +152,45 @@ test("the printed answer command answers the decision", async () => {
   expect(await runBatchMain(words.slice(1))).toBe(0);
   expect((await readLoop(runsRoot, "b1", 7)).status).toBe("queued");
   expect(await exists(batchPaths(runsRoot).answer("b1", "d1"))).toBe(true);
+});
+
+// Usefulness: an outstanding read never holds the process after the user or a signal leaves.
+test.each([
+  ["q", (io) => io.input.emit("keypress", undefined, { name: "q" }), 0],
+  ["Ctrl+C", (io) => io.input.emit("keypress", "\x03", { name: "c", ctrl: true }), 130],
+  ["SIGINT", (io) => io.signals.emit("SIGINT"), 130],
+  ["SIGTERM", (io) => io.signals.emit("SIGTERM"), 143],
+])("%s during a read ends the process after the cleanup", async (_name, end, code) => {
+  const runsRoot = await tempRoot();
+  await writeBatch(runsRoot, "b1", { loops: { 1: { status: "running", pid: 5 } } });
+  const io = terminal();
+  const exits = [];
+  const pending = runStatusCommand([], {
+    ...io,
+    runsRoot,
+    alive: () => new Promise(() => {}),
+    exit: (value) => exits.push([value, io.chunks.at(-1)]),
+    print: () => {},
+  });
+  await vi.waitFor(() => expect(io.input.listenerCount("keypress")).toBe(1));
+  end(io);
+  expect(await pending).toBe(code);
+  expect(exits).toEqual([[code, "\x1b[?25h\x1b[?1049l"]]);
+});
+
+// Usefulness: a session with no outstanding read ends by itself, with no forced exit.
+test("a finished read needs no forced exit", async () => {
+  const runsRoot = await seed();
+  const io = terminal();
+  const exits = [];
+  const pending = runStatusCommand([], {
+    ...io,
+    runsRoot,
+    alive,
+    exit: (value) => exits.push(value),
+  });
+  await vi.waitFor(() => expect(io.chunks.at(-1)).toContain("need"));
+  io.input.emit("keypress", undefined, { name: "q" });
+  expect(await pending).toBe(0);
+  expect(exits).toEqual([]);
 });

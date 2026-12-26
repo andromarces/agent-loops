@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { readBatchStatus } from "../../src/batch/status.mjs";
 import { batchPaths } from "../../src/batch/store.mjs";
 import { readSnapshot } from "../../src/status/snapshot.mjs";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
@@ -15,6 +16,7 @@ import {
 
 const dirs = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) await removePath(dir);
 });
 const tempRoot = () => trackedTempDir("agent-loop-status-", dirs);
@@ -218,4 +220,172 @@ test("a read writes nothing", async () => {
   const before = await storeImage(root);
   await read(root);
   expect(await storeImage(root)).toEqual(before);
+});
+
+// Usefulness: a key that any of the three manifest lists names stays visible, whatever is damaged.
+test("a key that items, issues, or skipped still names is never dropped", async () => {
+  const root = await tempRoot();
+  await writeBatch(root, "b1", {
+    status: "completed",
+    issues: [2, "3", 4],
+    items: [{ key: 1, kind: "issue", number: 1 }, 7, { key: 3, kind: "issue", number: 3 }],
+    skipped: [null, { key: 5, skipReason: "closed" }, { key: 2, skipReason: "closed" }],
+  });
+  expect((await read(root)).batches[0].loops.map((loop) => [loop.key, loop.state])).toEqual([
+    ["1", "queued"],
+    ["3", "queued"],
+    ["2", "unreadable"],
+    ["4", "unreadable"],
+    ["5", "unknown"],
+  ]);
+  await writeBatch(root, "b2", {
+    status: "completed",
+    issues: 9,
+    items: "x",
+    skipped: [{ key: 6 }],
+  });
+  const second = byId((await read(root)).batches).b2;
+  expect(second.loops.map((loop) => loop.key)).toEqual(["6"]);
+});
+
+// Usefulness: a loop that ends between the liveness probe and the next read is not stale.
+test("a stale loop is read once more before it shows as stale", async () => {
+  const root = await tempRoot();
+  await writeBatch(root, "b1", { status: "waiting", loops: { 1: { status: "running", pid: 2 } } });
+  const probe = async () => {
+    await writeFile(
+      batchPaths(root).loop("b1", 1),
+      JSON.stringify({ issue: 1, status: "failed", reason: "aborted" }),
+    );
+    return false;
+  };
+  expect((await read(root, probe)).batches[0].loops[0]).toMatchObject({ state: "failed" });
+});
+
+// Usefulness: the supervisor was the only owner of a running loop with no pid.
+test("a running loop with no pid is stale only in a stale batch, and not in batch status", async () => {
+  const root = await tempRoot();
+  const loops = { 1: { status: "running" }, 2: { status: "running", pid: 1 } };
+  await writeBatch(root, "b-gone", { loops });
+  await writeBatch(root, "b-live", { loops });
+  await writeLease(root, "b-live");
+  const batches = byId((await read(root)).batches);
+  expect(batches["b-gone"].loops.map((loop) => loop.state)).toEqual(["stale", "running"]);
+  expect(batches["b-live"].loops.map((loop) => loop.state)).toEqual(["running", "running"]);
+  const status = await readBatchStatus({ runsRoot: root, id: "b-gone" });
+  expect(status.loops[0].status).toBe("running");
+});
+
+// Usefulness: a supervisor or a turn that starts during the read is not shown as stale.
+test("a new supervisor or a new turn during the read is not stale", async () => {
+  const root = await tempRoot();
+  await writeBatch(root, "b1", { loops: {} });
+  await writeLease(root, "b1", 2);
+  await writeRole(root, "aaaaaaaaaaaa", {
+    lifecycle: "dispatched",
+    cwd: root,
+    lastDispatch: { role: "worker", at: "2026-12-27T01:00:00.000Z" },
+  });
+  const probe = async (owner) => {
+    if (owner.pid === 1) return true;
+    if (owner.pid === 2) {
+      await writeLease(root, "b1", 1);
+      return false;
+    }
+    await writeFile(lock, JSON.stringify({ pid: 1 }));
+    await writeRole(root, "aaaaaaaaaaaa", {
+      lifecycle: "dispatched",
+      cwd: root,
+      lastDispatch: { role: "worker", at: "2026-12-27T02:00:00.000Z" },
+    });
+    return false;
+  };
+  const lock = join(root, "aaaaaaaaaaaa", "state.lock");
+  await writeFile(lock, JSON.stringify({ pid: 3 }));
+  const snapshot = await read(root, probe);
+  expect(snapshot.batches[0].state).toBe("running");
+  expect(byId(snapshot.roleRuns).aaaaaaaaaaaa.state).toBe("dispatched");
+});
+
+// Usefulness: a decision that names another item offers no option and no command.
+test("a decision of another item is malformed", async () => {
+  const root = await tempRoot();
+  await writeBatch(root, "b1", {
+    status: "waiting",
+    loops: {
+      7: { status: "needs-owner", decision: "d1" },
+      8: { status: "needs-owner", decision: "d2" },
+    },
+  });
+  await writeDecision(root, "b1", "d1", 8);
+  await writeDecision(root, "b1", "d2", 7);
+  await mkdir(batchPaths(root).answers("b1"), { recursive: true });
+  await writeFile(
+    batchPaths(root).answer("b1", "d2"),
+    JSON.stringify({ decisionId: "d2", batchId: "b1", issue: 8, option: "resume" }),
+  );
+  const [first, second] = (await read(root)).batches[0].loops;
+  expect(first.decision).toEqual({ id: "d1", state: "malformed" });
+  expect(second.decision).toEqual({ id: "d2", state: "malformed" });
+});
+
+// Usefulness: the next step names every flag that the later call requires, and no stored value.
+test("the next step of a role run names each required flag", async () => {
+  const root = await tempRoot();
+  const tree = join(root, "tree");
+  await mkdir(join(tree, ".git"), { recursive: true });
+  await mkdir(join(tree, "sub"), { recursive: true });
+  const state = (role, more) => ({
+    lifecycle: "interrupted",
+    cwd: tree,
+    parentSession: "SESSION-ID",
+    lastDispatch: { role, at: "2026-12-27T01:00:00.000Z" },
+    ...more,
+  });
+  await writeRole(root, "aaaaaaaaaaaa", state("worker", { testCmdSha256: "0".repeat(64) }));
+  await writeRole(root, "bbbbbbbbbbbb", state("reviewer", { testCmdSha256: "0".repeat(64) }));
+  await writeRole(root, "cccccccccccc", state("other", { cwd: join(tree, "sub") }));
+  const runs = byId((await read(root)).roleRuns);
+  const abort = 'agent-loop role abort --reason "<reason>"';
+  const dispatch = (role) =>
+    `agent-loop role dispatch --role ${role} --prompt-file <file> --resume-interrupted`;
+  expect(runs.aaaaaaaaaaaa.next).toBe(
+    `in its work tree, run ${dispatch("worker")} or end the run with ${abort}`,
+  );
+  expect(runs.bbbbbbbbbbbb.next).toContain(`${dispatch("reviewer")} --test-cmd "<command>" or`);
+  expect(runs.cccccccccccc.next).toContain(
+    `${dispatch("<worker|reviewer>")} --cwd <run directory>`,
+  );
+  expect(runs.cccccccccccc.next).toContain(`${abort} --cwd <run directory>`);
+  expect(JSON.stringify(runs)).not.toMatch(/SESSION-ID|parentSession/);
+});
+
+// Usefulness: the state stores no start time, so the last dispatch is the only time of a run.
+test("a role run takes its time from the last dispatch only", async () => {
+  const root = await tempRoot();
+  await writeRole(root, "aaaaaaaaaaaa", {
+    lifecycle: "active",
+    cwd: root,
+    turns: [{ at: "2026-12-01T00:00:00.000Z" }],
+    lastDispatch: { at: "2026-12-27T00:00:00.000Z" },
+  });
+  const [run] = (await read(root)).roleRuns;
+  expect(run.lastDispatchAt).toBe("2026-12-27T00:00:00.000Z");
+  expect(run.startedAt).toBeUndefined();
+});
+
+// Usefulness: a secret that holds an escape sequence is redacted before the sequence is removed.
+test("a secret with an escape sequence is redacted", async () => {
+  const secret = "abcd\x1b[31mefghijkl";
+  vi.stubEnv("STATUS_TEST_TOKEN", secret);
+  const root = await tempRoot();
+  await writeBatch(root, "b1", {
+    status: "paused",
+    pauseReason: `at ${secret}`,
+    loops: { 1: { status: "failed", reason: secret } },
+  });
+  await writeRole(root, "aaaaaaaaaaaa", { lifecycle: "active", cwd: root, task: secret });
+  const text = JSON.stringify(await read(root));
+  expect(text).not.toContain("efghijkl");
+  expect(text).toContain("STATUS_TEST_TOKEN");
 });
