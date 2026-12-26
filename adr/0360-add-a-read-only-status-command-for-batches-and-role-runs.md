@@ -41,6 +41,7 @@ Andro Marces
 ## Links
 
 - [Issue #2647](https://github.com/andromarces/agent-loops/issues/2647)
+- [Pull request #2658](https://github.com/andromarces/agent-loops/pull/2658)
 - [ADR 0106](0106-foreground-batch-scheduling.md)
 - [ADR 0110](0110-release-batch-slots-on-owner-decisions.md)
 - [ADR 0178](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md)
