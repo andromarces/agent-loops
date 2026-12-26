@@ -1869,3 +1869,122 @@ test.each(["worker", "reviewer"])(
     }
   },
 );
+
+// How each cancel timing ends the armed turn. `lookup` runs in the adapter lookup, before the
+// adapter call, and `run` runs in the adapter call. A null lookup result refuses the turn.
+const CANCEL_TIMINGS = {
+  "a cancel before the adapter call": { lookup: "cancel", sent: false },
+  "a cancel during the adapter call": { run: "cancel", sent: true },
+  "a refusal before the adapter call and a cancel in the reads that follow": {
+    lookup: "refuse",
+    sent: false,
+  },
+};
+
+const canceledError = () => Object.assign(new Error("canceled."), { isCanceled: true });
+
+// Usefulness: verifies #2644: a canceled headless turn records the init task as sent only when its
+// prompt reached the adapter call, so the kept role state of the next run carries it.
+test.each(
+  ["worker", "reviewer"].flatMap((role) =>
+    Object.entries(CANCEL_TIMINGS).map(([timing, spec]) => [role, timing, spec]),
+  ),
+)("a headless %s turn with %s", async (roleName, _timing, { lookup, run, sent }) => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  const controller = new AbortController();
+  const prompts = [];
+  let armed = true;
+  const adapter = {
+    async run(state, prompt) {
+      prompts.push(prompt);
+      if (armed && run === "cancel") {
+        controller.abort();
+        throw canceledError();
+      }
+      return roleName === "worker" ? WORKER_REPORT : REVIEW_ACCEPT;
+    },
+  };
+  const action = roleName === "worker" ? "run_worker" : "run_reviewer";
+  const dispatchThenFinish = () =>
+    scripted([JSON.stringify({ action, prompt: "do the work" }), ORCHESTRATOR_FINISH]);
+  const agents = {
+    orch: dispatchThenFinish(),
+    get fake() {
+      if (armed && lookup === "cancel") {
+        controller.abort();
+        throw canceledError();
+      }
+      return armed && lookup === "refuse" ? undefined : adapter;
+    },
+  };
+  const roles = {
+    orchestrator: { kind: "orch", sessionId: null },
+    worker: { kind: "fake", sessionId: "kept", pendingFullRules: true },
+    reviewer: { kind: "fake", sessionId: "kept" },
+  };
+  const loop = (signal) =>
+    runLoop({ task: "Task A", cwd: repo, maxSteps: 1, roles, agents, signal });
+  const error = vi.spyOn(console, "error").mockImplementation((line) => {
+    if (String(line).includes("Unsupported agent")) controller.abort();
+  });
+  try {
+    await expect(loop(controller.signal)).rejects.toMatchObject({ isCanceled: true });
+    expect(roles[roleName].taskSentTo).toBe(sent ? "kept" : undefined);
+
+    armed = false;
+    agents.orch = dispatchThenFinish();
+    const calls = prompts.length;
+    await loop();
+    expect(prompts).toHaveLength(calls + 1);
+    expect(prompts.at(-1).includes("Init task:\nTask A")).toBe(!sent);
+  } finally {
+    error.mockRestore();
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies #2644 for the two turns that follow a replaced conversation: a refused one
+// with a later cancel records no delivery to the new conversation.
+test.each(["worker", "reviewer"])(
+  "a refused %s turn after a replaced conversation, then canceled, records no task delivery",
+  async (roleName) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    let refuse = false;
+    const adapter = {
+      async run(state) {
+        state.sessionId = "replacement";
+        state.conversationReplaced = true;
+        refuse = true;
+        return roleName === "worker" ? WORKER_REPORT : REVIEW_ACCEPT;
+      },
+    };
+    const error = vi.spyOn(console, "error").mockImplementation((line) => {
+      if (String(line).includes("Unsupported agent")) controller.abort();
+    });
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    try {
+      await expect(
+        runChild({
+          agents: {
+            get fake() {
+              return refuse ? undefined : adapter;
+            },
+          },
+          role,
+          roleName,
+          prompt: "do the work",
+          cwd: repo,
+          task: "Task A",
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ isCanceled: true });
+      expect(role).toMatchObject({ sessionId: "replacement", taskSentTo: "gone" });
+    } finally {
+      error.mockRestore();
+      await removePath(repo);
+    }
+  },
+);

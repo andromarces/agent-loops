@@ -1,0 +1,67 @@
+# 0355. Keep the init task and prompt bytes correct after an interrupted turn
+
+## Status
+
+accepted
+
+Partially supersedes [ADR 0256: Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md): decisions 5 and 9, as far as any cancel counts a carried task delivered. The saved-prompt order of decision 9 stays in force, and so does the rest of both decisions.
+
+Partially supersedes [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md): decision 7, as far as the record fields do not list the prompt byte sum.
+
+Partially supersedes [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md): decision 6, as far as it names only the role state and the transcript role record as the places that hold the sum.
+
+Partially supersedes [ADR 0270: Send the worker body-edit rules once when the gate opens in a resumed session](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md): decision 5's statement that the crash session record holds only pre-assigned ids, as far as it leaves out the sum.
+
+## Date
+
+2026-12-27
+
+## Context
+
+A cancel of a turn that carried the init task recorded the task as sent, also when the turn was refused before the adapter call. The session then never got the task.
+
+The session record of an in-tree transcript held the session id and no `sessionPromptBytes`. A continuation after a parent crash in a first turn got the session with no sum, so the session prompt-byte bound of [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) applied late.
+
+A headless run writes no transcript directly before a resumed turn.
+
+## Decision
+
+1. **A cancel counts only a prompt that reached the adapter call.** A canceled turn with no saved-prompt signal records the init task for its session only when its prompt reached the adapter call. A turn refused before that call records nothing, with or without a later cancel, and the next turn carries the task. This covers a startup-file refusal, an unsupported agent kind, and a failed turn-directory record write of an adapter that the runtime runs in a private directory. The preamble-only turn and the task-only turn follow the same rule.
+2. **A canceled turn whose prompt reached the adapter call counts as delivered**, also when it is not known whether the CLI read the prompt. This includes a Codex turn whose own turn-directory record write fails inside the adapter.
+3. **The session record holds the sum.** The record takes an optional `sessionPromptBytes`, a non-negative safe integer, from the live sum of the role, which includes the prompt of the turn. A continuation gives it to the role with the id. Any other value refuses the whole record. A record without the field stays valid. The record version stays 1.
+4. **Add no write before a resumed headless turn.** The write before the first turn, the startup-guard write, the model-change write, and the finish write are the other transcript writes, and none of them runs directly before a resumed turn. A parent crash there loses the bytes of that prompt and each sum newer than the last write. The only effect is that a continuation which resumes the session starts a fresh session later than the bound asks. A new disk write before each turn is not worth that.
+
+## Consequences
+
+- A refused turn that is then canceled gives the task to the next turn.
+- An agent-loop version that does not know `sessionPromptBytes` refuses a record that holds it, and then continues with no saved id.
+- A canceled prompt that the CLI dropped still leaves its conversation without the task.
+
+## Probe record
+
+- 2026-12-27, resumed headless turn. Host: Windows 11 Pro 10.0.26320, Node v27.0.0-alpha.0.5.0, source `2ed5176d` with the change of this ADR, which leaves `src/cli.mjs` and `src/runtime.mjs` unchanged. A script ran `main` of `src/cli.mjs` with injected agents and two worker turns, and read the transcript file and the session records directory inside each worker adapter call. The second call resumed the worker session and its in-memory sum had grown from 15570 to 16892 bytes. With the transcript outside the work tree, no transcript file and no session record existed in either call. With the transcript inside the work tree, both calls read the same file, with the same modification time, no events, and a null worker id, and no session record existed.
+- The Claude adapter calls `onSessionAssigned` only when it pre-assigns an id, which it does only for a role with no session id (code read, `runClaude`). No Claude CLI ran in this probe.
+
+## Alternatives
+
+1. **Record the task from the prompt byte count.** Not taken. The count also runs in the turn-directory record callback, before the adapter call.
+2. **Write the transcript before each turn.** Not taken. It adds a disk write on every turn only to move a fresh session earlier.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2644: Keep the init task and prompt bytes correct after an interrupted turn](https://github.com/andromarces/agent-loops/issues/2644)
+- [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
+- [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md)
+- [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
+- [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)
+- [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md)
+- [Implementation: child turn](../src/child-turn.mjs)
+- [Implementation: session record](../src/lib/session-record.mjs)
+- [Tests: dispatch](../tests/role/index.first-turn-task.test.mjs)
+- [Tests: headless](../tests/runtime.session-replace.test.mjs)
+- [Tests: session record](../tests/lib/session-record.test.mjs)
+- [ADR Index](README.md)
