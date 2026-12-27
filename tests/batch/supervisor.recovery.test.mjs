@@ -2329,62 +2329,89 @@ test("a resume does not retry a setup-failed loop that has an attempt", async ()
 // foreign claim in place, and writes no manifest or checkpoint. Not redundant: it covers the
 // lost claim race and the no-op resume rule the owner decision names.
 test("a setup retry whose claim is held elsewhere runs no setup and writes nothing", async () => {
-  const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const setupCalls = [];
-  try {
-    await runBatch({
-      prepared,
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        installSignal: false,
-        execBounded: async () => ({ exitCode: 1, isCanceled: false }),
-      },
-    });
-    const claim = await acquireClaim(runsRoot, prepared.repoKey, 1, {
-      batchId: "another-batch",
-      repo: prepared.repo,
-      workTree: null,
-      pid: process.pid,
-      startTime: null,
-    });
-    expect(claim.acquired).toBe(true);
-    const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
-    const manifestFile = batchPaths(runsRoot).manifest(prepared.id);
-    const beforeCheckpoint = await stat(checkpoint, { bigint: true });
-    const beforeManifest = await stat(manifestFile, { bigint: true });
-    const child = childDouble();
-    const resumed = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        installSignal: false,
-        execBounded: async (file, args, options) => {
-          setupCalls.push({ file, args, cwd: options.cwd });
-          return { exitCode: 0, isCanceled: false };
+  for (const timing of ["before", "after"]) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const setupCalls = [];
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    try {
+      await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          installSignal: false,
+          execBounded: async () => ({ exitCode: 1, isCanceled: false }),
         },
-        spawn: child.spawn,
-      },
-    });
-    expect(setupCalls).toHaveLength(0);
-    expect(child.calls).toHaveLength(0);
-    expect(resumed.summary.loops[0]).toMatchObject({
-      status: "failed",
-      reason: "setup-failed",
-      attempts: 0,
-    });
-    expect((await readClaim(runsRoot, prepared.repoKey, 1)).record?.batchId).toBe("another-batch");
-    expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(beforeCheckpoint.mtimeNs);
-    expect((await stat(manifestFile, { bigint: true })).mtimeNs).toBe(beforeManifest.mtimeNs);
-  } finally {
-    await cleanupRepo(repo);
+      });
+      let foreignText;
+      if (timing === "before") {
+        const claim = await acquireClaim(runsRoot, prepared.repoKey, 1, {
+          batchId: "another-batch",
+          repo: prepared.repo,
+          workTree: null,
+          pid: process.pid,
+          startTime: null,
+        });
+        expect(claim.acquired).toBe(true);
+        foreignText = await readFile(claimFile, "utf8");
+      } else {
+        foreignText = JSON.stringify({
+          batchId: "another-batch",
+          pid: process.ppid,
+          issue: 1,
+          startTime: null,
+        });
+      }
+      let wrote = false;
+      const gh = async (args) => {
+        if (timing === "after" && !wrote && args[0] === "issue" && args[1] === "view") {
+          wrote = true;
+          await mkdir(dirname(claimFile), { recursive: true });
+          await writeFile(claimFile, foreignText);
+        }
+        return fakeGh()(args);
+      };
+      const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+      const manifestFile = batchPaths(runsRoot).manifest(prepared.id);
+      const beforeCheckpoint = await stat(checkpoint, { bigint: true });
+      const beforeManifest = await stat(manifestFile, { bigint: true });
+      const child = childDouble();
+      const resumed = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh,
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          installSignal: false,
+          execBounded: async (file, args, options) => {
+            setupCalls.push({ file, args, cwd: options.cwd });
+            return { exitCode: 0, isCanceled: false };
+          },
+          spawn: child.spawn,
+        },
+      });
+      expect(wrote).toBe(timing === "after");
+      expect(setupCalls).toHaveLength(0);
+      expect(child.calls).toHaveLength(0);
+      expect(resumed.summary.loops[0]).toMatchObject({
+        status: "failed",
+        reason: "setup-failed",
+        attempts: 0,
+      });
+      expect((await readClaim(runsRoot, prepared.repoKey, 1)).record?.batchId).toBe(
+        "another-batch",
+      );
+      expect(await readFile(claimFile, "utf8")).toBe(foreignText);
+      expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(beforeCheckpoint.mtimeNs);
+      expect((await stat(manifestFile, { bigint: true })).mtimeNs).toBe(beforeManifest.mtimeNs);
+    } finally {
+      await cleanupRepo(repo);
+    }
   }
 });
 
@@ -3850,6 +3877,138 @@ test("a launch error of a queued loop keeps its claim", async () => {
     expect(await claimOwner({ runsRoot, prepared })).toBe(prepared.id);
   } finally {
     await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh launch skips when another live owner takes the claim after eligibility; the foreign claim stays.
+test("a fresh item whose claim is taken after eligibility keeps the foreign claim", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const foreignText = JSON.stringify({
+    batchId: "another-batch",
+    pid: process.ppid,
+    issue: 1,
+    startTime: null,
+  });
+  const child = childDouble();
+  try {
+    let wrote = false;
+    const gh = async (args) => {
+      if (!wrote && args[0] === "issue" && args[1] === "view") {
+        wrote = true;
+        await mkdir(dirname(claimFile), { recursive: true });
+        await writeFile(claimFile, foreignText);
+      }
+      return fakeGh()(args);
+    };
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(wrote).toBe(true);
+    expect(summary.loops[0]).toMatchObject({ status: "skipped", skipReason: "claimed" });
+    expect(child.calls).toHaveLength(0);
+    expect(await readFile(claimFile, "utf8")).toBe(foreignText);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a resumed recorded attempt ending $end releases its own claim. Not redundant: needs-owner keeps its claim.
+test.each([
+  { end: "failed", exitCode: 2, expected: { status: "failed", reason: "exit-2" } },
+  { end: "succeeded", exitCode: 0, expected: { status: "succeeded" } },
+])(
+  "a resumed recorded attempt that ends $end releases its claim",
+  async ({ exitCode, expected }) => {
+    const prepared = await waitPrepared([1]);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    const child = childDouble({ steps: 3, hold: true });
+    const controller = new AbortController();
+    try {
+      const run = runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+          signal: controller.signal,
+        },
+      });
+      await waitForLaunch(child);
+      controller.abort();
+      await run;
+      const transcript = child.calls[0].transcript;
+      const data = JSON.parse(await readFile(transcript, "utf8"));
+      await writeFile(transcript, JSON.stringify({ ...data, exitCode }));
+      await mkdir(dirname(claimFile), { recursive: true });
+      await writeFile(
+        claimFile,
+        JSON.stringify({ batchId: prepared.id, pid: DEAD_PID, issue: 1, startTime: null }),
+      );
+      const resumeChild = childDouble();
+      const resumed = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: resumeChild.spawn,
+          installSignal: false,
+        },
+      });
+      expect(resumeChild.calls).toHaveLength(0);
+      expect(resumed.summary.loops[0]).toMatchObject(expected);
+      await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: an unreadable loop record at launch end keeps the own claim. Not redundant: readable ends release it.
+test("an unreadable loop record at launch end keeps the own claim", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+  const claimText = JSON.stringify({
+    batchId: prepared.id,
+    pid: DEAD_PID,
+    issue: 1,
+    startTime: null,
+  });
+  const child = childDouble();
+  try {
+    await mkdir(dirname(claimFile), { recursive: true });
+    await writeFile(claimFile, claimText);
+    let corrupted = false;
+    requestReadHook.current = async () => {
+      if (corrupted) return;
+      corrupted = true;
+      await writeFile(loopFile, "not json");
+    };
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ closed: new Set([1]) }),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(corrupted).toBe(true);
+    expect(summary.loops[0]).toMatchObject({ status: "skipped", skipReason: "closed" });
+    expect(child.calls).toHaveLength(0);
+    expect(await readFile(claimFile, "utf8")).toBe(claimText);
+  } finally {
+    requestReadHook.current = null;
+    await cleanupRepo();
   }
 });
 

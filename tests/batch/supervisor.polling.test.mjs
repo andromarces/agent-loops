@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { answerDecision } from "../../src/batch/decisions.mjs";
@@ -450,6 +450,9 @@ test.each(claimRows)(
       expect(calls).toHaveLength(0);
       expect(waitingText).toBe(text);
       expect(await claimText()).toBe(kept ? text : null);
+      if (owner === null) {
+        await expect(stat(dirname(claimFile))).rejects.toMatchObject({ code: "ENOENT" });
+      }
     } finally {
       await cleanupRepo();
     }

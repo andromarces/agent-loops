@@ -1742,6 +1742,9 @@ test("a no-route fallback that another loop refuses does not start", async () =>
     expect(loop.attempts).toBe(1);
     expect(loop.fallbackWorkerUsed).toBeUndefined();
     expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual(["p/m2"]);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo();
   }
@@ -1795,6 +1798,9 @@ test("a refusedModel fallback that another loop refuses does not start", async (
       "p/m1",
       "p/m2",
     ]);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo();
   }
