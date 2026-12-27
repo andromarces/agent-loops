@@ -84,11 +84,11 @@ An earlier run, [52016653041](https://github.com/andromarces/agent-loops/actions
 - An audit close leaves the audit `running` with its lock file. `batch audit resume` reclaims the lock of the dead process.
 - known-limit: Windows can end the runtime before it writes the checkpoints of a close. A loop can then stay `running`. No run measured this case.
 - known-limit: a canceled or killed child can end before it writes a transcript segment for its attempt. This covers a registered child that the kill ends, and a late child that reads its cancel file early. The step count is then unproved, and `batch resume` stops the loop as `needs-owner` with reason `unverified-steps`. The exit code of an earlier attempt can decide the loop first. A second Ctrl+C has the same result. The owner runs `batch answer` with `abandon` or `skip`, which keeps the work tree, releases the claim, and resumes nothing.
-  - The kill stays. An agent process that survives its headless child holds the session, and the relaunch then fails, as the `before` rows show. A live headless child with a recorded pid makes the resume wait instead.
+  - The kill stays. An agent process that survives its headless child holds the session, and the relaunch then fails, as the `before` rows show. A live headless child with a recorded pid and start time makes the resume wait instead.
 - known-limit: Windows can end the runtime before a late child registers, and that child then gets no cancel request. Its checkpoint stays `running`, with a charged attempt and no pid. `batch resume` waits only for a recorded pid, so it does not wait for that child. With no transcript, it stops the loop as `needs-owner` with reason `unverified-steps`. No run measured this case.
 - known-limit: the close makes one `taskkill` attempt per registered headless child, each bounded at 5 s. An attempt that fails or times out can leave its tree. On a loaded host, Windows can end the runtime before the last attempt, and the processes of a missed child can then stay.
 - known-limit: the run signal requests an asynchronous kill of a setup command or a `gh` call. A close can end the runtime before that kill completes.
-- known-limit: a `TerminateProcess` or a crash of the runtime can still leave agent processes (decision 4 of ADR 0028). `batch resume` then fails such a loop.
+- known-limit: a `TerminateProcess` or a crash of the runtime can still leave agent processes (decision 4 of ADR 0028). `batch resume` can then fail such a loop, as the `before` rows show.
 
 Not measured: a close of a `conhost.exe` or Windows Terminal window, and a second Ctrl+Break on a real console. Also not measured: a real agent CLI, a loaded host, and an event during a child spawn, a setup command, or a batch wait. No run sent an event during an audit consolidation or an issue creation. The Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)) holds these cases.
 
@@ -98,7 +98,7 @@ Also not measured: a console event sent to an active `batch resume` or `batch au
 
 1. **No close handler for a batch.** Rejected. The old code left agent processes, and `batch resume` failed loops.
 2. **A graceful cancel on a close.** Rejected. Windows ends the process a few seconds after a close, and a batch cancel waits up to 30 s.
-3. **`cancelOnSigInt` in the batch supervisor.** Rejected. The supervisor already holds both steps in its SIGINT listener. A second SIGINT of `cancelOnSigInt` exits at once. That changes a second Ctrl+C of a batch, which attempts to end the child trees and then writes the checkpoints.
+3. **`cancelOnSigInt` in the batch supervisor.** Rejected. The supervisor already holds both steps in its SIGINT listener. A second SIGINT of `cancelOnSigInt` runs its forced exit. That changes a second Ctrl+C of a batch, which attempts to end the child trees and then writes the checkpoints.
 4. **A resume that ends a leftover session holder.** Rejected. It ends a process that the resume did not start.
 5. **A hard kill at registration.** Rejected. It can end a late child before its first transcript write. The cooperative cancel gives the child the chance to write its transcript. A late child already got it after a second Ctrl+C before this decision.
 
