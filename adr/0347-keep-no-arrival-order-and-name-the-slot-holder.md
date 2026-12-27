@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0374](0374-drop-powershell-expressions-and-spaced-user-names-from-the-slot-holder-text.md). It replaces two parts of decision 2. The first is the value end of a PowerShell `$env:` assignment in a PowerShell script. The second is the white space end of a user name at the start of a script. Every other part stays in force.
 
 Partially supersedes [ADR 0039: Gate full-suite test runs with a machine-wide test slot](0039-machine-wide-test-slot.md) in parts of decisions 2 and 8, and [ADR 0104: Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md) in part of decision 3. The table below states each replaced part and the parts in force.
 
@@ -26,7 +28,7 @@ The default is one test slot for the machine (ADR 0046), and a turn bounds its w
 2. **Holder command.** The holder writes its command into its slot lock record, as the optional `command` field that `tryStateLock` writes. Stale-removal claims and other locks carry no such field. The text is one line with no control character, at most 200 characters plus `...`, with the present redaction of ADR 0017 and its amendments, which masks the value of a secret-named environment variable when it has 8 characters or more. The write also applies the two rules below. A waiter does not parse the stored text again: it applies only its own redaction, the one-line and control-character rules, and the limit.
    - **Inline assignments** keep the name only.
      - **Forms.** An inline assignment is `NAME=value` or `NAME+=value`, where NAME is `[A-Za-z_][A-Za-z0-9_]*`. The character before NAME is not a letter, a digit, `_`, `-`, or `.`. PowerShell `$env:NAME = value` with spaces around the `=` is also one.
-     - **Value end.** The value ends by the shell quoting rules, or at the next operator for cmd.exe `set`. When the end is in doubt, more text drops. In a vector argument that is not a shell script, no shell reads the text. An unquoted value there ends at the end of the argument. In a PowerShell script, the value of a `$env:` assignment ends with its statement.
+     - **Value end.** The value ends by the shell quoting rules, or at the next operator for cmd.exe `set`. When the end is in doubt, more text drops. In a vector argument that is not a shell script, no shell reads the text. An unquoted value there ends at the end of the argument.
      - **Built names.** A literal NAME directly before the `=` counts, whatever builds the text before it. So `env ${P}KEY=v9 npm test` loses `v9`. A name that ends in built text, as in `${P}=v9`, can keep its value. An assignment that a file or program code builds does not count, because the text alone cannot identify it.
      - **Outside the rule.** An option such as `--reporter=dot` or `-Dx.y=z` stays. A URL query or an MSBuild `/p:Name=value` can lose its value.
      - **Shell scripts.** The script of a known shell (`sh`, `bash`, `dash`, `zsh`, `ksh`, `cmd`, `powershell`, `pwsh`) is read as shell text. A script argument is the word after the command flag of a known shell, when only options of that shell stand between the two. An option is a flag, or a flag from a closed table with its one separate argument.
@@ -37,8 +39,7 @@ The default is one test slot for the machine (ADR 0046), and a turn bounds its w
      - **Several vector arguments.** Where PowerShell gets its script in several vector arguments, all that follows the first assignment drops. The values leave each vector argument before the join quotes it. See `docs/reference/test-slot.md` for limits.
    - **Home paths** become `~`.
      - **Shapes.** A home path is the home directory of the current user in either slash form and in the Git Bash drive form. The shapes `<drive>:\Users\<name>`, `/<drive>/Users/<name>`, `/Users/<name>`, and `/home/<name>` count too, 8.3 short names included. A shape with no drive letter counts only at the start of a path. A path outside these shapes does not count, because the text alone cannot identify it.
-     - **Name end.** In a vector argument that is not a shell script, `<name>` ends at the next slash of either kind or at the end of the argument. Inside quotes of a shell string or script, it ends at the next slash or at the matching closing quote. Unquoted there, it ends at the next slash, white space, quote, or one of `;`, `&`, `|`, `<`, `>`, `(`, `)`. An unquoted name that holds one of these is not valid shell text without an escape, so it does not count.
-     - **Script start.** Where a home path starts a script in quotes or a vector script, white space belongs to the name. The name ends at the next slash, the script quote, a line break, or one of `;`, `&`, `|`, `<`, `>`, `(`, `)`.
+     - **Name end.** In a vector argument that is not a shell script, `<name>` ends at the next slash or at the end of the argument. Either kind of slash counts. Inside quotes of a shell string or script, it ends at the next slash or at the matching closing quote. Unquoted there, it ends at the next slash, white space, quote, or one of `;`, `&`, `|`, `<`, `>`, `(`, `)`. An unquoted name that holds one of these is not valid shell text without an escape, so it does not count.
      - **Limits.** The replacement for a vector argument runs before the join quotes it. See `docs/reference/test-slot.md` for limits.
 3. **Exit 75 report.** Each caller that reports a missed slot names the measured wait and the holder that the wait last saw, with its pid and, when the record holds one, its command: the wrapper error line, and the warn line and `slot-timeout` summary of `--test-cmd`. A record with no command gives the pid only. An unreadable record says so. A wait that saw no holder says so. With several held slots, the report names the lowest index and counts the others. The holder comes from the reads that the polls already make, so the report adds no lock, process, read, or wait.
 4. **Unchanged.** The default of one slot, the wait bound, the exit code, and the role prompts.
@@ -67,6 +68,7 @@ Andro Marces
 - [Issue #2611](https://github.com/andromarces/agent-loops/issues/2611)
 - [Pull request #2628](https://github.com/andromarces/agent-loops/pull/2628)
 - Partially supersedes [ADR 0039](0039-machine-wide-test-slot.md) and [ADR 0104](0104-accept-a-test-slot-command-as-an-argument-vector.md)
+- Partially superseded by [ADR 0374](0374-drop-powershell-expressions-and-spaced-user-names-from-the-slot-holder-text.md)
 - [ADR 0017: Run a test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md)
 - [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md)
