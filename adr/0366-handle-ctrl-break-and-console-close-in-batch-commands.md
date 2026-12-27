@@ -39,7 +39,7 @@ On Windows, `batch start`, `batch resume`, and `batch audit` registered no liste
 
 ## Probe (2026-12-26)
 
-UTC date. GitHub Actions `windows-latest`, image `windows-2025-vs2026`, Windows 10.0.26100, Node v26.15.1, git 2.56.1.windows.2, PowerShell 7.6.11 and 5.1.26100.34029. "Before" is commit cdb85944. "After" is commit 8e9dff2a. Its `src` differs from the `src` of this change in one comment only, so the measured behavior code is the same. The record is [run 52019798673](https://github.com/andromarces/agent-loops/actions/runs/52019798673).
+UTC date. GitHub Actions `windows-latest`, image `windows-2025-vs2026`, Windows 10.0.26100, Node v26.15.1, git 2.56.1.windows.2, PowerShell 7.6.11 and 5.1.26100.34029. "Before" is commit cdb85944. "After" is commit 8e9dff2a. Its `src` differs from that of this change only in one comment and two help lines, so the measured behavior code is the same. The record is [run 52019798673](https://github.com/andromarces/agent-loops/actions/runs/52019798673).
 
 - The agent CLI and `gh` were fakes. Each agent started one tool process and then hung. The repository had a local `origin`.
 - A batch held three task items in three loops: one `review-only` and two `work-first`. The worker of the third item left an uncommitted file. An audit held two reviewers.
