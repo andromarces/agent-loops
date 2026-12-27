@@ -1,11 +1,12 @@
 import { expect, test, vi } from "vite-plus/test";
 import { runAgy } from "../../src/agents/agy.mjs";
-import { exec } from "../../src/lib/exec.mjs";
+import { exec, ExecError } from "../../src/lib/exec.mjs";
 import { logWarn } from "../../src/lib/log.mjs";
 
-vi.mock("../../src/lib/exec.mjs", () => ({
-  exec: vi.fn(),
-}));
+vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, exec: vi.fn() };
+});
 vi.mock("../../src/lib/log.mjs", () => ({
   logWarn: vi.fn(),
 }));
@@ -506,4 +507,340 @@ test("agy leaves contextTokens unset from result usage", async () => {
   await runAgy(state, "p", { cwd: "/dir" });
 
   expect(state.contextTokens).toBeUndefined();
+});
+const BOUNDED_OUTPUT_BYTES = 300 * 1024;
+const AGY_FILLER = "AGY-STDOUT-FILLER-2714";
+const AGY_STDERR_FILLER = "AGY-STDERR-FILLER-2714";
+const AGY_NO_DETAIL = "no Antigravity error in the output";
+
+const agyLargeStdout = (overrides = {}) =>
+  JSON.stringify({
+    conversation_id: "conv-bounded",
+    status: "ERROR",
+    response: AGY_FILLER + "x".repeat(BOUNDED_OUTPUT_BYTES),
+    error: "backend request failed",
+    ...overrides,
+  });
+
+const boundedAgyFailure = (overrides = {}) =>
+  new ExecError("agy exited with code 1.\n\nfull stream", {
+    command: "agy",
+    exitCode: 1,
+    stdout: "",
+    stderr: "",
+    ...overrides,
+  });
+
+const runFailedAgy = async (failure, options = {}) => {
+  vi.mocked(exec).mockRejectedValueOnce(failure);
+  return runAgy(agyState(), "p", { cwd: "/dir", ...options }).catch((e) => e);
+};
+
+// Usefulness: verifies the base acceptance for 300 KB stdout, a gap no other Antigravity adapter test covers.
+test("agy bounds a failed turn with 300 KB of stdout and keeps the terminal error", async () => {
+  const stdout = agyLargeStdout();
+  const failure = boundedAgyFailure({ stdout });
+
+  const caught = await runFailedAgy(failure);
+
+  expect(caught).toBe(failure);
+  expect(caught.message).toContain("agy exited with code 1:");
+  expect(caught.message).toContain("backend request failed");
+  expect(caught.message).toContain(`${Buffer.byteLength(stdout)} stdout bytes, 0 stderr bytes`);
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.message).not.toContain(AGY_FILLER);
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe("");
+  expect(caught.refusedModel).toBeUndefined();
+});
+
+// Usefulness: verifies 300 KB stderr yields a bounded error, which no other test checks for Antigravity.
+test("agy bounds a failed turn with 300 KB of stderr", async () => {
+  const stderr = `${AGY_STDERR_FILLER}${"s".repeat(BOUNDED_OUTPUT_BYTES)}\nerror: invalid credentials\n`;
+  const failure = boundedAgyFailure({ stderr });
+
+  const caught = await runFailedAgy(failure);
+
+  expect(caught.message).toContain("agy exited with code 1: error: invalid credentials");
+  expect(caught.message).toContain(`${Buffer.byteLength(stderr)} stderr bytes`);
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.message).not.toContain(AGY_STDERR_FILLER);
+  expect(caught.stdout).toBe("");
+  expect(caught.stderr).toBe(stderr);
+});
+
+// Usefulness: verifies the AGY_ERROR short_error wins over stdout error text and stderr, which precedence tests require.
+test("agy uses the terminal AGY_ERROR short_error before other error text", async () => {
+  const stdout = agyLargeStdout({ error: "stdout error text" });
+  const stderr = `error: stderr fallback\n${agyErrorLine("UNAVAILABLE (code 503): provider busy")}\n`;
+  const caught = await runFailedAgy(boundedAgyFailure({ stdout, stderr }));
+
+  expect(caught.message).toContain("agy exited with code 1:");
+  expect(caught.message).toContain("UNAVAILABLE (code 503): provider busy");
+  expect(caught.message).not.toContain("stdout error text");
+  expect(caught.message).not.toContain("stderr fallback");
+  expect(caught.message).not.toContain("AGY_ERROR:");
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.message).not.toContain(AGY_FILLER);
+});
+
+// Usefulness: verifies the last complete AGY_ERROR line supplies the detail, which the earlier-line test does not prove.
+test("agy uses the last complete AGY_ERROR short_error", async () => {
+  const stderr = `${agyErrorLine("earlier short error")}\n${agyErrorLine("later short error")}\n`;
+
+  const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
+
+  expect(caught.message).toContain("later short error");
+  expect(caught.message).not.toContain("earlier short error");
+});
+
+// Usefulness: verifies a truncated final AGY_ERROR line keeps the earlier payload, which the capacity test only covers for marking.
+test("agy keeps an earlier short_error before a truncated AGY_ERROR line", async () => {
+  const stderr = `${agyErrorLine("earlier short error")}\nAGY_ERROR: {"short_error":"trunc`;
+
+  const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
+
+  expect(caught.message).toContain("earlier short error");
+  expect(caught.message).not.toContain("trunc");
+});
+
+// Usefulness: verifies stderr selection, skipping raw AGY_ERROR lines and reading a flag error above usage.
+test.each([
+  ["an error label", "notice: other\nerror: Invalid credentials\n", "error: Invalid credentials"],
+  ["no error label", "notice: other\nconversation not found\n", "conversation not found"],
+  [
+    "a flag error above usage",
+    "flags provided but not defined: -unknown\nUsage of agy:\n  --model string\n  usage Show quota\n",
+    "flags provided but not defined: -unknown",
+  ],
+  ["only a raw AGY_ERROR line", 'AGY_ERROR: {"other":1}\n', AGY_NO_DETAIL],
+])("agy reads the stderr terminal line from %s", async (_name, stderr, expected) => {
+  const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
+
+  expect(caught.message).toContain(`agy exited with code 1: ${expected} `);
+  expect(caught.message).not.toContain("AGY_ERROR:");
+});
+
+// Usefulness: verifies the detail stops at the 500-character limit with ellipsis, which smaller messages do not prove.
+test("agy cuts terminal error text longer than 500 characters", async () => {
+  const stdout = agyLargeStdout({ error: "E".repeat(2000) });
+
+  const caught = await runFailedAgy(boundedAgyFailure({ stdout }));
+  const detail = caught.message.match(/^agy exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail).toBe(`${"E".repeat(497)}...`);
+  expect(detail).toHaveLength(500);
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.message).not.toContain(AGY_FILLER);
+});
+
+// Usefulness: verifies the response field never supplies error text and no terminal text names the fixed fallback.
+test("agy names the no-detail text when the output holds no terminal failure", async () => {
+  const stdout = JSON.stringify({
+    conversation_id: "conv-bounded",
+    status: "ERROR",
+    response: AGY_FILLER + "x".repeat(BOUNDED_OUTPUT_BYTES),
+    finished_reason: "error",
+  });
+
+  const caught = await runFailedAgy(boundedAgyFailure({ stdout }));
+
+  expect(caught.message).toBe(
+    `agy exited with code 1: ${AGY_NO_DETAIL} (${Buffer.byteLength(stdout)} stdout bytes, 0 stderr bytes)`,
+  );
+  expect(caught.message).not.toContain(AGY_FILLER);
+});
+
+// Usefulness: verifies malformed payload fields never throw or hide the original error, which a happy-path test cannot.
+test.each([
+  ["a number short_error", { error: 42 }, 'AGY_ERROR: {"short_error":42}', AGY_NO_DETAIL],
+  [
+    "an object short_error",
+    { error: { x: 1 } },
+    'AGY_ERROR: {"short_error":{"x":1}}',
+    AGY_NO_DETAIL,
+  ],
+  ["a null short_error", { error: null }, 'AGY_ERROR: {"short_error":null}', AGY_NO_DETAIL],
+  [
+    "a mixed array short_error",
+    { error: ["x"] },
+    'AGY_ERROR: {"short_error":["a",2]}',
+    AGY_NO_DETAIL,
+  ],
+  [
+    "a parsed null payload",
+    { error: "stdout error after null" },
+    "AGY_ERROR: null\n",
+    "stdout error after null",
+  ],
+  [
+    "a primitive payload",
+    { error: "stdout error after text" },
+    'AGY_ERROR: "text"\n',
+    "stdout error after text",
+  ],
+  [
+    "a truncated payload",
+    { error: "stdout error after truncation" },
+    'AGY_ERROR: {"short_error":',
+    "stdout error after truncation",
+  ],
+])("agy ignores malformed payload fields: %s", async (_name, fields, stderr, expected) => {
+  const stdout = JSON.stringify({ conversation_id: "conv-bounded", ...fields });
+  const failure = boundedAgyFailure({ stdout, stderr });
+
+  const caught = await runFailedAgy(failure);
+
+  expect(caught).toBe(failure);
+  expect(caught.message).toContain(`agy exited with code 1: ${expected} `);
+  expect(caught.message).not.toContain("[object Object]");
+  expect(caught.message).not.toContain("undefined");
+  expect(caught.message).not.toContain("AGY_ERROR:");
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe(stderr);
+});
+
+// Usefulness: verifies a timeout, cancel, signal, overflow, or start failure reports its cause alone, hiding 300 KB output.
+test.each([
+  ["a timeout", { timedOut: true, exitCode: undefined }, "agy timed out after 30 seconds."],
+  ["a cancel", { isCanceled: true, exitCode: undefined }, "agy was canceled."],
+  [
+    "a signal",
+    { isTerminated: true, signal: "SIGTERM", exitCode: undefined },
+    "agy was killed by SIGTERM.",
+  ],
+  [
+    "an overflow",
+    { isMaxBuffer: true, exitCode: 0 },
+    "agy output exceeded the buffer limit and was cut.",
+  ],
+  ["a start failure", { exitCode: undefined }, "agy failed to start."],
+])("agy reports only the cause for %s with 300 KB of output", async (_name, flags, expected) => {
+  const stdout = agyLargeStdout();
+  const stderr = `${AGY_STDERR_FILLER}${"s".repeat(BOUNDED_OUTPUT_BYTES)}`;
+
+  const caught = await runFailedAgy(boundedAgyFailure({ stdout, stderr, ...flags }), {
+    timeout: 30,
+  });
+
+  expect(caught.message).toBe(expected);
+  expect(caught.message).not.toContain(AGY_FILLER);
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe(stderr);
+});
+
+// Usefulness: verifies a secret crossing the 500-character cut is redacted first, so no prefix leaks.
+test("agy redacts a secret that crosses the 500-character cut", async () => {
+  const value = "SYNTHETIC-AGY-VALUE-2714";
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
+  try {
+    const stdout = agyLargeStdout({ error: `${"x".repeat(487)}${value} tail` });
+
+    const caught = await runFailedAgy(boundedAgyFailure({ stdout }));
+
+    expect(caught.message).toContain("x".repeat(400));
+    expect(caught.message).not.toContain(value);
+    expect(caught.message).not.toContain(value.slice(0, 6));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies local paths become [path] in Antigravity terminal text, which no existing agy test checks.
+test("agy replaces local paths in terminal text", async () => {
+  for (const [text, expected] of [
+    [
+      "cannot read /home/user/project/a.json because access is denied",
+      "cannot read [path] because access is denied",
+    ],
+    ["open /opt/example/lib/index.js failed", "open [path] failed"],
+    ["open ~/x/y now", "open [path] now"],
+    ["open file:///home/user/a.js:3 failed", "open [path] failed"],
+  ]) {
+    const stdout = agyLargeStdout({ error: text });
+
+    const caught = await runFailedAgy(boundedAgyFailure({ stdout }));
+
+    expect(caught.message).toContain(`agy exited with code 1: ${expected} `);
+  }
+});
+
+// Usefulness: verifies a non-ExecError keeps its message, so only the exec failure message is bounded.
+test("agy leaves a non-ExecError message unchanged", async () => {
+  const stdout = agyLargeStdout();
+  const failure = Object.assign(new Error("custom agy failure\n\nstream"), {
+    stdout,
+    stderr: "stderr text",
+  });
+
+  const caught = await runFailedAgy(failure);
+
+  expect(caught).toBe(failure);
+  expect(caught.message).toBe("custom agy failure\n\nstream");
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe("stderr text");
+});
+
+// Usefulness: verifies a capacity ExecError keeps its transient mark while the message is bounded.
+test("agy keeps the capacity mark on a bounded ExecError", async () => {
+  const stdout = JSON.stringify({
+    conversation_id: "conv-cap",
+    status: "ERROR",
+    response: "",
+    error: "The model API is currently overloaded.",
+  });
+  const stderr = `error: The model API is currently overloaded.\n${agyCapacityLine}\n`;
+  const failure = new ExecError("agy exited with code 3.\n\nfull stream", {
+    command: "agy",
+    exitCode: 3,
+    stdout,
+    stderr,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(failure);
+
+  const caught = await runAgy(agyState(), "p", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught).toBe(failure);
+  expect(caught.transient).toBe("capacity");
+  expect(caught.quotaExhausted).toBeUndefined();
+  expect(caught.refusedModel).toBeUndefined();
+  expect(caught.message).toContain("agy exited with code 3:");
+  expect(caught.message).toContain(
+    "UNAVAILABLE (code 529): The model API is currently overloaded.",
+  );
+  expect(caught.message).not.toContain("AGY_ERROR:");
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe(stderr);
+});
+
+// Usefulness: verifies a quota ExecError keeps its quota mark while the message is bounded.
+test("agy keeps the quota mark on a bounded ExecError", async () => {
+  const stdout = JSON.stringify({
+    conversation_id: "conv-quota",
+    status: "ERROR",
+    response: "",
+    error: "quota",
+  });
+  const stderr = `${quotaLine()}\n`;
+  const failure = new ExecError("agy exited with code 3.\n\nfull stream", {
+    command: "agy",
+    exitCode: 3,
+    stdout,
+    stderr,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(failure);
+
+  const caught = await runAgy(agyState(), "p", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught).toBe(failure);
+  expect(caught.quotaExhausted).toBe(true);
+  expect(caught.transient).toBeUndefined();
+  expect(caught.refusedModel).toBeUndefined();
+  expect(caught.message).toContain("agy exited with code 3:");
+  expect(caught.message).toContain("RESOURCE_EXHAUSTED (code 429)");
+  expect(caught.message).not.toContain("AGY_ERROR:");
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe(stderr);
 });

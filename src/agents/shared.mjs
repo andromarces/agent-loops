@@ -3,6 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { execFailureCause } from "../lib/exec.mjs";
 import { oneLine } from "../lib/error-message.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
 import { hasExactReportRecordAttempt, hasReportRecordAttempt } from "../lib/report-record.mjs";
 
 // A model id has no whitespace or control character, so a sentence or a blank is not one.
@@ -367,6 +368,51 @@ export function singleSessionId(values) {
   const ids = new Set(values.map((value) => asSessionId(value) ?? null));
   if (ids.size !== 1) return undefined;
   return [...ids][0] || undefined;
+}
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const PATH_START =
+  "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
+const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
+const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
+
+// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
+/**
+ * Redacts secret-named environment values in terminal text, then replaces local paths with `[path]`.
+ * @param {string} text terminal error text
+ * @param {string[]} roots local roots that can hold a space
+ */
+export function cleanTerminalText(text, roots) {
+  let out = redactEnvSecrets(text);
+  out = out.replace(QUOTED_PATH, "$1[path]$1");
+  const spaced = roots.filter((root) => /[\s"'`]/.test(root)).sort((a, b) => b.length - a.length);
+  for (const root of spaced) {
+    const body = root
+      .split(/[\\/]+/)
+      .map(escapeRegExp)
+      .join("[\\\\/]{1,2}");
+    out = out.replace(new RegExp(body + "(?![\\w-])[^\\s\"'`]*", "gi"), () => "[path]");
+  }
+  return out.replace(BARE_PATH, "[path]");
+}
+
+const ERROR_LABEL = /^(?:(?:[A-Za-z][\w-]*\s+)*error|flags? provided but not defined|fatal)\s*:/i;
+
+/**
+ * Returns the terminal error line of `stderr`: the last non-blank line that opens with an error
+ * label, else the last non-blank line. A line that `ignore` matches is skipped.
+ * @param {unknown} stderr raw stderr text
+ * @param {(line: string) => boolean} [ignore] true for a line to skip
+ */
+export function terminalStderrLine(stderr, ignore = () => false) {
+  const lines = (typeof stderr === "string" ? stderr : "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !ignore(line));
+  return lines.findLast((line) => ERROR_LABEL.test(line)) ?? lines.at(-1) ?? "";
 }
 
 /**

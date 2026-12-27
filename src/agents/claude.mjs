@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   isJsonObject,
   parseJson,
@@ -15,13 +15,19 @@ import { logWarn } from "../lib/log.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
   asSessionId,
+  boundedDetail,
+  byteLength,
   CAPACITY_STATUS,
   assertResumedSession,
   childRan,
+  cleanTerminalText,
+  DETAIL_LIMIT,
+  failureMessage as sharedFailureMessage,
   recordResolvedModel,
   failedWithLine,
   flagMissingSession,
   isModelId,
+  isNonEmptyString,
   keepFailedSessionId,
   markCapacityFailure,
   readSessionHead,
@@ -29,6 +35,7 @@ import {
   requireHeldUnconfirmedSession,
   setUsageOrDelete,
   singleSessionId,
+  terminalStderrLine,
   turnExecOptions,
 } from "./shared.mjs";
 
@@ -82,6 +89,17 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
 // Claude Code 2.1.316 writes `api_error_status: 529` on the result event of a provider overload.
 // The `result` text carries an environment suffix, so only the structured status is matched.
 /**
+ * Returns the last complete `result` event of a failed turn's stdout, or undefined. A truncated
+ * tail loses only the events it cut, so an earlier result stays decisive.
+ * @param {unknown} stdout failed turn output, a JSON array or object, possibly truncated
+ */
+function terminalResultEvent(stdout) {
+  return parseJsonObjects(stdout ?? "")
+    .filter(isJsonObject)
+    .findLast((event) => event.type === "result");
+}
+
+/**
  * Marks a failed turn whose terminal failure is a provider overload. The terminal failure is the
  * last `result` event of the output, so an earlier overload followed by another cause is never
  * marked. A truncated tail loses only the events it cut, so an earlier result stays decisive.
@@ -89,12 +107,59 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
  * @param {string} stdout the failed turn's output, a JSON array or object, possibly truncated
  */
 function flagCapacityFailure(err, stdout) {
-  const terminal = parseJsonObjects(stdout ?? "")
-    .filter(isJsonObject)
-    .findLast((event) => event.type === "result");
+  const terminal = terminalResultEvent(stdout);
   if (terminal?.is_error === true && terminal.api_error_status === CAPACITY_STATUS) {
     markCapacityFailure(err);
   }
+}
+
+const NO_DETAIL = "no Claude error event in the output";
+
+/**
+ * Returns the terminal error text of one result event, or an empty string. Only an error result
+ * contributes text: its `result`, the string entries of its `errors` array, or an error-naming
+ * `subtype`.
+ * @param {unknown} event the last complete result event
+ */
+function resultErrorDetail(event) {
+  if (event?.is_error !== true) return "";
+  if (isNonEmptyString(event.result)) return event.result;
+  if (Array.isArray(event.errors)) {
+    const errors = event.errors.filter(isNonEmptyString);
+    if (errors.length > 0) return errors.join("\n");
+  }
+  if (isNonEmptyString(event.subtype) && /error/i.test(event.subtype)) return event.subtype;
+  return "";
+}
+
+function claudeRoots(cwd) {
+  const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  return [cwd, homedir(), resolve(cwd ?? process.cwd(), configDir)].filter(
+    (root) => typeof root === "string" && root !== "",
+  );
+}
+
+/**
+ * Builds the message for a failed turn from the last complete error result event, else the
+ * terminal stderr error line, else fixed text. Redaction and path replacement run before the cut.
+ * @param {unknown} err the error `exec` threw
+ * @param {number | undefined} timeout timeout of the turn
+ * @param {string | undefined} cwd role cwd
+ */
+function failureMessage(err, timeout, cwd) {
+  const detail =
+    resultErrorDetail(terminalResultEvent(err?.stdout)) || terminalStderrLine(err?.stderr);
+  const cleaned = cleanTerminalText(detail || NO_DETAIL, claudeRoots(cwd));
+  const stdoutBytes = byteLength(err?.stdout);
+  const stderrBytes = byteLength(err?.stderr);
+  return sharedFailureMessage({
+    agent: "claude",
+    err,
+    timeout,
+    detail: boundedDetail(cleaned, DETAIL_LIMIT),
+    noDetail: NO_DETAIL,
+    note: ` (${stdoutBytes} stdout bytes, ${stderrBytes} stderr bytes)`,
+  });
 }
 
 // Claude Code prints exactly this on stderr, exit 1, when `--session-id` names an existing session.
@@ -258,6 +323,9 @@ export async function runClaude(state, prompt, options = {}) {
     }
     flagMissingSession(err, requestedSessionId, missingSession);
     flagCapacityFailure(err, err?.stdout);
+    if (err instanceof Error && err.name === "ExecError") {
+      err.message = failureMessage(err, options.timeout, cwd);
+    }
     throw err;
   }
   let parsed;

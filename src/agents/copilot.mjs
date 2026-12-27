@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
-import { redactEnvSecrets } from "../lib/redact.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
   asSessionId,
@@ -13,6 +12,7 @@ import {
   boundedDetail,
   byteLength,
   childRan,
+  cleanTerminalText,
   closingText,
   DETAIL_LIMIT,
   failureMessage as sharedFailureMessage,
@@ -113,30 +113,6 @@ function terminalErrorEvent(events) {
 function terminalErrorMessage(events) {
   const message = terminalErrorEvent(events)?.data?.message;
   return typeof message === "string" ? message : "";
-}
-
-function escapeRegExp(text) {
-  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-const PATH_START =
-  "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
-const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
-const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
-
-// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
-function cleanTerminalText(text, roots) {
-  let out = redactEnvSecrets(text);
-  out = out.replace(QUOTED_PATH, "$1[path]$1");
-  const spaced = roots.filter((root) => /[\s"'`]/.test(root)).sort((a, b) => b.length - a.length);
-  for (const root of spaced) {
-    const body = root
-      .split(/[\\/]+/)
-      .map(escapeRegExp)
-      .join("[\\\\/]{1,2}");
-    out = out.replace(new RegExp(body + "(?![\\w-])[^\\s\"'`]*", "gi"), () => "[path]");
-  }
-  return out.replace(BARE_PATH, "[path]");
 }
 
 /**

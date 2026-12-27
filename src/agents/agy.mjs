@@ -1,13 +1,21 @@
-import { parseJson, tryParseJson } from "../lib/json.mjs";
+import { homedir } from "node:os";
+import { isJsonObject, parseJson, tryParseJson } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
 import {
   asSessionId,
+  boundedDetail,
+  byteLength,
+  cleanTerminalText,
+  DETAIL_LIMIT,
+  failureMessage as sharedFailureMessage,
+  isNonEmptyString,
   keepFailedSessionId,
   markCapacityFailure,
   markQuotaExhausted,
   reportText,
   setMainLoopUsage,
+  terminalStderrLine,
   turnExecOptions,
 } from "./shared.mjs";
 
@@ -19,14 +27,12 @@ const AGY_ERROR_PREFIX = "AGY_ERROR: ";
 const CAPACITY_SHORT_ERROR = /^(?:[A-Z_]+ )?\(code 529\): /;
 
 /**
- * Marks a failed turn whose terminal failure is an exhausted quota or a provider capacity reply.
- * The terminal failure is the last complete `AGY_ERROR` line, so an earlier failure followed by
- * another cause is never marked. A truncated or malformed line is dropped, so an earlier line stays
- * decisive. The quota check comes first, so one turn never gets both marks.
- * @param {unknown} err the error `exec` threw
+ * Returns the payload of the last complete `AGY_ERROR` line, or undefined. A line that does not
+ * parse is dropped, and a literal JSON `null` is a payload. A truncated tail keeps an earlier line.
+ * @param {unknown} stderr the failed turn's stderr text
  */
-function flagTerminalFailure(err) {
-  const payloads = String(err?.stderr ?? "")
+function terminalAgyPayload(stderr) {
+  const payloads = String(stderr ?? "")
     .split(/\r?\n/)
     .filter((line) => line.startsWith(AGY_ERROR_PREFIX))
     .flatMap((line) => {
@@ -36,7 +42,18 @@ function flagTerminalFailure(err) {
       // not parse is dropped, so an earlier capacity line never becomes decisive.
       return payload === null && text.trim() !== "null" ? [] : [payload];
     });
-  const terminal = payloads.at(-1);
+  return payloads.at(-1);
+}
+
+/**
+ * Marks a failed turn whose terminal failure is an exhausted quota or a provider capacity reply.
+ * The terminal failure is the last complete `AGY_ERROR` line, so an earlier failure followed by
+ * another cause is never marked. A truncated or malformed line is dropped, so an earlier line stays
+ * decisive. The quota check comes first, so one turn never gets both marks.
+ * @param {unknown} err the error `exec` threw
+ */
+function flagTerminalFailure(err) {
+  const terminal = terminalAgyPayload(err?.stderr);
   const shortError = terminal?.short_error;
   if (terminal?.status === "RESOURCE_EXHAUSTED" && terminal.retryable === false) {
     markQuotaExhausted(err);
@@ -45,13 +62,52 @@ function flagTerminalFailure(err) {
   }
 }
 
+const NO_DETAIL = "no Antigravity error in the output";
+const AGY_ERROR_LINE = /^AGY_ERROR\s*:/;
+
+function resultErrorField(stdout) {
+  const result = tryParseJson(stdout ?? "");
+  return isJsonObject(result) && isNonEmptyString(result.error) ? result.error : "";
+}
+
+/**
+ * Builds the message for a failed turn from the terminal `AGY_ERROR` `short_error`, the stdout
+ * result `error` field, the terminal stderr line, or fixed text. Redaction and path replacement
+ * run before the cut.
+ * @param {unknown} err the error `exec` threw
+ * @param {number | undefined} timeout timeout of the turn
+ * @param {string | undefined} cwd role cwd
+ */
+function failureMessage(err, timeout, cwd) {
+  const terminal = terminalAgyPayload(err?.stderr);
+  const shortError =
+    isJsonObject(terminal) && isNonEmptyString(terminal.short_error) ? terminal.short_error : "";
+  const detail =
+    shortError ||
+    resultErrorField(err?.stdout) ||
+    terminalStderrLine(err?.stderr, (line) => AGY_ERROR_LINE.test(line)) ||
+    NO_DETAIL;
+  const roots = [cwd, homedir()].filter((root) => typeof root === "string" && root !== "");
+  const cleaned = cleanTerminalText(detail, roots);
+  const stdoutBytes = byteLength(err?.stdout);
+  const stderrBytes = byteLength(err?.stderr);
+  return sharedFailureMessage({
+    agent: "agy",
+    err,
+    timeout,
+    detail: boundedDetail(cleaned, DETAIL_LIMIT),
+    noDetail: NO_DETAIL,
+    note: ` (${stdoutBytes} stdout bytes, ${stderrBytes} stderr bytes)`,
+  });
+}
+
 /**
  * Runs one Antigravity turn and stores the returned conversation id on `state`.
  * Clears `state.conversationReplaced` before the turn. A resumed turn that returns a different
  * conversation id sets it, because that conversation never received the role preamble.
  */
 export async function runAgy(state, prompt, options = {}) {
-  const { readOnly } = options;
+  const { cwd, readOnly } = options;
   // --input-format text reads the prompt from stdin; -p is omitted because it consumes the next arg as the prompt value.
   const args = ["--input-format", "text", "--output-format", "json"];
 
@@ -81,6 +137,9 @@ export async function runAgy(state, prompt, options = {}) {
     // first turn; keepFailedSessionId never replaces an id already on the state.
     keepFailedSessionId(state, tryParseJson(err?.stdout ?? "")?.conversation_id);
     flagTerminalFailure(err);
+    if (err instanceof Error && err.name === "ExecError") {
+      err.message = failureMessage(err, options.timeout, cwd);
+    }
     throw err;
   }
   const result = parseJson(stdout, "Antigravity CLI");
