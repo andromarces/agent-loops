@@ -83,7 +83,7 @@ vi.mock("../../src/lib/process-identity.mjs", async (importOriginal) => {
     ...actual,
     ownerAlive: async (...args) => {
       const alive = await actual.ownerAlive(...args);
-      await ownerCheckHook.current?.();
+      await ownerCheckHook.current?.(...args);
       return alive;
     },
   };
@@ -3432,6 +3432,209 @@ test("a claim that another process takes during the owner check stays", async ()
     };
     expect(await releaseOwnClaim(runsRoot, prepared.repoKey, 1, prepared.id)).toBe(false);
     expect(await readFile(claimFile, "utf8")).toBe(claimText(process.ppid));
+  } finally {
+    ownerCheckHook.current = null;
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a stored peer stop wins over each decision answer write. Not redundant: no other case changes the loop during a decision answer.
+test.each([
+  { name: "resume", option: "resume" },
+  { name: "abandon", option: "abandon" },
+  { name: "skip", option: "skip" },
+  { name: "no decision", option: null },
+])("a peer stop during the decision poll with $name stays stored", async ({ option }) => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: first.spawn, installSignal: false },
+    });
+    const reason = "a waiting state";
+    const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+    if (option !== null) {
+      await createDecision({
+        runsRoot,
+        batchId: prepared.id,
+        id: decisionId,
+        issue: 1,
+        attempt: 1,
+        reason,
+        evidence: reason,
+        options: [
+          { key: "resume", label: "Resume the loop after the owner resolves the state" },
+          { key: "abandon", label: "Stop the loop as failed and keep its work tree" },
+          { key: "skip", label: "Stop the loop as skipped and keep its work tree" },
+        ],
+        recommended: "resume",
+      });
+    }
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "needs-owner",
+      reason,
+      decision: option === null ? null : decisionId,
+      decisionAnswer: null,
+      attempts: 1,
+      pid: option === null ? null : process.pid,
+      startTime: null,
+    }));
+    if (option !== null) {
+      const answered = await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId,
+        option,
+      });
+      expect(answered.ok).toBe(true);
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        pid: null,
+        startTime: null,
+      }));
+    }
+    expect(
+      (
+        await acquireClaim(runsRoot, prepared.repoKey, 1, {
+          batchId: prepared.id,
+          pid: DEAD_PID,
+          startTime: null,
+        })
+      ).acquired,
+    ).toBe(true);
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "waiting",
+      pauseReason: null,
+      completionNotified: false,
+    }));
+    let saved = null;
+    lockHook.current = async (file, options, original) => {
+      if (saved !== null || !String(file).endsWith("issue-1.resume.lock")) {
+        return original(file, options);
+      }
+      lockHook.current = null;
+      await peerStop(prepared, runsRoot);
+      saved = await readLoop(runsRoot, prepared.id, 1);
+      return original(file, options);
+    };
+    const resumedChild = childDouble();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(saved).not.toBeNull();
+    expect(await readLoop(runsRoot, prepared.id, 1)).toEqual(saved);
+    expect(resumedChild.calls).toHaveLength(0);
+    expect(await claimOwner({ runsRoot, prepared })).toBe(prepared.id);
+  } finally {
+    lockHook.current = null;
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an unreadable process identity keeps a stored peer stop. Not redundant: the other recover cases have no peer stop.
+test("a peer stop during an unreadable process identity stays stored", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const notices = [];
+  let saved = null;
+  let probed = false;
+  try {
+    await interruptedRun({ prepared, runsRoot, child: childDouble({ hold: true }) });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "running",
+      attempts: 1,
+      pid: process.ppid,
+      startTime: null,
+    }));
+    const resumedChild = childDouble();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: async (event) => {
+          notices.push(event.kind);
+          return { spawned: false, ok: true };
+        },
+        spawn: resumedChild.spawn,
+        installSignal: false,
+        processStartTime: async (pid) => {
+          if (probed || pid !== process.ppid) return null;
+          probed = true;
+          await peerStop(prepared, runsRoot);
+          saved = await readLoop(runsRoot, prepared.id, 1);
+          return null;
+        },
+      },
+    });
+    expect(saved).not.toBeNull();
+    expect(await readLoop(runsRoot, prepared.id, 1)).toEqual(saved);
+    expect(resumedChild.calls).toHaveLength(0);
+    expect(notices).not.toContain("decision");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a stored peer stop blocks a task replacement manifest write. Not redundant: the other request cases have no peer stop.
+test("a peer stop before a task replacement stays stored", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  let saved = null;
+  try {
+    await interruptedRun({ prepared, runsRoot, child: childDouble({ hold: true }) });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "interrupted",
+      attempts: 1,
+      pid: DEAD_PID,
+      startTime: null,
+    }));
+    const before = await readManifest(runsRoot, prepared.id);
+    const beforeText = before.items.find((item) => item.key === 1).taskText;
+    await requestControl(prepared, runsRoot, replacement());
+    ownerCheckHook.current = async (owner, cache) => {
+      if (owner?.pid !== DEAD_PID || cache !== undefined) return;
+      ownerCheckHook.current = null;
+      await peerStop(prepared, runsRoot);
+      saved = await readLoop(runsRoot, prepared.id, 1);
+    };
+    const resumedChild = childDouble();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(saved).not.toBeNull();
+    expect(await readLoop(runsRoot, prepared.id, 1)).toEqual(saved);
+    expect(resumedChild.calls).toHaveLength(0);
+    const after = await readManifest(runsRoot, prepared.id);
+    expect(after.items.find((item) => item.key === 1).taskText).toBe(beforeText);
+    await expect(stat(batchPaths(runsRoot).control(prepared.id, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     ownerCheckHook.current = null;
     await cleanupRepo();

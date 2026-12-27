@@ -637,12 +637,12 @@ const decisionOptions = (decision) => decision.options.map((option) => option.ke
 export function createOwnerDecisions({
   runsRoot,
   batchId,
-  repoKey,
   base,
   pending,
   changeLoop,
   notify,
   loopOf,
+  releaseOwnClaim = async () => false,
 }) {
   /**
    * Moves one loop to `needs-owner` with its pending decision and releases its slot. A later stop
@@ -797,9 +797,11 @@ export function createOwnerDecisions({
   /**
    * Applies the recorded answer of one pending decision. `resume` queues the loop and `abandon` or
    * `skip` ends it as terminal and releases its claim. A live loop, a missing or malformed record,
-   * and an unknown option leave the loop pending.
+   * and an unknown option leave the loop pending. A stop that another process stored during the
+   * read stays, and the loop leaves the pending set with its claim unchanged.
    */
   const applyDecisionAnswer = async (issue, current) => {
+    const stopped = () => loopOf(issue)?.status === "stopped";
     if (
       current.pid != null &&
       (await ownerAlive({ pid: current.pid, startTime: current.startTime }))
@@ -810,8 +812,9 @@ export function createOwnerDecisions({
       await markNeedsOwner(issue, current.reason ?? "needs-owner", {
         evidence: current.reason ?? null,
         extra: { prUndeclared: current.prUndeclared ?? null },
+        preserveStopped: true,
       });
-      return { kind: "pending" };
+      return { kind: stopped() ? "terminal" : "pending" };
     }
     const decision = await readDecision(runsRoot, batchId, current.decision);
     if (decision === null || !decision.ok) {
@@ -832,12 +835,17 @@ export function createOwnerDecisions({
     if (answer === null) return { kind: "pending" };
     const option = answer.answer.option;
     if (option === "resume") {
-      await changeLoop(issue, {
-        status: "queued",
-        reason: null,
-        skipReason: null,
-        decisionAnswer: option,
-      });
+      await changeLoop(
+        issue,
+        {
+          status: "queued",
+          reason: null,
+          skipReason: null,
+          decisionAnswer: option,
+        },
+        { preserveStopped: true },
+      );
+      if (stopped()) return { kind: "terminal" };
       return { kind: "resume", loop: loopOf(issue) };
     }
     if (option === "abandon" || option === "skip") {
@@ -849,8 +857,9 @@ export function createOwnerDecisions({
               skipReason: null,
             }
           : { status: "skipped", skipReason: SKIP_REASON, reason: "the owner stopped the loop" };
-      await changeLoop(issue, { ...patch, decisionAnswer: option });
-      await releaseClaim(runsRoot, repoKey, issue, { batchId });
+      await changeLoop(issue, { ...patch, decisionAnswer: option }, { preserveStopped: true });
+      if (stopped()) return { kind: "terminal" };
+      await releaseOwnClaim(issue);
       return { kind: "terminal" };
     }
     logWarn(`issue ${issue}: decision ${current.decision} names an unknown option`);

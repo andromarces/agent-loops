@@ -1339,7 +1339,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
   };
 
-  const applyTaskRequest = async (issue, request, { relaunch = false, patch = {} } = {}) => {
+  const applyTaskRequest = async (
+    issue,
+    request,
+    { relaunch = false, patch = {}, preserveStopped = false } = {},
+  ) => {
+    const stopKept = () => loops.get(issue)?.status === "stopped";
     await applyTaskControl({
       runsRoot,
       manifest,
@@ -1349,7 +1354,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       initial: loops.get(issue) ?? null,
       relaunch,
       patch,
+      stopKept: preserveStopped ? stopKept : null,
     });
+    if (preserveStopped && stopKept()) {
+      waiting.delete(issue);
+      pendingDecisions.delete(issue);
+      remaining.delete(issue);
+      slots.delete(issue);
+      logWarn(`control request for item ${issue}: the loop is already stopped`);
+      return;
+    }
     if (relaunch && !interrupted && !hard) {
       waiting.delete(issue);
       pendingDecisions.delete(issue);
@@ -1368,7 +1382,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
       await applyStopRequest(issue, request, patch);
     } else {
-      await applyTaskRequest(issue, request, { relaunch, patch: ended ?? {} });
+      await applyTaskRequest(issue, request, {
+        relaunch,
+        patch: ended ?? {},
+        preserveStopped: true,
+      });
     }
   };
 
@@ -1612,15 +1630,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!controlsOnly && (interrupted || hard)) return true;
     const current = await readLoop(runsRoot, id, issue);
     if (current !== null) loops.set(issue, current);
-    if (
-      controlApplied.delete(issue) ||
-      pendingControlCleanup.has(issue) ||
-      pendingRequeue.has(issue)
-    ) {
-      return true;
-    }
-    if (current?.status !== "stopped") return false;
-    return stoppedHere.has(issue) ? true : "peer-stop";
+    const applied =
+      controlApplied.delete(issue) || pendingControlCleanup.has(issue) || pendingRequeue.has(issue);
+    const stopped = current?.status === "stopped";
+    if (stopped && !stoppedHere.has(issue)) return "peer-stop";
+    return applied || stopped;
   };
 
   const createWorkTree = deps.createWorkTree ?? createLoopWorkTree;
@@ -1661,12 +1675,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const { markNeedsOwner: recordNeedsOwner, applyDecisionAnswer } = createOwnerDecisions({
     runsRoot,
     batchId: id,
-    repoKey: prepared.repoKey,
     base: prepared.base,
     pending: pendingDecisions,
     changeLoop,
     notify: sendNotification,
     loopOf: (issue) => loops.get(issue),
+    releaseOwnClaim: (issue) => releaseOwnClaim(runsRoot, prepared.repoKey, issue, id),
   });
 
   // A retried loop that ends needs-owner resets a terminal status in an epoch-bumping write before
@@ -2724,6 +2738,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         await markNeedsOwner(issue, "unverified-process-identity", {
           evidence: "the process start stamp cannot be read",
           extra: { prUndeclared: loop.prUndeclared ?? null },
+          preserveStopped: true,
         });
         return;
       }
