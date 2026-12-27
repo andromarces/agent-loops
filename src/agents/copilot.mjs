@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { redactEnvSecrets } from "../lib/redact.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
   asSessionId,
@@ -14,9 +15,7 @@ import {
   childRan,
   closingText,
   DETAIL_LIMIT,
-  failedForAnotherReason,
   failureMessage as sharedFailureMessage,
-  isModelId,
   keepFailedSessionId,
   markCapacityFailure,
   markModelRefusal,
@@ -116,6 +115,20 @@ function terminalErrorMessage(events) {
   return typeof message === "string" ? message : "";
 }
 
+function replaceRoot(text, root) {
+  if (typeof root !== "string" || root === "") return text;
+  const esc = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(esc + "(?:[^\\s\"'`<>)]| (?=[A-Za-z0-9_./\\\\-]))*", "g");
+  return text.replace(re, "[path]");
+}
+
+/** Removes known local roots from a terminal message and redacts secrets. */
+function cleanTerminalText(text, roots) {
+  let out = String(text ?? "");
+  for (const root of roots) out = replaceRoot(out, root);
+  return redactEnvSecrets(out);
+}
+
 /**
  * Marks a failed turn whose terminal failure refuses the model. Only the last
  * session.error counts, so an earlier refusal followed by another cause is never marked.
@@ -123,17 +136,18 @@ function terminalErrorMessage(events) {
  * @param {unknown[]} events the failed turn's parsed output lines, in order
  */
 function flagModelRefusalFromEvents(error, events) {
-  if (failedForAnotherReason(error)) return;
+  if (error?.exitCode !== 1) return;
   const model = MODEL_REFUSAL.exec(terminalErrorMessage(events))?.[1];
-  if (isModelId(model)) markModelRefusal(error, model);
+  markModelRefusal(error, model);
 }
 
 /**
  * Builds the message for a failed turn. A killed, timed-out, or cut turn reports the cause alone.
  * An ordinary exit reports the terminal error message and the stream byte counts, both bounded.
  */
-function failureMessage(error, events, timeout) {
-  const detail = boundedDetail(terminalErrorMessage(events), DETAIL_LIMIT);
+function failureMessage(error, events, timeout, roots) {
+  const cleaned = cleanTerminalText(terminalErrorMessage(events), roots);
+  const detail = boundedDetail(cleaned, DETAIL_LIMIT);
   const stdoutBytes = byteLength(error?.stdout);
   const stderrBytes = byteLength(error?.stderr);
   return sharedFailureMessage({
@@ -297,7 +311,16 @@ export async function runCopilot(state, prompt, options = {}) {
       }
     }
     if (error instanceof Error && error.name === "ExecError") {
-      error.message = failureMessage(error, failedEvents, options.timeout);
+      const copilotHome = process.env.COPILOT_HOME || join(homedir(), ".copilot");
+      const roots = [
+        options.cwd,
+        resolve(options.cwd ?? process.cwd(), copilotHome),
+        homedir(),
+      ].filter((v) => typeof v === "string" && v !== "");
+      error.message = failureMessage(error, failedEvents, options.timeout, roots);
+      error.stdout = "";
+      error.stderr = "";
+      error.stack = `${error.name}: ${error.message}`;
     }
     throw error;
   }

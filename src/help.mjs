@@ -124,8 +124,9 @@ Subcommands:
                                 whose CLI and model equal the reviewer's is refused with exit 2
                                 before any state write. --fallback-worker-model keeps the worker
                                 CLI and effort, needs a worker CLI whose adapter reports
-                                refusedModel (codex, opencode, or copilot), differs from the worker model,
-                                and is refused with exit 2 before any state write otherwise. A
+                                refusedModel (codex, opencode, or copilot), differs from the
+                                worker model, and is refused with exit 2 before any state write
+                                otherwise. A
                                 stored --reviewer-sandbox of read-only or
                                 workspace-write with a non-Codex fallback is also refused, and the
                                 refusal names --reviewer-sandbox. The same refusal applies to a

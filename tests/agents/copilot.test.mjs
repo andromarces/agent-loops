@@ -2248,9 +2248,9 @@ test("copilot reports exit code only when no terminal session.error exists", asy
   const stdout = [
     JSON.stringify({
       type: "session.start",
-      data: { sessionId: "s", context: { cwd: "/secret/path" } },
+      data: { sessionId: "s", context: { cwd: "/home/user/project" } },
     }),
-    JSON.stringify({ type: "session.skills_loaded", data: { skills: ["private-skill"] } }),
+    JSON.stringify({ type: "session.skills_loaded", data: { skills: ["example-skill"] } }),
   ].join("\n");
   const err = new ExecError("copilot exited with code 1.\n\n" + stdout, {
     command: "copilot",
@@ -2267,8 +2267,8 @@ test("copilot reports exit code only when no terminal session.error exists", asy
   expect(caught.refusedModel).toBeUndefined();
   expect(caught.message).toContain("exited with code 1");
   expect(caught.message).toContain("no Copilot session.error");
-  expect(caught.message).not.toContain("private-skill");
-  expect(caught.message).not.toContain("/secret/path");
+  expect(caught.message).not.toContain("example-skill");
+  expect(caught.message).not.toContain("/home/user/project");
   expect(caught.message).not.toContain("session.start");
 });
 
@@ -2323,4 +2323,76 @@ test("copilot keeps capacity and saved-session behavior when refusal is marked",
   expect(caught.transient).toBe("capacity");
   expect(caught.refusedModel).toBeUndefined();
   expect(state.sessionId).toBe(sessionId);
+});
+
+// Usefulness: verifies non-exit-1 refusal event does not set refusedModel.
+test("copilot does not mark refusal when exit code is not 1", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = JSON.stringify({
+    type: "session.error",
+    data: { message: 'Execution failed: Model "no-such-model-xyz-999" is not available.' },
+  });
+  const err = new ExecError("copilot exited with code 2.", {
+    command: "copilot",
+    exitCode: 2,
+    stdout,
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(caught.refusedModel).toBeUndefined();
+});
+
+// Usefulness: verifies terminal message paths are cleaned from the error.
+test("copilot cleans local paths from terminal error message", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = JSON.stringify({
+    type: "session.error",
+    data: { message: "Execution failed: bad config at /home/user/project/copilot/config.json" },
+  });
+  const err = new ExecError("copilot exited with code 1.", {
+    command: "copilot",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/home/user/project" }).catch((e) => e);
+  expect(caught.message).not.toContain("/home/user/project");
+  expect(caught.message).toContain("[path]");
+  expect(caught.stdout).toBe("");
+  expect(caught.stderr).toBe("");
+});
+
+// Usefulness: verifies refusal text in assistant message with no session.error sets nothing.
+test("copilot ignores refusal text in assistant message with no session error", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = [
+    JSON.stringify({
+      type: "assistant.message",
+      data: { content: 'Execution failed: Model "gpt-6.1" is not available.' },
+    }),
+    JSON.stringify({ type: "result", sessionId: "copilot-sess-1", exitCode: 1 }),
+  ].join("\n");
+  const err = new ExecError("copilot exited with code 1.", {
+    command: "copilot",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(caught.refusedModel).toBeUndefined();
 });

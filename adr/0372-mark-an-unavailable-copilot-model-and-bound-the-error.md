@@ -23,14 +23,21 @@ The adapter also rethrew the `exec` error unchanged, so `error` held the full ev
 The stream included local paths and the installed skill list.
 A parent agent paid for that text, and a report could publish it.
 
+The recorded live event is for an unknown model name, on Copilot CLI 1.0.130-12.
+An unavailable real model was not recorded.
+
 ## Decision
 
 1. **Read the Copilot terminal failure from the last `session.error` event.** The Copilot adapter parses failed-turn output lines and reads the last `session.error` event.
+   The recorded event type is `session.error` with `data.errorType` `query` and a `data.message` string.
 2. **Mark the unavailable-model refusal.** When the terminal `session.error` message matches `Execution failed: Model "<model>" is not available.`, the adapter sets `refusedModel` to that model id.
    The match is anchored to the whole message and runs through `markModelRefusal`.
+   Only an exit code 1 turn sets `refusedModel`.
    A timeout, cancel, signal, or non-matching terminal error sets no `refusedModel`.
 3. **Bound the failed Copilot error.** For an `ExecError`, the adapter replaces the message with the exit cause or exit code plus the bounded terminal error message.
+   The adapter removes known local roots from the terminal message and redacts secrets before the length cut.
    The message includes stdout and stderr byte counts and no event stream content.
+   The adapter clears `stdout`, `stderr`, and `stack` on the `ExecError`.
    A failure with no terminal `session.error` names the exit code and reports no stream text.
 4. **Report the capability.** `AGENT_KINDS.copilot.reportsRefusedModel` is `true`.
 
