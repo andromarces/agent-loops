@@ -436,12 +436,14 @@ for each non-terminal loop:
    remainder of 1 may end at the step limit; the batch reports that reason and does not
    raise the budget.
 
-A loop that reached exit 0 before the interruption is read as `succeeded`; it is not
+A loop that reached exit 0 before the interruption is read as `succeeded`. It is not
 restarted. A loop that ended 1, 2, or 4 is `failed` and gets no automatic retry. A loop
-whose transcript ended a run with exit 130 but has remaining budget is resumed once, as
-part of the recovery, because the interruption was the batch's own. Partially superseded
-by [ADR 0381](0381-run-a-replaced-task-after-a-former-task-abort.md): a replaced task
-continues after a proven plain abort of the former task. Every other failure keeps this rule.
+whose transcript ended a run with exit 130 and has remaining budget is resumed once.
+The batch resumes it as part of the recovery because the interruption was its own.
+
+Partially superseded by [ADR 0381](0381-run-a-replaced-task-after-a-former-task-abort.md):
+a replaced task continues after a proven plain abort on resume or normal child finish.
+A pending live set-task keeps its ordinary relaunch path. Every other failure keeps this rule.
 
 The configured `--max-steps` is the budget of the loop, not of one invocation. An invocation
 still starts its own count at 0 and its own prompt states its own `--max-steps`, but the
@@ -507,7 +509,7 @@ error is `failed` with its reason. It gets no automatic retry, and its failure d
 stop any other loop or the queue. Superseded in part for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that loop continues once with the fallback worker model. The batch keeps launching eligible issues into the
 remaining slots.
 
-Partially superseded by [ADR 0381](0381-run-a-replaced-task-after-a-former-task-abort.md) for a plain abort of a replaced task: the new task continues instead.
+Partially superseded by [ADR 0381](0381-run-a-replaced-task-after-a-former-task-abort.md) for a proven plain abort of a replaced task on resume or normal child finish: the new task continues instead. A pending live set-task keeps its ordinary relaunch path.
 
 A failed loop releases its claim, because it is terminal and no automatic work remains. It
 keeps its work tree, branch, transcript, and log for inspection. A later batch may start the

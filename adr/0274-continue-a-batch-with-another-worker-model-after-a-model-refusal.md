@@ -22,7 +22,7 @@ Partially superseded by [ADR 0322: Give a quota stop its own envelope field and 
 
 Partially superseded by [ADR 0372: Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md). The replaced part is decision 1 and its consequence that name only Codex and OpenCode as adapters that set `refusedModel`. Every other decision, consequence, and alternative stays in force.
 
-Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 7's fallback rule and decision 9's failed result, for a replaced task only. Every other decision stays in force.
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced part is decision 7's worker model rule for a replaced task after an accounted worker refusal or a no-route failure. Decision 9's failed result stays in force. Every other decision stays in force.
 
 ## Superseded by
 
@@ -36,7 +36,7 @@ Partially superseded by [ADR 0381: Run a replaced task after a former task abort
 
 [adr/0372-mark-an-unavailable-copilot-model-and-bound-the-error.md](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md) partially supersedes this ADR. The replaced part is decision 1 and its consequence that name only Codex and OpenCode as adapters that set `refusedModel`. Every other decision, consequence, and alternative stays in force.
 
-[adr/0381-run-a-replaced-task-after-a-former-task-abort.md](0381-run-a-replaced-task-after-a-former-task-abort.md) partially supersedes this ADR. The replaced parts are decision 7's fallback rule and decision 9's failed result, for a replaced task only. Every other decision, consequence, and alternative stays in force.
+[adr/0381-run-a-replaced-task-after-a-former-task-abort.md](0381-run-a-replaced-task-after-a-former-task-abort.md) partially supersedes this ADR. The replaced part is decision 7's worker model rule for a replaced task after an accounted worker refusal or a no-route failure. Decision 9's failed result stays in force. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

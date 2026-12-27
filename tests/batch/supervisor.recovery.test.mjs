@@ -7839,6 +7839,68 @@ test("a live set-task after a worker refusal records the model and uses the fall
   }
 });
 
+// Requirement: a live set-task replacement after no-route uses the transcript model when its fallback is refused at admission.
+// Usefulness: the live set-task path shares the replacement model rule. Not redundant: resume and live finish have separate setups.
+test("a live set-task replacement after a no-route fallback refusal starts on the transcript model", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerNoRoute: true,
+    abort: "no route to the worker model",
+    hold: true,
+  });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      reconcileLoop: async () => {
+        await updateManifest(runsRoot, prepared.id, (value) => ({
+          ...value,
+          refusedWorkerModels: [...(value.refusedWorkerModels ?? []), "p/m2"],
+        }));
+        return { status: "resume", reason: null, pr: null };
+      },
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    requestReadHook.current = async () => {
+      requestReadHook.current = null;
+      await requestControl(prepared, runsRoot, replacement());
+    };
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--task")).toBe("Replacement task.");
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m2");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+  } finally {
+    requestReadHook.current = null;
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo();
+  }
+});
+
 // Sets an interrupted loop to the state that a supervisor leaves when it ends before it settles:
 // a running checkpoint with a dead child and no stored pull request.
 async function unsettledLoop(prepared, runsRoot) {

@@ -21,6 +21,7 @@ import {
   childArguments,
   childPr,
   compareHeadFallback,
+  replacementWorkerModel,
   runSetup,
   selectionFromTranscriptData,
   setupFailureLine,
@@ -437,6 +438,7 @@ export function createLoopLauncher({
     }
     loop = { ...loop, task, workTree };
     let continuation = loop.decisionAnswer != null;
+    let continuationEntry = null;
     let transcriptRead = null;
     let freshRecovery = { continueFrom: null, pr: null };
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
@@ -467,6 +469,7 @@ export function createLoopLauncher({
             transcriptAbortFromData(transcriptRead.data, 1) !== null
           ) {
             continuation = true;
+            continuationEntry = "live-set-task";
           }
         }
       }
@@ -533,13 +536,13 @@ export function createLoopLauncher({
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") return null;
-    return { loop, continuation, freshRecovery };
+    return { loop, continuation, continuationEntry, freshRecovery };
   };
 
   // The start step continues a transcript, runs the setup, or spawns the child.
   const launchStart = async (
     issue,
-    { loop, continuation, freshRecovery, recovery, retrySetup = false },
+    { loop, continuation, continuationEntry = null, freshRecovery, recovery, retrySetup = false },
   ) => {
     if (await flushControl(issue)) return;
     if (recovery !== null) {
@@ -547,7 +550,7 @@ export function createLoopLauncher({
       return startChild(issue, loop, { resume: recovery });
     }
     if (continuation) {
-      await continueLoop(issue, loop);
+      await continueLoop(issue, loop, { entry: continuationEntry ?? "resume" });
       return;
     }
     if (isStopped()) return;
@@ -687,6 +690,7 @@ export function createLoopLauncher({
       await launchStart(issue, {
         loop,
         continuation: launched.continuation,
+        continuationEntry: launched.continuationEntry,
         freshRecovery: launched.freshRecovery,
         recovery: null,
         retrySetup,
@@ -915,6 +919,37 @@ export function createLoopLauncher({
     if (!reviewOnly && previousAttempts === 0 && isWorkerModelRefused(workerModel)) {
       await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, former);
       return false;
+    }
+    const replacement = resume.workerReplacement;
+    if (replacement) {
+      const fallback =
+        replacement.fallbackModel === null
+          ? "unusable"
+          : isWorkerModelRefused(replacement.fallbackModel)
+            ? "refused"
+            : "usable";
+      const choice = replacementWorkerModel({
+        cause: replacement.cause,
+        fallback,
+        fallbackModel: replacement.fallbackModel,
+        transcriptModel: replacement.transcriptModel,
+        transcriptModelRefused: isWorkerModelRefused(replacement.transcriptModel),
+        entry: replacement.entry,
+      });
+      if (choice.failure === null) {
+        workerModel = choice.model;
+      } else {
+        await writeFormer();
+        if (loops.get(issue)?.status === "stopped") return false;
+        await finishFailure(issue, loops.get(issue) ?? loop, replacement.failureReason, {
+          stepsUsed: replacement.stepsUsed,
+          remainingSteps: replacement.remainingSteps,
+          transcript: replacement.transcript,
+          detail: replacement.failureDetail,
+          preserveStopped: true,
+        });
+        return false;
+      }
     }
     // A worker fallback that continueLoop selected can be refused by another loop, also during the
     // control flush above. At this decision point, after the last stop check, it keeps the failed

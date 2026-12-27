@@ -8,7 +8,7 @@ accepted
 
 This ADR partially supersedes [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md).
 
-- Replaced: decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only.
+- Replaced: decision 10's exit failure sentence and decision 12's no-retry rule, for a proven plain abort on resume or normal child finish.
 - In force: every other decision, consequence, and alternative.
 
 This ADR partially supersedes [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md).
@@ -23,8 +23,8 @@ This ADR partially supersedes [ADR 0219: Continue a batch loop with a fallback r
 
 This ADR partially supersedes [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
 
-- Replaced: decision 7's fallback rule and decision 9's failed result, for a replaced task only.
-- In force: every other decision, consequence, and alternative.
+- Replaced: decision 7's worker model rule for a replaced task after an accounted worker refusal or a no-route failure.
+- In force: decision 9's failed result and every other decision, consequence, and alternative.
 
 This ADR partially supersedes [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md).
 
@@ -61,17 +61,19 @@ A review found that the class covers more than that first abort path.
    - A legacy checkpoint with no proof keeps the present result.
    - Error text and time never select the rule.
 2. **Limit the exception to a proven abort.** The exception covers only a recorded exit 1 whose last action before the gate is `abort`.
-   - Exit 2 and exit 1 without an abort action keep their terminal failure.
-   - The live child exit, the recorded-exit resume, and the live set-task relaunch share the rule.
-   - A proved replacement skips only the former abort failure.
-   - The new task continues through the existing reconcile, claim, and launch path.
+   - Exit 2 and exit 1 without an abort action keep their failure on resume and normal child finish.
+   - A pending live `set-task` keeps its ordinary relaunch path for any child exit.
+   - A replacement started by that live relaunch applies the same abort rule when it finds a proven abort.
+   - A proved abort skips only the former abort failure through the existing reconcile, claim, and launch path.
    - It keeps its remaining steps, transcript, work tree, branch, and pull request.
-3. **Keep the worker model bound to the attempt.** After an accounted worker refusal of the former task, both paths record the refused model.
-   - The replacement then starts on the usable fallback worker model.
-   - With no usable fallback, the loop keeps the `worker-model-refused` result of `main`.
-   - A former no-route failure starts the replacement on the usable fallback worker model.
-   - With no usable fallback there, the replacement starts on the transcript model.
-   - The fallback reservation and selected model bind to the attempt task.
+3. **Choose the replacement worker model in one rule.** `replacementWorkerModel` in `src/batch/worker.mjs` chooses after the stops and again at admission.
+   - An accounted worker refusal starts on the usable fallback worker model.
+   - After an accounted worker refusal, no usable fallback or a late fallback refusal keeps the `worker-model-refused` result of `main`.
+   - A no-route failure starts on the usable fallback, or on the transcript model when no fallback is usable.
+   - A no-route fallback refused before admission falls back to the transcript model.
+   - A refused transcript model keeps the failed result on these replacement paths.
+   - The main work tree stop stays first, and the replacement rule runs after the owner answer.
+   - Another cause starts on the transcript model, and a refused transcript model keeps the failed result.
 4. **Keep the reviewer fallback bound to the task.** A fallback reservation binds to the attempt task digest and attempt count.
    - A fallback that only the former task reserved starts the replacement on the primary reviewer.
    - The refusal of that new task can then select the fallback once.
@@ -96,11 +98,12 @@ A review found that the class covers more than that first abort path.
 - A task replaced after a reviewer refusal runs after an interrupt and a resume.
 - A loop with the same refusal and no replacement continues once with the fallback reviewer.
 - A replacement after an accounted worker refusal uses the usable fallback or keeps the failure.
-- A replacement after a no-route failure uses the usable fallback or the same model.
+- A replacement after a no-route failure uses the usable fallback, the transcript model, or keeps the failure.
 - A reserved reviewer fallback starts the replacement on the primary reviewer.
 - A fallback reviewer that already ran stays selected for the replacement.
 - A former main work tree stop precedes the new task, and its accepted answer survives a pre-launch stop.
-- Exit 2 and abort-free exit 1 keep their failure, and a legacy checkpoint keeps its result.
+- Resume and normal child finish keep exit 2 and abort-free exit 1 failures, and a legacy checkpoint keeps its result.
+- A pending live `set-task` relaunches the replacement for any child exit.
 
 ## Alternatives
 

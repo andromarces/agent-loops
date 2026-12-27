@@ -422,6 +422,35 @@ export function taskWasReplaced(loop) {
 }
 
 /**
+ * Chooses the worker model for a replaced task after its stops and at admission (ADR 0381).
+ * cause is "worker-refusal", "no-route", or "another". fallback is "usable", "unusable", or
+ * "refused". entry names "resume", "live-finish", "live-set-task", or "owner-answer".
+ * Returns { model, fallback, failure }. failure is null, "aborted", or "worker-model-refused".
+ * A null model is valid for the CLI default when failure is null.
+ */
+export function replacementWorkerModel({
+  cause,
+  fallback,
+  fallbackModel,
+  transcriptModel,
+  transcriptModelRefused,
+}) {
+  const usableFallback = fallback === "usable" ? fallbackModel : null;
+  if (cause === "worker-refusal") {
+    return usableFallback !== null
+      ? { model: usableFallback, fallback: true, failure: null }
+      : { model: null, fallback: false, failure: "worker-model-refused" };
+  }
+  if (cause === "no-route" && usableFallback !== null) {
+    return { model: usableFallback, fallback: true, failure: null };
+  }
+  if (transcriptModelRefused) {
+    return { model: null, fallback: false, failure: "aborted" };
+  }
+  return { model: transcriptModel, fallback: false, failure: null };
+}
+
+/**
  * The line of a resumed attempt that keeps the uncommitted edits of a refused worker turn.
  */
 export const WORKER_REFUSAL_UNCOMMITTED_RULE =
