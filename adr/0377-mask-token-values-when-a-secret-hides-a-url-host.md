@@ -28,7 +28,7 @@ A masked secret can also leave a URL rest after the marker in a work tree read r
 
 1. **`redactEnvSecrets` masks hidden token values.** In each round, it finds token URL and parameter spans in the current text.
    When a secret run hides the host or a `token=` prefix, it adds the affected token value spans to that round.
-   A host-hidden secret masks every token parameter in the same URL run.
+   A host-hidden secret masks every token parameter of that URL. Each URL of a joined run is checked on its own.
 2. **Token span marker.** An added span uses `[redacted:token]`.
    It uses `[*]` when a complete secret value occurs in that marker, in later rounds, or with `shrink`.
    With `shrink`, the span also covers `token=`, so the text never becomes longer.

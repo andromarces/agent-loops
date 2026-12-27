@@ -952,3 +952,60 @@ test("redactEnvSecrets scans one host-hidden URL run with many params in bounded
   expect(/token=v\d/.test(outLarge)).toBe(false);
   expect(t2 - t1 < Math.max(500, (t1 - t0) * 8)).toBe(true);
 });
+
+// Usefulness: a secret hides the host of a joined URL while a visible-host URL keeps its result (#2690).
+// Not redundant: single-URL rows do not cover a comma or escaped-line-break join across two URLs.
+test.each([
+  ["comma join, visible host first", ",", "pub", "priv"],
+  ["backslash-n join, visible host first", "\\n", "pub", "priv"],
+  ["double-backslash-n join, visible host first", "\\\\n", "pub", "priv"],
+  ["comma join, hidden host first", ",", "priv", "pub"],
+  ["backslash-n join, hidden host first", "\\n", "priv", "pub"],
+  ["double-backslash-n join, hidden host first", "\\\\n", "priv", "pub"],
+])("masks a token in a joined URL when the secret hides the host (%s)", (_name, join, x, y) => {
+  const env = { A_SECRET: "https://raw.githubusercontent.com/priv" };
+  const text = `https://raw.githubusercontent.com/${x}/f?token=AAAAAA${join}https://raw.githubusercontent.com/${y}/f?a=1&token=BBBBBB&token=CCCCCC`;
+  const expected =
+    x === "pub"
+      ? `https://raw.githubusercontent.com/pub/f?token=AAAAAA${join}[redacted:A_SECRET]/f?a=1&token=[redacted:token]&token=[redacted:token]`
+      : `[redacted:A_SECRET]/f?token=[redacted:token]${join}https://raw.githubusercontent.com/pub/f?a=1&token=BBBBBB&token=CCCCCC`;
+  const out = redactEnvSecrets(text, env);
+  expect(out === expected).toBe(true);
+  const cleaned = redactTokenUrls(out);
+  expect(cleaned.includes("AAAAAA")).toBe(false);
+  expect(cleaned.includes("BBBBBB")).toBe(false);
+  expect(cleaned.includes("CCCCCC")).toBe(false);
+});
+
+// Usefulness: a host-like name that ends in the host is not a URL start for host hiding (#2690).
+// Not redundant: other rows do not place a host name before the real URL in the same run.
+test("a host name that only ends in the host keeps the origin/main token rule", () => {
+  const env = { A_SECRET: "https://raw.githubusercontent.com/priv" };
+  const text = "https://raw.githubusercontent.com/priv/f?u=xraw.githubusercontent.com&token=DDDDDD";
+  const out = redactEnvSecrets(text, env);
+  expect(out === "[redacted:A_SECRET]/f?u=xraw.githubusercontent.com&token=[redacted:token]").toBe(
+    true,
+  );
+});
+
+// Usefulness: a run of many comma-joined host-hidden URLs scans in near-linear time (#2690).
+// Not redundant: the prior time case has one URL, not many joined URLs.
+test("redactEnvSecrets scans many comma-joined host-hidden URLs in bounded time", () => {
+  const make = (n) => {
+    const input = Array.from(
+      { length: n },
+      (_, i) => `https://raw.githubusercontent.com/f?token=v${i}x`,
+    ).join(",");
+    return { input, env: { A_SECRET: "raw.githubusercontent.com" } };
+  };
+  const small = make(4000);
+  const large = make(16000);
+  const t0 = performance.now();
+  const outSmall = redactEnvSecrets(small.input, small.env);
+  const t1 = performance.now();
+  const outLarge = redactEnvSecrets(large.input, large.env);
+  const t2 = performance.now();
+  expect(/token=v\d/.test(outSmall)).toBe(false);
+  expect(/token=v\d/.test(outLarge)).toBe(false);
+  expect(t2 - t1 < Math.max(500, (t1 - t0) * 8)).toBe(true);
+});

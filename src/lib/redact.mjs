@@ -174,9 +174,10 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // Two variables with one value share one match, named for the first variable in the environment.
   const named = (run) => [...new Set([...run.names].map(markerFor))].join("");
 
-  // For one secret-named variable with no final line break in its value and no hidden token URL part,
-  // the result is byte-identical when the raw and escaped occurrences do not overlap.
+  // For one secret-named variable, the result is byte-identical when no hidden token URL part exists.
+  // It also needs a value with no final line break, and raw and escaped occurrences that do not overlap.
   // It also needs no complete value in a marker or across a marker and its text.
+  //
   // A literal [redacted:token] also counts as a marker when a trimmed secret value occurs in it.
   // With several values, marker text, an overlap, or a hidden token URL part can make the result differ.
   // The differences are not a closed list, and the tests pin examples.
@@ -202,6 +203,9 @@ const TOKEN_URL_MARKER = "[redacted:token]";
 // commas, and escaped line breaks stay inside the run, so an escaped URL and URL joins stay in
 // one linear scan.
 const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])[^\s"'`<>]*/gi;
+const TOKEN_URL_HOST = String.raw`(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])`;
+// One URL of a TOKEN_URL_RUN: the text from its host to the next host or the run end.
+const TOKEN_URL_PART = new RegExp(`${TOKEN_URL_HOST}(?:(?!${TOKEN_URL_HOST})[^\\s"'\`<>])*`, "gi");
 // The token value follows one query separator in the run. A single backslash before u0026 matches
 // the suffix of any escape depth without a repeated quantifier. The marker starts with [, which
 // the value class excludes, so the rule is idempotent.
@@ -213,7 +217,7 @@ function tokenValueSpansToMask(text, secretRuns, { shrink = false } = {}) {
   if (secretRuns.length === 0) return [];
   const spans = [];
   let ri = 0;
-  for (const url of text.matchAll(TOKEN_URL_RUN)) {
+  for (const url of text.matchAll(TOKEN_URL_PART)) {
     const runStart = url.index;
     const hostEnd = runStart + TOKEN_HOST.length;
     while (ri < secretRuns.length && secretRuns[ri].end <= runStart) ri++;
