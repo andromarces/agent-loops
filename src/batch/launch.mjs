@@ -442,8 +442,9 @@ export function createLoopLauncher({
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
       if (refused !== null) {
-        // A failed retry that cannot use its kept work tree leaves the loop untouched.
-        // The end rule releases the claim it just took when ADR 0200 allows it.
+        // A failed retry that cannot use its kept work tree leaves the loop untouched, and the end
+        // of the launch releases the claim it just took. A queued retry follows the fresh-launch
+        // refusal (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup && loop.status === "failed") {
           return null;
         }
@@ -579,8 +580,7 @@ export function createLoopLauncher({
         logError(`issue ${issue}: failed (setup-failed: ${setupFailureLine(setup)})`);
         return;
       }
-      await changeLoop(issue, { setupDone: true }, { preserveStopped: true });
-      if (loops.get(issue)?.status === "stopped") return;
+      await changeLoop(issue, { setupDone: true });
       if (await flushControl(issue)) return;
     }
     if (isStopped()) return;
