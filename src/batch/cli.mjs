@@ -104,7 +104,9 @@ status shows it. --skip-adr <n> is repeatable and steps over each listed number 
 the highest; it applies only at start, and resume keeps the stored numbers. The loop task ends
 with one rule line that names the reserved number and asks for that ADR only.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
-every mode and is skipped before launch when that head moved or it is closed. A task runs
+every mode. Before launch, the batch skips it when its head moved or it is closed. The head check
+does not run for a resumed loop that has its own work tree and a counted attempt. A closed pull
+request is still skipped. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or
 review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template,

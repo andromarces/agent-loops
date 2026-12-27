@@ -352,15 +352,15 @@ test("a give-up warning names the test command and omits the command line", asyn
 
 // Requirement: idle drain warning names the test command, not its command line; unique path (issue #2685).
 test("an idle drain warning names the test command and omits the command line", async () => {
-  vi.useFakeTimers();
-  const cwd = await setup();
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   const value = "SYNTHETIC_KEY=synthetic-value-2685";
   const command = `${value} npm test`;
-  state.command = command;
-  state.mode = "drain";
-  state.fixedGit = true;
   try {
+    vi.useFakeTimers();
+    const cwd = await setup();
+    state.command = command;
+    state.mode = "drain";
+    state.fixedGit = true;
     const pending = runTestCmd({
       command,
       timeoutSeconds: 600,
@@ -387,15 +387,15 @@ test("an idle drain warning names the test command and omits the command line", 
 
 // Requirement: exited-child give-up warning names the test command, not its command line; unique path (issue #2685).
 test("an exited-child give-up warning names the test command and omits the command line", async () => {
-  vi.useFakeTimers();
-  const cwd = await setup();
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   const value = "SYNTHETIC_KEY=synthetic-value-2685";
   const command = `${value} npm test`;
-  state.command = command;
-  state.mode = "drain";
-  state.fixedGit = true;
   try {
+    vi.useFakeTimers();
+    const cwd = await setup();
+    state.command = command;
+    state.mode = "drain";
+    state.fixedGit = true;
     const pending = runTestCmd({
       command,
       timeoutSeconds: 0.05,

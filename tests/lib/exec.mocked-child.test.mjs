@@ -234,19 +234,22 @@ test.each([
 ])("a busy pipe of an exited child settles with %s", async (flag, bounds) => {
   vi.useFakeTimers();
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
-  const child = pipedChild();
-  keepBusy(child);
-  const seen = awaited(
-    execBounded("git", [], { ...bounds(new AbortController()), killGraceMs: 10 }),
-  );
-  child.subprocess.nodeChildProcess.emit("exit", 0, null);
-  await vi.advanceTimersByTimeAsync(20_000);
-  expect(seen.result).toMatchObject({ exitCode: 0, [flag]: true });
-  expect(seen.result.stdout).toContain("x");
-  const warnings = warn.mock.calls.join("\n");
-  warn.mockRestore();
-  expect(warnings).toContain("the child exited");
-  expect(warnings).not.toContain("did not exit");
+  try {
+    const child = pipedChild();
+    keepBusy(child);
+    const seen = awaited(
+      execBounded("git", [], { ...bounds(new AbortController()), killGraceMs: 10 }),
+    );
+    child.subprocess.nodeChildProcess.emit("exit", 0, null);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen.result).toMatchObject({ exitCode: 0, [flag]: true });
+    expect(seen.result.stdout).toContain("x");
+    const warnings = warn.mock.calls.join("\n");
+    expect(warnings).toContain("the child exited");
+    expect(warnings).not.toContain("did not exit");
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: `exec` shares the bound, so it rejects as timed out with the output that was read.
@@ -265,12 +268,15 @@ test("exec rejects with timedOut and the output when an exited child keeps a bus
 test("a bounded call with no label keeps the program name in its settle warning", async () => {
   vi.useFakeTimers();
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
-  nativeChild();
-  const seen = awaited(execBounded("git", [], { timeoutMs: 5000, killGraceMs: 10 }));
-  await vi.advanceTimersByTimeAsync(5010);
-  expect(seen.result).toMatchObject({ timedOut: true });
-  const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
-  warn.mockRestore();
-  expect(warnings.includes("git (bounded):")).toBe(true);
-  expect(warnings.includes("did not exit")).toBe(true);
+  try {
+    nativeChild();
+    const seen = awaited(execBounded("git", [], { timeoutMs: 5000, killGraceMs: 10 }));
+    await vi.advanceTimersByTimeAsync(5010);
+    expect(seen.result).toMatchObject({ timedOut: true });
+    const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(warnings.includes("git (bounded):")).toBe(true);
+    expect(warnings.includes("did not exit")).toBe(true);
+  } finally {
+    warn.mockRestore();
+  }
 });
