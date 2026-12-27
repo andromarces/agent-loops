@@ -220,8 +220,9 @@ export async function readAuditCheckoutAfterReview(workTree, revision, { runner,
 function checkoutState(state, revision) {
   const head = readResult(state.head);
   const status = readResult(state.status);
-  const headExit = state.head.exitCode === 0;
-  const statusExit = state.status.exitCode === 0;
+  // A canceled read proves nothing, so its output is not read.
+  const headExit = state.head.exitCode === 0 && state.head.isCanceled !== true;
+  const statusExit = state.status.exitCode === 0 && state.status.isCanceled !== true;
   const headOk = headExit && state.head.stdout !== "";
   const statusOk = statusExit;
   // A proven change wins over a failed read, even when the other command failed.
@@ -252,6 +253,7 @@ function readResult(read) {
   return {
     exitCode: Number.isInteger(read.exitCode) ? read.exitCode : null,
     timedOut: read.timedOut === true,
+    ...(read.isCanceled === true ? { isCanceled: true } : {}),
     // The capture fields are kept only when the read supplied them, so a record stays the same
     // text when they are absent.
     ...(Number.isInteger(read.pid) && read.pid > 0 ? { pid: read.pid } : {}),
@@ -298,10 +300,9 @@ export function checkoutStopReason(checkout) {
 }
 
 function describeRead(command, read) {
-  const code =
-    read?.exitCode === null || read?.exitCode === undefined
-      ? "no exit code"
-      : `exit ${read.exitCode}`;
+  let code = `exit ${read?.exitCode}`;
+  if (read?.isCanceled && !read.timedOut) code = "canceled";
+  else if (read?.exitCode === null || read?.exitCode === undefined) code = "no exit code";
   const notes = [];
   if (read?.timedOut) notes.push("timeout");
   if (read?.empty) notes.push("no commit id");

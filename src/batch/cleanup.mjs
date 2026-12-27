@@ -5,7 +5,7 @@
 // keeps the earlier behavior and reasons exactly.
 import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
-import { redactAndClean } from "../lib/redact.mjs";
+import { redactAndClean, stripControl } from "../lib/redact.mjs";
 import {
   commitsAhead,
   findRegisteredWorkTrees,
@@ -119,15 +119,29 @@ function maskRemoteUrls(line) {
   return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
 }
 
+// The first non-empty line of `text`, masked and then redacted, or null.
+function maskedFirstLine(text) {
+  const line = text.split(/\r?\n/).find((entry) => entry.trim() !== "");
+  return line === undefined ? null : redactAndClean(maskRemoteUrls(line));
+}
+
 /**
  * `timed out` for a timed-out Git read. Otherwise the first non-empty stderr line of the failed
- * read, or its exit status, masked and redacted.
+ * read, masked and redacted, or its exit status. A match can exist in the whole stderr while a cut or
+ * a mask splits it. So the exit status replaces a line that changes when such a stderr is redacted
+ * first. A canceled read is `canceled: <line>`, or `canceled` with exit 0 or no line to show.
  */
-function gitReadError(result) {
-  if (result.timedOut === true) return "timed out";
-  const line = result.stderr.split(/\r?\n/).find((entry) => entry.trim() !== "");
-  const text = line === undefined ? `exit status ${result.exitCode}` : maskRemoteUrls(line);
-  return redactAndClean(text);
+function gitReadError({ timedOut, isCanceled, exitCode, stderr }) {
+  if (timedOut === true) return "timed out";
+  const line = maskedFirstLine(stderr);
+  if (isCanceled === true && (exitCode === 0 || line === null)) return "canceled";
+  const whole = redactAndClean(stderr);
+  // A stderr with no match keeps its line, also where a control character moves a line end.
+  const split = whole !== stripControl(stderr) && maskedFirstLine(whole) !== line;
+  if (split || line === null) {
+    return isCanceled === true ? "canceled" : redactAndClean(`exit status ${exitCode}`);
+  }
+  return isCanceled === true ? `canceled: ${line}` : line;
 }
 
 /**

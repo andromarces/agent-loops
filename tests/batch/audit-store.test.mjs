@@ -15,6 +15,7 @@ import { canonicalPath } from "../../src/lib/canonical-path.mjs";
 import {
   git,
   pathIdentity,
+  readRegisteredWorkTrees,
   removeDirectoryWithoutLinks,
   removeWorkTree,
 } from "../../src/batch/git.mjs";
@@ -677,4 +678,85 @@ test("an audit of another repository is refused", async () => {
   await expect(
     readFrozenIssueSet({ runsRoot, id: state.id, repo: `${repo}-other` }),
   ).rejects.toThrow(`Audit ${state.id} belongs to ${repo}.`);
+});
+
+// Issue #2662: a canceled checkout read is never frozen, also when its output shows no change.
+test.each(["rev-parse", "status"])("a canceled %s read is a failed checkout", async (command) => {
+  const revision = "a".repeat(40);
+  const checkout = await readAuditCheckout("work-tree", revision, {
+    runner: async (args) => ({
+      exitCode: 0,
+      stdout: args.includes("--abbrev-ref") ? "HEAD" : args[0] === "rev-parse" ? revision : "",
+      stderr: "",
+      timedOut: false,
+      isCanceled: args[0] === command && !args.includes("--abbrev-ref"),
+    }),
+  });
+
+  expect(checkout.kind).toBe("failed");
+  const reason = checkoutStopReason(checkout);
+  expect(reason).toContain(
+    command === "status" ? "--porcelain canceled" : "rev-parse HEAD canceled",
+  );
+  expect(reason).not.toContain("undefined");
+});
+
+// Issue #2662: a failed work tree list holds no secret in a removal summary. No other test reads one.
+test.each(["present", "missing"])(
+  "removal with a %s work tree folder masks the list read error",
+  async (folder) => {
+    const secret = "synthetic-2662-list-value";
+    vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { runsRoot, state } = await filesystemAudit();
+      if (folder === "missing") await removePath(state.workTree.path);
+      const failed = { exitCode: 128, stdout: "", stderr: `fatal: ${secret}` };
+      const { summary } = await removeAudit({
+        runsRoot,
+        id: state.id,
+        deps: {
+          readRegisteredWorkTrees: (repo) =>
+            readRegisteredWorkTrees(repo, { run: async () => failed }),
+        },
+      });
+
+      expect(JSON.stringify(summary).includes(secret)).toBe(false);
+      expect(
+        summary.reason ===
+          "the work tree list read failed: git worktree failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]",
+      ).toBe(true);
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+const FROZEN = "a".repeat(40);
+const MOVED = "b".repeat(40);
+const canceledRead = (stdout) => ({ stdout, isCanceled: true });
+
+// Issue #2662: a canceled read proves no change, and a completed proof wins. No other test joins both.
+test.each([
+  ["a canceled HEAD read with another commit", canceledRead(MOVED), {}, "failed"],
+  ["a canceled status read with output", {}, canceledRead(" M file.txt"), "failed"],
+  ["dirty status beside a canceled HEAD read", canceledRead(MOVED), { stdout: " M a" }, "dirty"],
+  [
+    "a moved HEAD beside a canceled status read",
+    { stdout: MOVED },
+    canceledRead(""),
+    "changed-head",
+  ],
+])("%s gives %s as the checkout", async (_name, head, status, kind) => {
+  const read = { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+  const checkout = await readAuditCheckout("work-tree", FROZEN, {
+    runner: async (args) => {
+      if (args.includes("--abbrev-ref")) return { ...read, stdout: "HEAD" };
+      return args[0] === "status" ? { ...read, ...status } : { ...read, stdout: FROZEN, ...head };
+    },
+  });
+
+  expect(checkout.kind).toBe(kind);
+  if (kind === "failed") expect(checkoutStopReason(checkout)).toContain(" canceled");
 });

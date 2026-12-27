@@ -513,3 +513,274 @@ test.each([
     remoteRead.registered = false;
   }
 });
+
+// Issue #2662: a canceled base read is no pushed proof. The timed-out rows set no cancel.
+test.each(["ls-remote", "cat-file"])("a canceled %s read keeps the work tree", async (command) => {
+  remoteRead.replies = {
+    "ls-remote": [ended(0, { stdout: TIP })],
+    "cat-file": [ended(0), ended(0)],
+    fetch: [ended(0)],
+  };
+  Object.assign(remoteRead.replies[command][0], { isCanceled: true });
+  if (command === "cat-file") remoteRead.replies.fetch[0].isCanceled = true;
+  remoteRead.registered = true;
+  remoteRead.removals = 0;
+  try {
+    expect(await runCleanup({ runner: stateRunner([]) })).toEqual({
+      removed: false,
+      reason: "the remote read failed: canceled",
+    });
+    expect(remoteRead.removals).toBe(0);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+  }
+});
+
+// Issue #2662: the remote read reason holds no trimmed secret. No other test keeps its marked line.
+test("the remote read reason holds no secret that ends in a line break", async () => {
+  const secret = "synthetic-2662-remote-value";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", `${secret}\n`);
+  remoteRead.stderr = `fatal: ${secret}`;
+  remoteRead.registered = true;
+  try {
+    const { reason } = await runCleanup({ runner: stateRunner([]) });
+    expect(reason.includes(secret)).toBe(false);
+    expect(reason.includes("fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]")).toBe(true);
+  } finally {
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
+  }
+});
+
+// Issue #2662: a canceled read names the cancel. With exit 0, the text drops the stderr line.
+test.each([
+  [128, "the remote read failed: canceled: fatal: injected"],
+  [0, "the remote read failed: canceled"],
+])("a canceled read with exit %s and stderr names the cancel", async (exitCode, reason) => {
+  remoteRead.replies = {
+    "ls-remote": [{ ...ended(exitCode, { stderr: "fatal: injected" }), isCanceled: true }],
+  };
+  remoteRead.registered = true;
+  try {
+    expect((await runCleanup({ runner: stateRunner([]) })).reason).toBe(reason);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+  }
+});
+
+// Replies that fail one of the three base reads with `stderr`.
+const failedRead = (site, stderr, isCanceled = false) => {
+  const failed = { ...ended(128, { stderr }), isCanceled };
+  const listed = [ended(0, { stdout: TIP })];
+  if (site === "ls-remote") return { "ls-remote": [failed] };
+  if (site === "fetch") return { "ls-remote": listed, "cat-file": [missing()], fetch: [failed] };
+  return { "ls-remote": listed, "cat-file": [missing(), failed], fetch: [ended(0)] };
+};
+
+const RECORD = "endpoint=https://host.example/api password=synthetic-2662-password";
+const oneLineRecord = { name: "CREDENTIALS", value: `${RECORD}\n`, stderr: RECORD };
+const TWO_LINES = "synthetic-2662-first\nsynthetic-2662-second";
+const twoLines = { name: "CREDENTIALS", value: `${TWO_LINES}\n`, stderr: TWO_LINES };
+const EXIT_STATUS = "exit status 128";
+
+// Issue #2662: a cut or a mask before the redaction shows no part of a secret. No other test splits
+// a secret value of a completed read. The last two rows keep the present text.
+test.each([
+  ["a one-line record at ls-remote", "ls-remote", oneLineRecord, "password", EXIT_STATUS],
+  ["a one-line record at fetch", "fetch", oneLineRecord, "password", EXIT_STATUS],
+  ["a one-line record at cat-file", "cat-file", oneLineRecord, "password", EXIT_STATUS],
+  ["a two-line value", "ls-remote", twoLines, "first", EXIT_STATUS],
+  [
+    "a two-line value with CRLF stderr",
+    "ls-remote",
+    { ...twoLines, stderr: TWO_LINES.replace("\n", "\r\n") },
+    "first",
+    EXIT_STATUS,
+  ],
+  [
+    "a variable that holds a URL start",
+    "ls-remote",
+    {
+      name: "AUTH_BASE_URL",
+      value: "https://host.example",
+      stderr: "fatal: unable to access 'https://host.example/r?key=synthetic-2662-cred': 403",
+    },
+    "cred",
+    EXIT_STATUS,
+  ],
+  [
+    "a secret inside a masked URL",
+    "ls-remote",
+    {
+      name: "AGENT_LOOP_DUMMY_TOKEN",
+      value: "synthetic-2662-query",
+      stderr: "fatal: unable to access 'https://host.example/r?key=synthetic-2662-query': 403",
+    },
+    "query",
+    "fatal: unable to access '<remote>': 403",
+  ],
+  [
+    "a stderr with no secret and a lone CR",
+    "ls-remote",
+    {
+      name: "AGENT_LOOP_DUMMY_TOKEN",
+      value: "synthetic-2662-unused",
+      stderr: "fatal: https://host.example/a\rdone",
+    },
+    "unused",
+    "fatal: <remote>done",
+  ],
+])("the remote read reason of %s", async (_name, site, secret, hidden, text) => {
+  vi.stubEnv(secret.name, secret.value);
+  remoteRead.replies = failedRead(site, secret.stderr);
+  remoteRead.registered = true;
+  try {
+    const { reason } = await runCleanup({ runner: stateRunner([]) });
+
+    expect(reason.includes(`synthetic-2662-${hidden}`)).toBe(false);
+    expect(reason === `the remote read failed: ${text}`).toBe(true);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
+  }
+});
+
+// Issue #2662: a canceled read with a split secret is `canceled` alone. No other test cancels one.
+test("a canceled read with a split secret value shows no stderr", async () => {
+  vi.stubEnv(oneLineRecord.name, oneLineRecord.value);
+  remoteRead.replies = failedRead("ls-remote", oneLineRecord.stderr, true);
+  remoteRead.registered = true;
+  try {
+    const { reason } = await runCleanup({ runner: stateRunner([]) });
+
+    expect(reason === "the remote read failed: canceled").toBe(true);
+  } finally {
+    remoteRead.replies = null;
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
+  }
+});
+
+const URL_REST = "fatal: unable to access 'https://host.example/r?key=synthetic-2662-cred': 403";
+const DSN = "https://synthetic-2662-dsn@host.example/1";
+const BESIDE = "fatal: synthetic-2662-plain at 'https://host.example/r': 403";
+const marked = (name) => `: fatal: [redacted:${name}]`;
+const CREDENTIALS = { CREDENTIALS: RECORD };
+const KEPT = ": fatal: [redacted:CREDENTIALS]";
+const URL_START = { AUTH_BASE_URL: "https://host.example" };
+const PATH_REST = "fatal: https://host.example/synthetic-2662-cred";
+const PORT_REST = "fatal: https://host.example:8443/synthetic-2662-cred";
+const SCP = { AUTH_TARGET: "synthetic-user@host.example" };
+const SCP_REST = "fatal: synthetic-user@host.example:o/synthetic-2662-cred";
+const TIMEOUT = { timedOut: true };
+const CANCEL = { isCanceled: true };
+
+// Issue #2662: the work tree read reason drops the stderr only when a marker keeps a URL rest, and
+// keeps every other marked text. No other test sends a secret environment value through this mask.
+test.each([
+  ["a URL start", { AUTH_BASE_URL: "https://host.example" }, URL_REST, "cred", ""],
+  ["a URL start and a break", { AUTH_BASE_URL: "https://host.example\n" }, URL_REST, "cred", ""],
+  [
+    "a secret beside a masked URL",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-plain\n" },
+    BESIDE,
+    "plain",
+    ": fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN] at '<remote>': 403",
+  ],
+  [
+    "a secret inside a masked URL",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-cred" },
+    URL_REST,
+    "cred",
+    ": fatal: unable to access '<remote>': 403",
+  ],
+  [
+    "a two-line value",
+    { CREDENTIALS: `${TWO_LINES}\n` },
+    `fatal: ${TWO_LINES.replace("\n", "\r\n")}`,
+    "first",
+    marked("CREDENTIALS"),
+  ],
+  ["a URL value", { SENTRY_DSN: DSN }, `fatal: ${DSN}`, "dsn", marked("SENTRY_DSN")],
+  [
+    "a URL value with a short marker",
+    { SENTRY_DSN: DSN, AGENT_LOOP_DUMMY_TOKEN: "SENTRY_DSN" },
+    `fatal: ${DSN}`,
+    "dsn",
+    ": fatal: [*]",
+  ],
+  [
+    "no secret and a lone CR",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-unused" },
+    "fatal: https://host.example/a\rdone",
+    "unused",
+    ": fatal: <remote>",
+  ],
+  ["a record after a timeout", CREDENTIALS, `fatal: ${RECORD}`, "password", KEPT, TIMEOUT],
+  [
+    "a record before more text",
+    CREDENTIALS,
+    `fatal: ${RECORD}: denied`,
+    "password",
+    `${KEPT}: denied`,
+  ],
+  [
+    "a record in brackets",
+    CREDENTIALS,
+    `fatal: (${RECORD}): denied`,
+    "password",
+    ": fatal: ([redacted:CREDENTIALS]): denied",
+  ],
+  [
+    "a quoted record",
+    CREDENTIALS,
+    `fatal: '${RECORD}'`,
+    "password",
+    ": fatal: '[redacted:CREDENTIALS]'",
+  ],
+  [
+    "a two-line record that ends before the next line",
+    { CREDENTIALS: `${RECORD.replace(" ", "\n")}\n` },
+    `error: ${RECORD.replace(" ", "\n")}\nfatal: done`,
+    "password",
+    ": error: [redacted:CREDENTIALS]fatal: done",
+  ],
+  [
+    "a token used as a path",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref" },
+    "fatal: refs/synthetic-2662-ref/x and https://host.example/a",
+    "ref",
+    ": fatal: refs/[redacted:AGENT_LOOP_DUMMY_TOKEN]/x and <remote>",
+  ],
+  ["a URL path rest", URL_START, PATH_REST, "cred", ""],
+  ["a URL port rest", URL_START, PORT_REST, "cred", ""],
+  ["an SCP path rest", SCP, SCP_REST, "cred", ""],
+  [
+    "a URL rest after a short marker",
+    { ...URL_START, AGENT_LOOP_DUMMY_TOKEN: "AUTH_BASE_URL" },
+    URL_REST,
+    "cred",
+    "",
+  ],
+  ["a URL rest after a timeout", URL_START, URL_REST, "cred", "", TIMEOUT],
+  ["a URL rest after a cancel", URL_START, URL_REST, "cred", "", CANCEL],
+])("the work tree read reason of %s", async (_name, env, stderr, hidden, text, how = {}) => {
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  remoteRead.registered = true;
+  try {
+    const failed = { ...ended(128, { stderr }), ...how };
+    const { reason } = await runCleanup({ runner: stateRunner([[STATUS_ARGS, failed]]) });
+    let end = "exit 128";
+    if (how.timedOut) end = "timed out";
+    if (how.isCanceled) end = "was canceled";
+
+    expect(reason.includes(`synthetic-2662-${hidden}`)).toBe(false);
+    expect(reason === `${failureOf(STATUS_ARGS)} ${end}${text}`).toBe(true);
+  } finally {
+    remoteRead.registered = false;
+    vi.unstubAllEnvs();
+  }
+});
