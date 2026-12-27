@@ -190,16 +190,16 @@ Every other rule in this section applies to the files under the path, and its fi
 - Secrets: `.env`, `.envrc`, `.mcp.json`, and files under `.claude/`, `.codex/`, or `.vscode/` can hold secrets.
   The copy is a second copy on disk inside the run work tree.
   Pass `--no-copy-local-files` to avoid it.
-  The worker preamble and the reviewer prompt bar the child from reading, printing, or quoting `.env`.
+- The worker preamble and the reviewer prompt bar the child from reading, printing, or quoting `.env`.
   The same rule covers another ignored secret file.
   The child checks a configuration value by name and presence only.
   The child keeps a content search to tracked files (issue #1248).
-  Each full worker and reviewer prompt tells the child to read a private-repository file with local Git first.
+- Each full worker and reviewer prompt tells the child to read a private-repository file with local Git first.
   The command is `git show <ref>:<path>`.
   An API read uses `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter.
   The filter leaves out `download_url` (issue #2403, ADR 0275).
   The private-repository rule is advisory, and the runtime detects no breach.
-  The runtime redacts secret-named environment variable values in the `--test-cmd` output tail.
+- The runtime redacts secret-named environment variable values in the `--test-cmd` output tail.
   It also redacts a `token` query value in a `raw.githubusercontent.com` URL.
   That redaction covers the `--test-cmd` output tail, the headless transcript, and the role envelope.
   It covers the role state file, the role transcript, the batch report, and `batch status` (ADR 0275).

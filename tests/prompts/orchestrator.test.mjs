@@ -208,7 +208,15 @@ test("initialPrompt states the read limit in every mode and orchestrator CLI", (
       /closing issue links/i,
       /check status/i,
     );
-    expectRule(prompt, /an offline cli reads none of them/i);
+    expectRule(
+      prompt,
+      /when your shell cannot fetch/i,
+      /github or repository fact/i,
+      /child report/i,
+    );
+    expectRule(prompt, /result envelope/i, /testRun/i, /failure tail/i, /allowed input/i);
+    expectRule(prompt, /limit bars opening a log/i);
+    expect(prompt).not.toContain("An offline CLI reads none of them");
     expectRule(prompt, /take code facts from the worker and reviewer reports/i);
     expectRule(prompt, /read no source file/i, /diff/i, /test log/i, /child transcript/i);
   }
@@ -259,7 +267,7 @@ test("no headless orchestrator prompt variant asks the orchestrator to read a so
 test("the taskIssueChanged rule matches what the orchestrator CLI can do", () => {
   const changed = { role: "worker", status: "ok", response: "done" };
   const taskIssueChanged = { number: 1, repo: "github.com/owner/repo" };
-  for (const orchestratorKind of ["claude", "agy", "opencode"]) {
+  for (const orchestratorKind of ["claude", "agy", "opencode", "copilot"]) {
     const prompt = resultPrompt({
       result: changed,
       stepsUsed: 1,
@@ -276,7 +284,7 @@ test("the taskIssueChanged rule matches what the orchestrator CLI can do", () =>
       "You cannot read the issue body yourself here",
     );
   }
-  for (const orchestratorKind of ["codex", "copilot", null]) {
+  for (const orchestratorKind of ["codex", null]) {
     const prompt = resultPrompt({
       result: changed,
       stepsUsed: 1,
@@ -302,13 +310,38 @@ test("the taskIssueChanged rule matches what the orchestrator CLI can do", () =>
   }
 });
 
-// Usefulness: verifies the prompt states that the runtime gives each child the init task.
+// Usefulness: verifies the prompt states init task delivery for full and resumed turns.
 test("initialPrompt states that the runtime gives each child the init task", () => {
   for (const mode of [null, "review-only"]) {
     const prompt = initialPrompt({ task: "T", maxSteps: 10, mode });
-    expectRule(prompt, /runtime gives each child the init task/i, /conversation lacks it/i);
+    expectRule(
+      prompt,
+      /runtime sends the init task/i,
+      /conversation that has no recorded delivery/i,
+    );
+    expectRule(prompt, /later turn in that conversation/i, /relies on the task/i);
+    expectRule(prompt, /full turn can resend the full rules without the task/i);
     expectRule(prompt, /child prompt holds only the decisions and facts that the task lacks/i);
     expectRule(prompt, /resumed turn carries only a delta/i);
+    expect(prompt).not.toContain("when its conversation lacks it");
+  }
+});
+
+// Usefulness: verifies follow-up prompts do not repeat the read limit.
+test("follow-up orchestrator prompts do not repeat the read limit", () => {
+  const prompts = [
+    resultPrompt({
+      result: { role: "worker", status: "ok", response: "done" },
+      stepsUsed: 1,
+      maxSteps: 3,
+    }),
+    repairPrompt("bad action"),
+    refusalPrompt("finish refused"),
+    planModeRetryPrompt("aborted on plan mode"),
+  ];
+  for (const prompt of prompts) {
+    expect(prompt).not.toContain("You read only issues");
+    expect(prompt).not.toContain("You read no source file");
   }
 });
 
@@ -2719,7 +2752,8 @@ test("the initial prompt omits the test command rules and a result with testRun 
   expect(initialPrompt(base)).toBe(initialPrompt({ ...base, testCmd: false }));
   const prompt = initialPrompt({ ...base, testCmd: true });
   expect(prompt).not.toContain("--test-cmd");
-  expect(prompt).not.toContain("testRun");
+  expect(prompt).not.toContain("This run has a test command");
+  expect(prompt).not.toContain("testRun is advisory");
   const without = resultPrompt({
     result: { role: "reviewer", status: "ok", response: "done" },
     stepsUsed: 1,
@@ -3563,7 +3597,8 @@ test("conditional field rules render only in a result prompt that carries the fi
   });
   for (const [field, value, rule] of cases) {
     expect(initial, field).not.toMatch(rule);
-    if (field !== "refusal") expect(initial, field).not.toMatch(new RegExp(`\\b${field}\\b`));
+    if (field !== "refusal" && field !== "testRun")
+      expect(initial, field).not.toMatch(new RegExp(`\\b${field}\\b`));
     expect(plain, field).not.toMatch(rule);
     const prompt = resultPrompt({
       result: { role: "worker", status: "ok", response: "done", [field]: value },

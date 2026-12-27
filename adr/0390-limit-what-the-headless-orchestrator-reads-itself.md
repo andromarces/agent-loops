@@ -8,11 +8,12 @@ accepted
 
 This ADR partially supersedes [ADR 0275: Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md).
 The replaced part is decision 3's clause that the private-repository file rule renders in the headless orchestrator prompt.
+Its consequence that the rule adds a constant there is also replaced.
 The full worker, full reviewer, and audit reviewer prompts keep that rule, and every other decision stays in force.
 
 This ADR partially supersedes [ADR 0308: Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md).
 The replaced part is decision 9's rule that the headless parent cannot read the live issue body and dispatches a child.
-A headless CLI that can run `gh` reads the issue itself, and the other CLIs keep the child dispatch.
+An orchestrator whose read-only turn keeps shell network, including `copilot`, reads the issue itself, and every other CLI keeps the child dispatch.
 Every other decision of ADR 0308 stays in force.
 
 ## Date
@@ -28,19 +29,26 @@ The interactive instructions already bar a parent from reviewing code or running
 
 ## Decision
 
-1. **State the read limit once.** The shared headless prompt states one read limit in every mode and CLI.
+1. **State the read limit once.** The first headless prompt states one read limit in every mode and CLI.
    The orchestrator reads only issues, pull request metadata, including commit messages and closing issue links, and check status.
-   It takes code facts from the worker and reviewer reports.
-   It reads no source file, diff, test log, or child transcript.
-   A CLI without network access reads none of them, and the rule stays a limit.
+   It takes code facts from worker and reviewer reports and reads no source file, diff, test log, or child transcript.
+   When its shell cannot fetch a GitHub or repository fact, it gets it from a child report.
+   The result envelope, including `testRun` and its failure tail, is allowed input.
+   The limit bars opening a log.
 2. **Keep the tools.** No orchestrator tool is removed, because it needs a shell for `gh` and the check wait.
 3. **Reword code-reading instructions.** No prompt line asks the orchestrator to read a source file or diff.
    The guards rule tells the reviewer to find guards and trace each changed input.
    The private-repository file rule leaves the headless prompt, and the worker and reviewer prompts keep it.
-4. **Match the issue rule to the CLI.** On `taskIssueChanged`, an orchestrator CLI that can wait on checks reads the live issue itself.
-   Every other orchestrator CLI dispatches a child to read the issue and report the changed requirement.
-   The rule uses the existing `waitsForChecks` capability, and it adds no flag.
-5. **State init task delivery.** The prompt states that the runtime gives each child the init task when its conversation lacks it.
+4. **Close a missing fact generally.** One general sentence tells the orchestrator to get a GitHub or repository fact from a child report when its shell cannot fetch it.
+   It closes the commit-message, closing-link, PR-head, sparse-checkout, and lockfile setup lines without per-line edits.
+   The result envelope, including `testRun` and its failure tail, is allowed input.
+   The limit bars opening a log, and ADR 0263 still omits a passing tail from every payload.
+5. **Match the issue rule to the CLI.** On `taskIssueChanged`, an orchestrator whose read-only turn keeps shell network reads the live issue itself.
+   Every other orchestrator dispatches a child to read the issue and report the changed requirement.
+   The rule uses the existing `networkedReadOnly` capability, which includes `copilot`, and adds no flag.
+6. **State init task delivery.** The prompt states that the runtime sends the init task to a conversation with no recorded delivery.
+   A later turn in that conversation relies on the task that it already holds.
+   A full turn can resend the full rules without the task.
    A child prompt holds only the decisions and facts that the task lacks.
    A resumed turn carries only a delta.
 
@@ -49,13 +57,17 @@ The interactive instructions already bar a parent from reviewing code or running
 - A headless orchestrator reads no code, diff, test log, or child transcript itself.
 - The orchestrator context holds less tool output before the first child report.
 - The worker and reviewer prompts keep their private-repository file rule and their review scope.
-- A CLI that cannot reach the network reads no issue, pull request metadata, or check status.
+- A CLI whose shell cannot fetch a GitHub or repository fact gets that fact from a child report.
+- The read limit stays on the first prompt, not on result, repair, refusal, or retry prompts.
+  A replaced Antigravity conversation loses every first-prompt rule for one model call.
+  The runtime then resends the first prompt on its rerun of that turn, so no delivered decision comes from the ruleless call.
 
 ## Alternatives
 
 1. **Remove orchestrator tools.** Rejected. The orchestrator needs a shell for `gh` and the check wait.
 2. **Reword only the guards rule.** Rejected. The private-repository rule also asks for a source file read.
-3. **Add a new capability flag.** Rejected. The issue names `waitsForChecks`, and it needs no new flag.
+3. **Add a new capability flag.** Rejected. The existing `networkedReadOnly` flag matches the CLI that can run `gh` in its turn.
+4. **Use `waitsForChecks`.** Rejected. It gives a false statement for Copilot, which keeps shell network and runs `gh pr checks`.
 
 ## Authors
 

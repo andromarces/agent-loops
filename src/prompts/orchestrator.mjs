@@ -225,22 +225,26 @@ const PACKAGE_STORE_RULE = [
   "- Report packageStoreEntries in the finish summary under open, and do not treat it as a reason to reject.",
 ].join("\n");
 
-// The task issue body changed during the run. A CLI that can wait on checks reads the live issue
-// itself; every other CLI sends a child for the current requirements before it decides on scope.
+// The task issue body changed during the run. A CLI whose read-only turn keeps shell network reads
+// the live issue itself; every other CLI sends a child for the current requirements.
 const TASK_ISSUE_CHANGED_READ_RULE =
   "- The task issue body changed (taskIssueChanged). Before your next decision on scope, and before the reviewer turn, read the live issue body yourself and decide from the changed requirement.";
 
 const TASK_ISSUE_CHANGED_DISPATCH_RULE =
   "- The task issue body changed (taskIssueChanged). Before your next decision on scope, and before the reviewer turn, get the current requirements from the live issue. You cannot read the issue body yourself here: dispatch a child to read the live issue body and report the changed requirement, and decide from that report.";
 
-// The read limit of the headless parent, and the init task that the runtime gives each child.
+// The read limit of the headless parent, and init task delivery for each child conversation.
 const READ_LIMIT_BLOCK = [
   "You read only issues, pull request metadata, including commit messages and closing issue links, and check status.",
-  "An offline CLI reads none of them.",
+  "When your shell cannot fetch a GitHub or repository fact, get it from a child report.",
+  "The result envelope, `testRun`, and its failure tail are allowed input.",
+  "The limit bars opening a log.",
   "You take code facts from the worker and reviewer reports.",
   "You read no source file, diff, test log, or child transcript.",
   "",
-  "The runtime gives each child the init task when its conversation lacks it.",
+  "The runtime sends the init task to a conversation that has no recorded delivery and records that conversation.",
+  "A later turn in that conversation relies on the task that it already holds.",
+  "A full turn can resend the full rules without the task.",
   "A child prompt holds only the decisions and facts that the task lacks.",
   "A resumed turn carries only a delta.",
 ].join("\n");
@@ -926,6 +930,9 @@ export function initialPrompt({
     ? ""
     : "\n- A worker result carries workTree, the runtime-owned head and clean state read after the turn. A failed worker turn carries workTree too, because the turn can commit before it fails. For PR work, when workTree shows clean: false, dispatch a worker to commit or discard the leftover change, not a reviewer.\n- When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under `open` in the finish summary.\n" +
       sharedBodyEditBlock(bodyLock);
+  const findingClassRule = reviewOnly
+    ? ""
+    : "\n\nAfter a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
   return escapeLineSeparators(
     `
 You are the orchestrator in an automated multi-agent coding loop.
@@ -955,7 +962,11 @@ A finish that holds any other key in either object is refused. The refusal names
 
 ${mode === "review-only" ? "The run_reviewer action allows only action and prompt." : "The run_worker and run_reviewer actions allow only action and prompt."} The abort action allows only action and reason. An action that holds any other key is refused, and the refusal names each unknown key. A refused action dispatches no child and charges no step. Resend it with only the allowed keys.
 
-When you dispatch the reviewer, tell the reviewer to find the guards and contracts that the change puts at risk. Tell the reviewer to trace each changed input through them. Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it. After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.${reviewOnly ? "" : " After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change."}
+When you dispatch the reviewer, tell the reviewer to find the guards and contracts that the change puts at risk. Tell the reviewer to trace each changed input through them.
+
+Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it.
+
+After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.${findingClassRule}
 
 When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are \`conclusion\`, \`why\`, \`blockers\`, \`checks\`, \`notes\`, \`deferred\`, and \`verdict\` last.
 
@@ -1071,7 +1082,7 @@ export function resultPrompt({
   if (workerModelSwitched) fieldRules.push(WORKER_MODEL_SWITCH_RULE);
   if (carriesField(taskIssueChanged))
     fieldRules.push(
-      agentHas(orchestratorKind, "waitsForChecks")
+      agentHas(orchestratorKind, "networkedReadOnly")
         ? TASK_ISSUE_CHANGED_READ_RULE
         : TASK_ISSUE_CHANGED_DISPATCH_RULE,
     );

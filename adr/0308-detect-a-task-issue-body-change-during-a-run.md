@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0390](0390-limit-what-the-headless-orchestrator-reads-itself.md). The replaced part is decision 9's headless-parent rule that the parent cannot read the live issue body and dispatches a child. A headless CLI that can run `gh` reads the issue itself. Every other decision stays in force.
+Partially superseded by [ADR 0390](0390-limit-what-the-headless-orchestrator-reads-itself.md). The replaced part is decision 9's headless-parent rule that the parent cannot read the live issue body and dispatches a child. A headless CLI whose read-only turn keeps shell network reads the issue itself. Every other decision stays in force.
 
 ## Superseded by
 
