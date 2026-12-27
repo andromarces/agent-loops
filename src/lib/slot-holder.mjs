@@ -11,8 +11,9 @@ const BRACED_ENV = String.raw`\{[Ee][Nn][Vv]:[A-Za-z_][^{}=\r\n]*\}`;
 const ENV_NAME = String.raw`(?:[Ee][Nn][Vv]:[A-Za-z_]\w*|${BRACED_ENV})`;
 // The inline assignments that lose their value are `NAME=value` and `NAME+=value`, where no letter,
 // digit, `_`, `-`, or `.` stands before NAME. PowerShell `$env:NAME = value` and
-// `${env:NAME} = value` count too. A literal NAME before `=` loses its value, even after an
-// expansion. A form with no literal NAME before `=` can keep its value.
+// `${env:NAME} = value` count too. A literal NAME directly before the `=` counts after
+// any built text, as in `${P}KEY=v`. A name that ends in built text, as in `${P}=v`, does not
+// count, and neither does an assignment that a file or program code builds.
 const ASSIGNMENT = new RegExp(
   String.raw`\$${ENV_NAME}[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=`,
   "gu",
@@ -46,16 +47,22 @@ const SHELLS = [
 // A shell name in a shell text, a path or a quoted path included. The second group is the quote or
 // escaped quote that closes the name.
 const SHELL_IN_TEXT = new RegExp(
-  `(?<![^\\s"'\\\\/;&|(\`<>){}=])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)(\\\\?["'])?(?=\\s)`,
+  `(?<![^\\s"'\\\\/;&|(\`<>){=])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)(\\\\?["'])?(?=\\s)`,
   "gi",
 );
-// These before a shell name count only in the extended read.
-const SHELL_START_EXTRA = new Set(["`", "<", ">", ")", "{", "="]);
+// The characters before a shell name that count only in the extended read.
+const EXTENDED_START = /[`<>){=]/;
 // The next word of a shell text, quoted parts included. An operator or a lone quote is its own word.
 const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
 // A word in quotes or in escaped quotes. The second group is its text.
 const QUOTED_WORD = /^(\\?["'])([^]*)\1$/;
 const SPACE = /\s+/y;
+const GAP = /[^\S\r\n]*/y;
+// A pipe or a redirect inside a PowerShell statement.
+const STATEMENT_STEP = /\|(?!\|)|[<>]&?/y;
+// The end of a line that the next line continues, and the start of a line that continues the last.
+const OPERATOR_END = /(?:[-+*/%,.|<>=]|\s-[A-Za-z]{1,20})$/;
+const NEXT_LINE_PIPE = /\s+\|(?!\|)/y;
 const SET_PREFIX = /(?:^|[\s&|()@"'])set\s+$/i;
 const PREFIX_CHARS = 200;
 // What can follow the quote that closes a script, a value, and a `set "NAME=value"`.
@@ -98,7 +105,8 @@ function* wordsFrom(text, from) {
 const unquoted = (word) => word.replace(QUOTED_WORD, "$2");
 
 // The positions of a shell text where the script of a known shell starts, each with its shell. An
-// `extended` read also takes a quoted command flag, and a shell name that an escaped quote closes.
+// `extended` read also takes a quoted command flag, a shell name that an escaped quote closes, and a
+// shell name after an `EXTENDED_START` character.
 // The start of an escaped spelling is `nested`: it counts only inside another script.
 function scriptStarts(text, extended) {
   const starts = new Map();
@@ -106,9 +114,7 @@ function scriptStarts(text, extended) {
   const walked = walkedBy();
   const walkedUnquoted = walkedBy();
   for (const match of text.matchAll(SHELL_IN_TEXT)) {
-    const prev = match.index > 0 ? text[match.index - 1] : "";
-    const extraStart = SHELL_START_EXTRA.has(prev);
-    if (extraStart && !extended) continue;
+    if (!extended && EXTENDED_START.test(text[match.index - 1] ?? "")) continue;
     const from = match.index + match[0].length;
     const shell = shellOf(match[1]);
     const escapedName = match[2]?.startsWith("\\") === true;
@@ -135,18 +141,22 @@ function scriptStarts(text, extended) {
 
 // For each position of a shell text: `open` holds the quote around it as `{ mark, at }`, or null,
 // and `script` holds the quote that opens the shell script around it, or "". A script quote does not
-// count as open, so the script reads as shell text. `extended` is that of `scriptStarts`.
+// count as open, so the script reads as shell text. `joins` is true where that script is PowerShell.
+// `extended` is that of `scriptStarts`.
 function shellQuotes(text, extended) {
   const open = [];
   const script = [];
+  const joins = [];
   const starts = scriptStarts(text, extended);
   let quote = null;
   let outer = "";
+  let powerShell = false;
   for (const match of text.matchAll(/\\["']|[\s\S]/g)) {
     const [token] = match;
     for (let i = 0; i < token.length; i++) {
       open.push(quote);
       script.push(outer);
+      joins.push(powerShell);
     }
     if (quote) {
       if (token === quote.mark) quote = null;
@@ -154,12 +164,14 @@ function shellQuotes(text, extended) {
       outer = "";
     } else if (/["']$/.test(token)) {
       const start = starts.get(match.index);
-      if (!outer && start && !start.nested) outer = token;
-      else quote = { mark: token, at: match.index };
+      if (!outer && start && !start.nested) {
+        outer = token;
+        powerShell = start.joins === true;
+      } else quote = { mark: token, at: match.index };
     }
   }
   script.push(outer);
-  return { open, script, starts };
+  return { open, script, joins, starts };
 }
 
 // The words of the script at `from`, as `[start, end]` pairs, up to the operator or the line break
@@ -231,6 +243,12 @@ function quotedEnd(text, from, mark, closed) {
   return sure ? close : text.length;
 }
 
+// True when the quote that closes `script` stands at `at`.
+const closesScript = (text, at, script) =>
+  script !== "" &&
+  text.startsWith(script, at) &&
+  SCRIPT_CLOSED.test(text.slice(at + script.length));
+
 // The end of an unquoted value: the first space or operator outside quotes, or the quote that closes
 // the script. It is the end of the text when an escape, an expansion, a bracket, or an open quote
 // puts that end in doubt.
@@ -238,9 +256,7 @@ function wordEnd(text, from, script) {
   for (let i = from; i < text.length; i++) {
     const char = text[i];
     if (/[\s;&|<>)]/.test(char)) return i;
-    if (script && text.startsWith(script, i)) {
-      if (SCRIPT_CLOSED.test(text.slice(i + script.length))) return i;
-    }
+    if (closesScript(text, i, script)) return i;
     if (char === '"' || char === "'") {
       const close = text.indexOf(char, i + 1);
       if (close < 0 || /[\\^`]/.test(text[close - 1])) break;
@@ -253,6 +269,32 @@ function wordEnd(text, from, script) {
     }
   }
   return text.length;
+}
+
+// The end of the PowerShell statement whose value runs from `from` to `end`. White space and a
+// comment before that end stay in the text. It is the end of the text when the end is in doubt.
+function statementEnd(text, from, end, script) {
+  let stop = end;
+  while (stop > from) {
+    GAP.lastIndex = stop;
+    GAP.test(text);
+    let at = GAP.lastIndex;
+    const open = OPERATOR_END.test(text.slice(Math.max(from, stop - PREFIX_CHARS), stop));
+    if (/[\r\n]/.test(text[at] ?? "")) {
+      NEXT_LINE_PIPE.lastIndex = at;
+      if (!open && !NEXT_LINE_PIPE.test(text)) return stop;
+      SPACE.lastIndex = at;
+      SPACE.test(text);
+      at = SPACE.lastIndex;
+    }
+    if (at >= text.length) return stop;
+    if (text.startsWith("<#", at) || (open && text[at] === "#")) return text.length;
+    if (/[;)}#&]/.test(text[at]) || text.startsWith("||", at)) return stop;
+    if (closesScript(text, at, script)) return stop;
+    STATEMENT_STEP.lastIndex = at;
+    stop = STATEMENT_STEP.test(text) ? STATEMENT_STEP.lastIndex : wordEnd(text, at, script);
+  }
+  return stop;
 }
 
 // cmd.exe `set` takes the value up to the next operator outside double quotes, spaces included.
@@ -269,11 +311,12 @@ function setEnd(text, from) {
 // Keeps the name of each `ASSIGNMENT` match and drops its value. A `raw` text is a vector argument
 // that is no script: no shell reads it, so an unquoted value runs to its end. `openSet` is true when
 // a `set` value reaches the end of the text, so that the words after it belong to the value too.
+// `powerShell` is true for a vector argument that is a PowerShell script.
 // `cut` is true when a value in a later script word drops all that follows its `=`, which does not
 // happen where an earlier value already drops to the end of that script.
-function dropAssignedValues(text, raw) {
+function dropAssignedValues(text, raw, powerShell) {
   const quotes = shellQuotes(text);
-  const { open, script } = quotes;
+  const { open, script, joins } = quotes;
   // The extended read adds later-word cuts only. Value ends and home paths keep the first read, and
   // its cuts stay, because an added script quote can hide one of them.
   const splits = raw
@@ -300,7 +343,12 @@ function dropAssignedValues(text, raw) {
       end = setEnd(text, from);
       openSet ||= end === text.length;
     } else {
-      end = wordEnd(text, from, script[match.index]);
+      const mark = script[match.index];
+      end = wordEnd(text, from, mark);
+      // Only the PowerShell env forms start with `$`.
+      if (match[0].startsWith("$") && (mark ? joins[match.index] : powerShell)) {
+        end = statementEnd(text, from, end, mark);
+      }
     }
     if (end > from) {
       out += `${text.slice(done, from)}...`;
@@ -350,42 +398,22 @@ const USER_PREFIXES = [
   new RegExp(`${PATH_START}/+home/+`, "g"),
 ];
 
-// True when a space in a script-start home name is followed by more name text and a path separator.
-function spaceContinuesName(text, from, mark) {
-  for (let i = from; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "/" || ch === "\\") return true;
-    if (ch === mark) return false;
-    if (/[;&|<>()\s]/.test(ch)) return false;
-  }
-  return false;
-}
-
-// End of a home user name that starts directly at the opening quote of a script.
-function scriptStartNameEnd(text, from, mark) {
-  let i = from;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "/" || ch === "\\" || ch === mark) return i;
-    if (/[;&|<>()]/.test(ch)) return i;
-    if (ch === " " || ch === "\t") {
-      if (!spaceContinuesName(text, i + 1, mark)) return i;
-    }
-    i++;
-  }
-  return i;
-}
-
 // The user name that starts at a position: in a `raw` text up to a slash, inside quotes up to a
-// slash or the matching quote, and else up to a slash, white space, a quote, or an operator.
-function namePattern(raw, quote) {
+// slash or the matching quote, and else up to a slash, white space, a quote, or an operator. At the
+// start of a script, it holds inner white space and ends at a slash, an operator, a line break, or
+// `scriptMark`: the quote that opens the script, or "" in a vector. Elsewhere that mark is null.
+function namePattern(raw, quote, scriptMark) {
   if (raw) return /[^\\/]+/y;
   if (quote) return new RegExp(`[^\\\\/${quote.mark.at(-1)}]+`, "y");
-  return new RegExp("[^\\\\/\\s\"'`;&|<>()]+", "y");
+  if (scriptMark !== null) {
+    return new RegExp(`[^\\\\/;&|<>()\\r\\n${scriptMark.slice(-1)}]+(?<!\\s)`, "y");
+  }
+  return /[^\\/\s"'`;&|<>()]+/y;
 }
 
-// The `[start, end)` ranges of the home paths in `text`, sorted by start.
-function homeRanges(text, raw, scriptArg = false) {
+// The `[start, end)` ranges of the home paths in `text`, sorted by start. `isScript` is true for a
+// vector argument that is a script.
+function homeRanges(text, raw, isScript) {
   const ranges = [homedir(), process.env.HOME, process.env.USERPROFILE]
     .filter(Boolean)
     .map(homePattern)
@@ -394,40 +422,22 @@ function homeRanges(text, raw, scriptArg = false) {
     .map((match) => [match.index, match.index + match[0].length]);
   const { open, script } = shellQuotes(text);
   for (const match of USER_PREFIXES.flatMap((pattern) => [...text.matchAll(pattern)])) {
-    const quote = open[match.index];
-    const scriptMark = script[match.index];
-    const atScriptStart =
-      !quote &&
-      scriptMark &&
-      match.index > 0 &&
-      script[match.index - 1] === "" &&
-      text[match.index - 1] === scriptMark;
-    if (atScriptStart) {
-      ranges.push([
-        match.index,
-        scriptStartNameEnd(text, match.index + match[0].length, scriptMark),
-      ]);
-      continue;
-    }
-    if (!quote && !scriptMark && scriptArg && match.index === 0) {
-      // A script arg that starts with a home path: end at a path separator or the end of the arg.
-      const name = /[^\\/]+/y;
-      name.lastIndex = match.index + match[0].length;
-      if (name.test(text)) ranges.push([match.index, name.lastIndex]);
-      continue;
-    }
-    const name = namePattern(raw, quote);
-    name.lastIndex = match.index + match[0].length;
-    if (name.test(text)) ranges.push([match.index, name.lastIndex]);
+    const at = match.index;
+    let scriptMark = null;
+    if (script[at] && script[at - 1] === "") scriptMark = script[at];
+    else if (isScript && at === 0) scriptMark = "";
+    const name = namePattern(raw, open[at], scriptMark);
+    name.lastIndex = at + match[0].length;
+    if (name.test(text)) ranges.push([at, name.lastIndex]);
   }
   return ranges.sort((a, b) => a[0] - b[0]);
 }
 
 // Replaces the ranges of `homeRanges` with `~`. Overlapping ranges become one.
-function replaceHomes(text, raw, scriptArg = false) {
+function replaceHomes(text, raw, isScript) {
   let out = "";
   let done = 0;
-  for (const [start, end] of homeRanges(text, raw, scriptArg)) {
+  for (const [start, end] of homeRanges(text, raw, isScript)) {
     if (start >= done) out += `${text.slice(done, start)}~`;
     done = Math.max(done, end);
   }
@@ -473,9 +483,9 @@ function vectorLine(command, args) {
       }
     }
     const raw = !shell;
-    const dropped = dropAssignedValues(word, raw);
+    const dropped = dropAssignedValues(word, raw, shell?.joins);
     inSet = dropped.openSet || (/^set$/i.test(words[index - 1] ?? "") && word.includes("="));
-    parts.push(quoted(replaceHomes(dropped.text, raw, !raw && !!shell)));
+    parts.push(quoted(replaceHomes(dropped.text, raw, !raw)));
     if (dropped.cut) break;
   }
   return parts.join(" ");

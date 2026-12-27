@@ -1479,6 +1479,91 @@ test("the slot text reads a shell path in escaped quotes", () => {
   expect(written).toEqual(expected);
 });
 
+// Usefulness: issue #2689 — no part of a spaced user name stays at a script start; other tests hold such names in inner quotes only.
+test("the slot text drops a whole user name at the start of a script", () => {
+  const [written, expected] = slotTexts([
+    ...[
+      ["/Users/jane Doe/x", "~/x"],
+      ["/Users/jane Doe", "~"],
+      ["/Users/jane van Doe/x", "~/x"],
+      ["/Users/jane  Doe/x", "~/x"],
+      ["C:\\Users\\jane Doe\\x", "~\\x"],
+      // An operator or a line break ends the name, and the space before it stays.
+      ["/Users/bob; x", "~; x"],
+      ["/Users/bob ; x", "~ ; x"],
+      ["/Users/bob\nx", "~ x"],
+      // A later word of the script keeps the unquoted rule.
+      ["cd /Users/bob && ls", "cd ~ && ls"],
+      ["cat /Users/jane Doe/x", "cat ~ Doe/x"],
+    ].map(([script, text]) => [`pwsh -Command '${script}'`, null, `pwsh -Command '${text}'`]),
+    ["pwsh", ["-Command", "/Users/jane Doe/x"], "pwsh -Command ~/x"],
+    ["pwsh", ["-Command", "cat /Users/jane Doe/x"], 'pwsh -Command "cat ~ Doe/x"'],
+    ["bash", ["-c", "/Users/bob && npm test"], 'bash -c "~ && npm test"'],
+    // A shell string with no quotes.
+    ["/Users/jane Doe/x", null, "~ Doe/x"],
+  ]);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2689 — an expression after a PowerShell env value leaves the text up to the statement end; other tests use one-word values.
+test("the slot text drops a PowerShell value up to the end of its statement", () => {
+  const values = [
+    ...[
+      ['"m1" + "m2"', "; npm test"],
+      ['"m1" -f "m2"', "; npm test"],
+      ['"m1" -replace "1","m2"', "; npm test"],
+      ['"m1", "m2"', "; npm test"],
+      ["Get-Secret m1", "; npm test"],
+      ['"m1" | foo "m2"', "; npm test"],
+      ['"m1" 2>&1 + "m2"', "; npm test"],
+      ['"m1" +\n"m2"', "; npm test"],
+      ['"m1" -f\n"m2"', "; npm test"],
+      ['"m1"\n| foo "m2"', "; npm test"],
+    ].map(([value]) => [`${value}; npm test`, "; npm test"]),
+    // What ends a statement stays, with the space before it.
+    ...[" ; x", " && x", " || x", " & x", " # x", " "].map((rest) => [`"m1"${rest}`, rest]),
+    ['"m1"\nnpm test', " npm test"],
+  ];
+  const [written, expected] = slotTexts([
+    ...values.flatMap(([value, rest]) => [
+      [`pwsh -Command '$env:A = ${value}' z`, null, `pwsh -Command '$env:A = ...${rest}' z`],
+      ["pwsh", ["-Command", `$env:A = ${value}`], `pwsh -Command "$env:A = ...${rest}"`],
+    ]),
+    ['pwsh -c \'${env:A} += "m1" + "m2"; x\'', null, "pwsh -c '${env:A} += ...; x'"],
+    // A closing bracket of the code around the statement.
+    [`pwsh -c 'if (1) { $env:A = "m1" }; x'`, null, "pwsh -c 'if (1) { $env:A = ... }; x'"],
+    [`pwsh -c '(($env:A = "m1") ); x'`, null, "pwsh -c '(($env:A = ...) ); x'"],
+    // A comment inside the expression puts its end in doubt.
+    [`pwsh -c '$env:A = "m1" + # n\n"m2"; x'`, null, "pwsh -c '$env:A = ..."],
+    [`pwsh -c '$env:A = "m1" <# n #> + "m2"; x'`, null, "pwsh -c '$env:A = ..."],
+    // No env form, or no PowerShell script.
+    ["pwsh -c 'A=m1 npm test'", null, "pwsh -c 'A=... npm test'"],
+    ["bash -c '$env:A=m1 npm test'", null, "bash -c '$env:A=... npm test'"],
+    ["bash", ["-c", "$env:A=m1 npm test"], 'bash -c "$env:A=... npm test"'],
+    ["pwsh -c 'x'; $env:A=m1 npm test", null, "pwsh -c 'x'; $env:A=... npm test"],
+  ]);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2689 — a shell name directly after each of these characters gives later-word cuts and moves no value end; other tests use a space or an operator.
+test("the slot text reads a shell name directly after a character of shell syntax", () => {
+  const [written, expected] = slotTexts([
+    ...[..."`<>){="].map((char) => [
+      `echo ${char}pwsh -Command '$env:A=' 'm1'`,
+      null,
+      `echo ${char}pwsh -Command '$env:A=...`,
+    ]),
+    ["tool --shell=pwsh -c '$env:A=' 'm1'", null, "tool --shell=pwsh -c '$env:A=..."],
+    // The script stays quoted text for a value end.
+    ["tool --shell=bash -c 'A=m1 m2'", null, "tool --shell=bash -c 'A=...'"],
+    // A character outside the list, and a script quote that one of them follows.
+    ["echo }pwsh -c '$env:A=' 'x'", null, "echo }pwsh -c '$env:A=' 'x'"],
+    ["bash -c 'A=m1'`m2 m3'", null, "bash -c 'A=..."],
+    ["bash -c 'A=m1'}m2 m3'", null, "bash -c 'A=..."],
+  ]);
+  expect(written).toEqual(expected);
+});
+
 // Usefulness: issue #2611 — the written record holds the exact text for each clause of the home
 // path bound: each shape, slash, and drive case, the end of the name in a raw argument, inside
 // quotes, and unquoted, and a path outside the shapes stays whole.
@@ -1597,23 +1682,4 @@ test("a reclaimed slot records the command, and another lock records none", asyn
     "nonce",
   ]);
   await release();
-});
-
-// Usefulness: issue #2689 — script-start home names and shell chars after env calls drop secret text; no other test covers these forms.
-test("a script-start home path and shell-name prefix forms are redacted", async () => {
-  const ctx = await setup();
-  const rows = [
-    ["pwsh -Command '/Users/jane Doe/x'", null, "pwsh -Command '~/x'"],
-    ["pwsh", ["-Command", "/Users/jane Doe/x"], "pwsh -Command ~/x"],
-    ["pwsh -Command 'cd /Users/bob && ls'", null, "pwsh -Command 'cd ~ && ls'"],
-    ["pwsh -Command '/Users/bob; x'", null, "pwsh -Command '~; x'"],
-    ["echo `pwsh -Command '$env:A=' 'marker3'`", null, "echo `pwsh -Command '$env:A=..."],
-    ["echo <pwsh -Command '$env:A=' 'marker3'", null, "echo <pwsh -Command '$env:A=..."],
-    ["echo >pwsh -Command '$env:A=' 'marker3'", null, "echo >pwsh -Command '$env:A=..."],
-    ["(pwsh -Command '$env:A=' 'marker3')", null, "(pwsh -Command '$env:A=..."],
-    ["{ pwsh -Command '$env:A=' 'marker3'; }", null, "{ pwsh -Command '$env:A=..."],
-    ["FOO=pwsh -Command '$env:A=' 'marker3'", null, "FOO=... -Command '$env:A=..."],
-  ];
-  const [written, expected] = await recordedRows(ctx, rows);
-  expect(written).toEqual(expected);
 });
