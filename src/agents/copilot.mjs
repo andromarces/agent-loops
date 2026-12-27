@@ -125,7 +125,6 @@ const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi
 const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
 
 // known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
-// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
 function cleanTerminalText(text, roots) {
   let out = redactEnvSecrets(text);
   out = out.replace(QUOTED_PATH, "$1[path]$1");
@@ -181,7 +180,7 @@ function failureMessage(error, events, timeout, roots) {
  * @param {unknown[]} events the failed turn's parsed output lines, in order
  */
 function flagCapacityFailure(error, events) {
-  const terminal = events.filter(isJsonObject).findLast((event) => event.type === "session.error");
+  const terminal = terminalErrorEvent(events);
   if (terminal?.data?.statusCode === CAPACITY_STATUS) {
     markCapacityFailure(error);
   }

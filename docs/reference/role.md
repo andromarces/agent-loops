@@ -183,7 +183,7 @@ Only an exit code 1 process sets `refusedModel`. A capacity failure, a dropped c
 A 429 `provider.go-active` reply sets it to the configured model when `retryAfterMs` is unbounded, absent, or invalid (ADR 0276).
 
 The `turns` entry and the headless transcript keep `refusedModel`. A recognized refusal on the first turn of the role charges no step and still records its `turns` entry.
-That record lets the parent run `set-model` and dispatch again inside the same budget (issue #1565, ADR 0084). A refusal on a later turn charges a step as before.
+So the parent can run `set-model` and dispatch again inside the same budget (issue #1565, ADR 0084). A refusal on a later turn charges a step as before.
 
 An OpenCode error envelope can carry `transient: "no-route"`, for a terminal `provider.no-route` error. The type alone decides, whatever its message says. Only an exit code 1 turn without a timeout, cancel, or signal is marked, and such a turn never carries `refusedModel`, because a provider can report no route for a model that is still available (ADR 0276). A worker no-route result with no `mainWorkTreeChanged` gets one on-demand line in the headless prompt: send the same turn again at most two times, then abort and name the no-route failure in the reason.
 

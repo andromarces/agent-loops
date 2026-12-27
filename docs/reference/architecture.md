@@ -90,23 +90,17 @@ A Codex turn can end on a provider safety refusal (issue #2056). When the last `
 
 The turn still charges its step, because the charge comes before the child starts (ADR 0017) and a refund would add a second state path. The runtime does not retry the turn: the parent chooses the wait and the retry, and a retry inside the dispatch would hide a provider outage from the parent. Not verified: other Codex capacity wordings and a Codex rate limit reply.
 
-A Codex turn can end on a model refusal (issue #1565). When the last `error` or `turn.failed` event carries `The '<model>' model is not supported`, the Codex adapter sets `refusedModel`. The turn must not time out, get canceled, or end on a signal.
+A Codex turn can end on a model refusal (issue #1565). The Codex adapter reads the last `error` or `turn.failed` event of the failed turn. When that event carries `The '<model>' model is not supported`, the adapter sets `refusedModel` to that model id. A turn that timed out, got canceled, or ended on a signal sets none.
 
-An OpenCode turn can end on a model refusal too (issue #2402). A terminal retirement message sets `refusedModel` to the named model: `ModelDeprecated: Model <model> has been deprecated. Use <other model> instead.`
-The `ModelDeprecated` name appears in the message or a structured code or type field.
+An OpenCode turn can end on a model refusal too (issue #2402). The terminal retirement message is `ModelDeprecated: Model <model> has been deprecated. Use <other model> instead.` The `ModelDeprecated` name stands in the message or in a structured code or type field. That message sets `refusedModel` to the named model.
 
-A Copilot turn can end on an unavailable model (issue #2688). The last `session.error` event carries `Execution failed: Model "<model>" is not available.` That anchored message sets `refusedModel` to the named model.
-The recorded event is for an unknown model name, on Copilot CLI 1.0.130-12.
-An unavailable real model was not recorded.
+A Copilot turn can end on an unavailable model (issue #2688). The last `session.error` event then carries the message `Execution failed: Model "<model>" is not available.` The adapter matches the whole message and sets `refusedModel` to the named model. ADR 0372 describes the recorded events.
 
-Only an exit code 1 turn can set `refusedModel`. Only the last terminal error event counts, and the value must be a model id. A timeout, cancel, signal, capacity failure, or dropped connection sets no `refusedModel`. A `provider.quota` reply or context limit also sets none.
+Only an exit code 1 turn can set `refusedModel`. Only the last `error` event counts (`session.error` for Copilot), and the value must be a model id. A timeout, cancel, signal, capacity failure, or dropped connection sets no `refusedModel`. A `provider.quota` reply or context limit also sets none.
 
-The `role dispatch` error envelope adds `"refusedModel": "<model>"` beside the error text. The error text still names the refusal. The `turns` entry and headless transcript keep the field.
-On a `role dispatch` run, a first turn of the role that ends this way charges no step and still records its `turns` entry (ADR 0084, ADR 0274, ADR 0372).
-Every other first-turn failure, and a refusal on a later turn, charges a step as before.
-The refund needs the `turnsComplete` mark that init writes. A state written before the mark existed never refunds, now or after a later write.
-Init reads no Codex config or model cache. A headless result prompt with a worker `refusedModel` gets one on-demand line. That line tells the orchestrator not to send the turn again and to abort with the model refusal in the reason.
-Not verified: another Codex refusal wording.
+The `role dispatch` error envelope adds `"refusedModel": "<model>"` beside the error text, which still names the refusal. The `turns` entry and headless transcript keep the field. A headless result prompt with a worker `refusedModel` gets one on-demand line. That line tells the orchestrator not to send the turn again and to abort with the model refusal in the reason. Not verified: another Codex refusal wording.
+
+On a `role dispatch` run, a first turn of the role that ends this way charges no step. It still records its `turns` entry, so a later refusal charges one. The refund needs the `turnsComplete` mark that init writes. A state written before the mark existed never refunds, now or after a later write. Every other first-turn failure, and a refusal on a later turn, charges a step as before. Init reads no Codex config or model cache (ADR 0084, ADR 0274).
 
 A failed Codex turn reports a bounded error: the exit cause, the last `error` or `turn.failed` message, and the stdout and stderr byte counts. The failure detail is bounded to 500 characters, including any ellipsis. The error holds no stream content, so command output such as `aggregated_output` never reaches the envelope or the state file. The capacity classification still reads the full event stream.
 

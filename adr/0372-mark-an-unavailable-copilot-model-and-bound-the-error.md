@@ -17,14 +17,13 @@ Every other decision, consequence, and alternative of ADR 0274 stays in force.
 ## Context
 
 A Copilot worker turn failed when its configured default model was not available to the account (issue #2688).
-The adapter set no `refusedModel`, so a parent did not select a fallback model without reading the error text.
+The adapter set no `refusedModel`, so a parent had to read the error text before it selected a fallback model.
 The adapter also rethrew the `exec` error unchanged, so `error` held the full event stream.
 
 The stream included local paths and the installed skill list.
 A parent agent paid for that text, and a report can publish it.
 
-The recorded live event is for an unknown model name, on Copilot CLI 1.0.130-12.
-An unavailable real model was not recorded.
+Copilot CLI 1.0.130-12 on macOS recorded three refusals, on 2026-12-27. The models were `no-such-model-xyz-999`, `o3-pro`, and `gpt-5.6-sol`. Each turn exited with code 1 and wrote one `session.error` event of the same form. A turn with `gpt-5.3-codex` completed. The event names the model but not the reason, so an unknown name and a model without access look the same.
 
 ## Decision
 
@@ -59,7 +58,9 @@ Andro Marces
 ## Links
 
 - [Issue #2688: Mark an unavailable Copilot model and keep the event stream out of the error](https://github.com/andromarces/agent-loops/issues/2688)
+- [Pull request #2694](https://github.com/andromarces/agent-loops/pull/2694)
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md)
 - [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md)
+- Implementation: `runCopilot` in `src/agents/copilot.mjs` and `AGENT_KINDS` in `src/lib/agent-kinds.mjs`. Tests: `tests/agents/copilot.test.mjs`, `tests/lib/agent-kinds.test.mjs`, and `tests/batch/args.test.mjs`
 - [ADR Index](README.md)
