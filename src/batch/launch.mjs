@@ -205,11 +205,8 @@ export function createLoopLauncher({
       },
       { skipReport: true, preserveStopped: true },
     );
-    if (loops.get(issue)?.status === "stopped") {
-      slots.delete(issue);
-      return false;
-    }
     slots.delete(issue);
+    if (loops.get(issue)?.status === "stopped") return false;
     progress(`issue ${issue}: skipped (worker-model-unavailable: ${workerModelLabel(model)})`);
   };
 
@@ -457,6 +454,7 @@ export function createLoopLauncher({
         await markNeedsOwner(issue, refused, {
           evidence: refused,
           extra: { prUndeclared: loop.prUndeclared ?? null },
+          preserveStopped: true,
         });
         return null;
       }
@@ -473,6 +471,7 @@ export function createLoopLauncher({
             stepsUsed: loop.stepsUsed,
             remainingSteps: loop.remainingSteps,
             mergedPr: decision.pr,
+            preserveStopped: true,
           });
           return null;
         }
@@ -483,6 +482,7 @@ export function createLoopLauncher({
           await markNeedsOwner(issue, decision.reason, {
             evidence: decision.reason,
             extra: { prUndeclared: loop.prUndeclared ?? null },
+            preserveStopped: true,
           });
           return null;
         }
@@ -595,8 +595,8 @@ export function createLoopLauncher({
   // Release the own claim when this launch ends with no child.
   // A stopped loop releases only with claimState "released". A skipped or failed loop releases.
   // A queued setup retry releases only with no pending request, a readable request state, and an unchanged owner task.
-  // Every other status, and an unreadable record, keeps the claim by ADR 0106 decisions 7 and 9.
-  // ADR 0200 decision 4 names the setup-retry rule.
+  // Every other status, and an unreadable record, keeps the claim by adr/0106-foreground-batch-scheduling.md decisions 7 and 9.
+  // adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4 names the setup-retry rule.
   const releaseClaimAtLaunchEnd = async (issue, startTask) => {
     // A started child owns the loop until its settlement.
     if (children?.has(issue)) return;
@@ -846,6 +846,7 @@ export function createLoopLauncher({
                   ? "the claim is held by another batch"
                   : "the claim could not be read"
                 : "the claim is not held by this batch",
+          preserveStopped: true,
         });
         return false;
       }
@@ -878,6 +879,7 @@ export function createLoopLauncher({
         remainingSteps: fallbackSelection.remainingSteps,
         transcript: fallbackSelection.transcript,
         detail: fallbackSelection.detail,
+        preserveStopped: true,
       });
       return false;
     }

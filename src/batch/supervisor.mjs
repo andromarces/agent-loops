@@ -1292,13 +1292,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // still be the current one. A missing digest or identity fails closed.
     if (recorded === null || digest === null || recorded !== digest) {
       if (loop.workerRefusalEditsKept === true) {
-        await changeLoop(issue, { workerRefusalEditsKept: false });
+        await changeLoop(issue, { workerRefusalEditsKept: false }, { preserveStopped: true });
         return { ...loop, workerRefusalEditsKept: false };
       }
       return loop;
     }
     if (loop.workerRefusalEditsKept === true) return loop;
-    await changeLoop(issue, { workerRefusalEditsKept: true });
+    await changeLoop(issue, { workerRefusalEditsKept: true }, { preserveStopped: true });
     return { ...loop, workerRefusalEditsKept: true };
   };
 
@@ -2248,6 +2248,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * recorded pull request.
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
+    const markNeedsOwnerStopped = (i, r, o = {}) =>
+      markNeedsOwner(i, r, { ...o, preserveStopped: true });
+    const markPrHeadUnresolvedStopped = (i, l, o = {}) =>
+      markPrHeadUnresolved(i, l, { ...o, preserveStopped: true });
+    const recordMainWorkTreeChangeStopStopped = (i, l, o = {}) =>
+      recordMainWorkTreeChangeStop(i, l, { ...o, preserveStopped: true });
+    const finishSuccessStopped = (i, l, o = {}) =>
+      finishSuccess(i, l, { ...o, preserveStopped: true });
+    const finishFailureStopped = (i, l, r, o = {}) =>
+      finishFailure(i, l, r, { ...o, preserveStopped: true });
     let loop = initial;
     const transcript = await readLoopTranscript(loop.transcript);
     const transcriptData = transcript.ok ? transcript.data : null;
@@ -2261,9 +2271,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           reviewOnly: loop.mode === "review-only",
         });
       }
-      await markNeedsOwner(issue, "unverified-steps", {
+      await markNeedsOwnerStopped(issue, "unverified-steps", {
         evidence: "the transcript is missing",
         extra,
+        preserveStopped: true,
       });
       return;
     }
@@ -2271,12 +2282,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     try {
       declared = pullRequestOf(loop, transcript);
     } catch (err) {
-      await markNeedsOwner(
+      await markNeedsOwnerStopped(
         issue,
         `the transcript declares an unreadable pull request: ${err.message}`,
         {
           evidence: err.message,
           extra: { prUndeclared: loop.prUndeclared ?? null },
+          preserveStopped: true,
         },
       );
       return;
@@ -2284,7 +2296,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // Stored before any exit, so none drops an undeclared number. The store skips an unchanged
     // record.
     const ended = { pr: declared.declaredPr, prUndeclared: declared.prUndeclared };
-    await changeLoop(issue, resumedPullRequest(loop, ended));
+    await changeLoop(issue, resumedPullRequest(loop, ended), { preserveStopped: true });
+    if (loops.get(issue)?.status === "stopped") return;
     loop = { ...loop, ...ended };
 
     const recordedExit = transcript.ok
@@ -2297,7 +2310,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
     if (recordedExit.ok && recordedExit.proven && recordedExit.exitCode === 0) {
-      await finishSuccess(issue, loop, { stepsUsed, remainingSteps, transcript });
+      await finishSuccessStopped(issue, loop, { stepsUsed, remainingSteps, transcript });
       return;
     }
     if (
@@ -2306,7 +2319,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       recordedExit.exitCode === 4 &&
       loop.decisionAnswer !== "resume"
     ) {
-      await markPrHeadUnresolved(issue, loop, {
+      await markPrHeadUnresolvedStopped(issue, loop, {
         pr: loop.pr,
         prUndeclared: loop.prUndeclared,
         stepsUsed,
@@ -2372,7 +2385,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               resumed: resumedMainWorkTree,
               fallback: workerFallback,
               stop: () =>
-                recordMainWorkTreeChangeStop(issue, loop, {
+                recordMainWorkTreeChangeStopStopped(issue, loop, {
                   stepsUsed,
                   remainingSteps,
                   changed,
@@ -2385,7 +2398,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             });
       if (step === "stopped") return;
       if (step === "gate-refused") {
-        await finishFailure(issue, loop, "aborted", {
+        await finishFailureStopped(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
           transcript,
@@ -2418,7 +2431,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           };
         } else if (resumedMainWorkTree || refusalAccounted) {
           const reason = workerModelRefusedReason(configuredModel);
-          await finishFailure(issue, loop, reason, {
+          await finishFailureStopped(issue, loop, reason, {
             stepsUsed,
             remainingSteps,
             transcript,
@@ -2429,7 +2442,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       const selectedFallback = selectedReviewerFallback || attemptWorkerFallback !== null;
       if (abort && !selectedFallback && !resumedMainWorkTree) {
-        const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
+        const stopped = await recordMainWorkTreeChangeStopStopped(issue, loop, {
           stepsUsed,
           remainingSteps,
           changed,
@@ -2440,7 +2453,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           prUndeclared: declared.prUndeclared,
         });
         if (stopped) return;
-        await finishFailure(issue, loop, "aborted", {
+        await finishFailureStopped(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
           transcript,
@@ -2449,7 +2462,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return;
       }
       if (!selectedFallback && !resumedMainWorkTree) {
-        await finishFailure(issue, loop, `exit-${recordedExit.exitCode}`, {
+        await finishFailureStopped(issue, loop, `exit-${recordedExit.exitCode}`, {
           stepsUsed,
           remainingSteps,
           transcript,
@@ -2458,14 +2471,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
     }
     if (!steps.ok) {
-      await markNeedsOwner(issue, "unverified-steps", {
+      await markNeedsOwnerStopped(issue, "unverified-steps", {
         evidence: steps.reason ?? "the step count is unreadable",
         extra: { stepsUsed, remainingSteps },
       });
       return;
     }
     if (remainingSteps <= 0) {
-      await finishFailure(issue, loop, "step-budget-exhausted", {
+      await finishFailureStopped(issue, loop, "step-budget-exhausted", {
         stepsUsed,
         remainingSteps: 0,
         transcript,
@@ -2485,7 +2498,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       },
     });
     if (decision.status === "succeeded") {
-      await finishSuccess(issue, loop, {
+      await finishSuccessStopped(issue, loop, {
         stepsUsed,
         remainingSteps,
         mergedPr: decision.pr,
@@ -2494,7 +2507,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       return;
     }
     if (decision.status === "needs-owner") {
-      await markNeedsOwner(issue, decision.reason, {
+      await markNeedsOwnerStopped(issue, decision.reason, {
         evidence: stepFacts ?? decision.reason,
         extra: { stepsUsed, remainingSteps },
       });
@@ -2508,7 +2521,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (keptEdits) {
       const claimReason = await keptEditsClaimReason(issue);
       if (claimReason !== null) {
-        await markNeedsOwner(issue, claimReason, {
+        await markNeedsOwnerStopped(issue, claimReason, {
           evidence: claimReason,
           extra: { stepsUsed, remainingSteps },
         });
@@ -2518,21 +2531,28 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (decision.uncommittedSource === "interrupted-turn") {
       const held = await heldSessionStop(transcriptData?.roles ?? {});
       if (held !== null) {
-        await markNeedsOwner(issue, held.reason, {
+        await markNeedsOwnerStopped(issue, held.reason, {
           evidence: held.evidence,
           extra: { stepsUsed, remainingSteps },
         });
         return;
       }
     }
-    await changeLoop(issue, {
-      stepsUsed,
-      remainingSteps,
-      pr: recordedPr,
-      prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
-      // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
-      ...(decision.uncommittedSource === "interrupted-turn" ? {} : { pid: null, startTime: null }),
-    });
+    await changeLoop(
+      issue,
+      {
+        stepsUsed,
+        remainingSteps,
+        pr: recordedPr,
+        prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
+        // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
+        ...(decision.uncommittedSource === "interrupted-turn"
+          ? {}
+          : { pid: null, startTime: null }),
+      },
+      { preserveStopped: true },
+    );
+    if (loops.get(issue)?.status === "stopped") return;
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
     // resume never returns the prompt to the reviewer that refused.
