@@ -127,7 +127,7 @@ const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`<>]*"
 function cleanTerminalText(text, roots) {
   let out = redactEnvSecrets(String(text ?? ""));
   const spaced = (roots ?? [])
-    .filter((root) => typeof root === "string" && root !== "" && /[\s\"'`<>]/.test(root))
+    .filter((root) => typeof root === "string" && root !== "" && /[\s"'`<>]/.test(root))
     .sort((a, b) => b.length - a.length);
   for (const root of spaced) {
     const body = root
