@@ -278,4 +278,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0367 — [End the Git Bash commands of a timed-out or canceled test or setup command on Windows](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md) — accepted
 - 0369 — [Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md) — accepted
 - 0370 — [Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) — partially-superseded — Partially superseded by [ADR 0379](0379-shorten-batch-decision-temp-names.md).
-- 0379 — [Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md) — accepted — Partially supersedes [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
+- 0379 — [Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md) — accepted

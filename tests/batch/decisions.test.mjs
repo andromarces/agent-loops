@@ -69,6 +69,18 @@ function loop(issue, decision = null) {
   };
 }
 
+function longStore(batchId, key) {
+  return {
+    manifest: { ...manifest(batchId, [key]), items: [{ key }] },
+    loop: (overrides = {}) => ({
+      ...loop(key),
+      attempts: Number.MAX_SAFE_INTEGER,
+      branch: `batch/${batchId}/${key}`,
+      ...overrides,
+    }),
+  };
+}
+
 async function storeFor() {
   const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
   const first = newDecisionId(BATCH, 1, 1, "a reason");
@@ -842,65 +854,9 @@ test("a 128-character batch id and longest task key stores, shows, and answers a
   try {
     const batchId = "b".repeat(128);
     const key = `task-${"a".repeat(64)}`;
-    const attempt = Number.MAX_SAFE_INTEGER;
     const reason = "the work tree is not clean";
-    const item = {
-      key,
-      kind: "task",
-      number: null,
-      id: "a".repeat(64),
-      text: "t",
-      mode: "work-first",
-    };
-    const batch = {
-      id: batchId,
-      repo: REPO,
-      repoKey: REPO_KEY,
-      createdAt: "2026-11-09T00:00:00.000Z",
-      base: "main",
-      workTreeRoot: "/work/root",
-      issues: [key],
-      items: [item],
-      status: "running",
-      settings: { loops: 1, maxSteps: 10 },
-    };
-    const loopRecord = {
-      issue: key,
-      key,
-      kind: "task",
-      number: null,
-      text: "t",
-      mode: "work-first",
-      head: null,
-      headRefName: null,
-      foreign: false,
-      prTitle: null,
-      taskOverride: null,
-      taskText: null,
-      taskSource: null,
-      adrNumber: null,
-      claimState: null,
-      status: "queued",
-      skipReason: null,
-      reason: null,
-      attempts: attempt,
-      branch: `batch/${batchId}/${key}`,
-      workTree: null,
-      transcript: "/work/transcript-task.json",
-      log: null,
-      pid: null,
-      startTime: null,
-      stepsUsed: 1,
-      remainingSteps: 9,
-      pr: null,
-      prUndeclared: null,
-      cleanup: null,
-      decision: null,
-      decisionAnswer: null,
-      blockingIssues: [],
-      report: null,
-    };
-    await createBatchStore(root, batch, [loopRecord]);
+    const { manifest: batch, loop: loopRecord } = longStore(batchId, key);
+    await createBatchStore(root, batch, [loopRecord()]);
 
     const sent = [];
     const pending = new Set();
@@ -924,19 +880,7 @@ test("a 128-character batch id and longest task key stores, shows, and answers a
     expect(afterFirst.status).toBe("needs-owner");
     const firstId = afterFirst.decision;
     expect(typeof firstId).toBe("string");
-
-    const expectedMax =
-      Buffer.byteLength(batchId) +
-      Buffer.byteLength("-item-") +
-      Buffer.byteLength(key) +
-      1 +
-      String(attempt).length +
-      1 +
-      8 +
-      9 +
-      Buffer.byteLength(".json");
-    expect(expectedMax).toBe(243);
-    expect(Buffer.byteLength(`${firstId}.json`)).toBeLessThanOrEqual(243);
+    expect(Buffer.byteLength(`${firstId}.json`)).toBe(234);
 
     const status = await readBatchStatus({ runsRoot: root, id: batchId });
     const view = status.loops[0].decision;
@@ -965,7 +909,11 @@ test("a 128-character batch id and longest task key stores, shows, and answers a
     const secondId = afterSecond.decision;
     expect(secondId).not.toBe(firstId);
     expect(secondId.startsWith(firstId + "-")).toBe(true);
-    expect(Buffer.byteLength(`${secondId}.json`)).toBeLessThanOrEqual(243);
+    expect(Buffer.byteLength(`${secondId}.json`)).toBe(243);
+
+    const secondStatus = await readBatchStatus({ runsRoot: root, id: batchId });
+    expect(secondStatus.loops[0].decision.state).toBe("pending");
+    expect(secondStatus.loops[0].decision.id).toBe(secondId);
 
     const answerSecond = await answerDecision({
       runsRoot: root,
@@ -990,63 +938,18 @@ test("an existing long-id decision file is readable and answerable", async () =>
   try {
     const batchId = "c".repeat(128);
     const key = `task-${"d".repeat(64)}`;
-    const attempt = Number.MAX_SAFE_INTEGER;
     const reason = "the work tree is not clean";
-    const id = newDecisionId(batchId, key, attempt, reason);
-    const item = {
-      key,
-      kind: "task",
-      number: null,
-      id: "d".repeat(64),
-      text: "t",
-      mode: "work-first",
-    };
-    const batch = {
-      id: batchId,
-      repo: REPO,
-      repoKey: REPO_KEY,
-      createdAt: "2026-11-09T00:00:00.000Z",
-      base: "main",
-      workTreeRoot: "/work/root",
-      issues: [key],
-      items: [item],
-      status: "running",
-      settings: { loops: 1, maxSteps: 10 },
-    };
-    const loopRecord = {
-      issue: key,
-      key,
-      kind: "task",
-      number: null,
-      text: "t",
-      mode: "work-first",
-      status: "needs-owner",
-      skipReason: null,
-      reason,
-      attempts: attempt,
-      branch: `batch/${batchId}/${key}`,
-      workTree: null,
-      transcript: "/work/transcript-task.json",
-      log: null,
-      pid: null,
-      startTime: null,
-      stepsUsed: 1,
-      remainingSteps: 9,
-      pr: null,
-      prUndeclared: null,
-      cleanup: null,
-      decision: id,
-      decisionAnswer: null,
-      blockingIssues: [],
-      report: null,
-    };
-    await createBatchStore(root, batch, [loopRecord]);
+    const id = newDecisionId(batchId, key, Number.MAX_SAFE_INTEGER, reason);
+    const { manifest: batch, loop: loopRecord } = longStore(batchId, key);
+    await createBatchStore(root, batch, [
+      loopRecord({ status: "needs-owner", reason, decision: id }),
+    ]);
     await mkdir(batchPaths(root).decisions(batchId), { recursive: true });
     const record = {
       id,
       batchId,
       issue: key,
-      attempt,
+      attempt: Number.MAX_SAFE_INTEGER,
       reason,
       evidence: null,
       options: [
