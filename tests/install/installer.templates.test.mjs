@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "vite-plus/test";
 import { HARNESS_ORDER } from "../../src/lib/harnesses.mjs";
 import { buildTargets } from "../../src/install/targets.mjs";
 import { parentInstructionParts } from "../../src/lib/parent-instructions.mjs";
+import { statePaths } from "../../src/lib/runstate.mjs";
 import {
   PACKAGE_ROOT,
   makeHome,
@@ -427,6 +428,21 @@ test("Muse Windows hook commands avoid double quotes for plain and spaced paths"
   const plainCommand = plain.settings[0].entry.hooks[0].command;
   expect(plainCommand).not.toContain('"');
   expect(plainCommand).toMatch(/^node /);
+});
+
+// Usefulness: verifies a default Muse install with AGENT_LOOP_RUNS_ROOT unset embeds the same
+// default runs root that the CLI resolves at run time.
+test("a default Muse hook command embeds the default runs root the CLI resolves", async () => {
+  const saved = process.env.AGENT_LOOP_RUNS_ROOT;
+  try {
+    delete process.env.AGENT_LOOP_RUNS_ROOT;
+    const home = await makeHome();
+    const targets = await targetPaths("muse", home, { xdgConfigHome: join(home, "xdg") });
+    expect(targets.settings[0].entry.hooks[0].command).toContain(statePaths().root);
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = saved;
+  }
 });
 
 // Usefulness: verifies XDG_CONFIG_HOME is honored only when it is a usable absolute path,

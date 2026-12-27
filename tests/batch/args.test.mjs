@@ -143,6 +143,16 @@ test("the newly accepted model and effort values parse with no warning", () => {
   }
 });
 
+// Usefulness: the Muse model list is the authority, so a listed model without a muse- prefix
+// parses with no warning and is never refused by a name pattern before the list check.
+test("a Muse model without a muse- prefix parses with no warning", () => {
+  const muse = BASE.map((value) => (value === "claude" ? "muse" : value));
+  const warnings = warningsFrom(() =>
+    parseBatchArgs([...muse, "--worker-model", "spark-live-list-only"]),
+  );
+  expect(warnings).toEqual([]);
+});
+
 // Usefulness: an unknown model is accepted with one warning, and the CLI decides the value.
 test("an unknown model logs one warning", () => {
   const warnings = warningsFrom(() => parseBatchArgs([...BASE, "--worker-model", "nope"]));

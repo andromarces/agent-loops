@@ -46,7 +46,6 @@ const MODEL_PATTERNS = {
   copilot: /^(?:gpt-|claude-|o\d|gemini-|opus$|sonnet$|haiku$|auto$)/i,
   agy: /^gemini-/i,
   opencode: /^[^\s/]+\/\S+$/,
-  muse: /^muse-/i,
 };
 const EFFORTS = {
   claude: new Set(["low", "medium", "high", "xhigh", "max"]),
