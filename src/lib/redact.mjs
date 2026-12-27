@@ -69,18 +69,10 @@ function findRuns(text, { complete, trimmed, markers }) {
     const cover = [...full, ...findHits(text, markers)].sort((a, b) => a.start - b.start);
     partial = uncovered(partial, cover);
   }
-  const hits = [...full, ...partial].sort((a, b) => a.start - b.start);
-  const runs = [];
-  for (const hit of hits) {
-    const last = runs.at(-1);
-    if (last && hit.start < last.end) {
-      last.end = Math.max(last.end, hit.end);
-      last.names.add(hit.name);
-    } else {
-      runs.push({ start: hit.start, end: hit.end, names: new Set([hit.name]) });
-    }
-  }
-  return runs;
+  const hits = [...full, ...partial]
+    .sort((a, b) => a.start - b.start)
+    .map((hit) => ({ start: hit.start, end: hit.end, names: new Set([hit.name]) }));
+  return mergeSortedRuns(hits);
 }
 
 function replaceRuns(text, runs, markerOf) {
@@ -108,6 +100,7 @@ function formsOf(value) {
  * The result holds no complete value in either form, a second call returns it unchanged, and
  * `shrink` makes every marker `[*]`. The match is literal text, and a later change of the result
  * can form a value again, so a caller redacts after it.
+ * A secret run that hides a token URL host or `token=` prefix also masks affected token values (ADR 0377).
  * @param {string} text
  * @param {NodeJS.ProcessEnv} env
  * @param {{ shrink?: boolean }} [options]
@@ -163,12 +156,16 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
     }
     return false;
   };
-  const markers = new Map([["token", TOKEN_URL_MARKER]]);
+  const markers = new Map();
   const markerFor = (name) => {
     if (!markers.has(name)) {
-      // The marker holds the name as the environment reports it.
-      const named = `[redacted:${name}]`;
-      markers.set(name, holdsForm(named) ? SHRINK_MARKER : named);
+      if (name === TOKEN_SPAN_NAME) {
+        markers.set(name, holdsForm(TOKEN_URL_MARKER) ? SHRINK_MARKER : TOKEN_URL_MARKER);
+      } else {
+        // The marker holds the name as the environment reports it.
+        const named = `[redacted:${name}]`;
+        markers.set(name, holdsForm(named) ? SHRINK_MARKER : named);
+      }
     }
     return markers.get(name);
   };
@@ -196,11 +193,7 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
     out = replaceRuns(out, runs, round < NAMED_ROUNDS && !shrink ? named : () => SHRINK_MARKER);
   }
   // Two exceptions: the escape backslash of a raw match, and text that holds only a piece of a value.
-  const rest = mergeRuns(
-    findRuns(out, patterns),
-    tokenValueSpansToMask(out, findRuns(out, patterns)),
-  );
-  return rest.length === 0 ? out : SHRINK_MARKER;
+  return findRuns(out, patterns).length === 0 ? out : SHRINK_MARKER;
 }
 
 // The fixed marker for the shape-based rule (ADR 0275).
@@ -214,8 +207,9 @@ const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-
 // the value class excludes, so the rule is idempotent.
 const TOKEN_PARAM = /(\?|&amp;|&|\\u0026)token=([^&#\s"'\\,;()[\]{}<>`]+)/g;
 const TOKEN_HOST = "raw.githubusercontent.com";
+const TOKEN_SPAN_NAME = "\0token";
 
-/** Token value spans that a secret run hides from the token rule (ADR 0275). */
+/** Token value spans that a secret run hides from the token rule (ADR 0275, ADR 0377). */
 function tokenValueSpansToMask(text, secretRuns) {
   if (secretRuns.length === 0) return [];
   const spans = [];
@@ -225,40 +219,48 @@ function tokenValueSpansToMask(text, secretRuns) {
     const hostEnd = runStart + TOKEN_HOST.length;
     while (ri < secretRuns.length && secretRuns[ri].end <= runStart) ri++;
     let hostHidden = false;
-    for (let i = ri; i < secretRuns.length && secretRuns[i].start < hostEnd; i++) {
-      if (secretRuns[i].end > runStart) {
+    for (let j = ri; j < secretRuns.length && secretRuns[j].start < hostEnd; j++) {
+      if (secretRuns[j].end > runStart) {
         hostHidden = true;
         break;
       }
     }
+    let k = ri;
     for (const param of url[0].matchAll(TOKEN_PARAM)) {
       const prefixStart = runStart + param.index;
       const prefixEnd = prefixStart + param[1].length + "token=".length;
+      const valueStart = prefixEnd;
+      const valueEnd = runStart + param.index + param[0].length;
       let affected = hostHidden;
+      while (k < secretRuns.length && secretRuns[k].end <= prefixStart) k++;
       if (!affected) {
-        for (let i = ri; i < secretRuns.length && secretRuns[i].start < prefixEnd; i++) {
-          if (secretRuns[i].end > prefixStart) {
+        for (let p = k; p < secretRuns.length && secretRuns[p].start < prefixEnd; p++) {
+          if (secretRuns[p].end > prefixStart) {
             affected = true;
             break;
           }
         }
       }
       if (affected) {
-        const valueStart = prefixEnd;
-        const valueEnd = runStart + param.index + param[0].length;
-        const covered = secretRuns.some((r) => r.start <= valueStart && r.end >= valueEnd);
-        if (!covered) spans.push({ start: valueStart, end: valueEnd, names: new Set(["token"]) });
+        let covered = false;
+        for (let c = k; c < secretRuns.length && secretRuns[c].start <= valueStart; c++) {
+          if (secretRuns[c].start <= valueStart && secretRuns[c].end >= valueEnd) {
+            covered = true;
+            break;
+          }
+        }
+        if (!covered)
+          spans.push({ start: valueStart, end: valueEnd, names: new Set([TOKEN_SPAN_NAME]) });
       }
     }
   }
   return spans;
 }
 
-function mergeRuns(runs, extra) {
-  if (extra.length === 0) return runs;
-  const hits = [...runs, ...extra].sort((a, b) => a.start - b.start);
+/** Merges sorted runs, joining overlaps and combining names. */
+function mergeSortedRuns(runs) {
   const merged = [];
-  for (const hit of hits) {
+  for (const hit of runs) {
     const last = merged.at(-1);
     if (last && hit.start < last.end) {
       last.end = Math.max(last.end, hit.end);
@@ -268,6 +270,11 @@ function mergeRuns(runs, extra) {
     }
   }
   return merged;
+}
+
+function mergeRuns(runs, extra) {
+  if (extra.length === 0) return runs;
+  return mergeSortedRuns([...runs, ...extra].sort((a, b) => a.start - b.start));
 }
 
 /**

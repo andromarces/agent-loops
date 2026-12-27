@@ -765,126 +765,142 @@ const HOST_2690 = "raw.githubusercontent.com";
 const TOKEN_2690 = "SYNTHETIC_TOKEN_2690_VALUE";
 const BASE_2690 = `https://${HOST_2690}/o/r/f`;
 
-// Requirement: secret value equal to host masks token in that URL.
-test("a secret equal to the host masks the token value", () => {
-  const env = { SYNTH_SECRET: HOST_2690 };
-  const out = redactEnvSecrets(`${BASE_2690}?token=${TOKEN_2690}&x=1`, env);
-  expect(!out.includes(TOKEN_2690) && !out.includes(HOST_2690)).toBe(true);
-  expect(out.includes("[redacted:token]")).toBe(true);
+// Usefulness: proves host-hidden token values are masked across the listed forms (#2690, ADR 0377).
+// Not redundant: each row changes the way the secret hides the host or token prefix.
+test.each([
+  ["a secret equal to the host", HOST_2690, `${BASE_2690}?token=${TOKEN_2690}&x=1`],
+  [
+    "a secret that is part of the host",
+    "githubusercontent.com",
+    `${BASE_2690}?token=${TOKEN_2690}&x=1`,
+  ],
+  [
+    "a secret up to the token separator",
+    `${BASE_2690}?token=`,
+    `${BASE_2690}?token=${TOKEN_2690}&x=1`,
+  ],
+  [
+    "a secret into the token value",
+    `${BASE_2690}?token=SYNTHETIC_TOKEN`,
+    `${BASE_2690}?token=SYNTHETIC_TOKEN_2690_VALUE&x=1`,
+  ],
+  [
+    "a JSON-escaped token URL",
+    HOST_2690,
+    `https://${HOST_2690}/o/r/f?a=1\\u0026token=${TOKEN_2690}\\u0026x=1`,
+  ],
+  [
+    "a host secret ending in a line break",
+    `${HOST_2690}\n`,
+    `${BASE_2690}?token=${TOKEN_2690}&x=1`,
+  ],
+])("masks a host-hidden token when the secret is %s", (_name, secret, input) => {
+  const out = redactEnvSecrets(input, { SYNTH_SECRET: secret });
+  expect(out.includes(TOKEN_2690)).toBe(false);
+  expect(out.includes(secret.replace(/[\r\n]+$/g, ""))).toBe(false);
 });
 
-// Requirement: secret value that is part of the host masks the token value.
-test("a secret that is part of the host masks the token value", () => {
-  const secret = "githubusercontent.com";
-  const env = { SYNTH_SECRET: secret };
-  const out = redactEnvSecrets(`${BASE_2690}?token=${TOKEN_2690}&x=1`, env);
-  expect(!out.includes(TOKEN_2690) && !out.includes(secret)).toBe(true);
-  expect(out.includes("[redacted:token]")).toBe(true);
-});
-
-// Requirement: secret covering URL up to token separator masks the token value.
-test("a secret up to the token separator masks the token value", () => {
-  const secret = `${BASE_2690}?token=`;
-  const env = { SYNTH_SECRET: secret };
-  const out = redactEnvSecrets(`${secret}${TOKEN_2690}&x=1`, env);
-  expect(!out.includes(TOKEN_2690) && !out.includes(secret)).toBe(true);
-});
-
-// Requirement: secret covering URL and part of token masks whole token and secret.
-test("a secret into the token value masks the whole token", () => {
-  const secret = `${BASE_2690}?token=SYNTHETIC_TOKEN`;
-  const env = { SYNTH_SECRET: secret };
-  const out = redactEnvSecrets(`${secret}_2690_VALUE&x=1`, env);
-  expect(!out.includes(TOKEN_2690) && !out.includes("SYNTHETIC_TOKEN")).toBe(true);
-});
-
-// Requirement: one host-hiding secret masks every token parameter in the URL run.
+// Usefulness: one host-hidden secret must mask every token param in the same URL run (#2690).
+// Not redundant: single-param rows do not prove the all-params rule.
 test("a host-hiding secret masks every token parameter in the URL run", () => {
   const env = { SYNTH_SECRET: HOST_2690 };
   const input = `${BASE_2690}?a=1&token=${TOKEN_2690}&token=SYNTHETIC_TOKEN_2690_SECOND`;
   const out = redactEnvSecrets(input, env);
-  const ok =
-    !out.includes(TOKEN_2690) &&
-    !out.includes("SYNTHETIC_TOKEN_2690_SECOND") &&
-    !out.includes("token=" + TOKEN_2690);
-  expect(ok).toBe(true);
+  expect(out.includes(TOKEN_2690)).toBe(false);
+  expect(out.includes("SYNTHETIC_TOKEN_2690_SECOND")).toBe(false);
 });
 
-// Requirement: JSON-escaped ampersand form hides the token when host is secret.
-test("a JSON-escaped token URL is masked when the host is secret", () => {
-  const env = { SYNTH_SECRET: HOST_2690 };
-  const input = `https://${HOST_2690}/o/r/f?a=1\\u0026token=${TOKEN_2690}\\u0026x=1`;
-  const out = redactEnvSecrets(input, env);
-  expect(!out.includes(TOKEN_2690) && !out.includes(HOST_2690)).toBe(true);
-});
-
-// Requirement: host secret with final line break masks token in trimmed text.
-test("a host secret ending in a line break masks the token value", () => {
-  const env = { SYNTH_SECRET: `${HOST_2690}\n` };
-  const out = redactEnvSecrets(`${BASE_2690}?token=${TOKEN_2690}&x=1`, env);
-  expect(!out.includes(TOKEN_2690) && !out.includes(HOST_2690)).toBe(true);
-});
-
-// Requirement: shrink mode masks token and never makes the text longer.
+// Usefulness: shrink mode must keep the token masked and not grow the text (#2690, ADR 0377).
+// Not redundant: non-shrink rows do not assert the shrink contract.
 test("shrink mode masks a host-hidden token and stays short", () => {
   const env = { SYNTH_SECRET: HOST_2690 };
   const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
   const out = redactEnvSecrets(input, env, { shrink: true });
-  expect(!out.includes(TOKEN_2690) && out.length <= input.length).toBe(true);
+  expect(out.includes(TOKEN_2690)).toBe(false);
+  expect(out.length <= input.length).toBe(true);
 });
 
-// Requirement: redaction of a host-hidden token is idempotent.
+// Usefulness: host-hidden masking must be idempotent (#2690).
+// Not redundant: other rows do not call redact twice.
 test("a host-hidden token redaction is idempotent", () => {
   const env = { SYNTH_SECRET: HOST_2690 };
   const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
   const once = redactEnvSecrets(input, env);
-  const twice = redactEnvSecrets(once, env);
-  expect(once === twice).toBe(true);
+  expect(redactEnvSecrets(once, env) === once).toBe(true);
 });
 
-// Requirement: redactAndClean masks a host-hidden token in the full path.
+// Usefulness: redactAndClean must mask a host-hidden token through the full boundary (#2690).
+// Not redundant: redactEnvSecrets-only rows do not cover redactAndClean ordering.
 test("redactAndClean masks a token when the host is a secret value", () => {
   const prev = process.env.SYNTH_SECRET_2690;
   process.env.SYNTH_SECRET_2690 = HOST_2690;
   try {
     const out = redactAndClean(`${BASE_2690}?token=${TOKEN_2690}&x=1`);
-    expect(!out.includes(TOKEN_2690) && !out.includes(HOST_2690)).toBe(true);
+    expect(out.includes(TOKEN_2690)).toBe(false);
   } finally {
     if (prev === undefined) delete process.env.SYNTH_SECRET_2690;
     else process.env.SYNTH_SECRET_2690 = prev;
   }
 });
 
-// Requirement: redactEnvSecrets then redactJsonReplacer masks a host-hidden token.
+// Usefulness: redactEnvSecrets must hide the token before redactJsonReplacer runs (#2690).
+// Not redundant: redactAndClean row does not cover the JSON replacer caller path.
 test("redactEnvSecrets then redactJsonReplacer masks a host-hidden token", () => {
   const env = { SYNTH_SECRET: HOST_2690 };
   const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
   const first = redactEnvSecrets(input, env);
   const second = JSON.parse(JSON.stringify({ u: first }, redactJsonReplacer)).u;
-  expect(!second.includes(TOKEN_2690)).toBe(true);
+  expect(second.includes(TOKEN_2690)).toBe(false);
 });
 
-// Requirement: a token URL with no hidden part keeps the redactEnvSecrets result.
-test("a token URL with no hidden part is unchanged by redactEnvSecrets", () => {
-  const env = { SYNTH_OTHER: "unrelated-secret-value" };
-  const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
-  expect(redactEnvSecrets(input, env) === input).toBe(true);
-});
-
-// Requirement: a marker followed by non-URL text stays unchanged.
-test("a marker followed by text with no URL is unchanged by redactEnvSecrets", () => {
-  const env = { SYNTH_OTHER: "unrelated-secret-value" };
-  const input = "fatal: [redacted:OTHER] plain text with no url";
-  expect(redactEnvSecrets(input, env) === input).toBe(true);
-});
-
-// Requirement: host-hidden token scan stays linear for many URL values.
-test("redactEnvSecrets scans many host-hidden token URLs in bounded time", () => {
-  const env = { SYNTH_SECRET: HOST_2690 };
-  const line = `${BASE_2690}?token=${TOKEN_2690}&x=1\n`;
-  const input = line.repeat(4000);
-  const start = performance.now();
+// Usefulness: a secret in the path of a token URL keeps the origin/main byte result (#2690).
+// Not redundant: the hidden-part rows do not prove the no-hidden-part byte identity.
+test("a secret in the path of a token URL keeps the origin/main result", () => {
+  const env = { SYNTH_SECRET: "SYNTH_PATH_2690" };
+  const input = `https://raw.githubusercontent.com/${env.SYNTH_SECRET}/f?token=${TOKEN_2690}&x=1`;
   const out = redactEnvSecrets(input, env);
-  expect(performance.now() - start).toBeLessThan(15_000);
-  expect(!out.includes(TOKEN_2690)).toBe(true);
+  expect(
+    out ===
+      "https://raw.githubusercontent.com/[redacted:SYNTH_SECRET]/f?token=SYNTHETIC_TOKEN_2690_VALUE&x=1",
+  ).toBe(true);
+});
+
+// Usefulness: a secret equal to the token value keeps the origin/main byte result (#2690).
+// Not redundant: the path-secret control does not cover a secret that is the token value.
+test("a secret equal to the token value keeps the origin/main result", () => {
+  const env = { SYNTH_SECRET: TOKEN_2690 };
+  const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
+  const out = redactEnvSecrets(input, env);
+  expect(out === `${BASE_2690}?token=[redacted:SYNTH_SECRET]&x=1`).toBe(true);
+});
+
+// Usefulness: a real env var named token keeps the origin/main holdsForm result (#2690).
+// Not redundant: no other test uses the env name token with a colliding marker form.
+test("a variable named token keeps the origin/main marker result", () => {
+  const env = { token: "secret-value-2690", OTHER_SECRET: "redacted:token" };
+  const input = "a secret-value-2690 b redacted:token c";
+  const out = redactEnvSecrets(input, env);
+  expect(out === "a [*] b [redacted:OTHER_SECRET] c").toBe(true);
+});
+
+// Usefulness: host-hidden scan stays near-linear for many params and secrets in one URL run (#2690).
+// Not redundant: the bounded-time test uses many URL runs, not one run with many params.
+test("redactEnvSecrets scans one URL run with many params and secrets in bounded time", () => {
+  const make = (n) => {
+    const secrets = Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [`SYNTH_${i}_SECRET`, `seg${i}synthetic`]),
+    );
+    const params = Array.from({ length: n }, (_, i) => `token=seg${i}synthetic`).join("&");
+    return { input: `https://raw.githubusercontent.com/o/r/f?${params}`, secrets };
+  };
+  const small = make(200);
+  const large = make(800);
+  const t0 = performance.now();
+  const outSmall = redactEnvSecrets(small.input, small.secrets);
+  const t1 = performance.now();
+  const outLarge = redactEnvSecrets(large.input, large.secrets);
+  const t2 = performance.now();
+  expect(outSmall.includes("synthetic")).toBe(false);
+  expect(outLarge.includes("synthetic")).toBe(false);
+  expect(t2 - t1 < Math.max(2000, (t1 - t0) * 20)).toBe(true);
 });

@@ -2,20 +2,27 @@
 
 ## Status
 
-Accepted
+accepted
 
-- Supersedes [ADR 0275](0275-redact-download-token-urls-from-child-output.md) (decision 2 and alternative 1: `redactEnvSecrets` scope and results for a host-hidden token URL)
+## Supersedes
+
+This ADR partially supersedes [ADR 0275: Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md).
+The replaced part is the decision 2 sentence on `redactEnvSecrets` scope and results.
+The matching reason in alternative 1 is also replaced.
+Decision 1, decision 3, decision 4, and the rest of decision 2 stay in force.
+
+## Date
+
+2026-12-27
 
 ## Context
 
-- Issue: [#2690](https://github.com/andromarces/agent-loops/issues/2690)
-- Related: [ADR 0017](0017-run-a-test-command-before-each-reviewer-turn.md), [ADR 0275](0275-redact-download-token-urls-from-child-output.md), [ADR 0327](0327-redact-values-of-variables-named-by-a-secret-segment.md), [ADR 0361](0361-mask-a-secret-value-without-its-final-line-break.md)
-- Code: `src/lib/redact.mjs`, `src/lib/git-read.mjs`
+- [Issue #2690: Mask the rest of a URL whose start is a masked secret value](https://github.com/andromarces/agent-loops/issues/2690)
 
 A secret-named value can match the start of a `raw.githubusercontent.com` URL.
 `redactEnvSecrets` then masks that value and removes the host or the `token=` prefix.
 The token rule in `redactAndClean` no longer matches, so the token value can stay.
-The same masked secret can leave a URL rest after the marker in a work tree read reason.
+A masked secret can also leave a URL rest after the marker in a work tree read reason.
 
 ## Decision
 
@@ -24,12 +31,32 @@ The same masked secret can leave a URL rest after the marker in a work tree read
    A host-hidden secret masks every token parameter in the same URL run.
    An added span uses `[redacted:token]`, and `[*]` in later rounds or with `shrink`.
 2. **No change without a hidden part.** When no secret run hides a host or a `token=` prefix, the result stays byte-identical.
-3. **Work tree read reason drops an unsafe marker tail.** The reason drops `stderr` when a marker tail is absent from the masked-first text.
-   It also drops `stderr` when a marker tail holds a bare token parameter.
+3. **Work tree read reason drops an unsafe marker tail.** The reason drops `stderr` when the direct rest or the line-tail after a marker is absent from the masked-first text.
 
 ## Consequences
 
 - A secret value that hides a token URL part no longer leaves a token value in redacted text.
 - `redactEnvSecrets` changes result only for that hidden-part case.
-- A work tree read reason keeps no bare token rest after a redaction marker.
-- A token outside a `raw.githubusercontent.com` URL run still needs the reason guard.
+- A work tree read reason keeps no URL rest after a redaction marker.
+
+## Alternatives
+
+1. **Run the token rule before secret redaction.** Rejected. It can split a secret value that spans the URL.
+2. **Treat a marker as a URL start in `redactTokenUrls`.** Rejected. It misses a value that ends in `?token=` and changes marker-only text.
+3. **Record the limit in ADR 0361.** Rejected. A safe code fix exists.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2690: Mask the rest of a URL whose start is a masked secret value](https://github.com/andromarces/agent-loops/issues/2690)
+- [PR #2698](https://github.com/andromarces/agent-loops/pull/2698)
+- Related: [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
+- Related: [ADR 0275: Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md)
+- Related: [ADR 0327: Redact values of variables named by a secret segment](0327-redact-values-of-variables-named-by-a-secret-segment.md)
+- Related: [ADR 0361: Mask a secret value without its final line break](0361-mask-a-secret-value-without-its-final-line-break.md)
+- Code: `src/lib/redact.mjs`, `src/lib/git-read.mjs`
+- Tests: `tests/lib/redact.test.mjs`, `tests/batch/cleanup.remote-read.test.mjs`
+- [ADR Index](README.md)

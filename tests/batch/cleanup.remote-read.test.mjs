@@ -767,6 +767,36 @@ test.each([
   ],
   ["a URL rest after a timeout", URL_START, URL_REST, "cred", "", TIMEOUT],
   ["a URL rest after a cancel", URL_START, URL_REST, "cred", "", CANCEL],
+  // Usefulness: the same space-start rest is dropped when the secret ends in a line break (#2690, ADR 0361).
+  // Not redundant: the row above uses a value with no final line break.
+  [
+    "a URL rest that starts with a space when the secret ends in a line break",
+    { AGENT_LOOP_DUMMY_TOKEN: "https://synthetic-2662-cred@raw.githubusercontent.com/o/r/f\n" },
+    "fatal: 'https://synthetic-2662-cred@raw.githubusercontent.com/o/r/f ?token=synthetic-2662-cred&x=1': 403",
+    "cred",
+    "",
+  ],
+  // Usefulness: the same space-start rest is dropped after a [*] marker (#2690).
+  // Not redundant: the named-marker row does not cover the short marker form.
+  [
+    "a URL rest that starts with a space after a star marker",
+    {
+      AGENT_LOOP_DUMMY_TOKEN: "https://synthetic-2662-cred@raw.githubusercontent.com/o/r/f",
+      AGENT_LOOP_SECRET_X: "redacted:AGENT_LOOP_DUMMY_TOKEN",
+    },
+    "fatal: 'https://synthetic-2662-cred@raw.githubusercontent.com/o/r/f ?token=synthetic-2662-cred&x=1': 403",
+    "cred",
+    "",
+  ],
+  // Usefulness: a quoted URL with an inner apostrophe still drops the token rest after the marker (#2690).
+  // Not redundant: the other rows have no inner apostrophe in the URL path.
+  [
+    "a quoted URL with an inner apostrophe and a space-start token rest",
+    { AGENT_LOOP_DUMMY_TOKEN: "https://synthetic-2662-cred@raw.githubusercontent.com/o/repo's/f" },
+    "fatal: 'https://synthetic-2662-cred@raw.githubusercontent.com/o/repo's/f' ?token=synthetic-2662-cred&x=1': 403",
+    "cred",
+    "",
+  ],
 ])("the work tree read reason of %s", async (_name, env, stderr, hidden, text, how = {}) => {
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   remoteRead.registered = true;
