@@ -399,9 +399,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   let manifest;
   const loops = new Map();
   let start = true;
-  // A resume of a batch that had already reached completed or failed changes no file system
-  // state, so it never runs the root removal (issue #2022 review). A setup retry is the exception
-  // that does new work on a batch that had ended, and it reaches the completion report again
+  // A resume of a batch that had already reached completed or failed runs no root removal
+  // (issue #2022 review). It can release a left claim at finalization. A setup retry also does
+  // new work on an ended batch and reaches the completion report again
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   let terminalAtStart = false;
   let interrupted = false;
@@ -529,8 +529,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const controlApplied = new Set();
   // The launches that still owe the claim decision of their end.
   const launchEnds = new Map();
-  const releaseEndedClaims = async (reads = null) => {
-    let heldByOther = false;
+  const releaseEndedClaims = async (reads = null, reportHeld = false) => {
     for (const issue of manifest.issues) {
       if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
       let current;
@@ -548,23 +547,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (current === null || !loopHoldsNoClaim(current)) continue;
       loops.set(issue, current);
       try {
-        const claim = await readClaim(runsRoot, prepared.repoKey, issue);
-        if (
-          claim.exists &&
-          claim.parsed &&
-          claim.record.batchId === id &&
-          claim.live &&
-          claim.record.pid !== process.pid
-        ) {
-          heldByOther = true;
-          continue;
+        const released = await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+        if (!released && reportHeld) {
+          const claim = await readClaim(runsRoot, prepared.repoKey, issue);
+          if (
+            claim.exists &&
+            claim.parsed &&
+            claim.record.batchId === id &&
+            claim.live &&
+            claim.record.pid !== process.pid
+          ) {
+            logWarn(
+              `issue ${issue}: a live process holds the claim of this batch; a later batch resume releases it`,
+            );
+          }
         }
-        await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
       } catch (err) {
         logWarn(`issue ${issue}: the claim could not be released: ${err?.message ?? err}`);
       }
     }
-    return heldByOther;
   };
   // The loops whose stopped checkpoint this supervisor wrote itself.
   const stoppedHere = new Set();
@@ -724,20 +725,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const pausedReasonAtEntry = pausedReason;
     const loopsAtEntry = new Map(loops);
     const lockSkippedAtEntry = new Set(lockSkipped);
-    const storedEnded = manifest.status === "completed" || manifest.status === "failed";
-    let heldByOther = false;
-    if (!storedEnded) heldByOther = await releaseEndedClaims();
     if (!interrupted && pausedReason === null) await dropFinishedLockSkips();
+    await releaseEndedClaims(null, true);
     let status;
     if (interrupted) status = "interrupted";
     else if (pausedReason !== null) status = "paused";
     else if (
       lockSkipped.size > 0 ||
-      heldByOther ||
-      [...loops.values()].some(
-        (loop) =>
-          loop.status === "running" || (loop.status === "succeeded" && loop.cleanup === null),
-      )
+      [...loops.values()].some((loop) => loop.status === "running")
     ) {
       status = "paused";
       pausedReason ??= "a loop is owned by another resume";
@@ -948,11 +943,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         if (markRefused) staleCompletion = true;
       }
     }
-    // A batch that was already completed or failed when a resume started is a no-op: its removal
-    // already ran or never applied, and a resume must change no file system state. Only a retry
-    // creates the epoch or the retry marker, so only then is the manifest read again right before
-    // the removal. A no-retry batch uses the value the final status write already returned and
-    // adds no read. A clear that lands after the status write stops the removal
+    // A batch that was already completed or failed when a resume started runs no root removal:
+    // its removal already ran or never applied. The claim sweep can still release a left claim.
+    // Only a retry creates the epoch or the retry marker, so only then is the manifest read again
+    // right before the removal. A no-retry batch uses the value the final status write already
+    // returned and adds no read. A clear that lands after the status write stops the removal
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     if (complete && !terminalAtStart && !staleCompletion) {
       if (
