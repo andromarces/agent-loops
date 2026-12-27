@@ -44,12 +44,16 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
 5. **Worker-refusal fallback.** A worker-refusal fallback resume runs the claim check in `continueLoop` and at `startChild` admission.
    - The transcript records the refusal, so the check needs no new checkpoint state.
    - The no-route fallback and the reviewer fallback keep their current claim behavior.
+6. **Kept continuation.** A held or claim stop stores the approved reviewer fallback or main-work-tree answer for that attempt.
+   - A later resume uses that stored continuation after the answer.
+   - The selection checkpoint and a task replacement clear it.
 
 ## Consequences
 
 - A killed orchestrator, reviewer, or worker turn resumes only after the held session ends.
 - A clean worker-refusal fallback cannot resume without the batch claim.
 - A claim stop of a worker-refusal resume recommends `abandon`, because no manual step gives the claim back.
+- A held or claim stop keeps the approved reviewer-fallback or main-work-tree continuation for the next resume.
 
 ## Alternatives
 
@@ -64,9 +68,11 @@ Andro Marces
 ## Links
 
 - [Issue #2683: Check for a held session before every resumed batch attempt](https://github.com/andromarces/agent-loops/issues/2683)
+- [Pull request #2695](https://github.com/andromarces/agent-loops/pull/2695)
 - [ADR 0031: Refuse --continue-from and --resume-interrupted while a live process holds a Claude session](0031-refuse-continue-from-and-resume-interrupted-while-a-live-process-holds-a-claude-session.md)
 - [ADR 0032: Detect a live session holder on interactive init, keep the headless gap](0032-detect-a-live-session-holder-on-interactive-init.md)
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md)
 - [ADR 0370: Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md)
 - Implementation: `heldSessionStop` and `continueLoop` in `src/batch/supervisor.mjs`, `startChild` and `launchWorkTree` in `src/batch/launch.mjs`
+- Tests: `tests/batch/supervisor.recovery.test.mjs`, `tests/batch/supervisor.outcomes.test.mjs`, `tests/batch/decisions.test.mjs`
 - [ADR Index](README.md)

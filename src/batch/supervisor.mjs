@@ -2214,6 +2214,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
+    const storedContinuation =
+      initial.decisionAnswer === "resume" ? (initial.stoppedContinuation ?? null) : null;
+    fallbackReviewer =
+      fallbackReviewer ??
+      (storedContinuation?.reviewerFallback === true ? (prepared.fallbackReviewer ?? null) : null);
     const transcript = await readLoopTranscript(loop.transcript);
     const transcriptData = transcript.ok ? transcript.data : null;
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
@@ -2285,6 +2290,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // loop refuses it before the final store read.
     let workerFallbackSelection = null;
     let workerRefusalFallback = false;
+    let stoppedContinuation = null;
     if (recordedExit.ok && recordedExit.proven && [1, 2].includes(recordedExit.exitCode)) {
       const abort =
         recordedExit.exitCode === 1
@@ -2321,12 +2327,22 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // change, the transcript accounting of the current attempt, and the answer that names this
       // decision. The reads run only when they all pass.
       const accounted = changed !== null && steps.ok;
-      const answersThisStop = accounted && (await answeredMainWorkTreeChange(loop));
+      const answersThisStop =
+        accounted &&
+        (storedContinuation?.mainWorkTreeAnswered === true ||
+          (await answeredMainWorkTreeChange(loop)));
       const ready = accounted ? await workTreeReadyForOwnerDecision(loop) : false;
       // The owner answered the main work tree change decision and both conditions hold, so the
       // recorded abort continues on the same transcript and the same continuation path as the
       // fallback relaunch. Every other aborted loop passes through the shared stop.
       const resumedMainWorkTree = ready && answersThisStop;
+      stoppedContinuation =
+        selectedReviewerFallback || resumedMainWorkTree
+          ? {
+              ...(selectedReviewerFallback ? { reviewerFallback: true } : {}),
+              ...(resumedMainWorkTree ? { mainWorkTreeAnswered: true } : {}),
+            }
+          : null;
       const workerFallback = refusalAccounted ? workerFallbackFor(configuredModel) : null;
       // One shared rule with the live finish: a reported main work tree change takes the owner
       // stop before the fallback, with or without a usable fallback (ADR 0246, ADR 0282).
@@ -2478,7 +2494,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (claimReason !== null) {
         await markNeedsOwner(issue, claimReason, {
           evidence: claimReason,
-          extra: { stepsUsed, remainingSteps },
+          extra: {
+            stepsUsed,
+            remainingSteps,
+            ...(stoppedContinuation ? { stoppedContinuation } : {}),
+          },
         });
         return;
       }
@@ -2509,6 +2529,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
         ...(claimChecked ? { keptEditsClaim: true } : {}),
+        ...(stoppedContinuation ? { stoppedContinuation } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
@@ -2775,7 +2796,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               () => false,
             ));
           if (!isSetupRetry(current) && (hasTranscript || current.attempts > 0 || appliedAnswer)) {
-            await recover(issue, current);
+            launching.add(issue);
+            try {
+              await recover(issue, current);
+            } finally {
+              launching.delete(issue);
+              controlApplied.delete(issue);
+            }
             return;
           }
         }

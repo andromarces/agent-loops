@@ -410,6 +410,7 @@ export async function applyTaskControl({
     task: request.task,
     taskText: request.task,
     taskSource: request.source,
+    ...(initial?.stoppedContinuation ? { stoppedContinuation: null } : {}),
     ...clearKeptEdits,
     ...(unsettled ? endedPullRequest(initial, await readTranscriptFile(initial.transcript)) : {}),
     ...patch,

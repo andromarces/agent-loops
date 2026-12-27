@@ -644,7 +644,12 @@ export function createLoopLauncher({
     if (held !== null) {
       await markNeedsOwner(issue, held.reason, {
         evidence: held.evidence,
-        extra: { prUndeclared: loop.prUndeclared ?? null },
+        extra: {
+          prUndeclared: loop.prUndeclared ?? null,
+          ...(resume.stoppedContinuation
+            ? { stoppedContinuation: resume.stoppedContinuation }
+            : {}),
+        },
       });
       return false;
     }
@@ -668,6 +673,7 @@ export function createLoopLauncher({
       fallbackReviewer: loop.fallbackReviewer,
       fallbackWorkerUsed: loop.fallbackWorkerUsed,
       fallbackWorkerModel: loop.fallbackWorkerModel,
+      stoppedContinuation: loop.stoppedContinuation ?? null,
     };
     const writeFormer = (patch = {}) =>
       changeLoop(issue, { ...former, ...patch }, { skipReport: true });
@@ -697,6 +703,7 @@ export function createLoopLauncher({
       decisionAnswer: null,
       taskReplacementStopped: false,
       workerRefusalEditsKept: false,
+      stoppedContinuation: null,
       // The digest of the task this attempt runs, so a later refusal is bound to it.
       workerRefusalTaskDigest: taskIdentityDigest(loop),
       attemptReviewer: selectedReviewer,
