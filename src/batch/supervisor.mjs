@@ -92,11 +92,7 @@ import {
   updateManifest,
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
-import {
-  createLoopLauncher,
-  PR_BRANCH_REFUSALS,
-  releaseOwnClaim as releaseOwnClaimFn,
-} from "./launch.mjs";
+import { createLoopLauncher, PR_BRANCH_REFUSALS, releaseOwnClaim } from "./launch.mjs";
 import {
   selectionFromTranscriptData,
   taskIdentityDigest,
@@ -1244,7 +1240,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       },
       { initial: loops.get(issue) ?? null },
     );
-    if (next === undefined) next = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
     loops.set(issue, storedValue(next));
     return changed;
   };
@@ -2727,7 +2722,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     withLoopResult,
     isLive,
     isStopped: () => interrupted || hard,
-    releaseOwnClaim: (issue) => releaseOwnClaimFn(runsRoot, prepared.repoKey, issue, id),
+    releaseOwnClaim: (issue) => releaseOwnClaim(runsRoot, prepared.repoKey, issue, id),
   });
 
   for (const issue of manifest.issues) {
