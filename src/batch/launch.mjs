@@ -956,12 +956,12 @@ export function createLoopLauncher({
     const replacement = resume.workerReplacement;
     let replacementAdmitted = null;
     if (replacement) {
-      const fallback =
-        replacement.fallbackModel !== null && usableFallback !== null ? "usable" : "unusable";
+      const fallbackModel =
+        replacement.cause === "another" ? null : usableWorkerFallback(replacement.transcriptModel);
       const choice = replacementWorkerModel({
         cause: replacement.cause,
-        fallback,
-        fallbackModel: replacement.fallbackModel,
+        fallback: fallbackModel === null ? "unusable" : "usable",
+        fallbackModel,
         transcriptModel: replacement.transcriptModel,
         transcriptModelRefused: isWorkerModelRefused(replacement.transcriptModel),
         reviewOnly,

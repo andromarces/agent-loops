@@ -2799,7 +2799,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         if (choice.fallback) attemptWorkerFallback = choice.model;
         workerReplacement = {
           cause,
-          fallbackModel: choice.fallback ? choice.model : null,
           transcriptModel,
           failureReason,
           failureDetail,

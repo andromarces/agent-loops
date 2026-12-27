@@ -2067,6 +2067,43 @@ test("a replaced task after no-route starts on its own model when the fallback b
   expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
 });
 
+// Requirement: a replaced task after a no-route failure uses a fallback whose rate limit ends before admission (ADR 0381 decision 3).
+// Usefulness: the final read must select the fallback, not only confirm the earlier choice.
+test("a replaced task after no-route uses a fallback whose rate limit ends before admission", async () => {
+  const prepared = await rateLimitPrepared();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  let now = Date.parse("2027-01-01T00:00:00.000Z");
+  const { loop } = await storedRateLimitAttempt(prepared, runsRoot, {
+    rateLimitedWorkerModels: [{ model: "p/m2", resetAt: "2027-01-02T00:00:00.000Z" }],
+  });
+  const transcript = JSON.parse(await readFile(loop.transcript, "utf8"));
+  transcript.events[1].result = { role: "worker", status: "error", transient: "no-route" };
+  transcript.events[2].action.reason = "no route to the worker model";
+  await writeFile(loop.transcript, JSON.stringify(transcript));
+  await replaceStoredTask(prepared, runsRoot);
+  const child = childDouble({ exitCode: 0, steps: 1 });
+  const { summary } = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      wallNow: () => now,
+      readProcessCommands: async () => [],
+      reconcileLoop: async () => {
+        now = Date.parse("2027-01-03T00:00:00.000Z");
+        return { status: "resume", reason: null, pr: null };
+      },
+    },
+  });
+  expect(child.calls).toHaveLength(1);
+  expect(valueAfter(child.calls[0].args, "--worker-model")).toBe("p/m2");
+  expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+});
+
 // Requirement: a rate-limit answer without an attempt in the continuation record asks again.
 // Usefulness: keeps the marker reader from treating a main-form record as a rate-limit answer.
 test("a rate-limit answer without an attempt asks the owner again", async () => {

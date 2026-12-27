@@ -88,7 +88,8 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    At final admission, it uses a usable fallback first and a transcript model not recorded as refused next.
    Otherwise it spawns no child, opens no question, and keeps the work tree and edits.
    It records the present `failed` result for the refused worker model with a reason naming that model.
-   An answer acts only on its own decision, attempt, and task digest.
+   A `resume` answer acts only on its own decision, attempt, and task digest.
+   An `abandon` answer ends the loop, also after `batch set-task` replaced the task of the open question.
    A normal return before the spawn keeps it, and an unreadable record can repeat the question.
 
 8. **Keep reviewer and orchestrator local.** A reviewer turn that ends this way gets the same envelope fields.
