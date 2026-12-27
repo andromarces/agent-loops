@@ -84,6 +84,15 @@ function clearUndeclared(pr) {
   return pr === null || pr === undefined ? {} : { prUndeclared: null };
 }
 
+/** Releases a claim that this batch owns and that no different live process holds. */
+export async function releaseOwnClaim(runsRoot, repoKey, issue, batchId) {
+  const claim = await readClaim(runsRoot, repoKey, issue);
+  if (!claim.exists || !claim.parsed) return false;
+  if (claim.record.batchId !== batchId) return false;
+  if (claim.live && claim.record.pid !== process.pid) return false;
+  return releaseClaim(runsRoot, repoKey, issue, { batchId });
+}
+
 // The identity of the task fields that `batch set-task` writes. `task` is not one, because a
 // launch writes it.
 const ownerTask = ({ taskText, taskSource }) => taskIdentityDigest({ taskText, taskSource });
@@ -150,13 +159,14 @@ export function createLoopLauncher({
     }
   };
 
-  // A skipped launch writes one checkpoint, releases the claim when asked, then reports one line.
-  const skipLoop = async (
-    issue,
-    { skipReason, reason, detail = null, extra = {}, release = false },
-  ) => {
-    await changeLoop(issue, { status: "skipped", skipReason, reason, ...extra });
-    if (release) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+  // A skipped launch writes one checkpoint, then reports one line. The end rule releases the claim.
+  const skipLoop = async (issue, { skipReason, reason, detail = null, extra = {} }) => {
+    await changeLoop(
+      issue,
+      { status: "skipped", skipReason, reason, ...extra },
+      { preserveStopped: true },
+    );
+    if (loops.get(issue)?.status === "stopped") return;
     progress(`issue ${issue}: skipped (${detail ?? `${skipReason}: ${reason}`})`);
   };
 
@@ -193,9 +203,9 @@ export function createLoopLauncher({
         workTree: cleanup.removed ? null : (loop.workTree ?? null),
         cleanup,
       },
-      { skipReport: true },
+      { skipReport: true, preserveStopped: true },
     );
-    await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+    if (loops.get(issue)?.status === "stopped") return false;
     slots.delete(issue);
     progress(`issue ${issue}: skipped (worker-model-unavailable: ${workerModelLabel(model)})`);
   };
@@ -213,23 +223,36 @@ export function createLoopLauncher({
         closures = await refreshOpenPr();
       } catch (err) {
         if (preserveFailed) return null;
+        // An interrupt during a queued setup retry keeps its stored setup-failed reason.
+        if (isSetupRetry(loop) && isStopped()) return null;
         setPausedReason(err.message);
-        await changeLoop(issue, {
-          status: "queued",
-          reason: "eligibility-unverified",
-          skipReason: "eligibility-unverified",
-        });
+        await changeLoop(
+          issue,
+          {
+            status: "queued",
+            reason: "eligibility-unverified",
+            skipReason: "eligibility-unverified",
+          },
+          { preserveStopped: true },
+        );
+        if (loops.get(issue)?.status === "stopped") return null;
         throw err;
       }
       if (closures.incompletePr !== null) {
         if (preserveFailed) return null;
+        if (isSetupRetry(loop) && isStopped()) return null;
         const reason = `pull request ${closures.incompletePr} returned a 250-commit page`;
         setPausedReason(reason);
-        await changeLoop(issue, {
-          status: "queued",
-          skipReason: "eligibility-unverified",
-          reason,
-        });
+        await changeLoop(
+          issue,
+          {
+            status: "queued",
+            skipReason: "eligibility-unverified",
+            reason,
+          },
+          { preserveStopped: true },
+        );
+        if (loops.get(issue)?.status === "stopped") return null;
         throw Object.assign(new Error(reason), { batchWide: true });
       }
     }
@@ -254,17 +277,29 @@ export function createLoopLauncher({
       // manifest write. A live foreign claim, a closed issue, and a blocked
       // issue all keep that result (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
       if (preserveFailed) return null;
+      // An interrupt during a queued setup retry keeps its stored setup-failed reason.
+      if (isSetupRetry(loop) && isStopped() && eligibility.reason === "eligibility-unverified") {
+        return null;
+      }
       if (eligibility.reason === "blocked") {
         waiting.add(issue);
-        const changed = await changeLoop(issue, {
-          status: "waiting",
-          skipReason: "blocked",
-          reason: eligibility.evidence,
-          blockingIssues: eligibility.blocking ?? [],
-          remainingSteps: loop.remainingSteps,
-          pid: null,
-          startTime: null,
-        });
+        const changed = await changeLoop(
+          issue,
+          {
+            status: "waiting",
+            skipReason: "blocked",
+            reason: eligibility.evidence,
+            blockingIssues: eligibility.blocking ?? [],
+            remainingSteps: loop.remainingSteps,
+            pid: null,
+            startTime: null,
+          },
+          { preserveStopped: true },
+        );
+        if (loops.get(issue)?.status === "stopped") {
+          waiting.delete(issue);
+          return null;
+        }
         progress(`issue ${issue}: waiting (${eligibility.evidence})`);
         if (changed) {
           await notify({
@@ -294,6 +329,8 @@ export function createLoopLauncher({
         });
       } catch (err) {
         if (preserveFailed && PR_BRANCH_REFUSALS.has(err?.code)) return null;
+        // An interrupt during a queued setup retry keeps its stored setup-failed reason.
+        if (isSetupRetry(loop) && isStopped() && !PR_BRANCH_REFUSALS.has(err?.code)) return null;
         if (!PR_BRANCH_REFUSALS.has(err?.code)) {
           throw err;
         }
@@ -395,8 +432,12 @@ export function createLoopLauncher({
         return null;
       }
       const reason = `work-tree-failed: ${workTreeFailureText(err)}`;
-      await changeLoop(issue, { status: "failed", reason, workTree: null });
-      await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      await changeLoop(
+        issue,
+        { status: "failed", reason, workTree: null },
+        { preserveStopped: true },
+      );
+      if (loops.get(issue)?.status === "stopped") return null;
       logError(`issue ${issue}: failed (${reason})`);
       return null;
     }
@@ -406,10 +447,9 @@ export function createLoopLauncher({
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
       if (refused !== null) {
-        // A failed retry that cannot use its kept work tree leaves the loop untouched, and
-        // releases the claim it just took. A queued retry follows the fresh-launch refusal (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        // A failed retry that cannot use its kept work tree leaves the loop untouched.
+        // The end rule releases the claim it just took when ADR 0200 allows it.
         if (retrySetup && loop.status === "failed") {
-          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
           return null;
         }
         await markNeedsOwner(issue, refused, {
@@ -436,7 +476,6 @@ export function createLoopLauncher({
         }
         if (decision.status === "needs-owner") {
           if (retrySetup && loop.status === "failed") {
-            await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
             return null;
           }
           await markNeedsOwner(issue, decision.reason, {
@@ -462,14 +501,19 @@ export function createLoopLauncher({
         };
       }
     }
-    await changeLoop(issue, {
-      workTree,
-      task,
-      status: "queued",
-      setupDone: loop.setupDone === true,
-      pr: freshRecovery.pr ?? loop.pr,
-      ...clearUndeclared(freshRecovery.pr ?? loop.pr),
-    });
+    await changeLoop(
+      issue,
+      {
+        workTree,
+        task,
+        status: "queued",
+        setupDone: loop.setupDone === true,
+        pr: freshRecovery.pr ?? loop.pr,
+        ...clearUndeclared(freshRecovery.pr ?? loop.pr),
+      },
+      { preserveStopped: true },
+    );
+    if (loops.get(issue)?.status === "stopped") return null;
     return { loop, continuation, freshRecovery };
   };
 
@@ -506,15 +550,19 @@ export function createLoopLauncher({
         // the retry is lost, so write the setup failure back. `launchIssue` releases the claim
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup) {
-          await changeLoop(issue, {
-            status: "failed",
-            reason: "setup-failed",
-            skipReason: null,
-            setupDone: false,
-            attempts: 0,
-            pid: null,
-            startTime: null,
-          });
+          await changeLoop(
+            issue,
+            {
+              status: "failed",
+              reason: "setup-failed",
+              skipReason: null,
+              setupDone: false,
+              attempts: 0,
+              pid: null,
+              startTime: null,
+            },
+            { preserveStopped: true },
+          );
         }
         return;
       }
@@ -528,12 +576,59 @@ export function createLoopLauncher({
         logError(`issue ${issue}: failed (setup-failed: ${setupFailureLine(setup)})`);
         return;
       }
-      await changeLoop(issue, { setupDone: true });
+      await changeLoop(issue, { setupDone: true }, { preserveStopped: true });
+      if (loops.get(issue)?.status === "stopped") return;
       if (await flushControl(issue)) return;
     }
     if (isStopped()) return;
     if (await flushControl(issue)) return;
     return startChild(issue, loop, { resume: freshRecovery });
+  };
+
+  // The claim release at the end of one launch that started no child. It follows ADR 0200
+  // decision 4 for a setup retry and releases only this batch's own non-live-foreign-process claim.
+  const releaseClaimAtLaunchEnd = async (issue, startTask) => {
+    // The request is read first: a control pass can write the record before it removes the request.
+    let pending = false;
+    let pendingKnown = false;
+    try {
+      pending = (await readControlRequest({ paths, batchId, item: issue })) !== null;
+      pendingKnown = true;
+    } catch (err) {
+      logWarn(`issue ${issue}: the control request could not be read: ${err?.message ?? err}`);
+    }
+    let record = null;
+    try {
+      record = await readLoop(runsRoot, batchId, issue);
+    } catch (err) {
+      logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
+      return;
+    }
+    if (record === null) return;
+    loops.set(issue, record);
+    if (record.status === "stopped") {
+      if (record.claimState === "released") {
+        await releaseOwnClaim(runsRoot, prepared.repoKey, issue, batchId);
+      }
+      return;
+    }
+    if (record.status === "skipped" || record.status === "failed") {
+      if (isSetupRetry(record)) {
+        if (!pendingKnown) return;
+        if (pending && record.status !== "failed") return;
+        if (record.status !== "failed" && ownerTask(record) !== startTask) return;
+        await releaseOwnClaim(runsRoot, prepared.repoKey, issue, batchId);
+        return;
+      }
+      await releaseOwnClaim(runsRoot, prepared.repoKey, issue, batchId);
+      return;
+    }
+    if (isSetupRetry(record)) {
+      if (!pendingKnown) return;
+      if (pending) return;
+      if (ownerTask(record) !== startTask) return;
+      await releaseOwnClaim(runsRoot, prepared.repoKey, issue, batchId);
+    }
   };
 
   const launchIssue = async (issue, { recovery = null, retrySetup = false } = {}) => {
@@ -551,69 +646,56 @@ export function createLoopLauncher({
       headRefName: loop.headRefName ?? null,
       foreign: loop.foreign === true,
     };
-    if (
-      loop.attempts === 0 &&
-      (recovery === null || loop.status === "queued") &&
-      item.mode !== "review-only"
-    ) {
-      const selected = freshWorkerModel();
-      if (isWorkerModelRefused(selected)) {
-        await skipLoop(issue, {
-          skipReason: "worker-model-unavailable",
-          reason: `worker model ${workerModelLabel(selected)} was refused by the provider`,
-          detail: `worker-model-unavailable: ${workerModelLabel(selected)}`,
-          extra: { remainingSteps: loop.remainingSteps },
-          release: true,
+    try {
+      if (
+        loop.attempts === 0 &&
+        (recovery === null || loop.status === "queued") &&
+        item.mode !== "review-only"
+      ) {
+        const selected = freshWorkerModel();
+        if (isWorkerModelRefused(selected)) {
+          await skipLoop(issue, {
+            skipReason: "worker-model-unavailable",
+            reason: `worker model ${workerModelLabel(selected)} was refused by the provider`,
+            detail: `worker-model-unavailable: ${workerModelLabel(selected)}`,
+            extra: { remainingSteps: loop.remainingSteps },
+            release: true,
+          });
+          return;
+        }
+      }
+      if (recovery === null) {
+        const eligibility = await launchEligibility(issue, { item, loop, retrySetup });
+        if (eligibility === null) return;
+        if (!(await launchClaim(issue, { claim: eligibility.claim, retrySetup }))) return;
+        const launched = await launchWorkTree(issue, {
+          item,
+          loop,
+          itemTitle: eligibility.itemTitle,
+          retrySetup,
+        });
+        if (launched === null) return;
+        loop = launched.loop;
+        await launchStart(issue, {
+          loop,
+          continuation: launched.continuation,
+          freshRecovery: launched.freshRecovery,
+          recovery: null,
+          retrySetup,
         });
         return;
       }
-    }
-    if (recovery === null) {
-      const eligibility = await launchEligibility(issue, { item, loop, retrySetup });
-      if (eligibility === null) return;
-      if (!(await launchClaim(issue, { claim: eligibility.claim, retrySetup }))) return;
-      const launched = await launchWorkTree(issue, {
-        item,
+      return await launchStart(issue, {
         loop,
-        itemTitle: eligibility.itemTitle,
-        retrySetup,
+        continuation: false,
+        freshRecovery: null,
+        recovery,
       });
-      if (launched === null) return;
-      loop = launched.loop;
-      await launchStart(issue, {
-        loop,
-        continuation: launched.continuation,
-        freshRecovery: launched.freshRecovery,
-        recovery: null,
-        retrySetup,
-      });
-      // A retry-eligible loop started no child and releases its claim. A queued one keeps it for a
-      // pending request, or for a task that another resume replaced during the launch
-      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      if (!isSetupRetry(loops.get(issue))) return;
-      // The request is read first: a control pass writes the record before it removes the request.
-      let pending = true;
-      try {
-        pending = (await readControlRequest({ paths, batchId, item: issue })) !== null;
-      } catch (err) {
-        logWarn(`issue ${issue}: the control request could not be read: ${err?.message ?? err}`);
+    } finally {
+      if (!children?.has(issue) && !active?.has(issue)) {
+        await releaseClaimAtLaunchEnd(issue, startTask);
       }
-      let record = null;
-      try {
-        record = await readLoop(runsRoot, batchId, issue);
-      } catch (err) {
-        logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
-      }
-      // An unread record keeps the claim.
-      if (record === null) return;
-      loops.set(issue, record);
-      const unchanged = !pending && ownerTask(record) === startTask;
-      if (isSetupRetry(record) && (record.status === "failed" || unchanged)) {
-        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      }
-      return;
     }
-    return launchStart(issue, { loop, continuation: false, freshRecovery: null, recovery });
   };
 
   const startChild = async (issue, loop, { resume }) => {
@@ -655,7 +737,8 @@ export function createLoopLauncher({
     };
     const writeFormer = (patch = {}) =>
       changeLoop(issue, { ...former, ...patch }, { skipReport: true });
-    await changeLoop(issue, { attempts: attempt });
+    await changeLoop(issue, { attempts: attempt }, { preserveStopped: true });
+    if (loops.get(issue)?.status === "stopped") return false;
     // A stop here restores the whole former checkpoint before any child starts.
     if (isStopped()) {
       await writeFormer();
@@ -671,20 +754,25 @@ export function createLoopLauncher({
     // The selection checkpoint records the running state and selected reviewer, not the worker
     // model: the transcript is the only source of the worker model. A stop, refusal, or spawn error
     // after this write restores the former checkpoint.
-    await changeLoop(issue, {
-      status: "running",
-      skipReason: null,
-      reason: null,
-      log: logPath,
-      pid: null,
-      startTime: null,
-      decisionAnswer: null,
-      taskReplacementStopped: false,
-      workerRefusalEditsKept: false,
-      // The digest of the task this attempt runs, so a later refusal is bound to it.
-      workerRefusalTaskDigest: taskIdentityDigest(loop),
-      attemptReviewer: selectedReviewer,
-    });
+    await changeLoop(
+      issue,
+      {
+        status: "running",
+        skipReason: null,
+        reason: null,
+        log: logPath,
+        pid: null,
+        startTime: null,
+        decisionAnswer: null,
+        taskReplacementStopped: false,
+        workerRefusalEditsKept: false,
+        // The digest of the task this attempt runs, so a later refusal is bound to it.
+        workerRefusalTaskDigest: taskIdentityDigest(loop),
+        attemptReviewer: selectedReviewer,
+      },
+      { preserveStopped: true },
+    );
+    if (loops.get(issue)?.status === "stopped") return false;
     if (isStopped()) {
       await writeFormer();
       return false;
@@ -850,7 +938,7 @@ export function createLoopLauncher({
     } catch (err) {
       const text = spawnFailureText(err);
       await writeFormer({ status: "failed", reason: `child-error: ${text}` });
-      await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      if (loops.get(issue)?.status === "stopped") return false;
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return false;
     }

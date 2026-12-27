@@ -92,7 +92,11 @@ import {
   updateManifest,
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
-import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
+import {
+  createLoopLauncher,
+  PR_BRANCH_REFUSALS,
+  releaseOwnClaim as releaseOwnClaimFn,
+} from "./launch.mjs";
 import {
   selectionFromTranscriptData,
   taskIdentityDigest,
@@ -1198,7 +1202,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // read. A terminal write of a loop with no running attempt builds no report, and the shared loop
   // transition clears the stored report on every write that ends no attempt
   // (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
-  const changeLoop = async (issue, patch, { transcript, skipReport = false } = {}) => {
+  const changeLoop = async (
+    issue,
+    patch,
+    { transcript, skipReport = false, preserveStopped = false } = {},
+  ) => {
     let nextPatch = patch;
     if (
       !skipReport &&
@@ -1227,11 +1235,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       id,
       issue,
       (current) => {
+        if (preserveStopped && current.status === "stopped") {
+          next = current;
+          return undefined;
+        }
         next = { ...current, ...nextPatch };
         return next;
       },
       { initial: loops.get(issue) ?? null },
     );
+    if (next === undefined) next = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
     loops.set(issue, storedValue(next));
     return changed;
   };
@@ -2714,6 +2727,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     withLoopResult,
     isLive,
     isStopped: () => interrupted || hard,
+    releaseOwnClaim: (issue) => releaseOwnClaimFn(runsRoot, prepared.repoKey, issue, id),
   });
 
   for (const issue of manifest.issues) {

@@ -334,6 +334,87 @@ test("a closed issue while waiting is skipped and not launched", async () => {
   }
 });
 
+// Usefulness: a stop recorded during a wait poll stays recorded.
+test("a stop recorded during a wait poll stays recorded", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = async (args) => {
+    if (args[0] === "issue" && args[1] === "view") {
+      if (args.includes("state,blockedBy")) {
+        // Simulate another process recording an owner stop during the poll read.
+        await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+          ...loop,
+          status: "stopped",
+          reason: "stopped by owner",
+          skipReason: null,
+        }));
+        return {
+          status: 0,
+          stdout: JSON.stringify({ state: "CLOSED", blockedBy: { nodes: [] } }),
+          stderr: "",
+        };
+      }
+      if (args.some((arg) => arg.includes("blockedBy"))) {
+        if (args.includes("state,blockedBy,body,title")) {
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              state: "OPEN",
+              blockedBy: { nodes: [{ number: 9, state: "OPEN" }] },
+              body: BODY,
+            }),
+            stderr: "",
+          };
+        }
+        return {
+          status: 0,
+          stdout: JSON.stringify({ blockedBy: { nodes: [{ number: 9, state: "OPEN" }] } }),
+          stderr: "",
+        };
+      }
+      if (args.includes("body"))
+        return { status: 0, stdout: JSON.stringify({ body: BODY }), stderr: "" };
+      return { status: 0, stdout: JSON.stringify({ state: "OPEN" }), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "list")
+      return { status: 0, stdout: JSON.stringify([]), stderr: "" };
+    if (args[0] === "repo" && args[1] === "view")
+      return { status: 0, stdout: JSON.stringify({ nameWithOwner: "o/r" }), stderr: "" };
+    if (args[0] === "pr" && args[1] === "view" && args.includes("number")) {
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "Could not resolve to a PullRequest with the number.",
+      };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+  };
+  let now = 0;
+  const child = childDouble();
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        pollIntervalMs: 1000,
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+    });
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0].status).toBe("stopped");
+    expect(summary.loops[0].reason).toBe("stopped by owner");
+  } finally {
+    await cleanupRepo();
+  }
+});
 // Usefulness: an abort during a poll wait ends the batch as interrupted with no child.
 test("an abort during a poll wait exits 130", async () => {
   const prepared = await waitPrepared([1]);

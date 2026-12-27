@@ -2228,6 +2228,59 @@ test("a retry whose setup fails again stays setup-failed and releases its claim"
   }
 });
 
+// Usefulness: an interrupted eligibility read keeps the reason of a queued setup retry.
+test("an interrupted eligibility read keeps the reason of a queued setup retry", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    const first = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => ({ exitCode: 1, isCanceled: false }),
+      },
+    });
+    expect(first.summary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "setup-failed",
+      attempts: 0,
+    });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "queued" }));
+
+    const controller = new AbortController();
+    const gh = (args) => {
+      if (args[0] === "pr" && args[1] === "list") {
+        controller.abort();
+        return { status: 1, stdout: "", stderr: "interrupted" };
+      }
+      return fakeGh()(args);
+    };
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        spawn: childDouble().spawn,
+        signal: controller.signal,
+      },
+    });
+    expect(resumed.exitCode).toBe(130);
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.status).toBe("queued");
+    expect(loop.reason).toBe("setup-failed");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: a failed loop that is not a setup failure keeps the current resume behavior and
 // launches nothing. Not redundant: the retry path must stay narrow to setup-failed loops.
 test("a resume does not retry a failed loop that is not setup-failed", async () => {
