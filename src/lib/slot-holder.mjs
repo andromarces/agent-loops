@@ -11,8 +11,8 @@ const BRACED_ENV = String.raw`\{[Ee][Nn][Vv]:[A-Za-z_][^{}=\r\n]*\}`;
 const ENV_NAME = String.raw`(?:[Ee][Nn][Vv]:[A-Za-z_]\w*|${BRACED_ENV})`;
 // The inline assignments that lose their value are `NAME=value` and `NAME+=value`, where no letter,
 // digit, `_`, `-`, or `.` stands before NAME. PowerShell `$env:NAME = value` and
-// `${env:NAME} = value` count too. An assignment that a file, an expansion, or program code builds
-// does not count, because the text alone cannot identify it.
+// `${env:NAME} = value` count too. A literal NAME before `=` loses its value, even after an
+// expansion. A form with no literal NAME before `=` can keep its value.
 const ASSIGNMENT = new RegExp(
   String.raw`\$${ENV_NAME}[^\S\r\n]*\+?=[^\S\r\n]*|(?<![\p{L}\p{N}_.-])[A-Za-z_]\w*\+?=`,
   "gu",
@@ -46,9 +46,11 @@ const SHELLS = [
 // A shell name in a shell text, a path or a quoted path included. The second group is the quote or
 // escaped quote that closes the name.
 const SHELL_IN_TEXT = new RegExp(
-  `(?<![^\\s"'\\\\/;&|(])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)(\\\\?["'])?(?=\\s)`,
+  `(?<![^\\s"'\\\\/;&|(\`<>){}=])((?:${SHELLS.map((shell) => shell.names).join("|")})(?:\\.exe)?)(\\\\?["'])?(?=\\s)`,
   "gi",
 );
+// These before a shell name count only in the extended read.
+const SHELL_START_EXTRA = new Set(["`", "<", ">", ")", "{", "=", "}"]);
 // The next word of a shell text, quoted parts included. An operator or a lone quote is its own word.
 const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
 // A word in quotes or in escaped quotes. The second group is its text.
@@ -57,7 +59,7 @@ const SPACE = /\s+/y;
 const SET_PREFIX = /(?:^|[\s&|()@"'])set\s+$/i;
 const PREFIX_CHARS = 200;
 // What can follow the quote that closes a script, a value, and a `set "NAME=value"`.
-const SCRIPT_CLOSED = /^(?:$|[\s;&|<>)])/;
+const SCRIPT_CLOSED = /^(?:$|[\s;&|<>)`{}])/;
 const CLOSED = /^(?:$|[\s;&|<>)]|["'](?=$|[\s;&|<>)]))/;
 const SET_CLOSED = /^["']?[^\S\r\n]*(?:$|[&|)\r\n])/;
 
@@ -104,6 +106,9 @@ function scriptStarts(text, extended) {
   const walked = walkedBy();
   const walkedUnquoted = walkedBy();
   for (const match of text.matchAll(SHELL_IN_TEXT)) {
+    const prev = match.index > 0 ? text[match.index - 1] : "";
+    const extraStart = SHELL_START_EXTRA.has(prev);
+    if (extraStart && !extended) continue;
     const from = match.index + match[0].length;
     const shell = shellOf(match[1]);
     const escapedName = match[2]?.startsWith("\\") === true;
@@ -345,25 +350,73 @@ const USER_PREFIXES = [
   new RegExp(`${PATH_START}/+home/+`, "g"),
 ];
 
+// True when a space in a script-start home name is followed by more name text and a path separator.
+function spaceContinuesName(text, from, mark) {
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "/" || ch === "\\") return true;
+    if (ch === mark) return false;
+    if (/[;&|<>()\s]/.test(ch)) return false;
+  }
+  return false;
+}
+
+// End of a home user name that starts directly at the opening quote of a script.
+function scriptStartNameEnd(text, from, mark) {
+  let i = from;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "/" || ch === "\\" || ch === mark) return i;
+    if (/[;&|<>()]/.test(ch)) return i;
+    if (ch === " " || ch === "\t") {
+      if (!spaceContinuesName(text, i + 1, mark)) return i;
+    }
+    i++;
+  }
+  return i;
+}
+
 // The user name that starts at a position: in a `raw` text up to a slash, inside quotes up to a
 // slash or the matching quote, and else up to a slash, white space, a quote, or an operator.
 function namePattern(raw, quote) {
   if (raw) return /[^\\/]+/y;
   if (quote) return new RegExp(`[^\\\\/${quote.mark.at(-1)}]+`, "y");
-  return /[^\\/\s"'`;&|<>()]+/y;
+  return new RegExp("[^\\\\/\\s\"'`;&|<>()]+", "y");
 }
 
 // The `[start, end)` ranges of the home paths in `text`, sorted by start.
-function homeRanges(text, raw) {
+function homeRanges(text, raw, scriptArg = false) {
   const ranges = [homedir(), process.env.HOME, process.env.USERPROFILE]
     .filter(Boolean)
     .map(homePattern)
     .filter(Boolean)
     .flatMap((pattern) => [...text.matchAll(pattern)])
     .map((match) => [match.index, match.index + match[0].length]);
-  const { open } = shellQuotes(text);
+  const { open, script } = shellQuotes(text);
   for (const match of USER_PREFIXES.flatMap((pattern) => [...text.matchAll(pattern)])) {
-    const name = namePattern(raw, open[match.index]);
+    const quote = open[match.index];
+    const scriptMark = script[match.index];
+    const atScriptStart =
+      !quote &&
+      scriptMark &&
+      match.index > 0 &&
+      script[match.index - 1] === "" &&
+      text[match.index - 1] === scriptMark;
+    if (atScriptStart) {
+      ranges.push([
+        match.index,
+        scriptStartNameEnd(text, match.index + match[0].length, scriptMark),
+      ]);
+      continue;
+    }
+    if (!quote && !scriptMark && scriptArg && match.index === 0) {
+      // A script arg that starts with a home path: end at a path separator or the end of the arg.
+      const name = /[^\\/]+/y;
+      name.lastIndex = match.index + match[0].length;
+      if (name.test(text)) ranges.push([match.index, name.lastIndex]);
+      continue;
+    }
+    const name = namePattern(raw, quote);
     name.lastIndex = match.index + match[0].length;
     if (name.test(text)) ranges.push([match.index, name.lastIndex]);
   }
@@ -371,10 +424,10 @@ function homeRanges(text, raw) {
 }
 
 // Replaces the ranges of `homeRanges` with `~`. Overlapping ranges become one.
-function replaceHomes(text, raw) {
+function replaceHomes(text, raw, scriptArg = false) {
   let out = "";
   let done = 0;
-  for (const [start, end] of homeRanges(text, raw)) {
+  for (const [start, end] of homeRanges(text, raw, scriptArg)) {
     if (start >= done) out += `${text.slice(done, start)}~`;
     done = Math.max(done, end);
   }
@@ -411,7 +464,7 @@ function vectorLine(command, args) {
     if (shell?.joins && index < words.length - 1) {
       const joined = words
         .slice(index)
-        .map((part, offset) => replaceHomes(part, offset > 0))
+        .map((part, offset) => replaceHomes(part, offset > 0, offset === 0))
         .join(" ");
       const first = joined.matchAll(ASSIGNMENT).next().value;
       if (first) {
@@ -422,7 +475,7 @@ function vectorLine(command, args) {
     const raw = !shell;
     const dropped = dropAssignedValues(word, raw);
     inSet = dropped.openSet || (/^set$/i.test(words[index - 1] ?? "") && word.includes("="));
-    parts.push(quoted(replaceHomes(dropped.text, raw)));
+    parts.push(quoted(replaceHomes(dropped.text, raw, !raw && !!shell)));
     if (dropped.cut) break;
   }
   return parts.join(" ");

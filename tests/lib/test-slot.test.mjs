@@ -1598,3 +1598,22 @@ test("a reclaimed slot records the command, and another lock records none", asyn
   ]);
   await release();
 });
+
+// Usefulness: issue #2689 — script-start home names and shell chars after env calls drop secret text; no other test covers these forms.
+test("a script-start home path and shell-name prefix forms are redacted", async () => {
+  const ctx = await setup();
+  const rows = [
+    ["pwsh -Command '/Users/jane Doe/x'", null, "pwsh -Command '~/x'"],
+    ["pwsh", ["-Command", "/Users/jane Doe/x"], "pwsh -Command ~/x"],
+    ["pwsh -Command 'cd /Users/bob && ls'", null, "pwsh -Command 'cd ~ && ls'"],
+    ["pwsh -Command '/Users/bob; x'", null, "pwsh -Command '~; x'"],
+    ["echo `pwsh -Command '$env:A=' 'marker3'`", null, "echo `pwsh -Command '$env:A=..."],
+    ["echo <pwsh -Command '$env:A=' 'marker3'", null, "echo <pwsh -Command '$env:A=..."],
+    ["echo >pwsh -Command '$env:A=' 'marker3'", null, "echo >pwsh -Command '$env:A=..."],
+    ["(pwsh -Command '$env:A=' 'marker3')", null, "(pwsh -Command '$env:A=..."],
+    ["{ pwsh -Command '$env:A=' 'marker3'; }", null, "{ pwsh -Command '$env:A=..."],
+    ["FOO=pwsh -Command '$env:A=' 'marker3'", null, "FOO=... -Command '$env:A=..."],
+  ];
+  const [written, expected] = await recordedRows(ctx, rows);
+  expect(written).toEqual(expected);
+});
