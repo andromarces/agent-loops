@@ -64,6 +64,7 @@ Andro Marces
 ## Links
 
 - [Issue #2665](https://github.com/andromarces/agent-loops/issues/2665)
+- [Pull request #2680](https://github.com/andromarces/agent-loops/pull/2680)
 - [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
 - [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md)
 - Code:
