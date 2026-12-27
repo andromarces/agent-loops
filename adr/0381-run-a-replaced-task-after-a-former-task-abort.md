@@ -96,6 +96,7 @@ Andro Marces
 ## Links
 
 - [Issue #2706: Run a task that replaced a refused review after an interrupt and a resume](https://github.com/andromarces/agent-loops/issues/2706)
+- [Pull request #2710: fix: run a replaced task after a former task abort](https://github.com/andromarces/agent-loops/pull/2710)
 - [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md)
