@@ -599,7 +599,7 @@ export function createLoopLauncher({
   // ADR 0200 decision 4 names the setup-retry rule.
   const releaseClaimAtLaunchEnd = async (issue, startTask) => {
     // A started child owns the loop until its settlement.
-    if (children.has(issue)) return;
+    if (children?.has(issue)) return;
     // The request is read first: a control pass writes the record before it removes the request.
     let pending = true;
     try {
