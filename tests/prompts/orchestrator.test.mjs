@@ -207,17 +207,17 @@ test("initialPrompt states the read limit in every mode and orchestrator CLI", (
       /commit messages/i,
       /closing issue links/i,
       /check status/i,
+      /results that the runtime sends you/i,
     );
-    expectRule(
-      prompt,
-      /when your shell cannot fetch/i,
-      /github or repository fact/i,
-      /child report/i,
-    );
-    expectRule(prompt, /result envelope/i, /testRun/i, /failure tail/i, /allowed input/i);
-    expectRule(prompt, /limit bars opening a log/i);
-    expect(prompt).not.toContain("An offline CLI reads none of them");
-    expectRule(prompt, /take code facts from the worker and reviewer reports/i);
+    expectRule(prompt, /take every other fact/i, /child reports/i);
+    expectRule(prompt, /take one of these from them too/i, /shell cannot fetch/i);
+    expectRule(prompt, /the runtime sends the init task/i, /each child conversation/i);
+    expectRule(prompt, /child prompt holds only the decisions and facts that the task lacks/i);
+    expect(prompt).not.toContain("testRun");
+    expect(prompt).not.toContain("opening a log");
+    expect(prompt).not.toContain("recorded delivery");
+    expect(prompt).not.toContain("resumed turn");
+    expect(prompt).not.toContain("full turn");
     expectRule(prompt, /read no source file/i, /diff/i, /test log/i, /child transcript/i);
   }
 });
@@ -310,20 +310,75 @@ test("the taskIssueChanged rule matches what the orchestrator CLI can do", () =>
   }
 });
 
-// Usefulness: verifies the prompt states init task delivery for full and resumed turns.
-test("initialPrompt states that the runtime gives each child the init task", () => {
-  for (const mode of [null, "review-only"]) {
+// Usefulness: verifies the init task statement in each mode.
+test("initialPrompt states the init task statement in each mode", () => {
+  for (const mode of [null, "work-first", "review-first", "review-only"]) {
     const prompt = initialPrompt({ task: "T", maxSteps: 10, mode });
+    expect(prompt).toContain(
+      "The runtime sends the init task to each child conversation. So a child prompt holds only the decisions and facts that the task lacks.",
+    );
+    expect(prompt, String(mode)).not.toContain("recorded delivery");
+    expect(prompt, String(mode)).not.toContain("A later turn in that conversation");
+    expect(prompt, String(mode)).not.toContain("A resumed turn carries only a delta");
+    expect(prompt, String(mode)).not.toContain("A full turn can resend");
+    expect(prompt, String(mode)).not.toContain("conversation lacks");
+  }
+});
+
+// Usefulness: verifies no first prompt both requires and forbids the parent PR head compare.
+test("no first prompt both requires and forbids a parent PR head compare", () => {
+  const kinds = [null, "claude", "codex", "copilot"];
+  const modes = [null, "work-first", "review-first", "review-only"];
+  const gates = [
+    {},
+    { pr: 42, requireCi: 42, reviewerKind: "claude" },
+    { requireCi: 42, reviewerKind: "claude" },
+    { compareHead: 42 },
+    { pr: 42 },
+    { declaredPrRule: true },
+  ];
+  for (const mode of modes) {
+    for (const orchestratorKind of kinds) {
+      for (const gate of gates) {
+        const prompt = initialPrompt({
+          task: "T",
+          maxSteps: 10,
+          mode,
+          orchestratorKind,
+          ...gate,
+        });
+        const label = JSON.stringify({ mode, orchestratorKind, gate });
+        const compare = prompt
+          .split("\n")
+          .find((line) => line.startsWith("- Compare reviewed.head"));
+        expect(compare, label).toBeDefined();
+        expect(compare, label).toContain("unless the runtime compares that head");
+        expect(compare, label).toContain("When you compare, for PR work, resolve the PR head");
+        if (/You do not compare the PR head/i.test(prompt)) {
+          expect(compare, label).toContain("unless the runtime compares that head");
+        }
+      }
+    }
+  }
+});
+
+// Usefulness: verifies a reviewer-wait prompt tells the reviewer to read and report required checks.
+test("a reviewer-wait prompt tells the reviewer to read and report required checks", () => {
+  for (const orchestratorKind of ["codex", "copilot"]) {
+    const prompt = initialPrompt({
+      task: "T",
+      maxSteps: 10,
+      requireCi: 42,
+      orchestratorKind,
+      reviewerKind: "claude",
+    });
     expectRule(
       prompt,
-      /runtime sends the init task/i,
-      /conversation that has no recorded delivery/i,
+      /before you dispatch the reviewer on a new pr head/i,
+      /tell the reviewer to read and report the required checks/i,
     );
-    expectRule(prompt, /later turn in that conversation/i, /relies on the task/i);
-    expectRule(prompt, /full turn can resend the full rules without the task/i);
-    expectRule(prompt, /child prompt holds only the decisions and facts that the task lacks/i);
-    expectRule(prompt, /resumed turn carries only a delta/i);
-    expect(prompt).not.toContain("when its conversation lacks it");
+    expect(prompt).not.toContain("name the required checks in the reviewer prompt");
+    expect(prompt).not.toContain("That turn reads and reports them");
   }
 });
 
@@ -1338,11 +1393,11 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   expect(reviewedBlock(reviewOnly)).toContain(
     "The run supplies the PR number, and the head commit comes from that PR",
   );
-  expect(reviewedBlock(reviewOnly)).not.toContain("name the PR branch in the worker prompt");
+  expect(reviewedBlock(reviewOnly)).not.toContain("tell the worker to find the PR branch");
   expect(reviewedBlock(reviewOnly)).not.toContain("named-refspec push rule");
   expect(reviewedBlock(reviewOnly)).not.toContain("matching push-default warning");
   for (const prompt of others) {
-    expect(reviewedBlock(prompt)).toContain("name the PR branch in the worker prompt");
+    expect(reviewedBlock(prompt)).toContain("tell the worker to find the PR branch");
     expect(reviewedBlock(prompt)).toContain("named-refspec push rule");
     expect(reviewedBlock(prompt)).toContain("matching push-default warning");
   }
@@ -1450,14 +1505,17 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(deps(prompt)).toContain("Never tell a worker to link or junction");
   }
 
-  // Sparse checkout: review-only states the paths in the reviewer prompt.
+  // Sparse checkout: the child finds the excluded paths in each mode.
   const sparse = (text) => between(text, "A linked work tree with", "Map the report fields");
-  expect(sparse(reviewOnly)).toContain("state the affected paths in the reviewer prompt");
-  expect(sparse(reviewOnly)).toContain("the reviewer does not report them as deleted");
-  expect(sparse(reviewOnly)).not.toContain("state the affected paths in the worker prompt");
+  expect(sparse(reviewOnly)).toContain(
+    "tell the reviewer to find the excluded paths, so the reviewer does not report them as deleted",
+  );
+  expect(sparse(reviewOnly)).not.toContain("state the affected paths");
   for (const prompt of others) {
-    expect(sparse(prompt)).toContain("state the affected paths in the worker prompt");
-    expect(sparse(prompt)).toContain("the worker does not restore them");
+    expect(sparse(prompt)).toContain(
+      "tell the worker to find the excluded paths, so the worker does not restore them",
+    );
+    expect(sparse(prompt)).not.toContain("state the affected paths");
   }
 
   // Deferred carry-forward: review-only carries reviewer items forward with no worker-done clause.
@@ -2752,8 +2810,7 @@ test("the initial prompt omits the test command rules and a result with testRun 
   expect(initialPrompt(base)).toBe(initialPrompt({ ...base, testCmd: false }));
   const prompt = initialPrompt({ ...base, testCmd: true });
   expect(prompt).not.toContain("--test-cmd");
-  expect(prompt).not.toContain("This run has a test command");
-  expect(prompt).not.toContain("testRun is advisory");
+  expect(prompt).not.toContain("testRun");
   const without = resultPrompt({
     result: { role: "reviewer", status: "ok", response: "done" },
     stepsUsed: 1,
@@ -3412,7 +3469,7 @@ describe("a shared prompt rule keeps one wording on every surface", () => {
 test("initialPrompt delegates the named-refspec push rule to the worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head.",
+    "For PR work, tell the worker to find the PR branch: the worker commits and pushes there, so the PR head equals the reviewed head.",
   );
   expect(prompt).toContain(
     "The worker prompt carries the named-refspec push rule and the matching push-default warning.",
@@ -3420,6 +3477,9 @@ test("initialPrompt delegates the named-refspec push rule to the worker prompt",
   expect(prompt).not.toContain("git push");
   expect(prompt).not.toContain("push.default=matching");
   const worker = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(worker).toContain(
+    "For PR work, the dispatcher names the PR branch or tells you to find it.",
+  );
   expect(worker).toContain(
     "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
   );
@@ -3597,8 +3657,7 @@ test("conditional field rules render only in a result prompt that carries the fi
   });
   for (const [field, value, rule] of cases) {
     expect(initial, field).not.toMatch(rule);
-    if (field !== "refusal" && field !== "testRun")
-      expect(initial, field).not.toMatch(new RegExp(`\\b${field}\\b`));
+    if (field !== "refusal") expect(initial, field).not.toMatch(new RegExp(`\\b${field}\\b`));
     expect(plain, field).not.toMatch(rule);
     const prompt = resultPrompt({
       result: { role: "worker", status: "ok", response: "done", [field]: value },

@@ -233,20 +233,13 @@ const TASK_ISSUE_CHANGED_READ_RULE =
 const TASK_ISSUE_CHANGED_DISPATCH_RULE =
   "- The task issue body changed (taskIssueChanged). Before your next decision on scope, and before the reviewer turn, get the current requirements from the live issue. You cannot read the issue body yourself here: dispatch a child to read the live issue body and report the changed requirement, and decide from that report.";
 
-// The read limit of the headless parent, and init task delivery for each child conversation.
+// The read limit of the headless parent, and init task delivery.
 const READ_LIMIT_BLOCK = [
-  "You read only issues, pull request metadata, including commit messages and closing issue links, and check status.",
-  "When your shell cannot fetch a GitHub or repository fact, get it from a child report.",
-  "The result envelope, `testRun`, and its failure tail are allowed input.",
-  "The limit bars opening a log.",
-  "You take code facts from the worker and reviewer reports.",
+  "You read only issues, pull request metadata (commit messages and closing issue links included), check status, and the results that the runtime sends you.",
+  "Take every other fact from the child reports. Take one of these from them too when your shell cannot fetch it.",
   "You read no source file, diff, test log, or child transcript.",
   "",
-  "The runtime sends the init task to a conversation that has no recorded delivery and records that conversation.",
-  "A later turn in that conversation relies on the task that it already holds.",
-  "A full turn can resend the full rules without the task.",
-  "A child prompt holds only the decisions and facts that the task lacks.",
-  "A resumed turn carries only a delta.",
+  "The runtime sends the init task to each child conversation. So a child prompt holds only the decisions and facts that the task lacks.",
 ].join("\n");
 
 const HOOK_OUTSIDE_SLOT_RULE = [
@@ -533,7 +526,7 @@ function prGateLines({
             `- ${SHELL_ONLY_LIMIT}`,
             "- Do not run gh pr checks.",
           ]),
-      `- The reviewer of this run is ${reviewerKind}. Its ${reviewerSandbox === "none" ? "turn runs with no sandbox and keeps" : "read-only turn keeps"} shell network. Every reviewer turn reads the required checks, as the reviewer scope states. The reviewer turn is where the wait happens. Before you dispatch the reviewer on a new PR head, name the required checks in the reviewer prompt. That turn reads and reports them.`,
+      `- The reviewer of this run is ${reviewerKind}. Its ${reviewerSandbox === "none" ? "turn runs with no sandbox and keeps" : "read-only turn keeps"} shell network. Every reviewer turn reads the required checks, as the reviewer scope states. The reviewer turn is where the wait happens. Before you dispatch the reviewer on a new PR head, tell the reviewer to read and report the required checks.`,
       FLAKY_CHECK_RULE,
       "  - After that turn, dispatch the reviewer on the same head, whose turn reads the required checks again.",
       "- When a reviewer turn reports a pending required check, wait for it through another reviewer turn. Dispatch the reviewer again until it reports the check complete, or abort with the pending check named in the reason. A required check still pending after a reviewer turn is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Each of those reviewer dispatches costs a step. The step budget has to cover them.",
@@ -991,10 +984,10 @@ ${reportFormatBlock(mode)}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 
-A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning."} The run supplies the PR number, and the head commit comes from that PR.
+A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, tell the worker to find the PR branch: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning."} The run supplies the PR number, and the head commit comes from that PR.
 
 In a headless run, the task names the PR number.${reviewOnly ? "" : ` After each push, when the branch has an open PR, the worker updates the PR body and title in place. ${PR_BODY_WHOLE_CHANGE} It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE}`} Apply these parent rules:
-- Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.
+- Compare reviewed.head with the PR head before finish, unless the runtime compares that head. The runtime compares the head for the PR gate, a compare-head run, and a declared or undeclared PR. When you compare, for PR work, resolve the PR head from the run's PR number.
 - Require reviewed.clean: true for PR work.
 ${closingBullet}
 ${missingBullet}${droppedParentRules}
@@ -1012,7 +1005,7 @@ Name a durable path for a kept artifact, such as the operator's scratch path or 
 
 The work tree arrives with its dependencies installed. Before the first dispatch, the operator that created it ran the dependency setup that the repository documents for its tests. For a Node project, that is the lockfile install, for example \`pnpm install --frozen-lockfile\`. For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file.${reviewOnly ? " The reviewer installs none." : " No worker or reviewer installs them. Never tell a worker to link or junction the `node_modules` of another checkout into the work tree, or to run an install in another checkout."}
 
-A linked work tree with \`extensions.worktreeConfig\` on can inherit the sparse checkout of the main work tree. The work tree then lacks every tracked file that the main work tree excludes. The operator disables it with \`git sparse-checkout disable\` in the work tree before the run. When the exclusion stays, ${reviewOnly ? "state the affected paths in the reviewer prompt, so the reviewer does not report them as deleted" : "state the affected paths in the worker prompt, so the worker does not restore them"}.
+A linked work tree with \`extensions.worktreeConfig\` on can inherit the sparse checkout of the main work tree. The work tree then lacks every tracked file that the main work tree excludes. The operator disables it with \`git sparse-checkout disable\` in the work tree before the run. When the exclusion stays, ${reviewOnly ? "tell the reviewer to find the excluded paths, so the reviewer does not report them as deleted" : "tell the worker to find the excluded paths, so the worker does not restore them"}.
 
 Map the report fields into the finish summary:
 - Carry each Deferred item forward from every ${reviewOnly ? "reviewer turn." : "worker or reviewer turn. An item leaves the list when a later worker turn reports it done and a later reviewer accept covers that state; record it in changed."} The items that remain at finish go into deferred.

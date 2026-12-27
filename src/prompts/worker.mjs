@@ -287,9 +287,9 @@ ${turnLimit === null ? "" : `- ${turnLimit}\n`}- ${unnamedHostRule({ namesHost: 
 ${run?.workerNoBrowser === true ? "" : `- ${localBrowserRule}\n`}- ${ownNodeModulesRule}
 - ${probeCopyRule("work tree", { platform })}
 - ${pnpmRunRule}
-- For PR work, the dispatcher names the PR branch. Commit your change on that
-  branch and push it, so the reviewer sees a committed head and the PR head
-  matches that commit. A task is PR work when its change is delivered on a pull
+- For PR work, the dispatcher names the PR branch or tells you to find it.
+  Commit your change on that branch and push it, so the reviewer sees a
+  committed head and the PR head matches that commit. A task is PR work when its change is delivered on a pull
   request.
 - ${prTurnRules(slotOptions, bodyEdit).join("\n- ")}
 - For PR work, before the report record, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.

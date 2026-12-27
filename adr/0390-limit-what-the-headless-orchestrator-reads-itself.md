@@ -30,27 +30,28 @@ The interactive instructions already bar a parent from reviewing code or running
 ## Decision
 
 1. **State the read limit once.** The first headless prompt states one read limit in every mode and CLI.
-   The orchestrator reads only issues, pull request metadata, including commit messages and closing issue links, and check status.
-   It takes code facts from worker and reviewer reports and reads no source file, diff, test log, or child transcript.
-   When its shell cannot fetch a GitHub or repository fact, it gets it from a child report.
-   The result envelope, including `testRun` and its failure tail, is allowed input.
-   The limit bars opening a log.
+   The orchestrator reads only issues, pull request metadata, check status, and results that the runtime sends it.
+   Pull request metadata includes commit messages and closing issue links.
+   It takes every other fact from the child reports, and one of these from them too when its shell cannot fetch it.
+   It reads no source file, diff, test log, or child transcript.
 2. **Keep the tools.** No orchestrator tool is removed, because it needs a shell for `gh` and the check wait.
 3. **Reword code-reading instructions.** No prompt line asks the orchestrator to read a source file or diff.
    The guards rule tells the reviewer to find guards and trace each changed input.
    The private-repository file rule leaves the headless prompt, and the worker and reviewer prompts keep it.
-4. **Close a missing fact generally.** One general sentence tells the orchestrator to get a GitHub or repository fact from a child report when its shell cannot fetch it.
-   It closes the commit-message, closing-link, PR-head, sparse-checkout, and lockfile setup lines without per-line edits.
-   The result envelope, including `testRun` and its failure tail, is allowed input.
-   The limit bars opening a log, and ADR 0263 still omits a passing tail from every payload.
+4. **Close a missing fact generally.** One general sentence tells the orchestrator to take a GitHub or repository fact from child reports when its shell cannot fetch it.
+   It closes the commit-message, closing-link, PR-head, and lockfile setup lines without per-line edits.
+   A line that needs a fact in a dispatch before a child report tells the child to find it.
+   The reviewer-wait, sparse-checkout, and PR branch lines use that form.
 5. **Match the issue rule to the CLI.** On `taskIssueChanged`, an orchestrator whose read-only turn keeps shell network reads the live issue itself.
    Every other orchestrator dispatches a child to read the issue and report the changed requirement.
    The rule uses the existing `networkedReadOnly` capability, which includes `copilot`, and adds no flag.
-6. **State init task delivery.** The prompt states that the runtime sends the init task to a conversation with no recorded delivery.
-   A later turn in that conversation relies on the task that it already holds.
-   A full turn can resend the full rules without the task.
+6. **State init task delivery.** The prompt states that the runtime sends the init task to each child conversation.
+   The runtime records the session id that carried the task, and it sends the task again when the id differs.
+   It does not detect a compaction under the same id.
    A child prompt holds only the decisions and facts that the task lacks.
-   A resumed turn carries only a delta.
+7. **Exclude a runtime PR-head compare.** The parent compare rule does not apply when the runtime compares the PR head.
+   That covers the PR gate, `--compare-head`, and declared or undeclared PR results.
+   When the parent compares, it resolves the head from the PR number.
 
 ## Consequences
 
