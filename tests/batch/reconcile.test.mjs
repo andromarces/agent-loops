@@ -2266,8 +2266,9 @@ test("a rebased push of the killed turn stops on the ancestry and resumes after 
   const MERGED = "e".repeat(40);
   const ancestor = (from, to) => `["merge-base","--is-ancestor","${from}","${to}"]`;
   // The turn pushed RECORDED, a rebase of the recorded head OTHER, so OTHER is not in the history.
-  const at = (local, replies) =>
+  const at = (local, replies, status = " M a.txt") =>
     prTurn({
+      status,
       viewHead: RECORDED,
       heads: [OTHER],
       replies: { '["rev-parse","HEAD"]': [0, local], ...replies },
@@ -2283,7 +2284,7 @@ test("a rebased push of the killed turn stops on the ancestry and resumes after 
     [ancestor(OTHER, RECORDED)]: [1, ""],
     [ancestor(RECORDED, RECORDED)]: [0, ""],
   };
-  expect(await at(RECORDED, set)).toEqual(stop);
+  expect(await at(RECORDED, set, "")).toEqual(stop);
   const merged = {
     [ancestor(HEAD, MERGED)]: [0, ""],
     [ancestor(OTHER, MERGED)]: [0, ""],
