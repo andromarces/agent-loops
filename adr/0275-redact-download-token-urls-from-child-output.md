@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0377: Mask token values when a secret hides a URL host](0377-mask-token-values-when-a-secret-hides-a-url-host.md). The replaced part is the decision 2 sentence on `redactEnvSecrets` scope and results. The matching reason in alternative 1 is also replaced. Every other part stays in force.
 
 ## Supersedes
 

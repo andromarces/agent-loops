@@ -478,6 +478,8 @@ const TIMED_OUT = "the remote read failed: timed out";
 
 // Usefulness: issue #2640 never takes a base tip from a timed-out `ls-remote`, `cat-file`, or fetch
 // as pushed proof, so no work tree removal runs. The last two rows keep the tip of completed reads.
+const U = "https://host.example/o/repo";
+
 test.each([
   ["a timed-out ls-remote with exit 0", { "ls-remote": [late(0, TIP)] }, TIMED_OUT],
   [
@@ -767,6 +769,106 @@ test.each([
   ],
   ["a URL rest after a timeout", URL_START, URL_REST, "cred", "", TIMEOUT],
   ["a URL rest after a cancel", URL_START, URL_REST, "cred", "", CANCEL],
+  // Usefulness: a masked URL start drops a space-start token rest inside the quoted URL (#2690).
+  [
+    "a URL rest that starts with a space inside the quoted URL",
+    { AUTH_BASE_URL: U },
+    `fatal: unable to access '${U} ?token=synthetic-2662-rest': 403`,
+    "rest",
+    "",
+  ],
+  // Usefulness: the same space-start rest is dropped when the secret ends in a line break (#2690, ADR 0361).
+  [
+    "a URL rest that starts with a space when the secret ends in a line break",
+    { AUTH_BASE_URL: U + "\n" },
+    `fatal: unable to access '${U} ?token=synthetic-2662-rest': 403`,
+    "rest",
+    "",
+  ],
+  // Usefulness: the rest after the closing quote is dropped when the secret hides the URL (#2690).
+  [
+    "a URL rest after the quoted URL closing quote",
+    { AUTH_BASE_URL: U },
+    `fatal: unable to access '${U}' ?token=synthetic-2662-rest': 403`,
+    "rest",
+    "",
+  ],
+  // Usefulness: the same rest is dropped after a [*] marker (#2690).
+  [
+    "a URL rest after the quoted URL closing quote with a star marker",
+    { AUTH_BASE_URL: U, AGENT_LOOP_DUMMY_TOKEN: "AUTH_BASE_URL" },
+    `fatal: unable to access '${U}' ?token=synthetic-2662-rest': 403`,
+    "rest",
+    "",
+  ],
+  // Usefulness: a value that starts with the quote still hides the URL rest (#2690).
+  [
+    "a URL rest when the secret starts with the quote",
+    { AUTH_BASE_URL: "'" + U },
+    `fatal: unable to access '${U} ?token=synthetic-2662-rest': 403`,
+    "rest",
+    "",
+  ],
+  // Usefulness: a marker before a token param in text with no URL keeps the origin/main result (#2690).
+  [
+    "a marker before a token param in text with no URL",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-plain" },
+    "fatal: synthetic-2662-plain ?token=x: 403",
+    "plain",
+    ": fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN] ?token=x: 403",
+  ],
+  // Usefulness: a whole quoted URL value keeps the marker result with no rest (#2690).
+  [
+    "a whole quoted URL value with no rest",
+    { AUTH_BASE_URL: U },
+    `fatal: unable to access '${U}': 403`,
+    "rest",
+    ": fatal: unable to access '[redacted:AUTH_BASE_URL]': 403",
+  ],
+  // Usefulness: a direct rest that appears inside another word is still dropped (#2690).
+  // Not redundant: the line-tail check alone keeps this text.
+  [
+    "a direct rest that appears inside another word",
+    { AUTH_BASE_URL: "https://host.example/r?key=" },
+    "fatal: the cred9x helper failed at https://host.example/r?key=cred9",
+    "rest",
+    "",
+  ],
+  // Usefulness: two markers on one line both hide their URL rest (#2690).
+  [
+    "two markers on one line both hide their URL rest",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref", AUTH_BASE_URL: U },
+    `fatal: refs/synthetic-2662-ref/x at '${U}' ?token=synthetic-2662-rest': 403`,
+    "rest",
+    "",
+  ],
+  // Usefulness: line-tail check keeps a no-URL stderr with a masked host (#2690).
+  // Not redundant: existing rows all include a URL or a URL-like rest.
+  [
+    "a no-URL stderr with a masked host keeps its text",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref", AUTH_HOST: "mail.example" },
+    "fatal: synthetic-2662-ref for dev@mail.example denied",
+    "ref",
+    ": fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN] for <remote> denied",
+  ],
+  // Usefulness: the same no-URL case keeps both lines after redaction (#2690).
+  // Not redundant: single-line row does not cover the line-split tail check.
+  [
+    "a no-URL two-line stderr with a masked host keeps its text",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref", AUTH_HOST: "mail.example" },
+    "error: synthetic-2662-ref for dev@mail.example denied\nfatal: done",
+    "ref",
+    ": error: [redacted:AGENT_LOOP_DUMMY_TOKEN] for <remote> denied fatal: done",
+  ],
+  // Usefulness: a line-break secret before a masked host keeps the next line (#2690).
+  // Not redundant: combines trimmed-secret marker and masked-host tail on separate lines.
+  [
+    "a line-break secret before a masked host keeps the next line",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref\n", AUTH_HOST: "mail.example" },
+    "error: synthetic-2662-ref\nfatal: dev@mail.example denied",
+    "ref",
+    ": error: [redacted:AGENT_LOOP_DUMMY_TOKEN]fatal: <remote> denied",
+  ],
 ])("the work tree read reason of %s", async (_name, env, stderr, hidden, text, how = {}) => {
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   remoteRead.registered = true;

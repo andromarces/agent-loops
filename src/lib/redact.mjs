@@ -69,18 +69,10 @@ function findRuns(text, { complete, trimmed, markers }) {
     const cover = [...full, ...findHits(text, markers)].sort((a, b) => a.start - b.start);
     partial = uncovered(partial, cover);
   }
-  const hits = [...full, ...partial].sort((a, b) => a.start - b.start);
-  const runs = [];
-  for (const hit of hits) {
-    const last = runs.at(-1);
-    if (last && hit.start < last.end) {
-      last.end = Math.max(last.end, hit.end);
-      last.names.add(hit.name);
-    } else {
-      runs.push({ start: hit.start, end: hit.end, names: new Set([hit.name]) });
-    }
-  }
-  return runs;
+  const hits = [...full, ...partial]
+    .sort((a, b) => a.start - b.start)
+    .map((hit) => ({ start: hit.start, end: hit.end, names: new Set([hit.name]) }));
+  return mergeSortedRuns(hits);
 }
 
 function replaceRuns(text, runs, markerOf) {
@@ -148,7 +140,10 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   const patterns = {
     complete: toPatterns(owners),
     trimmed: toPatterns(trimmedOwners),
-    markers: [...new Set(owners.values())].map((name) => ({ name, text: `[redacted:${name}]` })),
+    markers: [...new Set([...owners.values(), "token"])].map((name) => ({
+      name,
+      text: `[redacted:${name}]`,
+    })),
   };
   const formsByLength = new Map();
   for (const form of owners.keys()) {
@@ -179,16 +174,20 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // Two variables with one value share one match, named for the first variable in the environment.
   const named = (run) => [...new Set([...run.names].map(markerFor))].join("");
 
-  // For one secret-named variable with no final line break in its value, the result is byte-identical
-  // when the raw and escaped occurrences do not overlap.
+  // For one secret-named variable, the result is byte-identical when no secret run hides a host text or a `token=` prefix.
+  // It also needs a value with no final line break, and raw and escaped occurrences that do not overlap.
   // It also needs no complete value in a marker or across a marker and its text.
-  // With several values, marker text or an overlap can make the result differ. The differences are
-  // not a closed list, and the tests pin examples.
+  //
+  // A literal [redacted:token] also counts as a marker when a trimmed secret value occurs in it.
+  // With several values, marker text, an overlap, or a hidden host text or `token=` prefix can make the result differ.
+  // The differences are not a closed list, and the tests pin examples.
   // The match is on text: a secret that the command derives, encodes, or reads from a file is not found.
   // A later change of the result is a cut, a removal of control characters, or a serialization.
   let out = text;
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const runs = findRuns(out, patterns);
+    let runs = findRuns(out, patterns);
+    // ADR 0377: a secret run that hides a host text masks later tokens in that run. A hidden token= masks that token.
+    runs = mergeRuns(runs, tokenValueSpansToMask(out, runs, { shrink }));
     if (runs.length === 0) {
       return out;
     }
@@ -204,10 +203,93 @@ const TOKEN_URL_MARKER = "[redacted:token]";
 // commas, and escaped line breaks stay inside the run, so an escaped URL and URL joins stay in
 // one linear scan.
 const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])[^\s"'`<>]*/gi;
+const TOKEN_URL_HOST = String.raw`(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])`;
+// One piece of a TOKEN_URL_RUN: the text from one host text to the next host text or the run end.
+// A host text can also be a path or a query part.
+const TOKEN_URL_PART = new RegExp(`${TOKEN_URL_HOST}(?:(?!${TOKEN_URL_HOST})[^\\s"'\`<>])*`, "gi");
 // The token value follows one query separator in the run. A single backslash before u0026 matches
 // the suffix of any escape depth without a repeated quantifier. The marker starts with [, which
 // the value class excludes, so the rule is idempotent.
 const TOKEN_PARAM = /(\?|&amp;|&|\\u0026)token=([^&#\s"'\\,;()[\]{}<>`]+)/g;
+const TOKEN_HOST = "raw.githubusercontent.com";
+
+/**
+ * Token value spans to mask because a secret run hides a host text or a `token=` prefix.
+ * A hidden host text masks every later token in the same unbroken run (ADR 0275, ADR 0377).
+ */
+function tokenValueSpansToMask(text, secretRuns, { shrink = false } = {}) {
+  if (secretRuns.length === 0) return [];
+  const spans = [];
+  let ri = 0;
+  let hostHidden = false;
+  let partEnd = -1;
+  for (const part of text.matchAll(TOKEN_URL_PART)) {
+    const runStart = part.index;
+    const hostEnd = runStart + TOKEN_HOST.length;
+    while (ri < secretRuns.length && secretRuns[ri].end <= runStart) ri++;
+    // A part that starts at the last part's end is in the same run, so a hidden host stays hidden.
+    if (runStart !== partEnd) hostHidden = false;
+    partEnd = runStart + part[0].length;
+    for (let j = ri; j < secretRuns.length && secretRuns[j].start < hostEnd; j++) {
+      if (secretRuns[j].end > runStart) {
+        hostHidden = true;
+        break;
+      }
+    }
+    let k = ri;
+    for (const param of part[0].matchAll(TOKEN_PARAM)) {
+      const prefixStart = runStart + param.index;
+      const prefixEnd = prefixStart + param[1].length + "token=".length;
+      const valueStart = prefixEnd;
+      const valueEnd = runStart + param.index + param[0].length;
+      let affected = hostHidden;
+      while (k < secretRuns.length && secretRuns[k].end <= prefixStart) k++;
+      if (!affected) {
+        for (let p = k; p < secretRuns.length && secretRuns[p].start < prefixEnd; p++) {
+          if (secretRuns[p].end > prefixStart) {
+            affected = true;
+            break;
+          }
+        }
+      }
+      if (affected) {
+        let covered = false;
+        for (let c = k; c < secretRuns.length && secretRuns[c].start <= valueStart; c++) {
+          if (secretRuns[c].start <= valueStart && secretRuns[c].end >= valueEnd) {
+            covered = true;
+            break;
+          }
+        }
+        if (!covered) {
+          // With `shrink`, the span holds `token=`, so `[*]` is never longer than the text it replaces.
+          const start = shrink ? prefixStart + param[1].length : valueStart;
+          spans.push({ start, end: valueEnd, names: new Set(["token"]) });
+        }
+      }
+    }
+  }
+  return spans;
+}
+
+/** Merges sorted runs, joining overlaps and combining names. */
+function mergeSortedRuns(runs) {
+  const merged = [];
+  for (const hit of runs) {
+    const last = merged.at(-1);
+    if (last && hit.start < last.end) {
+      last.end = Math.max(last.end, hit.end);
+      for (const n of hit.names) last.names.add(n);
+    } else {
+      merged.push({ start: hit.start, end: hit.end, names: new Set(hit.names) });
+    }
+  }
+  return merged;
+}
+
+function mergeRuns(runs, extra) {
+  if (extra.length === 0) return runs;
+  return mergeSortedRuns([...runs, ...extra].sort((a, b) => a.start - b.start));
+}
 
 /**
  * Replaces the value of a `token` query parameter in a `raw.githubusercontent.com` URL with

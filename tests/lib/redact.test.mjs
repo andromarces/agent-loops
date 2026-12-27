@@ -1,5 +1,10 @@
 import { expect, test } from "vite-plus/test";
-import { redactEnvSecrets, redactJsonReplacer, redactTokenUrls } from "../../src/lib/redact.mjs";
+import {
+  redactAndClean,
+  redactEnvSecrets,
+  redactJsonReplacer,
+  redactTokenUrls,
+} from "../../src/lib/redact.mjs";
 
 // Usefulness: verifies a short value is never redacted. Redacting a short value that matches
 // ordinary words destroys the tail (issue #420).
@@ -755,3 +760,306 @@ test.each([
   expect(out === expected).toBe(true);
   expect(redactEnvSecrets(out, MARKED) === out).toBe(true);
 });
+
+const HOST_2690 = "raw.githubusercontent.com";
+const TOKEN_2690 = "SYNTHETIC_TOKEN_2690_VALUE";
+const BASE_2690 = `https://${HOST_2690}/o/r/f`;
+
+// Usefulness: proves host-hidden token values are masked across the listed forms (#2690, ADR 0377).
+// Not redundant: each row changes the way the secret hides the host or token prefix.
+test.each([
+  ["a secret equal to the host", HOST_2690, `${BASE_2690}?token=${TOKEN_2690}&x=1`],
+  [
+    "a secret that is part of the host",
+    "githubusercontent.com",
+    `${BASE_2690}?token=${TOKEN_2690}&x=1`,
+  ],
+  [
+    "a secret up to the token separator",
+    `${BASE_2690}?token=`,
+    `${BASE_2690}?token=${TOKEN_2690}&x=1`,
+  ],
+  [
+    "a secret into the token value",
+    `${BASE_2690}?token=SYNTHETIC_TOKEN`,
+    `${BASE_2690}?token=SYNTHETIC_TOKEN_2690_VALUE&x=1`,
+  ],
+  [
+    "a JSON-escaped token URL",
+    HOST_2690,
+    `https://${HOST_2690}/o/r/f?a=1\\u0026token=${TOKEN_2690}\\u0026x=1`,
+  ],
+  [
+    "a host secret ending in a line break",
+    `${HOST_2690}\n`,
+    `${BASE_2690}?token=${TOKEN_2690}&x=1`,
+  ],
+])("masks a host-hidden token when the secret is %s", (_name, secret, input) => {
+  const out = redactEnvSecrets(input, { SYNTH_SECRET: secret });
+  expect(out.includes(TOKEN_2690)).toBe(false);
+  expect(out.includes(secret.replace(/[\r\n]+$/g, ""))).toBe(false);
+});
+
+// Usefulness: shrink must not lengthen a host-hidden short token URL (#2690, ADR 0377).
+// Not redundant: other shrink rows do not cover a short token value.
+test("shrink keeps a short host-hidden token URL from growing", () => {
+  const env = { A_SECRET: "raw.githubusercontent.com" };
+  const text = "https://raw.githubusercontent.com/f?" + Array(12).fill("token=x").join("&");
+  const out = redactEnvSecrets(text, env, { shrink: true });
+  expect(out.length <= text.length).toBe(true);
+  expect(out.includes("token=x")).toBe(false);
+});
+
+// Usefulness: the added [redacted:token] marker must be protected as a marker (#2690, ADR 0361).
+// Not redundant: other rows do not place a secret value inside [redacted:token].
+test("a token marker created by host hiding is not remasked by a later value", () => {
+  const env = { A_SECRET: "raw.githubusercontent.com", B_SECRET: "redacted:token\n" };
+  const text = "https://raw.githubusercontent.com/f?token=abc";
+  const out = redactEnvSecrets(text, env);
+  expect(out === "https://[redacted:A_SECRET]/f?token=[redacted:token]").toBe(true);
+  expect(redactEnvSecrets(out, env) === out).toBe(true);
+});
+
+// Usefulness: a secret covering the whole token URL keeps the origin/main result (#2690).
+// Not redundant: proves the covered-span check when host and token are both hidden.
+test("a secret covering the whole token URL keeps the origin/main result", () => {
+  const value = "https://raw.githubusercontent.com/o/r/f?token=SYNTHETIC_TOKEN_2690_VALUE";
+  const out = redactEnvSecrets(`a ${value} b`, { SYNTH_SECRET: value });
+  expect(out === "a [redacted:SYNTH_SECRET] b").toBe(true);
+});
+
+// Usefulness: a secret that hides only token= prefix masks the token with a visible host (#2690).
+// Not redundant: other rows hide the host; this hides only the prefix.
+test("masks a token when the secret hides only the token= prefix", () => {
+  const env = { SYNTH_SECRET: "/o/r/f?token=" };
+  const input = "https://raw.githubusercontent.com/o/r/f?token=SYNTHETIC_TOKEN_2690_VALUE&x=1";
+  const out = redactEnvSecrets(input, env);
+  expect(
+    out === "https://raw.githubusercontent.com[redacted:SYNTH_SECRET][redacted:token]&x=1",
+  ).toBe(true);
+});
+
+// Usefulness: span marker keeps holdsForm, so a colliding secret form yields [*] (#2690).
+// Not redundant: other rows never create a secret value inside [redacted:token].
+test("a host-hidden token span uses holdsForm for its marker", () => {
+  const env = { SYNTH_SECRET: "raw.githubusercontent.com", OTHER_SECRET: "redacted:token" };
+  const input = "https://raw.githubusercontent.com/o/r/f?token=SYNTHETIC_TOKEN_2690_VALUE&x=1";
+  const out = redactEnvSecrets(input, env);
+  expect(out === "https://[redacted:SYNTH_SECRET]/o/r/f?token=[*]&x=1").toBe(true);
+});
+
+// Usefulness: one host-hidden secret must mask every token param in the same URL run (#2690).
+// Not redundant: single-param rows do not prove the all-params rule.
+test("a host-hiding secret masks every token parameter in the URL run", () => {
+  const env = { SYNTH_SECRET: HOST_2690 };
+  const input = `${BASE_2690}?a=1&token=${TOKEN_2690}&token=SYNTHETIC_TOKEN_2690_SECOND`;
+  const out = redactEnvSecrets(input, env);
+  expect(out.includes(TOKEN_2690)).toBe(false);
+  expect(out.includes("SYNTHETIC_TOKEN_2690_SECOND")).toBe(false);
+});
+
+// Usefulness: shrink mode must keep the token masked and not grow the text (#2690, ADR 0377).
+// Not redundant: non-shrink rows do not assert the shrink contract.
+test("shrink mode masks a host-hidden token and stays short", () => {
+  const env = { SYNTH_SECRET: HOST_2690 };
+  const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
+  const out = redactEnvSecrets(input, env, { shrink: true });
+  expect(out.includes(TOKEN_2690)).toBe(false);
+  expect(out.length <= input.length).toBe(true);
+});
+
+// Usefulness: host-hidden masking must be idempotent (#2690).
+// Not redundant: other rows do not call redact twice.
+test("a host-hidden token redaction is idempotent", () => {
+  const env = { SYNTH_SECRET: HOST_2690 };
+  const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
+  const once = redactEnvSecrets(input, env);
+  expect(redactEnvSecrets(once, env) === once).toBe(true);
+});
+
+// Usefulness: redactAndClean must mask a host-hidden token through the full boundary (#2690).
+// Not redundant: redactEnvSecrets-only rows do not cover redactAndClean ordering.
+test("redactAndClean masks a token when the host is a secret value", () => {
+  const prev = process.env.SYNTH_SECRET_2690;
+  process.env.SYNTH_SECRET_2690 = HOST_2690;
+  try {
+    const out = redactAndClean(`${BASE_2690}?token=${TOKEN_2690}&x=1`);
+    expect(out.includes(TOKEN_2690)).toBe(false);
+  } finally {
+    if (prev === undefined) delete process.env.SYNTH_SECRET_2690;
+    else process.env.SYNTH_SECRET_2690 = prev;
+  }
+});
+
+// Usefulness: redactEnvSecrets must hide the token before redactJsonReplacer runs (#2690).
+// Not redundant: redactAndClean row does not cover the JSON replacer caller path.
+test("redactEnvSecrets then redactJsonReplacer masks a host-hidden token", () => {
+  const env = { SYNTH_SECRET: HOST_2690 };
+  const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
+  const first = redactEnvSecrets(input, env);
+  const second = JSON.parse(JSON.stringify({ u: first }, redactJsonReplacer)).u;
+  expect(second.includes(TOKEN_2690)).toBe(false);
+});
+
+// Usefulness: a secret in the path of a token URL keeps the origin/main byte result (#2690).
+// Not redundant: the hidden-part rows do not prove the no-hidden-part byte identity.
+test("a secret in the path of a token URL keeps the origin/main result", () => {
+  const env = { SYNTH_SECRET: "SYNTH_PATH_2690" };
+  const input = `https://raw.githubusercontent.com/${env.SYNTH_SECRET}/f?token=${TOKEN_2690}&x=1`;
+  const out = redactEnvSecrets(input, env);
+  expect(
+    out ===
+      "https://raw.githubusercontent.com/[redacted:SYNTH_SECRET]/f?token=SYNTHETIC_TOKEN_2690_VALUE&x=1",
+  ).toBe(true);
+});
+
+// Usefulness: a secret equal to the token value keeps the origin/main byte result (#2690).
+// Not redundant: the path-secret control does not cover a secret that is the token value.
+test("a secret equal to the token value keeps the origin/main result", () => {
+  const env = { SYNTH_SECRET: TOKEN_2690 };
+  const input = `${BASE_2690}?token=${TOKEN_2690}&x=1`;
+  const out = redactEnvSecrets(input, env);
+  expect(out === `${BASE_2690}?token=[redacted:SYNTH_SECRET]&x=1`).toBe(true);
+});
+
+// Usefulness: a real env var named token keeps the origin/main holdsForm result (#2690).
+// Not redundant: no other test uses the env name token with a colliding marker form.
+test("a variable named token keeps the origin/main marker result", () => {
+  const env = { token: "secret-value-2690", OTHER_SECRET: "redacted:token" };
+  const input = "a secret-value-2690 b redacted:token c";
+  const out = redactEnvSecrets(input, env);
+  expect(out === "a [*] b [redacted:OTHER_SECRET] c").toBe(true);
+});
+
+// Usefulness: host-hidden scan stays near-linear for one URL run with many params (#2690).
+// Not redundant: prior test hid no host; this exercises the host-hidden span scan.
+test("redactEnvSecrets scans one host-hidden URL run with many params in bounded time", () => {
+  const make = (n) => {
+    const params = Array.from({ length: n }, (_, i) => `a=synthseg&token=v${i}x`).join("&");
+    return {
+      input: `https://raw.githubusercontent.com/f?${params}`,
+      env: { A_SECRET: "raw.githubusercontent.com", B_SECRET: "synthseg" },
+    };
+  };
+  const small = make(4000);
+  const large = make(16000);
+  const t0 = performance.now();
+  const outSmall = redactEnvSecrets(small.input, small.env);
+  const t1 = performance.now();
+  const outLarge = redactEnvSecrets(large.input, large.env);
+  const t2 = performance.now();
+  expect(/token=v\d/.test(outSmall)).toBe(false);
+  expect(/token=v\d/.test(outLarge)).toBe(false);
+  expect(t2 - t1 < Math.max(500, (t1 - t0) * 8)).toBe(true);
+});
+
+// Usefulness: a secret hides the host of a joined URL while a visible-host URL keeps its result (#2690).
+// Not redundant: single-URL rows do not cover a comma or escaped-line-break join across two URLs.
+test.each([
+  ["comma join, visible host first", ",", "pub", "priv"],
+  ["backslash-n join, visible host first", "\\n", "pub", "priv"],
+  ["double-backslash-n join, visible host first", "\\\\n", "pub", "priv"],
+  ["comma join, hidden host first", ",", "priv", "pub"],
+  ["backslash-n join, hidden host first", "\\n", "priv", "pub"],
+  ["double-backslash-n join, hidden host first", "\\\\n", "priv", "pub"],
+])("masks a token in a joined URL when the secret hides the host (%s)", (_name, join, x, y) => {
+  const env = { A_SECRET: "https://raw.githubusercontent.com/priv" };
+  const text = `https://raw.githubusercontent.com/${x}/f?token=AAAAAA${join}https://raw.githubusercontent.com/${y}/f?a=1&token=BBBBBB&token=CCCCCC`;
+  const expected =
+    x === "pub"
+      ? `https://raw.githubusercontent.com/pub/f?token=AAAAAA${join}[redacted:A_SECRET]/f?a=1&token=[redacted:token]&token=[redacted:token]`
+      : `[redacted:A_SECRET]/f?token=[redacted:token]${join}https://raw.githubusercontent.com/pub/f?a=1&token=[redacted:token]&token=[redacted:token]`;
+  const out = redactEnvSecrets(text, env);
+  expect(out === expected).toBe(true);
+  const cleaned = redactTokenUrls(out);
+  expect(cleaned.includes("AAAAAA")).toBe(false);
+  expect(cleaned.includes("BBBBBB")).toBe(false);
+  expect(cleaned.includes("CCCCCC")).toBe(false);
+});
+
+// Usefulness: a host-like name that ends in the host is not a URL start for host hiding (#2690).
+// Not redundant: other rows do not place a host name before the real URL in the same run.
+test("a host name that only ends in the host keeps the origin/main token rule", () => {
+  const env = { A_SECRET: "https://raw.githubusercontent.com/priv" };
+  const text = "https://raw.githubusercontent.com/priv/f?u=xraw.githubusercontent.com&token=DDDDDD";
+  const out = redactEnvSecrets(text, env);
+  expect(out === "[redacted:A_SECRET]/f?u=xraw.githubusercontent.com&token=[redacted:token]").toBe(
+    true,
+  );
+});
+
+// Usefulness: a run of many comma-joined host-hidden URLs scans in near-linear time (#2690).
+// Not redundant: the prior time case has one URL, not many joined URLs.
+test("redactEnvSecrets scans many comma-joined host-hidden URLs in bounded time", () => {
+  const make = (n) => {
+    const input = Array.from(
+      { length: n },
+      (_, i) => `https://raw.githubusercontent.com/f?token=v${i}x`,
+    ).join(",");
+    return { input, env: { A_SECRET: "raw.githubusercontent.com" } };
+  };
+  const small = make(4000);
+  const large = make(16000);
+  const t0 = performance.now();
+  const outSmall = redactEnvSecrets(small.input, small.env);
+  const t1 = performance.now();
+  const outLarge = redactEnvSecrets(large.input, large.env);
+  const t2 = performance.now();
+  expect(/token=v\d/.test(outSmall)).toBe(false);
+  expect(/token=v\d/.test(outLarge)).toBe(false);
+  expect(t2 - t1 < Math.max(500, (t1 - t0) * 8)).toBe(true);
+});
+
+// Usefulness: a hidden host masks later token values when a host text continues the same run (#2690).
+// Not redundant: other rows cover single-part URLs, not path or query host texts, run resets, or shrink.
+const P_2690 = "https://raw.githubusercontent.com/priv";
+test.each([
+  [
+    "path host text in lower case",
+    { A_SECRET: P_2690 },
+    `${P_2690}/raw.githubusercontent.com/f?token=DDDDDD`,
+    "[redacted:A_SECRET]/raw.githubusercontent.com/f?token=[redacted:token]",
+    {},
+  ],
+  [
+    "path host text in upper case",
+    { A_SECRET: P_2690 },
+    `${P_2690}/RAW.GITHUBUSERCONTENT.COM/f?token=DDDDDD`,
+    "[redacted:A_SECRET]/RAW.GITHUBUSERCONTENT.COM/f?token=[redacted:token]",
+    {},
+  ],
+  [
+    "query host text",
+    { A_SECRET: P_2690 },
+    `${P_2690}/f?mirror=raw.githubusercontent.com&token=DDDDDD`,
+    "[redacted:A_SECRET]/f?mirror=raw.githubusercontent.com&token=[redacted:token]",
+    {},
+  ],
+  [
+    "query host text with shrink",
+    { A_SECRET: P_2690 },
+    `${P_2690}/f?mirror=raw.githubusercontent.com&token=DDDDDD`,
+    "[*]/f?mirror=raw.githubusercontent.com&[*]",
+    { shrink: true },
+  ],
+  [
+    "run end resets hidden host",
+    { A_SECRET: P_2690 },
+    `${P_2690}/f?token=AAAAAA https://raw.githubusercontent.com/pub/f?token=BBBBBB`,
+    "[redacted:A_SECRET]/f?token=[redacted:token] https://raw.githubusercontent.com/pub/f?token=BBBBBB",
+    {},
+  ],
+  [
+    "path host text hidden by a path secret",
+    { A_SECRET: "/raw.githubusercontent.com/keep" },
+    "https://raw.githubusercontent.com/o/raw.githubusercontent.com/keep/f?token=DDDDDD",
+    "https://raw.githubusercontent.com/o[redacted:A_SECRET]/f?token=[redacted:token]",
+    {},
+  ],
+])(
+  "a hidden host stays hidden for host text in the same run (%s)",
+  (_name, env, input, expected, options) => {
+    const out = redactEnvSecrets(input, env, options);
+    expect(out === expected).toBe(true);
+  },
+);
