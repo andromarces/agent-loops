@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded parts: the consequence about the 128-character batch id and longest item key decision file limit ([ADR 0379](0379-shorten-batch-decision-temp-names.md)).
+
+## Superseded by
+
+[adr/0379-shorten-batch-decision-temp-names.md](0379-shorten-batch-decision-temp-names.md) partially supersedes this ADR.
+The replaced part is the consequence that a 128-character batch id with the longest item key gives a decision file that the store cannot write.
+Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

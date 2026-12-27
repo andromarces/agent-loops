@@ -3,7 +3,7 @@
 // is skipped when the stored value does not change.
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   linkExclusive,
@@ -246,10 +246,14 @@ export async function readClaim(runsRoot, repoKey, issue) {
   };
 }
 
-/** Writes `text` to `file` only when the file does not exist. Returns false when it exists. */
+/**
+ * Writes `text` to `file` only when the file does not exist. Returns false when it exists.
+ * The temp name stays short, so a target name up to 255 bytes stays writable.
+ */
 export async function createExclusive(file, text) {
-  await mkdir(join(file, ".."), { recursive: true });
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  const dir = dirname(file);
+  await mkdir(dir, { recursive: true });
+  const temp = join(dir, `${process.pid}.${randomUUID()}.tmp`);
   try {
     await writeFile(temp, text, "utf8");
     return await linkExclusive(temp, file, text);

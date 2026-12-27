@@ -17,6 +17,7 @@ import {
   readDecision,
 } from "../../src/batch/decisions.mjs";
 import { NOTIFY_MAX_CHARS, notificationInvocation } from "../../src/batch/notifier.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
 import { newBatchId } from "../../src/batch/loop-records.mjs";
 import {
   acquireClaim,
@@ -833,4 +834,243 @@ test("the longest ids keep the whole answer command in the notification", () => 
   expect(shown).toContain(
     `agent-loop batch answer --batch ${batchId} --decision ${decisionId} --option <key>`,
   );
+});
+
+// Requirement: a 128-char batch id and longest task key store, show, and answer a decision (issue #2687).
+test("a 128-character batch id and longest task key stores, shows, and answers a decision", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bd-"));
+  try {
+    const batchId = "b".repeat(128);
+    const key = `task-${"a".repeat(64)}`;
+    const attempt = Number.MAX_SAFE_INTEGER;
+    const reason = "the work tree is not clean";
+    const item = {
+      key,
+      kind: "task",
+      number: null,
+      id: "a".repeat(64),
+      text: "t",
+      mode: "work-first",
+    };
+    const batch = {
+      id: batchId,
+      repo: REPO,
+      repoKey: REPO_KEY,
+      createdAt: "2026-11-09T00:00:00.000Z",
+      base: "main",
+      workTreeRoot: "/work/root",
+      issues: [key],
+      items: [item],
+      status: "running",
+      settings: { loops: 1, maxSteps: 10 },
+    };
+    const loopRecord = {
+      issue: key,
+      key,
+      kind: "task",
+      number: null,
+      text: "t",
+      mode: "work-first",
+      head: null,
+      headRefName: null,
+      foreign: false,
+      prTitle: null,
+      taskOverride: null,
+      taskText: null,
+      taskSource: null,
+      adrNumber: null,
+      claimState: null,
+      status: "queued",
+      skipReason: null,
+      reason: null,
+      attempts: attempt,
+      branch: `batch/${batchId}/${key}`,
+      workTree: null,
+      transcript: "/work/transcript-task.json",
+      log: null,
+      pid: null,
+      startTime: null,
+      stepsUsed: 1,
+      remainingSteps: 9,
+      pr: null,
+      prUndeclared: null,
+      cleanup: null,
+      decision: null,
+      decisionAnswer: null,
+      blockingIssues: [],
+      report: null,
+    };
+    await createBatchStore(root, batch, [loopRecord]);
+
+    const sent = [];
+    const pending = new Set();
+    const owner = createOwnerDecisions({
+      runsRoot: root,
+      batchId,
+      repoKey: REPO_KEY,
+      base: "main",
+      pending,
+      changeLoop: (itemKey, patch) =>
+        updateLoop(root, batchId, itemKey, (current) => ({ ...current, ...patch })),
+      notify: async (event) => sent.push(event.text),
+      loopOf: () => undefined,
+    });
+
+    const created = await owner.markNeedsOwner(key, reason, { evidence: reason });
+    expect(created).toBe(true);
+    expect(sent).toHaveLength(1);
+
+    const afterFirst = await readLoop(root, batchId, key);
+    expect(afterFirst.status).toBe("needs-owner");
+    const firstId = afterFirst.decision;
+    expect(typeof firstId).toBe("string");
+
+    const expectedMax =
+      Buffer.byteLength(batchId) +
+      Buffer.byteLength("-item-") +
+      Buffer.byteLength(key) +
+      1 +
+      String(attempt).length +
+      1 +
+      8 +
+      9 +
+      Buffer.byteLength(".json");
+    expect(expectedMax).toBe(243);
+    expect(Buffer.byteLength(`${firstId}.json`)).toBeLessThanOrEqual(243);
+
+    const status = await readBatchStatus({ runsRoot: root, id: batchId });
+    const view = status.loops[0].decision;
+    expect(view.state).toBe("pending");
+    expect(view.id).toBe(firstId);
+
+    const command = `Answer: agent-loop batch answer --batch ${batchId} --decision ${firstId} --option <key>`;
+    expect(sent[0]).toContain(command);
+    expect(sent[0].length).toBeLessThanOrEqual(NOTIFY_MAX_CHARS);
+
+    const answered = await answerDecision({
+      runsRoot: root,
+      batchId,
+      decisionId: firstId,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+
+    const afterAnswer = await readLoop(root, batchId, key);
+    expect(afterAnswer.status).toBe("queued");
+    expect(afterAnswer.decisionAnswer).toBe("resume");
+
+    const createdAgain = await owner.markNeedsOwner(key, reason, { evidence: reason });
+    expect(createdAgain).toBe(true);
+    const afterSecond = await readLoop(root, batchId, key);
+    const secondId = afterSecond.decision;
+    expect(secondId).not.toBe(firstId);
+    expect(secondId.startsWith(firstId + "-")).toBe(true);
+    expect(Buffer.byteLength(`${secondId}.json`)).toBeLessThanOrEqual(243);
+
+    const answerSecond = await answerDecision({
+      runsRoot: root,
+      batchId,
+      decisionId: secondId,
+      option: "abandon",
+    });
+    expect(answerSecond.ok).toBe(true);
+
+    const decisions = await readdir(batchPaths(root).decisions(batchId));
+    const answers = await readdir(batchPaths(root).answers(batchId));
+    expect(decisions.some((name) => name.endsWith(".tmp"))).toBe(false);
+    expect(answers.some((name) => name.endsWith(".tmp"))).toBe(false);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Requirement: an existing long-id decision file stays readable and answerable (issue #2687).
+test("an existing long-id decision file is readable and answerable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bd-"));
+  try {
+    const batchId = "c".repeat(128);
+    const key = `task-${"d".repeat(64)}`;
+    const attempt = Number.MAX_SAFE_INTEGER;
+    const reason = "the work tree is not clean";
+    const id = newDecisionId(batchId, key, attempt, reason);
+    const item = {
+      key,
+      kind: "task",
+      number: null,
+      id: "d".repeat(64),
+      text: "t",
+      mode: "work-first",
+    };
+    const batch = {
+      id: batchId,
+      repo: REPO,
+      repoKey: REPO_KEY,
+      createdAt: "2026-11-09T00:00:00.000Z",
+      base: "main",
+      workTreeRoot: "/work/root",
+      issues: [key],
+      items: [item],
+      status: "running",
+      settings: { loops: 1, maxSteps: 10 },
+    };
+    const loopRecord = {
+      issue: key,
+      key,
+      kind: "task",
+      number: null,
+      text: "t",
+      mode: "work-first",
+      status: "needs-owner",
+      skipReason: null,
+      reason,
+      attempts: attempt,
+      branch: `batch/${batchId}/${key}`,
+      workTree: null,
+      transcript: "/work/transcript-task.json",
+      log: null,
+      pid: null,
+      startTime: null,
+      stepsUsed: 1,
+      remainingSteps: 9,
+      pr: null,
+      prUndeclared: null,
+      cleanup: null,
+      decision: id,
+      decisionAnswer: null,
+      blockingIssues: [],
+      report: null,
+    };
+    await createBatchStore(root, batch, [loopRecord]);
+    await mkdir(batchPaths(root).decisions(batchId), { recursive: true });
+    const record = {
+      id,
+      batchId,
+      issue: key,
+      attempt,
+      reason,
+      evidence: null,
+      options: [
+        { key: "resume", label: "Resume the loop after the owner resolves the state" },
+        { key: "abandon", label: "Stop the loop as failed and keep its work tree" },
+      ],
+      recommended: "resume",
+      createdAt: "2026-11-09T00:00:00.000Z",
+    };
+    await writeFile(batchPaths(root).decision(batchId, id), JSON.stringify(record, null, 2) + "\n");
+
+    const status = await readBatchStatus({ runsRoot: root, id: batchId });
+    expect(status.loops[0].decision.state).toBe("pending");
+    expect(status.loops[0].decision.id).toBe(id);
+
+    const answered = await answerDecision({
+      runsRoot: root,
+      batchId,
+      decisionId: id,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    expect((await readLoop(root, batchId, key)).status).toBe("queued");
+  } finally {
+    await removePath(root);
+  }
 });
