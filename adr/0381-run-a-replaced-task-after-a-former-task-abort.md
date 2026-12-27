@@ -90,7 +90,8 @@ A review found that the class covers more than that first abort path.
 6. **Clear the proof at the new attempt.** The selection checkpoint clears the replacement mark and stores the new attempt digest.
    - Every launch of the new task runs that selection checkpoint.
    - A stop before the spawn restores the former checkpoint, replacement proof included.
-   - An unavailable model or an abort failure comes before `step-budget-exhausted` at a zero budget.
+   - A pending live settlement at zero budget records an accounted refusal and reports `step-budget-exhausted`.
+   - On the continuation path, an unavailable model or an abort failure comes before `step-budget-exhausted`.
    - An unreadable step count keeps `needs-owner`.
    - A no-op resume writes no store file.
 

@@ -9683,14 +9683,17 @@ test("a replacement fallback launch reports the admitted fallback worker model",
   }
 });
 
-// Requirement: a replacement with a late fallback refusal reports the admitted transcript model.
-// Usefulness: the progress line names p/m1 after p/m2 is refused at admission. Not redundant: the fallback progress case names p/m2.
-test("a replacement with a late fallback refusal reports the admitted transcript model", async () => {
+// Requirement: a replacement with a late fallback refusal reports the admitted model.
+// Usefulness: the line names p/m1 or the CLI default label. Not redundant: the fallback progress case names p/m2.
+test.each([
+  ["admitted p/m1", "p/m1", "p/m1"],
+  ["the CLI default label", null, "the CLI default (null)"],
+])("a replacement with a late fallback refusal reports %s", async (_name, model, label) => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     loops: 1,
     worker: "opencode",
-    workerModel: "p/m1",
+    workerModel: model,
     fallbackWorkerModel: "p/m2",
   });
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -9718,7 +9721,7 @@ test("a replacement with a late fallback refusal reports the admitted transcript
   await writeFile(
     loop.transcript,
     JSON.stringify({
-      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      roles: { worker: { kind: "opencode", model, effort: null } },
       events: [
         { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
         {
@@ -9765,12 +9768,12 @@ test("a replacement with a late fallback refusal reports the admitted transcript
       },
     });
     expect(next.calls).toHaveLength(1);
-    expect(valueAfter(next.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect(valueAfter(next.calls[0].args, "--worker-model")).toBe(model);
     expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
     expect(
       lines.some(
         (line) =>
-          line.includes("issue 1:") && line.includes("continuing with the worker model p/m1"),
+          line.includes("issue 1:") && line.includes("continuing with the worker model " + label),
       ),
     ).toBe(true);
     expect(

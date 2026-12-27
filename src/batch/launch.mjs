@@ -1054,7 +1054,8 @@ export function createLoopLauncher({
     });
     if (replacementAdmitted !== null && !reviewOnly) {
       const modelKind = replacementAdmitted.fallback ? "fallback worker model" : "worker model";
-      progress(`issue ${issue}: replacement task; continuing with the ${modelKind} ${workerModel}`);
+      const label = workerModelLabel(workerModel);
+      progress(`issue ${issue}: replacement task; continuing with the ${modelKind} ${label}`);
     }
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);
     const settleToken = Symbol("settle");

@@ -500,6 +500,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     );
     manifest = updated.manifest;
   };
+  // The refused and configured worker model of an accounted final refusal, or null (ADR 0274).
+  const accountedWorkerRefusal = (loop, data, steps) => {
+    const refusedWorkerModel = workerRefusedModelFromData(data);
+    if (refusedWorkerModel === null || !steps.ok) return null;
+    if (transcriptSegmentCount(data) !== loop?.attempts) return null;
+    return { refusedWorkerModel, configuredModel: configuredWorkerModelFromData(data) };
+  };
+  // Records an accounted worker refusal before a live settlement returns (ADR 0381).
+  const recordLiveWorkerRefusal = async (loop, transcript, steps) => {
+    if (loop === null || transcript === null) return;
+    const accounted = accountedWorkerRefusal(loop, transcript.ok ? transcript.data : null, steps);
+    if (accounted === null) return;
+    await recordWorkerModelRefusal(accounted.configuredModel);
+  };
   const workerFallbackFor = (refusedModel) => {
     if (batchFallbackWorkerModel === null) return null;
     if (sameModel(workerKind, batchFallbackWorkerModel, refusedModel)) return null;
@@ -1882,6 +1896,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
+    await recordLiveWorkerRefusal(loop, transcript, steps);
     let declared = { declaredPr: loop.pr, prUndeclared: loop.prUndeclared ?? null };
     try {
       declared = pullRequestOf(loop, transcript);
@@ -1962,8 +1977,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         const configuredModel = configuredWorkerModelFromData(
           transcript.ok ? transcript.data : null,
         );
-        // The refused model is recorded before the owner stop or the fallback (ADR 0282).
-        await recordWorkerModelRefusal(configuredModel);
         const changed = mainWorkTreeChangedFromData(
           transcript.ok ? transcript.data : null,
           exitCode ?? null,
@@ -2086,6 +2099,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   attempts: loop.attempts,
                 });
           const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
+          await recordLiveWorkerRefusal(loop, transcript, steps);
           // Each branch records the pull request of the ended attempt.
           const ended = loop === null ? {} : endedPullRequest(loop, transcript);
           const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
@@ -2469,11 +2483,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         fallbackReviewer !== null &&
         abort !== null &&
         reviewerRefusalFromData(transcriptData) === "provider-safety";
-      const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
+      const accountedRefusal =
+        abort === null ? null : accountedWorkerRefusal(loop, transcriptData, steps);
+      const refusedWorkerModel =
+        abort === null
+          ? null
+          : (accountedRefusal?.refusedWorkerModel ?? workerRefusedModelFromData(transcriptData));
       const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
       // This path keeps the attempt-accounting guard of the refusal (ADR 0274 decision 8).
-      const refusalAccounted =
-        refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts;
+      const refusalAccounted = accountedRefusal !== null;
       const configuredModel =
         refusedWorkerModel === null ? null : configuredWorkerModelFromData(transcriptData);
       // The refused model is recorded before the owner stop or the fallback (ADR 0282).
