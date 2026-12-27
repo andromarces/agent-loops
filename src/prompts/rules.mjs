@@ -78,8 +78,10 @@ export function unnamedHostRule({ namesHost = false } = {}) {
 
 /**
  * Local-browser rule for the worker first turn, the full reviewer prompt, and the audit reviewer
- * prompt (issue #2676). A `--worker-no-browser` worker turn omits it, and a resumed turn sends no
- * copy. The runtime does not see or control a browser that a shell command starts.
+ * prompt (issue #2676). The `--worker-no-browser` run denies the browser tools of the worker CLI,
+ * so the prompt omits it. An operator browser connector and a shell start stay the known limits of
+ * ADR 0244. The resumed delta sends no copy. The runtime does not see or control a browser that a
+ * shell command starts.
  */
 export const localBrowserRule =
   "For a check, start a local browser with no account: headless, or Edge with `--guest --disable-sync`. Capture the page, never the screen.";

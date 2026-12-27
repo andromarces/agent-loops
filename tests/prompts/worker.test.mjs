@@ -1267,8 +1267,8 @@ test("a --worker-no-browser worker turn omits the local browser rule", () => {
   expect(prompt).not.toContain("--guest --disable-sync");
 });
 
-// Usefulness: issue #2676; a resumed worker turn does not repeat the local browser rule.
-test("a resumed worker turn does not repeat the local browser rule", () => {
+// Usefulness: issue #2676; the resumed worker delta omits the local browser rule.
+test("the resumed worker delta omits the local browser rule", () => {
   const resumed = workerPrompt("continue the task", false);
   expect(resumed).not.toContain(LOCAL_BROWSER_RULE);
   expect(resumed).toContain("The first-turn rules still hold.");
