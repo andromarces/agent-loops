@@ -58,6 +58,7 @@ Andro Marces
 ## Links
 
 - [Issue #2728: Reduce the calls of audit consolidation and correct its clip and merge limits](https://github.com/andromarces/agent-loops/issues/2728)
+- [PR #2730: Reduce audit consolidation calls and correct clip and merge limits](https://github.com/andromarces/agent-loops/pull/2730)
 - [Implementation: audit prompts](../src/batch/audit-prompts.mjs)
 - [Tests: audit prompts](../tests/batch/audit-prompts.test.mjs)
 - [Tests: audit coordination](../tests/batch/audit.test.mjs)
