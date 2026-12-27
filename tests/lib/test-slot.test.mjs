@@ -1479,7 +1479,7 @@ test("the slot text reads a shell path in escaped quotes", () => {
   expect(written).toEqual(expected);
 });
 
-// Usefulness: issue #2689 — no part of a spaced user name stays at a script start; other tests hold such names in inner quotes only.
+// Usefulness: issue #2689 — a spaced user name at a script start drops whole; other tests use inner quotes only.
 test("the slot text drops a whole user name at the start of a script", () => {
   const [written, expected] = slotTexts([
     ...[
@@ -1497,6 +1497,7 @@ test("the slot text drops a whole user name at the start of a script", () => {
       ["cat /Users/jane Doe/x", "cat ~ Doe/x"],
     ].map(([script, text]) => [`pwsh -Command '${script}'`, null, `pwsh -Command '${text}'`]),
     ["pwsh", ["-Command", "/Users/jane Doe/x"], "pwsh -Command ~/x"],
+    ["pwsh", ["-Command", "/Users/jane Doe/x;", "$env:A=m1"], 'pwsh -Command "~/x; $env:A=..."'],
     ["pwsh", ["-Command", "cat /Users/jane Doe/x"], 'pwsh -Command "cat ~ Doe/x"'],
     ["bash", ["-c", "/Users/bob && npm test"], 'bash -c "~ && npm test"'],
     // A shell string with no quotes.
@@ -1505,7 +1506,7 @@ test("the slot text drops a whole user name at the start of a script", () => {
   expect(written).toEqual(expected);
 });
 
-// Usefulness: issue #2689 — an expression after a PowerShell env value leaves the text up to the statement end; other tests use one-word values.
+// Usefulness: issue #2689 — a PowerShell env expression drops to statement end; other tests use one-word values.
 test("the slot text drops a PowerShell value up to the end of its statement", () => {
   const values = [
     ...[
@@ -1515,6 +1516,7 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
       ['"m1", "m2"', "; npm test"],
       ["Get-Secret m1", "; npm test"],
       ['"m1" | foo "m2"', "; npm test"],
+      ['"m1" | & foo "m2"', "; npm test"],
       ['"m1" 2>&1 + "m2"', "; npm test"],
       ['"m1" +\n"m2"', "; npm test"],
       ['"m1" -f\n"m2"', "; npm test"],
@@ -1523,6 +1525,7 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
     // What ends a statement stays, with the space before it.
     ...[" ; x", " && x", " || x", " & x", " # x", " "].map((rest) => [`"m1"${rest}`, rest]),
     ['"m1"\nnpm test', " npm test"],
+    ['"m1"\n|| x', " || x"],
   ];
   const [written, expected] = slotTexts([
     ...values.flatMap(([value, rest]) => [
@@ -1545,7 +1548,7 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
   expect(written).toEqual(expected);
 });
 
-// Usefulness: issue #2689 — a shell name directly after each of these characters gives later-word cuts and moves no value end; other tests use a space or an operator.
+// Usefulness: issue #2689 — a shell name after shell-syntax chars gives later-word cuts only; other tests use spaces.
 test("the slot text reads a shell name directly after a character of shell syntax", () => {
   const [written, expected] = slotTexts([
     ...[..."`<>){="].map((char) => [
@@ -1556,6 +1559,11 @@ test("the slot text reads a shell name directly after a character of shell synta
     ["tool --shell=pwsh -c '$env:A=' 'm1'", null, "tool --shell=pwsh -c '$env:A=..."],
     // The script stays quoted text for a value end.
     ["tool --shell=bash -c 'A=m1 m2'", null, "tool --shell=bash -c 'A=...'"],
+    ...["`", "<", ">", ")", "{", "="].map((char) => [
+      `echo ${char}bash -c 'A=m1 m2'`,
+      null,
+      `echo ${char}bash -c 'A=...'`,
+    ]),
     // A character outside the list, and a script quote that one of them follows.
     ["echo }pwsh -c '$env:A=' 'x'", null, "echo }pwsh -c '$env:A=' 'x'"],
     ["bash -c 'A=m1'`m2 m3'", null, "bash -c 'A=..."],

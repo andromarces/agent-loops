@@ -58,11 +58,11 @@ const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
 const QUOTED_WORD = /^(\\?["'])([^]*)\1$/;
 const SPACE = /\s+/y;
 const GAP = /[^\S\r\n]*/y;
-// A pipe or a redirect inside a PowerShell statement.
-const STATEMENT_STEP = /\|(?!\|)|[<>]&?/y;
+// A pipe or a redirect inside a PowerShell statement, with the `&` that can follow it.
+const STATEMENT_STEP = /[|<>](?:\s*&)?/y;
 // The end of a line that the next line continues, and the start of a line that continues the last.
 const OPERATOR_END = /(?:[-+*/%,.|<>=]|\s-[A-Za-z]{1,20})$/;
-const NEXT_LINE_PIPE = /\s+\|(?!\|)/y;
+const NEXT_LINE_PIPE = /\s+\|/y;
 const SET_PREFIX = /(?:^|[\s&|()@"'])set\s+$/i;
 const PREFIX_CHARS = 200;
 // What can follow the quote that closes a script, a value, and a `set "NAME=value"`.
@@ -288,7 +288,7 @@ function statementEnd(text, from, end, script) {
       at = SPACE.lastIndex;
     }
     if (at >= text.length) return stop;
-    if (text.startsWith("<#", at) || (open && text[at] === "#")) return text.length;
+    if (open && text[at] === "#") return text.length;
     if (/[;)}#&]/.test(text[at]) || text.startsWith("||", at)) return stop;
     if (closesScript(text, at, script)) return stop;
     STATEMENT_STEP.lastIndex = at;
