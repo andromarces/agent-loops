@@ -254,7 +254,7 @@ A proven resume needs a successful status read with `--untracked-files=all`. A f
 
 A hard kill can leave the agent CLI alive. Before the attempt starts, the resume checks the Claude session ids of the transcript against the process table. A transcript with no such id reads no table. A live holder, or a check that cannot run, is `needs-owner`. The loop keeps its claim and its attempts, so a later `resume` continues it.
 
-Without the proof, a killed attempt with a dirty work tree is `needs-owner`. This includes a kill during a reviewer or orchestrator turn. A `review-only` item and a foreign item get no proof, and a clean one keeps its result. A second kill before the resumed attempt starts a worker turn also stops as `needs-owner`.
+Without the proof, a resume of a killed attempt with a dirty work tree becomes `needs-owner`, and a `succeeded` result stays. This includes a kill during a reviewer or orchestrator turn. A `review-only` item and a foreign item get no proof, and a clean one keeps its result. A second kill before the resumed attempt starts a worker turn also stops as `needs-owner`.
 
 The proof cannot separate an edit that another process made after the kill. An agent process that outlives the headless parent can still write the work tree. [ADR 0370](https://github.com/andromarces/agent-loops/blob/main/adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) records the design and its limits.
 

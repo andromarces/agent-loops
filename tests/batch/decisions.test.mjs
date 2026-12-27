@@ -538,11 +538,11 @@ const REASONS = [
   ["the issue read failed: no reply", false],
   ["pull request 5 is merged with another head", false],
   ["pull request 5 is closed without a merge", false],
-  [`pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`, true],
+  [`pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`, false],
   ["pull request 5 names another head", false],
   ["pull request 5 targets another base branch", false],
   ["the pull request comes from a fork", true],
-  ["more than one open pull request names the branch", true],
+  ["more than one open pull request names the branch", false],
   ["the transcript declares pull request 5, and the read does not find it", false],
   ["the transcript records undeclared pull request 5, and the read does not find it", false],
   ["the issue is closed by pull request 9 of another branch", false],
@@ -570,13 +570,45 @@ test.each(REASONS)("the step for %s", (reason, abandon) => {
 // Requirement: a checkpoint that rules out every manual step turns the recommendation to abandon (issue #2665).
 test.each([
   ["the recorded work tree is missing", { issue: 1 }],
-  ["the ancestry of the work tree head could not be read", { issue: 1, workTree: {} }],
   [
     `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
     { issue: 1, kind: "pr", foreign: true, workTree: WORK_TREE },
   ],
+  [
+    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
+    { issue: 1, kind: "pr", mode: "review-only", workTree: WORK_TREE },
+  ],
+  [
+    `pull request 5 head moved: the frozen head is unknown, the current head is ${SHA_B}`,
+    { issue: 1, kind: "pr", workTree: WORK_TREE },
+  ],
 ])("the step for %s recommends abandon on a loop that cannot resume", (reason, subject) => {
   expect(resumeAdviceOf(reason, subject).abandon).toBe(true);
+});
+
+// Requirement: abandon is recommended only when no state that gives the reason can pass (issue #2665).
+test.each([
+  [
+    "the ancestry of the work tree head could not be read",
+    { issue: 1, workTree: { ...WORK_TREE, base: "short" } },
+  ],
+  ["the claim is held by another batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
+  ["the claim is not held by this batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
+  ["the claim could not be read", { ...STEP_LOOP, kind: "pr", workerRefusalEditsKept: true }],
+])("the step for %s names the state that passes", (reason, subject) => {
+  const advice = resumeAdviceOf(reason, subject);
+  expect(advice.abandon).toBe(false);
+  expect(advice.step).toContain("`abandon`");
+});
+
+// Requirement: a moved head step names the recorded push that passes, and the other writer case (issue #2665).
+test("the step of a moved head names the current head that passes", () => {
+  const { step } = resumeAdviceOf(
+    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
+    { issue: 1, kind: "pr", pr: 5, workTree: WORK_TREE },
+  );
+  expect(step).toContain(`set ${WORK_TREE.branch} to commit ${SHA_B}`);
+  expect(step).toContain("If another writer moved the head, answer `abandon`");
 });
 
 // Requirement: a reason of another source keeps its decision as before (issue #2665).
@@ -669,13 +701,16 @@ test("the step and the notification are redacted", async () => {
 });
 
 // Requirement: the step of a pull request item never asks for a push that its frozen head refuses (issue #2665).
-test.each(["the work tree is not clean", "the remote branch head differs from the local head"])(
-  "the step of a pull request item for %s asks for no push",
-  (reason) => {
-    const { step } = resumeAdviceOf(reason, { kind: "pr", workTree: WORK_TREE });
-    expect(step).toContain("Push nothing");
-  },
-);
+test.each([
+  "the work tree is not clean",
+  "the remote branch head differs from the local head",
+  "the claim is held by another batch",
+  "the ancestry of the work tree head could not be read",
+])("the step of a pull request item for %s asks for no push", (reason) => {
+  const subject = { kind: "pr", workerRefusalEditsKept: true, workTree: WORK_TREE };
+  const { step } = resumeAdviceOf(reason, subject);
+  expect(step).toMatch(/push nothing/i);
+});
 
 // Requirement: a detached pull request item is told to check out its recorded commit, not a branch (issue #2665).
 test("the step of a detached item names the recorded commit", () => {
@@ -717,16 +752,20 @@ test.each([
   expect(resumeAdviceOf(reason, STEP_LOOP, { evidence }).abandon).toBe(abandon);
 });
 
-// Requirement: an absent remote branch gets a push only when each of its pull requests is merged (issue #2665).
+// Requirement: an absent remote branch recommends abandon only beside an unmerged fork pull request (issue #2665).
 test.each([
-  ["pull request 5 is CLOSED", true, false],
-  ["pull request 5 is MERGED; pull request 6 is OPEN from a fork", true, false],
-  ["pull request 5 is MERGED; pull request 6 is MERGED", false, true],
-])("the absent branch step follows the pull request states: %s", (evidence, abandon, push) => {
+  ["pull request 5 is CLOSED", false, "reopen pull request 5"],
+  ["pull request 5 is CLOSED; pull request 6 is CLOSED", false, "leave one unmerged"],
+  ["pull request 5 is OPEN", false, "holds the head of pull request 5"],
+  ["pull request 5 is MERGED; pull request 6 is OPEN from a fork", true, "A fork"],
+  ["pull request 5 is CLOSED from a fork", true, "A fork"],
+  ["pull request 5 is MERGED from a fork", false, "is merged. Push"],
+  ["pull request 5 is MERGED; pull request 6 is MERGED", false, "is merged. Push"],
+])("the absent branch step follows the pull request states: %s", (evidence, abandon, part) => {
   const reason = "the remote branch is absent and the pull request read finds pull requests 5, 6";
   const advice = resumeAdviceOf(reason, STEP_LOOP, { evidence });
   expect(advice.abandon).toBe(abandon);
-  expect(advice.step.includes("Push ")).toBe(push);
+  expect(advice.step).toContain(part);
 });
 
 // Requirement: unreadable ancestry names each commit that the proof can need (issue #2665).

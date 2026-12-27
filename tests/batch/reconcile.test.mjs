@@ -1816,8 +1816,17 @@ const killedPr = async (overrides = {}) => ({
   attempts: 1,
   ...overrides,
 });
-const prTurn = async ({ viewHead = NEW, subject, status = "", replies = {}, data = turnData() }) =>
+const prTurn = async ({
+  viewHead = NEW,
+  subject,
+  status = "",
+  replies = {},
+  data = turnData(),
+  heads = [],
+  onEvidence,
+}) =>
   reconcileLoop({
+    onEvidence,
     loop: subject ?? (await killedPr()),
     repo: "C:\\repo",
     base: "main",
@@ -1838,7 +1847,7 @@ const prTurn = async ({ viewHead = NEW, subject, status = "", replies = {}, data
         [`["merge-base","--is-ancestor","${viewHead}","${NEW}"]`]: [0, ""],
         ...replies,
       }),
-      recordedHeads: async () => [],
+      recordedHeads: async () => heads,
     },
   });
 
@@ -2186,4 +2195,99 @@ test("the pull request fetch of a step reaches the merged head", async () => {
 test("a pushed branch beside a merged pull request resumes", async () => {
   const gh = ghReplies({ pulls: [{ ...openPull, state: "MERGED" }] });
   expect(await reconcileTurn({ gh, git: baseGit(HEAD), data: null })).toEqual(RESUMED);
+});
+
+const UNREAD_BASE = { [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [128, ""] };
+const HIDDEN = { [DIRTY]: [0, "?? new.txt"] };
+
+// Requirement: each path that stops on unreadable ancestry reports the last recorded head (issue #2665).
+test.each([
+  [
+    "a dirty pushed branch with no pull request",
+    (onEvidence) =>
+      reconcileTurn({
+        git: baseGit(NEW, { ...UNREAD_BASE, ...HIDDEN }),
+        heads: [RECORDED],
+        onEvidence,
+      }),
+  ],
+  [
+    "an open pull request at the local head",
+    (onEvidence) =>
+      reconcileTurn({
+        gh: ghReplies({ pulls: [{ ...openPull, headRefOid: NEW }] }),
+        git: baseGit(NEW, { ...UNREAD_BASE, ...HIDDEN }),
+        heads: [RECORDED],
+        onEvidence,
+      }),
+  ],
+  [
+    "a pull request item",
+    (onEvidence) =>
+      prTurn({
+        viewHead: HEAD,
+        replies: { ...UNREAD_BASE, ...HIDDEN, [PR_REMOTE_HEAD]: [0, NEW] },
+        heads: [RECORDED],
+        onEvidence,
+      }),
+  ],
+])("%s reports the last recorded head", async (_name, run) => {
+  const facts = [];
+  expect(await run((text) => facts.push(text))).toEqual(UNREAD_ANCESTRY);
+  expect(facts).toEqual([`the last recorded head is ${RECORDED}`]);
+});
+
+// Requirement: a moved head that the loop pushed passes after the branch is set to it (issue #2665).
+test("a recorded push of the current pull request head resumes once the branch holds it", async () => {
+  const at = (local) =>
+    reconcileLoop({
+      loop: prLoop(),
+      repo: "C:\\repo",
+      base: "main",
+      gh: ghReplies({ details: { 5: { state: "OPEN", headRefOid: NEW, headRefName: "feature" } } }),
+      deps: {
+        ...deps({
+          '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+          '["rev-parse","HEAD"]': [0, local],
+          '["status","--porcelain"]': [0, ""],
+          [fetchKey("feature")]: [0, ""],
+          [PR_REMOTE_HEAD]: [0, NEW],
+          [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
+        }),
+        recordedHeads: async () => [NEW],
+      },
+    });
+  expect((await at(OTHER)).reason).toContain("head moved");
+  expect(await at(NEW)).toEqual({ status: "resume", reason: null, pr: 5 });
+});
+
+// Requirement: a pushed branch passes with one open pull request beside merged ones (issue #2665).
+test.each([
+  ["a reopened pull request", [openPull], 5],
+  ["an open pull request after the extra one is merged", [mergedFive, openSix], 6],
+])("a pushed branch with %s resumes", async (_name, pulls, pr) => {
+  const gh = ghReplies({ pulls });
+  const result = await reconcileTurn({ gh, git: baseGit(HEAD), data: null });
+  expect(result).toEqual({ status: "resume", reason: null, pr });
+});
+
+// Requirement: a clean tree of kept refusal edits resumes with no mark, so no claim check runs (issue #2665).
+test("a clean work tree of kept refusal edits resumes with no kept-edits mark", async () => {
+  const subject = await killed({ workerRefusalEditsKept: true });
+  expect(await reconcileTurn({ loop: subject, git: baseGit(HEAD) })).toEqual(RESUMED);
+  const item = await killedPr({ workerRefusalEditsKept: true });
+  const replies = { [PR_REMOTE_HEAD]: [0, NEW] };
+  expect(await prTurn({ subject: item, viewHead: HEAD, replies })).toEqual({
+    status: "resume",
+    reason: null,
+    pr: 5,
+  });
+});
+
+// Requirement: with no full base commit, a committed and pushed work tree still resumes (issue #2665).
+test("a clean pushed work tree passes the ancestry stop of a missing base commit", async () => {
+  const subject = loopWithBase("short", { pid: await deadPid(), startTime: null, attempts: 1 });
+  const run = (replies) => reconcileTurn({ loop: subject, git: baseGit(HEAD, replies) });
+  expect(await run(HIDDEN)).toEqual(UNREAD_ANCESTRY);
+  expect(await run({})).toEqual(RESUMED);
 });

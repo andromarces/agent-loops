@@ -987,7 +987,7 @@ test("a reconciliation stop stores the reported facts as the decision evidence",
       deps: {
         ...fakeGitDeps,
         reconcileLoop: async ({ onEvidence }) => {
-          onEvidence("pull request 5 is CLOSED");
+          onEvidence("pull request 5 is OPEN from a fork");
           return { status: "needs-owner", reason, pr: null };
         },
         notifier: noNotify,
@@ -998,7 +998,7 @@ test("a reconciliation stop stores the reported facts as the decision evidence",
     const { decision } = await readDecision(runsRoot, prepared.id, stored.decision);
     expect(decision).toMatchObject({
       reason,
-      evidence: "pull request 5 is CLOSED",
+      evidence: "pull request 5 is OPEN from a fork",
       recommended: "abandon",
     });
   } finally {

@@ -600,16 +600,8 @@ async function reconcileLoopCore({
   return { status: "resume", reason: null, pr: null };
 }
 
-/**
- * Reconciles one loop and marks the kept work of a task-replacement stop or of an interrupted
- * worker turn. A killed attempt with no such proof never resumes over uncommitted changes. The
- * explicit untracked read is independent of `status.showUntrackedFiles`, is read once, and also
- * decides the dirtiness proof of a worker-refusal exception. That exception changes nothing for a
- * pushed branch with no open pull request. `options.onEvidence` gets the facts that a decision step
- * needs beside the reason.
- * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" | "interrupted-turn" }>}
- */
-export async function reconcileLoop(options) {
+// Reconciles one loop and marks its kept work. `onTurn` gets the interrupted turn proof.
+async function markedReconciliation(options, onTurn) {
   let explicitStatus = null;
   const readExplicitStatus = async (path) => {
     explicitStatus ??= await asGit(options.deps ?? {})(
@@ -621,19 +613,14 @@ export async function reconcileLoop(options) {
   let turn = null;
   const readTurn = async (reads) => {
     turn = await interruptedTurn({ loop: options.loop, ...reads });
+    onTurn(turn);
     return turn;
   };
   const disownTurn = () => {
     if (turn !== null) turn = { proven: false, reason: null };
   };
   const result = await reconcileLoopCore({ ...options, readExplicitStatus, readTurn, disownTurn });
-  if (result.status !== "resume") {
-    // The result keeps its fields. A step names the last recorded head from the evidence.
-    if (result.reason === UNREAD_ANCESTRY && turn?.lastHead !== undefined) {
-      options.onEvidence?.(`the last recorded head is ${turn.lastHead}`);
-    }
-    return result;
-  }
+  if (result.status !== "resume") return result;
   if (turn !== null) {
     const status = await readExplicitStatus(options.loop.workTree.path);
     if (status.timedOut === true || status.exitCode !== 0) return owner(STATUS_UNREAD);
@@ -648,4 +635,26 @@ export async function reconcileLoop(options) {
   const status = await readExplicitStatus(workTree.path);
   if (status.timedOut === true || status.exitCode !== 0) return result;
   return status.stdout === "" ? result : { ...result, uncommitted: true };
+}
+
+/**
+ * Reconciles one loop and marks the kept work of a task-replacement stop or of an interrupted
+ * worker turn. A killed attempt with no such proof never resumes over uncommitted changes. The
+ * explicit untracked read is independent of `status.showUntrackedFiles`, is read once, and also
+ * decides the dirtiness proof of a worker-refusal exception. That exception changes nothing for a
+ * pushed branch with no open pull request. `options.onEvidence` gets the facts that a decision step
+ * needs beside the reason.
+ * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" | "interrupted-turn" }>}
+ */
+export async function reconcileLoop(options) {
+  let lastHead;
+  const result = await markedReconciliation(options, (turn) => {
+    lastHead = turn?.lastHead;
+  });
+  // Every result passes here, so no path omits the last recorded head that a step names. The
+  // result keeps its fields.
+  if (result.reason === UNREAD_ANCESTRY && lastHead !== undefined) {
+    options.onEvidence?.(`the last recorded head is ${lastHead}`);
+  }
+  return result;
 }
