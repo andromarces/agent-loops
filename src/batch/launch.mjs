@@ -11,7 +11,7 @@ import { readControlRequest } from "./controls.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
-import { isSetupRetry, progress, workerModelLabel } from "./loop-records.mjs";
+import { isSetupRetry, loopHoldsNoClaim, progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
@@ -597,10 +597,10 @@ export function createLoopLauncher({
 
   // Releases the own claim at the end of a launch that still owes the release decision. A
   // stopped loop releases it only with claimState "released". A skipped or failed loop always
-  // releases it. A queued setup retry releases it only with a readable request state, no pending
-  // request, and an unchanged owner task (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md
-  // decision 4). Every other status and an unreadable record keep it
-  // (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
+  // releases it. A succeeded loop releases it with a recorded cleanup. A queued setup retry
+  // releases it only with a readable request state, no pending request, and an unchanged owner
+  // task (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4). Every other status
+  // and an unreadable record keep it (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
   const releaseClaimAtLaunchEnd = async (issue, startTask) => {
     // The request is read first: a control pass writes the record before it removes the request.
     let pending = true;
@@ -618,7 +618,7 @@ export function createLoopLauncher({
     }
     if (record === null) return;
     loops.set(issue, record);
-    const ended = record.status === "skipped" || record.status === "failed";
+    const ended = loopHoldsNoClaim(record);
     const released = record.status === "stopped" && record.claimState === "released";
     const retry = isSetupRetry(record) && !pending && ownerTask(record) === startTask;
     if (ended || released || retry) {

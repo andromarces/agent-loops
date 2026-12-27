@@ -6,6 +6,7 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { blockedNumbers } from "./eligibility.mjs";
 import { readGhJson } from "./gh-read.mjs";
+import { loopHoldsNoClaim } from "./loop-records.mjs";
 import { readLoop } from "./store.mjs";
 
 /** The wait between two re-checks of a blocked issue (adr/0110-release-batch-slots-on-owner-decisions.md decision 5). */
@@ -46,6 +47,8 @@ export function createWaitPolling({
   remaining,
   loops,
   active,
+  children = new Set(),
+  launchEnds = new Map(),
   clock,
   pollIntervalMs,
   changeLoop,
@@ -197,13 +200,6 @@ export function createWaitPolling({
       if (current.status !== "needs-owner") {
         pendingDecisions.delete(issue);
         if (current.status === "queued") remaining.add(issue);
-        if (
-          current.status === "succeeded" ||
-          current.status === "failed" ||
-          current.status === "skipped"
-        ) {
-          await releaseOwnClaim(issue);
-        }
         continue;
       }
       if (isLive(current)) {
@@ -220,6 +216,26 @@ export function createWaitPolling({
         remaining.add(issue);
       } else if (applied.kind === "terminal") {
         pendingDecisions.delete(issue);
+      }
+    }
+  };
+
+  const releaseEndedClaims = async (reads = null) => {
+    for (const issue of issues()) {
+      if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
+      let current;
+      try {
+        current = await newestRead(issue, reads);
+      } catch (err) {
+        logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
+        continue;
+      }
+      if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
+      if (current === null || !loopHoldsNoClaim(current)) continue;
+      try {
+        await releaseOwnClaim(issue);
+      } catch (err) {
+        logWarn(`issue ${issue}: the claim could not be released: ${err?.message ?? err}`);
       }
     }
   };
@@ -271,6 +287,7 @@ export function createWaitPolling({
     }
     if (includeWaiting) await refreshWaiting();
     await refreshPendingDecisions(reads);
+    await releaseEndedClaims(reads);
   };
 
   let nextPoll = 0;
@@ -281,6 +298,7 @@ export function createWaitPolling({
     applyWaitRead,
     refreshWaiting,
     refreshPendingDecisions,
+    releaseEndedClaims,
     refreshHeld,
     syncFromDisk,
     poll,

@@ -2829,6 +2829,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     remaining,
     loops,
     active,
+    children,
+    launchEnds,
     clock,
     pollIntervalMs,
     changeLoop,
@@ -2991,6 +2993,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   waits.endPollLog();
   // A resume runs its recovered loops one at a time; this drains any that the pass left live.
   while (active.size > 0 && !hard) await Promise.race(active.values());
+  if (!terminalAtStart) await waits.releaseEndedClaims();
 
   return finalizeBatch();
 }
