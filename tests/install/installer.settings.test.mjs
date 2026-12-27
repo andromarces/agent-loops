@@ -410,3 +410,43 @@ test("uninstall removes the entry of a legacy matcher record by locator", async 
   );
   expect(after.hooks.PreToolUse).toEqual(claudeSeed().hooks.PreToolUse);
 });
+
+// Usefulness: verifies the Muse settings contract — install keeps every other key and
+// hook, a second install writes nothing, and uninstall restores the prior bytes.
+test("Muse install keeps other keys and hooks, and uninstall restores the prior bytes", async () => {
+  const home = await makeHome();
+  const xdg = join(home, "xdg-config");
+  const settingsPath = join(xdg, "muse", "settings.json");
+  const seed = {
+    theme: "dark",
+    permissions: { default_profile: ":read-only" },
+    hooks: {
+      PreToolUse: [{ matcher: "bash", hooks: [{ type: "command", command: "echo keep" }] }],
+      PostToolUse: [{ matcher: "write_file", hooks: [{ type: "command", command: "echo post" }] }],
+    },
+  };
+  await writeJson(settingsPath, seed);
+  const before = await readText(settingsPath);
+
+  await install({ harnesses: ["muse"], home, packageRoot: PACKAGE_ROOT, xdgConfigHome: xdg });
+  const installed = await readText(settingsPath);
+  const after = JSON.parse(installed);
+  expect(after.theme).toBe("dark");
+  expect(after.permissions).toEqual(seed.permissions);
+  expect(after.hooks.PreToolUse).toHaveLength(2);
+  expect(after.hooks.PreToolUse[0]).toEqual(seed.hooks.PreToolUse[0]);
+  expect(after.hooks.PostToolUse).toEqual(seed.hooks.PostToolUse);
+  expect(after.hooks.PreToolUse[1].matcher.split("|")).toEqual(["write_file", "edit_file"]);
+
+  const second = await install({
+    harnesses: ["muse"],
+    home,
+    packageRoot: PACKAGE_ROOT,
+    xdgConfigHome: xdg,
+  });
+  expect(second.filter((entry) => !["noop", "note"].includes(entry.action))).toEqual([]);
+  expect(await readText(settingsPath)).toBe(installed);
+
+  await uninstall({ home });
+  expect(await readText(settingsPath)).toBe(before);
+});

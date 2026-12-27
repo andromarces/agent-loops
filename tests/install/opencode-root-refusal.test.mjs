@@ -21,7 +21,7 @@ vi.mock("node:readline/promises", () => ({
 }));
 
 const WINDOWS = process.platform === "win32";
-const OTHER_HARNESSES = ["claude", "codex", "copilot", "antigravity"];
+const OTHER_HARNESSES = ["claude", "codex", "copilot", "antigravity", "muse"];
 const PLUGIN = ".config/opencode/plugins/parent-guard.ts";
 const paths = [];
 const originalPath = process.env.PATH;
@@ -122,11 +122,18 @@ for (const [name, targetName, linkName] of [
 test.skipIf(WINDOWS)("the other harnesses still install from a backslash root", async () => {
   const root = await packageRoot("a\\b");
   const { home } = await emptyHome();
-  await install({ harnesses: OTHER_HARNESSES, home, packageRoot: root, platform: "linux" });
+  await install({
+    harnesses: OTHER_HARNESSES,
+    home,
+    packageRoot: root,
+    platform: "linux",
+    xdgConfigHome: join(home, ".config"),
+  });
   expect(existsSync(join(home, ".claude", "settings.json"))).toBe(true);
   expect(existsSync(join(home, ".codex", "hooks.json"))).toBe(true);
   expect(existsSync(join(home, ".copilot", "hooks", "parent-guard.json"))).toBe(true);
   expect(existsSync(join(home, ".gemini", "config", "hooks.json"))).toBe(true);
+  expect(existsSync(join(home, ".config", "muse", "settings.json"))).toBe(true);
 });
 
 // Usefulness: controls for #2586: an alias platform, Windows, and a plain Linux root are accepted.

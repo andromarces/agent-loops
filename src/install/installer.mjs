@@ -295,6 +295,7 @@ function withManifestLock(home, fn) {
  * @param {string} options.packageRoot Package root that the targets render against. Required.
  * @param {string} [options.home] Install home. Defaults to `resolveHome()`.
  * @param {string} [options.copilotHome] Copilot home. Defaults to `COPILOT_HOME`.
+ * @param {string} [options.xdgConfigHome] XDG config home used for Muse. Defaults to `XDG_CONFIG_HOME`.
  * @param {boolean} [options.dryRun] Plan and report with no lock and no write.
  * @param {NodeJS.Platform} [options.platform] Platform of the OpenCode root refusal only; the
  * targets render for the host. Defaults to the host.
@@ -319,8 +320,13 @@ export async function install(options = {}) {
 }
 
 /** Plans every file and settings write of one harness, with no write. */
-async function planHarness(harness, previous, { home, packageRoot, copilotHome }) {
-  const targets = await buildTargets(harness, { home, packageRoot, copilotHome });
+async function planHarness(harness, previous, { home, packageRoot, copilotHome, xdgConfigHome }) {
+  const targets = await buildTargets(harness, {
+    home,
+    packageRoot,
+    copilotHome,
+    xdgConfigHome,
+  });
   const entry = {
     harness,
     previous,
@@ -389,6 +395,7 @@ async function runInstall({
   home,
   packageRoot,
   copilotHome = process.env.COPILOT_HOME,
+  xdgConfigHome = process.env.XDG_CONFIG_HOME,
   dryRun = false,
   write = writeTextAtomic,
 } = {}) {
@@ -403,6 +410,7 @@ async function runInstall({
       home,
       packageRoot,
       copilotHome,
+      xdgConfigHome,
     });
     for (const { plan } of entry.settings) {
       if (plan.action === "refuse" && !refusal) {

@@ -124,3 +124,38 @@ test("a full uninstall removes the install home directory", async () => {
   await uninstall({ home });
   expect(existsSync(installRoot(home))).toBe(false);
 });
+
+// Usefulness: verifies Muse uninstall uses the paths recorded in the manifest, so a
+// different XDG_CONFIG_HOME at uninstall still removes the installed files.
+test("Muse uninstall under another XDG_CONFIG_HOME removes the recorded files", async () => {
+  const home = await makeHome();
+  const xdgA = join(home, "xdg-a");
+  const xdgB = join(home, "xdg-b");
+  const settingsPath = join(xdgA, "muse", "settings.json");
+  const skillPath = join(xdgA, "muse", "skills", "agent-loop", "SKILL.md");
+  await install({
+    harnesses: ["muse"],
+    home,
+    packageRoot: PACKAGE_ROOT,
+    xdgConfigHome: xdgA,
+  });
+  expect(existsSync(settingsPath)).toBe(true);
+  expect(existsSync(skillPath)).toBe(true);
+
+  const saved = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = xdgB;
+  let reports;
+  try {
+    reports = await uninstall({ home });
+  } finally {
+    if (saved === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = saved;
+    }
+  }
+  expect(reports.find((entry) => entry.path === settingsPath).action).toBe("delete");
+  expect(existsSync(settingsPath)).toBe(false);
+  expect(existsSync(skillPath)).toBe(false);
+  expect(existsSync(manifestPath(home))).toBe(false);
+});

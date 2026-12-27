@@ -9,6 +9,7 @@ import { join, posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ANTIGRAVITY_GUARDED_TOOLS } from "../hook/antigravity-guarded-tools.mjs";
 import { HARNESS_META } from "../lib/harnesses.mjs";
+import { rootPath } from "../lib/root-pins.mjs";
 
 // Windows commands use forward slashes. POSIX keeps a literal backslash, which is a name
 // character and not a separator there.
@@ -54,8 +55,9 @@ function shellPath(path, platform) {
     : path.replace(/\\{2,}/g, (run) => "\\".repeat(run.length * 2));
 }
 
-function nodeCommand(path, platform) {
-  return `node "${shellPath(path, platform)}"`;
+function nodeCommand(path, platform, args = []) {
+  const words = [path, ...args].map((value) => `"${shellPath(value, platform)}"`);
+  return `node ${words.join(" ")}`;
 }
 
 /** The contents of a JavaScript string literal, escapes included but without its quotes. */
@@ -82,12 +84,58 @@ const SESSION_CHANNEL = {
     reason: "a nested harness inherits it",
     paragraphBreak: "\n",
   },
+  muse: {
+    variable: "MUSE_SESSION_ID",
+    reason: "a nested harness inherits it",
+    paragraphBreak: "\n",
+  },
 };
+
+// A usable XDG_CONFIG_HOME is a non-empty absolute path. A relative value is ignored per the
+// XDG Base Directory specification, and the caller falls back to ~/.config.
+function usableXdgConfigHome(value, platform) {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const pathApi = platform === "win32" ? win32 : posix;
+  return pathApi.isAbsolute(value) ? value : null;
+}
 
 function claudeEntry(guardPath, platform) {
   return {
     matcher: "Edit|Write|MultiEdit|NotebookEdit",
     hooks: [{ type: "command", command: nodeCommand(guardPath, platform), timeout: 10 }],
+  };
+}
+
+// Windows Muse hook commands run through cmd.exe /C with the command wrapped in quotes,
+// which turns an inner double quote into a literal character of the argument. A plain path
+// without a space or cmd metacharacter therefore stays unquoted; any other path uses a
+// quote-free Node loader with the guard path and runs root encoded in a base64 argument.
+const SIMPLE_WINDOWS_ARGUMENT = new RegExp("^[A-Za-z0-9_.:\\\\/-]+$");
+
+function museGuardCommand(guardPath, platform, runsRoot) {
+  if (platform !== "win32") {
+    return nodeCommand(guardPath, platform, [runsRoot]);
+  }
+  if (SIMPLE_WINDOWS_ARGUMENT.test(guardPath) && SIMPLE_WINDOWS_ARGUMENT.test(runsRoot)) {
+    return `node ${guardPath} ${runsRoot}`;
+  }
+  const source =
+    `process.env.AGENT_LOOP_RUNS_ROOT=${JSON.stringify(runsRoot)};` +
+    `import(${JSON.stringify(pathToFileURL(guardPath).href)})`;
+  const encoded = Buffer.from(source, "utf8").toString("base64");
+  return `node -e eval(Buffer.from(process.argv[1],'base64').toString()) ${encoded}`;
+}
+
+function museEntry(guardPath, platform, runsRoot) {
+  return {
+    matcher: "write_file|edit_file",
+    hooks: [
+      {
+        type: "command",
+        command: museGuardCommand(guardPath, platform, runsRoot),
+        timeout: 10,
+      },
+    ],
   };
 }
 
@@ -116,12 +164,12 @@ const skillNote = (discovery, command, label) =>
 /**
  * Builds the full target list for one harness.
  * @param {string} harness
- * @param {{ home: string, packageRoot: string, copilotHome?: string, platform?: NodeJS.Platform, templateDir?: string }} options
+ * @param {{ home: string, packageRoot: string, copilotHome?: string, xdgConfigHome?: string, platform?: NodeJS.Platform, templateDir?: string }} options
  * @returns {Promise<{ files: Array<{path: string, content: string}>, settings: Array<{path: string, locator: object, entry: object}>, notes: Array<{path: string, dryRun: boolean, detail: string}> }>}
  */
 export async function buildTargets(
   harness,
-  { home, packageRoot, copilotHome, platform = process.platform, templateDir },
+  { home, packageRoot, copilotHome, xdgConfigHome, platform = process.platform, templateDir },
 ) {
   const pathApi = platform === "win32" ? win32 : posix;
   const needsBootstrap =
@@ -275,6 +323,18 @@ export async function buildTargets(
           ),
       });
     }
+  } else if (harness === "muse") {
+    const configHome = usableXdgConfigHome(xdgConfigHome, platform) ?? join(home, ".config");
+    const museHome = join(configHome, "muse");
+    await addSkill(join(museHome, "skills"));
+    settings.push({
+      path: join(museHome, "settings.json"),
+      locator: {
+        kind: "array",
+        path: ["hooks", "PreToolUse"],
+      },
+      entry: museEntry(guardPath, platform, rootPath("runs")),
+    });
   } else if (harness === "copilot") {
     const hook = JSON.parse(await template(templates, "copilot", "hooks", "parent-guard.json"));
     // Copilot consumes a flat permissionDecision object, so it runs its own

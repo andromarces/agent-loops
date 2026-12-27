@@ -5,6 +5,9 @@ import { afterAll, beforeAll } from "vite-plus/test";
 import { removePath } from "./fs-helpers.mjs";
 
 const TMP_VARS = ["TMPDIR", "TEMP", "TMP"];
+// XDG_CONFIG_HOME points at a real user configuration directory on many hosts, so it is pointed
+// at the per-file directory too and the installer tests never read or write the user's config.
+const CONFIG_HOME_VARS = ["XDG_CONFIG_HOME"];
 // Roots that an agent-loop turn pins in its children (issues #955, #970, #1022). A pin inherited
 // by a suite would send its writes to the real machine-wide root, so each is unset for the file.
 const ROOT_VARS = [
@@ -31,7 +34,7 @@ const UNSET_VARS = [
   TRACE2_BRIEF_VAR,
   TRACE2_MAX_FILES_VAR,
 ];
-const ISOLATED_VARS = [...TMP_VARS, ...UNSET_VARS];
+const ISOLATED_VARS = [...TMP_VARS, ...CONFIG_HOME_VARS, ...UNSET_VARS];
 
 /**
  * Points `os.tmpdir()` at a per-file directory, so that anything `src` creates
@@ -52,7 +55,7 @@ export function createTmpdirIsolation({ makeDir = mkdtemp, removeDir = removePat
       };
       frames.push(frame);
       frame.root = await makeDir(join(tmpdir(), "test-tmp-"));
-      for (const name of TMP_VARS) {
+      for (const name of [...TMP_VARS, ...CONFIG_HOME_VARS]) {
         process.env[name] = frame.root;
       }
       for (const name of UNSET_VARS) {

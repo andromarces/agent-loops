@@ -88,10 +88,12 @@ test("the checkbox list shows every harness in order with detection markers", as
   expect(text).toContain("  [x] OpenCode (opencode) [detected]");
   expect(text).toContain("  [ ] GitHub Copilot CLI (copilot)");
   expect(text).toContain("  [ ] Antigravity CLI (antigravity)");
+  expect(text).toContain("  [ ] Muse Code (muse)");
   expect(text.indexOf("(claude)")).toBeLessThan(text.indexOf("(codex)"));
   expect(text.indexOf("(codex)")).toBeLessThan(text.indexOf("(opencode)"));
   expect(text.indexOf("(opencode)")).toBeLessThan(text.indexOf("(copilot)"));
   expect(text.indexOf("(copilot)")).toBeLessThan(text.indexOf("(antigravity)"));
+  expect(text.indexOf("(antigravity)")).toBeLessThan(text.indexOf("(muse)"));
 
   input.emit("keypress", "\r", { name: "return" });
   await expect(pending).resolves.toEqual({ supported: true, selected: ["claude", "opencode"] });
@@ -114,7 +116,7 @@ test("arrows move the highlight within the list and Space toggles only that item
   input.emit("keypress", "\r", { name: "return" });
   await expect(pending).resolves.toEqual({
     supported: true,
-    selected: ["codex", "antigravity"],
+    selected: ["codex", "muse"],
   });
 });
 
