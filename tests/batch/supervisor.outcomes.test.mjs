@@ -7630,8 +7630,8 @@ test("a held stop after a reviewer refusal resumes with the fallback reviewer", 
   }
 });
 
-// Requirement: task replacement clears kept continuation after held stop; covers stale-field leak (issue #2683).
-test("a task replacement clears stoppedContinuation after a held reviewer-refusal stop", async () => {
+// Requirement: a replaced task after a held reviewer-refusal stop never gets the earlier reviewer fallback (issue #2683).
+test("a task replacement after a held reviewer-refusal stop does not use the reviewer fallback", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     fallbackReviewer: "claude",
@@ -7677,7 +7677,22 @@ test("a task replacement clears stoppedContinuation after a held reviewer-refusa
       relaunch: true,
     });
     expect(changed).toBe(true);
-    expect((await readLoop(runsRoot, prepared.id, 1)).stoppedContinuation ?? null).toBe(null);
+    const next = childDouble({ exitCode: 0, steps: 1 });
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: next.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(next.calls.map((call) => valueAfter(call.args, "--reviewer"))).not.toContain("claude");
+    expect(next.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
   } finally {
     await cleanupRepo(repo);
   }
@@ -7747,6 +7762,69 @@ test("a cancel during held-session scan keeps a reviewer fallback continuation",
     expect(valueAfter(resumed.calls[0].args, "--reviewer")).toBe("claude");
     expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(2);
     expect(second.summary.loops[0]).toMatchObject({ status: "succeeded" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a task replaced while a fallback resume reconciles never gets the earlier task's reviewer fallback (issue #2683).
+test("a set-task during reconciliation does not pass the reviewer fallback to the new task", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+  });
+  const controller = new AbortController();
+  const base = { ...fakeGitDeps, notifier: noNotify, installSignal: false };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...base,
+        spawn: refused.spawn,
+        signal: controller.signal,
+        reconcileLoop: async () => {
+          await applyTaskControl({
+            runsRoot,
+            manifest: await readManifest(runsRoot, prepared.id),
+            item: 1,
+            request: {
+              task: "New task",
+              source: { kind: "inline", name: null, at: new Date().toISOString() },
+            },
+            initial: await readLoop(runsRoot, prepared.id, 1),
+            relaunch: true,
+          });
+          controller.abort();
+          return { status: "resume", reason: null, pr: null };
+        },
+      },
+    });
+    expect(refused.calls).toHaveLength(1);
+    const replaced = await readLoop(runsRoot, prepared.id, 1);
+    expect(replaced).toMatchObject({ taskText: "New task", attempts: 1 });
+    // The write from the earlier snapshot is present, so the digest check decides the result.
+    expect(replaced.stoppedContinuation).toMatchObject({ reviewerFallback: true });
+
+    const next = childDouble({ exitCode: 0, steps: 1 });
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...base, spawn: next.spawn, readProcessCommands: async () => [] },
+    });
+    expect(next.calls.map((call) => valueAfter(call.args, "--reviewer"))).not.toContain("claude");
+    expect(next.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
   } finally {
     await cleanupRepo(repo);
   }

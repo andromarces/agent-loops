@@ -2214,7 +2214,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
-    const storedContinuation = initial.stoppedContinuation ?? null;
+    // The stored continuation acts only for the task that it was stored for (ADR 0371).
+    const stored = initial.stoppedContinuation ?? null;
+    const storedContinuation =
+      stored !== null && stored.taskDigest === taskIdentityDigest(initial) ? stored : null;
     fallbackReviewer =
       fallbackReviewer ??
       (storedContinuation?.reviewerFallback === true ? (prepared.fallbackReviewer ?? null) : null);
@@ -2338,6 +2341,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       stoppedContinuation =
         selectedReviewerFallback || resumedMainWorkTree
           ? {
+              taskDigest: taskIdentityDigest(loop),
               ...(selectedReviewerFallback ? { reviewerFallback: true } : {}),
               ...(resumedMainWorkTree ? { mainWorkTreeAnswered: true } : {}),
             }

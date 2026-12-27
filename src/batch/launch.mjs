@@ -721,11 +721,6 @@ export function createLoopLauncher({
     // former checkpoint in one write.
     if (await flushControl(issue)) {
       const current = loops.get(issue);
-      // A replaced task never inherits the continuation of the earlier task (ADR 0371).
-      const replaced =
-        current?.taskReplacementStopped === true ||
-        (current !== undefined && taskIdentityDigest(current) !== taskIdentityDigest(loop));
-      const continuation = replaced ? { stoppedContinuation: null } : {};
       if (current?.status !== "running") {
         await writeFormer({
           status: current.status,
@@ -746,9 +741,8 @@ export function createLoopLauncher({
           workerRefusalTaskDigest: current.workerRefusalTaskDigest,
           stepsUsed: current.stepsUsed,
           remainingSteps: current.remainingSteps,
-          ...continuation,
         });
-      } else await writeFormer(continuation);
+      } else await writeFormer();
       return false;
     }
     if (isStopped()) {

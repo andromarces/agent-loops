@@ -3841,6 +3841,95 @@ test.each([
   },
 );
 
+// Requirement: a set-task during reconciliation drops a kept main work tree answer so the new task stops.
+test("a set-task after a kept main work tree answer needs a fresh decision", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {});
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const run = (child, { resume = true, git = scriptedGitReads(), ...deps } = {}) =>
+    runBatch({
+      prepared: { ...prepared, resume },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+        ...deps,
+      },
+    });
+  const answer = async () => {
+    const { decision } = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+  };
+  try {
+    await run(
+      mainWorkTreeAbort({
+        roles: {
+          orchestrator: { kind: "codex" },
+          worker: { kind: "claude", sessionId: WORKER_SESSION },
+          reviewer: { kind: "codex" },
+        },
+      }),
+      { resume: false },
+    );
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("main-work-tree-changed");
+    await answer();
+
+    const stopped = childDouble();
+    await run(stopped, { readProcessCommands: LIVE_HOLDER });
+    expect(stopped.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "process 4242 holds a role session of this loop",
+      attempts: 1,
+    });
+    await answer();
+
+    const controller = new AbortController();
+    const replaced = childDouble();
+    await run(replaced, {
+      signal: controller.signal,
+      reconcileLoop: async () => {
+        await applyTaskControl({
+          runsRoot,
+          manifest: await readManifest(runsRoot, prepared.id),
+          item: 1,
+          request: {
+            task: "New task",
+            source: { kind: "inline", name: null, at: new Date().toISOString() },
+          },
+          initial: await readLoop(runsRoot, prepared.id, 1),
+          relaunch: true,
+        });
+        controller.abort();
+        return { status: "resume", reason: null, pr: null };
+      },
+    });
+    expect(replaced.calls).toHaveLength(0);
+
+    const next = childDouble();
+    await run(next);
+    expect(next.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+      attempts: 1,
+    });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 test("the pushed check reads the recorded work tree path unchanged", async () => {
   const forms = [
     "C:\\runner\\RUNNER~1\\Temp\\batch-root\\issue-1",
