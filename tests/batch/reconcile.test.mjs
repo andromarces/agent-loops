@@ -2261,6 +2261,27 @@ test("a recorded push of the current pull request head resumes once the branch h
   expect(await at(NEW)).toEqual({ status: "resume", reason: null, pr: 5 });
 });
 
+// Requirement: the state that a moved head or absent branch step names lets a pull item resume (issue #2665).
+test("the state that each pull request step names resumes", async () => {
+  const review = prLoop({ mode: "review-only", foreign: true });
+  const local = { '["rev-parse","HEAD"]': [0, HEAD] };
+  const moved = await prTurn({ subject: review, replies: local });
+  expect(moved.reason).toContain("head moved");
+  expect(await prTurn({ subject: review, viewHead: HEAD, replies: local })).toEqual(RESUMED);
+  // The killed turn pushed the current head, and no transcript result records it.
+  expect(await prTurn({})).toEqual({ status: "resume", reason: null, pr: 5, ...TURN_RULE });
+  // A later recorded head leaves the killed turn unproven, and the recorded push still passes.
+  const later = { [`["merge-base","--is-ancestor","${OTHER}","${NEW}"]`]: [1, ""] };
+  const recorded = await prTurn({ heads: [NEW, OTHER], replies: later });
+  expect(recorded).toEqual({ status: "resume", reason: null, pr: 5 });
+  const absent = { [fetchKey("feature")]: [1, "", "no such ref"] };
+  const item = { subject: prLoop(), viewHead: HEAD };
+  expect((await prTurn({ ...item, replies: absent })).reason).toBe(
+    "the remote branch could not be read",
+  );
+  expect(await prTurn(item)).toEqual({ status: "resume", reason: null, pr: 5 });
+});
+
 // Requirement: a pushed branch passes with one open pull request beside merged ones (issue #2665).
 test.each([
   ["a reopened pull request", [openPull], 5],

@@ -208,10 +208,10 @@ const RESUME_STEPS = [
   ],
   [
     /^the remote branch could not be read$/,
-    ({ path, branch, pullItem }) => {
+    ({ path, branch, head, pullItem }) => {
       const fetch = `A fetch of branch ${branch} from origin must succeed in ${path}.`;
       return pullItem
-        ? `${fetch} Repair the access to origin, and push nothing. If origin lacks ${branch}, answer \`abandon\`.`
+        ? `${fetch} Repair the access to origin. If origin lacks ${branch}, restore it there at commit ${head}, the frozen pull request head. Answer \`abandon\` if the branch cannot be restored.`
         : `${fetch} If origin lacks ${branch}, check the pull requests that \`gh pr list --head ${branch} --state all\` names. Push ${branch}, then reopen a closed one. Answer \`abandon\` if an unmerged one comes from a fork, or GitHub refuses.`;
     },
   ],
@@ -252,15 +252,16 @@ const RESUME_STEPS = [
   ],
   [
     /^pull request (\d+) head moved: the frozen head is (\S+), the current head is (\S+)$/,
-    ({ path, branch, reviewOnly, foreign }, [, number, frozen, current]) => {
-      const restart = `remove that kept work tree, and start a new batch for pull request ${number} at its current head. Rename branch ${branch} first if it holds commits that the pull request lacks.`;
-      // Reconciliation accepts no moved head for these, so no state passes.
-      if (reviewOnly || foreign || !isFullSha(frozen)) {
+    (context, [, number, frozen, current]) => {
+      const { path, branch } = context;
+      const restart = `remove that work tree, rename branch ${branch}, and start a new batch for pull request ${number} at its current head.`;
+      if (!isFullSha(frozen)) {
         return onlyAbandon(
-          `No step rewrites a shared branch, so this loop cannot resume. Answer \`abandon\`. Save the work of ${path}, ${restart}`,
+          `The checkpoint holds no full frozen head, so this loop cannot resume. Answer \`abandon\`. Save the work of ${path}, ${restart}`,
         );
       }
-      return `\`resume\` passes only if this loop pushed commit ${current}, its transcript records that head, and it descends from commit ${frozen}. Then keep every local commit and uncommitted file of ${path} on another branch, and set ${branch} to commit ${current}. \`git fetch origin refs/pull/${number}/head\` brings it. If another writer moved the head, answer \`abandon\`. Then save the work, ${restart}`;
+      // A review-only item pushes nothing, so its own push condition is never true.
+      return `\`resume\` passes once the head of pull request ${number} is commit ${frozen} again. Its author can restore it, and so can a push with no force if the branch owner agrees. \`resume\` also passes if commit ${current} is this loop's own push. Then keep every local commit and uncommitted file of ${path} on another branch, and set ${branch} to commit ${current}. If another writer moved the head and it stays there, or \`resume\` stops here again, answer \`abandon\`. Then save the work, ${restart}`;
     },
   ],
   [
@@ -329,8 +330,6 @@ export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>", ev
         recorded: loop?.pr ?? loop?.prUndeclared ?? null,
         issue: loop?.issue,
         pullItem: loop?.kind === "pr",
-        reviewOnly: loop?.mode === "review-only",
-        foreign: loop?.foreign === true,
         keptRefusal: loop?.workerRefusalEditsKept === true,
         target: base,
         evidence: String(evidence ?? ""),
@@ -338,7 +337,11 @@ export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>", ev
       match,
     );
     const { step, abandon = false } = typeof advice === "string" ? { step: advice } : advice;
-    return { step: redactAndClean(step), abandon };
+    // Each step says when to answer `abandon`, also where its entry names only the state to reach.
+    const full = step.includes("`abandon`")
+      ? step
+      : `${step} Answer \`abandon\` if you cannot reach that state.`;
+    return { step: redactAndClean(full), abandon };
   }
   return null;
 }

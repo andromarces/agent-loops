@@ -560,7 +560,7 @@ const REASONS = [
 test.each(REASONS)("the step for %s", (reason, abandon) => {
   const advice = resumeAdviceOf(reason, STEP_LOOP, { base: "main", batchId: BATCH });
   expect(advice.abandon).toBe(abandon);
-  expect(advice.step.includes("`abandon`") || !abandon).toBe(true);
+  expect(advice.step).toContain("`abandon`");
   const sentences = advice.step.split(/(?<=\.) /);
   expect(sentences.length).toBeLessThanOrEqual(6);
   for (const sentence of sentences) expect(sentence.split(" ").length).toBeLessThanOrEqual(25);
@@ -570,14 +570,6 @@ test.each(REASONS)("the step for %s", (reason, abandon) => {
 // Requirement: a checkpoint that rules out every manual step turns the recommendation to abandon (issue #2665).
 test.each([
   ["the recorded work tree is missing", { issue: 1 }],
-  [
-    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
-    { issue: 1, kind: "pr", foreign: true, workTree: WORK_TREE },
-  ],
-  [
-    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
-    { issue: 1, kind: "pr", mode: "review-only", workTree: WORK_TREE },
-  ],
   [
     `pull request 5 head moved: the frozen head is unknown, the current head is ${SHA_B}`,
     { issue: 1, kind: "pr", workTree: WORK_TREE },
@@ -595,20 +587,30 @@ test.each([
   ["the claim is held by another batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
   ["the claim is not held by this batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
   ["the claim could not be read", { ...STEP_LOOP, kind: "pr", workerRefusalEditsKept: true }],
+  [
+    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
+    { ...STEP_LOOP, kind: "pr", mode: "review-only" },
+  ],
+  [
+    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
+    { ...STEP_LOOP, kind: "pr", foreign: true },
+  ],
 ])("the step for %s names the state that passes", (reason, subject) => {
   const advice = resumeAdviceOf(reason, subject);
   expect(advice.abandon).toBe(false);
   expect(advice.step).toContain("`abandon`");
 });
 
-// Requirement: a moved head step names the recorded push that passes, and the other writer case (issue #2665).
+// Requirement: a moved head step names both states that pass, and the other writer case (issue #2665).
 test("the step of a moved head names the current head that passes", () => {
   const { step } = resumeAdviceOf(
     `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
     { issue: 1, kind: "pr", pr: 5, workTree: WORK_TREE },
   );
+  expect(step).toContain(`is commit ${SHA_A} again`);
   expect(step).toContain(`set ${WORK_TREE.branch} to commit ${SHA_B}`);
-  expect(step).toContain("If another writer moved the head, answer `abandon`");
+  expect(step).toContain("If another writer moved the head and it stays there,");
+  expect(step).not.toMatch(/transcript|cannot reach that state/);
 });
 
 // Requirement: a reason of another source keeps its decision as before (issue #2665).
@@ -785,8 +787,18 @@ test("the step of a moved head advises a new batch", () => {
     `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
     { issue: 1, kind: "pr", pr: 5, workTree: WORK_TREE },
   );
-  expect(step).toContain("start a new batch for pull request 5");
-  expect(step).not.toMatch(/force|git push/);
+  expect(step).toContain("start a new batch for pull request 5 at its current head");
+  expect(step).toContain("a push with no force if the branch owner agrees");
+  expect(step).not.toMatch(/--force|force[- ]push|git push/);
+});
+
+// Requirement: an unreadable pull item branch step names the restore at the frozen head (issue #2665).
+test("the step of an unreadable pull item branch names the restore that passes", () => {
+  const subject = { ...STEP_LOOP, kind: "pr", head: SHA_A };
+  const advice = resumeAdviceOf("the remote branch could not be read", subject);
+  expect(advice.abandon).toBe(false);
+  expect(advice.step).toContain(`restore it there at commit ${SHA_A}`);
+  expect(advice.step).toContain("Answer `abandon` if the branch cannot be restored.");
 });
 
 // Requirement: the merged head step names the list read when the loop records another number (issue #2665).
