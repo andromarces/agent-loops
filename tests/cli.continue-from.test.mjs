@@ -1896,7 +1896,7 @@ test("--continue-from resumed worker delta carries the pending body-edit rules",
     const start = prompt.indexOf("The temporary directory that");
     const end = prompt.indexOf("The first-turn rules still hold.");
     expect(prompt.slice(start, end)).toContain("Run the whole edit of a shared issue");
-    expect(prompt.slice(start, end)).toContain("body-diff");
+    expect(prompt.slice(start, end)).toContain("--replace <first file> <edited file>");
     const continued = JSON.parse(await readFile(transcriptPath, "utf8"));
     expect(continued.roles.worker.bodyEditRulesPending).toBeUndefined();
   });

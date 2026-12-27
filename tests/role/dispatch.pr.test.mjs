@@ -274,7 +274,7 @@ test("a legacy state recovers lastResult.workTree.pr for the worker gate", async
   });
   expect(result.exitCode).toBe(0);
   expect(worker.recorded[0].prompt).toContain("Run the whole edit of a shared issue");
-  expect(worker.recorded[0].prompt).toContain("body-diff");
+  expect(worker.recorded[0].prompt).toContain("--replace <first file> <edited file>");
 });
 
 // Usefulness: issue #2335 review — a recorded worker-opened PR opens the worker body-edit gate.
@@ -301,7 +301,7 @@ test("a recorded worker-opened PR opens the worker body-edit gate", async () => 
   });
   expect(result.exitCode).toBe(0);
   expect(second.recorded[0].prompt).toContain("Run the whole edit of a shared issue");
-  expect(second.recorded[0].prompt).toContain("body-diff");
+  expect(second.recorded[0].prompt).toContain("--replace <first file> <edited file>");
 });
 
 // Usefulness: verifies #2090: a second reviewer prompt keeps the PR after the first review.
@@ -476,12 +476,12 @@ test("a worker-opened PR sends the rules on the next resumed turn in the same se
   expect(second.exitCode).toBe(0);
   expect(worker.recorded[1].incomingSessionId).toBe(sessionId);
   expect(blockOf(worker.recorded[1].prompt)).toContain("Run the whole edit of a shared issue");
-  expect(blockOf(worker.recorded[1].prompt)).toContain("body-diff");
+  expect(blockOf(worker.recorded[1].prompt)).toContain("--replace <first file> <edited file>");
   expect((await readRepoState(repo)).roles.worker.bodyEditRulesPending).toBeUndefined();
 
   const third = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), deps());
   expect(third.exitCode).toBe(0);
   expect(worker.recorded[2].incomingSessionId).toBe(sessionId);
   expect(blockOf(worker.recorded[2].prompt)).not.toContain("Run the whole edit of a shared issue");
-  expect(blockOf(worker.recorded[2].prompt)).not.toContain("body-diff");
+  expect(blockOf(worker.recorded[2].prompt)).not.toContain("--replace <first file> <edited file>");
 });

@@ -1,6 +1,7 @@
 import { escapeLineSeparators } from "./escape.mjs";
 import {
   bodyDiffCommandForms,
+  bodyLockCommandForms,
   bodyLockRule,
   checkpointBlock,
   fullSuiteRule,
@@ -118,14 +119,18 @@ const taskIssueProtectionRule =
 
 const bodyEditRules = (options) => {
   const platform = options?.platform ?? process.platform;
-  return [
-    bodyLockRule(options),
-    bodyReadRule(platform),
-    bodyWriteRule(platform),
-    bodyEditRule,
-    bodyDiffRule(options),
-    taskIssueProtectionRule,
-  ];
+  const forms = bodyLockCommandForms(options);
+  if (forms.read === null || forms.replace === null || forms.append === null) {
+    return [
+      bodyLockRule(options),
+      bodyReadRule(platform),
+      bodyWriteRule(platform),
+      bodyEditRule,
+      bodyDiffRule(options),
+      taskIssueProtectionRule,
+    ];
+  }
+  return [bodyLockRule(options), taskIssueProtectionRule];
 };
 
 const ISSUE_HASH = /(?<![A-Za-z0-9_])#\d+\b/;

@@ -248,23 +248,27 @@ ${windowsBullets}  - One argument after -- keeps the shell-string form.
   - ${NO_LOAD_GENERATORS}`;
 }
 
-// The two body-lock command forms. The worker prompt renders them through `bodyLockCommandForms`,
-// so both name the Node binary and CLI script of the run.
+// The three body-lock command forms. The worker prompt renders them through
+// `bodyLockCommandForms`, so each names the Node binary and CLI script of the run.
+export const BODY_LOCK_READ_COMMAND = () =>
+  "body-lock --repo <owner>/<repo> --number <n> --read <file> [--kind issue|pr]";
+export const BODY_LOCK_REPLACE_COMMAND = () =>
+  "body-lock --repo <owner>/<repo> --number <n> --replace <first file> <edited file> [--kind issue|pr]";
 export const BODY_LOCK_APPEND_COMMAND = () =>
   "body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]";
-export const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
 
 /**
- * The body-lock command forms of one run: the append form and the script form, each a list per
+ * The body-lock command forms of one run: the read, replace, and append forms, each a list per
  * shell form. A list is null when a path cannot be quoted the same way in every shell
- * (`cliCommandForms`). The worker prompt renders its body-lock command from here. The headless
+ * (`cliCommandForms`). The worker prompt renders its body-lock commands from here. The headless
  * parent prompt points to the worker prompt without carrying a command.
- * @returns {{ append: Array<{ shell: string, command: string }> | null, script: Array<{ shell: string, command: string }> | null }}
+ * @returns {{ read: Array<{ shell: string, command: string }> | null, replace: Array<{ shell: string, command: string }> | null, append: Array<{ shell: string, command: string }> | null }}
  */
 export function bodyLockCommandForms(options) {
   return {
+    read: cliCommandForms(BODY_LOCK_READ_COMMAND, options),
+    replace: cliCommandForms(BODY_LOCK_REPLACE_COMMAND, options),
     append: cliCommandForms(BODY_LOCK_APPEND_COMMAND, options),
-    script: cliCommandForms(BODY_LOCK_COMMAND, options),
   };
 }
 
@@ -281,33 +285,33 @@ export function bodyDiffCommandForms(options) {
 }
 
 /**
- * The shared-body edit rule of a PR or issue-task worker turn (ADR 0208, ADR 0238, ADR 0260, ADR 0271, ADR 0321). The whole edit runs inside
- * one body-lock call, which holds a machine-wide exclusive lock for one repository and number. An
- * append-only edit uses the append form, which reads, appends only the missing lines, writes,
- * re-reads, verifies, and restores a missing line in the CLI. Any other edit runs its read to a
- * file, edit, line compare, write, and re-read in a scratch script outside the repository. It names
- * the run's Node binary and CLI script, never a bare command that needs `agent-loop` on PATH. A
- * path that cannot be quoted leaves the read-write-read rule with the restore, and states that no
- * lock is taken.
+ * The shared-body edit rule of a PR or issue-task worker turn (ADR 0208, ADR 0238, ADR 0260, ADR 0271,
+ * ADR 0321, ADR 0388). The whole edit runs inside one body-lock call for one repository and number.
+ * The rendered path names the read, replace, and append forms of the CLI. A path that cannot be
+ * quoted leaves the read-write-read rule with the restore, and states that no lock is taken.
  */
 export function bodyLockRule(options) {
   const lead =
     "Run the whole edit of a shared issue or pull request body inside one body-lock call for that repository and number. So no other loop on this machine writes the same body between your read and your write.";
+  const read =
+    "The read form writes the live body to <file>. Keep the first read file unchanged, and edit a copy outside the repository.";
+  const replace =
+    "The replace form checks the live body against the first read, prints the changed lines, writes, and reads back. Change only the target lines in the edited file. Check the printed lines before the command writes. A nonzero exit leaves the edit unconfirmed. Read the body again.";
   const append =
-    "For an append-only edit, use the append form. It reads the body. It appends only the lines that the body lacks. It writes with --body-file. It re-reads. It verifies every line of the first read and each appended line. It restores only a missing line from a valid re-read. When every line is present it writes nothing.";
-  const script =
-    "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.";
+    "For an append-only edit, use the append form. It appends only lines that the body lacks, writes with --body-file, and re-reads. It verifies every line and restores only a missing line from a valid re-read. When every line is present it writes nothing.";
   const limit =
-    "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races. For an edit that is not append-only, restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.";
-  const { append: appendForms, script: forms } = bodyLockCommandForms(options);
-  if (appendForms === null || forms === null) {
+    "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.";
+  const appendFile =
+    "Write UTF-8 lines, one per row, with one empty row where a blank line goes. Write them to <path> outside the repository with your file-edit tool or a quoted heredoc. A shell can expand an argument. --kind issue|pr names the body kind.";
+  const forms = bodyLockCommandForms(options);
+  if (forms.read === null || forms.replace === null || forms.append === null) {
     return `Run the body edit as a read-write-read. Read the body to a file right before the write. Compare the edited file with the first read. Write it. Re-read it. Then restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks. This run cannot render the body-lock command for its paths. So no lock is taken. An append-only edit takes the same read-write-read path. A concurrent writer can still drop a line.`;
   }
-  const appendCommands = appendForms
-    .map(({ shell, command }) => `${shell}: ${command}`)
-    .join(" ; ");
-  const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
-  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of the run. For an append-only edit: ${appendCommands}. Write UTF-8 lines, one per row, with one empty row where a blank line goes, to <path> outside the repository with your file-edit tool or a quoted heredoc: a shell can expand an argument. --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+  const render = (list) => list.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
+  const commandText =
+    `Use the rendered read, replace, and append forms. The commands name the Node binary and the CLI script of the run. ` +
+    `Read form: ${render(forms.read)}. Replace form: ${render(forms.replace)}. Append form: ${render(forms.append)}.`;
+  return `${lead} ${read} ${replace} ${append} ${limit} ${commandText} ${appendFile}`;
 }
 
 // The targeted-run restatement sits beside the task text, where a task names its own test command

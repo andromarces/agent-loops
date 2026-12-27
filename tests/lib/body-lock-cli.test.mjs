@@ -9,6 +9,7 @@ import { bodyLockFile } from "../../src/lib/body-lock.mjs";
 import { bodyLockLogFile } from "../../src/lib/body-lock-log.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { appendSharedBody, parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
+import { runBodyDiff } from "../../src/lib/body-diff-cli.mjs";
 
 // Gates a body-file write so a test can land a SIGINT during that await, before the next gh call.
 const fsGate = vi.hoisted(() => ({ writeFile: null }));
@@ -316,6 +317,22 @@ test("the body-lock help names the append form", async () => {
   expect(help).toMatch(/write that already ran can stay/i);
 });
 
+// Usefulness: acceptance #2723 — the body-lock help names the read and replace forms and their contract.
+test("the body-lock help names the read and replace forms", async () => {
+  const logs = [];
+  vi.spyOn(console, "log").mockImplementation((line) => logs.push(String(line)));
+  expect(await runBodyLock(["--help"])).toBe(0);
+  const help = logs.join(" ").replace(/\s+/g, " ");
+  expect(help).toContain("--read <file>");
+  expect(help).toContain("--replace <first file> <edited file>");
+  expect(help).toMatch(/mutually exclusive/i);
+  expect(help).toMatch(/replaces an existing file, as a shell redirect does/i);
+  expect(help).toMatch(/no added line break/i);
+  expect(help).toMatch(/body-diff format/i);
+  expect(help).toMatch(/restores the first body only when the re-read is still the written body/i);
+  expect(help).toMatch(/failed restore write is reported and never claims a restore/i);
+});
+
 // Usefulness: #2357 — the help states that the command form accepts --kind and does not use
 // it, and shows the optional flag on both command usage lines, so a reader keeps the flag on a
 // script call. In process: the existing help tests do not cover this statement.
@@ -330,9 +347,10 @@ test("the body-lock help states the command form accepts --kind", async () => {
 
 // A fake gh that keeps one body in memory and records every call. A view override replaces that
 // call's result; an edit override mutates the body that the body file wrote, so a test can model a
-// lost line or a concurrent writer without a process.
-function fakeGh(initialBody, { views = [], edits = [] } = {}) {
+// lost line or a concurrent writer without a process. An edit result override models a failed edit.
+function fakeGh(initialBody, { views = [], edits = [], editResults = [] } = {}) {
   const calls = [];
+  const written = [];
   let body = initialBody;
   let viewIndex = 0;
   let editIndex = 0;
@@ -344,9 +362,14 @@ function fakeGh(initialBody, { views = [], edits = [] } = {}) {
       return { status: 0, stdout: JSON.stringify({ body }), stderr: "" };
     }
     if (args[1] === "edit") {
+      const index = editIndex++;
+      const override = editResults[index];
+      if (override) return override;
       const file = args[args.indexOf("--body-file") + 1];
-      body = await readFile(file, "utf8");
-      const change = edits[editIndex++];
+      const raw = await readFile(file);
+      written.push(raw);
+      body = raw.toString("utf8");
+      const change = edits[index];
       if (change) body = change(body);
       return { status: 0, stdout: "", stderr: "" };
     }
@@ -356,6 +379,7 @@ function fakeGh(initialBody, { views = [], edits = [] } = {}) {
     gh,
     calls,
     body: () => body,
+    written: () => written,
     editCalls: () => calls.filter((call) => call[1] === "edit"),
   };
 }
@@ -1486,3 +1510,560 @@ test("the real CLI appends a shell-character line from a file unchanged", async 
   expect(code, stderr).toBe(0);
   expect(await readFile(state, "utf8")).toBe("kept\n" + line + "\n");
 }, 60_000);
+
+// Usefulness: acceptance #2723 — the parser selects the read form and the replace form with their paths and kind.
+test("the parser takes the read and replace forms", () => {
+  expect(
+    parseBodyLockArgs(["--repo", "owner/repo", "--number", "7", "--read", "out.txt"], {}),
+  ).toEqual({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 300,
+    read: "out.txt",
+    kind: "issue",
+  });
+  expect(
+    parseBodyLockArgs(
+      ["--repo", "owner/repo", "--number", "7", "--read=out.txt", "--kind", "pr"],
+      {},
+    ),
+  ).toMatchObject({ read: "out.txt", kind: "pr" });
+  expect(
+    parseBodyLockArgs(
+      ["--repo", "owner/repo", "--number", "7", "--replace", "a.txt", "b.txt", "--kind=pr"],
+      {},
+    ),
+  ).toEqual({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 300,
+    replace: { first: "a.txt", edited: "b.txt" },
+    kind: "pr",
+  });
+});
+
+// Usefulness: acceptance #2723 — each bad read or replace argument is exit 64 before any lock or gh call.
+test("each bad read or replace argument is exit 64 with no gh call and no lock", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const argvCases = [
+    ["--repo", "o/r", "--number", "7", "--replace=ignored", first, edited],
+    ["--repo", "o/r", "--number", "7", "--replace=first.txt", edited],
+    ["--repo", "o/r", "--number", "7", "--read", ""],
+    ["--repo", "o/r", "--number", "7", "--read="],
+    ["--repo", "o/r", "--number", "7", "--read", "--kind"],
+    ["--repo", "o/r", "--number", "7", "--replace", first],
+    ["--repo", "o/r", "--number", "7", "--replace", "", edited],
+    ["--repo", "o/r", "--number", "7", "--replace", first, ""],
+    ["--repo", "o/r", "--number", "7", "--replace", first, "--kind", "issue"],
+    ["--repo", "o/r", "--number", "7", "--replace", "--kind", "issue"],
+    ["--repo", "o/r", "--number", "7", "--replace", first, join(ctx.cwd, ".", "first.txt")],
+    ["--repo", "o/r", "--number", "7", "--read", first, "--read", edited],
+    ["--repo", "o/r", "--number", "7", "--replace", first, edited, "--replace", first, edited],
+    ["--repo", "o/r", "--number", "7", "--read", first, "--append", "line"],
+    ["--repo", "o/r", "--number", "7", "--append", "line", "--read", first],
+    ["--repo", "o/r", "--number", "7", "--append", "line", "--replace", first, edited],
+    ["--repo", "o/r", "--number", "7", "--read", first, "--", "run"],
+    ["--repo", "o/r", "--number", "7", "--replace", first, edited, "--", "run"],
+    ["--repo", "o/r", "--number", "7", "--read", first, "--replace", first, edited],
+    ["--repo", "o/r", "--number", "7", "--replace", "--read", first],
+  ];
+  for (const argv of argvCases) {
+    expect(usageRefusal(() => parseBodyLockArgs(argv, {})).usage, argv.join(" ")).toBe(true);
+    const { gh, calls } = fakeGh("kept\n");
+    const errors = captureErrors();
+    const code = await runBodyLock(argv, { gh });
+    expect(code, argv.join(" ")).toBe(64);
+    expect(calls, argv.join(" ")).toEqual([]);
+    expect(existsSync(bodyLockFile("o/r", 7)), argv.join(" ")).toBe(false);
+    expect(errors.length, argv.join(" ")).toBeGreaterThan(0);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2723 — each bad replace input file is exit 64 before lock and before any gh call.
+test("each refused replace input file is exit 64 with no gh call and no lock", async () => {
+  const ctx = await setup();
+  const write = async (name, content) => {
+    const file = join(ctx.cwd, name);
+    await writeFile(file, content);
+    return file;
+  };
+  const first = await write("first.txt", "kept\n");
+  const edited = await write("edited.txt", "kept\nadded\n");
+  const cases = [
+    ["missing-first", join(ctx.cwd, "missing.txt"), edited],
+    ["missing-edited", first, join(ctx.cwd, "missing.txt")],
+    ["directory-first", ctx.cwd, edited],
+    ["directory-edited", first, ctx.cwd],
+    ["empty-first", await write("empty.txt", ""), edited],
+    ["empty-edited", first, await write("empty-edited.txt", "")],
+    ["whitespace-edited", first, await write("space.txt", " \n\t\r\n")],
+    ["invalid-first", await write("bad-first.txt", Buffer.from([0x61, 0xff])), edited],
+    ["invalid-edited", first, await write("bad-edited.txt", Buffer.from([0x61, 0xff]))],
+  ];
+  for (const [label, firstFile, editedFile] of cases) {
+    const { gh, calls } = fakeGh("kept\n");
+    const errors = captureErrors();
+    const code = await runBodyLock(
+      ["--repo", "o/r", "--number", "7", "--replace", firstFile, editedFile],
+      { gh },
+    );
+    expect(code, label).toBe(64);
+    expect(calls, label).toEqual([]);
+    expect(existsSync(bodyLockFile("o/r", 7)), label).toBe(false);
+    expect(errors.join(" "), label).not.toContain("kept");
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2723 — the read form writes the exact body bytes and replaces an existing file.
+test("the read form writes CRLF, no final line break, non-ASCII, and a byte order mark byte-exact", async () => {
+  const ctx = await setup();
+  const target = join(ctx.cwd, "body.txt");
+  const bodies = [
+    "line\n",
+    "line",
+    "a\r\nb\r\n",
+    "mix\r\nline\nend",
+    "café 日本語\n",
+    "\uFEFFbom\n",
+  ];
+  for (const body of bodies) {
+    await writeFile(target, "old body\n", "utf8");
+    const { gh, calls } = fakeGh(body);
+    const errors = captureErrors();
+    const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--read", target], { gh });
+    expect(code, errors.join(" ")).toBe(0);
+    expect(calls.map((call) => call.slice(0, 3))).toEqual([["issue", "view", "7"]]);
+    expect((await readFile(target)).equals(Buffer.from(body, "utf8")), JSON.stringify(body)).toBe(
+      true,
+    );
+    expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2723 — the read form uses the pr verbs with --kind pr.
+test("the read form with --kind pr reads a pull request body", async () => {
+  const ctx = await setup();
+  const target = join(ctx.cwd, "body.txt");
+  const { gh, calls } = fakeGh("pr body\n");
+  const code = await runBodyLock(
+    ["--repo", "o/r", "--number", "7", "--read", target, "--kind", "pr"],
+    { gh },
+  );
+  expect(code).toBe(0);
+  expect(calls).toHaveLength(1);
+  expect(calls[0][0]).toBe("pr");
+  expect(await readFile(target, "utf8")).toBe("pr body\n");
+});
+
+// Usefulness: acceptance #2723 — a failed, empty, or unparseable read exits 1 and leaves the file unchanged.
+test("a failed, empty, or unparseable read leaves an existing file unchanged", async () => {
+  const ctx = await setup();
+  const target = join(ctx.cwd, "keep.txt");
+  const views = [
+    { status: 1, stdout: "", stderr: "boom" },
+    { status: 0, stdout: JSON.stringify({ body: "" }), stderr: "" },
+    { status: 0, stdout: "not json", stderr: "" },
+  ];
+  for (const view of views) {
+    await writeFile(target, "keep-me", "utf8");
+    const { gh } = fakeGh("body\n", { views: [view] });
+    const errors = captureErrors();
+    const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--read", target], { gh });
+    expect(code).toBe(1);
+    expect(await readFile(target, "utf8")).toBe("keep-me");
+    expect(errors.join(" ")).toMatch(/read failed/i);
+    vi.restoreAllMocks();
+  }
+  const missing = join(ctx.cwd, "absent.txt");
+  const { gh } = fakeGh("body\n", { views: [{ status: 1, stdout: "", stderr: "" }] });
+  captureErrors();
+  expect(await runBodyLock(["--repo", "o/r", "--number", "7", "--read", missing], { gh })).toBe(1);
+  expect(existsSync(missing)).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — a failed read-form file write exits 1 with a message.
+test("a failed read-form file write exits 1 with a message", async () => {
+  const ctx = await setup();
+  const { gh } = fakeGh("body\n");
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--read", ctx.cwd], { gh });
+  expect(code).toBe(1);
+  expect(errors.join(" ")).toMatch(/cannot write|write failed/i);
+});
+
+// Usefulness: acceptance #2723 — the replace form writes the edit, prints the diff, and exits 0.
+test("the replace form writes an edit and prints the body-diff lines", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const chunks = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk, encoding, callback) => {
+    chunks.push(Buffer.from(chunk, typeof encoding === "string" ? encoding : "utf8"));
+    (typeof encoding === "function" ? encoding : callback)?.();
+    return true;
+  });
+  const { gh, body, editCalls, written } = fakeGh("kept\n");
+  const logs = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(0);
+  expect(body()).toBe("kept\nadded\n");
+  expect(written()[0].equals(Buffer.from("kept\nadded\n", "utf8"))).toBe(true);
+  expect(editCalls()).toHaveLength(1);
+  expect(Buffer.concat(chunks).equals(Buffer.from('+"added\\n"\n'))).toBe(true);
+  expect(logs.join(" ")).toMatch(/replace finished/i);
+  expect(logs.join(" ")).not.toContain("kept");
+  expect(logs.join(" ")).not.toContain("added\n");
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — the replace form refuses a live body that differs from the first file.
+test("a body changed since the read writes nothing and exits 1", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  for (const live of ["other\n", "kept\nadded\n"]) {
+    const { gh, editCalls } = fakeGh(live);
+    const errors = captureErrors();
+    const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+      gh,
+    });
+    expect(code, live).toBe(1);
+    expect(editCalls()).toHaveLength(0);
+    expect(errors.join(" ")).toMatch(/read the body again/i);
+    expect(errors.join(" ")).toMatch(/apply the edit again/i);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2723 — an edited body equal to the live body writes nothing and exits 0.
+test("an equal edited body writes nothing and exits 0", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\n", "utf8");
+  const { gh, editCalls } = fakeGh("kept\n");
+  const logs = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(0);
+  expect(editCalls()).toHaveLength(0);
+  expect(logs.join(" ")).toMatch(/wrote nothing/i);
+});
+
+// Usefulness: acceptance #2723 — a failed, empty, or unparseable read-back restores nothing and exits 1.
+test("a failed read-back restores nothing and exits 1", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const views = [
+    { status: 1, stdout: "", stderr: "boom" },
+    { status: 0, stdout: JSON.stringify({ body: "" }), stderr: "" },
+    { status: 0, stdout: "not json", stderr: "" },
+  ];
+  for (const view of views) {
+    const { gh, editCalls } = fakeGh("kept\n", { views: [null, view] });
+    const errors = captureErrors();
+    const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+      gh,
+    });
+    expect(code).toBe(1);
+    expect(editCalls()).toHaveLength(1);
+    expect(errors.join(" ")).toMatch(/re-read failed/i);
+    expect(errors.join(" ")).toMatch(/restored nothing/i);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2723 — a read-back that equals the first body writes nothing more and exits 1.
+test("a read-back equal to the first body writes nothing more", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const { gh, body, editCalls } = fakeGh("kept\n", {
+    edits: [() => "kept\n"],
+  });
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(1);
+  expect(editCalls()).toHaveLength(1);
+  expect(body()).toBe("kept\n");
+  expect(errors.join(" ")).toMatch(/first body is already live/i);
+});
+
+// Usefulness: acceptance #2723 — a whitespace-only edit whose read-back equals the first body writes nothing more.
+test("a whitespace-only edit whose read-back equals the first body writes nothing more", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept \n", "utf8");
+  const { gh, editCalls } = fakeGh("kept\n", {
+    edits: [() => "kept\n"],
+  });
+  captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(1);
+  expect(editCalls()).toHaveLength(1);
+});
+
+// Usefulness: acceptance #2723 — a read-back that is the written body after normalization restores the first body.
+test("a normalized read-back restores the first body and exits 1", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const { gh, body, editCalls } = fakeGh("kept\n", {
+    edits: [(text) => text.replace(/\n/g, "\r\n")],
+  });
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(1);
+  expect(editCalls()).toHaveLength(2);
+  expect(body()).toBe("kept\n");
+  expect(errors.join(" ")).toMatch(/restored the first body/i);
+});
+
+// Usefulness: acceptance #2723 — another writer's read-back restores nothing and tells the worker to read again.
+test("a read-back from another writer restores nothing and exits 1", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const { gh, body, editCalls } = fakeGh("kept\n", {
+    edits: [() => "other writer\n"],
+  });
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(1);
+  expect(editCalls()).toHaveLength(1);
+  expect(body()).toBe("other writer\n");
+  expect(errors.join(" ")).toMatch(/another writer/i);
+  expect(errors.join(" ")).toMatch(/read the body again/i);
+});
+
+// Usefulness: acceptance #2723 — a failed restore write is reported and claims no restore.
+test("a failed restore write is reported and claims no restore", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const { gh, editCalls } = fakeGh("kept\n", {
+    edits: [(text) => text.replace(/\n/g, "\r\n")],
+    editResults: [null, { status: 1, stdout: "", stderr: "boom" }],
+  });
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(1);
+  expect(editCalls()).toHaveLength(2);
+  expect(errors.join(" ")).toMatch(/restore write failed/i);
+  expect(errors.join(" ")).not.toMatch(/restored the first body/i);
+  expect(errors.join(" ")).not.toMatch(/replace finished/i);
+});
+
+// Usefulness: acceptance #2723 — a cancel during the diff print starts no edit and exits 130.
+test("a cancel during the diff print starts no edit and exits 130", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  let start;
+  const started = new Promise((resolve) => {
+    start = resolve;
+  });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk, encoding, callback) => {
+    start();
+    gate.then(() => {
+      (typeof encoding === "function" ? encoding : callback)?.();
+    });
+    return true;
+  });
+  let prepared = false;
+  fsGate.writeFile = async () => {
+    prepared = true;
+  };
+  const { gh, calls, editCalls } = fakeGh("kept\n");
+  const errors = captureErrors();
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh });
+  await started;
+  process.emit("SIGINT", "SIGINT");
+  release();
+  expect(await run).toBe(130);
+  expect(prepared).toBe(false);
+  expect(calls).toHaveLength(1);
+  expect(editCalls()).toHaveLength(0);
+  expect(errors.join(" ")).not.toMatch(/replace finished/i);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — a cancel during the body-file preparation starts no edit and exits 130.
+test("a cancel during the replace body-file preparation starts no edit", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  let start;
+  const started = new Promise((resolve) => {
+    start = resolve;
+  });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  fsGate.writeFile = async () => {
+    start();
+    await gate;
+  };
+  const { gh, calls, editCalls } = fakeGh("kept\n");
+  const logs = captureErrors();
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh });
+  await started;
+  process.emit("SIGINT", "SIGINT");
+  release();
+  expect(await run).toBe(130);
+  expect(calls).toHaveLength(1);
+  expect(editCalls()).toHaveLength(0);
+  expect(logs.join(" ")).not.toMatch(/replace finished/i);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — a cancel during the read-back exits 130 and starts no restore.
+test("a cancel during the replace read-back exits 130 and starts no restore", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const gated = gatedGh("kept\n", {
+    gateCall: 3,
+    edits: [(text) => text.replace(/\n/g, "\r\n")],
+  });
+  const logs = captureErrors();
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh: gated.gh,
+  });
+  await gated.start;
+  process.emit("SIGINT", "SIGINT");
+  gated.release();
+  expect(await run).toBe(130);
+  expect(gated.calls).toHaveLength(3);
+  expect(gated.calls.filter((call) => call[1] === "edit")).toHaveLength(1);
+  expect(logs.join(" ")).not.toMatch(/replace finished/i);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — the replace diff output equals body-diff output for the same files.
+test("the replace diff output equals body-diff output for the same files", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "Intro\ncafé old\n", "utf8");
+  await writeFile(edited, "Intro\ncafé new\n", "utf8");
+  const capture = () => {
+    const chunks = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk, encoding, cb) => {
+      chunks.push(Buffer.from(chunk, typeof encoding === "string" ? encoding : "utf8"));
+      (typeof encoding === "function" ? encoding : cb)?.();
+      return true;
+    });
+    return { chunks, stop: () => spy.mockRestore() };
+  };
+  const diffCap = capture();
+  expect(await runBodyDiff([first, edited])).toBe(1);
+  diffCap.stop();
+  const replaceCap = capture();
+  const { gh } = fakeGh("Intro\ncafé old\n");
+  expect(
+    await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh }),
+  ).toBe(0);
+  replaceCap.stop();
+  expect(Buffer.concat(replaceCap.chunks).equals(Buffer.concat(diffCap.chunks))).toBe(true);
+});
+
+// Usefulness: acceptance #2723 — read then replace round-trips CRLF, LF, mixed endings, final breaks, non-ASCII, and BOM.
+test("the read form and the replace form round-trip byte-exact bodies", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  const bodies = [
+    "line\n",
+    "line",
+    "a\r\nb\r\n",
+    "mix\r\nline\nend",
+    "café 日本語\n",
+    "\uFEFFbom\n",
+  ];
+  for (const firstBody of bodies) {
+    const editedBody = firstBody + "added\r\n";
+    await writeFile(edited, editedBody, "utf8");
+    const { gh: readGh } = fakeGh(firstBody);
+    captureErrors();
+    expect(
+      await runBodyLock(["--repo", "o/r", "--number", "7", "--read", first], { gh: readGh }),
+    ).toBe(0);
+    expect((await readFile(first)).equals(Buffer.from(firstBody, "utf8"))).toBe(true);
+    const { gh, body, written } = fakeGh(firstBody);
+    expect(
+      await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh }),
+    ).toBe(0);
+    expect(body()).toBe(editedBody);
+    expect(written()[0].equals(Buffer.from(editedBody, "utf8"))).toBe(true);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2723 — the replace form with --kind pr uses the pr verbs.
+test("the replace form with --kind pr uses the pr verbs", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  const { gh, calls, body } = fakeGh("kept\n");
+  captureErrors();
+  expect(
+    await runBodyLock(
+      ["--repo", "o/r", "--number", "7", "--replace", first, edited, "--kind", "pr"],
+      { gh },
+    ),
+  ).toBe(0);
+  expect(calls.every((call) => call[0] === "pr")).toBe(true);
+  expect(body()).toBe("kept\nadded\n");
+});

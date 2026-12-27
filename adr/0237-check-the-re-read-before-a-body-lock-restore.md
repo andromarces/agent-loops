@@ -14,6 +14,8 @@ stays in force.
 
 Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 4's rule that the resumed worker prompt states the body restore rule. Full turns and the rule copies keep it, and every other part stays in force.
 
+Partially superseded by [ADR 0388](0388-add-read-and-replace-forms-to-body-lock.md) in the restore rule for an edit that is not append-only and the render path rule. The fallback read-write-read restore rule and every other part stay in force.
+
 ## Supersedes
 
 This ADR partially supersedes
@@ -33,6 +35,11 @@ to consider it, and that this change fixes the restore rule instead, stays in fo
 decisions 1 to 4 for every other edit. The known-limit and unchanged-read consequences are scoped
 to the command form, and their append-mode part is superseded by ADR 0238. Every other consequence
 and alternative stays in force.
+
+[ADR 0388: Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md)
+partially supersedes this ADR. The replaced parts are the restore rule for an edit that is not
+append-only and the render path rule. The fallback read-write-read restore rule and every other
+part stay in force.
 
 ## Date
 

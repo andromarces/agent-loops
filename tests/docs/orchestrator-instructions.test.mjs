@@ -7,11 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { initialPrompt, resultPrompt } from "../../src/prompts/orchestrator.mjs";
 import {
-  BYTE_COUNT_TIMING_CLAUSE,
-  READ_BACK_CLAUSE,
-  expectNoNegatedByteCountCompare,
   expectNoNegation,
-  expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
   clauses,
@@ -2431,49 +2427,22 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
   expectRule(section, /one body-lock call/i, /repository and number/i);
-  expectRule(section, /machine-wide exclusive lock/i, /read and its write/i);
-  expectRule(section, /scratch script outside the repository/i);
+  expectRule(section, /machine-wide exclusive lock/i, /body while it edits/i);
+  expectRule(section, /no other loop on this machine writes the body/i, /read and its write/i);
+  expectRule(section, /first read file unchanged/i, /copy outside the repository/i);
+  expectRule(section, /read form/i, /worker prompt/i);
+  expectRule(section, /--read <file>/i, /live body as UTF-8/i);
+  expectRule(section, /replace form/i, /--replace <first file> <edited file>/i);
+  expectRule(section, /append form/i, /--append-file <path>/i);
+  expectRule(section, /only the target lines differ/i, /before the write/i);
+  expectRule(section, /prints the changed lines in body-diff format/i, /--body-file/i);
+  expectRule(section, /nonzero exit/i, /not confirmed/i);
   expectRule(section, /worker prompt/i, /Node binary and CLI script/i);
   expect(section).not.toContain("agent-loop body-lock --repo");
-  expectRule(section, /straight to a file with stderr discarded/i);
-  expectRule(section, /--body-file <file>/i);
-  expect(section).toContain(
-    '`gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
-  );
-  expect(section).toContain(
-    "`gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`",
-  );
-  expect(section).toContain(
-    '`cmd /c "gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`',
-  );
-  expect(section).toContain(
-    "`gh pr view <pr> --repo <owner>/<repo>` in place of `gh issue view <n> --repo <owner>/<repo>`",
-  );
-  expect(section).toContain("`gh issue edit <n> --repo <owner>/<repo> --body-file <file>`");
-  expect(section).toContain(
-    "`gh pr edit <pr> --repo <owner>/<repo>` in place of `gh issue edit <n> --repo <owner>/<repo>`",
-  );
-  expectRule(section, /read exited 0/i, /file is not empty/i);
-  expectRule(section, /nonzero status/i, /byte count of 0/i, /failed read/i);
-  expectRule(section, /write nothing/i, /report/i);
-  expectRule(section, /exit status/i, /\$\?/, /%ERRORLEVEL%/, /\$LASTEXITCODE/);
-  expect(section).toContain("`wc -c < <file>`");
-  expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
-  expect(section).toContain("`(Get-Item <file>).Length`");
-  expectRule(section, BYTE_COUNT_TIMING_CLAUSE);
-  expectNoOptionalByteCountCompare(section);
-  expect(section).not.toContain("2>&1");
-  expect(section).not.toContain("-q .body");
-  expectRule(section, /compares the byte count/i, /second file/i, /first/i);
-  expectNoNegatedByteCountCompare(section);
-  expectRule(section, READ_BACK_CLAUSE);
   expectRule(section, /read-write-read rule/i, /cannot render/i);
-  expectRule(
-    section,
-    /only writers on the same machine/i,
-    /a person editing the body/i,
-    /another host/i,
-  );
+  expectRule(section, /failed-read rule/i, /byte counts/i, /restore steps/i);
+  expectRule(section, /only writers on the same machine/i, /removes the race only between them/i);
+  expectRule(section, /person editing the body/i, /another host/i);
   const core = await readFile(instructionsPath, "utf8");
   expectRule(section, /restores? any item/i, /first read/i, /re-read/i);
   expectRule(
@@ -2506,6 +2475,7 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
     /two worker prompts of concurrent runs can edit one issue body, put the body-lock rule/i,
   );
   expectRule(runsAtOnce, /keep the restore/i, /only same-machine writers/i);
+  expectRule(runsAtOnce, /read form/i, /replace form/i, /append form/i);
 });
 
 /** Sentences of at least 30 characters, with code spans and whitespace flattened. */
@@ -2686,6 +2656,25 @@ test("the body-lock reference names the append mode", async () => {
   expectRule(text, /write that already ran can stay/i);
 });
 
+// Usefulness: acceptance #2723 — the body-lock reference names the read and replace modes and limits.
+test("the body-lock reference names the read and replace modes", async () => {
+  const text = (await readFile(join(docsRoot, "docs/reference/body-lock.md"), "utf8")).replace(
+    /\s+/g,
+    " ",
+  );
+  expect(text).toMatch(/read mode/i);
+  expectRule(text, /--read <file>/i, /same lock/i);
+  expectRule(text, /exact text as UTF-8/i, /no added line break/i);
+  expectRule(text, /replaces an existing file/i, /shell redirect/i);
+  expect(text).toMatch(/replace mode/i);
+  expectRule(text, /--replace <first file> <edited file>/i, /same lock/i);
+  expectRule(text, /first file and the edited file/i, /byte order mark/i);
+  expectRule(text, /prints the changed lines/i, /body-diff/i, /--body-file/i);
+  expectRule(text, /first body is already live/i, /writes nothing/i);
+  expectRule(text, /whitespace-only edit by another writer/i, /store/i);
+  expectRule(text, /writer with no lock can still race/i, /read and a write/i);
+});
+
 // Usefulness: acceptance #2280 — the shared-artifact section names the append form for an
 // append-only edit, so a parent gives the worker the CLI path and keeps the script for other edits.
 test("the shared-artifact rule names the append form", async () => {
@@ -2709,7 +2698,8 @@ test("the shared-artifact rule names the append form", async () => {
   expectRule(section, /Write UTF-8 lines/i, /one empty row where a blank line goes/i);
   expectRule(section, /appends? only missing lines/i, /does not already hold/i);
   expectRule(section, /restores? a missing line/i, /CLI/i);
-  expectRule(section, /not append-only/i, /restore/i);
+  expectRule(section, /non-append edit/i, /replace form/i);
+  expectRule(section, /read-write-read rule/i, /restore/i);
 });
 
 // Usefulness: acceptance #2280 — the shared tracking reference keeps the append form and the restore rules.
@@ -2722,7 +2712,8 @@ test("the shared tracking reference names the append form for a body edit", asyn
   const rule = text.slice(start, text.indexOf("## Sequential identifiers", start));
   expectRule(rule, /append-only edit/i, /append form/i);
   expectRule(rule, /appends? only missing lines/i, /restores? a missing line/i, /CLI/i);
-  expectRule(rule, /not append-only/i, /re-read/i);
+  expectRule(rule, /non-append edit/i, /replace form/i);
+  expectRule(rule, /read-write-read rule/i, /restore/i);
   expectRule(rule, /failed re-read/i, /restore nothing/i, /report/i);
   expect(rule).toContain(
     "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
@@ -2741,19 +2732,22 @@ test("the shared tracking reference names the body-diff command", async () => {
   ).toBeGreaterThanOrEqual(0);
   const rule = text.slice(start, text.indexOf("## Sequential identifiers", start));
   expect(rule).toContain("body-diff");
-  expect(rule).toContain("The worker runs the `body-diff` command before the write.");
+  expect(rule).toContain("It prints the changed lines in body-diff format");
   expect(rule).toContain(
     "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
   );
 });
 
-// Usefulness: issue #2335 — the core instructions name body-diff for an edit that is not append-only.
-test("the core instructions name the body-diff command", async () => {
+// Usefulness: issue #2723 — the core instructions name the read, replace, and append forms for a body edit.
+test("the core instructions name the read and replace forms", async () => {
   const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
   const start = text.indexOf("When two worker prompts of concurrent runs");
   expect(start, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
   const rule = text.slice(start, text.indexOf("## Loop policy", start));
-  expect(rule).toContain("body-diff");
+  expect(rule).toMatch(/read form/i);
+  expect(rule).toMatch(/replace form/i);
+  expect(rule).toMatch(/append form/i);
+  expect(rule).toMatch(/read-write-read path/i);
   expect(rule).toContain(
     "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
   );

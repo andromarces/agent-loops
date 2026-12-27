@@ -32,13 +32,37 @@ async function print(lines) {
 }
 
 /**
- * Compares the two files of the argument vector and prints each changed line in file order, with
+ * Compares two texts as latin1 byte strings and prints each changed line in file order, with
  * removed lines before added lines within one change. After the common first and last lines are
  * trimmed, a span of more than 4096 removed and added lines prints every removed line and then
  * every added line, including equal lines, to bound the diff memory. The output shows a carriage
  * return as `\r`. Apart from the JSON escapes, the printed bytes of a line are the bytes that the
- * file holds. Resolves to 0 only for equal files, 64 for a wrong argument count, and 1 when a
- * file cannot be read or the files differ, also when stdout is closed.
+ * file holds. Resolves to 0 only for equal texts and 1 when they differ, also when stdout is closed.
+ */
+export async function compareBodyTexts(firstText, editedText) {
+  const x = lines(firstText);
+  const y = lines(editedText);
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  let j = 0;
+  while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
+  const removed = x.slice(i, x.length - j);
+  const added = y.slice(i, y.length - j);
+  if (removed.length === 0 && added.length === 0) return 0;
+  // util.diff marks an entry 1 for a removed line, -1 for an added line, and 0 for an equal one.
+  const changes =
+    removed.length + added.length > BODY_DIFF_SPAN_LINE_LIMIT
+      ? [...removed.map((line) => [1, line]), ...added.map((line) => [-1, line])]
+      : diff(removed, added).filter(([code]) => code !== 0);
+  await print(changes.map(([code, line]) => (code === 1 ? "-" : "+") + JSON.stringify(line)));
+  return 1;
+}
+
+/**
+ * Compares the two files of the argument vector and prints each changed line in file order, with
+ * removed lines before added lines within one change. The output shows a carriage return as
+ * `\r`. Resolves to 0 only for equal files, 64 for a wrong argument count, and 1 when a file
+ * cannot be read or the files differ, also when stdout is closed.
  */
 export async function runBodyDiff(argv) {
   if (argv.length !== 2) {
@@ -60,20 +84,5 @@ export async function runBodyDiff(argv) {
     logError(`body-diff cannot read "${edited}": ${err?.message ?? err}`);
     return BODY_DIFF_FAILURE_EXIT;
   }
-  const x = lines(firstText);
-  const y = lines(editedText);
-  let i = 0;
-  while (i < x.length && i < y.length && x[i] === y[i]) i++;
-  let j = 0;
-  while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
-  const removed = x.slice(i, x.length - j);
-  const added = y.slice(i, y.length - j);
-  if (removed.length === 0 && added.length === 0) return 0;
-  // util.diff marks an entry 1 for a removed line, -1 for an added line, and 0 for an equal one.
-  const changes =
-    removed.length + added.length > BODY_DIFF_SPAN_LINE_LIMIT
-      ? [...removed.map((line) => [1, line]), ...added.map((line) => [-1, line])]
-      : diff(removed, added).filter(([code]) => code !== 0);
-  await print(changes.map(([code, line]) => (code === 1 ? "-" : "+") + JSON.stringify(line)));
-  return 1;
+  return compareBodyTexts(firstText, editedText);
 }

@@ -211,7 +211,7 @@ test("the json report rule ends the fence tag line with the tag", () => {
 function workerBodyRuleCopy(prompt) {
   const locked = prompt.indexOf("Run the whole edit of a shared issue");
   if (locked >= 0) {
-    const end = prompt.indexOf("For an edit that is not append-only", locked);
+    const end = prompt.indexOf("Before an edit that is not append-only", locked);
     expect(end, "the worker body-lock rule copy has no end").toBeGreaterThan(locked);
     return prompt.slice(locked, end).replace(/\s+/g, " ");
   }
@@ -235,14 +235,14 @@ function parentBodyRuleCopy(prompt) {
 // forms inside the copy when they render, and the read-write-read fallback with no lock when a
 // default path cannot be quoted in every shell.
 function expectDefaultBodyLockRule(copy, name, forms = bodyLockCommandForms()) {
-  if (forms.append === null || forms.script === null) {
+  if (forms.read === null || forms.replace === null || forms.append === null) {
     expect(copy, `${name} renders no read-write-read fallback`).toMatch(/read-write-read/i);
     expect(copy, `${name} states no lock is taken`).toMatch(/no lock is taken/i);
     expect(copy, `${name} drops the restore`).toMatch(/restores? any item/i);
     expect(copy, `${name} renders a command`).not.toContain("body-lock --repo");
     return;
   }
-  for (const { command } of [...forms.append, ...forms.script]) {
+  for (const { command } of [...forms.read, ...forms.replace, ...forms.append]) {
     expect(copy, `${name} omits ${command}`).toContain(command);
   }
 }
@@ -258,10 +258,13 @@ test("the first-turn worker prompt carries the no-command fallback in its rule c
   const prompt = workerPrompt("do the task", true, null, UNQUOTABLE_WORKER, null, {
     pr: 42,
   });
+  expect(bodyLockCommandForms(UNQUOTABLE_WORKER).read).toBeNull();
+  expect(bodyLockCommandForms(UNQUOTABLE_WORKER).replace).toBeNull();
   expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
   expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), "the first-turn worker copy", {
+    read: null,
+    replace: null,
     append: null,
-    script: null,
   });
   const resumed = workerPrompt("do the task", false, null, UNQUOTABLE_WORKER, null, {
     pr: 42,
@@ -271,7 +274,7 @@ test("the first-turn worker prompt carries the no-command fallback in its rule c
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the script form of this checkout.
+// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the read, replace, and append forms of this checkout.
 test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
   expectDefaultBodyLockRule(
     workerBodyRuleCopy(workerPrompt("do the task", true, null, {}, null, { pr: 42 })),
@@ -294,13 +297,15 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
     cliPath: "/opt/agent-loop/src/cli.mjs",
     platform: "linux",
   });
+  expect(quotable.read).not.toBeNull();
+  expect(quotable.replace).not.toBeNull();
   expect(quotable.append).not.toBeNull();
   const locked = parentBodyRuleCopy(
     initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: quotable }),
   );
   expect(locked).toMatch(/worker prompt/i);
-  expect(locked).toMatch(/body-lock commands/i);
-  expect(locked).toMatch(/append form/i);
+  expect(locked).toMatch(/body-lock read, replace, and append forms/i);
+  expect(locked).toMatch(/same-machine limit/i);
   expect(locked).toMatch(/one body-lock call/i);
   expect(locked).not.toMatch(/read-write-read/i);
   expect(locked).not.toMatch(/no lock is taken/i);
@@ -311,6 +316,8 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
     cliPath: "/opt/agent-loop/100%/src/cli.mjs",
     platform: "linux",
   });
+  expect(unquotable.read).toBeNull();
+  expect(unquotable.replace).toBeNull();
   expect(unquotable.append).toBeNull();
   const fallback = parentBodyRuleCopy(
     initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: unquotable }),
@@ -336,14 +343,14 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
   }
 });
 
-// The append passage of one body-lock rule: from its shell-labelled commands to the next
-// sentence. Each shell form stays whole, so a form that is a substring of another still binds.
-function appendFormsOf(rule) {
-  const lead = "For an append-only edit: ";
+// The shell-labelled commands of one body-lock form, from its label to the next sentence.
+// Each shell form stays whole, so a form that is a substring of another still binds.
+function commandFormsOf(rule, label) {
+  const lead = `${label} form: `;
   const start = rule.indexOf(lead);
-  expect(start, "the rule renders no append passage").toBeGreaterThanOrEqual(0);
-  const end = rule.indexOf(". Write UTF-8 lines,", start);
-  expect(end, "the append passage has no end").toBeGreaterThan(start);
+  expect(start, `the rule renders no ${label} form`).toBeGreaterThanOrEqual(0);
+  const end = rule.indexOf(". ", start);
+  expect(end, `the ${label} form has no end`).toBeGreaterThan(start);
   return rule.slice(start + lead.length, end).split(" ; ");
 }
 
@@ -362,11 +369,21 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   expect(win).toContain("--append-file <path>");
   expect(win).not.toContain("--append <line>");
   expect(win).toMatch(
-    /Write UTF-8 lines, one per row, with one empty row where a blank line goes, to <path> outside the repository/,
+    /Write UTF-8 lines, one per row, with one empty row where a blank line goes\. Write them to <path> outside the repository/,
   );
-  expect(appendFormsOf(win)).toEqual([
-    'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
-    'bash or cmd: "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
+  const winNode =
+    '"C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n>';
+  expect(commandFormsOf(win, "Read")).toEqual([
+    `PowerShell: & ${winNode} --read <file> [--kind issue|pr]`,
+    `bash or cmd: ${winNode} --read <file> [--kind issue|pr]`,
+  ]);
+  expect(commandFormsOf(win, "Replace")).toEqual([
+    `PowerShell: & ${winNode} --replace <first file> <edited file> [--kind issue|pr]`,
+    `bash or cmd: ${winNode} --replace <first file> <edited file> [--kind issue|pr]`,
+  ]);
+  expect(commandFormsOf(win, "Append")).toEqual([
+    `PowerShell: & ${winNode} --append-file <path> [--kind issue|pr]`,
+    `bash or cmd: ${winNode} --append-file <path> [--kind issue|pr]`,
   ]);
   const mac = bodyLockRule({
     execPath: "/private/var/folders/x/node",
@@ -379,10 +396,16 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   expect(mac).toContain("--append-file <path>");
   expect(mac).not.toContain("--append <line>");
   expect(mac).toMatch(
-    /Write UTF-8 lines, one per row, with one empty row where a blank line goes, to <path> outside the repository/,
+    /Write UTF-8 lines, one per row, with one empty row where a blank line goes\. Write them to <path> outside the repository/,
   );
-  expect(appendFormsOf(mac)).toEqual([
-    'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
+  const macNode =
+    '"/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n>';
+  expect(commandFormsOf(mac, "Read")).toEqual([`sh: ${macNode} --read <file> [--kind issue|pr]`]);
+  expect(commandFormsOf(mac, "Replace")).toEqual([
+    `sh: ${macNode} --replace <first file> <edited file> [--kind issue|pr]`,
+  ]);
+  expect(commandFormsOf(mac, "Append")).toEqual([
+    `sh: ${macNode} --append-file <path> [--kind issue|pr]`,
   ]);
 });
 

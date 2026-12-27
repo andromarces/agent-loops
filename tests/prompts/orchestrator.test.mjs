@@ -1085,8 +1085,9 @@ test("only non-review-only prompts tell the parent to close a finding class with
 // Usefulness: verifies the review-only prompt holds none of the worker-only rules and keeps each reworded rule, while work-first, review-first, and no mode hold each worker rule in its own block, so a reverted gate for any one rule fails (issue #2369).
 test("a review-only prompt holds none of the worker-only rules and keeps the reworded rules", () => {
   const lockBody = {
+    read: [{ shell: "bash", command: "node cli body-lock read" }],
+    replace: [{ shell: "bash", command: "node cli body-lock replace" }],
     append: [{ shell: "bash", command: "node cli body-lock append" }],
-    script: [{ shell: "bash", command: "node cli body-lock script" }],
   };
   const render = (mode, extra = {}) =>
     initialPrompt({ task: "T", maxSteps: 10, mode, bodyLock: lockBody, ...extra });
@@ -2228,8 +2229,7 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
     /one body-lock call/i,
     /repository and number/i,
   );
-  expectRule(locked, /worker prompt/i, /body-lock commands/i, /append form/i);
-  expectRule(locked, /read/i, /compare/i, /write/i, /re-read/i, /restore/i);
+  expectRule(locked, /worker prompt/i, /body-lock read, replace, and append forms/i);
   expectRule(locked, /same-machine limit/i);
   expect(locked).not.toMatch(/read-write-read/i);
   expect(locked).not.toMatch(/no lock is taken/i);
@@ -2282,36 +2282,39 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
   }
 });
 
-// Usefulness: verifies the worker preamble carries every body edit step that the headless rule delegates.
-test("the worker prompt carries the body-lock commands and body edit steps", () => {
-  const rawWorker = workerPrompt(
-    "do the task",
-    true,
-    null,
-    {
-      execPath: "/opt/node/bin/node",
-      cliPath: "/opt/agent-loop/src/cli.mjs",
-      platform: "linux",
-    },
-    null,
-    { pr: 42 },
-  );
+// Usefulness: issue #2723 — the rendered worker prompt names the new forms, and the fallback keeps shell steps.
+test("the worker prompt carries the body-lock forms and the fallback edit steps", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  const rawWorker = workerPrompt("do the task", true, null, options, null, { pr: 42 });
   const worker = rawWorker.replace(/\s+/g, " ");
   const sliceStart = rawWorker.indexOf("Run the whole edit of a shared issue");
   expect(sliceStart, "the worker prompt renders no body-lock rule slice").toBeGreaterThanOrEqual(0);
-  const sliceEnd = rawWorker.indexOf("Read a PR or issue body to a file", sliceStart);
+  const sliceEnd = rawWorker.indexOf("Before an edit that is not append-only", sliceStart);
   expect(sliceEnd, "the body-lock rule slice has no end").toBeGreaterThan(sliceStart);
   const ruleSlice = rawWorker.slice(sliceStart, sliceEnd).replace(/\s+/g, " ");
   expect(worker).toContain('"/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-lock --repo');
+  expect(ruleSlice).toContain("--read <file>");
+  expect(ruleSlice).toContain("--replace <first file> <edited file>");
   expect(ruleSlice).toContain("--append-file <path>");
   expect(ruleSlice).not.toContain("--append <line>");
-  expect(worker).toContain("gh pr view <pr> --repo <owner>/<repo> --json body");
-  expect(worker).toContain("wc -c < <file>");
-  expect(worker).toContain("body-diff <first file> <edited file>");
+  expect(worker).not.toContain("gh pr view <pr> --repo <owner>/<repo> --json body");
+  expect(worker).not.toContain("wc -c < <file>");
+  expect(worker).not.toContain("body-diff");
   expect(worker).not.toContain("node -e");
-  expect(worker).toContain("gh pr edit <pr> --repo <owner>/<repo> --body-file <file>");
-  expectRule(worker, /Read the body back to a second file/i, /byte counts/i);
-  expectRule(worker, /restore/i, /first read/i, /re-read/i);
+  const fallback = workerPrompt("do the task", true, null, { cliPath: 'C:/bad"cli.mjs' }, null, {
+    pr: 42,
+  }).replace(/\s+/g, " ");
+  expect(fallback).toContain("gh pr view <pr> --repo <owner>/<repo> --json body");
+  expect(fallback).toContain("wc -c < <file>");
+  expect(fallback).toContain("body-diff");
+  expect(fallback).not.toContain("node -e");
+  expect(fallback).toContain("gh pr edit <pr> --repo <owner>/<repo> --body-file <file>");
+  expectRule(fallback, /Read the body back to a second file/i, /byte counts/i);
+  expectRule(fallback, /restore/i, /first read/i, /re-read/i);
 });
 
 // Usefulness: verifies a run that declares its PR is told the runtime supplies
@@ -2340,13 +2343,20 @@ test("a declared PR states that the runtime supplies the required-check status",
 // Usefulness: verifies requirement "the worker prompt states the body diff check before the write, line endings included" (issue #2099): this route needs its own rule.
 test("the worker prompt puts the body diff check before the write", () => {
   const prompt = workerPrompt("do the task", true, null, {}, null, { pr: 42 }).replace(/\s+/g, " ");
-  expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
-  expectRule(prompt, /line endings included/i, /before the write/i);
-  expectRule(prompt, /only the target lines differ/i, /before the write/i);
-  expectNoNegation(prompt, /first read/i);
-  expectNoNegation(prompt, /only the target lines differ/i);
-  expect(prompt).toContain("body-diff");
+  expectRule(prompt, /printed lines/i, /before the command writes/i);
+  expectRule(prompt, /only the target lines/i, /edited file/i);
+  expect(prompt).not.toContain("body-diff");
   expect(prompt).not.toContain("node -e");
+  const fallback = workerPrompt("do the task", true, null, { cliPath: 'C:/bad"cli.mjs' }, null, {
+    pr: 42,
+  }).replace(/\s+/g, " ");
+  expectRule(fallback, /before the write/i, /first read/i, /edited file/i);
+  expectRule(fallback, /line endings included/i, /before the write/i);
+  expectRule(fallback, /only the target lines differ/i, /before the write/i);
+  expectNoNegation(fallback, /first read/i);
+  expectNoNegation(fallback, /only the target lines differ/i);
+  expect(fallback).toContain("body-diff");
+  expect(fallback).not.toContain("node -e");
 });
 
 // Usefulness: verifies a gate-only run states the supplied status for the gated PR,
@@ -3610,7 +3620,7 @@ test("initialPrompt holds no worker shell command", () => {
   const start = prompt.indexOf(startMarker);
   expect(start).toBeGreaterThanOrEqual(0);
   const rule = prompt.slice(start).split("\n- ")[1];
-  expectRule(rule, /worker prompt/i, /body-lock commands/i);
+  expectRule(rule, /worker prompt/i, /body-lock read, replace, and append forms/i);
 });
 
 // Usefulness: a timeout result keeps the result payload bytes and adds no line without a switch,

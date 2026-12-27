@@ -138,9 +138,9 @@ export function waitChecksCommand({
 }
 
 // The shared-body edit rule of the headless prompt. The rule matches the worker prompt's locked or
-// no-lock branch and carries no shell command (ADR 0208, ADR 0238, ADR 0257).
+// no-lock branch and carries no shell command (ADR 0208, ADR 0238, ADR 0257, ADR 0388).
 function sharedBodyEditBlock(bodyLock) {
-  if (bodyLock?.append == null || bodyLock?.script == null) {
+  if (bodyLock?.read == null || bodyLock?.replace == null || bodyLock?.append == null) {
     return [
       "- A worker that edits the body of a shared issue or pull request runs the edit as a read-write-read.",
       "  - This run cannot render the body-lock command for its paths, so no lock is taken.",
@@ -150,9 +150,8 @@ function sharedBodyEditBlock(bodyLock) {
   }
   return [
     "- A worker that edits the body of a shared issue or pull request runs the edit inside one body-lock call for that repository and number.",
-    "  - The worker prompt carries the body-lock commands and the append form.",
-    "  - It also carries the read, compare, write, re-read, and restore steps.",
-    "  - Put that rule in the worker prompt, and keep the restore and the same-machine limit.",
+    "  - The worker prompt carries the body-lock read, replace, and append forms.",
+    "  - Put that rule in the worker prompt, and keep the same-machine limit.",
   ].join("\n");
 }
 
