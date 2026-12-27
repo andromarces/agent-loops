@@ -1,6 +1,12 @@
+import { lstat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
+import { logWarn } from "../lib/log.mjs";
+import { recordRunWarning } from "../lib/run-warnings.mjs";
 import { withTurnTmpdir } from "../lib/turn-tmpdir.mjs";
+import { findCodexRollout, rolloutCompactedThisTurn } from "./compaction.mjs";
 import {
   asSessionId,
   assertResumedSession,
@@ -121,6 +127,36 @@ function failureMessage(err, events, timeout) {
   });
 }
 
+const codexHome = (env) => env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex");
+
+function warnRolloutReadFailure(state) {
+  if (state.codexRolloutWarning === true) return;
+  state.codexRolloutWarning = true;
+  const message = "codex: the rollout file could not be read, so compaction is not detected";
+  logWarn(message);
+  recordRunWarning(message);
+}
+
+async function detectCodexCompaction(state, { env, threadId, turnStartedAt, startOffset }) {
+  if (!threadId) return;
+  let path = null;
+  try {
+    path = await findCodexRollout(codexHome(env), threadId);
+  } catch {
+    path = null;
+  }
+  if (path === null) {
+    warnRolloutReadFailure(state);
+    return;
+  }
+  try {
+    const compacted = await rolloutCompactedThisTurn({ path, turnStartedAt, startOffset });
+    if (compacted) state.conversationCompacted = true;
+  } catch {
+    warnRolloutReadFailure(state);
+  }
+}
+
 /**
  * Runs one Codex turn in a private temporary directory when creation succeeds. A failed creation
  * warns and the turn uses the inherited temporary directory. The runtime removes the private
@@ -130,6 +166,19 @@ function failureMessage(err, events, timeout) {
  */
 export async function runCodex(state, prompt, options = {}) {
   const { readOnly, sandbox, onTurnTmpdir } = options;
+  const turnStartedAt = Date.now();
+  let preOffset = 0;
+  if (state.sessionId) {
+    try {
+      const path = await findCodexRollout(codexHome(options.env), state.sessionId);
+      if (path !== null) {
+        const info = await lstat(path);
+        if (info.isFile()) preOffset = info.size;
+      }
+    } catch {
+      preOffset = 0;
+    }
+  }
   const configArgs = [];
 
   // `sandbox` is the reviewer-only mode input (ADR 0038): `none`, `read-only`, or `workspace-write`.
@@ -188,6 +237,12 @@ export async function runCodex(state, prompt, options = {}) {
     const failedEvents = parseJsonLines(err?.stdout ?? "");
     const started = failedEvents.find((event) => event?.type === "thread.started");
     keepFailedSessionId(state, started?.thread_id);
+    await detectCodexCompaction(state, {
+      env: options.env,
+      threadId: asSessionId(started?.thread_id) ?? asSessionId(state.sessionId),
+      turnStartedAt,
+      startOffset: preOffset,
+    });
     if (!(err instanceof Error)) {
       throw err;
     }
@@ -216,6 +271,12 @@ export async function runCodex(state, prompt, options = {}) {
 
   state.sessionId = returnedId;
   setMainLoopUsage(state, events.find((event) => event.type === "turn.completed")?.usage);
+  await detectCodexCompaction(state, {
+    env: options.env,
+    threadId: returnedId,
+    turnStartedAt,
+    startOffset: preOffset,
+  });
 
   const messages = events
     .filter((event) => event.type === "item.completed" && event.item?.type === "agent_message")

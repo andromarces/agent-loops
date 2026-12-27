@@ -11,6 +11,7 @@ import {
 } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
+import { claudeSessionCompactedSince } from "./compaction.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
@@ -148,6 +149,16 @@ async function ownsSession(id, cwd, role) {
   return false;
 }
 
+const compactBoundary = (event, sessionId) =>
+  isJsonObject(event) &&
+  event.type === "system" &&
+  event.subtype === "compact_boundary" &&
+  asSessionId(event.session_id ?? event.sessionId) === sessionId &&
+  (event.parent_tool_use_id === undefined || event.parent_tool_use_id === null) &&
+  event.isSidechain !== true;
+
+const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+
 /**
  * Runs one Claude turn. A first turn pre-assigns its session id and reports it through
  * `options.onSessionAssigned` before the CLI starts, so a dispatcher can persist the id ahead of a
@@ -160,6 +171,7 @@ async function ownsSession(id, cwd, role) {
  */
 export async function runClaude(state, prompt, options = {}) {
   const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell, noBrowser } = options;
+  const turnStartedAt = Date.now();
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
   const requestedSessionId = state.sessionId;
@@ -256,6 +268,21 @@ export async function runClaude(state, prompt, options = {}) {
         logWarn(`Claude Code: could not clear the rejected session id: ${writeError?.message}`);
       }
     }
+    const failedEvents = Array.isArray(failed)
+      ? failed
+      : failed && typeof failed === "object"
+        ? [failed]
+        : parseJsonObjects(typeof err?.stdout === "string" ? err.stdout : "");
+    if (state.sessionId && failedEvents.some((event) => compactBoundary(event, state.sessionId))) {
+      state.conversationCompacted = true;
+    } else if (!err?.stdout && state.sessionId) {
+      const compacted = await claudeSessionCompactedSince({
+        configDir: claudeConfigDir(),
+        sessionId: state.sessionId,
+        turnStartedAt,
+      });
+      if (compacted) state.conversationCompacted = true;
+    }
     flagMissingSession(err, requestedSessionId, missingSession);
     flagCapacityFailure(err, err?.stdout);
     throw err;
@@ -285,6 +312,11 @@ export async function runClaude(state, prompt, options = {}) {
 
   state.sessionId = sessionId;
   delete state.sessionUnconfirmed;
+  if (
+    (Array.isArray(parsed) ? parsed : [parsed]).some((event) => compactBoundary(event, sessionId))
+  ) {
+    state.conversationCompacted = true;
+  }
   setUsage(state, resultEvent, parsed);
 
   return reportText(resultEvent?.result ?? "");

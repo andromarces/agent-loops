@@ -179,3 +179,28 @@ test("a record with an invalid prompt byte sum is refused", async () => {
     warn.mockRestore();
   }
 });
+// Usefulness: verifies the orchestrator compaction mark persists in the session record with boolean validation.
+test("a session record carries the orchestrator compaction mark and refuses a non-boolean", async () => {
+  const bound = () => ({ digest: "a".repeat(64), cwd: dir, runNonce: NONCE });
+  await writeSessionRecord(transcript, fields({ compactedInstructionsPending: true }));
+  expect(await readSessionRecord(transcript, bound())).toEqual({
+    role: "reviewer",
+    sessionId: ID,
+    compactedInstructionsPending: true,
+  });
+  const path = await sessionRecordPath(transcript);
+  const record = JSON.parse(await readFile(path, "utf8"));
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const value of ['"yes"', "1", "null"]) {
+      await writeFile(
+        path,
+        `${JSON.stringify(record).slice(0, -1)},"compactedInstructionsPending":${value}}`,
+      );
+      expect(await readSessionRecord(transcript, bound()), value).toBeNull();
+      expect(warn.mock.lastCall.join(" "), value).toContain("has an unexpected shape");
+    }
+  } finally {
+    warn.mockRestore();
+  }
+});

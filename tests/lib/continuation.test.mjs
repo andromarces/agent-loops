@@ -1620,3 +1620,37 @@ test.each(["conclusion", "blockers", "deferred"])(
     expect(latestWorkerReportFromTranscript(record)).toBeNull();
   },
 );
+// Usefulness: the orchestrator compaction mark restores with its session id, so the continued run refreshes its instructions.
+test("restoreSessions keeps the orchestrator compaction mark with its session id", () => {
+  const next = roles();
+  const earlier = transcript();
+  earlier.roles.orchestrator.compactedInstructionsPending = true;
+  restoreSessions(next, earlier, CWD);
+  expect(next.orchestrator.compactedInstructionsPending).toBe(true);
+
+  const noId = roles();
+  const earlierNoId = transcript();
+  earlierNoId.roles.orchestrator.sessionId = null;
+  earlierNoId.roles.orchestrator.compactedInstructionsPending = true;
+  restoreSessions(noId, earlierNoId, CWD);
+  expect(noId.orchestrator.compactedInstructionsPending).toBeUndefined();
+});
+
+// Usefulness: the compaction mark of a worker pending full rules restores the full rules on continuation.
+test("restoreSessions keeps the worker pending rules after a compaction", () => {
+  const next = roles();
+  const earlier = transcript();
+  earlier.roles.worker.pendingFullRules = true;
+  earlier.roles.worker.taskSentTo = "w-1";
+  delete earlier.roles.worker.taskSentTo;
+  restoreSessions(next, earlier, CWD);
+  expect(next.worker.pendingFullRules).toBe(true);
+  expect(next.worker.taskSentTo).toBeUndefined();
+});
+
+// Usefulness: a continuation refuses a compaction mark that is not a boolean.
+test("readContinuation rejects a compaction instructions mark that is not a boolean", async () => {
+  const bad = transcript();
+  bad.roles.orchestrator.compactedInstructionsPending = "yes";
+  await expect(readJson(bad)).rejects.toThrow("invalid orchestrator role");
+});

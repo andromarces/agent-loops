@@ -1,4 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { runCodex } from "../../src/agents/codex.mjs";
 import { ExecError, exec } from "../../src/lib/exec.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
@@ -935,4 +937,134 @@ test.each([
   const caught = await runCodex(state, "p", { cwd: "/dir" }).catch((e) => e);
 
   expect(caught.errorKind).toBe("context-limit");
+});
+const OK_EVENTS_AT = (threadId) =>
+  [
+    { type: "thread.started", thread_id: threadId },
+    { type: "item.completed", item: { type: "agent_message", text: "done" } },
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+
+const rolloutFile = (threadId, extra = "") =>
+  join(
+    process.env.CODEX_HOME,
+    "sessions",
+    "2026",
+    "12",
+    "28",
+    `rollout-2026-12-28T00-00-00-${threadId}${extra}.jsonl`,
+  );
+
+async function writeRollout(path, lines) {
+  await mkdir(join(path, ".."), { recursive: true });
+  await writeFile(path, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+}
+
+// Usefulness: a compacted record written during the turn sets the compaction signal.
+test("codex detects a compacted rollout record from this turn", async () => {
+  const id = "th-compact";
+  vi.mocked(exec).mockImplementationOnce(async () => {
+    await writeRollout(rolloutFile(id), [
+      { type: "session_meta", timestamp: new Date().toISOString() },
+      { type: "compacted", timestamp: new Date().toISOString() },
+    ]);
+    return { stdout: OK_EVENTS_AT(id), stderr: "" };
+  });
+
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir" });
+
+  expect(state.sessionId).toBe(id);
+  expect(state.conversationCompacted).toBe(true);
+});
+
+// Usefulness: an old compacted record of a resumed thread does not count again.
+test("codex ignores a compacted rollout record from an earlier turn", async () => {
+  const id = "th-old-record";
+  const path = rolloutFile(id);
+  await writeRollout(path, [
+    { type: "session_meta", timestamp: "2000-01-01T00:00:00.000Z" },
+    { type: "compacted", timestamp: "2000-01-01T00:00:01.000Z" },
+  ]);
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+
+  const state = { kind: "codex", sessionId: id, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir" });
+
+  expect(state.conversationCompacted).toBeUndefined();
+});
+
+// Usefulness: a compacted record in another thread's rollout file does not count for the role.
+test("codex ignores a compacted record in a subagent rollout file", async () => {
+  const id = "th-role-file";
+  const sub = "th-subagent-file";
+  await writeRollout(rolloutFile(id), [{ type: "session_meta" }]);
+  await writeRollout(rolloutFile(sub), [
+    { type: "compacted", timestamp: new Date().toISOString() },
+  ]);
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir" });
+
+  expect(state.conversationCompacted).toBeUndefined();
+});
+
+// Usefulness: a missing rollout file logs one warning for the run and never fails a turn.
+test("codex logs one warning when the rollout file is missing across turns", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const id = "th-no-file";
+    vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+    vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+    const state = { kind: "codex", sessionId: null, model: null, effort: null };
+    await expect(runCodex(state, "p", { cwd: "/dir" })).resolves.toBe("done");
+    await expect(runCodex(state, "p", { cwd: "/dir" })).resolves.toBe("done");
+    const warnings = warn.mock.calls.filter(([line]) => String(line).includes("rollout file"));
+    expect(warnings).toHaveLength(1);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: an unreadable rollout path logs one warning for the run and counts as no compaction.
+test("codex logs one warning when the rollout path is not a readable file", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const id = "th-unreadable";
+    const path = rolloutFile(id);
+    await mkdir(path, { recursive: true });
+    vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+    vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+    const state = { kind: "codex", sessionId: null, model: null, effort: null };
+    await expect(runCodex(state, "p", { cwd: "/dir" })).resolves.toBe("done");
+    await expect(runCodex(state, "p", { cwd: "/dir" })).resolves.toBe("done");
+    const warnings = warn.mock.calls.filter(([line]) => String(line).includes("rollout file"));
+    expect(warnings).toHaveLength(1);
+    expect(state.conversationCompacted).toBeUndefined();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: a malformed rollout line is skipped and a later compacted line still counts.
+test("codex skips a malformed rollout line and still detects compaction", async () => {
+  const id = "th-malformed";
+  vi.mocked(exec).mockImplementationOnce(async () => {
+    const path = rolloutFile(id);
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(
+      path,
+      "not json\n" +
+        JSON.stringify({ type: "compacted", timestamp: new Date().toISOString() }) +
+        "\n",
+    );
+    return { stdout: OK_EVENTS_AT(id), stderr: "" };
+  });
+
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+  await expect(runCodex(state, "p", { cwd: "/dir" })).resolves.toBe("done");
+
+  expect(state.conversationCompacted).toBe(true);
 });

@@ -1,0 +1,301 @@
+import { afterEach, expect, test, vi } from "vite-plus/test";
+
+// Answers `git` from memory, so each case runs the real snapshot code without starting a git process.
+const gitDouble = vi.hoisted(() => ({ answer: null }));
+vi.mock("execa", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    execa: (command, args, options) =>
+      gitDouble.answer
+        ? gitDouble.answer(command, args, options)
+        : real.execa(command, args, options),
+  };
+});
+
+import { runChild } from "../src/child-turn.mjs";
+import { runLoop } from "../src/runtime.mjs";
+import { scripted } from "./agent-doubles.mjs";
+import { removePath } from "./fs-helpers.mjs";
+import { cleanRepoGit, createCleanRepoDir } from "./git-helpers.mjs";
+import { gateRoles, SUMMARY } from "./run-fixtures.mjs";
+
+const report = (extra = {}) =>
+  `\`\`\`agent-loop-report\n${JSON.stringify({ conclusion: "done", why: "ok", blockers: "none", ...extra })}\n\`\`\``;
+const WORKER_REPORT = report();
+const REVIEWER_REPORT = report({ checks: "none", verdict: "accept" });
+const WORKER_FULL = "You are the implementation agent (worker)";
+const REVIEWER_FULL = "Review scope, in addition to the task below:";
+const DELTA_LINE = "The first-turn rules still hold.";
+const TASK = "Task A";
+
+let repo;
+afterEach(async () => {
+  gitDouble.answer = null;
+  if (repo) await removePath(repo);
+  repo = null;
+});
+
+async function newRepo() {
+  repo = await createCleanRepoDir();
+  gitDouble.answer = cleanRepoGit;
+  return repo;
+}
+
+async function runChildTurn(agent, role, roleName, events = []) {
+  return runChild({
+    agents: { fake: agent },
+    role,
+    roleName,
+    prompt: "do the work",
+    cwd: repo,
+    task: TASK,
+    onEvent: (event) => events.push(event),
+  });
+}
+
+// Usefulness: compaction makes the next worker turn carry the full rules and init task, then the next return to a delta, with no preamble turn.
+test("a compacted worker turn refills the next turn, with no preamble turn", async () => {
+  await newRepo();
+  const prompts = [];
+  const agent = {
+    async run(state, prompt) {
+      prompts.push(prompt);
+      if (prompts.length === 1) state.conversationCompacted = true;
+      return WORKER_REPORT;
+    },
+  };
+  const role = { kind: "fake", sessionId: "s1", taskSentTo: "s1" };
+  const events = [];
+  const first = await runChildTurn(agent, role, "worker", events);
+  expect(first.status).toBe("ok");
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain(DELTA_LINE);
+  expect(role.pendingFullRules).toBe(true);
+  expect(role.taskSentTo).toBeUndefined();
+  expect(role.conversationReplaced).toBeUndefined();
+  expect(
+    events.filter((event) => event.type === "invocation" && event.role === "worker")[0],
+  ).toMatchObject({ conversationCompacted: true });
+
+  const second = await runChildTurn(agent, role, "worker", events);
+  expect(second.status).toBe("ok");
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain(WORKER_FULL);
+  expect(prompts[1]).toContain("Init task:");
+  expect(prompts[1]).toContain(TASK);
+
+  await runChildTurn(agent, role, "worker", events);
+  expect(prompts).toHaveLength(3);
+  expect(prompts[2]).toContain(DELTA_LINE);
+  expect(prompts[2]).not.toContain(WORKER_FULL);
+  expect(prompts[2]).not.toContain(TASK);
+});
+
+// Usefulness: compaction makes the next reviewer turn carry the full rules and init task, with no task-only turn, and the verdict stands.
+test("a compacted reviewer turn refills the next turn and keeps its verdict", async () => {
+  await newRepo();
+  const prompts = [];
+  const agent = {
+    async run(state, prompt) {
+      prompts.push(prompt);
+      if (prompts.length === 1) state.conversationCompacted = true;
+      return REVIEWER_REPORT;
+    },
+  };
+  const role = { kind: "fake", sessionId: "s1", taskSentTo: "s1" };
+  const first = await runChildTurn(agent, role, "reviewer");
+  expect(first.status).toBe("ok");
+  expect(first.verdict).toBe("accept");
+  expect(prompts).toHaveLength(1);
+  expect(role.conversationReplaced).toBeUndefined();
+  expect(role.taskSentTo).toBeUndefined();
+
+  const second = await runChildTurn(agent, role, "reviewer");
+  expect(second.status).toBe("ok");
+  expect(second.verdict).toBe("accept");
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain(REVIEWER_FULL);
+  expect(prompts[1]).toContain("Init task:");
+  expect(prompts[1]).toContain(TASK);
+
+  await runChildTurn(agent, role, "reviewer");
+  expect(prompts).toHaveLength(3);
+  expect(prompts[2]).toContain(DELTA_LINE);
+  expect(prompts[2]).not.toContain(REVIEWER_FULL);
+  expect(prompts[2]).not.toContain(TASK);
+});
+
+// Usefulness: a compaction inside a full-rule turn keeps the full rules and task pending, because the summary can drop them.
+test("a compaction inside a full-rules turn keeps the next turn full with the task", async () => {
+  await newRepo();
+  const prompts = [];
+  const agent = {
+    async run(state, prompt) {
+      prompts.push(prompt);
+      state.sessionId ??= "s1";
+      if (prompts.length === 1) state.conversationCompacted = true;
+      return WORKER_REPORT;
+    },
+  };
+  const role = { kind: "fake", sessionId: null };
+  expect((await runChildTurn(agent, role, "worker")).status).toBe("ok");
+  expect(prompts[0]).toContain(WORKER_FULL);
+  expect(prompts[0]).toContain("Init task:");
+  expect(role.pendingFullRules).toBe(true);
+  expect((await runChildTurn(agent, role, "worker")).status).toBe("ok");
+  expect(prompts[1]).toContain(WORKER_FULL);
+  expect(prompts[1]).toContain("Init task:");
+  expect((await runChildTurn(agent, role, "worker")).status).toBe("ok");
+  expect(prompts[2]).toContain(DELTA_LINE);
+  expect(prompts[2]).not.toContain(WORKER_FULL);
+});
+
+// Usefulness: a compaction in a failed turn still sets the full rules and task for the next turn.
+test("a compaction in a failed turn sets the next turn full with the task", async () => {
+  await newRepo();
+  const prompts = [];
+  const agent = {
+    async run(state, prompt) {
+      prompts.push(prompt);
+      if (prompts.length === 1) {
+        state.conversationCompacted = true;
+        throw new Error("failed after compaction");
+      }
+      return WORKER_REPORT;
+    },
+  };
+  const role = { kind: "fake", sessionId: "s1", taskSentTo: "s1" };
+  const failed = await runChildTurn(agent, role, "worker");
+  expect(failed.status).toBe("error");
+  expect(role.pendingFullRules).toBe(true);
+  expect(role.taskSentTo).toBeUndefined();
+  expect(role.conversationReplaced).toBeUndefined();
+  expect((await runChildTurn(agent, role, "worker")).status).toBe("ok");
+  expect(prompts[1]).toContain(WORKER_FULL);
+  expect(prompts[1]).toContain("Init task:");
+  expect(prompts[1]).toContain(TASK);
+});
+
+const INSTRUCTIONS_MARKER = "You are the orchestrator in an automated multi-agent coding loop.";
+
+const finishAction = JSON.stringify({ action: "finish", summary: SUMMARY });
+
+// Usefulness: a compacted headless orchestrator receives its instructions and task again with a compaction sentence, then no repeat.
+test("a compacted orchestrator turn refills the next prompt, with no repeat after it", async () => {
+  await newRepo();
+  const prompts = [];
+  const replier = (state, prompt) => {
+    prompts.push(prompt);
+    if (prompts.length === 1) {
+      state.conversationCompacted = true;
+      return JSON.stringify({ action: "run_worker", prompt: "work" });
+    }
+    if (prompts.length === 2) return JSON.stringify({ action: "run_worker", prompt: "work more" });
+    return finishAction;
+  };
+  const orch = scripted([replier, replier, replier]);
+  const worker = scripted([WORKER_REPORT, WORKER_REPORT]);
+  const result = await runLoop({
+    task: TASK,
+    cwd: repo,
+    maxSteps: 3,
+    timeout: 11,
+    roles: gateRoles(),
+    agents: { orch, work: worker, rev: scripted([]) },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(prompts).toHaveLength(3);
+  expect(prompts[1]).toContain(INSTRUCTIONS_MARKER);
+  expect(prompts[1]).toContain(TASK);
+  expect(prompts[1]).toContain("The conversation was compacted.");
+  expect(prompts[1]).not.toContain("earlier turns are lost");
+  expect(prompts[2]).not.toContain(INSTRUCTIONS_MARKER);
+});
+
+// Usefulness: a compaction during a repair turn makes the next prompt carry the instructions again.
+test("a compaction in an orchestrator repair turn carries the instructions on the next repair prompt", async () => {
+  await newRepo();
+  const prompts = [];
+  const orch = {
+    async run(state, prompt) {
+      prompts.push(prompt);
+      if (prompts.length === 1) {
+        state.conversationCompacted = true;
+        return "not json";
+      }
+      return finishAction;
+    },
+  };
+  const result = await runLoop({
+    task: TASK,
+    cwd: repo,
+    maxSteps: 1,
+    timeout: 11,
+    roles: gateRoles(),
+    agents: { orch, work: scripted([]), rev: scripted([]) },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain(INSTRUCTIONS_MARKER);
+  expect(prompts[1]).toContain("The conversation was compacted.");
+  expect(prompts[1]).not.toContain("earlier turns are lost");
+});
+
+// Usefulness: a continuation whose first prompt is the instructions adds the compaction sentence with no second copy.
+test("an orchestrator continuation with a compaction mark adds no second instructions copy", async () => {
+  await newRepo();
+  const prompts = [];
+  const orch = scripted([
+    (state, prompt) => {
+      prompts.push(prompt);
+      return finishAction;
+    },
+  ]);
+  const roles = gateRoles();
+  roles.orchestrator.sessionId = "orch-session";
+  roles.orchestrator.compactedInstructionsPending = true;
+  const result = await runLoop({
+    task: TASK,
+    cwd: repo,
+    maxSteps: 1,
+    timeout: 11,
+    roles,
+    agents: { orch, work: scripted([]), rev: scripted([]) },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0].split(INSTRUCTIONS_MARKER)).toHaveLength(2);
+  expect(prompts[0]).toContain("The conversation was compacted.");
+  expect(prompts[0]).not.toContain("earlier turns are lost");
+  expect(roles.orchestrator.compactedInstructionsPending).toBeUndefined();
+});
+
+// Usefulness: when both orchestrator marks exist, the replacement text wins and clears both after delivery.
+test("a replaced orchestrator conversation wins over a compaction mark", async () => {
+  await newRepo();
+  const prompts = [];
+  const orch = scripted([
+    (state, prompt) => {
+      prompts.push(prompt);
+      return finishAction;
+    },
+  ]);
+  const roles = gateRoles();
+  roles.orchestrator.sessionId = "orch-session";
+  roles.orchestrator.conversationReplaced = true;
+  roles.orchestrator.compactedInstructionsPending = true;
+  const result = await runLoop({
+    task: TASK,
+    cwd: repo,
+    maxSteps: 1,
+    timeout: 11,
+    roles,
+    agents: { orch, work: scripted([]), rev: scripted([]) },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(prompts[0]).toContain(INSTRUCTIONS_MARKER);
+  expect(prompts[0]).not.toContain("The conversation was compacted.");
+  expect(roles.orchestrator.conversationReplaced).toBeUndefined();
+  expect(roles.orchestrator.compactedInstructionsPending).toBeUndefined();
+});

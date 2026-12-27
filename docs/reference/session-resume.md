@@ -26,9 +26,17 @@ The next write, at the latest the write at exit, records what the adapter decide
 
 The mutation check of an orchestrator or reviewer turn covers the whole Git work tree (the repository root, not only `--cwd`) and has no exemption. A transcript inside that tree therefore cannot be written during those turns. For those two turns the loop writes a session record outside the tree, `<tmpdir>/agent-loops/session-records/<key>.json`. For a transcript inside the tree, the loop also writes the transcript once before the first turn. That write adds `runNonce`, a random UUID of the run.
 
-The record holds `version` (always 1), `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, `sessionUnconfirmed` (always `true`), `pendingFullRules` when the full rules are pending, and `sessionPromptBytes`, the prompt byte sum of that session, when the loop has a valid sum. `transcriptSha256` is the digest of the transcript file that the loop wrote last. The record holds no task text. `--continue-from` ignores a record unless five tests pass. The record is a small regular file of the current user.
+The record holds `version` (always 1), `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, and `sessionUnconfirmed` (always `true`).
+It holds `pendingFullRules` when full rules are pending, `compactedInstructionsPending` when the orchestrator needs instructions after compaction, and `sessionPromptBytes` when the loop has a valid sum.
+`transcriptSha256` is the digest of the transcript file that the loop wrote last.
+The record holds no task text and is a small regular file of the current user.
+A valid record binds to this transcript, work tree, run, and digest; five tests apply.
 
-It has only those fields, with `pendingFullRules` optional and boolean, and `sessionPromptBytes` optional and a non-negative safe integer. The id and the nonce are UUID strings, and no other type passes. It names this transcript and work tree. Its `runNonce` equals the one in the transcript. Its digest equals the digest of the transcript now.
+It has only those fields.
+`pendingFullRules` and `compactedInstructionsPending` are optional booleans.
+`sessionPromptBytes` is an optional non-negative safe integer.
+The id and the nonce are UUID strings, and no other type passes.
+The record names this transcript and work tree, the `runNonce` in the transcript, and the current digest.
 
 Every later transcript write removes the record and makes an older one stale. A valid record gives a Claude role that has no id the recorded id, the unconfirmed mark, the pending full-rules mark when it is true, and the prompt byte sum when the record holds one. The ownership check then always runs before the id resumes (ADR 0027).
 
@@ -60,7 +68,23 @@ A Claude resume of an unconfirmed id needs a session file that this work tree an
 
 The adapter stores the valid id the result carries. When that id differs from the resumed one, with or without the stderr text, the adapter logs a warning. It also marks the state `conversationReplaced`. A resumed turn carries no preamble.
 
-Resumed worker and reviewer turns send a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). A first turn, a replaced conversation, and a missing session get the full rule set. The runtime keeps the pending full rules until a full turn succeeds. A repair turn and a failed or canceled child turn keep that state, and a canceled turn counts the init task delivered only when its prompt reached the adapter call in a session with a known id. A saved-prompt signal is the exception: it counts a carried task delivered, and in the same session it clears the pending full rules. Only the Copilot adapter sends that signal, and only on a turn that resumed no session.
+Resumed worker and reviewer turns send a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)).
+A first turn, a replaced conversation, a missing session, and a compacted conversation get the full rule set.
+A compaction keeps the session and marks pending full rules and the init task for that conversation.
+It starts no preamble-only turn, no task-only turn, and no rerun.
+
+The runtime keeps pending full rules until a full turn succeeds.
+A repair turn and a failed or canceled child turn keep that state.
+A cancel counts the init task delivered only when its prompt reached the adapter call in a session with a known id.
+A saved-prompt signal counts a carried task delivered and clears pending full rules in the same session.
+Only the Copilot adapter sends that signal, and only on a turn that resumed no session.
+A compaction wins over the saved-prompt clear and over a task record of the same call.
+
+A CLI compaction keeps the session id and reports a signal per adapter.
+Claude Code reports a `compact_boundary` system event of the role session; another session id, a parent tool use, or a sidechain mark does not count.
+A timed-out Claude turn with empty stdout reads the saved session file for a boundary since turn start, up to 32 MiB.
+Codex reads the rollout file of the exact thread id for a `compacted` record of this turn.
+OpenCode reads a `compaction` message of this turn from the session export.
 
 The worker role record also keeps `bodyEditRulesPending` when a full turn renders with the body-edit gate closed ([ADR 0270](https://github.com/andromarces/agent-loops/blob/main/adr/0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)). Each resumed turn with the mark set and the gate open carries the body-edit rules in its delta, and the first such child turn that ends `ok` clears the mark. A failed or canceled child turn that keeps its session id keeps the mark, so the rules repeat; a role with no session id has no mark. A cancel that arrives after the child turn ended `ok`, such as during the dispatcher open-PR read, does not restore it. Clearing or replacing the session clears the mark, and the next full turn decides again. `--continue-from` validates the mark as a boolean and restores it only with its session id.
 
@@ -80,9 +104,19 @@ A worker turn canceled after the replacement ends as canceled. This includes a c
 
 An orchestrator role keeps the mark after a cancel or another failure only when it holds a session id whose conversation has not received the replacement text. A call delivers its text when the adapter returns. A plain prompt that another conversation answered is not the replacement text, unless the resumed conversation was known to be new before the call. After a call that lands in another conversation, `sessionPromptBytes` holds the prompt of that call, and each further call in that conversation adds its prompt.
 
-A canceled reviewer turn sets `conversationReplaced` when `pendingFullRules` is still set. A cancel during the reads after a plain failed call is the exception: it does not set or restore the mark. While `pendingFullRules` is set, the next reviewer turn sends the full rule set.
+An orchestrator role also keeps `compactedInstructionsPending` after a compaction, distinct from `conversationReplaced`.
+The next prompt of any kind carries the instructions, the sentence `The conversation was compacted.`, and the prompt.
+That text names no lost earlier turns.
+The mark clears when that text was delivered with no new compaction.
+A continuation whose first prompt already holds the instructions adds no second copy.
+When both marks exist, the replacement text wins.
 
-The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. A worker preamble leaves out the `Init task:` block when `taskSentTo` names the session it resumes. A canceled turn that carried the task counts as delivered only when its prompt reached the adapter call in a session with a known id. A turn refused before that call records no delivery, with or without a later cancel.
+A canceled reviewer turn sets `conversationReplaced` when `pendingFullRules` is still set from a replaced conversation.
+A compaction alone keeps `pendingFullRules` without that mark.
+A cancel during the reads after a plain failed call is the exception: it does not set or restore the mark.
+While `pendingFullRules` is set, the next reviewer turn sends the full rule set.
+
+The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. A worker preamble leaves out the `Init task:` block when `taskSentTo` names the session it resumes. A canceled turn that carried the task counts as delivered only when its prompt reached the adapter call in a session with a known id. A turn refused before that call records no delivery, with or without a later cancel. A compaction clears `taskSentTo` for the same session, so the next full turn carries the init task again.
 
 If the CLI dropped a prompt that counts as delivered, the conversation can miss the task. A cancel in the reviewer task-only turn follows the same rule. The cancel gives no verdict, so a run that ends first has no accepted verdict from that conversation. The replacement mark is stored in the run state of `role dispatch` and in the `--transcript` roles, and `--continue-from` restores it with the id.
 

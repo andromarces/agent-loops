@@ -163,6 +163,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
           role,
           sessionId: id,
           pendingFullRules: roles[role]?.pendingFullRules === true,
+          compactedInstructionsPending: roles[role]?.compactedInstructionsPending === true,
           sessionPromptBytes: roles[role]?.sessionPromptBytes,
         });
         return;

@@ -105,6 +105,7 @@ const SESSION_FIELDS = [
   "bodyEditRulesPending",
   "taskSentTo",
   "pendingFullRules",
+  "compactedInstructionsPending",
   "sessionPromptBytes",
 ];
 
@@ -136,11 +137,13 @@ export async function invoke({
   onReturn,
   onSend,
   onAdapterCall,
+  onCompacted,
 }) {
   delete state.usage;
   delete state.assistantMessages;
   delete state.shellDenied;
   delete state.contextTokens;
+  delete state.conversationCompacted;
   const promptBytes = byteLength(prompt);
   const emit = (status, err) => {
     const contextTokens =
@@ -148,6 +151,8 @@ export async function invoke({
         ? state.contextTokens
         : null;
     delete state.contextTokens;
+    const conversationCompacted = state.conversationCompacted === true;
+    delete state.conversationCompacted;
     // Only the orchestrator has no result event to carry its quota marks.
     const orchestratorError = roleName === "orchestrator" && status === "error";
     const quotaExhausted = orchestratorError && readProp(err, "quotaExhausted") === true;
@@ -159,6 +164,7 @@ export async function invoke({
       stepsUsed,
       promptBytes,
       contextTokens,
+      ...(conversationCompacted ? { conversationCompacted: true } : {}),
       ...(quotaExhausted ? { quotaExhausted: true } : {}),
       ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
         ? { quotaResetAt }
@@ -171,6 +177,7 @@ export async function invoke({
     logInfo(
       `${roleName}: invocation ${status} stepsUsed=${stepsUsed} promptBytes=${promptBytes} contextTokens=${contextTokens ?? "null"}`,
     );
+    onCompacted?.(conversationCompacted);
     onEvent(event);
   };
   const { startupGuard, ...agentOpts } = opts ?? {};
@@ -474,6 +481,8 @@ export async function runChild(options) {
   let promptSent = false;
   // Whether the prompt of the latest `invokeWithTask` call reached the adapter call.
   let taskPromptReachedAdapter = false;
+  // Whether the latest adapter call compacted the role conversation.
+  let lastCallCompacted = false;
   // The init task goes to each conversation once, except after a plain failure that saved the
   // prompt without a signal, such as a Codex failure. Recovery can resend the task after that
   // exception. `taskSentTo` names only a conversation that a task-carrying prompt ran in. One
@@ -494,8 +503,14 @@ export async function runChild(options) {
   // full rules nor task delivery.
   const settleFailedTurn = (canceled) => {
     if (failedTurn === null) return;
-    const { turnTask, savedPrompt, sessionId, reachedAdapter } = failedTurn;
+    const { turnTask, savedPrompt, sessionId, reachedAdapter, compacted } = failedTurn;
     delete role.failedTurnSavedPrompt;
+    // A compaction wins over the saved-prompt clear and over task delivery.
+    if (compacted) {
+      role.pendingFullRules = true;
+      delete role.taskSentTo;
+      return;
+    }
     const sameSession = role.sessionId === sessionId;
     if (savedPrompt) {
       if (turnTask !== null) recordTaskSent(sessionId);
@@ -519,6 +534,8 @@ export async function runChild(options) {
 
   const invokeRole = async (finalPrompt) => {
     let recorded = false;
+    let compacted = false;
+    lastCallCompacted = false;
     const tmpdirCallback = isReviewer
       ? async (record) => {
           // The directory is gone by the time of the read, so its path comes from the record.
@@ -569,9 +586,18 @@ export async function runChild(options) {
         onAdapterCall: () => {
           taskPromptReachedAdapter = true;
         },
+        onCompacted: (value) => {
+          compacted = value;
+        },
       });
     } finally {
       if (!recorded) turnDirUnknown = true;
+      lastCallCompacted = compacted;
+      // A compaction keeps the full rules and init task pending for the same conversation.
+      if (compacted) {
+        role.pendingFullRules = true;
+        delete role.taskSentTo;
+      }
       if (role.conversationReplaced === true) {
         markPendingFullRules();
         onResumeMissed?.();
@@ -603,6 +629,7 @@ export async function runChild(options) {
     savedPromptDelivered = false;
     failedTurn = null;
     taskPromptReachedAdapter = false;
+    lastCallCompacted = false;
     delete role.failedTurnSavedPrompt;
     const turnTask = taskFor(first);
     try {
@@ -613,7 +640,7 @@ export async function runChild(options) {
       const response = await invokeRole(finalPrompt);
       failedTurn = null;
       delete role.failedTurnSavedPrompt;
-      if (turnTask !== null) recordTaskSent();
+      if (turnTask !== null && !lastCallCompacted) recordTaskSent();
       return response;
     } catch (err) {
       failedTurn = {
@@ -621,6 +648,7 @@ export async function runChild(options) {
         savedPrompt: role.failedTurnSavedPrompt === true,
         sessionId: role.sessionId ?? null,
         reachedAdapter: taskPromptReachedAdapter,
+        compacted: lastCallCompacted,
       };
       throw err;
     }
@@ -722,7 +750,7 @@ export async function runChild(options) {
             workerNoBrowser,
           }),
         );
-        if (replacementSeen === beforePreamble) {
+        if (replacementSeen === beforePreamble && !lastCallCompacted) {
           role.pendingFullRules = false;
           delete role.conversationReplaced;
         }
@@ -1046,6 +1074,9 @@ export async function runChild(options) {
     }
     if (role.pendingFullRules !== true) {
       delete role.conversationReplaced;
+    } else if (lastCallCompacted && replacementSeen === 0) {
+      // A compaction keeps the full rules pending without marking a replacement.
+      delete role.conversationReplaced;
     } else if (fullRulesCarried && replacementSeen === 0) {
       role.pendingFullRules = false;
       delete role.conversationReplaced;
@@ -1096,8 +1127,11 @@ export async function runChild(options) {
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
       }
-      if (role.pendingFullRules === true) role.conversationReplaced = true;
-      else delete role.conversationReplaced;
+      if (role.pendingFullRules === true && !(lastCallCompacted && replacementSeen === 0)) {
+        role.conversationReplaced = true;
+      } else {
+        delete role.conversationReplaced;
+      }
       // A fatal error ends the turn, and the caller records it, so the result rides on it.
       // A cancel of the command itself already carries its own result.
       testRun ??= failedTurnEvidence(err).testRun ?? null;

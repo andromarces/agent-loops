@@ -2027,3 +2027,69 @@ test("a continuation with no earlier worker report writes no worker-report event
     expect(await carriedEvents(transcriptPath)).toEqual([]);
   });
 });
+// Usefulness: --continue-from restores child pending rules and the orchestrator compaction mark with the session id.
+test("a continuation restores the compaction marks of all roles", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const data = earlierWithWorkerReport(repo);
+    data.roles.orchestrator.sessionId = "orch-0";
+    data.roles.orchestrator.compactedInstructionsPending = true;
+    data.roles.worker.sessionId = "worker-0";
+    data.roles.worker.pendingFullRules = true;
+    await writeFile(transcriptPath, JSON.stringify(data));
+    const prompts = { orch: [], worker: [] };
+    const workerReport = jsonRecord({ conclusion: "w", why: "ok", blockers: "none" });
+    const agents = {
+      codex: {
+        async run(state, prompt) {
+          prompts.orch.push(prompt);
+          state.sessionId ??= "orch-0";
+          return prompts.orch.length === 1
+            ? JSON.stringify({ action: "run_worker", prompt: "do the work" })
+            : FINISH;
+        },
+      },
+      claude: {
+        async run(state, prompt) {
+          prompts.worker.push(prompt);
+          state.sessionId ??= "worker-0";
+          return workerReport;
+        },
+      },
+      agy: {
+        async run(state) {
+          state.sessionId ??= "rev-0";
+          return "ok";
+        },
+      },
+    };
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "3",
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      agents,
+    );
+    expect(process.exitCode).toBe(0);
+    expect(prompts.orch[0]).toContain(
+      "You are the orchestrator in an automated multi-agent coding loop.",
+    );
+    expect(prompts.orch[0]).toContain("The conversation was compacted.");
+    expect(prompts.orch[0]).not.toContain("earlier turns are lost");
+    expect(prompts.orch[1]).not.toContain(
+      "You are the orchestrator in an automated multi-agent coding loop.",
+    );
+    expect(prompts.worker[0]).toContain("You are the implementation agent (worker)");
+    expect(prompts.worker[0]).toContain("Init task:");
+    expect(prompts.worker[0]).toContain("long task");
+    const continued = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(continued.roles.orchestrator.compactedInstructionsPending).toBeUndefined();
+    expect(continued.roles.worker.pendingFullRules).toBeFalsy();
+  });
+});

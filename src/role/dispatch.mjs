@@ -472,6 +472,8 @@ async function dispatchLocked(
           ...pickUnconfirmed(role, id),
           pendingFullRules: role.pendingFullRules === true,
           bodyEditRulesPending: role.bodyEditRulesPending === true,
+          taskSentTo: state.roles[roleName].taskSentTo,
+          codexRolloutWarning: state.roles[roleName].codexRolloutWarning === true,
         });
         await writeState(paths.stateFile, state);
       },
@@ -1025,9 +1027,17 @@ function recordRoleSession(target, source) {
   } else {
     delete target.bodyEditRulesPending;
   }
-  // Absent in the id-only copy that the session hook passes, so only a present value is recorded.
+  // A compaction clears the task mark, so a non-string source value clears the stored mark.
   if (typeof source.taskSentTo === "string") {
     target.taskSentTo = source.taskSentTo;
+  } else {
+    delete target.taskSentTo;
+  }
+  // One Codex rollout read warning holds for the run, across separate role dispatch processes.
+  if (source.codexRolloutWarning === true) {
+    target.codexRolloutWarning = true;
+  } else {
+    delete target.codexRolloutWarning;
   }
   // The summed prompt bytes belong to the session that the next dispatch resumes (ADR 0255).
   if (

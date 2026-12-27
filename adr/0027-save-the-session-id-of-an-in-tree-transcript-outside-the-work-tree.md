@@ -14,6 +14,8 @@ Partially superseded by [ADR 0255: Track role context use and recover from a con
 
 [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) partially supersedes this ADR for decision 7's record fields, as far as they do not list `sessionPromptBytes`. The record adds that field when the loop has a valid sum. The other parts of decision 7 and every other decision stay in force.
 
+[ADR 0383](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md) partially supersedes this ADR for decision 7's record fields, as far as they do not list `compactedInstructionsPending`. The record adds that field when the orchestrator needs instructions after a compaction. The other parts of decision 7 and every other decision stay in force.
+
 ## Date
 
 2026-10-08
@@ -44,7 +46,7 @@ Two directions were weighed. The first exempts the transcript path from the chec
    - An orchestrator or reviewer turn with a transcript outside the work tree also writes the transcript file.
    - A transcript inside the work tree gets one write before the first turn, outside every mutation check. That write adds a top-level `runNonce`, a random UUID of this run. An orchestrator or reviewer first turn then writes a session record outside the tree. The mutation check has no exemption and no new parameter.
    - The record is the file `<tmpdir>/agent-loops/session-records/<key>.json`. The key is a digest of the identity of the transcript directory and the lowercase file name, so a case alias finds the same record.
-   - The record holds only `version`, `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, and `sessionUnconfirmed` (always `true`). It holds no task text and no other transcript content. _As far as this list leaves out `sessionPromptBytes`, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)._
+   - The record holds only `version`, `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, and `sessionUnconfirmed` (always `true`). It holds no task text and no other transcript content. _As far as this list leaves out `sessionPromptBytes`, it is superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md). As far as it leaves out `compactedInstructionsPending`, it is superseded by [ADR 0383](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md)._
    - `transcriptSha256` is the digest of the transcript file that the loop wrote last. Every later transcript write changes it and removes the record. A removal that fails is harmless, because a changed digest makes the record stale.
    - `runNonce` is unique to the run. Two runs can have the same task, work tree, transcript path, and transcript bytes before the nonce. The nonce makes their records differ, so a record of one run never binds to another.
    - A rejected id removes the record. The loop never writes the transcript during the turn.
