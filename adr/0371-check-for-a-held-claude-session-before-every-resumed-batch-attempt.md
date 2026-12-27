@@ -50,12 +50,12 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
    - The transcript records the refusal, so the check needs no new checkpoint state.
    - The no-route fallback and the reviewer fallback keep their current claim behavior.
 6. **Kept continuation.** `continueLoop` stores the approved reviewer fallback or main-work-tree answer in the checkpoint before the launch.
-   - The checkpoint field `stoppedContinuation` holds two booleans and no reviewer or answer text.
+   - The checkpoint field `stoppedContinuation` holds two booleans and the digest of its task. It holds no reviewer or answer text.
    - A held stop, a claim stop, or a cancel before the spawn keeps the field. A later resume uses it.
    - The refusal checks and the clean and pushed gate run again.
    - A stored reviewer refusal without the field keeps its `failed` result.
    - The selection checkpoint clears the field. A stop before the spawn restores it.
-   - A task replacement clears the field, also in the final control poll.
+   - The field acts only for the task with that digest. A replaced task never uses it.
 
 ## Consequences
 
@@ -69,6 +69,7 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
 1. **Keep the interrupted-turn check only.** Rejected. It misses non-worker kills.
 2. **Check at each caller.** Rejected. A caller can skip the check.
 3. **Add new checkpoint state for worker-refusal claims.** Rejected. The transcript already records the refusal.
+4. **Clear the field at each task replacement.** Rejected. A later write from an earlier checkpoint read can restore it.
 
 ## Authors
 
