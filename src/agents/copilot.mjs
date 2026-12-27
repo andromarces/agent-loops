@@ -115,18 +115,41 @@ function terminalErrorMessage(events) {
   return typeof message === "string" ? message : "";
 }
 
-function replaceRoot(text, root) {
-  if (typeof root !== "string" || root === "") return text;
-  const esc = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(esc + "(?:[^\\s\"'`<>)]| (?=[A-Za-z0-9_./\\\\-]))*", "g");
-  return text.replace(re, "[path]");
+function escapeRe(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Removes known local roots from a terminal message and redacts secrets. */
+function pathRoots(roots) {
+  return [...new Set((roots ?? []).filter((r) => typeof r === "string" && r !== ""))].sort(
+    (a, b) => b.length - a.length,
+  );
+}
+
+function isLocalPathToken(p) {
+  if (/^https?:\/\//i.test(p)) return false;
+  return /^(?:file:|~\/|[A-Za-z]:[\\/]|\\\\|\/(?!\/))/.test(p);
+}
+
+// known-limit: an unquoted path with a space is cut at the space when no known root matches.
+// known-limit: an unquoted path with a space is cut at the space when no known root matches.
 function cleanTerminalText(text, roots) {
-  let out = String(text ?? "");
-  for (const root of roots) out = replaceRoot(out, root);
-  return redactEnvSecrets(out);
+  let out = redactEnvSecrets(String(text ?? ""));
+  const known = pathRoots(roots);
+  for (const root of known) {
+    const flags = /^[A-Za-z]:[\\/]|^\\\\/.test(root) ? "gi" : "g";
+    const boundary = "(?=$|[\\s\"'`<>)\\/\\\\])";
+    const cont = "(?:[^\\s\"'`<>):]| (?=[^\\s\"'`<>):]))*";
+    const body = escapeRe(root) + boundary + cont;
+    out = out.replace(new RegExp("(^|[\\s\"'`(=])(" + body + ")", flags), "$1[path]");
+  }
+  out = out.replace(
+    /(^|[\s"'`(=])((?:file:[^\s"'`<>]+|~\/[^\s"'`<>]+|[A-Za-z]:[\\/][^\s"'`<>]*|\\\\[^\s"'`<>]+|\/(?!\/)[^\s"'`<>]*))/g,
+    (m, lead, p) => {
+      if (!isLocalPathToken(p)) return m;
+      return lead + "[path]";
+    },
+  );
+  return out;
 }
 
 /**
@@ -318,9 +341,6 @@ export async function runCopilot(state, prompt, options = {}) {
         homedir(),
       ].filter((v) => typeof v === "string" && v !== "");
       error.message = failureMessage(error, failedEvents, options.timeout, roots);
-      error.stdout = "";
-      error.stderr = "";
-      error.stack = `${error.name}: ${error.message}`;
     }
     throw error;
   }

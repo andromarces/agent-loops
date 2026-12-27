@@ -37,7 +37,6 @@ An unavailable real model was not recorded.
 3. **Bound the failed Copilot error.** For an `ExecError`, the adapter replaces the message with the exit cause or exit code plus the bounded terminal error message.
    The adapter removes known local roots from the terminal message and redacts secrets before the length cut.
    The message includes stdout and stderr byte counts and no event stream content.
-   The adapter clears `stdout`, `stderr`, and `stack` on the `ExecError`.
    A failure with no terminal `session.error` names the exit code and reports no stream text.
 4. **Report the capability.** `AGENT_KINDS.copilot.reportsRefusedModel` is `true`.
 

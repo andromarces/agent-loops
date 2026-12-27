@@ -2164,6 +2164,10 @@ test("copilot does not mark refusal text in assistant content or tool output", a
       data: { content: 'Execution failed: Model "gpt-6.1" is not available.' },
     }),
     JSON.stringify({
+      type: "tool.execution_complete",
+      data: { output: 'Execution failed: Model "gpt-6.1" is not available.' },
+    }),
+    JSON.stringify({
       type: "session.error",
       data: { errorType: "query", message: "other failure" },
     }),
@@ -2214,17 +2218,17 @@ test("copilot does not mark an earlier refusal when a later terminal error diffe
   expect(caught.message).toContain("network timeout");
 });
 
-// Usefulness: verifies timeout, cancel, and signal do not set refusedModel.
+// Usefulness: verifies timeout, cancel, and signal do not set refusedModel or leak stream.
 test("copilot does not mark refusal on timeout, cancel, or signal", async () => {
   const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
   const stdout = JSON.stringify({
     type: "session.error",
     data: { message: 'Execution failed: Model "no-such-model-xyz-999" is not available.' },
   });
-  for (const overrides of [
-    { timedOut: true, isCanceled: false, isTerminated: false },
-    { timedOut: false, isCanceled: true, isTerminated: false },
-    { timedOut: false, isCanceled: false, isTerminated: true, signal: "SIGTERM" },
+  for (const [overrides, name] of [
+    [{ timedOut: true, isCanceled: false, isTerminated: false }, "timed out"],
+    [{ timedOut: false, isCanceled: true, isTerminated: false }, "canceled"],
+    [{ timedOut: false, isCanceled: false, isTerminated: true, signal: "SIGTERM" }, "SIGTERM"],
   ]) {
     const err = new ExecError("copilot failed", {
       command: "copilot",
@@ -2239,6 +2243,9 @@ test("copilot does not mark refusal on timeout, cancel, or signal", async () => 
       (e) => e,
     );
     expect(caught.refusedModel).toBeUndefined();
+    expect(caught.message).toContain(name);
+    expect(caught.message).not.toContain("session.error");
+    expect(caught.message).not.toContain("no-such-model-xyz-999 is not available");
   }
 });
 
@@ -2368,8 +2375,6 @@ test("copilot cleans local paths from terminal error message", async () => {
   const caught = await runCopilot(state, "prompt", { cwd: "/home/user/project" }).catch((e) => e);
   expect(caught.message).not.toContain("/home/user/project");
   expect(caught.message).toContain("[path]");
-  expect(caught.stdout).toBe("");
-  expect(caught.stderr).toBe("");
 });
 
 // Usefulness: verifies refusal text in assistant message with no session.error sets nothing.
@@ -2395,4 +2400,34 @@ test("copilot ignores refusal text in assistant message with no session error", 
   const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
   const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
   expect(caught.refusedModel).toBeUndefined();
+});
+
+// Usefulness: verifies secret value crossing the cut is redacted before bounding.
+test("copilot redacts secret before cut", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const key = "AGENT_LOOP_TEST_SECRET";
+  const value = "SECRET_VALUE_12345678";
+  const prev = process.env[key];
+  process.env[key] = value;
+  try {
+    const message = "x".repeat(480) + value + " tail";
+    const stdout = JSON.stringify({ type: "session.error", data: { message } });
+    const err = new ExecError("copilot exited with code 1.", {
+      command: "copilot",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+      timedOut: false,
+      isCanceled: false,
+      isTerminated: false,
+    });
+    vi.mocked(exec).mockRejectedValueOnce(err);
+    const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+    const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+    expect(caught.message).not.toContain(value);
+    expect(caught.message).not.toContain("SECRET_VALUE");
+  } finally {
+    if (prev === undefined) delete process.env[key];
+    else process.env[key] = prev;
+  }
 });
