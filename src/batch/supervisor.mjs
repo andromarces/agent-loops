@@ -2248,16 +2248,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * recorded pull request.
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
-    const markNeedsOwnerStopped = (i, r, o = {}) =>
-      markNeedsOwner(i, r, { ...o, preserveStopped: true });
-    const markPrHeadUnresolvedStopped = (i, l, o = {}) =>
-      markPrHeadUnresolved(i, l, { ...o, preserveStopped: true });
-    const recordMainWorkTreeChangeStopStopped = (i, l, o = {}) =>
-      recordMainWorkTreeChangeStop(i, l, { ...o, preserveStopped: true });
-    const finishSuccessStopped = (i, l, o = {}) =>
-      finishSuccess(i, l, { ...o, preserveStopped: true });
-    const finishFailureStopped = (i, l, r, o = {}) =>
-      finishFailure(i, l, r, { ...o, preserveStopped: true });
     let loop = initial;
     const transcript = await readLoopTranscript(loop.transcript);
     const transcriptData = transcript.ok ? transcript.data : null;
@@ -2271,7 +2261,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           reviewOnly: loop.mode === "review-only",
         });
       }
-      await markNeedsOwnerStopped(issue, "unverified-steps", {
+      await markNeedsOwner(issue, "unverified-steps", {
         evidence: "the transcript is missing",
         extra,
         preserveStopped: true,
@@ -2282,7 +2272,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     try {
       declared = pullRequestOf(loop, transcript);
     } catch (err) {
-      await markNeedsOwnerStopped(
+      await markNeedsOwner(
         issue,
         `the transcript declares an unreadable pull request: ${err.message}`,
         {
@@ -2310,7 +2300,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
     if (recordedExit.ok && recordedExit.proven && recordedExit.exitCode === 0) {
-      await finishSuccessStopped(issue, loop, { stepsUsed, remainingSteps, transcript });
+      await finishSuccess(issue, loop, {
+        stepsUsed,
+        remainingSteps,
+        transcript,
+        preserveStopped: true,
+      });
       return;
     }
     if (
@@ -2319,12 +2314,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       recordedExit.exitCode === 4 &&
       loop.decisionAnswer !== "resume"
     ) {
-      await markPrHeadUnresolvedStopped(issue, loop, {
+      await markPrHeadUnresolved(issue, loop, {
         pr: loop.pr,
         prUndeclared: loop.prUndeclared,
         stepsUsed,
         remainingSteps,
         transcript,
+        preserveStopped: true,
       });
       return;
     }
@@ -2385,7 +2381,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               resumed: resumedMainWorkTree,
               fallback: workerFallback,
               stop: () =>
-                recordMainWorkTreeChangeStopStopped(issue, loop, {
+                recordMainWorkTreeChangeStop(issue, loop, {
                   stepsUsed,
                   remainingSteps,
                   changed,
@@ -2394,15 +2390,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   transcript,
                   pr: declared.declaredPr,
                   prUndeclared: declared.prUndeclared,
+                  preserveStopped: true,
                 }),
             });
       if (step === "stopped") return;
       if (step === "gate-refused") {
-        await finishFailureStopped(issue, loop, "aborted", {
+        await finishFailure(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
           transcript,
           detail: abortDetail(abort.reason),
+          preserveStopped: true,
         });
         return;
       }
@@ -2431,18 +2429,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           };
         } else if (resumedMainWorkTree || refusalAccounted) {
           const reason = workerModelRefusedReason(configuredModel);
-          await finishFailureStopped(issue, loop, reason, {
+          await finishFailure(issue, loop, reason, {
             stepsUsed,
             remainingSteps,
             transcript,
             detail: reason,
+            preserveStopped: true,
           });
           return;
         }
       }
       const selectedFallback = selectedReviewerFallback || attemptWorkerFallback !== null;
       if (abort && !selectedFallback && !resumedMainWorkTree) {
-        const stopped = await recordMainWorkTreeChangeStopStopped(issue, loop, {
+        const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
           stepsUsed,
           remainingSteps,
           changed,
@@ -2453,35 +2452,39 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           prUndeclared: declared.prUndeclared,
         });
         if (stopped) return;
-        await finishFailureStopped(issue, loop, "aborted", {
+        await finishFailure(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
           transcript,
           detail: abortDetail(abort.reason),
+          preserveStopped: true,
         });
         return;
       }
       if (!selectedFallback && !resumedMainWorkTree) {
-        await finishFailureStopped(issue, loop, `exit-${recordedExit.exitCode}`, {
+        await finishFailure(issue, loop, `exit-${recordedExit.exitCode}`, {
           stepsUsed,
           remainingSteps,
           transcript,
+          preserveStopped: true,
         });
         return;
       }
     }
     if (!steps.ok) {
-      await markNeedsOwnerStopped(issue, "unverified-steps", {
+      await markNeedsOwner(issue, "unverified-steps", {
         evidence: steps.reason ?? "the step count is unreadable",
         extra: { stepsUsed, remainingSteps },
+        preserveStopped: true,
       });
       return;
     }
     if (remainingSteps <= 0) {
-      await finishFailureStopped(issue, loop, "step-budget-exhausted", {
+      await finishFailure(issue, loop, "step-budget-exhausted", {
         stepsUsed,
         remainingSteps: 0,
         transcript,
+        preserveStopped: true,
       });
       return;
     }
@@ -2498,18 +2501,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       },
     });
     if (decision.status === "succeeded") {
-      await finishSuccessStopped(issue, loop, {
+      await finishSuccess(issue, loop, {
         stepsUsed,
         remainingSteps,
         mergedPr: decision.pr,
         transcript,
+        preserveStopped: true,
       });
       return;
     }
     if (decision.status === "needs-owner") {
-      await markNeedsOwnerStopped(issue, decision.reason, {
+      await markNeedsOwner(issue, decision.reason, {
         evidence: stepFacts ?? decision.reason,
         extra: { stepsUsed, remainingSteps },
+        preserveStopped: true,
       });
       return;
     }
@@ -2521,9 +2526,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (keptEdits) {
       const claimReason = await keptEditsClaimReason(issue);
       if (claimReason !== null) {
-        await markNeedsOwnerStopped(issue, claimReason, {
+        await markNeedsOwner(issue, claimReason, {
           evidence: claimReason,
           extra: { stepsUsed, remainingSteps },
+          preserveStopped: true,
         });
         return;
       }
@@ -2531,9 +2537,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (decision.uncommittedSource === "interrupted-turn") {
       const held = await heldSessionStop(transcriptData?.roles ?? {});
       if (held !== null) {
-        await markNeedsOwnerStopped(issue, held.reason, {
+        await markNeedsOwner(issue, held.reason, {
           evidence: held.evidence,
           extra: { stepsUsed, remainingSteps },
+          preserveStopped: true,
         });
         return;
       }
