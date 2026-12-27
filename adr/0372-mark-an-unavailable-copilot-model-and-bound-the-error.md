@@ -33,10 +33,10 @@ Copilot CLI 1.0.130-12 on macOS recorded three refusals, on 2026-12-27. The mode
    The match is anchored to the whole message and runs through `markModelRefusal`.
    Only an exit code 1 turn sets `refusedModel`.
    A timeout, cancel, signal, or non-matching terminal error sets no `refusedModel`.
-3. **Bound the failed Copilot error.** For an `ExecError`, the adapter replaces the message with the exit cause or exit code plus the bounded terminal error message.
+3. **Bound the failed Copilot error.** For an ordinary exit, the `ExecError` message becomes the exit code, the bounded terminal error message, and the stdout and stderr byte counts.
    The adapter redacts secrets, then replaces local paths with `[path]`, then cuts the detail to 500 characters.
-   The message includes stdout and stderr byte counts and no event stream content.
-   A failure with no terminal `session.error` names the exit code and reports no stream text.
+   An ordinary exit with no terminal `session.error` message says so and holds no stream text.
+   A timeout, cancel, signal, buffer overflow, or failed start reports that cause alone.
    Known limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
 4. **Report the capability.** `AGENT_KINDS.copilot.reportsRefusedModel` is `true`.
 

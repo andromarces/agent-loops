@@ -2152,16 +2152,31 @@ test("copilot sets no refusedModel from other text, an earlier event, or another
   });
   const other = errorEvent({ errorType: "query", message: "other failure" });
   const refusal = errorEvent({ errorType: "query", message: text });
-  for (const [name, lines, overrides] of [
-    ["answer and tool result, no error event", [answer, toolResult]],
-    ["answer and tool result after another error", [other, answer, toolResult]],
-    ["earlier refusal", [refusal, other]],
-    ["prefix", [errorEvent({ message: `Warning: ${text}` })]],
-    ["suffix", [errorEvent({ message: `${text} Try again.` })]],
-    ["exit code 2", [refusal], { exitCode: 2 }],
+  for (const [name, lines, overrides, detail, code] of [
+    [
+      "answer and tool result, no error event",
+      [answer, toolResult],
+      {},
+      "no Copilot session.error in the output",
+      1,
+    ],
+    [
+      "answer and tool result after another error",
+      [other, answer, toolResult],
+      {},
+      "other failure",
+      1,
+    ],
+    ["earlier refusal", [refusal, other], {}, "other failure", 1],
+    ["prefix", [errorEvent({ message: `Warning: ${text}` })], {}, `Warning: ${text}`, 1],
+    ["suffix", [errorEvent({ message: `${text} Try again.` })], {}, `${text} Try again.`, 1],
+    ["exit code 2", [refusal], { exitCode: 2 }, text, 2],
   ]) {
-    const { error } = await failedTurn(lines, overrides);
+    const { error, bytes } = await failedTurn(lines, overrides);
     expect(error.refusedModel, name).toBeUndefined();
+    expect(error.message, name).toBe(
+      `copilot exited with code ${code}: ${detail} (${bytes} stdout bytes, 0 stderr bytes)`,
+    );
   }
 });
 
@@ -2207,6 +2222,12 @@ test("copilot replaces each local path form in the terminal message", async () =
     // `resolve` adds a drive on Windows, as the adapter does.
     const spacedRoot = resolve("/home/user/project", "/home/example user/.copilot");
     for (const [message, expected] of [
+      ["load file:sample.json now", "load [path] now"],
+      ["load file:./sample.json now", "load [path] now"],
+      ["at ///work/example.json bad", "at [path] bad"],
+      ["path://server/share/example.json", "path:[path]"],
+      ["HTTP://example.com/a ok", "HTTP://example.com/a ok"],
+      ["wss://example.com/a ok", "wss://example.com/a ok"],
       [
         "cannot read /home/user/project/a.json because access is denied",
         "cannot read [path] because access is denied",

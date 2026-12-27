@@ -96,7 +96,7 @@ An OpenCode turn can end on a model refusal too (issue #2402). The terminal reti
 
 A Copilot turn can end on an unavailable model (issue #2688). The last `session.error` event then carries the message `Execution failed: Model "<model>" is not available.` The adapter matches the whole message and sets `refusedModel` to the named model. ADR 0372 describes the recorded events.
 
-Only an exit code 1 turn can set `refusedModel`. Only the last `error` event counts (`session.error` for Copilot), and the value must be a model id. A timeout, cancel, signal, capacity failure, or dropped connection sets no `refusedModel`. A `provider.quota` reply or context limit also sets none.
+Only an exit code 1 turn can set `refusedModel`. Only the last failure event that the adapter reads counts, and the value must be a model id. A timeout, cancel, signal, capacity failure, or dropped connection sets no `refusedModel`. A `provider.quota` reply or context limit also sets none.
 
 The `role dispatch` error envelope adds `"refusedModel": "<model>"` beside the error text, which still names the refusal. The `turns` entry and headless transcript keep the field. A headless result prompt with a worker `refusedModel` gets one on-demand line. That line tells the orchestrator not to send the turn again and to abort with the model refusal in the reason. Not verified: another Codex refusal wording.
 
