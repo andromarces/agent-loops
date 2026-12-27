@@ -416,9 +416,10 @@ async function readTurnLiveness(
 }
 
 /**
- * The live process below the recorded child, as the removal's Windows process-table check reads
- * it, or null. A console host of the cmd shim belongs to the table tree too, so the wait applies
- * the same rule as the removal instead of the recorded pids alone.
+ * The live process below the recorded child, by the wait's table copy of the removal rule, or
+ * null. This copy is stricter: it keeps a lone later console host, so the wait ends only after
+ * every listed process is gone. A console host of the cmd shim belongs to the table tree, so the
+ * wait applies this rule instead of the recorded pids alone.
  */
 function liveBelow(rootPid, table, childStartTime) {
   const match = /^win32-creation:(\d{1,15})$/.exec(childStartTime ?? "");
@@ -1318,9 +1319,8 @@ async function killedDispatch({
   const reads = await waitForKilledTurn(turnLiveness, {
     dispatcherExited: () => dispatcherExited,
     waitForFake: !keepChild,
-    // The removal keeps the directory while a process below the recorded child may run, and the
-    // console host of the cmd shim is one, so the wait applies that rule before the next call. The
-    // reserve ends and awaits a timed-out read inside the same bound.
+    // The wait's table copy is stricter than the removal: it still keeps a lone console host of
+    // the cmd shim. The reserve ends and awaits a timed-out read inside the same bound.
     below: keepChild ? null : readBelow,
     descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
     descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
@@ -1765,10 +1765,10 @@ test("the dead-turn wait reports a liveness read that reaches its bound", async 
 // A completed descendant read, for the cases that never reach the stop time.
 const completedBelow = (result) => ({ result: Promise.resolve(result), stop: async () => {} });
 
-// Usefulness: verifies issue #2148, that the dead-turn wait applies the removal's Windows
-// process-table rule and resolves only after the last process below the recorded child is gone,
-// where a console host of the cmd shim can outlive every recorded pid. Not redundant: no other
-// case drives the descendant rule, and the recorded pids are all gone on its first read.
+// Usefulness: verifies issue #2148, that the dead-turn wait applies its table rule. It resolves
+// only after the last process below the recorded child is gone, where a cmd shim console host
+// can outlive every recorded pid. Not redundant: no other case drives the descendant rule, and
+// the recorded pids are all gone on its first read.
 test("the dead-turn wait waits for the recorded child's last descendant", async () => {
   let clock = 0;
   let belowCalls = 0;

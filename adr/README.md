@@ -239,7 +239,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
 - 0307 — [State the worker turn time limit](0307-state-the-worker-turn-time-limit.md) — accepted
 - 0308 — [Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md) — accepted
-- 0309 — [Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md) — accepted
+- 0309 — [Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md) — partially-superseded — Partially superseded by [ADR 0387](0387-leave-out-a-lone-later-windows-console-host-below-a-dead-child.md).
 - 0310 — [Format and lint every supported file in the Git hooks](0310-format-and-lint-every-supported-file-in-the-git-hooks.md) — partially-superseded — Partially superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md). Partially superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md).
 - 0311 — [Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md) — partially-superseded — Partially superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md).
 - 0312 — [Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md) — accepted
@@ -285,3 +285,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0379 — [Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md) — accepted
 - 0380 — [Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) — accepted
 - 0381 — [Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md) — partially-superseded — Partially superseded by [ADR 0380](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md).
+- 0387 — [Leave out a lone later Windows console host below a dead child](0387-leave-out-a-lone-later-windows-console-host-below-a-dead-child.md) — accepted

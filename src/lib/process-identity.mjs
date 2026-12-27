@@ -300,7 +300,7 @@ export function startTimeCache({
 
 // Two reads of one process on the fixed-at-creation sources differ by at most this
 // many seconds: it covers their one-second resolution only, not a clock step.
-const START_TIME_TOLERANCE_S = 2;
+export const START_TIME_TOLERANCE_S = 2;
 
 const EPOCH_STAMP = {
   "darwin-lstart": /^darwin-lstart:(\d{1,15})$/,

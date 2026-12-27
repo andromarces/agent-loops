@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md). Supersedes: the exclusion clause of decision 2, "A candidate row is excluded as a descendant only when its creation second is strictly less than the child start second". In force: the whole-second filter of decision 2 for a row created before the child, and decisions 1 and 3 to 6.
+
+Superseded by [ADR 0387](0387-leave-out-a-lone-later-windows-console-host-below-a-dead-child.md): decision 2's clauses for a direct child of a later process and a same-second child. In force: the rest of decision 2 and decision 6's stricter test copy.
 
 ## Date
 

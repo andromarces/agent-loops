@@ -8,7 +8,7 @@ import { execBounded } from "./exec.mjs";
 import { INHERITED_TMPDIR_ENV, inheritedTmpdirsForChild } from "./inherited-tmpdir.mjs";
 import { logDebug, logWarn } from "./log.mjs";
 import { readProcessTableWithCreation } from "./process-ancestry.mjs";
-import { ownerAlive } from "./process-identity.mjs";
+import { ownerAlive, START_TIME_TOLERANCE_S } from "./process-identity.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
 import { TRACE2_DIR_NAME } from "./evidence/hook-outside-slot.mjs";
@@ -198,32 +198,48 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
   }
 }
 
-/**
- * Removes the turn directory of a process that died before it could, from the record that
- * `onCreated` of `withTurnTmpdir` received, plus `child`, the `{ pid, startTime }` of the child of
- * the turn that the dispatcher added after the spawn. The directory stays, with a warning, while a
- * process of the dead turn may still use it: a record with no child, a child that `ownerAlive`
- * reads as running or cannot read, on POSIX, a live process group that the child led, and, on
- * Windows, a live process below the recorded pid whose creation time does not precede the child
- * start time. When the row that now has the recorded pid was created strictly after the child, the
- * pid was reused, and a direct child of it is left out only when it was created strictly after that
- * later process. A row of the table that carries no readable creation time, a direct child created
- * in the same second as the later process, and a child without a valid `win32-creation` stamp,
- * keep the row as a possible descendant. The group is the one that
- * `exec` makes with `killDescendants`: its id is the pid of the child and stays reserved while
- * any member runs, so the group names a descendant that was reparented. A Windows `.cmd` shim ends with its dispatcher
- * while the CLI that it started keeps running, and the table keeps the parent pid of that CLI. A
- * process table that cannot be read keeps the directory too. Otherwise the removal is the one of a
- * normal turn: it acts only on a directory with the recorded device and inode, so a directory that is gone or
- * that something replaced is not followed. A record that is not the shape of a created turn
- * directory is refused without a removal, and so is a record whose parent is not the real path of
- * the temporary directory that this call inherited, because a turn directory is created there only.
- * Every outcome other than a removal warns and never throws.
+/*
+ * The directory stays, with a warning, while a process of the dead turn still uses it.
+ * A record with no child keeps it, and so does a child that `ownerAlive` reads as running or
+ * cannot read. On POSIX, a live process group that the child led keeps it. On Windows, a live
+ * process below the recorded pid keeps it unless a filter below leaves that process out.
  *
- * known-limit: a POSIX descendant that left the group of the child, and a Windows descendant below
- * a chain with no live link, are not found. A Codex shell command runs in its own process group
- * (codex-cli 0.166.0 on macOS). The group of the dead CLI does not name its descendant. A group id
- * that the OS reused for a new group after the old one ended keeps the directory, with the warning.
+ * On Windows, a row created before the child start time is left out (ADR 0213 decision 2).
+ * When the recorded pid row is a later process, a direct child is left out only when created
+ * strictly after it (ADR 0309 decision 2). A direct child named exactly `conhost.exe` is left
+ * out when created more than `START_TIME_TOLERANCE_S` after a valid child start second. That
+ * rule applies only when no other process stays; the warning names another counted process,
+ * including one below it (ADR 0387).
+ *
+ * A row with no readable creation time stays a possible descendant. So do a direct child in the
+ * later process's second and a child without a valid `win32-creation` stamp. A row whose console
+ * host creation time is unreadable stays too. A process table that cannot be read keeps the
+ * directory.
+ *
+ * The group is the one that `exec` makes with `killDescendants`: its id is the child pid. It stays
+ * reserved while any member runs, so the group names a reparented descendant. A Windows `.cmd`
+ * shim ends with its dispatcher while the CLI that it started keeps running. The table keeps the
+ * parent pid of that CLI.
+ *
+ * Otherwise the removal is the one of a normal turn: it acts only on a directory with the
+ * recorded device and inode. A directory that is gone or that something replaced is not followed.
+ * A record that is not the shape of a created turn directory is refused without a removal. So is
+ * a record whose parent is not the real path of this call's inherited temporary directory. A turn
+ * directory is created there only. Every outcome other than a removal warns and never throws.
+ *
+ * known-limit: a POSIX descendant that left the child group, and a Windows descendant below a
+ * chain with no live link, are not found. A Codex shell command runs in its own process group
+ * (codex-cli 0.166.0 on macOS). The group of the dead CLI does not name its descendant. A reused
+ * group id keeps the directory, with the warning.
+ */
+
+/**
+ * Removes the turn directory of a process that died before removing it.
+ * It uses the record from `onCreated` of `withTurnTmpdir` and the recorded `{ pid, startTime }` child.
+ * The directory stays, with a warning, while a process of the dead turn still uses it.
+ * A live POSIX child group, an unreadable child, and an unreadable table keep it.
+ * On Windows, filters leave out rows before the child and direct children strictly after a later pid row.
+ * A lone direct `conhost.exe` created more than `START_TIME_TOLERANCE_S` after the child is left out; another counted process keeps the directory.
  */
 export async function removeAbandonedTurnTmpdir(
   record,
@@ -355,14 +371,21 @@ function laterProcessSecond(rootPid, table, childSecond) {
   return created !== null && created > childSecond ? created : null;
 }
 
+// True only when `row` is a direct child of `rootPid` named exactly `conhost.exe`, with a
+// readable creation second more than `START_TIME_TOLERANCE_S` after a valid child start second.
+function laterConsoleHost(row, rootPid, childSecond) {
+  if (childSecond === null || row.ppid !== rootPid || row.name !== "conhost.exe") return false;
+  const created = rowCreationSecond(row);
+  return created !== null && created - childSecond > START_TIME_TOLERANCE_S;
+}
+
 /**
- * The first live process that descends from `rootPid` through the parent pids of `table`, with
- * the pid, parent pid, creation time, and name of its row, or null.
- * Each link of the walk applies the creation filter: a process created before the child started
- * cannot descend from it. When the row of `rootPid` is proven to be a later process, a direct
- * child of `rootPid` is also left out only when it was created strictly after that later process;
- * a row with no readable creation time, or one created in the same second, stays. A left-out row
- * is never reached, so nothing below it counts unless another counted row reaches it.
+ * The first counted live process below `rootPid` in `table`, with its row fields, or null.
+ * Each walk link applies the creation filter: a row created before the child start second cannot descend.
+ * When the `rootPid` row is a later process, a direct child is left out only when created strictly after it.
+ * A row with no readable creation time, or one in that same second, stays counted.
+ * A direct child named exactly `conhost.exe`, created more than `START_TIME_TOLERANCE_S` after a valid child start second, is left out.
+ * Another counted process, including one below the console host, keeps the directory; a left-out row hides nothing below it unless another counted row reaches it.
  */
 function liveBelow(rootPid, table, childStartTime) {
   const childSecond = childCreationSecond(childStartTime);
@@ -384,6 +407,12 @@ function liveBelow(rootPid, table, childStartTime) {
     }
   }
   reached.delete(rootPid);
+  for (const pid of reached) {
+    const row = table.find((entry) => entry.pid === pid);
+    if (row !== undefined && laterConsoleHost(row, rootPid, childSecond)) {
+      reached.delete(pid);
+    }
+  }
   const pid = reached.values().next().value;
   if (pid === undefined) return null;
   const row = table.find((entry) => entry.pid === pid);

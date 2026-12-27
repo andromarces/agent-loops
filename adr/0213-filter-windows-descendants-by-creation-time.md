@@ -52,4 +52,5 @@ Andro Marces
 - Partially supersedes [ADR 0063](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md)
 - [PR #2200](https://github.com/andromarces/agent-loops/pull/2200)
 - Implementation: `readProcessTableWithCreation` in `src/lib/process-ancestry.mjs`; `removeAbandonedTurnTmpdir`, `recheckKeptTurnTmpdir`, and `liveBelow` in `src/lib/turn-tmpdir.mjs`; tests in `tests/lib/turn-tmpdir.test.mjs` and `tests/role/index.dead-turn-tmpdir.test.mjs`
+- Related: [ADR 0387: Leave out a lone later Windows console host below a dead child](0387-leave-out-a-lone-later-windows-console-host-below-a-dead-child.md)
 - [ADR Index](README.md)

@@ -566,6 +566,252 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
+// Usefulness: #2437 — a lone later conhost.exe without a child-pid row is removed; no other case has no root row.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with only a later console host and no child-pid row is removed",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 3, name: "conhost.exe" },
+        ],
+      });
+      expect(existsSync(record.dir)).toBe(false);
+    });
+  },
+);
+
+// Usefulness: #2437 — a same-second child-pid row still leaves out a lone conhost.exe; no other case has this row shape.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with a later child-pid row and a same-second console host is removed",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 60, name: "conhost.exe" },
+        ],
+      });
+      expect(existsSync(record.dir)).toBe(false);
+    });
+  },
+);
+
+// Usefulness: #2437 — a sibling process keeps the directory and the warning names it, not the console host; this case is unique.
+test.skipIf(process.platform !== "win32")(
+  "a console host with another present process keeps the directory and warns with that process",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await removeAbandonedTurnTmpdir(record, undefined, {
+          readTable: async () => [
+            { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name: "conhost.exe" },
+            { pid: 4245, ppid: record.child.pid, created: childSecond + 6, name: "node.exe" },
+          ],
+        });
+        const warnings = errorSpy.mock.calls.map(([line]) => String(line));
+        const kept = warnings.find((line) =>
+          line.includes("process of the dead turn may still run"),
+        );
+        expect(kept).toContain("pid 4245");
+        expect(kept).toContain("name node.exe");
+        expect(kept).not.toContain("(pid 4244");
+        expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  },
+);
+
+// Usefulness: #2437 — a process below the console host keeps the directory and the warning names it; no other case has this child.
+test.skipIf(process.platform !== "win32")(
+  "a console host with a process below it keeps the directory and warns with that process",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await removeAbandonedTurnTmpdir(record, undefined, {
+          readTable: async () => [
+            { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name: "conhost.exe" },
+            { pid: 4245, ppid: 4244, created: childSecond + 6, name: "node.exe" },
+          ],
+        });
+        const warnings = errorSpy.mock.calls.map(([line]) => String(line));
+        const kept = warnings.find((line) =>
+          line.includes("process of the dead turn may still run"),
+        );
+        expect(kept).toContain("pid 4245");
+        expect(kept).toContain("name node.exe");
+        expect(kept).not.toContain("(pid 4244");
+        expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  },
+);
+
+// Usefulness: #2437 — the tolerance boundary keeps a console host; no other case pins START_TIME_TOLERANCE_S.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with a console host inside the start tolerance is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 2, name: "conhost.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: #2437 — another letter case or near name keeps the directory, pinning exact matching; no other case checks either.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with a console host variant image name is kept",
+  async () => {
+    for (const name of ["CONHOST.EXE", "myconhost.exe"]) {
+      await withRoot(async (root) => {
+        const childSecond = 1_790_000_000;
+        const record = abandonedRecord(root, {
+          pid: await deadPid(),
+          startTime: `win32-creation:${childSecond}`,
+        });
+        await removeAbandonedTurnTmpdir(record, undefined, {
+          readTable: async () => [
+            { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name },
+          ],
+        });
+        expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+      });
+    }
+  },
+);
+
+// Usefulness: #2437 — an invalid child stamp keeps a conhost.exe row; no other case pairs this stamp with a console host.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with a console host and no valid child start stamp is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: "win32-creation:not-a-second",
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: 4244, ppid: record.child.pid, created: 1_790_000_005, name: "conhost.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: #2437 — an unreadable console host creation time keeps it; no other case has a null console host second.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with a console host and no readable creation time is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: 4244, ppid: record.child.pid, created: null, name: "conhost.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: #2437 — an unreadable table keeps the directory; no other case proves the console host rule cannot bypass it.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with an unreadable process table is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await removeAbandonedTurnTmpdir(record, undefined, {
+          readTable: async () => {
+            throw new Error("table read failed");
+          },
+        });
+        const warnings = errorSpy.mock.calls.map(([line]) => String(line));
+        expect(warnings.join("\n")).toContain("process table cannot be read");
+        expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  },
+);
+
+// Usefulness: #2437 — a console host below a console host keeps the directory; no other case proves the direct-child condition.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with a console host below a console host is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await removeAbandonedTurnTmpdir(record, undefined, {
+          readTable: async () => [
+            { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name: "conhost.exe" },
+            { pid: 4245, ppid: 4244, created: childSecond + 6, name: "conhost.exe" },
+          ],
+        });
+        const warnings = errorSpy.mock.calls.map(([line]) => String(line));
+        const kept = warnings.find((line) =>
+          line.includes("process of the dead turn may still run"),
+        );
+        expect(kept).toContain("pid 4245");
+        expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  },
+);
+
 // Usefulness: verifies issue #1216 POSIX descendants, that a descendant which outlives a dead child
 // keeps the directory. The child leads its own process group (execa `killDescendants`), and the
 // group stays while any member runs, which the table no longer shows after the reparent. Not
