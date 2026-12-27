@@ -186,8 +186,8 @@ async function updateRecord(
  * batch commands cannot interleave a checkpoint change. `beforeWrite` runs under the same lock,
  * only when `updater` returns a record. It gets a function that updates the batch manifest, so the
  * manifest write comes first and a refused checkpoint write changes no manifest. A call of
- * `updateManifest` or `updateLoop` inside `beforeWrite` waits for its own lock forever, so state
- * that it must use the given function.
+ * `updateManifest` or `updateLoop` inside `beforeWrite` never ends, because it waits for the lock
+ * that its caller holds.
  */
 export async function updateLoop(
   runsRoot,
