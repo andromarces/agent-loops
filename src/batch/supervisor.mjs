@@ -545,8 +545,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         continue;
       }
       if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
-      if (current !== null) loops.set(issue, current);
       if (current === null || !loopHoldsNoClaim(current)) continue;
+      loops.set(issue, current);
       try {
         const claim = await readClaim(runsRoot, prepared.repoKey, issue);
         if (
@@ -725,12 +725,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const loopsAtEntry = new Map(loops);
     const lockSkippedAtEntry = new Set(lockSkipped);
     const storedEnded = manifest.status === "completed" || manifest.status === "failed";
-    const retryStarted =
-      Array.isArray(manifest.setupRetryIssues) && manifest.setupRetryIssues.length > 0;
     let heldByOther = false;
-    if (!storedEnded && (!terminalAtStart || retryStarted)) {
-      heldByOther = await releaseEndedClaims();
-    }
+    if (!storedEnded) heldByOther = await releaseEndedClaims();
     if (!interrupted && pausedReason === null) await dropFinishedLockSkips();
     let status;
     if (interrupted) status = "interrupted";
@@ -738,7 +734,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     else if (
       lockSkipped.size > 0 ||
       heldByOther ||
-      [...loops.values()].some((loop) => loop.status === "running")
+      [...loops.values()].some(
+        (loop) =>
+          loop.status === "running" || (loop.status === "succeeded" && loop.cleanup === null),
+      )
     ) {
       status = "paused";
       pausedReason ??= "a loop is owned by another resume";

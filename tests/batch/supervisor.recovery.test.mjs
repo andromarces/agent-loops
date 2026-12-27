@@ -4430,6 +4430,125 @@ test("a peer success without cleanup keeps the claim until cleanup is recorded",
   }
 });
 
+// Usefulness: a last poll reading a peer success without cleanup pauses the batch. Not redundant: recorded cleanup ends it.
+test("a last poll that reads a peer success without cleanup pauses the batch", async () => {
+  const prepared = await waitPrepared([1, 2]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const item1 = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const item2 = { kind: "issue", number: 2, key: 2, mode: "work-first", task: null };
+  const reason = "a waiting state";
+  const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const claimText = JSON.stringify({
+    batchId: prepared.id,
+    pid: DEAD_PID,
+    issue: 1,
+    startTime: null,
+  });
+  let now = 0;
+  let calls = 0;
+  const cleanupCalls = [];
+  const child = childDouble();
+  try {
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 1,
+      reason,
+      evidence: reason,
+    });
+    await createBatchStore(runsRoot, freshManifest(prepared, [item1, item2]), [
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item1, 10),
+        status: "needs-owner",
+        reason,
+        decision: decisionId,
+        decisionAnswer: null,
+        attempts: 1,
+        pid: null,
+        startTime: null,
+      },
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item2, 10),
+        status: "waiting",
+        skipReason: "blocked",
+        reason: "open blocking issues: 9",
+        blockingIssues: [{ number: 9, state: "OPEN" }],
+        pid: null,
+        startTime: null,
+      },
+    ]);
+    await mkdir(dirname(claimFile), { recursive: true });
+    await writeFile(claimFile, claimText);
+    controlListHook.current = async () => {
+      calls += 1;
+      if (calls === 1) {
+        await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+          ...loop,
+          status: "succeeded",
+          reason: null,
+          skipReason: null,
+          pid: null,
+          startTime: null,
+          cleanup: null,
+        }));
+      }
+    };
+    const deps = {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      pollIntervalMs: 1,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      cleanupLoop: async ({ loop }) => {
+        cleanupCalls.push(loop.issue);
+        return { removed: false, reason: "test" };
+      },
+    };
+    const gh = async (args) => {
+      if (args[0] === "issue" && args[1] === "view" && args.includes("state,blockedBy")) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({ state: "CLOSED", blockedBy: { nodes: [] } }),
+          stderr: "",
+        };
+      }
+      return fakeGh()(args);
+    };
+    const first = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps,
+    });
+    expect(first.summary.status).toBe("paused");
+    expect(await readManifest(runsRoot, prepared.id)).toMatchObject({
+      status: "paused",
+      pauseReason: "a loop is owned by another resume",
+    });
+    expect(await readFile(claimFile, "utf8")).toBe(claimText);
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps,
+    });
+    expect(cleanupCalls).toEqual([1]);
+    expect(second.summary.status).toBe("completed");
+    expect(child.calls).toHaveLength(0);
+    await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    controlListHook.current = null;
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a loop taken over and then failed releases the supervisor claim at run end. Not redundant: the pending case stays tracked.
 test("a loop a peer took over and then failed releases the claim at run end", async () => {
   const prepared = await waitPrepared([1, 2]);
@@ -4717,6 +4836,91 @@ test.each([
   }
 });
 
+// Usefulness: a resume answer after the last poll leaves the batch waiting. Not redundant: abandon changes status.
+test("a CLI resume answer after the last poll leaves the batch waiting", async () => {
+  const prepared = await waitPrepared([1, 2]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const item1 = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const item2 = { kind: "issue", number: 2, key: 2, mode: "work-first", task: null };
+  const reason = "a waiting state";
+  const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+  let now = 0;
+  let calls = 0;
+  try {
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 1,
+      reason,
+      evidence: reason,
+    });
+    await createBatchStore(runsRoot, freshManifest(prepared, [item1, item2]), [
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item1, 10),
+        status: "needs-owner",
+        reason,
+        decision: decisionId,
+        decisionAnswer: null,
+        attempts: 1,
+        pid: null,
+        startTime: null,
+      },
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item2, 10),
+        status: "waiting",
+        skipReason: "blocked",
+        reason: "open blocking issues: 9",
+        blockingIssues: [{ number: 9, state: "OPEN" }],
+        pid: null,
+        startTime: null,
+      },
+    ]);
+    controlListHook.current = async () => {
+      calls += 1;
+      if (calls === 4) {
+        const result = await answerDecision({
+          runsRoot,
+          batchId: prepared.id,
+          decisionId,
+          option: "resume",
+        });
+        expect(result.ok).toBe(true);
+      }
+    };
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: async (args) => {
+        if (args[0] === "issue" && args[1] === "view" && args.includes("state,blockedBy")) {
+          return {
+            status: 0,
+            stdout: JSON.stringify({ state: "CLOSED", blockedBy: { nodes: [] } }),
+            stderr: "",
+          };
+        }
+        return fakeGh()(args);
+      },
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        pollIntervalMs: 1,
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+    });
+    expect(resumed.summary.status).toBe("waiting");
+  } finally {
+    controlListHook.current = null;
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a resume of an ended batch keeps its own claim. Not redundant: an active run releases ended claims.
 test("a resume of an ended batch leaves an own claim file as it is", async () => {
   const prepared = await waitPrepared([1, 2]);
@@ -4734,11 +4938,69 @@ test("a resume of an ended batch leaves an own claim file as it is", async () =>
   try {
     const manifest = freshManifest(prepared, [item1, item2]);
     manifest.status = "failed";
+    manifest.completionNotified = true;
     await createBatchStore(runsRoot, manifest, [
       {
         ...queuedLoop(batchPaths(runsRoot), prepared.id, item1, 10),
         status: "failed",
         reason: "exit-2",
+        attempts: 1,
+        pid: null,
+        startTime: null,
+      },
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item2, 10),
+        status: "succeeded",
+        reason: null,
+        skipReason: null,
+        cleanup: { removed: true },
+        attempts: 1,
+        pid: null,
+        startTime: null,
+      },
+    ]);
+    await mkdir(dirname(claimFile), { recursive: true });
+    await writeFile(claimFile, claimText);
+    const manifestBefore = await readManifest(runsRoot, prepared.id);
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(await readFile(claimFile, "utf8")).toBe(claimText);
+    expect(await readManifest(runsRoot, prepared.id)).toEqual(manifestBefore);
+    expect(child.calls).toHaveLength(0);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an ended batch that cleans a succeeded loop sweeps an ended loop claim. Not redundant: ended batches without work keep claims.
+test("a resume that cleans a succeeded loop sweeps an ended loop claim", async () => {
+  const prepared = await waitPrepared([1, 2]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const item1 = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const item2 = { kind: "issue", number: 2, key: 2, mode: "work-first", task: null };
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const claimText = JSON.stringify({
+    batchId: prepared.id,
+    pid: DEAD_PID,
+    issue: 1,
+    startTime: null,
+  });
+  const cleanupCalls = [];
+  const child = childDouble();
+  try {
+    const manifest = freshManifest(prepared, [item1, item2]);
+    manifest.status = "failed";
+    await createBatchStore(runsRoot, manifest, [
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item1, 10),
+        status: "succeeded",
+        reason: null,
+        skipReason: null,
+        cleanup: { removed: true },
         attempts: 1,
         pid: null,
         startTime: null,
@@ -4756,13 +5018,25 @@ test("a resume of an ended batch leaves an own claim file as it is", async () =>
     ]);
     await mkdir(dirname(claimFile), { recursive: true });
     await writeFile(claimFile, claimText);
-    await runBatch({
+    const resumed = await runBatch({
       prepared: { ...prepared, resume: true },
       runsRoot,
       gh: fakeGh(),
-      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        cleanupLoop: async ({ loop }) => {
+          cleanupCalls.push(loop.issue);
+          return { removed: false, reason: "test" };
+        },
+      },
     });
-    expect(await readFile(claimFile, "utf8")).toBe(claimText);
+    expect(cleanupCalls).toEqual([2]);
+    expect(resumed.summary.status).toBe("completed");
+    expect(child.calls).toHaveLength(0);
+    await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await cleanupRepo();
   }
