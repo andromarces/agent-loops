@@ -12,9 +12,10 @@ export default defineConfig({
   // tools on this file.
   fmt: {},
   lint: { options: { denyWarnings: true } },
-  // Format only: the pre-commit hook never lints. Oxfmt selects the file types it
-  // supports, and the flag keeps a commit with no supported file from failing.
+  // Format check only: the pre-commit hook never lints. The check rewrites no staged file, so a
+  // refused commit needs no rollback and the hook needs no backup stash (ADR 0369). Oxfmt selects the
+  // file types it supports. The flag passes a commit with no supported file.
   staged: {
-    "*": "vp fmt --no-error-on-unmatched-pattern",
+    "*": "vp fmt --check --no-error-on-unmatched-pattern",
   },
 });

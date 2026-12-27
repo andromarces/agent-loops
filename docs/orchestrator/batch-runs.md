@@ -42,6 +42,10 @@ After a batch ends, list each loop's `report.summary` items: `deferred`, `notDon
 
 Open no issue for one of these items unless the user asks. On that request, dispatch a worker to check each item for a duplicate issue before it opens one.
 
+After a batch ends, run `git stash list --format='%H %gs'` at the root. Per `lint-staged automatic backup` entry, with hash `<h>`, read `git diff` as `git diff --name-only --no-renames --ignore-submodules=none`. List tree paths with `git diff <h>^1 <h>`, index paths with `git diff <h>^1 <h>^2`. A commit `<c>` of `git rev-list --ancestry-path <h>^1..<loop branch>` holds the entry if `git diff <c> <h>` names no tree path and `git diff <c> <h>^2` no index path. A `<h>^3` entry is never held. Add its `git ls-tree -r --name-only <h>^3` paths.
+
+For a held entry, report `<h>`, its subject, and the holding commit. Leave its drop to the user. For any other, state to keep it, and report `<h>` and the paths no commit holds. Drop no stash entry.
+
 ## Selecting issues for a batch
 
 A batch task that excludes issues with open PRs reads the open PRs before it selects. The list command defaults to 30 entries, so pass a limit at least as large as the open PR count. `--limit 1000` covers every open PR of a repository with 1000 or fewer:
