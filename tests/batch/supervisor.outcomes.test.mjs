@@ -962,6 +962,52 @@ test("a kept-edits recovery does not launch when another batch holds the claim",
   }
 });
 
+// Requirement: the decision of a continuation stop keeps the facts that its step needs (issue #2665).
+test("a reconciliation stop stores the reported facts as the decision evidence", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const loop = {
+    ...queuedLoop(batchPaths(runsRoot), prepared.id, item, 10),
+    status: "running",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    pid: null,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, storedManifest(prepared, [1]), [loop]);
+  await writeFile(loop.transcript, JSON.stringify({ events: [{ type: "gate" }], roles: {} }));
+  const reason = "the remote branch is absent and the pull request read finds pull request 5";
+  try {
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async ({ onEvidence }) => {
+          onEvidence("pull request 5 is OPEN from a fork");
+          return { status: "needs-owner", reason, pr: null };
+        },
+        notifier: noNotify,
+        installSignal: false,
+      },
+    });
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    const { decision } = await readDecision(runsRoot, prepared.id, stored.decision);
+    expect(decision).toMatchObject({
+      reason,
+      evidence: "pull request 5 is OPEN from a fork",
+      recommended: "abandon",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a retained claim of this batch reaches the fallback after a supervisor restart, for a
 // dirty and a clean tree. Not redundant: the recorded writer PID is dead while the batch id is ours.
 test("a retained claim of this batch reaches the fallback after a restart", async () => {

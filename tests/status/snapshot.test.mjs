@@ -420,3 +420,15 @@ test("a manifest value that is no item key is skipped", async () => {
     ["7", "unknown"],
   ]);
 });
+
+// Requirement: the status document renders the step, and offers `abandon` where `resume` cannot pass (issue #2665).
+test("a pending decision carries the step and the recommendation of its reason", async () => {
+  const root = await tempRoot();
+  await writeBatch(root, "b1", { loops: { 7: { status: "needs-owner", decision: "d1" } } });
+  await writeDecision(root, "b1", "d1", 7, { reason: "the claim is held by another batch" });
+  const [loop] = (await read(root)).batches[0].loops;
+  expect(loop.decision.step).toContain("`abandon`");
+  expect(loop.decision.recommended).toBe("abandon");
+  expect(loop.decision.command).toContain("--option abandon");
+  expect(loop.decision.followUp).toBeUndefined();
+});

@@ -305,6 +305,7 @@ function decisionLines(decision) {
     })),
     // Its own line, so a cut label never hides the recommendation.
     ...labelled("Recommended", decision.recommended),
+    ...labelled("Before resume", decision.step, { wrap: true }),
     ...command("Answer with:", decision.command),
     ...command("After the answer, run:", decision.followUp),
   ];
