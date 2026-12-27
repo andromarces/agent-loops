@@ -800,6 +800,14 @@ test.each([
   expect(out.includes(secret.replace(/[\r\n]+$/g, ""))).toBe(false);
 });
 
+// Usefulness: a secret covering the whole token URL keeps the origin/main result (#2690).
+// Not redundant: proves the covered-span check when host and token are both hidden.
+test("a secret covering the whole token URL keeps the origin/main result", () => {
+  const value = "https://raw.githubusercontent.com/o/r/f?token=SYNTHETIC_TOKEN_2690_VALUE";
+  const out = redactEnvSecrets(`a ${value} b`, { SYNTH_SECRET: value });
+  expect(out === "a [redacted:SYNTH_SECRET] b").toBe(true);
+});
+
 // Usefulness: a secret that hides only token= prefix masks the token with a visible host (#2690).
 // Not redundant: other rows hide the host; this hides only the prefix.
 test("masks a token when the secret hides only the token= prefix", () => {

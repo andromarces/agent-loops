@@ -158,13 +158,9 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   const markers = new Map();
   const markerFor = (name) => {
     if (!markers.has(name)) {
-      if (name === TOKEN_SPAN_NAME) {
-        markers.set(name, holdsForm(TOKEN_URL_MARKER) ? SHRINK_MARKER : TOKEN_URL_MARKER);
-      } else {
-        // The marker holds the name as the environment reports it.
-        const named = `[redacted:${name}]`;
-        markers.set(name, holdsForm(named) ? SHRINK_MARKER : named);
-      }
+      // The marker holds the name as the environment reports it.
+      const named = `[redacted:${name}]`;
+      markers.set(name, holdsForm(named) ? SHRINK_MARKER : named);
     }
     return markers.get(name);
   };
@@ -207,7 +203,6 @@ const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-
 // the value class excludes, so the rule is idempotent.
 const TOKEN_PARAM = /(\?|&amp;|&|\\u0026)token=([^&#\s"'\\,;()[\]{}<>`]+)/g;
 const TOKEN_HOST = "raw.githubusercontent.com";
-const TOKEN_SPAN_NAME = "\0token";
 
 /** Token value spans that a secret run hides from the token rule (ADR 0275, ADR 0377). */
 function tokenValueSpansToMask(text, secretRuns) {
@@ -249,8 +244,7 @@ function tokenValueSpansToMask(text, secretRuns) {
             break;
           }
         }
-        if (!covered)
-          spans.push({ start: valueStart, end: valueEnd, names: new Set([TOKEN_SPAN_NAME]) });
+        if (!covered) spans.push({ start: valueStart, end: valueEnd, names: new Set(["token"]) });
       }
     }
   }
