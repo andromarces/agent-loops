@@ -273,6 +273,7 @@ test("set-model refuses an OpenCode model variant while a worker or reviewer hol
   expect(refusedReviewer.payload.error).toContain("already contains a variant");
   expect(refusedReviewer.payload.error).toContain('stored effort "high"');
   expect(refusedReviewer.payload.error).not.toContain("--reviewer-effort");
+  expect((await readRepoState(reviewerRun.repo)).roles.reviewer.model).toBe("p/m");
   expect(await readRepoState(reviewerRun.repo)).toEqual(reviewerBefore);
 
   const workerRun = await startRun({
