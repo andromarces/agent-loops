@@ -451,6 +451,44 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
 
 // Usefulness: the fallback is used once, so a second reviewer refusal fails the loop with the
 // aborted reason instead of relaunching again. Not redundant: no other test covers the second one.
+
+// Usefulness: a fallback relaunch that starts no child releases the claim. Not redundant: the other spawn errors have no earlier child.
+test("a fallback relaunch whose spawn fails ends failed and releases its claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+  });
+  let spawns = 0;
+  const spawn = async (options) => {
+    spawns += 1;
+    if (spawns === 1) return refused.spawn(options);
+    throw new Error("probe");
+  };
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    expect(spawns).toBe(2);
+    expect(summary.loops[0].status).toBe("failed");
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 test("a second reviewer refusal fails the loop", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { fallbackReviewer: "claude" });

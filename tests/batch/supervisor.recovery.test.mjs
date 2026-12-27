@@ -2946,6 +2946,33 @@ test("a canceled setup retry with a stop request pending releases the claim", as
   }
 });
 
+// Usefulness: an unreadable request keeps the claim of a queued retry only, so a failed retry releases it. Not redundant: the queued cases keep it.
+test.each([
+  { name: "a malformed", write: (file) => writeFile(file, "not json") },
+  { name: "an unreadable", write: (file) => mkdir(file) },
+])("a canceled setup retry with $name request file releases the claim", async ({ write }) => {
+  try {
+    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => ({
+      deps: {
+        execBounded: async () => {
+          const file = batchPaths(runsRoot).control(prepared.id, 1);
+          await mkdir(dirname(file), { recursive: true });
+          await write(file);
+          abort();
+          return { exitCode: 130, isCanceled: true };
+        },
+      },
+    }));
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "failed",
+      reason: "setup-failed",
+    });
+    expect(await claimOwner(run)).toBeNull();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a stop at the last admission flush restores the failed loop and frees its claim. Not redundant: no other case stops there.
 test.each([
   { name: "no request", request: null },
@@ -3387,6 +3414,48 @@ test("a release that cannot read the loop record keeps the claim", async () => {
     await cleanupRepo();
   }
 });
+
+// Usefulness: only an interrupt keeps the stored reason of a queued setup retry. Not redundant: the other interrupts come after the eligibility reads.
+test.each([
+  {
+    read: "open pull request list",
+    matches: isOpenPulls,
+    failed: { status: "queued", reason: "eligibility-unverified" },
+  },
+  {
+    read: "issue state",
+    matches: isIssueView,
+    failed: { status: "skipped", skipReason: "eligibility-unverified" },
+  },
+])(
+  "a failed $read read of a queued setup retry changes its reason only without an interrupt",
+  async ({ matches, failed }) => {
+    for (const interrupted of [true, false]) {
+      try {
+        const run = await resumeFailedSetup(async ({ prepared, runsRoot, abort }) => {
+          await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "queued" }));
+          return {
+            gh: async (args) => {
+              if (!matches(args)) return fakeGh()(args);
+              if (interrupted) abort();
+              return { status: 1, stdout: "", stderr: "probe" };
+            },
+          };
+        });
+        const loop = await readLoop(run.runsRoot, run.prepared.id, 1);
+        expect(loop).toMatchObject(
+          interrupted ? { status: "queued", reason: "setup-failed" } : failed,
+        );
+        // The loop reason is the guarded value. Batch end status can differ by path.
+        if (interrupted) expect(run.summary.status).not.toBe("completed");
+        expect(run.child.calls).toHaveLength(0);
+        expect(await claimOwner(run)).toBeNull();
+      } finally {
+        await cleanupRepo();
+      }
+    }
+  },
+);
 
 // Usefulness: a closed issue leaves a setup retry untouched, with no
 // checkpoint write, no manifest write, and the failed exit code. Not redundant: no other test
