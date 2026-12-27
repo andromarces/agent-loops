@@ -2214,8 +2214,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
-    const storedContinuation =
-      initial.decisionAnswer === "resume" ? (initial.stoppedContinuation ?? null) : null;
+    const storedContinuation = initial.stoppedContinuation ?? null;
     fallbackReviewer =
       fallbackReviewer ??
       (storedContinuation?.reviewerFallback === true ? (prepared.fallbackReviewer ?? null) : null);
@@ -2510,6 +2509,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
       // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
       ...(decision.uncommittedSource === "interrupted-turn" ? {} : { pid: null, startTime: null }),
+      ...(stoppedContinuation || loop.stoppedContinuation ? { stoppedContinuation } : {}),
     });
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
@@ -2529,7 +2529,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
         ...(claimChecked ? { keptEditsClaim: true } : {}),
-        ...(stoppedContinuation ? { stoppedContinuation } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });

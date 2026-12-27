@@ -726,6 +726,11 @@ export function createLoopLauncher({
     // former checkpoint in one write.
     if (await flushControl(issue)) {
       const current = loops.get(issue);
+      // A replaced task never inherits the continuation of the earlier task (ADR 0371).
+      const replaced =
+        current?.taskReplacementStopped === true ||
+        (current !== undefined && taskIdentityDigest(current) !== taskIdentityDigest(loop));
+      const continuation = replaced ? { stoppedContinuation: null } : {};
       if (current?.status !== "running") {
         await writeFormer({
           status: current.status,
@@ -746,8 +751,9 @@ export function createLoopLauncher({
           workerRefusalTaskDigest: current.workerRefusalTaskDigest,
           stepsUsed: current.stepsUsed,
           remainingSteps: current.remainingSteps,
+          ...continuation,
         });
-      } else await writeFormer();
+      } else await writeFormer(continuation);
       return false;
     }
     if (isStopped()) {
@@ -767,6 +773,11 @@ export function createLoopLauncher({
       } catch (err) {
         claimError = err;
       }
+      // A cancel during the claim read keeps its own outcome and starts no child.
+      if (isStopped()) {
+        await writeFormer();
+        return false;
+      }
       const owned =
         claimError === null && claim.exists && claim.parsed && claim.record?.batchId === batchId;
       if (!owned) {
@@ -780,9 +791,6 @@ export function createLoopLauncher({
                   ? "the claim is held by another batch"
                   : "the claim could not be read"
                 : "the claim is not held by this batch",
-          extra: resume.stoppedContinuation
-            ? { stoppedContinuation: resume.stoppedContinuation }
-            : {},
         });
         return false;
       }
