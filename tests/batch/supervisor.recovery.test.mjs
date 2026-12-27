@@ -4768,8 +4768,8 @@ test("a resume of an ended batch leaves an own claim file as it is", async () =>
   }
 });
 
-// Usefulness: a branch plan refusal keeps an inherited claim. Not redundant: planning ran before acquisition.
-test("a pull request branch plan refusal keeps an inherited claim", async () => {
+// Usefulness: a launch branch plan refusal releases an inherited claim. Not redundant: the start check skips before a claim.
+test("a pull request branch plan refusal during launch releases an inherited claim", async () => {
   const item = {
     kind: "pr",
     number: 5,
@@ -4790,6 +4790,7 @@ test("a pull request branch plan refusal keeps an inherited claim", async () => 
     startTime: null,
   });
   const child = childDouble();
+  const planCalls = [];
   const gh = (args) => {
     if (
       args[0] === "pr" &&
@@ -4810,10 +4811,13 @@ test("a pull request branch plan refusal keeps an inherited claim", async () => 
     return fakeGh()(args);
   };
   try {
+    await createBatchStore(runsRoot, freshManifest(prepared, [item]), [
+      queuedLoop(batchPaths(runsRoot), prepared.id, item, 10),
+    ]);
     await mkdir(dirname(claimFile), { recursive: true });
     await writeFile(claimFile, claimText);
     const { summary } = await runBatch({
-      prepared,
+      prepared: { ...prepared, resume: true },
       runsRoot,
       gh,
       deps: {
@@ -4821,16 +4825,23 @@ test("a pull request branch plan refusal keeps an inherited claim", async () => 
         notifier: noNotify,
         spawn: child.spawn,
         installSignal: false,
-        planPrWorkTree: async () => {
+        planPrWorkTree: async (request) => {
+          planCalls.push(request);
           const error = new Error("pull request 5 head moved");
           error.code = "pr-head-moved";
           throw error;
         },
       },
     });
+    expect(planCalls).toHaveLength(1);
     expect(summary.loops[0]).toMatchObject({ status: "skipped", skipReason: "pr-head-moved" });
     expect(child.calls).toHaveLength(0);
-    expect(await readFile(claimFile, "utf8")).toBe(claimText);
+    expect(
+      await stat(claimFile).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
   } finally {
     await cleanupRepo();
   }
