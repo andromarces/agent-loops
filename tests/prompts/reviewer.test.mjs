@@ -1019,6 +1019,22 @@ test("reviewer prompt tells the reviewer not to report the runtime scratch folde
   );
 });
 
+// Usefulness: verifies #2681 — reviewer prompt exempts the private turn directory by name condition.
+test("reviewer prompt exempts the private turn directory by name condition", () => {
+  const rule =
+    "The private turn directory is the one exception. It is the directory that `TMPDIR`, `TEMP`, or `TMP` names when its name starts with `al-`. The runtime removes it after this turn. Do not remove it, and do not report an entry in it as a leftover.";
+  for (const prompt of [
+    reviewerPrompt({ prompt: "check the fix" }),
+    reviewerPrompt({ prompt: "check the fix", scratchDir: "/work/.agent-loop/rev/ab12cd34" }),
+    auditReviewerPrompt({ prompt: "check the fix" }),
+  ]) {
+    expect(prompt).toContain(rule);
+  }
+  expect(reviewerPrompt({ prompt: "check the fix" })).toContain(
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
+  );
+});
+
 // Usefulness: verifies a turn with no scratch folder keeps the earlier wording and names no folder,
 // because a failed creation must not send the reviewer to a path that does not exist.
 test("reviewer prompt without a scratch folder names none", () => {
