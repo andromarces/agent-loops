@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   child: null,
   command: "stuck-command",
   fixedGit: false,
+  drainPipe: null,
 }));
 
 vi.mock("execa", async () => {
@@ -46,16 +47,41 @@ vi.mock("execa", async () => {
     state.child = child;
     return child;
   };
+  const drain = () => {
+    const { promise, resolve } = Promise.withResolvers();
+    const { Socket } = require("node:net");
+    const pipe = new Socket();
+    state.drainPipe = pipe;
+    // settleWithin ends the held pipe by pushing null. Resolve then, as execa would.
+    pipe.on("end", () => resolve({ exitCode: 0, stdout: "", stderr: "" }));
+    state.kill = vi.fn(() => true);
+    const child = {
+      pid: 4242,
+      kill: state.kill,
+      all: new EventEmitter(),
+      nodeChildProcess: Object.assign(new EventEmitter(), {
+        exitCode: null,
+        signalCode: null,
+        stdout: pipe,
+      }),
+      // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
+      then: (...callbacks) => promise.then(...callbacks),
+      catch: (...callbacks) => promise.catch(...callbacks),
+      finally: (...callbacks) => promise.finally(...callbacks),
+    };
+    state.child = child;
+    return child;
+  };
   return {
-    execa: vi.fn((command, args, options) =>
-      command === state.command
-        ? state.mode === "quick"
-          ? settled(0)
-          : stuck()
-        : state.fixedGit && command === "git"
-          ? settled(0)
-          : actual.execa(command, args, options),
-    ),
+    execa: vi.fn((command, args, options) => {
+      if (command === state.command) {
+        if (state.mode === "quick") return settled(0);
+        if (state.mode === "drain") return drain();
+        return stuck();
+      }
+      if (state.fixedGit && command === "git") return settled(0);
+      return actual.execa(command, args, options);
+    }),
   };
 });
 
@@ -82,6 +108,8 @@ beforeEach(() => {
 });
 const dirs = [];
 afterEach(async () => {
+  if (state.drainPipe && !state.drainPipe.destroyed) state.drainPipe.destroy();
+  state.drainPipe = null;
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) {
       delete process.env[name];
@@ -106,6 +134,8 @@ async function setup() {
   state.mode = "stuck";
   state.child = null;
   state.fixedGit = false;
+  state.drainPipe = null;
+  state.command = "stuck-command";
   return cwd;
 }
 
@@ -292,3 +322,101 @@ test.each([
   },
   30_000,
 );
+
+// Requirement: give-up warning names the test command, not its command line; unique path (issue #2685).
+test("a give-up warning names the test command and omits the command line", async () => {
+  const cwd = await setup();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const value = "SYNTHETIC_KEY=synthetic-value-2685";
+  const command = `${value} npm test`;
+  state.command = command;
+  state.fixedGit = true;
+  try {
+    await runTestCmd({
+      command,
+      timeoutSeconds: 0.05,
+      cwd,
+      killGraceMs: 100,
+      platform: "linux",
+    });
+    const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(warnings).toContain("test command:");
+    expect(warnings.includes("did not exit")).toBe(true);
+    expect(warnings.includes(value)).toBe(false);
+    expect(warnings.includes("npm test")).toBe(false);
+  } finally {
+    warn.mockRestore();
+    state.fixedGit = false;
+  }
+});
+
+// Requirement: idle drain warning names the test command, not its command line; unique path (issue #2685).
+test("an idle drain warning names the test command and omits the command line", async () => {
+  vi.useFakeTimers();
+  const cwd = await setup();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const value = "SYNTHETIC_KEY=synthetic-value-2685";
+  const command = `${value} npm test`;
+  state.command = command;
+  state.mode = "drain";
+  state.fixedGit = true;
+  try {
+    const pending = runTestCmd({
+      command,
+      timeoutSeconds: 600,
+      cwd,
+      killGraceMs: 100,
+      platform: "linux",
+    });
+    await vi.waitFor(() => expect(state.child).not.toBeNull());
+    state.child.nodeChildProcess.emit("exit", 0, null);
+    await vi.advanceTimersByTimeAsync(3000);
+    const run = await pending;
+    expect(run.status).toBe("pass");
+    const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(warnings).toContain("test command:");
+    expect(warnings.includes("output open")).toBe(true);
+    expect(warnings.includes(value)).toBe(false);
+    expect(warnings.includes("npm test")).toBe(false);
+  } finally {
+    warn.mockRestore();
+    vi.useRealTimers();
+    state.fixedGit = false;
+  }
+});
+
+// Requirement: exited-child give-up warning names the test command, not its command line; unique path (issue #2685).
+test("an exited-child give-up warning names the test command and omits the command line", async () => {
+  vi.useFakeTimers();
+  const cwd = await setup();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const value = "SYNTHETIC_KEY=synthetic-value-2685";
+  const command = `${value} npm test`;
+  state.command = command;
+  state.mode = "drain";
+  state.fixedGit = true;
+  try {
+    const pending = runTestCmd({
+      command,
+      timeoutSeconds: 0.05,
+      cwd,
+      killGraceMs: 100,
+      platform: "linux",
+    });
+    await vi.waitFor(() => expect(state.child).not.toBeNull());
+    // The child exited, but its pipe stays open. The kill grace then gives up on the read.
+    state.child.nodeChildProcess.emit("exit", 0, null);
+    await vi.advanceTimersByTimeAsync(200);
+    const run = await pending;
+    expect(run.status).toBe("timed-out");
+    const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(warnings).toContain("test command:");
+    expect(warnings.includes("the child exited")).toBe(true);
+    expect(warnings.includes(value)).toBe(false);
+    expect(warnings.includes("npm test")).toBe(false);
+  } finally {
+    warn.mockRestore();
+    vi.useRealTimers();
+    state.fixedGit = false;
+  }
+});

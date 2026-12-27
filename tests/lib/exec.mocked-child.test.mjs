@@ -260,3 +260,17 @@ test("exec rejects with timedOut and the output when an exited child keeps a bus
   expect(seen.error).toMatchObject({ timedOut: true, exitCode: 0 });
   expect(seen.error.stdout).toContain("x");
 });
+
+// Requirement: a bounded call with no label keeps the program name in its settle warning (issue #2685).
+test("a bounded call with no label keeps the program name in its settle warning", async () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  nativeChild();
+  const seen = awaited(execBounded("git", [], { timeoutMs: 5000, killGraceMs: 10 }));
+  await vi.advanceTimersByTimeAsync(5010);
+  expect(seen.result).toMatchObject({ timedOut: true });
+  const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+  warn.mockRestore();
+  expect(warnings.includes("git (bounded):")).toBe(true);
+  expect(warnings.includes("did not exit")).toBe(true);
+});

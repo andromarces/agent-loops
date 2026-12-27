@@ -604,7 +604,8 @@ export async function exec(command, args = [], options = {}) {
  * Returns the execa result of `command`, with no rejection for exit, timeout, or cancel by default:
  * read `exitCode`, `timedOut`, `isCanceled`, and the output. `timeoutMs` and `signal` kill the
  * child, by `taskkill /T /F` on Windows, and by SIGTERM then SIGKILL on POSIX (1 s apart with
- * `timeoutMs`). `windowsEndLabel` runs the Windows turn end step before that kill (ADR 0367).
+ * `timeoutMs`). `windowsEndLabel` names the settle warnings on every platform and runs the Windows
+ * turn end step before that kill (ADR 0367).
  * Without `killBound`, the first trigger then names `timedOut` and `isCanceled` only if the step ran
  * or execa reports the abort. With `killBound`, `killAfterStep(killSignal)` on the returned subprocess sends the caller's
  * own kill after that step. `settleWithin` and the step log about the child, never its output, so a
@@ -679,9 +680,10 @@ export function execBounded(
     };
   }
   // The bounds apply to `await` and to `.then`, while `kill`, `pid`, and the streams stay execa's.
+  const settleLabel = windowsEndLabel ?? `${command} (bounded)`;
   let settled = settleWithin(subprocess, {
     ...bound,
-    label: `${command} (bounded)`,
+    label: settleLabel,
     killGraceMs,
     drainGraceMs: drainGrace,
   });
