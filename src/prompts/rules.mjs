@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { INHERITED_TMPDIR_ENV } from "../lib/inherited-tmpdir.mjs";
 
 /**
  * Closing record every child turn must end with in a `json` run (ADR 0190, decisions 1, 2, and 10).
@@ -424,16 +425,17 @@ export const tempPathRule = (place, literalExample = "", { platform = process.pl
 };
 
 /**
- * The temporary-file removal rule of the worker and reviewer prompts. `place` names the tree that
- * the temporary path lies outside of, and `example` optionally adds one example sentence. When
- * `turnDirectory` is true, the rule keeps the directory that the inherited variables name
- * off-limits, limits removal to the worker's own scratch subdirectory, and names the fallback when
- * that subdirectory cannot be created (issue #2055). Without it, the rule keeps the removal duty and
- * exempts the private turn directory that `al-` names, which the runtime removes.
+ * Temporary-file removal rule for worker and reviewer prompts.
+ * `place` names the tree outside the path, and `example` adds one example sentence.
+ * When `turnDirectory` is true, the rule protects the inherited temporary directory and limits
+ * removal to the worker's own scratch subdirectory (issue #2055).
+ * It names the fallback when that subdirectory cannot be created.
+ * Without it, the rule keeps removal duty and exempts the runtime-owned turn directory identified at turn start.
+ * That exception needs the `al-` name prefix and `AGENT_LOOP_INHERITED_TMPDIR` set.
  */
 export const tempRemovalRule = (place, example = "", { turnDirectory = false } = {}) => {
   if (!turnDirectory) {
-    return `Before the report record, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove. The private turn directory is the one exception. It is the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when its name starts with \`al-\`. The runtime removes it after this turn. Do not remove it, and do not report an entry in it as a leftover.${example}`;
+    return `Before the report record, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove. The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and \`${INHERITED_TMPDIR_ENV}\` is set. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.${example}`;
   }
   return `Before the report record, remove the temporary entries that this turn created outside the ${place}. Never remove the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create, and remove only that subdirectory. If you cannot create the subdirectory, put the scratch files directly in that directory and remove only those files. The runtime removes the private turn directory that it created. Name in Notes any entry that you cannot remove.${example}`;
 };

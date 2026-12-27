@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
 import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
 import { auditReviewerPrompt, reviewerPrompt } from "../../src/prompts/reviewer.mjs";
+import { INHERITED_TMPDIR_ENV } from "../../src/lib/inherited-tmpdir.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 
 const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
@@ -1019,10 +1020,9 @@ test("reviewer prompt tells the reviewer not to report the runtime scratch folde
   );
 });
 
-// Usefulness: verifies #2681 — reviewer prompt exempts the private turn directory by name condition.
-test("reviewer prompt exempts the private turn directory by name condition", () => {
-  const rule =
-    "The private turn directory is the one exception. It is the directory that `TMPDIR`, `TEMP`, or `TMP` names when its name starts with `al-`. The runtime removes it after this turn. Do not remove it, and do not report an entry in it as a leftover.";
+// Usefulness: verifies #2681 — reviewer prompt exempts only a runtime-owned private turn directory.
+test("reviewer prompt exempts only a runtime-owned private turn directory", () => {
+  const rule = `The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and \`${INHERITED_TMPDIR_ENV}\` is set. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.`;
   for (const prompt of [
     reviewerPrompt({ prompt: "check the fix" }),
     reviewerPrompt({ prompt: "check the fix", scratchDir: "/work/.agent-loop/rev/ab12cd34" }),
