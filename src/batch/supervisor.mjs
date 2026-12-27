@@ -1674,7 +1674,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const markPrHeadUnresolved = async (
     issue,
     loop,
-    { pr, prUndeclared, stepsUsed, remainingSteps, transcript },
+    { pr, prUndeclared, stepsUsed, remainingSteps, transcript, preserveStopped = false },
   ) => {
     const options = {
       attempts: loop.attempts,
@@ -1697,6 +1697,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         startTime: null,
         report,
       },
+      preserveStopped,
     });
   };
 
@@ -1730,7 +1731,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const recordMainWorkTreeChangeStop = async (
     issue,
     loop,
-    { stepsUsed, remainingSteps, changed, ready, accounted, transcript, pr, prUndeclared },
+    {
+      stepsUsed,
+      remainingSteps,
+      changed,
+      ready,
+      accounted,
+      transcript,
+      pr,
+      prUndeclared,
+      preserveStopped = false,
+    },
   ) => {
     // The transcript must account for the checkpoint attempt, so an abort that a later attempt
     // outlived never offers the decision again. `accounted` is the attempt accounting of
@@ -1745,7 +1756,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       transcript === undefined
         ? await readLoopReport(loop.transcript, options)
         : loopReportFromRead(transcript, options);
-    progress(`issue ${issue}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
     await markNeedsOwner(issue, MAIN_WORK_TREE_CHANGED_REASON, {
       evidence: `the main work tree changed during the last worker turn: ${changed.join(", ")}`,
       extra: {
@@ -1757,7 +1767,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         prUndeclared: recordedUndeclared(prUndeclared, loop),
         ...(pr === undefined ? {} : { pr }),
       },
+      preserveStopped,
     });
+    if (loops.get(issue)?.status !== "stopped") {
+      progress(`issue ${issue}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
+    }
     return true;
   };
 
@@ -2048,7 +2062,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const finishSuccess = async (
     issue,
     loop,
-    { stepsUsed, remainingSteps, pr, prUndeclared, mergedPr = null, transcript },
+    {
+      stepsUsed,
+      remainingSteps,
+      pr,
+      prUndeclared,
+      mergedPr = null,
+      transcript,
+      preserveStopped = false,
+    },
   ) => {
     const undeclared = recordedUndeclared(prUndeclared, loop);
     // A merged undeclared pull request stays undeclared (ADR 0328).
@@ -2106,8 +2128,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         report,
         ...(closesIssue === undefined ? {} : { pullRequestClosesIssue: closesIssue }),
       },
-      { transcript },
+      { transcript, preserveStopped },
     );
+    if (preserveStopped && loops.get(issue)?.status === "stopped") {
+      return { removed: false, reason: "the loop is stopped" };
+    }
     const updated = loops.get(issue);
     const cleanup = await cleanupWorkTree({ manifest, loop: updated, runsRoot, gh }).catch(
       (err) => ({
@@ -2125,9 +2150,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     issue,
     loop,
     reason,
-    { stepsUsed, remainingSteps, transcript, detail = null, pr, prUndeclared },
+    {
+      stepsUsed,
+      remainingSteps,
+      transcript,
+      detail = null,
+      pr,
+      prUndeclared,
+      preserveStopped = false,
+    },
   ) => {
-    logError(`issue ${issue}: failed (${detail ?? reason})`);
     await changeLoop(
       issue,
       {
@@ -2140,8 +2172,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         pid: null,
         startTime: null,
       },
-      { transcript },
+      { transcript, preserveStopped },
     );
+    if (preserveStopped && loops.get(issue)?.status === "stopped") return;
+    logError(`issue ${issue}: failed (${detail ?? reason})`);
     await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
   };
 
