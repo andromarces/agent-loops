@@ -1,6 +1,7 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
+import { createControlRequest } from "../../src/batch/controls.mjs";
 import { answerDecision, readDecision } from "../../src/batch/decisions.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
 import {
@@ -1507,6 +1508,260 @@ test("a fallback that becomes usable during reconciliation launches at final adm
     expect(valueAfter(child.calls[0].args, "--worker-model"), scenario.name).toBe("p/m2");
     expect(final.summary.loops[0].status, scenario.name).toBe("succeeded");
     expect(now, scenario.name).toBe(AFTER_RESET);
+  }
+});
+
+// Requirement: an accepted answer survives every return before a child spawns.
+// Usefulness: covers six return paths with the main work tree answer, rate-limit answer, and both.
+test("accepted rate-limit answers survive every return before a spawn", async () => {
+  const liveHolder = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+  const heldRoles = {
+    orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+    worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
+    reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
+  };
+  const returnKinds = [
+    "reconciliation question",
+    "held session",
+    "claim failure",
+    "stop request",
+    "interrupt",
+    "unreadable store",
+  ];
+  const answerKinds = ["main work tree answer", "rate-limit answer", "both"];
+  for (const answerKind of answerKinds) {
+    for (const returnKind of returnKinds) {
+      const name = `${answerKind}, ${returnKind}`;
+      const repo = await batchRepo();
+      const prepared = await preparedFor(repo, [1], {
+        loops: 1,
+        worker: "opencode",
+        workerModel: "p/m1",
+        fallbackWorkerModel: "p/m2",
+      });
+      const runsRoot = join(prepared.workTreeRoot, "runs");
+      const needsMain = answerKind !== "rate-limit answer";
+      const wantsRate = answerKind !== "main work tree answer";
+      await storedRateLimitAttempt(prepared, runsRoot, {
+        rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }],
+        ...(needsMain ? { mainWorkTreeChanged: [".mcp.json"] } : {}),
+        ...(returnKind === "held session" ? { roles: heldRoles } : {}),
+      });
+      const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+      const baseDeps = {
+        ...fakeGitDeps,
+        ...(needsMain ? { git: rateLimitGitReads() } : {}),
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      };
+      const progress = captureProgress();
+      const runOnce = (extra = {}) =>
+        runBatch({
+          prepared: { ...prepared, resume: true },
+          runsRoot,
+          gh: fakeGh(),
+          deps: { ...baseDeps, ...extra },
+        });
+      const answer = async () => {
+        const loop = await readLoop(runsRoot, prepared.id, 1);
+        const answered = await answerDecision({
+          runsRoot,
+          batchId: prepared.id,
+          decisionId: loop.decision,
+          option: "resume",
+        });
+        expect(answered.ok, name).toBe(true);
+      };
+      const rateOwnerLines = () =>
+        progress.lines.filter((line) =>
+          line.includes("stopping as needs-owner (worker-rate-limited)"),
+        );
+      const mainStopLines = () =>
+        progress.lines.filter((line) => line.includes("needs-owner (main-work-tree-changed)"));
+      const manifestFile = batchPaths(runsRoot).manifest(prepared.id);
+      let manifestBefore = null;
+      try {
+        if (needsMain) {
+          const mainStop = await runOnce();
+          expect(mainStop.summary.loops[0], name).toMatchObject({
+            status: "needs-owner",
+            reason: "main-work-tree-changed",
+          });
+          await answer();
+          if (answerKind === "both") {
+            const rateStop = await runOnce();
+            expect(rateStop.summary.loops[0], name).toMatchObject({
+              status: "needs-owner",
+              reason: "worker-rate-limited",
+            });
+            expect(rateOwnerLines(), name).toHaveLength(1);
+            await answer();
+          }
+        } else {
+          const rateStop = await runOnce();
+          expect(rateStop.summary.loops[0], name).toMatchObject({
+            status: "needs-owner",
+            reason: "worker-rate-limited",
+          });
+          expect(rateOwnerLines(), name).toHaveLength(1);
+          await answer();
+        }
+        const triggerDeps = (() => {
+          if (returnKind === "reconciliation question") {
+            return {
+              reconcileLoop: async () => ({
+                status: "needs-owner",
+                reason: "the remote branch could not be read",
+                pr: null,
+              }),
+            };
+          }
+          if (returnKind === "held session") return { readProcessCommands: liveHolder };
+          if (returnKind === "claim failure") {
+            return {
+              readClaim: async () => {
+                throw new Error("EIO");
+              },
+            };
+          }
+          if (returnKind === "stop request") {
+            return {
+              reconcileLoop: async () => {
+                const created = await createControlRequest({
+                  paths: batchPaths(runsRoot),
+                  batchId: prepared.id,
+                  record: {
+                    kind: "stop",
+                    batchId: prepared.id,
+                    item: 1,
+                    reason: "probe",
+                    keepClaim: true,
+                    createdAt: new Date().toISOString(),
+                  },
+                });
+                expect(created.created, name).toBe(true);
+                return { status: "resume", reason: null, pr: null };
+              },
+            };
+          }
+          if (returnKind === "interrupt") {
+            const controller = new AbortController();
+            return {
+              signal: controller.signal,
+              reconcileLoop: async () => {
+                controller.abort();
+                return { status: "resume", reason: null, pr: null };
+              },
+            };
+          }
+          return {
+            reconcileLoop: async () => {
+              manifestBefore = await readFile(manifestFile, "utf8");
+              await writeFile(manifestFile, "not json");
+              return { status: "resume", reason: null, pr: null };
+            },
+          };
+        })();
+        if (returnKind === "unreadable store") {
+          await expect(runOnce(triggerDeps), name).rejects.toThrow(/not valid JSON/);
+          await writeFile(manifestFile, manifestBefore);
+        } else {
+          const returned = await runOnce(triggerDeps);
+          if (returnKind === "reconciliation question") {
+            expect(returned.summary.loops[0], name).toMatchObject({
+              status: "needs-owner",
+              reason: "the remote branch could not be read",
+            });
+          } else if (returnKind === "held session") {
+            expect(returned.summary.loops[0], name).toMatchObject({ status: "needs-owner" });
+            expect(returned.summary.loops[0].reason, name).toContain("holds a role session");
+          } else if (returnKind === "claim failure") {
+            expect(returned.summary.loops[0], name).toMatchObject({
+              status: "needs-owner",
+              reason: "the claim is not held by this batch",
+            });
+          } else if (returnKind === "stop request") {
+            expect(returned.summary.loops[0], name).toMatchObject({ status: "stopped" });
+          }
+        }
+        expect(child.calls, name).toHaveLength(0);
+        const returnedLoop = await readLoop(runsRoot, prepared.id, 1);
+        expect(typeof returnedLoop.stoppedContinuation?.taskDigest, name).toBe("string");
+        expect(returnedLoop.stoppedContinuation?.mainWorkTreeAnswered === true, name).toBe(
+          needsMain,
+        );
+        expect(returnedLoop.stoppedContinuation?.rateLimitAnswered === true, name).toBe(wantsRate);
+        if (returnKind === "stop request" || returnKind === "unreadable store") continue;
+        if (returnedLoop.status === "needs-owner") await answer();
+        const verified = await runOnce();
+        if (answerKind === "main work tree answer") {
+          expect(child.calls, name).toHaveLength(0);
+          expect(verified.summary.loops[0], name).toMatchObject({
+            status: "needs-owner",
+            reason: "worker-rate-limited",
+          });
+          expect(rateOwnerLines(), name).toHaveLength(1);
+          expect(mainStopLines(), name).toHaveLength(1);
+        } else {
+          expect(child.calls, name).toHaveLength(1);
+          expect(valueAfter(child.calls[0].args, "--worker-model"), name).toBe("p/m1");
+          expect(verified.summary.loops[0].status, name).toBe("succeeded");
+          expect(rateOwnerLines(), name).toHaveLength(1);
+          if (needsMain) expect(mainStopLines(), name).toHaveLength(1);
+        }
+      } finally {
+        if (manifestBefore !== null) {
+          const current = await readFile(manifestFile, "utf8").catch(() => null);
+          if (current !== manifestBefore) await writeFile(manifestFile, manifestBefore);
+        }
+        progress.restore();
+      }
+    }
+  }
+});
+
+// Requirement: an unanswered rate-limit stop on the last step fails by exhausted step budget.
+// Usefulness: pins the budget precedence, kept work tree, no owner line, and manifest record.
+test("an unanswered rate-limit stop with no remaining steps fails with step-budget-exhausted", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+    maxSteps: 1,
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const { loop: initialLoop } = await storedRateLimitAttempt(prepared, runsRoot, {
+    rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }],
+  });
+  const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const progress = captureProgress();
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "step-budget-exhausted",
+    });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.workTree?.path).toBe(initialLoop.workTree.path);
+    expect(loop.decision ?? null).toBeNull();
+    expect(progress.lines.filter((line) => line.includes("rate limited until"))).toHaveLength(0);
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.rateLimitedWorkerModels).toContainEqual({
+      model: "p/m1",
+      resetAt: RESET_AT,
+    });
+  } finally {
+    progress.restore();
   }
 });
 

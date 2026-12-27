@@ -780,6 +780,7 @@ export function createLoopLauncher({
     const logPath = paths.log(batchId, issue, attempt);
     const cancelFile = paths.cancel(batchId, issue, attempt);
     const reviewOnly = (loop.mode ?? "work-first") === "review-only";
+    const rateLimitAttempt = resume.rateLimitContinuation !== undefined;
     const selectedReviewer =
       resume.reviewer ??
       (loop.fallbackUsed === true ? loop.fallbackReviewer : null) ??
@@ -799,7 +800,7 @@ export function createLoopLauncher({
         decisionAnswer: null,
         taskReplacementStopped: false,
         workerRefusalEditsKept: false,
-        stoppedContinuation: null,
+        ...(rateLimitAttempt ? {} : { stoppedContinuation: null }),
         // The digest of the task this attempt runs, so a later refusal is bound to it.
         workerRefusalTaskDigest: taskIdentityDigest(loop),
         attemptReviewer: selectedReviewer,
@@ -1078,6 +1079,7 @@ export function createLoopLauncher({
     await changeLoop(issue, {
       pid: child.pid ?? null,
       startTime: child.startTime ?? null,
+      ...(rateLimitAttempt ? { stoppedContinuation: null } : {}),
       ...(fallbackReviewerUsed ? { fallbackUsed: true, fallbackReviewer: selectedReviewer } : {}),
       ...(fallbackWorker ? { fallbackWorkerUsed: true, fallbackWorkerModel: workerModel } : {}),
     });

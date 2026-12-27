@@ -2555,6 +2555,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               ...(rateLimitAnswered ? { rateLimitAnswered: true } : {}),
             }
           : null;
+      if (
+        rateLimitStop !== null &&
+        stoppedContinuation !== null &&
+        JSON.stringify(loop.stoppedContinuation ?? null) !== JSON.stringify(stoppedContinuation)
+      ) {
+        await changeLoop(issue, { stoppedContinuation }, { preserveStopped: true });
+        loop = loops.get(issue) ?? loop;
+      }
       const workerFallback = refusalAccounted ? workerFallbackFor(configuredModel) : null;
       // One shared rule with the live finish: a reported main work tree change takes the owner
       // stop before the fallback, with or without a usable fallback (ADR 0246, ADR 0282).
@@ -2595,8 +2603,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         if (!rateLimitAnswered) {
           // Final admission chooses the fallback or records the rate-limit owner stop.
           workerFallbackSelection = {
-            reason: "aborted",
-            detail: abortDetail(abort.reason),
             stepsUsed,
             remainingSteps,
             transcript,

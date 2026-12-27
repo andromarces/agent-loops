@@ -78,6 +78,7 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
 7. **Stop without a usable fallback.** The fallback is unusable when missing, refused, equal to the primary model, or rate limited before its reset time.
    At final admission, an unanswered rate-limit stop without a usable fallback stops as `needs-owner`.
    The reason is `worker-rate-limited`, with evidence naming the model and reset time and options `resume` and `abandon`.
+   An unanswered rate-limit stop with no remaining step ends `failed` with `step-budget-exhausted` before the owner decision.
    A `resume` answer keeps the uncommitted edits and continues the same transcript, work tree, branch, and remaining steps.
 
    At final admission, it uses a usable fallback first and a transcript model not recorded as refused next.
