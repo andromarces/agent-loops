@@ -82,6 +82,8 @@ Andro Marces
 ## Links
 
 - [Issue #2716](https://github.com/andromarces/agent-loops/issues/2716)
+- [Pull request #2732: Refresh rules and task after a CLI compacts a role conversation](https://github.com/andromarces/agent-loops/pull/2732)
+- [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
 - [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
 - [ADR 0325](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md)
 - Code: `src/agents/claude.mjs`, `src/agents/codex.mjs`, `src/agents/opencode.mjs`, `src/agents/compaction.mjs`, `src/child-turn.mjs`, and `src/runtime.mjs`
