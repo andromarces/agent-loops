@@ -1,6 +1,6 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import { writeFakeOpenCode } from "../agents/opencode-helpers.mjs";
@@ -21,7 +21,6 @@ afterEach(cleanup);
 // Usefulness: verifies a real fake opencode child end-to-end through role dispatch for a worker.
 // Not redundant: the adapter unit test does not exercise dispatch, the envelope, or the turn record.
 test("role dispatch ends a long OpenCode rate limit with quota fields and exit 1", async () => {
-  if (process.platform === "win32") return;
   const repo = await newRunRepo();
   const dir = await mkdtemp(join(tmpdir(), "role-rate-limit-"));
   const oldPath = process.env.PATH;
@@ -45,7 +44,7 @@ test("role dispatch ends a long OpenCode rate limit with quota fields and exit 1
       "setTimeout(() => process.stdout.write(String.fromCharCode(10)), 20);",
       "setTimeout(() => {}, 30000);",
     ]);
-    process.env.PATH = `${bin}:${oldPath}`;
+    process.env.PATH = `${bin}${delimiter}${oldPath}`;
     const result = await executeRoleCommand(withRepo(dispatchArgv(), repo), {
       stdin: stdinPrompt,
     });

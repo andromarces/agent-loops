@@ -1,6 +1,6 @@
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { spawnHeadless } from "../../src/batch/worker.mjs";
 import { readLoop, readManifest } from "../../src/batch/store.mjs";
@@ -19,7 +19,6 @@ afterEach(async () => {
 // Usefulness: verifies a real fake opencode child through a headless abort and batch fallback launch.
 // Not redundant: this checks the child result event, supervisor fallback, and fallback launch together.
 test("a headless rate-limit abort continues the batch loop on the fallback model", async () => {
-  if (process.platform === "win32") return;
   scratch = await mkdtemp(join(tmpdir(), "batch-rate-limit-e2e-"));
   const stateFile = join(scratch, "opencode-state.txt");
   const fakeScript = [
@@ -72,7 +71,7 @@ test("a headless rate-limit abort continues the batch loop on the fallback model
   const oldPath = process.env.PATH;
   const oldState = process.env.FAKE_OPENCODE_STATE;
   const spawned = [];
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   process.env.FAKE_OPENCODE_STATE = stateFile;
   try {
     const result = await runBatch({

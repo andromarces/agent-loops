@@ -860,6 +860,7 @@ test("an internal stdout end carries streamEnded without isCanceled or timedOut"
     ["-e", `process.stdout.write("stop\\n"); setInterval(() => {}, 1000)`],
     {
       turnEnd: true,
+      windowsTurnEnd: true,
       timeout: 5,
       onStdoutData: (chunk) => chunk.toString().includes("stop"),
     },
@@ -882,6 +883,7 @@ test("a throwing stdout callback ends the child and rejects with that error", as
     ["-e", `process.stdout.write("x\\n"); setInterval(() => {}, 1000)`],
     {
       turnEnd: true,
+      windowsTurnEnd: true,
       timeout: 2,
       onStdoutData: () => {
         throw boom;
