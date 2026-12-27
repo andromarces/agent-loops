@@ -8,11 +8,15 @@ Partially superseded by [ADR 0282: Order the main work tree owner stop before th
 
 Partially superseded by [ADR 0328: Compare the recorded undeclared pull request of a resumed batch loop](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md). The replaced part is decision 4's clause that an absent undeclared declaration clears the stored one. The rest of decision 4 stays in force.
 
+Partially superseded by [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md). The replaced part is decision 2's rule that an answer to another decision never skips the stop. The replaced case is a held-session stop or a claim stop that followed an answer to this decision. The gate still runs. Every other decision stays in force.
+
 ## Superseded by
 
 [adr/0282-order-the-main-work-tree-stop-before-the-worker-fallback.md](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) partially supersedes this ADR for a refused worker result. The owner stop still comes first, and the answered continuation now uses the fallback worker model, or fails naming the refused model.
 
 [adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) partially supersedes this ADR. The checkpoint of the stop keeps the stored undeclared pull request when the attempt records no other one.
+
+[adr/0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. A stop before the resumed attempt keeps the earlier answer to this decision. The gate still runs.
 
 ## Supersedes
 

@@ -17,6 +17,11 @@ This ADR also partially supersedes [ADR 0370: Resume a killed batch loop with a 
 - Replaced: the limit of decision 9 and its consequence to a proven interrupted worker turn. The check covers every resumed attempt.
 - In force: decisions 1 to 8, 10 to 14, the other consequences, and the evidence.
 
+This ADR also partially supersedes [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md).
+
+- Replaced: decision 2's rule that an answer to another decision never skips the stop, for a held-session stop or a claim stop that followed an answer to this decision.
+- In force: every other decision. The clean and pushed gate still runs.
+
 ## Date
 
 2026-12-27
@@ -45,7 +50,9 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
    - The transcript records the refusal, so the check needs no new checkpoint state.
    - The no-route fallback and the reviewer fallback keep their current claim behavior.
 6. **Kept continuation.** A held or claim stop stores the approved reviewer fallback or main-work-tree answer for that attempt.
-   - A later resume uses that stored continuation after the answer.
+   - The checkpoint field `stoppedContinuation` holds two booleans and no reviewer or answer text.
+   - A later resume uses that stored continuation after the answer. The refusal checks and the clean and pushed gate run again.
+   - A stored reviewer refusal with no such stop keeps its `failed` result.
    - The selection checkpoint and a task replacement clear it.
 
 ## Consequences

@@ -7531,7 +7531,7 @@ test.each([
   },
 );
 
-// Requirement: held stop keeps reviewer fallback continuation for the answered resume (issue #2683).
+// Requirement: held stop keeps reviewer fallback continuation for resume; covers reviewer-refusal path (issue #2683).
 test("a held stop after a reviewer refusal resumes with the fallback reviewer", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
@@ -7630,7 +7630,7 @@ test("a held stop after a reviewer refusal resumes with the fallback reviewer", 
   }
 });
 
-// Requirement: task replacement clears kept continuation after a held stop (issue #2683).
+// Requirement: task replacement clears kept continuation after held stop; covers stale-field leak (issue #2683).
 test("a task replacement clears stoppedContinuation after a held reviewer-refusal stop", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
