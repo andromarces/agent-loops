@@ -527,6 +527,18 @@ async function setModel(args, { agents = {} } = {}) {
       }
       // Apply the same model and effort rule that init applies for the next CLI. A model or effort
       // that init only passes through stays accepted on a CLI switch.
+      if (
+        !cliChanged &&
+        normalizeAgent(nextKind) === "opencode" &&
+        role.effort &&
+        typeof model === "string" &&
+        model.includes("#")
+      ) {
+        const baseModel = model.split("#")[0];
+        throw new RoleError(
+          `--${roleName}-model "${model}" already contains a variant and is refused while the stored effort ${JSON.stringify(role.effort)} stays. Omit the variant and pass --${roleName}-model "${baseModel}".`,
+        );
+      }
       const refusal = openCodeOptionsError(roleName, nextKind, model, nextEffort);
       if (refusal) {
         throw new RoleError(refusal);
