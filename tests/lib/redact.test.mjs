@@ -800,6 +800,26 @@ test.each([
   expect(out.includes(secret.replace(/[\r\n]+$/g, ""))).toBe(false);
 });
 
+// Usefulness: shrink must not lengthen a host-hidden short token URL (#2690, ADR 0377).
+// Not redundant: other shrink rows do not cover a short token value.
+test("shrink keeps a short host-hidden token URL from growing", () => {
+  const env = { A_SECRET: "raw.githubusercontent.com" };
+  const text = "https://raw.githubusercontent.com/f?" + Array(12).fill("token=x").join("&");
+  const out = redactEnvSecrets(text, env, { shrink: true });
+  expect(out.length <= text.length).toBe(true);
+  expect(out.includes("token=x")).toBe(false);
+});
+
+// Usefulness: the added [redacted:token] marker must be protected as a marker (#2690, ADR 0361).
+// Not redundant: other rows do not place a secret value inside [redacted:token].
+test("a token marker created by host hiding is not remasked by a later value", () => {
+  const env = { A_SECRET: "raw.githubusercontent.com", B_SECRET: "redacted:token\n" };
+  const text = "https://raw.githubusercontent.com/f?token=abc";
+  const out = redactEnvSecrets(text, env);
+  expect(out === "https://[redacted:A_SECRET]/f?token=[redacted:token]").toBe(true);
+  expect(redactEnvSecrets(out, env) === out).toBe(true);
+});
+
 // Usefulness: a secret covering the whole token URL keeps the origin/main result (#2690).
 // Not redundant: proves the covered-span check when host and token are both hidden.
 test("a secret covering the whole token URL keeps the origin/main result", () => {

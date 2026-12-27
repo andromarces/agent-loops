@@ -842,6 +842,33 @@ test.each([
     "rest",
     "",
   ],
+  // Usefulness: line-tail check keeps a no-URL stderr with a masked host (#2690).
+  // Not redundant: existing rows all include a URL or a URL-like rest.
+  [
+    "a no-URL stderr with a masked host keeps its text",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref", AUTH_HOST: "mail.example" },
+    "fatal: synthetic-2662-ref for dev@mail.example denied",
+    "ref",
+    ": fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN] for <remote> denied",
+  ],
+  // Usefulness: the same no-URL case keeps both lines after redaction (#2690).
+  // Not redundant: single-line row does not cover the line-split tail check.
+  [
+    "a no-URL two-line stderr with a masked host keeps its text",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref", AUTH_HOST: "mail.example" },
+    "error: synthetic-2662-ref for dev@mail.example denied\nfatal: done",
+    "ref",
+    ": error: [redacted:AGENT_LOOP_DUMMY_TOKEN] for <remote> denied fatal: done",
+  ],
+  // Usefulness: a line-break secret before a masked host keeps the next line (#2690).
+  // Not redundant: combines trimmed-secret marker and masked-host tail on separate lines.
+  [
+    "a line-break secret before a masked host keeps the next line",
+    { AGENT_LOOP_DUMMY_TOKEN: "synthetic-2662-ref\n", AUTH_HOST: "mail.example" },
+    "error: synthetic-2662-ref\nfatal: dev@mail.example denied",
+    "ref",
+    ": error: [redacted:AGENT_LOOP_DUMMY_TOKEN]fatal: <remote> denied",
+  ],
 ])("the work tree read reason of %s", async (_name, env, stderr, hidden, text, how = {}) => {
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   remoteRead.registered = true;

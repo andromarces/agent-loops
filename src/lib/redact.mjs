@@ -140,7 +140,10 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   const patterns = {
     complete: toPatterns(owners),
     trimmed: toPatterns(trimmedOwners),
-    markers: [...new Set(owners.values())].map((name) => ({ name, text: `[redacted:${name}]` })),
+    markers: [...new Set([...owners.values(), "token"])].map((name) => ({
+      name,
+      text: `[redacted:${name}]`,
+    })),
   };
   const formsByLength = new Map();
   for (const form of owners.keys()) {
@@ -182,7 +185,7 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let runs = findRuns(out, patterns);
     // ADR 0377: a secret run that hides a token URL host or token= prefix also masks affected token values.
-    runs = mergeRuns(runs, tokenValueSpansToMask(out, runs));
+    runs = mergeRuns(runs, tokenValueSpansToMask(out, runs, { shrink }));
     if (runs.length === 0) {
       return out;
     }
@@ -205,7 +208,7 @@ const TOKEN_PARAM = /(\?|&amp;|&|\\u0026)token=([^&#\s"'\\,;()[\]{}<>`]+)/g;
 const TOKEN_HOST = "raw.githubusercontent.com";
 
 /** Token value spans that a secret run hides from the token rule (ADR 0275, ADR 0377). */
-function tokenValueSpansToMask(text, secretRuns) {
+function tokenValueSpansToMask(text, secretRuns, { shrink = false } = {}) {
   if (secretRuns.length === 0) return [];
   const spans = [];
   let ri = 0;
@@ -244,7 +247,19 @@ function tokenValueSpansToMask(text, secretRuns) {
             break;
           }
         }
-        if (!covered) spans.push({ start: valueStart, end: valueEnd, names: new Set(["token"]) });
+        const spanStart = shrink ? prefixStart + param[1].length : valueStart;
+        let spanCovered = covered;
+        if (spanStart < valueStart) {
+          spanCovered = false;
+          for (let c = k; c < secretRuns.length && secretRuns[c].start <= spanStart; c++) {
+            if (secretRuns[c].start <= spanStart && secretRuns[c].end >= valueEnd) {
+              spanCovered = true;
+              break;
+            }
+          }
+        }
+        if (!spanCovered)
+          spans.push({ start: spanStart, end: valueEnd, names: new Set(["token"]) });
       }
     }
   }

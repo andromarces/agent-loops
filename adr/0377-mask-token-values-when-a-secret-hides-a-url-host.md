@@ -29,9 +29,13 @@ A masked secret can also leave a URL rest after the marker in a work tree read r
 1. **`redactEnvSecrets` masks hidden token values.** In each round, it finds token URL and parameter spans in the current text.
    When a secret run hides the host or a `token=` prefix, it adds the affected token value spans to that round.
    A host-hidden secret masks every token parameter in the same URL run.
-   An added span uses `[redacted:token]`, and `[*]` in later rounds or with `shrink`.
+   An added span uses `[redacted:token]`.
+   It uses `[*]` when a complete secret value occurs in that marker, in later rounds, or with `shrink`.
+   With `shrink`, the span also covers `token=`, so the text never becomes longer.
+   `[redacted:token]` counts as a marker for decision 4 of ADR 0361.
 2. **No change without a hidden part.** When no secret run hides a host or a `token=` prefix, the result stays byte-identical.
-3. **Work tree read reason drops an unsafe marker tail.** The reason drops `stderr` when the direct rest or the line-tail after a marker is absent from the masked-first text.
+3. **Work tree read reason drops an unsafe marker tail.** The reason drops `stderr` when a marker direct rest is absent from the masked-first text.
+   It also drops `stderr` when a marker tail is absent from that text after the same mask pass.
 
 ## Consequences
 
