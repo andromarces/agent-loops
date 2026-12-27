@@ -534,8 +534,9 @@ async function setModel(args, { agents = {} } = {}) {
         typeof model === "string" &&
         model.includes("#")
       ) {
+        const baseModel = model.split("#")[0];
         throw new RoleError(
-          `--${roleName}-model "${model}" already contains a variant and is refused while the stored effort ${JSON.stringify(role.effort)} applies. Omit the variant to change the model on the same CLI.`,
+          `--${roleName}-model "${model}" already contains a variant and is refused while the stored effort ${JSON.stringify(role.effort)} stays. Omit the variant and pass --${roleName}-model "${baseModel}".`,
         );
       }
       const refusal = openCodeOptionsError(roleName, nextKind, model, nextEffort);

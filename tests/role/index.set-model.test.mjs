@@ -69,6 +69,32 @@ const setModel = (repo, ...flags) =>
 const setModelOn = (repo, agents, ...flags) =>
   executeRoleCommand(withRepo(setModelArgv(...flags), repo), { agents });
 
+/** Starts an OpenCode run for one role with no effort or the stored effort high. */
+const startOpenCodeRoleRun = (role, effort = null) => {
+  const effortFlags = effort ? [`--${role}-effort`, effort] : [];
+  return role === "worker"
+    ? startRun({
+        initFlags: ["--worker", "opencode", "--worker-model", "p/m", ...effortFlags],
+        agents: { opencode: recordingAdapter([]), fake2: recordingAdapter([]) },
+      })
+    : startRun({
+        initFlags: ["--reviewer", "opencode", "--reviewer-model", "p/m", ...effortFlags],
+      });
+};
+
+const openCodeSetModelFlags = (role, model, effort) => [
+  `--${role}-model`,
+  model,
+  ...(effort ? [`--${role}-effort`, effort] : []),
+  ...(role === "worker" ? ["--user-approved"] : []),
+];
+
+const refusalWayOutModel = (error, role) => {
+  const match = error.match(new RegExp(`pass --${role}-model "([^"]+)"`));
+  expect(match).not.toBeNull();
+  return match[1];
+};
+
 /** An adapter that records the model of each turn and fails the turns while `refuse` returns true. */
 function modelAdapter(refuse = () => false) {
   const adapter = recordingAdapter([]);
@@ -267,7 +293,7 @@ test("set-model refuses an OpenCode model variant while a worker or reviewer hol
   expect(await readRepoState(workerRun.repo)).toEqual(workerBefore);
 });
 
-// Usefulness: verifies an effort flag refusal names the OpenCode variant form for a worker and reviewer.
+// Usefulness: verifies each same-CLI OpenCode no-effort combination succeeds or names a succeeding call.
 test("set-model names the OpenCode variant form when the role holds no effort", async () => {
   const reviewerRun = await startRun({
     initFlags: ["--reviewer", "opencode", "--reviewer-model", "opencode-go/deepseek-v4.1-flash"],
@@ -304,9 +330,46 @@ test("set-model names the OpenCode variant form when the role holds no effort", 
   expect(workerRefused.payload.error).toContain("omit --worker-effort");
   expect(workerRefused.payload.error).toContain('--worker-model "p/m#high"');
   expect(await readRepoState(workerRun.repo)).toEqual(workerBefore);
+
+  for (const role of ["worker", "reviewer"]) {
+    for (const model of ["p/replacement", "p/replacement#low"]) {
+      for (const supplied of [null, "high"]) {
+        const { repo } = await startOpenCodeRoleRun(role);
+        const before = await readRepoState(repo);
+        const result = await setModel(repo, ...openCodeSetModelFlags(role, model, supplied));
+        if (supplied === null) {
+          expect(result.exitCode, `${role} ${model} no effort`).toBe(0);
+          expect((await readRepoState(repo)).roles[role]).toMatchObject({
+            model,
+            effort: null,
+          });
+          continue;
+        }
+        expect(result.exitCode, `${role} ${model} ${supplied}`).toBe(1);
+        expect(await readRepoState(repo)).toEqual(before);
+        const { error } = result.payload;
+        expect(error).toContain("state holds: null");
+        expect(error).toContain(`--${role}-effort`);
+        if (model.includes("#")) {
+          expect(error).toContain("already contains a variant");
+          expect(error).not.toContain(`${model}#${supplied}`);
+        } else {
+          expect(error).toContain(`effort "${supplied}"`);
+          expect(error).toContain(`${model}#${supplied}`);
+        }
+        const wayOut = refusalWayOutModel(error, role);
+        const accepted = await setModel(repo, ...openCodeSetModelFlags(role, wayOut, null));
+        expect(accepted.exitCode, `${role} way out ${wayOut}`).toBe(0);
+        expect((await readRepoState(repo)).roles[role]).toMatchObject({
+          model: wayOut,
+          effort: null,
+        });
+      }
+    }
+  }
 });
 
-// Usefulness: verifies a changed effort refusal keeps the stored effort and names the variant rule.
+// Usefulness: verifies each same-CLI OpenCode stored-effort combination succeeds or names a succeeding call.
 test("set-model keeps the stored OpenCode effort when the call changes the effort", async () => {
   const reviewerRun = await startRun({
     initFlags: ["--reviewer", "opencode", "--reviewer-model", "p/m", "--reviewer-effort", "high"],
@@ -345,6 +408,42 @@ test("set-model keeps the stored OpenCode effort when the call changes the effor
   expect(workerRefused.payload.error).toContain("omit --worker-effort");
   expect(workerRefused.payload.error).toContain("variant is refused");
   expect(await readRepoState(workerRun.repo)).toEqual(workerBefore);
+
+  for (const role of ["worker", "reviewer"]) {
+    for (const model of ["p/replacement", "p/replacement#low"]) {
+      for (const supplied of [null, "high", "low"]) {
+        const { repo } = await startOpenCodeRoleRun(role, "high");
+        const before = await readRepoState(repo);
+        const result = await setModel(repo, ...openCodeSetModelFlags(role, model, supplied));
+        const succeeds = !model.includes("#") && supplied !== "low";
+        if (succeeds) {
+          expect(result.exitCode, `${role} ${model} ${supplied}`).toBe(0);
+          expect((await readRepoState(repo)).roles[role]).toMatchObject({
+            model,
+            effort: "high",
+          });
+          continue;
+        }
+        expect(result.exitCode, `${role} ${model} ${supplied}`).toBe(1);
+        expect(await readRepoState(repo)).toEqual(before);
+        const { error } = result.payload;
+        expect(error).toContain('stored effort "high"');
+        expect(error).toContain("variant");
+        expect(error).toContain("refused");
+        if (model.includes("#") && supplied !== null) {
+          expect(error).not.toContain(`${model}#${supplied}`);
+        }
+        const wayOut = refusalWayOutModel(error, role);
+        expect(wayOut).toBe("p/replacement");
+        const accepted = await setModel(repo, ...openCodeSetModelFlags(role, wayOut, null));
+        expect(accepted.exitCode, `${role} way out ${wayOut}`).toBe(0);
+        expect((await readRepoState(repo)).roles[role]).toMatchObject({
+          model: wayOut,
+          effort: "high",
+        });
+      }
+    }
+  }
 });
 
 // Usefulness: verifies a variant model with an effort never yields a two-variant example.

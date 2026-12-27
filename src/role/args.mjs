@@ -302,14 +302,20 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
       ) {
         const roleModel = args[`${effortRole}Model`];
         if (roleModel !== null) {
-          if (roleModel.includes("#")) {
+          const baseModel = roleModel.split("#")[0];
+          if (existing !== null && existing !== undefined) {
+            if (roleModel.includes("#")) {
+              throw new RoleError(
+                `${flagText} cannot be changed after init (state holds: ${JSON.stringify(existing)}). The stored effort ${JSON.stringify(existing)} stays and the variant model "${roleModel}" is refused. Omit --${effortRole}-effort and pass --${effortRole}-model "${baseModel}" to change the model on the same CLI.`,
+              );
+            }
             throw new RoleError(
-              `--${effortRole}-model "${roleModel}" already contains a variant and cannot be combined with --${effortRole}-effort.`,
+              `${flagText} cannot be changed after init (state holds: ${JSON.stringify(existing)}). The stored effort ${JSON.stringify(existing)} stays and applies to the new model, so omit --${effortRole}-effort and pass --${effortRole}-model "${roleModel}". A model with a variant is refused.`,
             );
           }
-          if (existing !== null && existing !== undefined) {
+          if (roleModel.includes("#")) {
             throw new RoleError(
-              `${flagText} cannot be changed after init (state holds: ${JSON.stringify(existing)}). The stored effort ${JSON.stringify(existing)} stays and applies to the new model, so omit --${effortRole}-effort. A model with a variant is refused.`,
+              `${flagText} cannot be changed after init (state holds: null). The model "${roleModel}" already contains a variant and cannot be combined with --${effortRole}-effort. Omit --${effortRole}-effort and pass --${effortRole}-model "${roleModel}" to apply the variant on the same OpenCode CLI.`,
             );
           }
           throw new RoleError(
