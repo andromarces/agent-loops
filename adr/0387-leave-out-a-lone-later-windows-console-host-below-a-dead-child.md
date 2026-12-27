@@ -57,6 +57,7 @@ Andro Marces
 
 - [Issue #2437](https://github.com/andromarces/agent-loops/issues/2437)
 - [Issue #1544](https://github.com/andromarces/agent-loops/issues/1544)
+- [Pull request #2731](https://github.com/andromarces/agent-loops/pull/2731)
 - Partially supersedes [ADR 0309: Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md)
 - Related: [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md)
 - Implementation: `liveBelow` and `laterConsoleHost` in `src/lib/turn-tmpdir.mjs`; tests in `tests/lib/turn-tmpdir.test.mjs`
