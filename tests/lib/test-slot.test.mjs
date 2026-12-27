@@ -83,6 +83,7 @@ import { SLOT_LOG_ENV } from "../../src/lib/test-slot-log.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { holdTestSlot } from "../../src/lib/test-slot.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
+import { slotCommandText } from "../../src/lib/slot-holder.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const SLOT_ENV = [
@@ -1312,6 +1313,169 @@ test("the slot record drops a PowerShell value split into several words", async 
   ];
 
   const [written, expected] = await recordedRows(ctx, [...strings, ...vectors]);
+  expect(written).toEqual(expected);
+});
+
+// The stored text of each `[command, args, expected]` row, with the expected texts.
+const slotTexts = (rows) => [
+  rows.map(([command, args]) => slotCommandText(command, args ?? undefined)),
+  rows.map((row) => row[2]),
+];
+
+// Usefulness: issue #2667 — a braced `${env:NAME}` value leaves the text; no other test uses that name.
+test("the slot text drops the value of a braced PowerShell env name", () => {
+  const [written, expected] = slotTexts([
+    [
+      `pwsh -Command '\${env:A}="plainvalue9"; npm test'`,
+      null,
+      "pwsh -Command '${env:A}=...; npm test'",
+    ],
+    [`pwsh -c '\${ENV:MY-VAR} += "s3c"; x'`, null, "pwsh -c '${ENV:MY-VAR} += ...; x'"],
+    ["pwsh -c '${env:ProgramFiles(x86)}=s3c'", null, "pwsh -c '${env:ProgramFiles(x86)}=...'"],
+    // A value in a later word, and a nested script.
+    ["pwsh -c '${env:A}=' 's3c'", null, "pwsh -c '${env:A}=..."],
+    ["pwsh -c '${Env:A}' '=' 's3c'", null, "pwsh -c '${Env:A}' '=..."],
+    ["bash -c \"pwsh -c '\\${env:A}=' 's3c'\"", null, "bash -c \"pwsh -c '\\${env:A}=..."],
+    // An unquoted name with a space keeps the later-word rule. A `)` ends the script words.
+    ["pwsh -Command ${env:My Var} '=' 's3c'", null, "pwsh -Command ${env:My Var} '=..."],
+    [
+      "pwsh -Command ${env:ProgramFiles(x86)}= s3c r3t",
+      null,
+      "pwsh -Command ${env:ProgramFiles(x86)}= ... r3t",
+    ],
+    [
+      "pwsh -Command ${env:ProgramFiles(x86)} '=' 's3c'",
+      null,
+      "pwsh -Command ${env:ProgramFiles(x86)} '=' 's3c'",
+    ],
+    // Argument vectors: one script argument, several script arguments, and no script.
+    [
+      "pwsh",
+      ["-Command", "${env:A}='s3c r3t'; npm test"],
+      'pwsh -Command "${env:A}=...; npm test"',
+    ],
+    ["pwsh", ["-Command", "${env:A}", "=", "s3c", "r3t"], 'pwsh -Command "${env:A} = ..."'],
+    ["tool", ["${env:A}=s3c r3t"], "tool ${env:A}=..."],
+    // A Bash expansion is no braced name, and neither is one with `{` or a line break.
+    ["echo ${env:-x}=y ${env:+x}=y ${env:1}=y", null, "echo ${env:-x}=y ${env:+x}=y ${env:1}=y"],
+    ["echo ${env:a{b}=y ${env:a\nb}=y", null, "echo ${env:a{b}=y ${env:a b}=y"],
+    // `=` ends a braced name, so the inline rule still drops what follows it.
+    ["echo ${env:a=b}=y", null, "echo ${env:a=..."],
+  ]);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2667 — a quoted command flag still starts a script; other tests use bare flags.
+test("the slot text reads a quoted command flag in a shell text", () => {
+  const [written, expected] = slotTexts([
+    [`pwsh "-Command" '$env:A=' 'plainvalue9'`, null, `pwsh "-Command" '$env:A=...`],
+    ["pwsh '-c' '$env:A=' 's3c'", null, "pwsh '-c' '$env:A=..."],
+    [
+      `pwsh "-NoProfile" "-wd" "d" "-c" '$env:A=' 's3c'`,
+      null,
+      `pwsh "-NoProfile" "-wd" "d" "-c" '$env:A=...`,
+    ],
+    // A quoted operator stays an option value.
+    [`pwsh -wd ";" "-c" '$env:A=' 's3c'`, null, `pwsh -wd ";" "-c" '$env:A=...`],
+    [
+      `bash -c "pwsh \\"-Command\\" '$env:A=' 'plainvalue9'"`,
+      null,
+      `bash -c "pwsh \\"-Command\\" '$env:A=...`,
+    ],
+    [
+      `bash "-c" "pwsh -Command '$env:A=' 'plainvalue9'"`,
+      null,
+      `bash "-c" "pwsh -Command '$env:A=...`,
+    ],
+    // The quoted flag adds later-word cuts only, so value ends stay as quoted text.
+    ...["=", "+="].map((sign) => [
+      `pwsh "-Command" '$env:A ${sign} "marker1" + "marker2"; npm test'`,
+      null,
+      `pwsh "-Command" '$env:A ${sign} ...'`,
+    ]),
+    ...['"marker1" -replace "1","marker2"', "Get-Secret marker1"].map((value) => [
+      `pwsh "-Command" '$env:A = ${value}; npm test'`,
+      null,
+      `pwsh "-Command" '$env:A = ...'`,
+    ]),
+    [
+      `pwsh "-Command" '\${env:A} = "marker1" + "marker2"; npm test'`,
+      null,
+      `pwsh "-Command" '\${env:A} = ...'`,
+    ],
+    [
+      "bash",
+      ["-c", `pwsh "-Command" '$env:A = "marker1" + "marker2"; npm test'`],
+      `bash -c "pwsh \\"-Command\\" '$env:A = ...'"`,
+    ],
+    [`bash "-c" 'A=marker1; npm test'`, null, `bash "-c" 'A=...'`],
+    [`cmd "/c" "echo A=marker1 marker2 && npm test"`, null, `cmd "/c" "echo A=..."`],
+    [`pwsh "-Command" "/Users/Jo Doe/x"`, null, `pwsh "-Command" "~/x"`],
+    // A bare flag after a quoted option keeps the base text.
+    ...[
+      `pwsh "-NoProfile" -Command '$env:A=' 'marker1'`,
+      `pwsh "-ExecutionPolicy" Bypass -Command '$env:A=' 'marker1'`,
+    ].map((command) => [command, null, command]),
+    [`bash "--noprofile" -c 'A=marker1; npm test'`, null, `bash "--noprofile" -c 'A=...'`],
+    [`cmd "/d" /c "set A=marker1 marker2 && npm test"`, null, `cmd "/d" /c "set A=..."`],
+    // An added script quote hides no cut of the first reading.
+    [
+      `pwsh "-c" "x 'y"; pwsh -c '$env:A=' 'marker1'`,
+      null,
+      `pwsh "-c" "x 'y"; pwsh -c '$env:A=...`,
+    ],
+    // A literal quote is part of a vector argument, so the flag is none.
+    ["pwsh", ['"-Command"', "$env:A=", "s3c"], 'pwsh "-Command" $env:A= s3c'],
+    // A raw vector argument reads no later-word rule.
+    [
+      "echo",
+      [`pwsh "-Command" '$env:A=marker1' after`],
+      `echo "pwsh \\"-Command\\" '$env:A=...' after"`,
+    ],
+  ]);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2667 — an escaped quote can close a shell path; other tests use plain quotes.
+test("the slot text reads a shell path in escaped quotes", () => {
+  const shell = `\\"C:/Program Files/PowerShell/7/pwsh.exe\\"`;
+  const [written, expected] = slotTexts([
+    [
+      `bash -c "${shell} -Command '$env:A=' 'plainvalue9'"`,
+      null,
+      `bash -c "${shell} -Command '$env:A=...`,
+    ],
+    [
+      `sh -c "\\"pwsh\\" \\"-c\\" '\\$env:A' '=' 's3c'"`,
+      null,
+      `sh -c "\\"pwsh\\" \\"-c\\" '\\$env:A' '=...`,
+    ],
+    // Outside a script, an escaped shell path or flag keeps the base text.
+    ...[`\\"pwsh\\" -Command`, `pwsh \\"-Command\\"`].flatMap((call) => [
+      [
+        `printf '%s\\n' ${call} '$env:A=marker1 marker2'`,
+        null,
+        `printf '%s\\n' ${call} '$env:A=...'`,
+      ],
+      [
+        `printf '%s\\n' ${call} '$env:A=' 'marker1'`,
+        null,
+        `printf '%s\\n' ${call} '$env:A=' 'marker1'`,
+      ],
+    ]),
+    // An escaped name outside a script opens none, so a nested one inside its words counts for none.
+    [
+      `echo \\"pwsh\\" -c '\\"pwsh\\" -c "$env:A=" marker1'`,
+      null,
+      `echo \\"pwsh\\" -c '\\"pwsh\\" -c "$env:A=...'`,
+    ],
+    // A call inside a quote that is no script keeps its present text.
+    [
+      `echo "run \\"pwsh\\" -Command '$env:A=' 'x'"`,
+      null,
+      `echo "run \\"pwsh\\" -Command '$env:A=..."`,
+    ],
+  ]);
   expect(written).toEqual(expected);
 });
 
