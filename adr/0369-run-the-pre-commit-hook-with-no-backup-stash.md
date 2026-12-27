@@ -23,21 +23,23 @@ This ADR also partially supersedes [ADR 0022: Run the dev toolchain and Git hook
 
 The work trees of one repository share one Git stash. `vp staged` stores a backup entry there, finds it with `git stash list`, and drops it by index. A commit in another work tree between those two steps moves the index. The wrong entry is then dropped, and the backup stays ([issue #2660](https://github.com/andromarces/agent-loops/issues/2660)).
 
-`--no-stash` turns off the backup and the revert after a failure. The runner still hides the unstaged changes of partly staged files, in a patch file under the Git directory. With plain `--no-stash`, a formatter change beside a hidden edit made `git apply` fail. The retry with `git apply --3way` then left conflict markers and an unmerged index.
+`--no-stash` turns off the backup and the revert after a failure. The runner still hides the unstaged changes of partly staged files, in a patch file under the Git directory. The consequences name the exceptions. With plain `--no-stash`, a formatter change beside a hidden edit made `git apply` fail. The retry with `git apply --3way` then left conflict markers and an unmerged index.
 
 `vp fmt --check` changes no file. A failed task then needs no revert, and the hidden patch applies to the text that it came from.
 
 ## Decision
 
 1. **No backup stash.** `pre-commit` runs `pnpm exec vp staged --no-stash`.
-2. **Check only.** The `staged` rule in `vite.config.mjs` is `"*": "vp fmt --check --no-error-on-unmatched-pattern"`. The check rewrites no staged file, so a refused commit needs no rollback. For a partly staged file, the runner writes a patch under the Git directory. The work tree file holds the staged bytes during the check, and the runner restores its bytes after the check.
+2. **Check only.** The `staged` rule in `vite.config.mjs` is `"*": "vp fmt --check --no-error-on-unmatched-pattern"`. The check rewrites no staged file, so a refused commit needs no rollback. For a partly staged file, the runner writes a patch under the Git directory. The work tree file then holds the staged bytes during the check, and the runner restores its bytes after the check. The consequences name the exceptions.
 3. **No stash compare in the batch runtime.** The batch parent reads the stash list after a batch, by the rule in `docs/orchestrator/batch-runs.md`. The runtime records and compares no stash entry. The parent drops no stash entry.
 
 ## Consequences
 
 - The hook writes no stash entry, so parallel commits cannot drop an entry through it.
-- A commit with an unformatted staged file is refused. Run `pnpm exec vp fmt <file>`, stage the file, and commit again.
-- When an unstaged symbolic link replaces a staged file, the check can read the link target instead of the staged content. The `pre-push` hook and CI check the format of the whole repository.
+- A commit with an unformatted staged file is refused, with the exceptions in the next three items. Run `pnpm exec vp fmt <file>`, stage the file, and commit again.
+- When an unstaged symbolic link replaces a staged file, the runner can leave the link in place and write no patch for it. The check then does not read the staged content, and the commit can pass with an unformatted file. The hook with a backup stash has the same limit. CI checks the format of the whole repository.
+- When a staged regular file replaces a symbolic link, the runner does not pass it to the check. The commit can pass with an unformatted file. The hook with a backup stash has the same limit.
+- For a file marked `assume-unchanged`, Git reports no later edit. The check reads the work tree bytes, so the commit can pass with an unformatted staged file. The hook with a backup stash has the same limit.
 - A killed hook can leave the hidden edits only in `lint-staged/<id>/unstaged.patch` under the directory that `git rev-parse --git-dir` prints. At the top of the work tree, run `git apply -v --whitespace=nowarn --recount <patch>` to restore them.
 - A batch on a repository that keeps the default backup can still drop or leave an entry. The parent rule reports a leftover entry. It does not detect a dropped entry that the owner made.
 
