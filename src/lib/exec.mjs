@@ -476,7 +476,8 @@ export async function exec(command, args = [], options = {}) {
   let triggerTimer;
   let onCallerAbort;
   let onStdoutDataListener = null;
-  let streamEnded = false;
+  let hasStreamError = false;
+  let streamError;
   if (turnEndController !== null) {
     let recordAttempted = false;
     let triggered = false;
@@ -518,9 +519,12 @@ export async function exec(command, args = [], options = {}) {
           try {
             endTurn = onStdoutData(chunk) === true;
           } catch (error) {
-            logWarn(`${label}: the stdout stream handler failed: ${errorLine(error)}`);
+            hasStreamError = true;
+            streamError = error;
+            trigger("stream");
+            return;
           }
-          if (endTurn && trigger("cancel")) streamEnded = true;
+          if (endTurn) trigger("stream");
         };
         stdout.on("data", onStdoutDataListener);
       }
@@ -580,23 +584,35 @@ export async function exec(command, args = [], options = {}) {
   }
   await hook;
 
+  if (hasStreamError) throw streamError;
+
+  const internalStop = turnEndTrigger === "stream";
   const timedOut = Boolean(result.timedOut) || turnEndTrigger === "timeout";
   // On Windows the step can end the child before execa sees the abort, so the trigger decides.
   const isCanceled =
+    !internalStop &&
     turnEndTrigger !== "timeout" &&
     (Boolean(result.isCanceled) || (ownsWindowsEnd && turnEndTrigger === "cancel"));
-  const isTerminated = Boolean(result.isTerminated);
+  const isTerminated = !internalStop && Boolean(result.isTerminated);
   // execa can report an overflow with exit code 0 and a cut stream.
   const isMaxBuffer = Boolean(result.isMaxBuffer);
 
-  if (result.exitCode !== 0 || timedOut || isCanceled || isTerminated || isMaxBuffer) {
+  if (
+    result.exitCode !== 0 ||
+    timedOut ||
+    isCanceled ||
+    isTerminated ||
+    internalStop ||
+    isMaxBuffer
+  ) {
     const signal = result.signalDescription ?? result.signal;
-    const cause =
-      execFailureCause(
-        command,
-        { timedOut, isCanceled, isMaxBuffer, isTerminated, exitCode: result.exitCode, signal },
-        timeout,
-      ) || `${command} exited with code ${result.exitCode}.`;
+    const cause = internalStop
+      ? `${command} was ended by its stdout handler.`
+      : execFailureCause(
+          command,
+          { timedOut, isCanceled, isMaxBuffer, isTerminated, exitCode: result.exitCode, signal },
+          timeout,
+        ) || `${command} exited with code ${result.exitCode}.`;
 
     // An overflow cuts a stream at an arbitrary character, so it can end inside a secret value
     // that exact-value redaction no longer matches. The error therefore keeps none of the output.
@@ -617,7 +633,7 @@ export async function exec(command, args = [], options = {}) {
       isTerminated,
       isMaxBuffer,
       signal,
-      streamEnded,
+      streamEnded: internalStop,
       ...(timedOut && timeoutStartedAt !== null
         ? { timeoutStartedAt, timeoutEndedAt: timeoutStartedAt + timeoutMs }
         : {}),

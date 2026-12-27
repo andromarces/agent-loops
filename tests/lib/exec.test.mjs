@@ -851,6 +851,47 @@ test("exec hands the child pid to onSpawn and ignores a rejecting hook", async (
   expect(Number.isInteger(pids[0])).toBe(true);
 });
 
+// Usefulness: an internal stdout end is its own identity, not a cancel or timeout, and ends the child.
+// Not redundant: no other exec case uses the stdout callback end path.
+test("an internal stdout end carries streamEnded without isCanceled or timedOut", async () => {
+  const started = Date.now();
+  const error = await exec(
+    process.execPath,
+    ["-e", `process.stdout.write("stop\\n"); setInterval(() => {}, 1000)`],
+    {
+      turnEnd: true,
+      timeout: 5,
+      onStdoutData: (chunk) => chunk.toString().includes("stop"),
+    },
+  ).catch((err) => err);
+  expect(error).toBeInstanceOf(ExecError);
+  expect(error.streamEnded).toBe(true);
+  expect(error.isCanceled).toBe(false);
+  expect(error.timedOut).toBe(false);
+  expect(error.isTerminated).toBe(false);
+  expect(Date.now() - started).toBeLessThan(3000);
+});
+
+// Usefulness: a throwing stdout callback ends the child and rejects with that same error.
+// Not redundant: the callback failure path is separate from the normal internal end.
+test("a throwing stdout callback ends the child and rejects with that error", async () => {
+  const boom = new Error("stdout handler exploded");
+  const started = Date.now();
+  const error = await exec(
+    process.execPath,
+    ["-e", `process.stdout.write("x\\n"); setInterval(() => {}, 1000)`],
+    {
+      turnEnd: true,
+      timeout: 2,
+      onStdoutData: () => {
+        throw boom;
+      },
+    },
+  ).catch((err) => err);
+  expect(error).toBe(boom);
+  expect(Date.now() - started).toBeLessThan(1500);
+});
+
 // Usefulness: verifies a failure whose property getters throw still yields the cause of the first readable flag, so a hostile error never replaces the original failure on an adapter error path.
 test("execFailureCause reads each failure property safely", () => {
   const hostile = (name, rest) => {

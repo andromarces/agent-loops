@@ -56,10 +56,11 @@ const SHARED_GIT_READ_BOUND_MS = 10_000;
 const LOG_KEY_SPECIAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /**
- * The class marks an adapter set on a failed turn, each only when valid: `transient` (a failure the
- * provider is expected to clear), `refusal` (the same prompt cannot clear it), `refusedModel` (the
- * CLI refused the model), `errorKind`, `quotaExhausted` (a retry cannot clear it), and
- * `quotaResetAt` (the ISO time a long rate-limit wait resets).
+ * The class marks an adapter set on a failed turn, each only when valid.
+ * `transient` is a failure the provider is expected to clear, and `refusal` is a prompt failure.
+ * `refusedModel` means the CLI refused the model, and `errorKind` names a context limit.
+ * `quotaExhausted` means a retry cannot clear a quota stop.
+ * `quotaResetAt` is the ISO reset time of a long rate-limit wait.
  */
 function errorMarks(err) {
   const transient = readProp(err, "transient");

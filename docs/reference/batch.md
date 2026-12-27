@@ -35,7 +35,17 @@ When the batch has an issue or task item in `work-first` or `review-first`, `sta
 
 `--max-steps` is required. A duplicate or conflicting sandbox flag and a runs root inside any Git work tree are also refused. An unknown model or effort value logs one warning. `--timeout 0` passes no timeout to each headless child.
 
-`--fallback-worker-model` names the model that replaces the worker model after a worker turn returns `refusedModel`, and the model the worker switches to after repeated `--timeout` worker turns. It keeps the worker CLI and worker effort of the batch, is validated like `--worker-model`, is accepted only for a worker CLI whose adapter reports a refused model, and is refused with exit 2 before any state write when it names the same model as the primary worker model or conflicts with the OpenCode effort pair. For OpenCode, `<provider>/<model>#<variant>` and `<provider>/<model>` are the same model for that comparison and for the refused-model set. It is stored in the batch manifest and shown by `batch status`, and `batch resume` reuses it. The batch passes `--fallback-worker-model` only to a non-review-only child when the fallback is set, is not refused, and differs from the model that child launches with under the shared comparison.
+`--fallback-worker-model` names the model that replaces the worker model after a worker turn returns `refusedModel` or `quotaResetAt`.
+It also names the model the worker switches to after repeated `--timeout` worker turns.
+
+It keeps the worker CLI and worker effort of the batch.
+It is validated like `--worker-model` and accepted only for a worker CLI whose adapter reports a refused model.
+It is refused with exit 2 before any state write when it matches the primary worker model or conflicts with the OpenCode effort pair.
+For OpenCode, `<provider>/<model>#<variant>` and `<provider>/<model>` are the same model for that comparison and for the refused-model set.
+
+It is stored in the batch manifest and shown by `batch status`, and `batch resume` reuses it.
+The batch passes `--fallback-worker-model` only to a non-review-only child when the fallback is usable.
+The fallback must differ from the model that child launches with under the shared comparison.
 
 After two worker turns in a row end by `--timeout` in one headless loop, the child switches the worker model to `--fallback-worker-model` when one is usable, keeps the worker CLI and effort, starts a new worker session with the init task and an uncommitted-edits note, and keeps the steps, branch, and pull request. The transcript records the fallback model in `roles.worker.model`. A timeout records no refused model and changes no other loop. Any other worker result resets the timeout count, a reviewer turn neither counts nor resets it, and a switch resets it. A non-empty `mainWorkTreeChanged` or no remaining step prevents the switch. Without the flag, or when no usable fallback remains, the loop changes no model or session. The child emits the timed-out turn's result event, then writes the switch to its transcript, then reports the switch or count over its Node IPC channel. A failed transcript write warns, and the child still runs on the fallback and reports the switch. A continuation from that transcript continues on the fallback model. The pending mark clears when a worker turn that received the timeout note returns; when a run ends before its transcript records that return (an interrupt during the turn, a fatal error, or a hard kill), the continued run sends the note again, and the note is still correct for the unfinished or unrecorded turn. The supervisor prints `issue <n>: <count> worker timeouts in a row; continuing with the fallback worker model <model>` or `issue <n>: <count> worker timeouts in a row; the worker model is unchanged`, sends one desktop notification per streak at count 2, and records `fallbackWorkerUsed` and `fallbackWorkerModel` on that loop only when the child switched.
 
@@ -49,7 +59,53 @@ A loop whose final aborted attempt ends after a worker turn with `quotaResetAt` 
 
 With no usable fallback, the loop stops `needs-owner` with reason `worker-rate-limited`. The evidence names the model and reset time, and the decision offers `resume` and `abandon`. A `resume` answer keeps the uncommitted edits and continues the same loop. The batch prints one progress line naming the loop, model, reset time, and next action. A fresh queued item uses the fallback before the reset time and the primary after it. A malformed manifest entry is ignored with a warning.
 
-When a loop's final attempt ends aborted on a worker turn with `refusedModel`, the batch records as refused the worker model configured in that attempt's transcript `roles.worker.model`, with null for the CLI default. It never uses a loop checkpoint field or the model in the refusal message as the refused-model source, so a retirement message that omits the provider still matches the configured model. A null entry is stored and compared as its own refused model. When `--fallback-worker-model` is set, is not refused, and differs from the refused model, the batch continues that loop with the fallback worker model on the same transcript and pull request. A main work tree change in the same worker result takes the owner stop first, with or without a usable fallback (ADR 0282). A refused stop gate keeps `failed` with reason `aborted`. After an owner `resume`, the loop uses the fallback model, or fails naming the refused model when none is usable. A final aborted attempt ending on a worker turn with `transient: "no-route"` continues with the fallback too when it is set, not refused, and differs from the transcript worker model, unless a main work tree change is reported, which keeps its owner stop, or another loop refuses the fallback before the final store read, which starts nothing. It records no refused model, so each fresh queued item still starts with the primary model. The pre-spawn selection checkpoint records the reviewer selection it launched with; the worker model comes only from the transcript. A fallback reviewer or worker child records `fallbackUsed`, `fallbackReviewer`, `fallbackWorkerUsed`, and `fallbackWorkerModel` only after it starts; `batch status` shows them. After the primary model is refused, each fresh queued item (`attempts` 0) starts with the fallback worker model when available, otherwise it is skipped. A loop with an earlier attempt is never skipped or changed by another loop's refusal; it continues with the model of its own transcript. Its own final-aborted worker refusal or no-route turn, or its own two consecutive worker timeouts in the running child, grants fallback. The last launch writes the selection checkpoint, then rereads the stored refused models and stop or control request from the batch store, then decides the selected model and spawns the child with no await between decision and spawn. The selection checkpoint records the reviewer selection only; the transcript is the only source of the worker model. A stop request or refusal from that read prevents the spawn and restores the correct checkpoint state; a write by another supervisor after that read is not seen. A new-item skip removes its work tree only through the normal cleanup checks for identity, ownership, cleanliness, claim, and lock, and the checkpoint keeps the work-tree reference when cleanup keeps the tree. A late skip never sees a resumed work tree and never removes earlier work. It records its cleanup result in the loop `cleanup` field, so the summary and `batch status` show the full reason, with secret environment values redacted. A stop, refusal, or spawn error before the child starts restores the whole former checkpoint, including its report (an absent report stays absent). When no fallback is set, or the fallback model is refused too, the affected loop keeps its failed result with a reason that names the refused configured model. No fresh queued item launches with a refused model: each ends `skipped` with skip reason `worker-model-unavailable` and a reason that names the unavailable worker model. Running loops and loops with earlier attempts are not stopped or skipped by another loop's refusal, and a `review-only` item runs no worker, so it still launches (ADR 0274, ADR 0276).
+When a loop's final attempt ends aborted on a worker turn with `refusedModel`, the batch records the configured worker model.
+The configured model comes from the attempt transcript `roles.worker.model`, with null for the CLI default.
+It never uses a loop checkpoint field or the refusal message model as the source.
+A retirement message that omits the provider still matches the configured model.
+A null entry is stored and compared as its own refused model.
+With `--fallback-worker-model` set to another usable model, the batch continues that loop on the same transcript and pull request.
+
+A main work tree change in the same worker result takes the owner stop first (ADR 0282).
+This holds with or without a usable fallback.
+A refused stop gate keeps `failed` with reason `aborted`.
+After an owner `resume`, the loop uses the fallback model or fails naming the refused model.
+
+A final aborted worker turn with `transient: "no-route"` continues with the fallback when one is usable.
+It records no refused model, so fresh queued items still start with the primary model.
+A main work tree change keeps the owner stop, and a fallback refused before the final read starts nothing.
+The pre-spawn selection checkpoint records the reviewer selection it launched with.
+The worker model comes only from the transcript.
+
+A fallback reviewer or worker child records `fallbackUsed`, `fallbackReviewer`, `fallbackWorkerUsed`, and `fallbackWorkerModel` only after it starts.
+`batch status` shows those fields.
+After a primary model refusal or rate limit, each fresh queued item (`attempts` 0) starts with the usable fallback when available.
+A refused fallback skips that fresh item.
+A loop with an earlier attempt is never skipped or changed by another loop's refusal.
+It continues with the model of its own transcript.
+
+Its own final-aborted worker refusal, no-route turn, or rate-limit turn with `quotaResetAt` grants fallback.
+Its own two consecutive worker timeouts in the running child also grant fallback.
+The last launch writes the selection checkpoint, then rereads the stored refused models and pending stop or control request.
+It then decides the selected model and spawns the child with no await between decision and spawn.
+The selection checkpoint records the reviewer selection only, and the transcript is the only source of the worker model.
+A stop request or refusal from that read prevents the spawn and restores the correct checkpoint state.
+
+A write by another supervisor after that read is not seen.
+A new-item skip removes its work tree only through the normal cleanup checks for identity, ownership, cleanliness, claim, and lock.
+The checkpoint keeps the work-tree reference when cleanup keeps the tree.
+A late skip never sees a resumed work tree and never removes earlier work.
+It records its cleanup result in the loop `cleanup` field, so the summary and `batch status` show the full reason.
+The recorded cleanup reason has secret environment values redacted.
+
+A stop, refusal, or spawn error before the child starts restores the whole former checkpoint.
+An absent report stays absent.
+For a refusal, a missing or refused fallback keeps the failed result and names the refused configured model.
+No fresh queued item launches with a refused model.
+Each such item ends `skipped` with skip reason `worker-model-unavailable` and a reason naming the unavailable model.
+Running loops and loops with earlier attempts are not stopped or skipped by another loop's refusal.
+
+A `review-only` item runs no worker, so it still launches (ADR 0274, ADR 0276).
 
 A continued run keeps the exact reviewer CLI, model, and effort by default. After a final aborted attempt ending in that reviewer refusal, the reviewer CLI or model can change with its effort. An effort-only change stays refused. The changed reviewer starts a new session with the init task. The change is recorded in `cliChanges` and `modelChanges` as `role set-model` records it (ADR 0183, ADR 0026).
 

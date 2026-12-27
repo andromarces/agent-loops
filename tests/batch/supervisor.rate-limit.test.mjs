@@ -426,3 +426,212 @@ test("a fallback rate limited before its reset stops the loop as needs-owner", a
   expect(child.calls).toHaveLength(0);
   expect(summary.loops[0]).toMatchObject({ status: "needs-owner", reason: "worker-rate-limited" });
 });
+// The scripted Git reads of the clean-and-pushed gate that the main work tree stop runs.
+function rateLimitGitReads() {
+  return async (args) => {
+    if (args[0] === "status") return { exitCode: 0, stdout: "", stderr: "" };
+    if (args[0] === "rev-parse") return { exitCode: 0, stdout: "c0ffee", stderr: "" };
+    if (args[0] === "ls-remote") return { exitCode: 0, stdout: "c0ffee\trefs/heads/x", stderr: "" };
+    return { exitCode: 1, stdout: "", stderr: "unexpected git" };
+  };
+}
+
+// Usefulness: verifies an owner resume after a main work tree stop applies the usable rate-limit fallback.
+// Not redundant: the live finish stops on the main work tree change before any fallback.
+test("an owner resume after a rate-limit main work tree stop uses the fallback model", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerRateLimitedResetAt: RESET_AT,
+    rateLimitMainWorkTreeChanged: [".mcp.json"],
+    abort: "worker rate limited",
+    pr: 42,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  try {
+    const stopped = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: rateLimitGitReads(),
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+      },
+    });
+    expect(stopped.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+    });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: rateLimitGitReads(),
+        notifier: noNotify,
+        spawn: resumed.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
+      valueAfter(first.calls[0].args, "--transcript"),
+    );
+    expect(second.summary.loops[0].status).toBe("succeeded");
+  } finally {
+    // Shared cleanup runs after all tests in the helper module.
+  }
+});
+
+// Usefulness: verifies the child timeout fallback flag honors the shared rate-limit usability rule.
+// Not redundant: the fallback is usable again only after its reset time.
+test("a rate-limited fallback is omitted from the child until its reset time", async () => {
+  for (const [resetAt, expected] of [
+    [RESET_AT, false],
+    ["2020-01-01T00:00:00.000Z", true],
+  ]) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const paths = batchPaths(runsRoot);
+    const manifest = storedManifest(
+      prepared,
+      [1],
+      { fallbackWorkerModel: "p/m2" },
+      {
+        status: "running",
+        rateLimitedWorkerModels: [{ model: "p/m2", resetAt }],
+      },
+    );
+    const loop = queuedLoop(paths, prepared.id, manifest.items[0], 10);
+    await createBatchStore(runsRoot, manifest, [loop]);
+    const child = childDouble({ exitCode: 0, steps: 0 });
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(summary.loops[0].status).toBe("succeeded");
+    expect(child.calls).toHaveLength(1);
+    expect(child.calls[0].args.includes("--fallback-worker-model")).toBe(expected);
+  }
+});
+
+// Usefulness: verifies the rate-limit progress line names the final needs-owner action.
+// Not redundant: a failed reconciliation must not announce fallback continuation.
+test("a rate-limit line reports the final needs-owner action after reconciliation", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const manifest = storedManifest(prepared, [1], { fallbackWorkerModel: "p/m2" });
+  const loop = {
+    ...queuedLoop(paths, prepared.id, manifest.items[0], 10),
+    status: "running",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Work 1",
+    pid: 2 ** 30,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    workTree: prepared.workTreeRoot,
+    pid: 2 ** 30,
+    startTime: null,
+  });
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: {
+            role: "worker",
+            status: "error",
+            quotaExhausted: true,
+            quotaResetAt: RESET_AT,
+          },
+        },
+        { type: "action", action: { action: "abort", reason: "worker rate limited" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  const child = childDouble({ exitCode: 0, steps: 1 });
+  const progress = captureProgress();
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({
+          status: "needs-owner",
+          reason: "the work tree holds uncommitted changes",
+          pr: null,
+        }),
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "the work tree holds uncommitted changes",
+    });
+    const lines = progress.lines.filter((line) => line.includes("rate limited until"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("p/m1");
+    expect(lines[0]).toContain(RESET_AT);
+    expect(lines[0]).toContain("needs-owner");
+    expect(lines[0]).toContain("the work tree holds uncommitted changes");
+    expect(lines[0]).not.toContain("continuing with the fallback");
+  } finally {
+    progress.restore();
+  }
+});

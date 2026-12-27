@@ -402,7 +402,11 @@ export function openCodeRateLimitResetAt(line, now) {
   if (typeof wait !== "number" || !Number.isFinite(wait) || wait <= RATE_LIMIT_RETRY_BOUND_MS) {
     return null;
   }
-  return new Date(now + wait).toISOString();
+  const time = now + wait;
+  if (!Number.isFinite(time) || Math.abs(time) > 8.64e15) return null;
+  const date = new Date(time);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
 }
 
 function rateLimitMessage(model, resetAt) {

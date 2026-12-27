@@ -9,10 +9,9 @@ accepted
 This ADR partially supersedes each ADR in this list.
 
 - [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md). Replaced: decision 1's entry shape, which gains `quotaResetAt` on a rate-limit stop. In force: the rest of the entry shape and every other decision and consequence.
-- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). Replaced: decision 5's manual continuation condition and decision 7's batch fallback condition, for a worker turn with `quotaResetAt`. In force: every other rule.
 - [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Replaced: decision 4's manual continuation condition and decision 7's fallback condition, for a worker turn with `quotaResetAt`. In force: the classification rules, the shared retry bound, and every other rule.
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md). Replaced: decision 1's refusal-only scope, decision 4's note scope, and decision 6's fallback claim scope, for a rate-limited worker turn. In force: every other rule.
-- [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). Replaced: decision 1's field list, decision 2's OpenCode signal list, decision 8, decision 9, and the matching consequence and alternative, for an OpenCode worker turn with `quotaResetAt`. In force: every rule for a `provider.quota` stop with no `quotaResetAt`.
+- [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). Replaced: decision 1's field list, decision 2's OpenCode signals, decisions 8 and 9, and the matching consequence and alternative. The replaced case is a rate-limited worker turn with `quotaResetAt`. In force: every rule for a `provider.quota` stop with no `quotaResetAt`.
 
 ## Date
 
@@ -20,10 +19,10 @@ This ADR partially supersedes each ADR in this list.
 
 ## Context
 
-Issue #2705 observed a free OpenCode worker model hit a rate limit during a batch turn.
-OpenCode retried inside the turn until `--timeout` ended it.
+On 2026-12-27, issue #2705 reported a free OpenCode worker model that hit a rate limit during a batch turn.
+The issue reports that OpenCode retried inside the turn until `--timeout` ended it.
 The batch then lost two full turns before the TIMEOUT fallback of ADR 0288 acted.
-A one-word OpenCode run printed a `retry` event at once:
+A one-word OpenCode run on that date printed a `retry` event at once:
 
 ```json
 {
@@ -33,6 +32,7 @@ A one-word OpenCode run printed a `retry` event at once:
 }
 ```
 
+The turns that timed out were not captured, so the event in those turns is inferred from that probe.
 ADR 0276 already uses 300000 ms as the retry bound for a go-active reply.
 The same five-minute bound separates a wait that a turn can outlast from a wait that ends it.
 
@@ -40,8 +40,7 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
 
 1. **Detect the event on the stream.** The OpenCode adapter reads stdout while the turn runs.
    A complete `retry` event line with type `provider.rate-limit`, status 429, and a finite `retryAfterMs` above 300000 ends the turn at once.
-   The bound is one shared constant with the go-active retry bound.
-   The reset time is the wall-clock read time plus `retryAfterMs`.
+   The bound is one shared constant with the go-active retry bound, and the reset time is the wall-clock read time plus `retryAfterMs`.
    An absent, invalid, or bounded wait, a truncated line, model text, and another event type keep the present result.
    A chunk boundary inside the line changes nothing.
 2. **End through the present cancel path.** The stream read asks `exec` to end the turn through its present cancel and process-tree end.
@@ -59,14 +58,13 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    `--continue-from` accepts a changed worker model for this case with the same CLI and effort.
    A `quotaExhausted` stop with no `quotaResetAt` keeps the ADR 0322 result.
 5. **Move a fresh queued item before the reset.** The manifest stores the rate-limited worker model and reset time apart from `refusedWorkerModels`.
-   A fresh item that launches before the reset time uses the usable fallback.
-   After the reset time it uses the primary model again.
+   A fresh item uses the usable fallback before the reset time and the primary model after it.
    A resume in a new process reads the stored entry.
    An unchanged entry writes nothing, and the later reset time wins for one model.
    A malformed entry is ignored with a warning.
 6. **Print one progress line.** The batch prints one line for each such stop.
    It names the loop, model, reset time, and next action.
-7. **Stop without a usable fallback.** A missing fallback, a refused fallback, a fallback equal to the primary model, or a fallback rate limited before its reset time is not usable.
+7. **Stop without a usable fallback.** A usable fallback is missing, refused, equal to the primary model, or rate limited before its reset time.
    The loop stops as `needs-owner` with reason `worker-rate-limited`.
    The evidence names the model and reset time.
    The options stay `resume` and `abandon`.

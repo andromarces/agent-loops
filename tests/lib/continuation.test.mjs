@@ -18,6 +18,7 @@ import {
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
 import { runProbeTurn } from "../../src/child-turn.mjs";
+import { workerRateLimitedResetAtFromData } from "../../src/lib/refusal.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 
@@ -1281,6 +1282,63 @@ test("restoreSessions allows a worker model change after a no-route worker turn"
   expect(changes.modelChanges).toEqual([
     { role: "worker", from: "p/m1", to: "p/m2", at: expect.any(String) },
   ]);
+});
+
+// Usefulness: verifies a malformed rate-limit result does not open the continuation exception.
+// Not redundant: valid and missing-field cases are separate behavior checks.
+test.each([
+  ["missing quotaExhausted", { status: "error", quotaResetAt: "2099-01-01T00:00:00.000Z" }],
+  ["invalid date", { status: "error", quotaExhausted: true, quotaResetAt: "not-a-time" }],
+  [
+    "invalid calendar date",
+    { status: "error", quotaExhausted: true, quotaResetAt: "2026-02-30T00:00:00.000Z" },
+  ],
+  ["missing reset time", { status: "error", quotaExhausted: true }],
+  ["non-string reset time", { status: "error", quotaExhausted: true, quotaResetAt: 2099 }],
+])("restoreSessions refuses a worker model change after %s", (_name, result) => {
+  const earlier = workerNoRouteTranscript();
+  earlier.events = earlier.events.map((event) =>
+    event.type === "result" && event.role === "worker" && event.result?.transient
+      ? { ...event, result }
+      : event,
+  );
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(next, earlier, CWD)).toThrow(
+    'worker model was "p/m1" in the earlier run, not "p/m2"',
+  );
+});
+
+// Usefulness: the shared rate-limit reader accepts only quotaExhausted and a valid ISO time.
+// Not redundant: both transcript readers must use the same validation rule.
+test("workerRateLimitedResetAtFromData requires quotaExhausted and a valid ISO time", () => {
+  const data = (result) => ({
+    exitCode: 1,
+    events: [
+      {
+        type: "result",
+        role: "worker",
+        result,
+      },
+      { type: "action", action: { action: "abort", reason: "rate limit" } },
+    ],
+  });
+  expect(
+    workerRateLimitedResetAtFromData(
+      data({ status: "error", quotaExhausted: true, quotaResetAt: "2099-01-01T00:00:00.000Z" }),
+    ),
+  ).toBe("2099-01-01T00:00:00.000Z");
+  expect(
+    workerRateLimitedResetAtFromData(
+      data({ status: "error", quotaResetAt: "2099-01-01T00:00:00.000Z" }),
+    ),
+  ).toBeNull();
+  expect(
+    workerRateLimitedResetAtFromData(
+      data({ status: "error", quotaExhausted: true, quotaResetAt: "2099-01-01" }),
+    ),
+  ).toBeNull();
 });
 
 // Usefulness: verifies a rate-limited worker turn opens the same worker model continuation change.

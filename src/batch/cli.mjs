@@ -141,15 +141,16 @@ model and reset time apart from refused models. It continues with a usable fallb
 needs-owner with reason worker-rate-limited. A fresh queued item uses the fallback before the
 reset time and the primary after it. A malformed manifest entry is ignored with a warning. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
-refused; a started loop changes only after its own refusal or no-route abort, or when its
-running child switches after repeated worker timeouts. The setting and
+refused. A fresh item also starts with the fallback while its primary model is rate limited before
+the reset time. A started loop changes only after its own refusal, no-route, or rate-limit abort, or
+when its running child switches after repeated worker timeouts. The setting and
 refused models survive batch resume. The child also switches the worker model, with a new worker
 session, after two worker turns in a row end by --timeout when a usable fallback is passed; a
 timeout records no refused model and changes no other loop. The batch prints one progress line
 naming the loop and the count for each count of two or more, and sends one desktop notification
-per streak at count 2. When no fallback is set or the fallback is refused too, the failed loop names the
-refused model and fresh queued items that run a worker end skipped naming the unavailable model;
-review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly.
+per streak at count 2. For a refusal, a missing or refused fallback keeps the failed result and names
+the refused model. Fresh queued items that run a worker end skipped naming the unavailable model.
+Review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly.
 The exception is a stored reviewer refusal, when the reviewer CLI or model can change with its
 effort. A latest worker turn that was refused, had transient no-route, or had quotaResetAt lets the
 worker model change with the same CLI and effort. A manual --continue-from takes a new worker model

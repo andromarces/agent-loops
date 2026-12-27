@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, vi } from "vite-plus/test";
 import { main, parseArgs } from "../src/cli.mjs";
 import { printHelp } from "../src/help.mjs";
@@ -178,6 +179,26 @@ test("the batch and top-level help state the fallback and continuation facts", a
       /a manual --continue-from takes a new worker model when the latest worker turn was refused/i,
     );
   }
+});
+
+// Usefulness: help and batch docs state the rate-limit fallback rules without incompatible lists.
+// Not redundant: no other test reads these rate-limit action lists together.
+test("help and batch docs state the rate-limit fallback rules consistently", async () => {
+  const batchHelp = (await renderBatchStartHelp()).replace(/\s+/g, " ");
+  const topHelp = render(printHelp).replace(/\s+/g, " ");
+  for (const help of [batchHelp, topHelp]) {
+    expect(help).toMatch(
+      /a started loop changes only after its own refusal, no-route, or rate-limit abort/i,
+    );
+    expect(help).toMatch(
+      /a fresh item also starts with the fallback while its primary model is rate limited before the reset time/i,
+    );
+  }
+  const docs = (
+    await readFile(new URL("../docs/reference/batch.md", import.meta.url), "utf8")
+  ).replace(/\s+/g, " ");
+  expect(docs).toMatch(/rate-limit turn with `quotaResetAt`/);
+  expect(docs).toMatch(/For a refusal, a missing or refused fallback/);
 });
 
 // Usefulness: help names the install, uninstall, test-slot, and role flags that their parsers accept (#1783).

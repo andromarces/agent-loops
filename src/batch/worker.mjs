@@ -72,6 +72,7 @@ export function childArguments({
   workerModel = undefined,
   reviewerSelection = null,
   fallbackWorkerModelRefused = false,
+  fallbackWorkerModelUsable = undefined,
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
@@ -113,10 +114,11 @@ export function childArguments({
   if (reviewer.model) args.push("--reviewer-model", reviewer.model);
   if (reviewer.effort) args.push("--reviewer-effort", reviewer.effort);
   const fallbackWorkerModel = prepared.fallbackWorkerModel ?? null;
+  const fallbackUsable = fallbackWorkerModelUsable ?? !fallbackWorkerModelRefused;
   if (
     mode !== "review-only" &&
     fallbackWorkerModel !== null &&
-    !fallbackWorkerModelRefused &&
+    fallbackUsable &&
     !sameModel(prepared.roles.worker.kind, fallbackWorkerModel, effectiveWorkerModel)
   ) {
     args.push("--fallback-worker-model", fallbackWorkerModel);

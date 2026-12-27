@@ -2382,3 +2382,29 @@ test("opencode keeps the present result for a bounded retry event", async () => 
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
   expect(await runOpenCode(state, "oc prompt", { cwd: "/dir" })).toBe("open ok");
 });
+
+// Usefulness: a wait outside the JavaScript date range is invalid, and later lines still scan.
+// Not redundant: this guards both the RangeError and the chunk scan loop.
+test("opencode ignores an out-of-range wait and scans later lines in the chunk", async () => {
+  const huge = JSON.stringify({
+    type: "retry",
+    error: { type: "provider.rate-limit", status: 429, retryAfterMs: 1e300 },
+  });
+  const valid = JSON.stringify({
+    type: "retry",
+    error: { type: "provider.rate-limit", status: 429, retryAfterMs: 55525000 },
+  });
+  expect(openCodeRateLimitResetAt(huge, 1000)).toBeNull();
+  vi.mocked(exec).mockImplementationOnce(async (command, args, options) => {
+    expect(options.onStdoutData(Buffer.from(`${huge}\n${valid}\n`))).toBe(true);
+    throw new (await vi.importActual("../../src/lib/exec.mjs")).ExecError("stopped", {
+      command: "opencode",
+      streamEnded: true,
+      isCanceled: false,
+    });
+  });
+  const state = { kind: "opencode", sessionId: null, model: "p/m1", effort: null };
+  const caught = await runOpenCode(state, "oc prompt", { cwd: "/dir" }).catch((err) => err);
+  expect(caught.quotaExhausted).toBe(true);
+  expect(typeof caught.quotaResetAt).toBe("string");
+});

@@ -127,7 +127,7 @@ export function createLoopLauncher({
   freshWorkerModel = () => prepared.roles?.worker?.model ?? null,
   refreshRefusedWorkerModels = async () => {},
   isWorkerModelRefused = () => false,
-  isWorkerModelRateLimited = () => false,
+  usableWorkerFallback = () => null,
   isFallbackWorkerModel = () => false,
   recordWorkerFallback = async () => false,
   cleanupSkippedWorkTree = null,
@@ -906,10 +906,7 @@ export function createLoopLauncher({
     // outcome of a loop with no usable fallback and starts nothing. A pending stop or control keeps
     // its outcome, because it was handled before this check.
     const fallbackSelection = resume.workerFallbackSelection;
-    const fallbackBlocked =
-      fallbackSelection &&
-      (isWorkerModelRefused(fallbackSelection.model) ||
-        isWorkerModelRateLimited(fallbackSelection.model));
+    const fallbackBlocked = fallbackSelection && usableWorkerFallback() !== fallbackSelection.model;
     if (fallbackBlocked) {
       await writeFormer();
       if (loops.get(issue)?.status === "stopped") return false;
@@ -944,9 +941,7 @@ export function createLoopLauncher({
     }
     const fallbackReviewerUsed = resume.reviewer !== undefined || loop.fallbackUsed === true;
     const fallbackWorker = loop.fallbackWorkerUsed === true || isFallbackWorkerModel(workerModel);
-    const fallbackRefused =
-      typeof prepared.fallbackWorkerModel === "string" &&
-      isWorkerModelRefused(prepared.fallbackWorkerModel);
+    const fallbackUsable = usableWorkerFallback() !== null;
     const args = childArguments({
       prepared,
       loop,
@@ -957,7 +952,7 @@ export function createLoopLauncher({
       compareHead,
       workerModel,
       reviewerSelection: selectedReviewer,
-      fallbackWorkerModelRefused: fallbackRefused,
+      fallbackWorkerModelUsable: fallbackUsable,
     });
     let reportOpen = true;
     const onChildMessage = (message) => {

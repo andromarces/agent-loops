@@ -493,11 +493,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       manifest = { ...manifest, rateLimitedWorkerModels: entries };
     }
   };
-  const usableFreshFallback = () =>
-    batchFallbackWorkerModel !== null &&
-    !sameModel(workerKind, batchFallbackWorkerModel, primaryWorkerModel) &&
-    !isWorkerModelRefused(batchFallbackWorkerModel) &&
-    !isWorkerModelRateLimited(batchFallbackWorkerModel);
+  // One usable-fallback rule serves fresh selection, loop fallback, the child flag, and admission.
+  const usableWorkerFallback = (sourceModel = undefined) => {
+    if (batchFallbackWorkerModel === null) return null;
+    if (sourceModel !== undefined && sameModel(workerKind, batchFallbackWorkerModel, sourceModel)) {
+      return null;
+    }
+    if (sameModel(workerKind, batchFallbackWorkerModel, primaryWorkerModel)) return null;
+    if (isWorkerModelRefused(batchFallbackWorkerModel)) return null;
+    if (isWorkerModelRateLimited(batchFallbackWorkerModel)) return null;
+    return batchFallbackWorkerModel;
+  };
   const freshWorkerModel = () => {
     const primaryRefused = isWorkerModelRefused(primaryWorkerModel);
     const primaryRateLimited = isWorkerModelRateLimited(primaryWorkerModel);
@@ -507,7 +513,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (isWorkerModelRateLimited(batchFallbackWorkerModel)) return primaryWorkerModel;
       return batchFallbackWorkerModel;
     }
-    return usableFreshFallback() ? batchFallbackWorkerModel : primaryWorkerModel;
+    return usableWorkerFallback() ?? primaryWorkerModel;
   };
   const refreshRefusedWorkerModels = async () => {
     const file = batchPaths(runsRoot).manifest(id);
@@ -537,19 +543,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     );
     manifest = updated.manifest;
   };
-  const workerFallbackFor = (sourceModel) => {
-    if (batchFallbackWorkerModel === null) return null;
-    if (sameModel(workerKind, batchFallbackWorkerModel, sourceModel)) return null;
-    if (sameModel(workerKind, batchFallbackWorkerModel, primaryWorkerModel)) return null;
-    if (isWorkerModelRefused(batchFallbackWorkerModel)) return null;
-    if (isWorkerModelRateLimited(batchFallbackWorkerModel)) return null;
-    return batchFallbackWorkerModel;
-  };
+  const workerFallbackFor = (sourceModel) => usableWorkerFallback(sourceModel);
   // The live finish and the resumed path share this helper for the no-route and rate-limit stops.
   // A changed main work tree is an owner decision first (ADR 0246), so it keeps its stop.
-  const workerAbortedFallback = (data, exitCode, matched) => {
+  const workerAbortedFallback = (
+    data,
+    exitCode,
+    matched,
+    { ignoreMainWorkTreeChange = false } = {},
+  ) => {
     if (!matched(data)) return null;
-    if (mainWorkTreeChangedFromData(data, exitCode) !== null) return null;
+    if (!ignoreMainWorkTreeChange && mainWorkTreeChangedFromData(data, exitCode) !== null) {
+      return null;
+    }
     return workerFallbackFor(configuredWorkerModelFromData(data));
   };
   // A no-route worker turn can mean a retired model, but it proves none, so it records no refused
@@ -557,11 +563,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // primary model.
   const workerNoRouteFallback = (data, exitCode) =>
     workerAbortedFallback(data, exitCode, workerNoRouteFromData);
-  const workerRateLimitFallback = (data, exitCode) =>
+  const workerRateLimitFallback = (data, exitCode, options = {}) =>
     workerAbortedFallback(
       data,
       exitCode,
       (value) => workerRateLimitedResetAtFromData(value) !== null,
+      options,
     );
   const rateLimitStopLine = (issue, model, resetAt, next) =>
     `issue ${issue}: worker model ${workerModelLabel(model)} rate limited until ${resetAt}, ${next}`;
@@ -2489,6 +2496,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let workerFallbackSelection = null;
     let workerRefusalFallback = false;
     let stoppedContinuation = null;
+    let rateLimitFallback = null;
+    let rateLimitReport = null;
+    let rateLimitReported = false;
+    const reportRateLimit = (next) => {
+      if (rateLimitReport === null || rateLimitReported) return;
+      rateLimitReported = true;
+      progress(rateLimitStopLine(issue, rateLimitReport.model, rateLimitReport.resetAt, next));
+    };
     if (recordedExit.ok && recordedExit.proven && [1, 2].includes(recordedExit.exitCode)) {
       const abort =
         recordedExit.exitCode === 1
@@ -2509,6 +2524,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         abort === null ? null : workerRateLimitedResetAtFromData(transcriptData);
       const rateLimitAccounted =
         rateLimitedResetAt !== null && steps.ok && transcriptSegments === loop.attempts;
+      if (rateLimitAccounted) {
+        rateLimitReport = {
+          model: configuredWorkerModelFromData(transcriptData),
+          resetAt: rateLimitedResetAt,
+        };
+      }
       const configuredModel =
         refusedWorkerModel === null && rateLimitedResetAt === null
           ? null
@@ -2528,14 +2549,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               transcript.ok ? transcript.data : null,
               recordedExit.exitCode,
             );
-      const rateLimitFallback =
-        rateLimitAccounted && changed === null
-          ? workerRateLimitFallback(transcriptData, recordedExit.exitCode)
-          : null;
-      const rateLimitAnswered =
-        rateLimitAccounted && changed === null && rateLimitFallback === null
-          ? await answeredWorkerRateLimited(loop)
-          : false;
       // Every runtime-data condition comes before the work tree and remote reads: the reported
       // change, the transcript accounting of the current attempt, and the answer that names this
       // decision. The reads run only when they all pass.
@@ -2549,6 +2562,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // recorded abort continues on the same transcript and the same continuation path as the
       // fallback relaunch. Every other aborted loop passes through the shared stop.
       const resumedMainWorkTree = ready && answersThisStop;
+      rateLimitFallback =
+        rateLimitAccounted && (changed === null || resumedMainWorkTree)
+          ? workerRateLimitFallback(transcriptData, recordedExit.exitCode, {
+              ignoreMainWorkTreeChange: changed !== null && resumedMainWorkTree,
+            })
+          : null;
+      const rateLimitAnswered =
+        rateLimitAccounted && changed === null && rateLimitFallback === null
+          ? await answeredWorkerRateLimited(loop)
+          : false;
       stoppedContinuation =
         selectedReviewerFallback || resumedMainWorkTree
           ? {
@@ -2592,18 +2615,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return;
       }
       if (rateLimitAccounted) {
-        if (changed !== null) {
-          if (!resumedMainWorkTree) {
-            progress(
-              rateLimitStopLine(
-                issue,
-                configuredModel,
-                rateLimitedResetAt,
-                "the main work tree change takes priority",
-              ),
-            );
-          }
-        } else if (rateLimitFallback === null && !rateLimitAnswered) {
+        if (rateLimitFallback !== null) {
+          loop = await keepWorkerRefusalEdits(issue, loop);
+          attemptWorkerFallback = rateLimitFallback;
+          workerRefusalFallback = true;
+          workerFallbackSelection = {
+            model: rateLimitFallback,
+            reason: "aborted",
+            detail: abortDetail(abort.reason),
+            stepsUsed,
+            remainingSteps,
+            transcript,
+            workerRateLimited: { model: configuredModel, resetAt: rateLimitedResetAt },
+          };
+        } else if ((changed === null || resumedMainWorkTree) && !rateLimitAnswered) {
           loop = await keepWorkerRefusalEdits(issue, loop);
           const report = loopReportFromRead(transcript, {
             attempts: loop.attempts,
@@ -2623,39 +2648,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             preserveStopped: true,
           });
           if (loops.get(issue)?.status !== "stopped") {
-            progress(
-              rateLimitStopLine(
-                issue,
-                configuredModel,
-                rateLimitedResetAt,
-                "stopping as needs-owner (worker-rate-limited)",
-              ),
-            );
+            reportRateLimit("stopping as needs-owner (worker-rate-limited)");
           }
           return;
-        } else if (rateLimitFallback !== null) {
-          loop = await keepWorkerRefusalEdits(issue, loop);
-          attemptWorkerFallback = rateLimitFallback;
-          workerRefusalFallback = true;
-          workerFallbackSelection = {
-            model: rateLimitFallback,
-            reason: "aborted",
-            detail: abortDetail(abort.reason),
-            stepsUsed,
-            remainingSteps,
-            transcript,
-            workerRateLimited: { model: configuredModel, resetAt: rateLimitedResetAt },
-          };
-          if (loops.get(issue)?.status !== "stopped") {
-            progress(
-              rateLimitStopLine(
-                issue,
-                configuredModel,
-                rateLimitedResetAt,
-                `continuing with the fallback worker model ${rateLimitFallback}`,
-              ),
-            );
-          }
         }
       }
       if (noRouteFallback !== null) {
@@ -2706,7 +2701,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           pr: declared.declaredPr,
           prUndeclared: declared.prUndeclared,
         });
-        if (stopped) return;
+        if (stopped) {
+          reportRateLimit("stopping as needs-owner (main-work-tree-changed)");
+          return;
+        }
         await finishFailure(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
@@ -2714,6 +2712,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           detail: abortDetail(abort.reason),
           preserveStopped: true,
         });
+        reportRateLimit("stopping as failed (aborted)");
         return;
       }
       if (!selectedFallback && !resumedMainWorkTree && !rateLimitAnswered) {
@@ -2723,6 +2722,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           transcript,
           preserveStopped: true,
         });
+        reportRateLimit(`stopping as failed (exit-${recordedExit.exitCode})`);
         return;
       }
     }
@@ -2732,6 +2732,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         extra: { stepsUsed, remainingSteps },
         preserveStopped: true,
       });
+      reportRateLimit("stopping as needs-owner (unverified-steps)");
       return;
     }
     if (remainingSteps <= 0) {
@@ -2741,6 +2742,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript,
         preserveStopped: true,
       });
+      reportRateLimit("stopping as failed (step-budget-exhausted)");
       return;
     }
     let stepFacts = null;
@@ -2763,6 +2765,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript,
         preserveStopped: true,
       });
+      reportRateLimit("stopping as succeeded");
       return;
     }
     if (decision.status === "needs-owner") {
@@ -2771,6 +2774,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         extra: { stepsUsed, remainingSteps },
         preserveStopped: true,
       });
+      reportRateLimit(`stopping as needs-owner (${decision.reason})`);
       return;
     }
     const recordedPr = decision.pr ?? loop.pr;
@@ -2791,6 +2795,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           },
           preserveStopped: true,
         });
+        reportRateLimit(`stopping as needs-owner (${claimReason})`);
         return;
       }
     }
@@ -2809,7 +2814,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       },
       { preserveStopped: true },
     );
-    if (loops.get(issue)?.status === "stopped") return;
+    if (loops.get(issue)?.status === "stopped") {
+      reportRateLimit("stopping as stopped");
+      return;
+    }
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
     // resume never returns the prompt to the reviewer that refused.
@@ -2831,6 +2839,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
+    if (rateLimitFallback !== null) {
+      const after = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
+      if (after?.fallbackWorkerUsed === true || after?.fallbackWorkerModel === rateLimitFallback) {
+        reportRateLimit(`continuing with the fallback worker model ${rateLimitFallback}`);
+      } else if (after?.status === "needs-owner") {
+        reportRateLimit(`stopping as needs-owner (${after.reason})`);
+      } else if (after?.status === "failed") {
+        reportRateLimit(`stopping as failed (${after.reason})`);
+      } else if (after?.status === "stopped") {
+        reportRateLimit("stopping as stopped");
+      } else {
+        reportRateLimit(`continuing with the fallback worker model ${rateLimitFallback}`);
+      }
+    }
   };
 
   // Declared as a function so the resume preflight and the launcher both reach it before this
@@ -2961,7 +2983,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     freshWorkerModel,
     refreshRefusedWorkerModels,
     isWorkerModelRefused,
-    isWorkerModelRateLimited,
+    usableWorkerFallback,
     isFallbackWorkerModel,
     recordWorkerFallback,
     cleanupSkippedWorkTree: (loop) => cleanupWorkTree({ manifest, loop, runsRoot, gh }),
