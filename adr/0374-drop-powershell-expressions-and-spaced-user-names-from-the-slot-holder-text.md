@@ -24,7 +24,7 @@ The slot record of ADR 0347 kept a part of a user name or of a value for some co
 1. **PowerShell statement.** In a PowerShell script, the value of a `$env:NAME` or `${env:NAME}` assignment ends with its statement. The script stands in quotes in a shell string, or it is one vector argument. The start of the value tells a command from an expression, because a command takes a word such as `-Raw` as an argument. When the end is in doubt, more text drops.
 2. **Name at a script start.** Where a home path starts a script in quotes or a vector script, white space belongs to the user name. The name ends at the next slash, a line break, a quote, a backtick, or an operator. A word that starts with `-` or `$`, or that holds `=`, ends it too. So an option stays in the record, and an assignment there still loses only its value.
 3. **Shell syntax before a shell name.** A shell name directly after a backtick, `<`, `>`, `)`, `{`, or `=` adds only the later-word cuts of `docs/reference/test-slot.md`. It changes no value end and no home path.
-4. **Limits.** `docs/reference/test-slot.md` names the forms that still keep a part of a value or of a user name.
+4. **Limits.** `docs/reference/test-slot.md` names the forms that still keep a part of a value or of a user name. The rules read only ASCII quotes and dashes, so a part of a value with curly quotes or long dashes can stay.
 
 ## Consequences
 

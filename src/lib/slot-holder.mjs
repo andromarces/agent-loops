@@ -66,7 +66,7 @@ const EXPRESSION_START = /^(?:["'$[@+!,\d-]|\.\d)/;
 // `src/` as an argument, so only a list, a pipe, or a redirect continues it.
 const EXPRESSION_OPEN = /(?:[-+*/%,.|<>=?:!]|-[A-Za-z]{1,20})$/;
 const COMMAND_OPEN = /[,|<>]$/;
-// The start of a PowerShell here-string, which ends at its quote and `@` at the start of a line.
+// The start of a PowerShell here-string, which ends at its quote and `@` after a line feed.
 const HERE_STRING = /@["'][^\S\r\n]*[\r\n]/y;
 // A pipe that continues the statement after white space and at most 20 comments. A pipe after more
 // than 200 characters of a comment is not in the stored text.
@@ -427,10 +427,10 @@ const USER_PREFIXES = [
   new RegExp(`${PATH_START}/+home/+`, "g"),
 ];
 
-// The end of the user name that starts at `from`, or `from` when none starts there. In a `raw` text,
-// it ends at a slash. Inside quotes, it ends at a slash or the matching quote. Else it ends at a
-// slash, white space, a quote, or an operator. At the start of a script, the next words on its line
-// belong to it too, up to a word that starts with `-` or `$`, or that holds `=`.
+// The end of the user name that starts at `from`, or `from` when none starts there. In a `raw`
+// text, it ends at a slash. Inside quotes, it ends at a slash or the matching quote. Else it ends
+// at a slash, white space, a quote, or an operator. At the start of a script, the next words on its
+// line belong to it too. A word that starts with `-` or `$`, or that holds `=`, ends it.
 function nameEnd(text, from, raw, quote, startsScript) {
   let name = /[^\\/\s"'`;&|<>()]+/y;
   if (raw) name = /[^\\/]+/y;
