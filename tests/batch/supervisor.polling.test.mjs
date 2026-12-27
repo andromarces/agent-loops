@@ -1,8 +1,8 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { answerDecision } from "../../src/batch/decisions.mjs";
-import { readLoop, updateLoop } from "../../src/batch/store.mjs";
+import { batchPaths, readLoop, updateLoop } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
 import {
@@ -335,6 +335,7 @@ test("a closed issue while waiting is skipped and not launched", async () => {
 });
 
 // Usefulness: a stop recorded during a wait poll stays recorded.
+// Usefulness: a concurrent stop during a poll write stays stored; not redundant with closed-poll cases.
 test("a stop recorded during a wait poll stays recorded", async () => {
   const prepared = await waitPrepared([1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -411,6 +412,93 @@ test("a stop recorded during a wait poll stays recorded", async () => {
     expect(child.calls).toHaveLength(0);
     expect(summary.loops[0].status).toBe("stopped");
     expect(summary.loops[0].reason).toBe("stopped by owner");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a closed wait poll releases an own claim; not redundant with the stop-preserve case.
+test("a closed wait poll releases this batch's own claim", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  await mkdir(join(claimFile, ".."), { recursive: true });
+  await writeFile(
+    claimFile,
+    JSON.stringify({
+      batchId: prepared.id,
+      issue: 1,
+      repo: prepared.repo,
+      workTree: prepared.workTreeRoot,
+      pid: process.pid,
+      startTime: null,
+      createdAt: new Date().toISOString(),
+    }) + "\n",
+  );
+  const gh = (args) => {
+    if (args[0] === "issue" && args[1] === "view") {
+      if (args.includes("state,blockedBy")) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({ state: "CLOSED", blockedBy: { nodes: [] } }),
+          stderr: "",
+        };
+      }
+      if (args.some((arg) => arg.includes("blockedBy"))) {
+        if (args.includes("state,blockedBy,body,title")) {
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              state: "OPEN",
+              blockedBy: { nodes: [{ number: 9, state: "OPEN" }] },
+              body: BODY,
+            }),
+            stderr: "",
+          };
+        }
+        return {
+          status: 0,
+          stdout: JSON.stringify({ blockedBy: { nodes: [{ number: 9, state: "OPEN" }] } }),
+          stderr: "",
+        };
+      }
+      if (args.includes("body"))
+        return { status: 0, stdout: JSON.stringify({ body: BODY }), stderr: "" };
+      return { status: 0, stdout: JSON.stringify({ state: "OPEN" }), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "list")
+      return { status: 0, stdout: JSON.stringify([]), stderr: "" };
+    if (args[0] === "repo" && args[1] === "view")
+      return { status: 0, stdout: JSON.stringify({ nameWithOwner: "o/r" }), stderr: "" };
+    if (args[0] === "pr" && args[1] === "view" && args.includes("number")) {
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "Could not resolve to a PullRequest with the number.",
+      };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+  };
+  let now = 0;
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        pollIntervalMs: 1000,
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+    });
+    expect(summary.loops[0]).toMatchObject({ status: "skipped", skipReason: "closed" });
+    await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await cleanupRepo();
   }

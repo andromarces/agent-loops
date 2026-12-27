@@ -2229,6 +2229,7 @@ test("a retry whose setup fails again stays setup-failed and releases its claim"
 });
 
 // Usefulness: an interrupted eligibility read keeps the reason of a queued setup retry.
+// Usefulness: an interrupted eligibility read keeps a queued setup-retry reason; not redundant with other retry cases.
 test("an interrupted eligibility read keeps the reason of a queued setup retry", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
