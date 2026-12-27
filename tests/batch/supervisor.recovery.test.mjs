@@ -3061,9 +3061,18 @@ const setupExit = (exitCode) => (stop) => ({
 // `claimed` tells if the launch holds the claim at that point.
 const stopPoints = [
   {
-    at: "an unread open pull request list",
+    at: "a failed open pull request list",
+    claimed: false,
+    arrange: (stop) => ({
+      gh: ghStopping(stop, isOpenPulls, async (args) =>
+        isOpenPulls(args) ? { status: 1, stdout: "", stderr: "probe" } : fakeGh()(args),
+      ),
+    }),
+  },
+  {
+    at: "a readable open pull request list",
     claimed: true,
-    arrange: (stop) => ({ gh: ghStopping(stop, isOpenPulls, fakeGh({ unreadablePulls: true })) }),
+    arrange: (stop) => ({ gh: ghStopping(stop, isOpenPulls, fakeGh()) }),
   },
   {
     at: "a closed issue",
@@ -3199,6 +3208,69 @@ test("a peer stop at the last admission flush survives an interrupt", async () =
     await cleanupRepo();
   }
 });
+
+const DEAD_PID = 2147483646;
+// `owner` gives the claim fields, or null for no claim. `kept` tells if the file stays unchanged.
+const claimRows = [
+  {
+    claim: "an own claim of a dead process",
+    owner: (id) => ({ batchId: id, pid: DEAD_PID }),
+    kept: false,
+  },
+  {
+    claim: "an own claim of this process",
+    owner: (id) => ({ batchId: id, pid: process.pid }),
+    kept: false,
+  },
+  {
+    claim: "an own claim of another live process",
+    owner: (id) => ({ batchId: id, pid: process.ppid }),
+    kept: true,
+  },
+  {
+    claim: "a claim of another batch",
+    owner: () => ({ batchId: "other-batch", pid: DEAD_PID }),
+    kept: true,
+  },
+  { claim: "no claim", owner: null, kept: false },
+];
+
+// Usefulness: a skipped launch leaves no own claim and touches no other claim. Not redundant: the retry cases end failed or queued.
+test.each(claimRows)(
+  "a closed issue skipped with $claim leaves the right claim file",
+  async ({ owner, kept }) => {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1]);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    const child = childDouble();
+    try {
+      const text =
+        owner === null
+          ? null
+          : JSON.stringify({ ...owner(prepared.id), issue: 1, startTime: null });
+      if (text !== null) {
+        await mkdir(dirname(claimFile), { recursive: true });
+        await writeFile(claimFile, text);
+      }
+      const { summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh({ closed: new Set([1]) }),
+        deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+      });
+      expect(summary.loops[0]).toMatchObject({ status: "skipped", skipReason: "closed" });
+      expect(child.calls).toHaveLength(0);
+      if (kept) expect(await readFile(claimFile, "utf8")).toBe(text);
+      else await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+      // A release with no claim creates no store directory.
+      if (text === null)
+        await expect(stat(dirname(claimFile))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
 
 const taskAt = (task, day) => ({
   kind: "set-task",
