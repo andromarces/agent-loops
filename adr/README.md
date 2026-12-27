@@ -231,7 +231,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0293 — [Name the unknown key of a refused report record](0293-name-the-unknown-key-of-a-refused-report-record.md) — accepted
 - 0294 — [Let a batch skip an ADR number that an open issue reserves](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md) — accepted
 - 0297 — [Reclaim a dead batch claim whose owner store is gone](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) — accepted
-- 0299 — [Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md) — partially-superseded — Partially superseded by [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
+- 0299 — [Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md) — partially-superseded — Partially superseded by [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md). Partially superseded by [ADR 0371](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md).
 - 0301 — [Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md) — accepted
 - 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — partially-superseded — Partially superseded by [ADR 0315](0315-close-a-finding-class-at-the-first-valid-reject.md).
 - 0303 — [Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) — partially-superseded — Partially superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md).
@@ -277,4 +277,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0366 — [Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md) — accepted
 - 0367 — [End the Git Bash commands of a timed-out or canceled test or setup command on Windows](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md) — accepted
 - 0369 — [Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md) — accepted
-- 0370 — [Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) — accepted
+- 0370 — [Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) — partially-superseded — Partially superseded by [ADR 0371](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md).
+- 0371 — [Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) — accepted

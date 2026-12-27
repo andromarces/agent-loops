@@ -129,6 +129,7 @@ export function createLoopLauncher({
   isFallbackWorkerModel = () => false,
   recordWorkerFallback = async () => false,
   cleanupSkippedWorkTree = null,
+  heldSessionStop = null,
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
   let openPrRepository = null;
@@ -447,16 +448,21 @@ export function createLoopLauncher({
         }
         const continueFrom = loop.attempts > 0 ? loop.transcript : null;
         let transcriptSelection = {};
+        let transcriptRoles;
         if (continueFrom !== null) {
           const read = await readTranscript(continueFrom, deps.readTranscript);
           if (read.ok && read.data !== null) {
             transcriptSelection = selectionFromTranscriptData(read.data, prepared);
+            transcriptRoles = read.data.roles ?? {};
+          } else {
+            transcriptRoles = null;
           }
         }
         const workerNote = uncommittedWorkerNote(decision);
         freshRecovery = {
           continueFrom,
           pr: decision.pr ?? loop.pr,
+          ...(continueFrom !== null ? { transcriptRoles } : {}),
           ...transcriptSelection,
           ...(workerNote === null ? {} : { workerNote }),
         };
@@ -617,6 +623,29 @@ export function createLoopLauncher({
   };
 
   const startChild = async (issue, loop, { resume }) => {
+    // A resumed attempt checks for a live holder of a Claude session before the attempt count and
+    // the spawn (ADR 0370, ADR 0371). A stop that arrives during the check keeps its outcome.
+    if (resume.continueFrom && heldSessionStop !== null) {
+      if (isStopped()) return false;
+      if (await flushControl(issue)) return false;
+      let roles = resume.transcriptRoles;
+      if (roles === undefined) {
+        const read = await readTranscript(resume.continueFrom, deps.readTranscript);
+        roles = read.ok && read.data !== null ? (read.data.roles ?? {}) : null;
+      }
+      const held = await heldSessionStop(roles);
+      if (held !== null) {
+        if (isStopped()) return false;
+        if (await flushControl(issue)) return false;
+        await markNeedsOwner(issue, held.reason, {
+          evidence: held.evidence,
+          extra: { prUndeclared: loop.prUndeclared ?? null },
+        });
+        return false;
+      }
+      if (isStopped()) return false;
+      if (await flushControl(issue)) return false;
+    }
     // A child that declares a PR whose rulesets cannot be read compares that head instead. A child
     // that declares none compares the recorded undeclared PR, which needs no gate read.
     const pr = childPr({ loop, resume });

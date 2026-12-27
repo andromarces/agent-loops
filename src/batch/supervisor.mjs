@@ -1255,8 +1255,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
 
   // A hard kill can leave the agent CLI alive. The child then refuses the held session, the loop
-  // ends `failed`, and the claim is released. This check runs before the attempt (ADR 0370).
+  // ends `failed`, and the claim is released. This check runs before the attempt (ADR 0370,
+  // ADR 0371).
   const heldSessionStop = async (roles) => {
+    if (roles === null) {
+      return {
+        reason: "the held session check could not run",
+        evidence: "the transcript is missing",
+      };
+    }
     try {
       await refuseHeldSessions(roles, {
         readProcessCommands: deps.readProcessCommands,
@@ -2277,6 +2284,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // The fallback this loop selected, kept in memory only, so a launch can stop when another
     // loop refuses it before the final store read.
     let workerFallbackSelection = null;
+    let workerRefusalFallback = false;
     if (recordedExit.ok && recordedExit.proven && [1, 2].includes(recordedExit.exitCode)) {
       const abort =
         recordedExit.exitCode === 1
@@ -2365,6 +2373,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         if (step === "fallback") {
           loop = await keepWorkerRefusalEdits(issue, loop);
           attemptWorkerFallback = workerFallback;
+          workerRefusalFallback = true;
           const reason = workerModelRefusedReason(configuredModel);
           workerFallbackSelection = {
             model: workerFallback,
@@ -2460,24 +2469,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     const recordedPr = decision.pr ?? loop.pr;
     const workerNote = uncommittedWorkerNote(decision);
-    // Only a resume that a kept-edits exception allows needs the claim proof. A clean fallback
-    // needs no claim proof (ADR 0299 decision 6, ADR 0370).
+    // A kept-edits resume and a worker-refusal fallback need the claim proof (ADR 0299 decision 6,
+    // ADR 0370, ADR 0371).
     const keptEdits = ["worker-refusal", "interrupted-turn"].includes(decision.uncommittedSource);
-    if (keptEdits) {
+    const claimChecked = keptEdits || workerRefusalFallback;
+    if (claimChecked) {
       const claimReason = await keptEditsClaimReason(issue);
       if (claimReason !== null) {
         await markNeedsOwner(issue, claimReason, {
           evidence: claimReason,
-          extra: { stepsUsed, remainingSteps },
-        });
-        return;
-      }
-    }
-    if (decision.uncommittedSource === "interrupted-turn") {
-      const held = await heldSessionStop(transcriptData?.roles ?? {});
-      if (held !== null) {
-        await markNeedsOwner(issue, held.reason, {
-          evidence: held.evidence,
           extra: { stepsUsed, remainingSteps },
         });
         return;
@@ -2488,8 +2488,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       remainingSteps,
       pr: recordedPr,
       prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
-      // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
-      ...(decision.uncommittedSource === "interrupted-turn" ? {} : { pid: null, startTime: null }),
     });
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
@@ -2503,10 +2501,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
+        // The held-session check in startChild reads these roles before the attempt (ADR 0371).
+        transcriptRoles: transcriptData?.roles ?? {},
         ...(workerNote === null ? {} : { workerNote }),
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
-        ...(keptEdits ? { keptEditsClaim: true } : {}),
+        ...(claimChecked ? { keptEditsClaim: true } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
@@ -2634,6 +2634,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     isFallbackWorkerModel,
     recordWorkerFallback,
     cleanupSkippedWorkTree: (loop) => cleanupWorkTree({ manifest, loop, runsRoot, gh }),
+    heldSessionStop,
   });
 
   const recover = async (issue, initial) => {

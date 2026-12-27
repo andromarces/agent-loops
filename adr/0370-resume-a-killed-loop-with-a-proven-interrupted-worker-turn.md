@@ -2,7 +2,14 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+- Replaced by [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) (decision 9 and the matching consequence for every resumed attempt).
+- In force: decisions 1 to 8, 10 to 14, and the other consequences.
+
+## Superseded by
+
+[ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. It moves the held-session check to every resumed attempt. Every other decision stays in force.
 
 ## Supersedes
 
@@ -38,7 +45,7 @@ The transcript was stale during a worker turn. The headless run wrote it at the 
 6. **Read the status before a proven resume.** Each proven resume needs a successful `git status --untracked-files=all` read. A failed or timed-out read is `needs-owner`.
 7. **Keep the other rules.** A `review-only` item and a foreign item are unproven, and a loop with another kept-edits record is outside this rule. A supplied transcript with no proof turns a resume over a dirty work tree into `needs-owner`, and keeps a `succeeded` result. A call with no transcript keeps its earlier result.
 8. **Tell the worker, and check the claim.** Each proven resume passes one `--worker-note` about the interrupted turn, even with a clean work tree. The claim check of ADR 0299 decision 6 applies before the launch and before the spawn. The continuation keeps the recorded pid, so a stop before the next child keeps the proof.
-9. **Check the held session before the attempt.** A hard kill can leave the agent CLI alive. The child of a resumed attempt refuses that session, ends the loop as `failed`, and releases the claim. The supervisor therefore runs the same check on the transcript roles first. A live holder, or a check that cannot run, is `needs-owner`, and no attempt is spent. The child keeps its own guard.
+9. **Check the held session before the attempt.** A hard kill can leave the agent CLI alive. The child of a resumed attempt refuses that session, ends the loop as `failed`, and releases the claim. `startChild` therefore runs the same check on the transcript roles first. A live holder, or a check that cannot run, is `needs-owner`, and no attempt is spent. The child keeps its own guard.
 10. **Change no local Git state.** Reconciliation still fetches into the remote-tracking ref. It changes no local branch, index, or work tree file, and it pushes nothing. A resume with nothing to change writes no store record.
 11. **Render the decision step.** One function of the reason, the loop checkpoint, and the decision evidence gives the step. Each view calls it when it renders, so a decision stores no step and an earlier decision shows one too. It covers each reason of reconciliation, work tree verification, the claim checks, and the held-session stop. The `reason` text of an earlier rule does not change, and the new last-head reason names the commit. An earlier stored decision keeps `recommended: resume` in its file, each view renders the derived recommendation, and `batch answer` accepts each listed option.
 12. **State the target, not a script.** A step names the state that `resume` needs, with the path, branch, commit, or pull request number. It holds a command only when that command cannot lose work: a status read, a GitHub read, or a pull request head fetch. No step rewrites a shared branch. A claim read error keeps `resume`, and the decision evidence tells it from a missing claim.
@@ -52,7 +59,7 @@ The transcript was stale during a worker turn. The headless run wrote it at the 
 - The task issue read runs between the worker turn and its `result` event. No other role ran by then, so an edit in that window is an edit of that worker turn.
 - A disk that fails a boundary write is a limit. The disk then keeps the earlier state, and a kill in a later turn can read as a killed worker turn.
 - The held-session check reads only Claude session ids from command lines, as ADR 0032 does. Another live agent process can still write the work tree. This change adds no other process scan.
-- Only a loop whose transcript holds a Claude session id reads the process table. An unreadable table then stops its proven resume.
+- Only a loop whose transcript holds a Claude session id reads the process table. An unreadable table then stops that resumed attempt.
 - A second kill before the resumed attempt starts a worker turn keeps the `needs-owner` result. The edits stay in the work tree.
 - A kill before the checkpoint holds the pid, or before the first write of the attempt, proves nothing.
 - A notification can show shortened text. `batch status` holds the reason and the step in full.
@@ -87,7 +94,8 @@ Andro Marces
 - [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md)
 - Code:
   - Proof and reconciliation: `interruptedTurn` and `reconcileLoop` in `src/batch/reconcile.mjs`
-  - Continuation, claim check, and held-session stop: `continueLoop` in `src/batch/supervisor.mjs`
+  - Continuation and claim check: `continueLoop` in `src/batch/supervisor.mjs`
+  - Held-session stop: `heldSessionStop` in `src/batch/supervisor.mjs` and `startChild` in `src/batch/launch.mjs`
   - Boundary writes: `writeAtWorkerBoundary` in `src/lib/transcript.mjs` and `onWorkerBoundary` in `src/runtime.mjs`
   - Worker note: `INTERRUPTED_TURN_RULE` in `src/batch/worker.mjs`
   - Decision step, recommendation, and notification text: `resumeAdviceOf` and `decisionNoticeText` in `src/batch/decisions.mjs`
