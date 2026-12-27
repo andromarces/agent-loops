@@ -52,6 +52,14 @@ Set up the harness entry points and parent guards at user scope:
 agent-loop install
 ```
 
+For Muse Code, install writes the skill at
+`<config home>/muse/skills/agent-loop/SKILL.md` and the parent guard entry in
+`<config home>/muse/settings.json`, where the config home is `XDG_CONFIG_HOME`
+when it is a non-empty absolute path, else `~/.config`. Muse clears the hook
+environment and does not pass `AGENT_LOOP_RUNS_ROOT`, so the hook command
+embeds the runs root resolved at install time. Changing `AGENT_LOOP_RUNS_ROOT`
+after install requires running `agent-loop install --harness muse` again.
+
 The prompt lists every harness as a checkbox. Space toggles the highlighted
 harness, Up and Down move the highlight, and Enter confirms. Detected harnesses
 start checked. `TERM=dumb`, a standard output that is not a terminal, or a
@@ -121,7 +129,9 @@ that bunx uses on Linux, under `<home>/.bun/install/cache` or
 `install` also refuses, before it writes any file, a package root that holds a
 character the generated files cannot encode: a double quote, a dollar sign, a
 backtick, a percent sign, or a control character. The guard
-command and the skill CLI line are shell double-quoted strings, and the OpenCode
+command and the skill CLI line are shell double-quoted strings (the Muse hook
+command on Windows is quote-free and uses a base64 Node loader when a path is
+not plain), and the OpenCode
 plugin puts the instructions path in a JavaScript string literal, so such a root
 would either break the file or run a different path. Move the package to a path
 without these characters, then run `install` again. A backslash in a POSIX
@@ -216,6 +226,10 @@ changed, so it is safe to run when unsure. It is required when:
   package wrote a path with no version, so this case does not apply to them.
 - A release adds or changes harness files, for example a new hook or a changed entry
   point. Those files reach a harness only through a new `install`.
+
+For Muse Code, run `agent-loop install --harness muse` again also when
+`AGENT_LOOP_RUNS_ROOT` changed, because the installed hook command embeds the
+runs root it had at install.
 
 When a hook command changes, Codex asks for a new trust step. Run `/hooks` in Codex
 to review and trust the changed hook.

@@ -471,7 +471,9 @@ Options:
   default, which varies by machine. An explicit --<role>-model passes through,
   and --<role>-effort applies to it as <model>#<effort>. An effort without a
   model is rejected. For a Claude orchestrator or reviewer, haiku runs Sonnet
-  (plan mode); a full model id keeps Haiku.
+  (plan mode); a full model id keeps Haiku. A requested Muse model is checked
+  against muse exec --list-models before its first turn in a run; a model not
+  in the list is refused with refusedModel.
 
   --cwd <directory>             Working directory for the agents. Must be inside a Git work tree. Defaults to current directory.
   --task <text>                 Task description. Required, unless --task-file is given.

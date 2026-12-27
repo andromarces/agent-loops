@@ -4,7 +4,7 @@ Run one coding task as a loop of CLI coding agents.
 
 - An **orchestrator** agent picks the next step.
 - A **worker** agent changes the code and runs the tests.
-- A **reviewer** agent checks the result, and [the architecture reference](docs/reference/architecture.md#architecture) states its file-change rule. Every CLI except Codex runs the reviewer with a read-only flag whose effect differs by CLI ([reviewer safety](docs/reference/reviewer-safety.md)). A Codex reviewer runs with no sandbox by default, so only the mutation check detects an edit.
+- A **reviewer** agent checks the result, and [the architecture reference](docs/reference/architecture.md#architecture) states its file-change rule. Every CLI except Codex runs the reviewer with a flag that denies file writes, whose effect differs by CLI ([reviewer safety](docs/reference/reviewer-safety.md)). A Codex reviewer runs with no sandbox by default, so only the mutation check detects an edit.
 - A Node.js runtime enforces the step budget and the timeouts, and detects a change to the work tree during a reviewer or orchestrator turn.
 
 ```text

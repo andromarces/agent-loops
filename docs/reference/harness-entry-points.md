@@ -49,8 +49,10 @@ question.
 
 The read step is verified on Windows 11, and a capped read with an offset is not verified (issue #710). The nearest-ancestor refusal is verified on Windows and macOS, and Linux is not verified (issue #144).
 
-- The `~/.agents/skills` directory is shared. Copilot CLI and OpenCode also
-  discover personal skills there, so the installed Codex skill appears in both.
+- The `~/.agents/skills` directory is shared. Copilot CLI, OpenCode, and Muse
+  Code also discover personal skills there, so the installed Codex skill appears
+  in them. In Muse, the skill at `<config home>/muse/skills/agent-loop/SKILL.md`
+  wins and the shared copy is no longer listed.
   The Codex selection owns that directory; install and uninstall for Copilot
   never touch it. The Codex skill sets `metadata.opencode/autoinvoke: false`, so
   OpenCode drops it from the model's skill list and the model cannot auto-invoke
@@ -128,6 +130,16 @@ The read step is verified on Windows 11, and a capped read with an offset is not
   an undocumented dependency and can change on upgrade, and child processes
   inherit it. When it is absent, or when the harness check stops the run, do not
   start a run.
+- The Muse Code entry point is a skill at
+  `<config home>/muse/skills/agent-loop/SKILL.md`, where the config home is
+  `XDG_CONFIG_HOME` when it is a non-empty absolute path, else `~/.config`. It
+  sets `disable-model-invocation: true` and is activated as `/agent-loop` in an
+  interactive session. It runs the installed CLI by absolute path with
+  `harness-check muse` before the `role` init call or a `batch start` command,
+  and replaces `agent-loop` with that resolved invocation for every command in
+  the instructions. Then it passes `MUSE_SESSION_ID` as `--parent-session` on
+  the `role` init call; a batch request runs `batch start`, which takes no
+  `--parent-session`. When the check stops the run, do not start a run.
 - Universal fallback: reference `docs/orchestrator-instructions.md` in the first
   prompt and follow it when the harness entry point is not installed. The
   fallback must still pass the harness session id as `--parent-session` on a
