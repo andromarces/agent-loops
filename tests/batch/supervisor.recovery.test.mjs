@@ -51,8 +51,9 @@ import {
   waitForStatus,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
-import { HARD_KILL_CHILD, hardKillFiles, hardKillGh } from "./hard-kill-child.mjs";
+import { HARD_KILL_CHILD, hardKillFiles, hardKillGh, hardKillPids } from "./hard-kill-child.mjs";
 
+const WORKER_SESSION = "0f0f0f0f-1111-4222-8333-444444444444";
 const lockHook = vi.hoisted(() => ({ current: null }));
 const pollSpan = vi.hoisted(() => ({ inPoll: false }));
 
@@ -4746,13 +4747,14 @@ test("an erased undeclared number still resumes into a head compare", async () =
   }
 });
 
-// Requirement: a killed worker turn resumes only with its claim, keeps its pid on refusal, and notes the leftover work (issue #2665).
-test("a killed worker turn resumes only with its claim, and its note names the leftover work", async () => {
+// One loop with a claim, a transcript, and a stopped first child. `killed` rewrites the checkpoint to
+// the state that a hard kill leaves, and `resume` runs the batch again over it.
+async function killedLoop({ roles = null } = {}) {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const gone = await deadPid();
-  const held = childDouble({ hold: true });
+  const held = childDouble({ hold: true, roles });
   const controller = new AbortController();
   const reconcileLoop = async () => ({
     status: "resume",
@@ -4787,25 +4789,32 @@ test("a killed worker turn resumes only with its claim, and its note names the l
       startTime: null,
       ...overrides,
     }));
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: held.spawn,
+      installSignal: false,
+      signal: controller.signal,
+    },
+  });
+  await waitForLaunch(held);
+  controller.abort();
+  await run;
   const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const { attempts } = await readLoop(runsRoot, prepared.id, 1);
+  return { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts };
+}
+
+// Requirement: a killed worker turn resumes only with its claim, keeps its pid on refusal, and notes the leftover work (issue #2665).
+test("a killed worker turn resumes only with its claim, and its note names the leftover work", async () => {
+  const { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts } =
+    await killedLoop();
   try {
-    const run = runBatch({
-      prepared,
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn: held.spawn,
-        installSignal: false,
-        signal: controller.signal,
-      },
-    });
-    await waitForLaunch(held);
-    controller.abort();
-    await run;
     const own = await readFile(claimFile, "utf8");
-    const attempts = (await readLoop(runsRoot, prepared.id, 1)).attempts;
 
     await killed();
     await writeFile(claimFile, JSON.stringify({ ...JSON.parse(own), batchId: "another-batch" }));
@@ -4851,6 +4860,54 @@ test("a killed worker turn resumes only with its claim, and its note names the l
   }
 });
 
+// Requirement: a held or uncheckable role session stops before an attempt, keeps the claim, and a later resume continues (issue #2665).
+test.each([
+  [
+    "a live holder",
+    async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }],
+    "process 4242 holds a role session of this loop",
+  ],
+  [
+    "an unreadable process table",
+    async () => {
+      throw new Error("the process table read failed");
+    },
+    "the held session check could not run",
+  ],
+])("%s stops an interrupted resume as needs-owner", async (_, readProcessCommands, reason) => {
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: WORKER_SESSION },
+    reviewer: { kind: "codex" },
+  };
+  const { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts } = await killedLoop({
+    roles,
+  });
+  try {
+    const own = await readFile(claimFile, "utf8");
+
+    await killed();
+    const refused = childDouble();
+    await resume(refused, { readProcessCommands });
+    expect(refused.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason,
+      pid: gone,
+      attempts,
+    });
+    expect(await readFile(claimFile, "utf8")).toBe(own);
+
+    await killed();
+    const resumed = childDouble();
+    await resume(resumed, { readProcessCommands: async () => [] });
+    expect(resumed.calls).toHaveLength(1);
+    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 const endPid = (pid) => {
   try {
     process.kill(pid, "SIGKILL");
@@ -4875,20 +4932,21 @@ test("a hard kill during a worker turn resumes with every edit and the local com
     [HARD_KILL_CHILD, "--supervisor", preparedFile, runsRoot],
     { env: { ...env, HARD_KILL_PHASE: "kill" }, reject: false, stdio: "ignore" },
   );
-  const pids = [supervisor.pid];
+  // The supervisor first, so it sees no child end.
+  const started = () => [...new Set([supervisor.pid, ...hardKillPids(dir)])];
   // A process can end with its parent, as on Windows, so a gone pid is not an error.
-  const kill = () => {
+  const kill = (pids = started()) => {
     for (const pid of pids) if (pidAlive(pid)) endPid(pid);
   };
   try {
-    const ready = await pollUntil(
-      () => readFile(files.ready, "utf8").then(JSON.parse, () => undefined),
-      30_000,
-    );
-    const running = await readLoop(runsRoot, prepared.id, 1);
-    pids.push(running.pid, ready.pid);
-    // The supervisor dies first, so it sees no child end.
-    kill();
+    // The worker process can finish before the supervisor stores the child pid.
+    const ready = await pollUntil(async () => {
+      const mark = await readFile(files.ready, "utf8").then(JSON.parse, () => undefined);
+      const running = await readLoop(runsRoot, prepared.id, 1);
+      return mark !== undefined && Number.isInteger(running?.pid) ? mark : undefined;
+    }, 30_000);
+    const pids = started();
+    kill(pids);
     await within(supervisor, 10_000, "the killed supervisor");
     await pollUntil(() => !pids.some(pidAlive) || undefined, 10_000);
 

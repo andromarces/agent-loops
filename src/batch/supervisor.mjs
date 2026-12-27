@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sameModel } from "../lib/agent-kinds.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
+import { refuseHeldSessions } from "../lib/command-line.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
@@ -17,6 +18,7 @@ import {
   startTimeCache,
 } from "../lib/process-identity.mjs";
 import { logError, logWarn } from "../lib/log.mjs";
+import { redactAndClean } from "../lib/redact.mjs";
 import { reserveAdrNumbers } from "./adr-numbers.mjs";
 import { removeEmptyDirectory } from "./audit-store.mjs";
 import { cleanupLoop } from "./cleanup.mjs";
@@ -1235,6 +1237,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
+  // A hard kill can leave the agent CLI alive. The child then refuses the held session, the loop
+  // ends `failed`, and the claim is released. This check runs before the attempt (ADR 0370).
+  const heldSessionStop = async (roles) => {
+    try {
+      await refuseHeldSessions(roles, {
+        readProcessCommands: deps.readProcessCommands,
+        failOnReadFailure: true,
+        flag: "batch resume",
+      });
+      return null;
+    } catch (err) {
+      const reason =
+        err.heldPid === undefined
+          ? "the held session check could not run"
+          : `process ${err.heldPid} holds a role session of this loop`;
+      return { reason, evidence: redactAndClean(err.message) };
+    }
+  };
+
   // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
   // when the checkpoint does not hold the flag for the current task (ADR 0299).
   const keepWorkerRefusalEdits = async (issue, loop) => {
@@ -1608,6 +1629,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     runsRoot,
     batchId: id,
     repoKey: prepared.repoKey,
+    base: prepared.base,
     pending: pendingDecisions,
     changeLoop,
     notify: sendNotification,
@@ -2425,6 +2447,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (claimReason !== null) {
         await markNeedsOwner(issue, claimReason, {
           evidence: claimReason,
+          extra: { stepsUsed, remainingSteps },
+        });
+        return;
+      }
+    }
+    if (decision.uncommittedSource === "interrupted-turn") {
+      const held = await heldSessionStop(transcriptData?.roles ?? {});
+      if (held !== null) {
+        await markNeedsOwner(issue, held.reason, {
+          evidence: held.evidence,
           extra: { stepsUsed, remainingSteps },
         });
         return;

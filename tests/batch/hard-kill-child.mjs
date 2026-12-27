@@ -1,12 +1,20 @@
 // The real processes of the hard-kill recovery test. `--supervisor` runs one batch, and `--edit` is
 // the worker process that leaves work and then waits. Any other argument list runs the headless CLI
-// with fake agents. `HARD_KILL_DIR` holds the files that the processes and the test share.
+// with fake agents. `HARD_KILL_DIR` holds the files that the processes and the test share. Each
+// process ends itself after a fixed time, so a failed start leaves no process.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const HARD_KILL_CHILD = fileURLToPath(import.meta.url);
+
+// Longer than a passing case, and shorter than its time limit.
+const LIFETIME_MS = 90_000;
+
+/** The process ids that the processes of the kill phase recorded at their start. */
+export const hardKillPids = (dir) =>
+  readdirSync(dir).flatMap((name) => (name.startsWith("pid-") ? [Number(name.slice(4))] : []));
 
 /** The files of one case: the edits mark, the worker process id, and the resumed worker prompt. */
 export const hardKillFiles = (dir) => ({
@@ -117,8 +125,11 @@ function fakeAgents(base) {
 }
 
 async function start(argv) {
-  if (argv[0] === "--edit") return leaveWork(argv[1]);
   const dir = process.env.HARD_KILL_DIR;
+  setTimeout(() => process.exit(1), LIFETIME_MS).unref();
+  // A resumed run ends on its own, so its id is not one to kill later.
+  if (process.env.HARD_KILL_PHASE === "kill") writeFileSync(join(dir, `pid-${process.pid}`), "");
+  if (argv[0] === "--edit") return leaveWork(argv[1]);
   if (argv[0] === "--supervisor") {
     const { runBatch } = await import("../../src/batch/supervisor.mjs");
     const [, preparedFile, runsRoot] = argv;

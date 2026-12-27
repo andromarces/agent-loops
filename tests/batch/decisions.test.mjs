@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   ABANDON_REASON,
   SKIP_REASON,
@@ -10,12 +10,13 @@ import {
   answerDecision,
   createDecision,
   createOwnerDecisions,
-  resumeStepOf,
+  resumeAdviceOf,
   newDecisionId,
   readAnswer,
   readDecision,
 } from "../../src/batch/decisions.mjs";
-import { notificationInvocation } from "../../src/batch/notifier.mjs";
+import { NOTIFY_MAX_CHARS, notificationInvocation } from "../../src/batch/notifier.mjs";
+import { newBatchId } from "../../src/batch/loop-records.mjs";
 import {
   acquireClaim,
   batchPaths,
@@ -499,100 +500,165 @@ test("a skip answer skips the loop and releases its claim", async () => {
 
 const WORK_TREE = { path: "/work/root/issue-1", branch: "batch/b1/1", base: "a".repeat(40) };
 
-// Requirement: a decision whose resume needs a manual step first names that step (issue #2665).
-test.each([
-  "the recorded work tree is missing",
-  "the recorded work tree identity changed",
-  "the recorded branch is not checked out",
-  "the recorded head is not checked out",
-  "another branch is checked out in the work tree",
-  "the work tree read failed: git rev-parse HEAD exit 128",
-  "the work tree status could not be read",
-  "the work tree is not clean",
-  "the work tree holds uncommitted changes",
-  "the work tree head does not descend from the base commit recorded at work-tree creation",
-  "the work tree head does not descend from the recorded pull request head",
-  "the work tree head does not descend from the last head that the loop recorded",
-  "the ancestry of the work tree head could not be read",
-  "the local commit count could not be read",
-  "the local head differs from the head of pull request 5",
-  "the remote branch could not be read",
-  "the remote branch head differs from the local head",
-  "the remote branch is absent and the pull request read finds pull requests 5, 6",
-  "the read of pull request 5 failed: no reply",
-  "the read of pull request 5 returned unreadable JSON",
-  "the pull request list read failed: no reply",
-  "the issue read named no state",
-  "pull request 5 is merged with another head",
-  "pull request 5 is closed without a merge",
-  "pull request 5 head moved: the frozen head is a, the current head is b",
-  "pull request 5 names another head",
-  "pull request 5 targets another base branch",
-  "the pull request comes from a fork",
-  "more than one open pull request names the branch",
-  "the transcript declares pull request 5, and the read does not find it",
-  "the transcript records undeclared pull request 5, and the read does not find it",
-  "the issue is closed by pull request 9 of another branch",
-  "the issue is closed and no pull request of this branch is merged",
-  "the merged pull request head lacks a local commit",
-])("the step for %s is one sentence set of 25 words or fewer", (reason) => {
-  const step = resumeStepOf(reason, { workTree: WORK_TREE, branch: WORK_TREE.branch });
-  for (const sentence of step.split(". ")) {
-    expect(sentence.split(" ").length).toBeLessThanOrEqual(25);
-  }
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
+const STEP_LOOP = { issue: 1, branch: WORK_TREE.branch, workTree: WORK_TREE };
+// Every needs-owner reason of reconciliation, work tree verification, the claim checks, and the
+// held session stop. `true` marks a reason that `resume` cannot pass, so `abandon` is recommended.
+const REASONS = [
+  ["the recorded work tree is missing", false],
+  ["the recorded work tree identity changed", false],
+  ["the recorded branch is not checked out", false],
+  ["the recorded head is not checked out", false],
+  ["another branch is checked out in the work tree", false],
+  ["the work tree read failed: git rev-parse HEAD exit 128", false],
+  ["the work tree status could not be read", false],
+  ["the work tree is not clean", false],
+  ["the work tree holds uncommitted changes", false],
+  [
+    "the work tree head does not descend from the base commit recorded at work-tree creation",
+    false,
+  ],
+  ["the work tree head does not descend from the recorded pull request head", false],
+  [`the work tree head does not descend from the last head ${SHA_B} that the loop recorded`, false],
+  ["the ancestry of the work tree head could not be read", false],
+  ["the local commit count could not be read", false],
+  ["the local head differs from the head of pull request 5", false],
+  ["the remote branch could not be read", false],
+  ["the remote branch head differs from the local head", false],
+  ["the remote branch is absent and the pull request read finds pull requests 5, 6", false],
+  ["the read of pull request 5 failed: no reply", false],
+  ["the read of pull request 5 returned unreadable JSON", false],
+  ["the read of pull request 5 named no state", false],
+  ["the pull request list read failed: no reply", false],
+  ["the pull request list read returned no list", false],
+  ["the pull request list read returned a malformed entry", false],
+  ["the issue read named no state", false],
+  ["the issue read failed: no reply", false],
+  ["pull request 5 is merged with another head", false],
+  ["pull request 5 is closed without a merge", false],
+  [`pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`, false],
+  ["pull request 5 names another head", false],
+  ["pull request 5 targets another base branch", false],
+  ["the pull request comes from a fork", true],
+  ["more than one open pull request names the branch", true],
+  ["the transcript declares pull request 5, and the read does not find it", false],
+  ["the transcript records undeclared pull request 5, and the read does not find it", false],
+  ["the issue is closed by pull request 9 of another branch", false],
+  ["the issue is closed and no pull request of this branch is merged", false],
+  ["the merged pull request head lacks a local commit", false],
+  ["the claim is not held by this batch", true],
+  ["the claim is held by another batch", true],
+  ["the claim could not be read", true],
+  ["the claim could not be read: permission denied", false],
+  ["process 4242 holds a role session of this loop", false],
+  ["the held session check could not run", false],
+];
+
+// Requirement: each needs-owner reason has a step in short sentences, and names when `resume` cannot work (issue #2665).
+test.each(REASONS)("the step for %s", (reason, abandon) => {
+  const advice = resumeAdviceOf(reason, STEP_LOOP, { base: "main", batchId: BATCH });
+  expect(advice.abandon).toBe(abandon);
+  expect(advice.step.includes("`abandon`") || !abandon).toBe(true);
+  const sentences = advice.step.split(/(?<=\.) /);
+  expect(sentences.length).toBeLessThanOrEqual(6);
+  for (const sentence of sentences) expect(sentence.split(" ").length).toBeLessThanOrEqual(25);
+  expect(advice.step).not.toMatch(/\b(should|would|may|might|could)\b/i);
 });
 
-// Requirement: a decision with no manual step carries none, so its record and notification stay as before (issue #2665).
+// Requirement: a checkpoint that rules out every manual step turns the recommendation to abandon (issue #2665).
 test.each([
-  ["the work tree is not clean", true],
-  ["pr-head-unresolved", false],
-])("a stored decision and its notification for %s", async (reason, stepped) => {
+  ["the recorded work tree is missing", { issue: 1 }],
+  ["the ancestry of the work tree head could not be read", { issue: 1, workTree: {} }],
+  [
+    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
+    { issue: 1, kind: "pr", foreign: true, workTree: WORK_TREE },
+  ],
+])("the step for %s recommends abandon on a loop that cannot resume", (reason, subject) => {
+  expect(resumeAdviceOf(reason, subject).abandon).toBe(true);
+});
+
+// Requirement: a reason of another source keeps its decision as before (issue #2665).
+test.each(["pr-head-unresolved", "unverified-steps", "main-work-tree-changed"])(
+  "%s has no step",
+  (reason) => {
+    expect(resumeAdviceOf(reason, STEP_LOOP)).toBeNull();
+  },
+);
+
+async function stopped(reason, { issue = 1, batchId = BATCH, workTree = WORK_TREE } = {}) {
   const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
   const sent = [];
+  await createBatchStore(root, manifest(batchId, [issue]), [{ ...loop(issue), workTree }]);
+  const owner = createOwnerDecisions({
+    runsRoot: root,
+    batchId,
+    repoKey: REPO_KEY,
+    base: "main",
+    pending: new Set(),
+    changeLoop: (item, patch) =>
+      updateLoop(root, batchId, item, (current) => ({ ...current, ...patch })),
+    notify: async (event) => sent.push(notificationInvocation(event, "darwin").args[2]),
+    loopOf: () => undefined,
+  });
+  await owner.markNeedsOwner(issue, reason, { evidence: reason });
+  const { decision: id } = await readLoop(root, batchId, issue);
+  const { decision } = await readDecision(root, batchId, id);
+  return { root, id, decision, text: sent[0] };
+}
+
+// Requirement: the notification names the step and the recommendation, and the record stores no step (issue #2665).
+test.each([
+  ["the work tree is not clean", "resume", true],
+  ["the pull request comes from a fork", "abandon", true],
+  ["pr-head-unresolved", "resume", false],
+])("the decision and notification for %s", async (reason, recommended, stepped) => {
+  const { root, decision, text } = await stopped(reason);
   try {
-    await createBatchStore(root, manifest(BATCH, [1]), [{ ...loop(1), workTree: WORK_TREE }]);
-    const owner = createOwnerDecisions({
-      runsRoot: root,
-      batchId: BATCH,
-      repoKey: REPO_KEY,
-      pending: new Set(),
-      changeLoop: (issue, patch) =>
-        updateLoop(root, BATCH, issue, (current) => ({ ...current, ...patch })),
-      notify: async (event) => sent.push(event.text),
-      loopOf: () => undefined,
-    });
-    await owner.markNeedsOwner(1, reason, { evidence: reason });
-    const stored = await readLoop(root, BATCH, 1);
-    const { decision } = await readDecision(root, BATCH, stored.decision);
-    expect(decision.reason).toBe(reason);
-    expect("step" in decision).toBe(stepped);
-    expect(sent[0].endsWith(`--option <key>\nBefore resume: ${decision.step}`)).toBe(stepped);
+    expect(decision).not.toHaveProperty("step");
+    expect(decision.recommended).toBe(recommended);
+    expect(text).toContain(`Recommended: ${recommended}.`);
+    const advice = resumeAdviceOf(reason, { issue: 1, workTree: WORK_TREE });
+    expect(text.endsWith(`--option <key>\nBefore resume: ${advice?.step}`)).toBe(stepped);
   } finally {
     await removePath(root);
   }
 });
 
-// Requirement: a long step never cuts the answer command out of the bounded notification text (issue #2665).
-test("a long step leaves the answer command in the notification", async () => {
-  const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
-  const sent = [];
+// Requirement: a long reason, step, and task id never cut the answer command out of the notification (issue #2665).
+test("a long reason and step keep the whole answer command in the notification", async () => {
+  const issue = `task-${"k".repeat(64)}`;
+  const batchId = newBatchId();
+  const reason = `the work tree read failed: fatal: ${"long ".repeat(100)}`;
+  const workTree = { ...WORK_TREE, path: `/work/${"long".repeat(150)}` };
+  const { root, id, text } = await stopped(reason, { issue, batchId, workTree });
   try {
-    const workTree = { ...WORK_TREE, path: `/work/${"long".repeat(150)}` };
-    await createBatchStore(root, manifest(BATCH, [1]), [{ ...loop(1), workTree }]);
-    const owner = createOwnerDecisions({
-      runsRoot: root,
-      batchId: BATCH,
-      repoKey: REPO_KEY,
-      pending: new Set(),
-      changeLoop: (issue, patch) =>
-        updateLoop(root, BATCH, issue, (current) => ({ ...current, ...patch })),
-      notify: async (event) => sent.push(notificationInvocation(event, "darwin").args[2]),
-      loopOf: () => undefined,
-    });
-    await owner.markNeedsOwner(1, "the work tree is not clean");
-    const { decision: id } = await readLoop(root, BATCH, 1);
-    expect(sent[0]).toContain(`--decision ${id} --option <key>`);
+    expect(text.length).toBeLessThanOrEqual(NOTIFY_MAX_CHARS);
+    expect(text).toContain(
+      `Answer: agent-loop batch answer --batch ${batchId} --decision ${id} --option <key>\nBefore resume: In /work/`,
+    );
+    expect(text).toContain("needs a decision: the work tree read failed");
+    // Both parts are shortened inside the text, and each says so.
+    expect(text).toMatch(/long[^.]*…\. Options:/);
+    expect(text.endsWith("…")).toBe(true);
   } finally {
+    await removePath(root);
+  }
+});
+
+// Requirement: a step and a notification show no secret environment value or URL token (issue #2665).
+test("the step and the notification are redacted", async () => {
+  vi.stubEnv("STEP_TEST_TOKEN", "sekret-value-123456");
+  const reason =
+    "the work tree read failed: sekret-value-123456 https://raw.githubusercontent.com/o/r/f?token=abc123def456";
+  const workTree = { ...WORK_TREE, path: "/work/sekret-value-123456" };
+  const { root, text } = await stopped(reason, { workTree });
+  try {
+    expect(text).not.toMatch(/sekret-value|abc123def456/);
+    const advice = resumeAdviceOf(reason, { issue: 1, workTree });
+    expect(advice.step).not.toContain("sekret-value");
+  } finally {
+    vi.unstubAllEnvs();
     await removePath(root);
   }
 });
@@ -601,30 +667,16 @@ test("a long step leaves the answer command in the notification", async () => {
 test.each(["the work tree is not clean", "the remote branch head differs from the local head"])(
   "the step of a pull request item for %s asks for no push",
   (reason) => {
-    const step = resumeStepOf(reason, { kind: "pr", workTree: WORK_TREE });
-    expect(step).not.toMatch(/push/i);
+    const { step } = resumeAdviceOf(reason, { kind: "pr", workTree: WORK_TREE });
+    expect(step).not.toMatch(/git push/);
   },
 );
 
 // Requirement: a detached pull request item is told to check out its recorded commit, not a branch (issue #2665).
 test("the step of a detached item names the recorded commit", () => {
   const workTree = { ...WORK_TREE, detached: true, head: "b".repeat(40) };
-  const step = resumeStepOf("another branch is checked out in the work tree", { workTree });
-  expect(step).toBe(`Check out commit ${workTree.head} in ${workTree.path}.`);
-});
-
-// Requirement: a stored step that is not text makes the decision unreadable, like every other field (issue #2665).
-test("a decision with a non-text step is refused", async () => {
-  const { root, first } = await storeFor();
-  try {
-    const file = batchPaths(root).decision(BATCH, first);
-    const record = JSON.parse(await readFile(file, "utf8"));
-    await writeFile(file, JSON.stringify({ ...record, step: 5 }));
-    expect(await readDecision(root, BATCH, first)).toEqual({
-      ok: false,
-      reason: "the decision has unreadable step",
-    });
-  } finally {
-    await removePath(root);
-  }
+  const reason = "another branch is checked out in the work tree";
+  const { step } = resumeAdviceOf(reason, { issue: 1, workTree });
+  expect(step).toContain(`\`git checkout --detach ${workTree.head}\``);
+  expect(step).not.toContain(`git checkout ${workTree.branch}`);
 });

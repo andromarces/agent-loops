@@ -118,7 +118,8 @@ async function decisionEntry({ runsRoot, batchId, batchState, view, issue }) {
   if (decision.state === "answered") {
     return { id, state: "answered", answer: cleanText(decision.answer?.option) };
   }
-  const { options, recommended } = read.decision;
+  const { options } = read.decision;
+  const { recommended } = decision;
   const answerable =
     view.status === "needs-owner" &&
     ANSWER_OPTIONS.has(recommended) &&
@@ -128,7 +129,7 @@ async function decisionEntry({ runsRoot, batchId, batchState, view, issue }) {
     id,
     state: "pending",
     reason: cleanText(read.decision.reason),
-    step: cleanText(read.decision.step),
+    step: cleanText(decision.step),
     options: options.map((option) => ({
       key: cleanText(option.key),
       label: cleanText(option.label),

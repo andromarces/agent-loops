@@ -1,6 +1,7 @@
 // Reconciliation of an uncertain GitHub write before any repeat (ADR 0106 decision 11). The batch
 // never force-pushes, resets, merges, or deletes a branch to make a state fit; an ambiguous state
 // stops the loop as needs-owner.
+import { validateAction } from "../contracts/orchestrator-action.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { isFullSha } from "../lib/git-sha.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
@@ -110,27 +111,41 @@ function workerTurnInProgress(events) {
   return false;
 }
 
+// A value that the runtime does not write makes the transcript unfit as proof. An absent error or
+// head is valid.
+function holdsMalformedProof({ error, events }) {
+  if (error !== undefined && error !== null && typeof error !== "string") return true;
+  return events.some((event) => {
+    if (event?.type === "action") {
+      return event.action?.action === "run_worker" && !validateAction(event.action).ok;
+    }
+    if (event?.type !== "result" || !["worker", "reviewer"].includes(event.role)) return false;
+    return [event.result?.workTree?.head, event.result?.reviewed?.head].some(
+      (head) => head !== undefined && !isFullSha(head),
+    );
+  });
+}
+
 /**
  * The ownership proof for the leftover work of a killed attempt (ADR 0370). Null means that the
- * rule does not apply. No transcript is supplied, or the attempt recorded its end. Another
- * kept-edits record holds, or the item runs no worker turn of its own branch. Otherwise `proven`
- * says whether an interrupted worker turn of this loop explains the work. `reason` names a head
- * that left the recorded history.
+ * rule does not apply. No transcript is supplied, the attempt recorded its end, or another
+ * kept-edits record holds. Otherwise `proven` says whether an interrupted worker turn of this loop
+ * explains the work. A `review-only` or foreign item is never proven. `reason` names a head that
+ * left the recorded history.
  */
 async function interruptedTurn({ loop, head, data, git, canonical, headsOf }) {
   if (
     !isJsonObject(data) ||
     loop.taskReplacementStopped === true ||
-    loop.workerRefusalEditsKept === true ||
-    loop.mode === "review-only" ||
-    loop.foreign === true
+    loop.workerRefusalEditsKept === true
   ) {
     return null;
   }
   const exit = transcriptExitFromData(data);
   if (exit.ok && exit.proven) return null;
-  // An unreadable recorded end proves nothing.
-  if (!exit.ok) return { proven: false, reason: null };
+  const unproven = { proven: false, reason: null };
+  // An unreadable recorded end proves nothing. Neither does an item with no worker turn of its own.
+  if (!exit.ok || loop.mode === "review-only" || loop.foreign === true) return unproven;
   const { path, base, canonicalPath: recordedPath } = loop.workTree;
   const interrupted =
     Number.isInteger(loop.pid) &&
@@ -138,8 +153,9 @@ async function interruptedTurn({ loop, head, data, git, canonical, headsOf }) {
     stepsUsedFromData(data).segments === loop.attempts &&
     typeof data.cwd === "string" &&
     (await canonical(data.cwd)) === recordedPath &&
-    workerTurnInProgress(data.events);
-  if (!interrupted) return { proven: false, reason: null };
+    workerTurnInProgress(data.events) &&
+    !holdsMalformedProof(data);
+  if (!interrupted) return unproven;
   let reason =
     loop.kind === "pr"
       ? await baseAncestryReason(
@@ -155,7 +171,7 @@ async function interruptedTurn({ loop, head, data, git, canonical, headsOf }) {
       { path, base: last },
       head,
       git,
-      "the work tree head does not descend from the last head that the loop recorded",
+      `the work tree head does not descend from the last head ${last} that the loop recorded`,
     );
   }
   return { proven: reason === null, reason };
@@ -520,9 +536,11 @@ async function reconcileLoopCore({
       return owner(`pull request ${pull.number} targets another base branch`);
     }
     // With the interrupted turn proof, the pull request and remote heads can trail local commits.
+    // A loop with a recorded pull request takes that relaxation for that one only.
+    const relaxed = proven && (recordedPr === null || pull.number === recordedPr);
     const holds = async (sha) =>
       sha === state.head ||
-      (proven && (await isAncestor(sha, state.head, workTree.path, { runner: git })));
+      (relaxed && (await isAncestor(sha, state.head, workTree.path, { runner: git })));
     if (!(await holds(pull.headRefOid))) {
       return owner(`pull request ${pull.number} names another head`);
     }
@@ -545,7 +563,7 @@ async function reconcileLoopCore({
           keptEditsMark = { uncommitted: true, uncommittedSource: "worker-refusal" };
         }
       }
-    } else if (!state.clean && !proven) {
+    } else if (!state.clean && !relaxed) {
       return owner("the work tree is not clean");
     }
     // A loop whose only recorded pull request is undeclared keeps the head compare. A
@@ -594,12 +612,12 @@ export async function reconcileLoop(options) {
   };
   const result = await reconcileLoopCore({ ...options, readExplicitStatus, readTurn });
   if (result.status !== "resume") return result;
-  if (turn?.proven === true) {
-    return { ...result, uncommitted: true, uncommittedSource: "interrupted-turn" };
-  }
   if (turn !== null) {
     const status = await readExplicitStatus(options.loop.workTree.path);
     if (status.timedOut === true || status.exitCode !== 0) return owner(STATUS_UNREAD);
+    if (turn.proven) {
+      return { ...result, uncommitted: true, uncommittedSource: "interrupted-turn" };
+    }
     return status.stdout === "" ? result : owner(turn.reason ?? UNCOMMITTED);
   }
   if (options.loop?.taskReplacementStopped !== true) return result;

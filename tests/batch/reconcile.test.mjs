@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { reconcileLoop } from "../../src/batch/reconcile.mjs";
+import { reconcileLoop as reconcile } from "../../src/batch/reconcile.mjs";
+import { resumeAdviceOf } from "../../src/batch/decisions.mjs";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { ownStartTime } from "../../src/lib/process-identity.mjs";
@@ -13,6 +14,16 @@ import { removePath } from "../fs-helpers.mjs";
 const HEAD = "a".repeat(40);
 const OTHER = "b".repeat(40);
 const BRANCH = "batch/1/7";
+
+// Every needs-owner reason that a case here produces must have a step, so a new reason without one
+// fails (issue #2665).
+const reconcileLoop = async (options) => {
+  const result = await reconcile(options);
+  if (result.status === "needs-owner") {
+    expect(resumeAdviceOf(result.reason, options.loop), result.reason).not.toBeNull();
+  }
+  return result;
+};
 
 // The fetch argument list of one branch, spelled out literally so the stubs stay an independent
 // check. `--no-tags` follows no tag, `--refmap=` drops the configured mappings, and the explicit
@@ -1581,8 +1592,8 @@ test.each([
 
 const TURN_RULE = { uncommitted: true, uncommittedSource: "interrupted-turn" };
 const RECORDED = "d".repeat(40);
-const workerTurn = { type: "action", action: { action: "run_worker" } };
-const reviewerTurn = { type: "action", action: { action: "run_reviewer" } };
+const workerTurn = { type: "action", action: { action: "run_worker", prompt: "w" } };
+const reviewerTurn = { type: "action", action: { action: "run_reviewer", prompt: "r" } };
 const workerResult = { type: "result", role: "worker", stepsUsed: 1, result: {} };
 const turnData = (events = [workerTurn], extra = {}) => ({
   cwd: "C:\\wt",
@@ -1671,7 +1682,7 @@ test.each([
       [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
       [`["merge-base","--is-ancestor","${RECORDED}","${NEW}"]`]: [1, ""],
     },
-    "the work tree head does not descend from the last head that the loop recorded",
+    `the work tree head does not descend from the last head ${RECORDED} that the loop recorded`,
   ],
 ])("an interrupted turn whose head left %s stops", async (_name, replies, reason) => {
   const result = await reconcileTurn({
@@ -1892,4 +1903,119 @@ test("an unproven killed attempt with an unreadable status stops", async () => {
     git: pushedGit(HEAD, { [DIRTY]: [128, "", "fatal"] }),
   });
   expect(result.reason).toBe("the work tree status could not be read");
+});
+
+// Requirement: a proven resume needs a successful explicit untracked read on every path (issue #2665).
+test.each([
+  ["fails", [128, "", "fatal"]],
+  ["times out", [0, "", "", true]],
+])("a proven pull request resume stops when the explicit status read %s", async (_name, reply) => {
+  const unread = {
+    status: "needs-owner",
+    reason: "the work tree status could not be read",
+    pr: null,
+  };
+  const open = await reconcileTurn({
+    gh: ghReplies({ pulls: [openPull] }),
+    git: openPullGit(NEW, { [DIRTY]: reply }),
+  });
+  expect(open).toEqual(unread);
+  expect(await prTurn({ viewHead: HEAD, replies: { [DIRTY]: reply } })).toEqual(unread);
+});
+
+// Requirement: a killed review-only or foreign item is unproven, so a hidden untracked file stops it (issue #2665).
+test.each([
+  ["review-only", { mode: "review-only", head: NEW }, NEW],
+  ["foreign", { foreign: true }, HEAD],
+])(
+  "a killed %s item stops on a hidden file and keeps a clean result",
+  async (_n, overrides, at) => {
+    const run = async (hidden) =>
+      prTurn({
+        subject: await killedPr(overrides),
+        viewHead: at,
+        replies: { [DIRTY]: [0, hidden] },
+      });
+    expect(await run("?? new.txt")).toEqual(UNCOMMITTED);
+    expect(await run("")).toMatchObject({ status: "resume", reason: null });
+    expect((await run("")).uncommitted).toBeUndefined();
+  },
+);
+
+const resultEvent = (role, result) => ({ type: "result", role, stepsUsed: 1, result });
+
+// Requirement: a malformed error, head, or worker action proves nothing (issue #2665).
+test.each([
+  ["an error that is not text", turnData(undefined, { error: 5 })],
+  [
+    "a short worker head",
+    turnData([workerTurn, resultEvent("worker", { workTree: { head: "abc" } }), workerTurn]),
+  ],
+  [
+    "a null reviewer head",
+    turnData([workerTurn, resultEvent("reviewer", { reviewed: { head: null } }), workerTurn]),
+  ],
+  [
+    "a worker action that the validator refuses",
+    turnData([{ type: "action", action: { action: "run_worker" } }]),
+  ],
+  [
+    "an earlier refused worker action",
+    turnData([
+      { type: "action", action: { action: "run_worker", prompt: " " } },
+      resultEvent("worker", {}),
+      workerTurn,
+    ]),
+  ],
+])("a transcript with %s gives no proof", async (_name, data) => {
+  expect(await reconcileTurn({ data })).toEqual(UNCOMMITTED);
+});
+
+// Requirement: a full head and an absent head stay valid proof (issue #2665).
+test("a transcript with full and absent result heads keeps the proof", async () => {
+  const data = turnData([
+    workerTurn,
+    resultEvent("worker", { workTree: { head: HEAD } }),
+    resultEvent("reviewer", { reviewed: {} }),
+    workerTurn,
+  ]);
+  expect(await reconcileTurn({ data })).toMatchObject({ status: "resume", ...TURN_RULE });
+});
+
+const mergedFive = { ...openPull, state: "MERGED" };
+const openSix = { ...openPull, number: 6 };
+
+// Requirement: the proof relaxes only the recorded pull request, so another open one stays strict (issue #2665).
+test.each([
+  ["declared, with a local commit", { pr: 5 }, NEW, "pull request 6 names another head"],
+  [
+    "undeclared, with a local commit",
+    { prUndeclared: 5 },
+    NEW,
+    "pull request 6 names another head",
+  ],
+  ["declared, at the same head", { pr: 5 }, HEAD, "the work tree is not clean"],
+])("another open pull request beside a recorded one %s stops", async (_n, record, head, reason) => {
+  const result = await reconcileTurn({
+    loop: await killed(record),
+    gh: ghReplies({ pulls: [mergedFive, openSix] }),
+    git: openPullGit(head, {
+      '["status","--porcelain"]': [0, " M a.txt"],
+      [DIRTY]: [0, " M a.txt"],
+    }),
+  });
+  expect(result).toEqual({ status: "needs-owner", reason, pr: null });
+});
+
+// Requirement: the recorded pull request itself takes the relaxed head and tree (issue #2665).
+test("the recorded open pull request resumes with a local commit and an edit", async () => {
+  const result = await reconcileTurn({
+    loop: await killed({ pr: 5 }),
+    gh: ghReplies({ pulls: [openPull] }),
+    git: openPullGit(NEW, {
+      '["status","--porcelain"]': [0, " M a.txt"],
+      [DIRTY]: [0, " M a.txt"],
+    }),
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: 5, ...TURN_RULE });
 });

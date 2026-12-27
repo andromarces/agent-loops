@@ -178,8 +178,11 @@ export async function refuseHeldIds(entries, deps = {}) {
   for (const [id, role] of roleById) {
     const holder = held.find((entry) => entry.ids.has(id));
     if (holder) {
-      throw new Error(
-        `${label}: the ${role} session ${id} is held by process ${holder.pid}, a leftover of an earlier run. End that process, or wait for it to finish, and run again.`,
+      throw Object.assign(
+        new Error(
+          `${label}: the ${role} session ${id} is held by process ${holder.pid}, a leftover of an earlier run. End that process, or wait for it to finish, and run again.`,
+        ),
+        { heldPid: holder.pid },
       );
     }
   }

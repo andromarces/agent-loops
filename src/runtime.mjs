@@ -146,8 +146,8 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * a session id (the Claude adapter), before its CLI starts, and with `null` when
  * the CLI rejected the id. It does not change the role state. The caller records
  * the id and its unconfirmed mark (ADR 0016).
- * `onWorkerBoundary()`: awaited before the CLI of each worker turn starts and after that turn,
- * before the next orchestrator turn (ADR 0370).
+ * `onWorkerBoundary()`: awaited before each worker CLI starts, after each worker result, and after a
+ * pull request declaration of that turn (ADR 0370).
  * @param {object} options
  * @returns {Promise<({ exitCode: 0, summary: object, unresolvedCompare: boolean, headCompare?: "verified" } | { exitCode: 1 | 2, reason: string }) & { gate: object }>}
  */
@@ -193,8 +193,8 @@ export async function runLoop(options) {
     onModelChange = null,
     onWorkerTimeouts = null,
     onSessionAssigned,
-    // Awaited before each worker CLI starts and after each worker turn, so the caller can record
-    // the boundary (ADR 0370).
+    // Awaited before each worker CLI starts, after each worker result, and after a pull request
+    // declaration of that turn, so the caller can record the boundary (ADR 0370).
     onWorkerBoundary = null,
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
@@ -645,6 +645,8 @@ export async function runLoop(options) {
       stepsUsed,
       ...(taskIssueChanged ? { taskIssueChanged } : {}),
     });
+    // Before the pull request lookup, so a kill during the lookup leaves the worker turn ended.
+    if (isWorkerDispatch) await onWorkerBoundary?.();
     if (canceledAfterRead) throwIfCanceled(signal, roleName);
     if (isWorkerDispatch) {
       if (result.timedOut === true) {
@@ -714,7 +716,8 @@ export async function runLoop(options) {
       }
     }
 
-    if (isWorkerDispatch) await onWorkerBoundary?.();
+    // The disk keeps the pull request number that the lookup added.
+    if (newlyDeclared !== null || newlyUndeclared !== null) await onWorkerBoundary?.();
     prompt = resultPrompt({
       result,
       stepsUsed,

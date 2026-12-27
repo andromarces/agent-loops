@@ -415,14 +415,17 @@ test("batch status masks a saved checkpoint report token and leaves an environme
   }
 });
 
-// Requirement: batch status names the manual step of a pending decision (issue #2665).
-test("a pending decision view carries its step", async () => {
+// Requirement: batch status renders the step and recommendation of a decision that stores neither (issue #2665).
+test.each([
+  ["the work tree is not clean", "git stash push --include-untracked", "resume"],
+  ["the claim is held by another batch", "`abandon`", "abandon"],
+])("a pending decision view for %s carries its step", async (reason, part, recommended) => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-step-"));
   try {
     const store = manifest();
     store.issues = [1];
     store.items = [{ key: 1, kind: "issue", number: 1 }];
-    const id = newDecisionId(store.id, 1, 1, "a reason");
+    const id = newDecisionId(store.id, 1, 1, reason);
     await createBatchStore(runsRoot, store, [loop({ status: "needs-owner", decision: id })]);
     await createDecision({
       runsRoot,
@@ -430,11 +433,11 @@ test("a pending decision view carries its step", async () => {
       id,
       issue: 1,
       attempt: 1,
-      reason: "a reason",
-      step: "Push the local commits.",
+      reason,
     });
     const status = await readBatchStatus({ runsRoot, id: store.id });
-    expect(status.loops[0].decision.step).toBe("Push the local commits.");
+    expect(status.loops[0].decision.step).toContain(part);
+    expect(status.loops[0].decision.recommended).toBe(recommended);
   } finally {
     await removePath(runsRoot);
   }

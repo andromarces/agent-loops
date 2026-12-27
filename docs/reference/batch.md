@@ -87,9 +87,11 @@ Every `--test-cmd` run still passes through the machine-wide test slot, whose de
 
 ## Owner decisions
 
-A loop that stops as `needs-owner` records a pending decision. The decision has a unique id, the reason, the evidence, two option keys, and one recommendation. A normal state offers `resume`, which is recommended, and `abandon`. A loop whose step count cannot be proven offers `abandon`, which is recommended, and `skip`. A loop that exits 4 offers the normal options under reason `pr-head-unresolved`. A loop that a changed main work tree stopped offers the normal options under reason `main-work-tree-changed`, and its evidence names the changed paths.
+A loop that stops as `needs-owner` records a pending decision. The decision has a unique id, the reason, the evidence, two option keys, and one recommendation. A normal state offers `resume` and `abandon`, and recommends `resume`, or `abandon` where no manual step passes the stop. A loop whose step count cannot be proven offers `abandon`, which is recommended, and `skip`. A loop that exits 4 offers the normal options under reason `pr-head-unresolved`. A loop that a changed main work tree stopped offers the normal options under reason `main-work-tree-changed`, and its evidence names the changed paths.
 
-When a `resume` answer needs a manual step first, the decision also holds `step`. The step names the state and the action, and the reason text stays the same. The notification ends with the step, and `batch status` and the `status` view show it. The notification text has a 500-character bound, so `batch status` holds the full step of a long one.
+Each `needs-owner` reason of reconciliation, work tree verification, the claim checks, and the held-session stop has a manual step. A reason of another source has none. `batch status`, the `status` view, and the notification render the step from the reason and the loop checkpoint. A decision stores no step, so a decision of an earlier version shows one too.
+
+Where no manual step passes a stop, the step says so, and `abandon` is recommended. The notification text has a 500-character bound. The reason and the step are shortened to it, and the answer command stays whole. `batch status` holds the full step.
 
 `batch status` shows the decision state, the option keys, and the recommendation. A pending decision keeps its claim, work tree, transcript, and remaining budget. It holds no loop slot once no recorded child process is live.
 
@@ -231,7 +233,7 @@ A `waiting` issue is re-checked on the same 15-second poll, and it launches afte
 
 ### A hard kill during a worker turn
 
-`batch resume` continues a loop that a hard kill stopped during a worker turn. It keeps staged, unstaged, and untracked edits, local commits, and an unfinished merge. Reconciliation does not commit, stash, clean, reset, or push them.
+`batch resume` continues a loop that a hard kill stopped during a worker turn. It keeps staged, unstaged, and untracked edits, local commits, and an unfinished merge. Reconciliation changes no local branch, index, or work tree file. It still fetches into the remote-tracking ref.
 
 The resume needs all of these proofs:
 
@@ -240,12 +242,17 @@ The resume needs all of these proofs:
 - The recorded process is gone. A reused pid with another start time counts as gone.
 - The transcript names the recorded work tree and holds one segment for each attempt.
 - The last segment ends inside a worker turn.
+- The transcript `error`, each recorded head, and each worker action have a form that the runtime writes.
 - The work tree has its recorded identity and branch.
 - The head equals or descends from the recorded base commit and the last recorded head. A pull request item uses its recorded pull request head as the base.
 
-With the proof, the local head can be ahead of the open pull request head and the remote head. Both must be ancestors of the local head. A pull request item in a work mode also accepts a moved head between its recorded head and the local head. The resumed worker gets one `--worker-note` about the interrupted turn. The claim must still name this batch before the launch and before the spawn.
+With the proof, the local head can be ahead of the open pull request head and the remote head. Both must be ancestors of the local head. A pull request item in a work mode also accepts a moved head between its recorded head and the local head. A loop with a recorded pull request takes this relaxation for that pull request only.
 
-Without the proof, a killed attempt with a dirty work tree is `needs-owner`. This includes a kill during a reviewer or orchestrator turn. A `review-only` item and a foreign item get no proof. A second kill before the resumed attempt starts a worker turn also stops as `needs-owner`.
+A proven resume needs a successful status read with `--untracked-files=all`. A failed or timed-out read is `needs-owner`. The resumed worker gets one `--worker-note` about the interrupted turn. The claim must still name this batch before the launch and before the spawn.
+
+A hard kill can leave the agent CLI alive. Before the attempt starts, the resume checks the Claude session ids of the transcript against the process table. A live holder, or a check that cannot run, is `needs-owner`. The loop keeps its claim and its attempts, so a later `resume` continues it.
+
+Without the proof, a killed attempt with a dirty work tree is `needs-owner`. This includes a kill during a reviewer or orchestrator turn. A `review-only` item and a foreign item get no proof, and a clean one keeps its result. A second kill before the resumed attempt starts a worker turn also stops as `needs-owner`.
 
 The proof cannot separate an edit that another process made after the kill. An agent process that outlives the headless parent can still write the work tree. [ADR 0370](https://github.com/andromarces/agent-loops/blob/main/adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) records the design and its limits.
 

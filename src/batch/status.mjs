@@ -1,13 +1,13 @@
 // The `batch status` read: one stored batch as a status view with its decisions, next action, and
 // the live base advance of each open pull request (adr/0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md).
 import { ownerAlive } from "../lib/process-identity.mjs";
-import { readAnswer, readDecision } from "./decisions.mjs";
+import { readAnswer, readDecision, resumeAdviceOf } from "./decisions.mjs";
 import { batchPaths, readLoop, readManifest } from "./store.mjs";
 import { loopEntry, queuedLoop } from "./loop-records.mjs";
 import { baseAdvanceOf, repoLocationOf } from "./overlap.mjs";
 import { trialMergeNotRunOf, trialMergeSkippedGroupsOf } from "./trial-merge.mjs";
 
-async function decisionView(runsRoot, batchId, loop) {
+async function decisionView(runsRoot, batchId, loop, base) {
   if (typeof loop.decision !== "string") return null;
   const read = await readDecision(runsRoot, batchId, loop.decision);
   if (read === null) {
@@ -17,14 +17,16 @@ async function decisionView(runsRoot, batchId, loop) {
     return { id: loop.decision, state: "malformed", error: read.reason };
   }
   const { decision } = read;
+  // Rendered here, so a decision of an earlier version gets the step too.
+  const advice = resumeAdviceOf(decision.reason, loop, { base });
   const view = {
     id: decision.id,
     state: "pending",
     reason: decision.reason,
     evidence: decision.evidence,
-    ...(decision.step === undefined ? {} : { step: decision.step }),
+    ...(advice === null ? {} : { step: advice.step }),
     options: decision.options.map((option) => option.key),
-    recommended: decision.recommended,
+    recommended: advice?.abandon ? "abandon" : decision.recommended,
     answer: null,
   };
   const answer = await readAnswer(
@@ -123,7 +125,7 @@ export async function readLoopView({
     };
   }
   const waitDetails = {
-    decision: await decisionView(runsRoot, id, loop),
+    decision: await decisionView(runsRoot, id, loop, manifest.base),
     blockingIssues: Array.isArray(loop.blockingIssues) ? loop.blockingIssues : [],
     requiredMerges: loop.status === "waiting" ? (loop.blockingIssues ?? []) : [],
   };

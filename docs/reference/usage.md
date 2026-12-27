@@ -287,7 +287,7 @@ When `--transcript <file>` is specified, a JSON transcript is written upon proce
 
 The transcript records each validated orchestrator action, each child result, and one `invocation` event per CLI call, all with timestamps, plus the final exit code and error. It does not record raw orchestrator responses. Its `exitCode` is the process exit code, so a reader that treats `0` as success must also accept `4` for a recorded finish (#279). A transcript inside the Git work tree is also written once before the first turn.
 
-A headless run also writes a transcript outside the work tree before each worker turn and after it (ADR 0370). A failed write only warns.
+A headless run also writes a transcript outside the work tree before and after each worker turn (ADR 0370). It writes again after a pull request declaration of that turn. A failed write only warns.
 
 It records a top-level `runNonce`, a random UUID of the run (ADR 0027). The nonce binds the session record of [ADR 0027](https://github.com/andromarces/agent-loops/blob/main/adr/0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) to that run, because no transcript field before the first turn is unique to a run. The transcript records `mode` only when the run named one (issue #337), so a mode-free run writes the same file shape as before, except for that `runNonce`.
 
