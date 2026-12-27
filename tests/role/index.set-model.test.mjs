@@ -236,15 +236,128 @@ test("set-model refuses a role that the run did not configure", async () => {
   expect(refused.payload.error).toContain("no worker");
 });
 
-// Usefulness: verifies the OpenCode model and effort pair stays valid after the change, as at init.
-test("set-model refuses an OpenCode model variant that conflicts with the stored effort", async () => {
-  const { repo } = await startRun({
+// Usefulness: verifies a stored OpenCode effort refuses a variant model and names the stored effort.
+test("set-model refuses an OpenCode model variant while a worker or reviewer holds a stored effort", async () => {
+  const reviewerRun = await startRun({
     initFlags: ["--reviewer", "opencode", "--reviewer-model", "p/m", "--reviewer-effort", "high"],
   });
-  const refused = await setModel(repo, "--reviewer-model", "p/m#low");
+  const reviewerBefore = await readRepoState(reviewerRun.repo);
+  const refusedReviewer = await setModel(reviewerRun.repo, "--reviewer-model", "p/m#low");
+  expect(refusedReviewer.exitCode).toBe(1);
+  expect(refusedReviewer.payload.error).toContain("already contains a variant");
+  expect(refusedReviewer.payload.error).toContain('stored effort "high"');
+  expect(refusedReviewer.payload.error).not.toContain("--reviewer-effort");
+  expect(await readRepoState(reviewerRun.repo)).toEqual(reviewerBefore);
+
+  const workerRun = await startRun({
+    initFlags: ["--worker", "opencode", "--worker-model", "p/m", "--worker-effort", "high"],
+    agents: { opencode: recordingAdapter([]), fake2: recordingAdapter([]) },
+  });
+  const workerBefore = await readRepoState(workerRun.repo);
+  const refusedWorker = await setModel(
+    workerRun.repo,
+    "--worker-model",
+    "p/m#low",
+    "--user-approved",
+  );
+  expect(refusedWorker.exitCode).toBe(1);
+  expect(refusedWorker.payload.error).toContain("already contains a variant");
+  expect(refusedWorker.payload.error).toContain('stored effort "high"');
+  expect(refusedWorker.payload.error).not.toContain("--worker-effort");
+  expect(await readRepoState(workerRun.repo)).toEqual(workerBefore);
+});
+
+// Usefulness: verifies an effort flag refusal names the OpenCode variant form for a worker and reviewer.
+test("set-model names the OpenCode variant form when the role holds no effort", async () => {
+  const reviewerRun = await startRun({
+    initFlags: ["--reviewer", "opencode", "--reviewer-model", "opencode-go/deepseek-v4.1-flash"],
+  });
+  const reviewerBefore = await readRepoState(reviewerRun.repo);
+  const reviewerRefused = await setModel(
+    reviewerRun.repo,
+    "--reviewer-model",
+    "opencode-go/deepseek-v4.1-flash",
+    "--reviewer-effort",
+    "high",
+  );
+  expect(reviewerRefused.exitCode).toBe(1);
+  expect(reviewerRefused.payload.error).toContain("omit --reviewer-effort");
+  expect(reviewerRefused.payload.error).toContain(
+    '--reviewer-model "opencode-go/deepseek-v4.1-flash#high"',
+  );
+  expect(await readRepoState(reviewerRun.repo)).toEqual(reviewerBefore);
+
+  const workerRun = await startRun({
+    initFlags: ["--worker", "opencode", "--worker-model", "p/m"],
+    agents: { opencode: recordingAdapter([]), fake2: recordingAdapter([]) },
+  });
+  const workerBefore = await readRepoState(workerRun.repo);
+  const workerRefused = await setModel(
+    workerRun.repo,
+    "--worker-model",
+    "p/m",
+    "--worker-effort",
+    "high",
+    "--user-approved",
+  );
+  expect(workerRefused.exitCode).toBe(1);
+  expect(workerRefused.payload.error).toContain("omit --worker-effort");
+  expect(workerRefused.payload.error).toContain('--worker-model "p/m#high"');
+  expect(await readRepoState(workerRun.repo)).toEqual(workerBefore);
+});
+
+// Usefulness: verifies a changed effort refusal keeps the stored effort and names the variant rule.
+test("set-model keeps the stored OpenCode effort when the call changes the effort", async () => {
+  const reviewerRun = await startRun({
+    initFlags: ["--reviewer", "opencode", "--reviewer-model", "p/m", "--reviewer-effort", "high"],
+  });
+  const reviewerBefore = await readRepoState(reviewerRun.repo);
+  const reviewerRefused = await setModel(
+    reviewerRun.repo,
+    "--reviewer-model",
+    "p/new",
+    "--reviewer-effort",
+    "low",
+  );
+  expect(reviewerRefused.exitCode).toBe(1);
+  expect(reviewerRefused.payload.error).toContain('stored effort "high"');
+  expect(reviewerRefused.payload.error).toContain("stays and applies to the new model");
+  expect(reviewerRefused.payload.error).toContain("omit --reviewer-effort");
+  expect(reviewerRefused.payload.error).toContain("variant is refused");
+  expect(await readRepoState(reviewerRun.repo)).toEqual(reviewerBefore);
+
+  const workerRun = await startRun({
+    initFlags: ["--worker", "opencode", "--worker-model", "p/m", "--worker-effort", "high"],
+    agents: { opencode: recordingAdapter([]), fake2: recordingAdapter([]) },
+  });
+  const workerBefore = await readRepoState(workerRun.repo);
+  const workerRefused = await setModel(
+    workerRun.repo,
+    "--worker-model",
+    "p/new",
+    "--worker-effort",
+    "low",
+    "--user-approved",
+  );
+  expect(workerRefused.exitCode).toBe(1);
+  expect(workerRefused.payload.error).toContain('stored effort "high"');
+  expect(workerRefused.payload.error).toContain("stays and applies to the new model");
+  expect(workerRefused.payload.error).toContain("omit --worker-effort");
+  expect(workerRefused.payload.error).toContain("variant is refused");
+  expect(await readRepoState(workerRun.repo)).toEqual(workerBefore);
+});
+
+// Usefulness: verifies a variant model with an effort never yields a two-variant example.
+test("set-model does not build a two-variant example for a model that already has one", async () => {
+  const { repo } = await startRun({
+    initFlags: ["--reviewer", "opencode", "--reviewer-model", "p/m"],
+  });
+  const before = await readRepoState(repo);
+  const refused = await setModel(repo, "--reviewer-model", "p/m#low", "--reviewer-effort", "high");
   expect(refused.exitCode).toBe(1);
   expect(refused.payload.error).toContain("already contains a variant");
-  expect((await readRepoState(repo)).roles.reviewer.model).toBe("p/m");
+  expect(refused.payload.error).not.toContain("p/m#low#high");
+  expect(await readRepoState(repo)).toEqual(before);
 });
 
 // Usefulness: verifies a spawned child of the run cannot change the model, as it cannot run extend.

@@ -291,8 +291,34 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
   }
   for (const [flag, value, existing] of provided) {
     if (value !== existing) {
+      const flagText = ROLE_FLAG_BY_OPTION[flag] ?? `--${kebab(flag)}`;
+      const effortRole =
+        flag === "workerEffort" ? "worker" : flag === "reviewerEffort" ? "reviewer" : null;
+      if (
+        effortRole !== null &&
+        allowed.includes("roleModel") &&
+        state.roles?.[effortRole]?.kind === "opencode" &&
+        (args[effortRole] === null || normalizeAgent(args[effortRole]) === "opencode")
+      ) {
+        const roleModel = args[`${effortRole}Model`];
+        if (roleModel !== null) {
+          if (roleModel.includes("#")) {
+            throw new RoleError(
+              `--${effortRole}-model "${roleModel}" already contains a variant and cannot be combined with --${effortRole}-effort.`,
+            );
+          }
+          if (existing !== null && existing !== undefined) {
+            throw new RoleError(
+              `${flagText} cannot be changed after init (state holds: ${JSON.stringify(existing)}). The stored effort ${JSON.stringify(existing)} stays and applies to the new model, so omit --${effortRole}-effort. A model with a variant is refused.`,
+            );
+          }
+          throw new RoleError(
+            `${flagText} cannot be changed after init (state holds: null). To apply effort ${JSON.stringify(value)} on the same OpenCode CLI, omit --${effortRole}-effort and pass --${effortRole}-model "${roleModel}#${value}".`,
+          );
+        }
+      }
       throw new RoleError(
-        `${ROLE_FLAG_BY_OPTION[flag] ?? `--${kebab(flag)}`} cannot be changed after init (state holds: ${JSON.stringify(existing ?? null)}).`,
+        `${flagText} cannot be changed after init (state holds: ${JSON.stringify(existing ?? null)}).`,
       );
     }
   }
