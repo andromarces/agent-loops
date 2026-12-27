@@ -114,6 +114,29 @@ test("a decision id names the batch, issue, attempt, and reason", () => {
   expect(newDecisionId("b1", 3, 2, "x")).not.toBe(newDecisionId("b1", 3, 3, "x"));
 });
 
+// Requirement: a main decision record without taskDigest stays readable and unchanged.
+// Usefulness: verifies branch readers accept the new decision field's absence.
+test("a decision record without a task digest stays readable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
+  try {
+    const id = newDecisionId(BATCH, 1, 1, "worker-rate-limited");
+    await createDecision({
+      runsRoot: root,
+      batchId: BATCH,
+      id,
+      issue: 1,
+      attempt: 1,
+      reason: "worker-rate-limited",
+      evidence: null,
+    });
+    const read = await readDecision(root, BATCH, id);
+    expect(read.ok).toBe(true);
+    expect(read.decision).not.toHaveProperty("taskDigest");
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Usefulness: a repeated create of one decision writes nothing and keeps the first record.
 test("a decision create with an existing id writes nothing", async () => {
   const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));

@@ -6395,6 +6395,66 @@ test.each([
   },
 );
 
+// Requirement: a main work tree answer record without an attempt keeps main resume behavior.
+test("a main work tree answer record without an attempt keeps the main resume behavior", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {});
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const run = (child, { resume = true, git = scriptedGitReads(), ...deps } = {}) =>
+    runBatch({
+      prepared: { ...prepared, resume },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+        ...deps,
+      },
+    });
+  const answer = async () => {
+    const { decision } = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+  };
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: WORKER_SESSION },
+    reviewer: { kind: "codex" },
+  };
+  try {
+    await run(mainWorkTreeAbort({ roles }), { resume: false });
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("main-work-tree-changed");
+    await answer();
+    const held = childDouble();
+    await run(held, { readProcessCommands: LIVE_HOLDER });
+    expect(held.calls).toHaveLength(0);
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    const built = stopped.stoppedContinuation;
+    const mainRecord = { taskDigest: built.taskDigest, mainWorkTreeAnswered: true };
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      stoppedContinuation: mainRecord,
+    }));
+    await answer();
+    const resumed = childDouble({ exitCode: 0, steps: 1 });
+    const final = await run(resumed);
+    expect(resumed.calls).toHaveLength(1);
+    expect(final.summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+    expect(built).toEqual(mainRecord);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 // Requirement: a set-task during reconciliation drops a kept main work tree answer so the new task stops.
 test("a set-task after a kept main work tree answer needs a fresh decision", async () => {
   const repo = await batchRepo();

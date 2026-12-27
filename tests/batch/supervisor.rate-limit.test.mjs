@@ -14,7 +14,7 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
-import { WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
+import { taskIdentityDigest, WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
 import {
   batchRepo,
   childDouble,
@@ -1923,6 +1923,35 @@ test("a replaced task asks the rate-limit question again", async () => {
   const next = await runOnce({ spawn: later.spawn });
   expect(later.calls).toHaveLength(0);
   expect(next.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "worker-rate-limited",
+  });
+});
+
+// Requirement: a rate-limit answer without an attempt in the continuation record asks again.
+// Usefulness: keeps the marker reader from treating a main-form record as a rate-limit answer.
+test("a rate-limit answer without an attempt asks the owner again", async () => {
+  const prepared = await rateLimitPrepared();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await storedRateLimitAttempt(prepared, runsRoot, {
+    rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }],
+  });
+  await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+    ...loop,
+    stoppedContinuation: {
+      taskDigest: taskIdentityDigest(loop),
+      rateLimitAnswered: true,
+    },
+  }));
+  const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const { summary } = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+  });
+  expect(child.calls).toHaveLength(0);
+  expect(summary.loops[0]).toMatchObject({
     status: "needs-owner",
     reason: "worker-rate-limited",
   });

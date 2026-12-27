@@ -2400,12 +2400,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
-    // The stored continuation acts only for the task and attempt that stored it (ADR 0371).
+    // A record without an attempt keeps the main task digest rule. A record with one matches its attempt.
     const stored = initial.stoppedContinuation ?? null;
     const storedContinuation =
       stored !== null &&
       stored.taskDigest === taskIdentityDigest(initial) &&
-      stored.attempt === initial.attempts
+      (stored.attempt === undefined || stored.attempt === initial.attempts)
         ? stored
         : null;
     fallbackReviewer =
@@ -2553,14 +2553,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // fallback relaunch. Every other aborted loop passes through the shared stop.
       const resumedMainWorkTree = ready && answersThisStop;
       const rateLimitContinues = rateLimitAccounted && (changed === null || resumedMainWorkTree);
+      const storedRateLimitAnswered =
+        storedContinuation?.attempt !== undefined && storedContinuation.rateLimitAnswered === true;
       rateLimitAnswered =
-        rateLimitContinues &&
-        (storedContinuation?.rateLimitAnswered === true || (await answeredWorkerRateLimited(loop)));
+        rateLimitContinues && (storedRateLimitAnswered || (await answeredWorkerRateLimited(loop)));
       stoppedContinuation =
         selectedReviewerFallback || resumedMainWorkTree || rateLimitAnswered
           ? {
               taskDigest: taskIdentityDigest(loop),
-              attempt: loop.attempts,
+              ...(rateLimitStop !== null ? { attempt: loop.attempts } : {}),
               ...(selectedReviewerFallback ? { reviewerFallback: true } : {}),
               ...(resumedMainWorkTree ? { mainWorkTreeAnswered: true } : {}),
               ...(rateLimitAnswered ? { rateLimitAnswered: true } : {}),

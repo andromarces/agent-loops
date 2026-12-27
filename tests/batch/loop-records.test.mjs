@@ -12,6 +12,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Requirement: a main manifest without rate-limited models reads as no rate-limited models.
+// Usefulness: verifies the new manifest field stays optional for records written by main.
+test("a manifest without rate-limited models reads as empty", () => {
+  expect(workerRateLimitsFrom(undefined, "opencode")).toEqual([]);
+  expect(applyWorkerRateLimit({}, "p/m1", "2099-01-01T00:00:00.000Z", "opencode")).toEqual({
+    rateLimitedWorkerModels: [{ model: "p/m1", resetAt: "2099-01-01T00:00:00.000Z" }],
+  });
+});
+
 // Usefulness: verifies issue #1934 — a progress line can carry external error text, so a
 // secret-named environment value in it must print in its redacted form and never raw.
 // Not redundant: no other test covers the redaction of the progress() stderr line.
