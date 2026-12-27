@@ -2261,6 +2261,42 @@ test("a recorded push of the current pull request head resumes once the branch h
   expect(await at(NEW)).toEqual({ status: "resume", reason: null, pr: 5 });
 });
 
+// Requirement: a rebased push of the killed turn stops on the missing recorded commit, and a merge resumes it (issue #2665).
+test("a rebased push of the killed turn stops on the ancestry and resumes after a merge", async () => {
+  const MERGED = "e".repeat(40);
+  const ancestor = (from, to) => `["merge-base","--is-ancestor","${from}","${to}"]`;
+  // The turn pushed RECORDED, a rebase of the recorded head OTHER, so OTHER is not in the history.
+  const at = (local, replies) =>
+    prTurn({
+      viewHead: RECORDED,
+      heads: [OTHER],
+      replies: { '["rev-parse","HEAD"]': [0, local], ...replies },
+    });
+  const stop = {
+    status: "needs-owner",
+    reason: `the work tree head does not descend from the last head ${OTHER} that the loop recorded`,
+    pr: null,
+  };
+  expect(await at(NEW, { [ancestor(OTHER, NEW)]: [1, ""] })).toEqual(stop);
+  // The moved head step first: the branch is set to the current head.
+  const set = {
+    [ancestor(OTHER, RECORDED)]: [1, ""],
+    [ancestor(RECORDED, RECORDED)]: [0, ""],
+  };
+  expect(await at(RECORDED, set)).toEqual(stop);
+  const merged = {
+    [ancestor(HEAD, MERGED)]: [0, ""],
+    [ancestor(OTHER, MERGED)]: [0, ""],
+    [ancestor(RECORDED, MERGED)]: [0, ""],
+  };
+  expect(await at(MERGED, merged)).toEqual({ status: "resume", reason: null, pr: 5, ...TURN_RULE });
+  const moved = `pull request 5 head moved: the frozen head is ${HEAD}, the current head is ${RECORDED}`;
+  for (const lacking of [ancestor(HEAD, RECORDED), ancestor(RECORDED, NEW)]) {
+    const result = await at(NEW, { [ancestor(OTHER, NEW)]: [1, ""], [lacking]: [1, ""] });
+    expect(result.reason).toBe(moved);
+  }
+});
+
 // Requirement: the state that a moved head or absent branch step names lets a pull item resume (issue #2665).
 test("the state that each pull request step names resumes", async () => {
   const review = prLoop({ mode: "review-only", foreign: true });

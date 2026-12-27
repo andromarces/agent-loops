@@ -6,7 +6,7 @@ partially-superseded
 
 The superseded parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable` ([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)), and decision 5's sentence that a `task` field "replaces the task template for that item only", which read as verbatim text ([ADR 0165](0165-render-task-placeholders-in-a-per-item-task-text.md)). They also include the `--require-ci` end of a task item in decision 5, acceptance check 12, and owner decision 3, on a resumed attempt whose declared pull request the batch passes, only when the gate read returns `rulesets-unreadable` ([ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)). Every other part of decisions 4 and 5, and every other decision, consequence, and acceptance check stays in force.
 
-[ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) also partially supersedes decision 4's moved-head rule. That applies only to a head that the killed worker turn of a proven loop pushed.
+[ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) also partially supersedes decision 4's moved-head rule. A head that the killed worker turn of a proven loop pushed can move. Some unproven killed turns stop with their failed proof instead of both heads.
 
 ## Superseded by
 
@@ -14,7 +14,7 @@ The superseded parts are decision 4's sentence that a `pr` item child in `work-f
 
 [adr/0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) partially supersedes this ADR. The replaced parts are decision 4's sentence that a `pr` item child in `work-first` or `review-first` gets `--pr <n>` and `--require-ci <n>`, and the same flags in acceptance check 1, only when the gate read returns `rulesets-unreadable`: the child gets `--compare-head <n>`, with no `--pr` and no `--require-ci`. Both flags stay on every other result of the gate read. The replaced parts also include the `--require-ci` end of a task item in decision 5, acceptance check 12, and owner decision 3, for a resumed attempt whose declared pull request the batch passes, only on `rulesets-unreadable`: the child gets `--compare-head <n>` and ends through the head compare. This entry replaces no other part.
 
-[adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) partially supersedes this ADR. The replaced part is decision 4's rule that only a head in the transcript can move, for a proven interrupted loop. Every other part stays in force.
+[adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) partially supersedes this ADR. The replaced parts are in decision 4. A head outside the transcript can move for a proven interrupted loop. An unproven killed turn can stop with its failed proof instead of both heads. Every other part stays in force.
 
 ## Supersedes
 

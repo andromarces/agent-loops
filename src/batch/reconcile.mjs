@@ -191,6 +191,7 @@ async function reconcilePullRequest({
   headsOf,
   readExplicitStatus,
   proven,
+  turnReason,
 }) {
   let view;
   try {
@@ -230,14 +231,17 @@ async function reconcilePullRequest({
       return owner(UNREAD_ANCESTRY);
     }
     // The interrupted worker turn can have pushed a head between the frozen and the local head.
-    const ownTurnPush = async () =>
-      proven &&
+    const turnHoldsHead = async () =>
       (await isAncestor(loop.head, view.headRefOid, repo, { runner: git })) &&
       (await isAncestor(view.headRefOid, state.head, repo, { runner: git }));
-    if ((ancestry === null || isFailedRead(ancestry)) && !(await ownTurnPush())) {
-      return owner(
-        `pull request ${loop.pr} head moved: the frozen head is ${loop.head}, the current head is ${view.headRefOid}`,
-      );
+    if (ancestry === null || isFailedRead(ancestry)) {
+      if (!(proven || turnReason) || !(await turnHoldsHead())) {
+        return owner(
+          `pull request ${loop.pr} head moved: the frozen head is ${loop.head}, the current head is ${view.headRefOid}`,
+        );
+      }
+      // This turn misses only an ancestry of the local head, so the stop names it (ADR 0370).
+      if (turnReason) return owner(turnReason);
     }
   }
   let keptEditsMark = {};
@@ -350,7 +354,7 @@ async function reconcileLoopCore({
   let proven = turn?.proven === true;
   if (loop.kind === "pr") {
     const options = { loop, repo, gh, git, state, headsOf, readExplicitStatus, proven };
-    return reconcilePullRequest(options);
+    return reconcilePullRequest({ ...options, turnReason: turn?.reason });
   }
 
   // A setup failure happens before the first attempt, so this loop's branch was never pushed. Its

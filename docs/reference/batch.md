@@ -75,7 +75,9 @@ A pull request item runs in a work tree on its head branch in every mode. The he
 
 One checked out in another work tree is skipped as `pr-branch-checked-out`. No branch is forced or reset.
 
-On resume, a moved head is accepted when the loop's own transcript records that head from a worker or reviewer turn. It is also accepted when a proven killed worker turn made it. In both cases, the frozen head must be an ancestor of it. A `review-only` item accepts no moved head. [Interruption and resume](#interruption-and-resume) states the proof of a killed turn. Any other move stops as `needs-owner` with a reason that names both heads.
+On resume, a moved head is accepted when the transcript records it from a worker or reviewer turn, and the local head equals it. A push of a proven killed worker turn is also accepted when the local head equals or contains it. In both cases, the frozen head must be an ancestor of it. A `review-only` item accepts no moved head. [Interruption and resume](#interruption-and-resume) states the proof of a killed turn.
+
+Any other move stops as `needs-owner` with a reason that names both heads. One killed turn case differs: the local head equals or contains the current head, which descends from the frozen head. If only the ancestry proof of that turn fails, the reason names that failure instead.
 
 `work-first` and `review-first` pass `--pr` and `--require-ci` for that pull request, and a worker correction is pushed with `git push -u origin <branch>`. When the gate read returns `rulesets-unreadable`, the child gets `--compare-head <n>` instead, with no `--pr` and no `--require-ci` (ADR 0186). `review-only` passes none of `--pr`, `--require-ci`, and `--require-accept`, and the loop finishes after its reviewer turn. A `review-only` item ends `succeeded` after that turn, and its report records the reviewer verdict, findings, blockers, notes, and deferred items in separate fields. A `reject` is information, not a failure. A pull request item whose head is in another repository runs on a local branch at the pull request head in `review-only`.
 
