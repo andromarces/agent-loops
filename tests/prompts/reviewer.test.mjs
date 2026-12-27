@@ -1418,3 +1418,16 @@ test("reviewer prompt keeps every Windows form on win32", () => {
     );
   }
 });
+
+// Usefulness: issue #2676; full and audit reviewer prompts carry the local browser rule and the resumed delta omits it.
+test("reviewer prompts carry the local browser rule outside the resumed delta", () => {
+  const rule =
+    "For a check, start a local browser with no account: headless, or Edge with `--guest --disable-sync`. Capture the page, never the screen.";
+  expect(reviewerPrompt({ prompt: "review the fix" }).replace(/\s+/g, " ")).toContain(rule);
+  expect(auditReviewerPrompt({ prompt: "audit the revision" }).replace(/\s+/g, " ")).toContain(
+    rule,
+  );
+  const resumed = reviewerPrompt({ prompt: "continue the review", resumed: true });
+  expect(resumed).not.toContain("start a local browser with no account");
+  expect(resumed).not.toContain("--guest --disable-sync");
+});
