@@ -161,13 +161,15 @@ Subcommands:
                                 the fallback is refused too, the failed loop names the refused
                                 model and fresh queued items that run a worker end skipped naming
                                 the unavailable model; review-only items still launch.
-                                A continued run keeps the reviewer CLI, model, and effort exactly,
-                                except after that stored reviewer refusal, when the reviewer CLI or
-                                model may change with its effort. A manual --continue-from takes a
-                                new worker model when the latest worker turn was refused, failed
-                                with transient no-route, or failed with quotaResetAt, with the
-                                same worker CLI and effort. Each
-                                starts a new session; an effort-only change stays refused. The
+                                A continued run keeps the reviewer CLI, model, and effort exactly.
+                                The exception is a stored reviewer refusal, when the reviewer CLI
+                                or model can change with its effort. A latest worker turn that was
+                                refused, had transient no-route, or had quotaResetAt lets the
+                                worker model change with the same CLI and effort. A manual
+                                --continue-from takes a new worker model when the latest worker turn
+                                was refused. The same applies after a transient no-route or
+                                quotaResetAt worker turn, with the same worker CLI and effort. Each
+                                starts a new session. An effort-only change stays refused. The
                                 change is recorded in modelChanges and a reviewer CLI change in
                                 cliChanges.
                                 A linked --repo, two

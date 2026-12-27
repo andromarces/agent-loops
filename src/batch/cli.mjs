@@ -149,13 +149,13 @@ timeout records no refused model and changes no other loop. The batch prints one
 naming the loop and the count for each count of two or more, and sends one desktop notification
 per streak at count 2. When no fallback is set or the fallback is refused too, the failed loop names the
 refused model and fresh queued items that run a worker end skipped naming the unavailable model;
-review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly,
-except after that stored reviewer refusal, when the reviewer CLI or model may change with its
-effort, and when the latest worker turn was refused, failed with transient no-route, or failed with
-quotaResetAt, when the worker model may change with the same CLI and effort; a manual
---continue-from takes a new worker model in those cases. Each starts a new
-session; an effort-only change stays refused. The change is recorded in modelChanges and a reviewer
-CLI change in cliChanges.
+review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly.
+The exception is a stored reviewer refusal, when the reviewer CLI or model can change with its
+effort. A latest worker turn that was refused, had transient no-route, or had quotaResetAt lets the
+worker model change with the same CLI and effort. A manual --continue-from takes a new worker model
+when the latest worker turn was refused. The same applies after a transient no-route or quotaResetAt
+worker turn, with the same worker CLI and effort. Each starts a new session. An effort-only change
+stays refused. The change is recorded in modelChanges and a reviewer CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
