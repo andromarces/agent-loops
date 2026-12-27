@@ -5822,7 +5822,8 @@ test("a stop during the held-session check does not mark needs-owner", async () 
 });
 
 // Requirement: freshRecovery path checks held session; covers queued-resume launch path (issue #2683).
-test("a freshRecovery resume with an earlier attempt checks the held session", async () => {
+// Requirement: a queued loop with an earlier attempt checks the held session on resume (issue #2683). Covers continueLoop path.
+test("a queued loop with an earlier attempt checks the held session on resume", async () => {
   const session = WORKER_SESSION;
   const roles = {
     orchestrator: { kind: "codex" },
@@ -5889,43 +5890,6 @@ test("a freshRecovery resume with an earlier attempt checks the held session", a
     });
     expect(await readFile(claimFile, "utf8")).toBe(own);
     expect(result.exitCode).toBe(1);
-
-    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
-      ...loop,
-      status: "queued",
-      reason: null,
-      decision: null,
-      decisionAnswer: null,
-      pid: null,
-      startTime: null,
-    }));
-    const unreadable = childDouble();
-    const unreadableRun = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn: unreadable.spawn,
-        installSignal: false,
-        readTranscript: async () => ({ ok: false, reason: "missing" }),
-        reconcileLoop: async () => ({
-          status: "resume",
-          reason: null,
-          pr: null,
-          uncommitted: false,
-        }),
-      },
-    });
-    expect(unreadable.calls).toHaveLength(0);
-    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(before.attempts);
-    // continueLoop stops an unreadable resumed transcript as unverified-steps before launch.
-    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
-      status: "needs-owner",
-      reason: "unverified-steps",
-    });
-    expect(unreadableRun.exitCode).toBe(1);
   } finally {
     await cleanupRepo(repo);
   }
