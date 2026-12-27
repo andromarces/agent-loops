@@ -55,7 +55,7 @@ The interactive instructions already bar a parent from reviewing code or running
 
 1. **Remove orchestrator tools.** Rejected. The orchestrator needs a shell for `gh` and the check wait.
 2. **Reword only the guards rule.** Rejected. The private-repository rule also asks for a source file read.
-3. **Add a new capability flag.** Rejected. `waitsForChecks` already separates the CLIs that can run `gh` in turn.
+3. **Add a new capability flag.** Rejected. The issue names `waitsForChecks`, and it needs no new flag.
 
 ## Authors
 
@@ -64,6 +64,7 @@ Andro Marces
 ## Links
 
 - [Issue #2718: Limit what the headless orchestrator reads itself](https://github.com/andromarces/agent-loops/issues/2718)
+- [Pull request #2733: Limit what the headless orchestrator reads itself](https://github.com/andromarces/agent-loops/pull/2733)
 - [ADR 0275: Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md)
 - [ADR 0308: Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md)
 - Implementation: the headless prompt in `src/prompts/orchestrator.mjs`
