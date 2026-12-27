@@ -497,10 +497,12 @@ async function reconcileLoopCore({
   }
 
   // The new case adds a resume only when every clause holds. A loop that a task replacement or a
-  // worker model refusal stopped may keep the uncommitted edits of that turn; another loop must be
-  // clean (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md,
-  // adr/0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md, and
-  // adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+  // worker model refusal stopped can keep the uncommitted edits of that turn. A loop with a proven
+  // killed worker turn keeps them too. Another loop must be clean
+  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md,
+  // adr/0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md,
+  // adr/0299-keep-the-edits-of-a-refused-worker-turn.md, and
+  // adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
   if (absenceConfirmed) {
     const keptEdits = loop.taskReplacementStopped === true || loop.workerRefusalEditsKept === true;
     let keptEditsMark = {};
@@ -559,9 +561,11 @@ async function reconcileLoopCore({
     if (!(await holds(remoteHead))) {
       return owner("the remote branch head differs from the local head");
     }
-    // A worker model refusal may keep the edits of the refused turn, but only with the same
+    // A worker model refusal can keep the edits of the refused turn, but only with the same
     // recorded-base ancestry proof as the absent-branch case. The explicit read decides
-    // dirtiness; another loop must be clean (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+    // dirtiness (adr/0299-keep-the-edits-of-a-refused-worker-turn.md). Another loop must be clean,
+    // unless its killed worker turn is proven
+    // (adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
     let keptEditsMark = {};
     if (loop.workerRefusalEditsKept === true) {
       const status = await readExplicitStatus(workTree.path);
