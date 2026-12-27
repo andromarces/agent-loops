@@ -32,7 +32,11 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { ownerAlive, processStartTime, startTimeCache } from "../../src/lib/process-identity.mjs";
-import { readProcessCommands, readProcessTable } from "../../src/lib/process-ancestry.mjs";
+import {
+  readProcessCommands,
+  readProcessTable,
+  readProcessTableWithCreation,
+} from "../../src/lib/process-ancestry.mjs";
 import { statePaths } from "../../src/lib/runstate.mjs";
 import { lockHeld, readLockOwner } from "../../src/lib/state-lock.mjs";
 import { withTurnTmpdir } from "../../src/lib/turn-tmpdir.mjs";
@@ -222,6 +226,9 @@ const DESCENDANT_LAUNCH_ALLOWANCE_MS = 1000;
 const DESCENDANT_MIN_READ_MS = 1000;
 // Poll interval of the descendant read race; the read itself blocks.
 const DESCENDANT_POLL_MS = 10;
+// 15 s is the success cutoff of the below-child wait. A read child that never exits can delay the
+// failure until about 24 s, which leaves about 36 s of the 60 s case timeout.
+const BELOW_GONE_BOUND_MS = 15_000;
 // The liveness read keeps this much of its bound to end a timed-out product query and await its
 // settlement, so the query cannot outlive the wait. It is taken from the read bound.
 const LIVENESS_SETTLE_RESERVE_MS = 1000;
@@ -444,7 +451,56 @@ function liveBelow(rootPid, table, childStartTime) {
   reached.delete(rootPid);
   const pid = reached.values().next().value;
   if (pid === undefined) return null;
-  return { pid, name: table.find((row) => row.pid === pid)?.name ?? "unknown" };
+  const row = table.find((entry) => entry.pid === pid);
+  return { pid, ppid: row?.ppid, created: row?.created, name: row?.name };
+}
+
+/**
+ * Waits until the product table read finds no process below the recorded child, by the rule of
+ * `liveBelow`. It passes only on an empty table that settles within `boundMs`, and a failed read
+ * never counts as no process. Each read gets a whole-second timeout and a forced-end delay that fit
+ * before `boundMs` ends. When no further read of 1 s or more fits, it rejects with the last found
+ * process and read failure. It awaits each started read, so it can reject after `boundMs`. `exec`
+ * gives up on a read child that never exits `KILL_GRACE_MS` after the read timeout.
+ */
+async function waitForNoneBelow(
+  { pid, startTime },
+  {
+    boundMs = BELOW_GONE_BOUND_MS,
+    readTable = readProcessTableWithCreation,
+    now = () => performance.now(),
+    sleep = delay,
+  } = {},
+) {
+  const deadline = now() + boundMs;
+  let found;
+  let readFailure;
+  for (;;) {
+    // Whole seconds keep the millisecond timeout whole for execa. A timeout of 0 means no bound.
+    const timeout = Math.floor((deadline - now() - DESCENDANT_SETTLE_RESERVE_MS) / 1000);
+    if (timeout < 1) break;
+    try {
+      const rows = await readTable({
+        timeout,
+        forceKillAfterDelay: DESCENDANT_SETTLE_RESERVE_MS,
+      });
+      const below = liveBelow(pid, rows, startTime);
+      if (below !== null) found = below;
+      else if (now() <= deadline) return;
+    } catch (error) {
+      readFailure = error.message;
+    }
+    await sleep(Math.min(DESCENDANT_POLL_MS, Math.max(0, deadline - now())));
+  }
+  let last = "no process was read";
+  if (found !== undefined) {
+    const readable = typeof found.name === "string" && found.name.trim() !== "";
+    const name = readable ? `name ${found.name}` : "name unreadable";
+    const created = /^\d+$/.test(String(found.created)) ? found.created : "unreadable";
+    last = `last found: ${name}, pid ${found.pid}, parent pid ${found.ppid}, creation time ${created}`;
+  }
+  const failed = readFailure === undefined ? "" : `; read failure: ${readFailure}`;
+  throw new Error(`no empty read below child pid ${pid} within ${boundMs} ms; ${last}${failed}`);
 }
 
 const PROCESS_TABLE_READ =
@@ -2563,7 +2619,126 @@ test("the dead-turn wait counts an orphan that predates the reused child pid", (
     2345,
     `win32-creation:${childSecond}`,
   );
-  expect(result.value).toEqual({ pid: 4244, name: "node.exe" });
+  expect(result.value).toEqual({
+    pid: 4244,
+    ppid: 2345,
+    created: childSecond + 5,
+    name: "node.exe",
+  });
+});
+
+// Usefulness: issue #2437 — the later-abort wait returns only after the process is gone, and a failed read never passes.
+test("the below-child wait returns only after a present process is gone", async () => {
+  let clock = 0;
+  const reads = [
+    () => {
+      throw new Error("process table read failed to start");
+    },
+    () => [{ pid: 4244, ppid: 2345, name: "conhost.exe" }],
+    () => [],
+  ];
+  let calls = 0;
+
+  await waitForNoneBelow(
+    { pid: 2345 },
+    {
+      readTable: async () => reads[calls++](),
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  );
+
+  expect(calls).toBe(3);
+});
+
+// Usefulness: issue #2437 — read timeouts fit the cutoff, and the wait error keeps the read failure; no other test checks either.
+test("the below-child wait fails with the last found process when no further read fits", async () => {
+  const childSecond = 1_790_000_000;
+  const row = { pid: 4244, ppid: 2345, created: childSecond + 5, name: "conhost.exe" };
+  let clock = 0;
+  const bounds = [];
+
+  const failure = await waitForNoneBelow(
+    { pid: 2345, startTime: `win32-creation:${childSecond}` },
+    {
+      boundMs: 5000,
+      readTable: async (options) => {
+        bounds.push(options);
+        clock += 1000;
+        if (bounds.length === 1) return [row];
+        throw new Error("process table read timed out after 2 seconds");
+      },
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        // A wait with no bound ends here and fails the assertions, instead of running forever.
+        if (clock > 60_000) throw new Error("the wait passed its bound");
+      },
+    },
+  ).catch((error) => error);
+
+  expect(failure?.message).toContain(
+    `name conhost.exe, pid 4244, parent pid 2345, creation time ${childSecond + 5}`,
+  );
+  expect(failure?.message).toContain("process table read timed out after 2 seconds");
+  expect(bounds).toEqual([4, 2, 1].map((timeout) => ({ timeout, forceKillAfterDelay: 1000 })));
+});
+
+// Usefulness: issue #2437 — an empty table that arrives after the bound never passes; no other read here settles late.
+test("the below-child wait rejects a read that settles after its bound", async () => {
+  const row = { pid: 4244, ppid: 2345, name: "conhost.exe" };
+  for (const [rows, last] of [
+    [[], "no process was read"],
+    [[row], "name conhost.exe, pid 4244"],
+  ]) {
+    let clock = 0;
+
+    const failure = await waitForNoneBelow(
+      { pid: 2345 },
+      {
+        boundMs: 3000,
+        readTable: async () => {
+          clock = 3001;
+          return rows;
+        },
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+    ).catch((error) => error);
+
+    expect(failure?.message).toContain(
+      `within 3000 ms; ${rows.length ? "last found: " : ""}${last}`,
+    );
+  }
+});
+
+// Usefulness: issue #2437 — unreadable names and times print as unreadable, and the caller keeps an empty name; untested elsewhere.
+test("the below-child wait prints an unreadable name or creation time as unreadable", async () => {
+  const rows = JSON.stringify([{ ProcessId: 4244, ParentProcessId: 2345 }]);
+  expect(descendantReadResult({ code: 0, signal: null }, rows, 2345).value.name).toBe("");
+  for (const name of [undefined, null, 7, "", "  "]) {
+    let clock = 0;
+
+    const failure = await waitForNoneBelow(
+      { pid: 2345 },
+      {
+        boundMs: 2000,
+        readTable: async () => [{ pid: 4244, ppid: 2345, created: "", name }],
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+    ).catch((error) => error);
+
+    expect(failure?.message).toContain(
+      "last found: name unreadable, pid 4244, parent pid 2345, creation time unreadable",
+    );
+  }
 });
 
 // Usefulness: verifies issue #2148 finding 3, that the failure report keeps the last completed
@@ -3513,6 +3688,8 @@ test("a later abort removes the turn directory kept for a dead child group", asy
   expect(existsSync(join(dir, "leftover.txt"))).toBe(true);
 
   await endChild(child);
+  // A process below the ended child keeps the directory, and the table can list one after the end.
+  await waitForNoneBelow(record);
 
   const later = await laterCall(repo, tmpRoot, ["abort", "--cwd", "<repo>", "--reason", "stop"]);
 

@@ -494,6 +494,7 @@ test.skipIf(process.platform !== "win32")(
         expect(kept).toContain("pid 4244");
         expect(kept).toContain(`parent pid ${record.child.pid}`);
         expect(kept).toContain(`created ${childSecond + 5}`);
+        expect(kept).toContain(", name node.exe)");
       } finally {
         errorSpy.mockRestore();
       }
@@ -526,6 +527,37 @@ test.skipIf(process.platform !== "win32")(
         );
         expect(kept).toContain("pid 4244");
         expect(kept).toContain("creation time unreadable");
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  },
+);
+
+// Usefulness: issue #2437 — an absent, non-string, or blank name reads `name unreadable`; no other warning row lacks a name.
+test.skipIf(process.platform !== "win32")(
+  "a kept directory warns name unreadable for a process with no readable name",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        for (const name of [undefined, 7, "  "]) {
+          errorSpy.mockClear();
+          await recheckKeptTurnTmpdir(record, {
+            readTable: async () => [
+              { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name },
+            ],
+          });
+          const warnings = errorSpy.mock.calls.map(([line]) => String(line));
+          expect(warnings.join("\n")).toContain(
+            `created ${childSecond + 5}, name unreadable): ${record.dir}`,
+          );
+        }
       } finally {
         errorSpy.mockRestore();
       }
