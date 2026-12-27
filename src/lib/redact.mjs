@@ -181,6 +181,7 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // With several values, marker text, an overlap, or a hidden token URL part can make the result differ.
   // The differences are not a closed list, and the tests pin examples.
   // The match is on text: a secret that the command derives, encodes, or reads from a file is not found.
+  // A later change of the result is a cut, a removal of control characters, or a serialization.
   let out = text;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let runs = findRuns(out, patterns);
