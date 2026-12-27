@@ -5,11 +5,16 @@
 partially-superseded
 
 - Replaced by [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) (decision 9 and the matching consequence for every resumed attempt).
-- In force: decisions 1 to 8, 10 to 14, and the other consequences.
+- Replaced by [ADR 0379: Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md): the consequence about the 128-character batch id and longest item key decision file limit.
+- In force: decisions 1 to 8, 10 to 14, all alternatives, and the other consequences.
 
 ## Superseded by
 
-[ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. It moves the held-session check to every resumed attempt. Every other decision stays in force.
+[ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. It moves the held-session check to every resumed attempt.
+
+[ADR 0379: Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md) partially supersedes this ADR.
+The replaced part is the consequence that a 128-character batch id with the longest item key gives a decision file that the store cannot write.
+Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 
@@ -92,6 +97,7 @@ Andro Marces
 - [ADR 0031: Refuse --continue-from and --resume-interrupted while a live process holds a Claude session](0031-refuse-continue-from-and-resume-interrupted-while-a-live-process-holds-a-claude-session.md)
 - [ADR 0032: Detect a live session holder on interactive init, keep the headless gap](0032-detect-a-live-session-holder-on-interactive-init.md)
 - [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md)
+- [ADR 0379: Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md)
 - Code:
   - Proof and reconciliation: `interruptedTurn` and `reconcileLoop` in `src/batch/reconcile.mjs`
   - Continuation and claim check: `continueLoop` in `src/batch/supervisor.mjs`
