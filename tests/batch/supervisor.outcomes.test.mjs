@@ -7712,7 +7712,7 @@ test("a held stop after a reviewer refusal resumes with the fallback reviewer", 
   }
 });
 
-// Requirement: a replaced task after a held reviewer-refusal stop never gets the earlier reviewer fallback (issue #2683).
+// Requirement: a replaced task after a held reviewer-refusal stop runs the new task without the earlier reviewer fallback (issue #2683, issue #2706).
 test("a task replacement after a held reviewer-refusal stop does not use the reviewer fallback", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
@@ -7772,9 +7772,12 @@ test("a task replacement after a held reviewer-refusal stop does not use the rev
         readProcessCommands: async () => [],
       },
     });
+    expect(next.calls).toHaveLength(1);
     expect(next.calls.map((call) => valueAfter(call.args, "--reviewer"))).not.toContain("claude");
-    expect(next.calls).toHaveLength(0);
-    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+    expect(valueAfter(next.calls[0].args, "--task")).toBe("New task");
+    expect(valueAfter(next.calls[0].args, "--continue-from")).toBe(stopped.transcript);
+    expect(next.calls[0].maxSteps).toBe(String(stopped.remainingSteps));
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
   } finally {
     await cleanupRepo(repo);
   }
@@ -7849,7 +7852,7 @@ test("a cancel during held-session scan keeps a reviewer fallback continuation",
   }
 });
 
-// Requirement: a task replaced while a fallback resume reconciles never gets the earlier task's reviewer fallback (issue #2683).
+// Requirement: a task replaced while a fallback resume reconciles runs the new task without the earlier reviewer fallback (issue #2683, issue #2706).
 test("a set-task during reconciliation does not pass the reviewer fallback to the new task", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
@@ -7904,11 +7907,546 @@ test("a set-task during reconciliation does not pass the reviewer fallback to th
       gh: fakeGh(),
       deps: { ...base, spawn: next.spawn, readProcessCommands: async () => [] },
     });
+    expect(next.calls).toHaveLength(1);
     expect(next.calls.map((call) => valueAfter(call.args, "--reviewer"))).not.toContain("claude");
+    expect(valueAfter(next.calls[0].args, "--task")).toBe("New task");
+    expect(valueAfter(next.calls[0].args, "--continue-from")).toBe(replaced.transcript);
+    expect(next.calls[0].maxSteps).toBe(String(replaced.remainingSteps));
+    expect(summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      attempts: 2,
+      workTree: replaced.workTree.path,
+      branch: replaced.branch,
+    });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a replaced task starts after a former task abort of each cause.
+// Usefulness: each cause takes a separate branch. Not redundant: no other test covers all four.
+test.each([
+  ["worker model refusal", { role: "worker", status: "error", refusedModel: "p/m1" }],
+  ["no-route failure", { role: "worker", status: "error", transient: "no-route" }],
+  ["quota stop", { role: "worker", status: "error", quotaExhausted: true }],
+  ["plain abort", { role: "worker", status: "ok" }],
+])("a replaced task starts after a former %s", async (cause, result) => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const oldSource = { kind: "inline", name: null, at: "2026-12-26T00:00:00.000Z" };
+  const newSource = { kind: "inline", name: null, at: "2026-12-27T00:00:00.000Z" };
+  const oldTask = { task: "Old task", taskText: "Old task", taskSource: oldSource };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "queued",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "New task",
+    taskText: "New task",
+    taskSource: newSource,
+    taskReplacementStopped: true,
+    workerRefusalTaskDigest: taskIdentityDigest(oldTask),
+    pid: null,
+    startTime: null,
+  };
+  const manifest = storedManifest(prepared, [1], { fallbackWorkerModel: "p/m2" });
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        { type: "result", role: "worker", stepsUsed: 1, result },
+        { type: "action", action: { action: "abort", reason: `former ${cause}` } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const next = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: next.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(next.calls).toHaveLength(1);
+    expect(valueAfter(next.calls[0].args, "--task")).toBe("New task");
+    expect(valueAfter(next.calls[0].args, "--continue-from")).toBe(loop.transcript);
+    expect(next.calls[0].maxSteps).toBe("9");
+    expect(valueAfter(next.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: replacement proof accepts the attempt digest or the stored replacement mark.
+// Usefulness: either recorded proof starts the new task. Not redundant: no test covers each alone.
+test.each([
+  ["recorded attempt digest", "digest"],
+  ["stored replacement mark", "mark"],
+])("a %s starts the replaced task after a former abort", async (_name, proof) => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const oldSource = { kind: "inline", name: null, at: "2026-12-26T00:00:00.000Z" };
+  const newSource = { kind: "inline", name: null, at: "2026-12-27T00:00:00.000Z" };
+  const oldTask = { task: "Old task", taskText: "Old task", taskSource: oldSource };
+  const newTask = { task: "New task", taskText: "New task", taskSource: newSource };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    ...newTask,
+    status: "queued",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    ...(proof === "digest"
+      ? { taskReplacementStopped: false, workerRefusalTaskDigest: taskIdentityDigest(oldTask) }
+      : {
+          taskReplacementStopped: true,
+          workerRefusalTaskDigest: taskIdentityDigest(newTask),
+        }),
+    pid: null,
+    startTime: null,
+  };
+  const manifest = storedManifest(prepared, [1]);
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "claude", model: null, effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        { type: "result", role: "worker", stepsUsed: 1, result: { role: "worker", status: "ok" } },
+        { type: "action", action: { action: "abort", reason: "former stop" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const next = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: next.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(next.calls).toHaveLength(1);
+    expect(valueAfter(next.calls[0].args, "--task")).toBe("New task");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a legacy checkpoint with no replacement proof keeps the former abort failure.
+// Usefulness: a missing digest and mark must fail closed. Not redundant: the proof test covers both valid proofs.
+test("a legacy checkpoint with no replacement proof keeps the former abort failure", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    task: "New task",
+    taskText: "New task",
+    taskSource: { kind: "inline", name: null, at: "2026-12-27T00:00:00.000Z" },
+    status: "queued",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    pid: null,
+    startTime: null,
+  };
+  const manifest = storedManifest(prepared, [1]);
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "claude", model: null, effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        { type: "result", role: "worker", stepsUsed: 1, result: { role: "worker", status: "ok" } },
+        { type: "action", action: { action: "abort", reason: "former stop" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const next = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: next.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
     expect(next.calls).toHaveLength(0);
     expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
   } finally {
-    await cleanupRepo(repo);
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a replaced task with no remaining steps keeps the step budget failure.
+// Usefulness: budget exhaustion fails before the new task starts. Not redundant: no replacement abort test has zero steps left.
+test("a replaced task with no remaining steps fails with step-budget-exhausted", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const oldSource = { kind: "inline", name: null, at: "2026-12-26T00:00:00.000Z" };
+  const oldTask = { task: "Old task", taskText: "Old task", taskSource: oldSource };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    task: "New task",
+    taskText: "New task",
+    taskSource: { kind: "inline", name: null, at: "2026-12-27T00:00:00.000Z" },
+    status: "queued",
+    attempts: 1,
+    stepsUsed: 10,
+    remainingSteps: 0,
+    workTree: recordedWorkTree(prepared, 1),
+    taskReplacementStopped: true,
+    workerRefusalTaskDigest: taskIdentityDigest(oldTask),
+    pid: null,
+    startTime: null,
+  };
+  const manifest = storedManifest(prepared, [1]);
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "claude", model: null, effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        { type: "result", role: "worker", stepsUsed: 10, result: { role: "worker", status: "ok" } },
+        { type: "action", action: { action: "abort", reason: "former stop" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const next = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: next.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(next.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "step-budget-exhausted" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a second interrupt before the new task starts still runs the new task on resume.
+// Usefulness: the replacement proof survives a stop before the spawn. Not redundant: no other test resumes twice.
+test("a second interrupt before the new task starts still runs the new task", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const oldSource = { kind: "inline", name: null, at: "2026-12-26T00:00:00.000Z" };
+  const oldTask = { task: "Old task", taskText: "Old task", taskSource: oldSource };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    task: "New task",
+    taskText: "New task",
+    taskSource: { kind: "inline", name: null, at: "2026-12-27T00:00:00.000Z" },
+    status: "queued",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    taskReplacementStopped: true,
+    workerRefusalTaskDigest: taskIdentityDigest(oldTask),
+    pid: null,
+    startTime: null,
+  };
+  const manifest = storedManifest(prepared, [1]);
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "claude", model: null, effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        { type: "result", role: "worker", stepsUsed: 1, result: { role: "worker", status: "ok" } },
+        { type: "action", action: { action: "abort", reason: "former stop" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const controller = new AbortController();
+  const idle = childDouble();
+  const next = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        signal: controller.signal,
+        reconcileLoop: async () => {
+          controller.abort();
+          return { status: "resume", reason: null, pr: null };
+        },
+        notifier: noNotify,
+        spawn: idle.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(idle.calls).toHaveLength(0);
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: next.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(next.calls).toHaveLength(1);
+    expect(valueAfter(next.calls[0].args, "--task")).toBe("New task");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a live abort of a replaced task runs the new task through the shared rule.
+// Usefulness: finishChild shares the replaced task rule with batch resume. Not redundant: the other cases use stored checkpoints.
+test("a live abort of a replaced task runs the new task", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ exitCode: 1, steps: 1, abort: "plain stop", hold: true });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    await applyTaskControl({
+      runsRoot,
+      manifest: await readManifest(runsRoot, prepared.id),
+      item: 1,
+      request: {
+        task: "Live new task",
+        source: { kind: "inline", name: null, at: new Date().toISOString() },
+      },
+      initial: await readLoop(runsRoot, prepared.id, 1),
+      relaunch: true,
+    });
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(first.calls).toHaveLength(1);
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--task")).toBe("Live new task");
+    expect(valueAfter(second.calls[0].args, "--continue-from")).toBe(
+      valueAfter(first.calls[0].args, "--transcript"),
+    );
+    expect(second.calls[0].maxSteps).toBe("9");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+  } finally {
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a new task selects the fallback reviewer once on its own refusal.
+// Usefulness: a stored fallback does not act before that refusal. Not redundant: the stored fallback has the former task digest.
+test("a new task selects the fallback reviewer on its own refusal", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const oldSource = { kind: "inline", name: null, at: "2026-12-26T00:00:00.000Z" };
+  const oldTask = { task: "Old task", taskText: "Old task", taskSource: oldSource };
+  const oldDigest = taskIdentityDigest(oldTask);
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    task: "New task",
+    taskText: "New task",
+    taskSource: { kind: "inline", name: null, at: "2026-12-27T00:00:00.000Z" },
+    status: "queued",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    taskReplacementStopped: true,
+    workerRefusalTaskDigest: oldDigest,
+    stoppedContinuation: { taskDigest: oldDigest, reviewerFallback: true },
+    pid: null,
+    startTime: null,
+  };
+  const manifest = storedManifest(prepared, [1]);
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: {
+        orchestrator: { kind: "codex", model: null, effort: null },
+        worker: { kind: "claude", model: null, effort: null },
+        reviewer: { kind: "agy", model: null, effort: null },
+      },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "ok" },
+        },
+        { type: "action", action: { action: "run_reviewer" }, stepsUsed: 1 },
+        {
+          type: "result",
+          role: "reviewer",
+          stepsUsed: 2,
+          result: { role: "reviewer", status: "error", refusal: "provider-safety" },
+        },
+        { type: "action", action: { action: "abort", reason: "the provider refused the review" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+  });
+  const fallback = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    refused.calls.length === 0 ? refused.spawn(options) : fallback.spawn(options);
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(refused.calls).toHaveLength(1);
+    expect(fallback.calls).toHaveLength(1);
+    expect(valueAfter(refused.calls[0].args, "--task")).toBe("New task");
+    expect(valueAfter(refused.calls[0].args, "--reviewer")).not.toBe("claude");
+    expect(valueAfter(fallback.calls[0].args, "--reviewer")).toBe("claude");
+    expect(valueAfter(fallback.calls[0].args, "--task")).toBe("New task");
+    expect(summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      attempts: 3,
+      fallbackUsed: true,
+    });
+  } finally {
+    await cleanupRepo();
   }
 });
 

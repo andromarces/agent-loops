@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced sentence is "A stored reviewer refusal without the field keeps its `failed` result", for a replaced task only. Every other decision stays in force.
 
 ## Supersedes
 

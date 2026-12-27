@@ -6,6 +6,8 @@ partially-superseded
 
 Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The replaced parts are decision 4's rule that a worker-turn refusal keeps the failed loop, and decision 6's rule that the worker role stays exact on a continuation. For manual `--continue-from`, the decision 6 worker exception follows the latest-worker-invocation rule with no final-abort condition; a later worker invocation without a result, or a result without `refusedModel`, closes it. Only the batch selection in decision 4 requires the final attempt to have aborted on a worker turn with `refusedModel`. Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md): the same decision 4 and decision 6 rules also apply to a worker turn with `transient: "no-route"`, the latest-worker-invocation rule opens for it, and only the batch selection requires the final aborted attempt. Every other decision, consequence, and alternative stays in force.
 
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced part is decision 4's rule that another abort keeps the failed loop, for a replaced task only. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

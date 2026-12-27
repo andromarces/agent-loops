@@ -22,6 +22,8 @@ Partially superseded by [ADR 0322: Give a quota stop its own envelope field and 
 
 Partially superseded by [ADR 0372: Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md). The replaced part is decision 1 and its consequence that name only Codex and OpenCode as adapters that set `refusedModel`. Every other decision, consequence, and alternative stays in force.
 
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 7's fallback rule and decision 9's failed result, for a replaced task only. Every other decision stays in force.
+
 ## Superseded by
 
 [adr/0276-classify-a-no-route-and-a-go-active-worker-reply.md](0276-classify-a-no-route-and-a-go-active-worker-reply.md) partially supersedes this ADR. The replaced rules are decision 1's no-route form of `refusedModel`, its message-form list, and its quota rule; decision 3's `refusedModel`-only worker exception; decision 5's `refusedModel`-only manual continuation condition; and decision 7's `refusedModel`-only batch fallback. A no-route worker turn now sets `transient: "no-route"`, opens the same worker model change, and grants the batch fallback without a refused-model record, only when no main work tree change is reported and the fallback is not refused at the final store read. An unbounded, absent, or invalid `retryAfterMs` of a 429 `provider.go-active` reply now sets `refusedModel` to the configured model. The `refusedModel` prompt line stays, and a second line covers no-route. Every other decision, consequence, and alternative stays in force.
