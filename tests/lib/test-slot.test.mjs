@@ -1486,6 +1486,11 @@ test("the slot text drops a whole user name at the start of a script", () => {
       ["/Users/jane Doe/x", "~/x"],
       ["/Users/jane Doe", "~"],
       ["/Users/jane van Doe/x", "~/x"],
+      // White space before the path.
+      [" /Users/jane Doe/x", " ~/x"],
+      // An option and an assignment are no part of a name.
+      ["/Users/bob --version", "~ --version"],
+      ["/Users/jane Doe/x?a=m1", "~/x?a=..."],
       ["/Users/jane  Doe/x", "~/x"],
       ["C:\\Users\\jane Doe\\x", "~\\x"],
       // An operator or a line break ends the name, and the space before it stays.
@@ -1499,6 +1504,9 @@ test("the slot text drops a whole user name at the start of a script", () => {
     ["pwsh", ["-Command", "/Users/jane Doe/x"], "pwsh -Command ~/x"],
     ["pwsh", ["-Command", "/Users/jane Doe/x;", "$env:A=m1"], 'pwsh -Command "~/x; $env:A=..."'],
     ["pwsh", ["-Command", "cat /Users/jane Doe/x"], 'pwsh -Command "cat ~ Doe/x"'],
+    ["pwsh", ["-Command", " /Users/jane Doe/x"], 'pwsh -Command " ~/x"'],
+    ["pwsh", ["-Command", "/Users/jane $env:A=m1", "m2"], 'pwsh -Command "~ $env:A=..."'],
+    ["pwsh", ["-Command", "/Users/jane A=m1", "m2"], 'pwsh -Command "~ A=..."'],
     ["bash", ["-c", "/Users/bob && npm test"], 'bash -c "~ && npm test"'],
     // A shell string with no quotes.
     ["/Users/jane Doe/x", null, "~ Doe/x"],
@@ -1525,6 +1533,8 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
     // What ends a statement stays, with the space before it.
     ...[" ; x", " && x", " || x", " & x", " # x", " "].map((rest) => [`"m1"${rest}`, rest]),
     ['"m1"\nnpm test', " npm test"],
+    ["get-x\nnpm test", " npm test"],
+    ['"m1"\n# n\nnpm test', " # n npm test"],
     ['"m1"\n|| x', " || x"],
   ];
   const [written, expected] = slotTexts([
@@ -1539,6 +1549,8 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
     // A comment inside the expression puts its end in doubt.
     [`pwsh -c '$env:A = "m1" + # n\n"m2"; x'`, null, "pwsh -c '$env:A = ..."],
     [`pwsh -c '$env:A = "m1" <# n #> + "m2"; x'`, null, "pwsh -c '$env:A = ..."],
+    // A `set` inside the statement still takes the words after the script.
+    ["bash", ["-c", `pwsh -c '$env:A="m1" | set B=m2'`, "m3"], `bash -c "pwsh -c '$env:A=..."`],
     // No env form, or no PowerShell script.
     ["pwsh -c 'A=m1 npm test'", null, "pwsh -c 'A=... npm test'"],
     ["bash -c '$env:A=m1 npm test'", null, "bash -c '$env:A=... npm test'"],
@@ -1564,6 +1576,14 @@ test("the slot text reads a shell name directly after a character of shell synta
       null,
       `echo ${char}bash -c 'A=...'`,
     ]),
+    // The shell name hides no cut of another reading.
+    ...[..."`<>){="].flatMap((char) =>
+      [`${char}bash -c "# don't"; pwsh`, `${char}bash --rcfile pwsh`].map((head) => [
+        `x ${head} "-c" '$env:A=' 'm1'`,
+        null,
+        `x ${head} "-c" '$env:A=...`,
+      ]),
+    ),
     // A character outside the list, and a script quote that one of them follows.
     ["echo }pwsh -c '$env:A=' 'x'", null, "echo }pwsh -c '$env:A=' 'x'"],
     ["bash -c 'A=m1'`m2 m3'", null, "bash -c 'A=..."],
