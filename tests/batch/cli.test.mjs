@@ -94,7 +94,7 @@ test("a start with an unproven --worker-no-shell worker CLI writes no state", as
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    for (const cli of ["codex", "agy"]) {
+    for (const cli of ["codex", "agy", "muse"]) {
       const { code, out, err } = await runQuiet([
         "start",
         "--repo",
@@ -135,7 +135,7 @@ test("a start with an unproven --worker-no-browser worker CLI writes no state", 
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    for (const cli of ["codex", "agy"]) {
+    for (const cli of ["codex", "agy", "muse"]) {
       const { code, out, err } = await runQuiet([
         "start",
         "--repo",
