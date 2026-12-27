@@ -449,9 +449,6 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
   }
 });
 
-// Usefulness: the fallback is used once, so a second reviewer refusal fails the loop with the
-// aborted reason instead of relaunching again. Not redundant: no other test covers the second one.
-
 // Usefulness: a fallback relaunch that starts no child releases the claim. Not redundant: the other spawn errors have no earlier child.
 test("a fallback relaunch whose spawn fails ends failed and releases its claim", async () => {
   const repo = await batchRepo();
@@ -489,6 +486,8 @@ test("a fallback relaunch whose spawn fails ends failed and releases its claim",
   }
 });
 
+// Usefulness: the fallback is used once, so a second reviewer refusal fails the loop with the
+// aborted reason instead of relaunching again. Not redundant: no other test covers the second one.
 test("a second reviewer refusal fails the loop", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { fallbackReviewer: "claude" });

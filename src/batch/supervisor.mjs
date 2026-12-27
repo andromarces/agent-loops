@@ -526,6 +526,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     sameModel(workerKind, model, batchFallbackWorkerModel);
   const workerModelRefusedReason = (model) => `worker-model-refused: ${workerModelLabel(model)}`;
   const controlApplied = new Set();
+  // The loops whose stopped checkpoint this supervisor wrote itself.
+  const stoppedHere = new Set();
   const loopLocks = new Map();
   const ownLoopLockNonces = new Set();
   const pendingRequeue = new Set();
@@ -1322,7 +1324,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       manifest,
       item: issue,
       request,
-      changeLoop,
+      changeLoop: (...args) => {
+        stoppedHere.add(issue);
+        return changeLoop(...args);
+      },
       initial: loops.get(issue) ?? null,
       patch,
       transcript,
@@ -1600,6 +1605,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   // Applies every pending control now and reports whether this issue's launch must stop. A stopped
   // checkpoint, a stop request, or a set-task that requeued the loop all end the current launch.
+  // The value "peer-stop" names a stop that another process stored and that this supervisor did
+  // not apply.
   const flushControl = async (issue, { controlsOnly = false } = {}) => {
     await processControlRequests();
     if (!controlsOnly && (interrupted || hard)) return true;
@@ -1612,7 +1619,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     ) {
       return true;
     }
-    return current?.status === "stopped";
+    if (current?.status !== "stopped") return false;
+    return stoppedHere.has(issue) ? true : "peer-stop";
   };
 
   const createWorkTree = deps.createWorkTree ?? createLoopWorkTree;

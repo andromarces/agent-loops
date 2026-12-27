@@ -224,7 +224,6 @@ export function createLoopLauncher({
         if (preserveFailed) return null;
         // An interrupt during a queued setup retry keeps its stored setup-failed reason.
         if (isSetupRetry(loop) && isStopped()) return null;
-        setPausedReason(err.message);
         await changeLoop(
           issue,
           {
@@ -235,12 +234,12 @@ export function createLoopLauncher({
           { preserveStopped: true },
         );
         if (loops.get(issue)?.status === "stopped") return null;
+        setPausedReason(err.message);
         throw err;
       }
       if (closures.incompletePr !== null) {
         if (preserveFailed) return null;
         const reason = `pull request ${closures.incompletePr} returned a 250-commit page`;
-        setPausedReason(reason);
         await changeLoop(
           issue,
           {
@@ -251,6 +250,7 @@ export function createLoopLauncher({
           { preserveStopped: true },
         );
         if (loops.get(issue)?.status === "stopped") return null;
+        setPausedReason(reason);
         throw Object.assign(new Error(reason), { batchWide: true });
       }
     }
@@ -442,9 +442,10 @@ export function createLoopLauncher({
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
       if (refused !== null) {
-        // A failed retry that cannot use its kept work tree leaves the loop untouched, and the end
-        // of the launch releases the claim it just took. A queued retry follows the fresh-launch
-        // refusal (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        // A failed retry that cannot use its kept work tree leaves the loop untouched.
+        // The end of the launch releases the claim it just took.
+        // A queued retry follows the fresh-launch refusal
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup && loop.status === "failed") {
           return null;
         }
@@ -580,7 +581,7 @@ export function createLoopLauncher({
         logError(`issue ${issue}: failed (setup-failed: ${setupFailureLine(setup)})`);
         return;
       }
-      await changeLoop(issue, { setupDone: true });
+      await changeLoop(issue, { setupDone: true }, { preserveStopped: true });
       if (await flushControl(issue)) return;
     }
     if (isStopped()) return;
@@ -641,6 +642,9 @@ export function createLoopLauncher({
     ) {
       const selected = freshWorkerModel();
       if (isWorkerModelRefused(selected)) {
+        // A failed setup retry that cannot start writes nothing
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 3).
+        if (retrySetup && loop.status === "failed") return;
         await skipLoop(issue, {
           skipReason: "worker-model-unavailable",
           reason: `worker model ${workerModelLabel(selected)} was refused by the provider`,
@@ -785,7 +789,10 @@ export function createLoopLauncher({
     // A control that already settled the checkpoint keeps its outcome status and report field,
     // while the launch-only fields return to their former values. A cancel restores the whole
     // former checkpoint in one write.
-    if (await flushControl(issue)) {
+    const flushed = await flushControl(issue);
+    // The checkpoint of a stop that another process stored stays as it is.
+    if (flushed === "peer-stop") return false;
+    if (flushed) {
       const current = loops.get(issue);
       if (current?.status !== "running") {
         await writeFormer({

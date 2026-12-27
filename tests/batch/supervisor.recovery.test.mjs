@@ -3014,6 +3014,37 @@ const ghStopping = (stop, matches, reply) => {
 };
 const isOpenPulls = (args) => args[0] === "pr" && args[1] === "list";
 const isIssueView = (args) => args[0] === "issue" && args[1] === "view";
+const failedPullList = async (args) =>
+  isOpenPulls(args) ? { status: 1, stdout: "", stderr: "probe" } : fakeGh()(args);
+const fullCommitPage = async (args) => {
+  const commit = (n) => ({ commit: { message: n % 50 === 0 ? "closes #9" : `commit ${n}` } });
+  if (args[0] === "pr" && args[1] === "list") {
+    return {
+      status: 0,
+      stdout: JSON.stringify([
+        { number: 42, closingIssuesReferences: [], baseRefName: "main", body: "" },
+      ]),
+      stderr: "",
+    };
+  }
+  if (args[0] === "repo" && args[1] === "view") {
+    return {
+      status: 0,
+      stdout: JSON.stringify({ nameWithOwner: "o/r", defaultBranchRef: { name: "main" } }),
+      stderr: "",
+    };
+  }
+  if (args[0] === "api" && String(args[1]).includes("/pulls/42/commits")) {
+    const page = Number(new URL(`https://x/${args[1]}`).searchParams.get("page"));
+    const count = page < 3 ? 100 : 50;
+    return {
+      status: 0,
+      stdout: JSON.stringify(Array.from({ length: count }, (_, i) => commit((page - 1) * 100 + i))),
+      stderr: "",
+    };
+  }
+  return fakeGh()(args);
+};
 const reconciledAs = (decision) => (stop) => ({
   deps: {
     reconcileLoop: async () => {
@@ -3041,6 +3072,47 @@ const stopPoints = [
         isOpenPulls(args) ? { status: 1, stdout: "", stderr: "probe" } : fakeGh()(args),
       ),
     }),
+  },
+  {
+    at: "an open pull request with a 250-commit page",
+    claimed: false,
+    arrange: (stop) => {
+      const commit = (n) => ({
+        commit: { message: n % 50 === 0 ? "closes #9" : `commit ${n}` },
+      });
+      return {
+        gh: ghStopping(stop, isOpenPulls, async (args) => {
+          if (args[0] === "pr" && args[1] === "list") {
+            return {
+              status: 0,
+              stdout: JSON.stringify([
+                { number: 42, closingIssuesReferences: [], baseRefName: "main", body: "" },
+              ]),
+              stderr: "",
+            };
+          }
+          if (args[0] === "repo" && args[1] === "view") {
+            return {
+              status: 0,
+              stdout: JSON.stringify({ nameWithOwner: "o/r", defaultBranchRef: { name: "main" } }),
+              stderr: "",
+            };
+          }
+          if (args[0] === "api" && String(args[1]).includes("/pulls/42/commits")) {
+            const page = Number(new URL(`https://x/${args[1]}`).searchParams.get("page"));
+            const count = page < 3 ? 100 : 50;
+            return {
+              status: 0,
+              stdout: JSON.stringify(
+                Array.from({ length: count }, (_, i) => commit((page - 1) * 100 + i)),
+              ),
+              stderr: "",
+            };
+          }
+          return fakeGh()(args);
+        }),
+      };
+    },
   },
   {
     at: "a readable open pull request list",
@@ -3109,18 +3181,20 @@ test.each(
   async ({ arrange, claimed, claimState }) => {
     const notices = [];
     let cleanups = 0;
+    let stored;
     try {
       const run = await resumeFailedSetup(async ({ prepared, runsRoot }) => {
         // A queued retry reaches each write. A failed retry returns early at some points.
         await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "queued" }));
-        const { gh = fakeGh(), deps = {} } = arrange(() =>
-          updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        const { gh = fakeGh(), deps = {} } = arrange(async () => {
+          await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
             ...loop,
             status: "stopped",
             reason: "peer stop",
             claimState,
-          })),
-        );
+          }));
+          stored = await readLoop(runsRoot, prepared.id, 1);
+        });
         return {
           gh,
           deps: {
@@ -3129,7 +3203,7 @@ test.each(
               return { spawned: false, ok: true };
             },
             cleanupLoop: async () => {
-              cleanups.push(1);
+              cleanups += 1;
               return { removed: false, reason: "test" };
             },
             ...deps,
@@ -3141,6 +3215,7 @@ test.each(
         reason: "peer stop",
         claimState,
       });
+      expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toEqual(stored);
       expect(run.child.calls).toHaveLength(0);
       expect(cleanups).toBe(0);
       expect(notices).not.toContain("decision");
@@ -3152,9 +3227,48 @@ test.each(
   },
 );
 
-// Usefulness: a peer stop during the running write survives the interrupt that restores the loop. Not redundant: the table has no interrupt.
-test("a peer stop at the last admission flush survives an interrupt", async () => {
+// Usefulness: a lost eligibility write leaves the batch running for its next item. Not redundant: the table holds one item.
+test.each([
+  { name: "a failed open pull request list", reply: failedPullList },
+  { name: "a 250-commit page", reply: fullCommitPage },
+])("a peer stop at $name does not pause the next item", async ({ reply }) => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let lists = 0;
+  // Only the first open pull request read, the read of item 1, gets the stop and the bad reply.
+  const gh = async (args) => {
+    if (isOpenPulls(args)) {
+      lists += 1;
+      if (lists === 1) await peerStop(prepared, runsRoot);
+    }
+    return lists === 1 ? reply(args) : fakeGh()(args);
+  };
   try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(child.calls).toHaveLength(1);
+    expect(child.calls[0].cwd.endsWith("issue-2")).toBe(true);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({ status: "stopped" });
+    expect(await readLoop(runsRoot, prepared.id, 2)).toMatchObject({ status: "succeeded" });
+    expect((await readManifest(runsRoot, prepared.id)).pauseReason ?? null).toBeNull();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a peer stop during the running write stays stored with and without an interrupt. Not redundant: the table has no interrupt.
+test.each([
+  { name: "an interrupt", interrupt: true },
+  { name: "no interrupt", interrupt: false },
+])("a peer stop at the last admission flush with $name stays stored", async ({ interrupt }) => {
+  try {
+    let stored;
     const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => {
       controlListHook.current = async () => {
         const loop = await readLoop(runsRoot, prepared.id, 1);
@@ -3165,16 +3279,19 @@ test("a peer stop at the last admission flush survives an interrupt", async () =
           reason: "peer stop",
           claimState: "kept",
         }));
-        abort();
+        stored = await readLoop(runsRoot, prepared.id, 1);
+        if (interrupt) abort();
       };
       return {};
     });
     expect(run.child.calls).toHaveLength(0);
-    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+    const final = await readLoop(run.runsRoot, run.prepared.id, 1);
+    expect(final).toMatchObject({
       status: "stopped",
       reason: "peer stop",
       claimState: "kept",
     });
+    expect(final).toEqual(stored);
     expect(await claimOwner(run)).toBe(run.prepared.id);
   } finally {
     controlListHook.current = null;
@@ -3207,6 +3324,44 @@ const claimRows = [
   },
   { claim: "no claim", owner: null, kept: false },
 ];
+
+// Usefulness: a refused worker model leaves a failed setup retry unchanged and skips a queued one.
+test.each([
+  {
+    name: "a failed setup retry",
+    status: "failed",
+    expected: { status: "failed", reason: "setup-failed" },
+  },
+  {
+    name: "a queued setup retry",
+    status: "queued",
+    expected: { status: "skipped", skipReason: "worker-model-unavailable" },
+  },
+])("$name with a refused worker model writes the right outcome", async ({ status, expected }) => {
+  try {
+    let before;
+    const run = await resumeFailedSetup(async ({ prepared, runsRoot }) => {
+      await updateManifest(runsRoot, prepared.id, (value) => ({
+        ...value,
+        refusedWorkerModels: [null],
+      }));
+      if (status === "queued") {
+        await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "queued" }));
+      }
+      before = await readLoop(runsRoot, prepared.id, 1);
+      return {};
+    });
+    expect(run.child.calls).toHaveLength(0);
+    const final = await readLoop(run.runsRoot, run.prepared.id, 1);
+    if (status === "failed") expect(final).toEqual(before);
+    else expect(final).toMatchObject(expected);
+    await expect(
+      stat(batchPaths(run.runsRoot).claim(run.prepared.repoKey, 1)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo();
+  }
+});
 
 // Usefulness: a skipped launch leaves no own claim and touches no other claim. Not redundant: the retry cases end failed or queued.
 test.each(claimRows)(
