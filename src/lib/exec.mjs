@@ -260,6 +260,32 @@ function settleWithin(
   });
 }
 
+/**
+ * The Windows end of one child at its first trigger (ADR 0352, ADR 0367). `end` runs the turn end
+ * step and then `kill`, or runs `kill` at once for an exited child or an aborted forced signal. A
+ * call of `end` after the step started does nothing. An abort of `forceSignal` ends a running step.
+ * `trigger` names the trigger that classifies the result of `exec`, and `step` is the step.
+ */
+function windowsEnd(subprocess, { cwd, label, signal, forceSignal }) {
+  const child = subprocess.nodeChildProcess ?? subprocess;
+  const isLive = () => child.exitCode === null && child.signalCode === null;
+  const state = { trigger: null, step: undefined };
+  state.end = (trigger, kill) => {
+    if (state.step) return;
+    // A timeout stands whatever the child state, as on POSIX. A cancel of an exited child leaves
+    // the classification of `exec` to execa. An exited child gets no step.
+    if (trigger === "timeout" || isLive()) state.trigger ??= trigger;
+    // A forced exit is under way, and it does not wait for a step.
+    if (!isLive() || forceCancelSignal(signal)?.aborted) {
+      kill();
+      return;
+    }
+    const step = endWindowsTurn({ rootPid: subprocess.pid, cwd, label, isLive, forceSignal });
+    state.step = Promise.resolve(step).finally(kill);
+  };
+  return state;
+}
+
 export class ExecError extends Error {
   constructor(
     message,
@@ -440,7 +466,7 @@ export async function exec(command, args = [], options = {}) {
   const { pid } = subprocess;
   // The timeout and the cancel record the child's descendants before the abort that execa sees.
   const recorded = turnEndController === null || ownsWindowsEnd ? null : { pids: null };
-  let windowsStep;
+  const windows = ownsWindowsEnd ? windowsEnd(subprocess, { cwd, label, signal }) : null;
   let turnEndTrigger = null;
   let triggerTimer;
   let onCallerAbort;
@@ -460,26 +486,7 @@ export async function exec(command, args = [], options = {}) {
       takeRecord();
       turnEndController.abort();
     };
-    const endOnWindows = (trigger) => {
-      if (windowsStep) return;
-      const child = subprocess.nodeChildProcess ?? subprocess;
-      const isLive = () => child.exitCode === null && child.signalCode === null;
-      // A timeout stands whatever the child state, as on POSIX. A cancel of an exited child leaves
-      // the classification to execa. An exited child gets no step.
-      if (trigger === "timeout" || isLive()) turnEndTrigger ??= trigger;
-      if (!isLive()) {
-        turnEndController.abort();
-        return;
-      }
-      // A forced exit is under way, and it does not wait for a step.
-      if (forceCancelSignal(signal)?.aborted) {
-        turnEndController.abort();
-        return;
-      }
-      windowsStep = Promise.resolve(endWindowsTurn({ rootPid: pid, cwd, label, isLive })).finally(
-        () => turnEndController.abort(),
-      );
-    };
+    const endOnWindows = (trigger) => windows.end(trigger, () => turnEndController.abort());
     const end = ownsWindowsEnd ? endOnWindows : endOnPosix;
     if (timeoutMs > 0) {
       triggerTimer = setTimeout(end, timeoutMs, "timeout");
@@ -511,7 +518,8 @@ export async function exec(command, args = [], options = {}) {
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
   // The call settles only after the step, so no caller runs beside a step that still ends processes.
-  await windowsStep;
+  await windows?.step;
+  if (windows) turnEndTrigger = windows.trigger;
   // The cleanup hands over each pid it did not end, with the stamp of its read, for the next turn.
   const survivors = [];
   if (turnEndTrigger !== null && recorded?.pids && recorded.pids.size > 0) {
@@ -593,19 +601,19 @@ export async function exec(command, args = [], options = {}) {
 }
 
 /**
- * Runs `command` and returns the raw execa result, never throwing for a nonzero exit, a timeout, or
- * a cancel: the caller reads `exitCode`, `timedOut`, `isCanceled`, and the output. `timeoutMs`
- * bounds the call and `signal` cancels it. Either one kills the child, with SIGTERM then SIGKILL
- * after 1 s on POSIX and `taskkill /T /F` over the process tree on Windows, so no platform keeps a
- * child the bound gave up on. `execaOptions` pass through, for example `stripFinalNewline`.
- * `killBound` arms the same give-up bound for a caller that sends its own kill. Its `{ timeoutMs,
- * signal }` reaches `settleWithin` and never reaches execa. The caller's immediate SIGKILL is then
- * the only kill. The run logs nothing, so a caller that reads sensitive output controls
- * what is logged.
+ * Returns the execa result of `command`, with no rejection for exit, timeout, or cancel by default:
+ * read `exitCode`, `timedOut`, `isCanceled`, and the output. `timeoutMs` and `signal` kill the
+ * child, by `taskkill /T /F` on Windows, and by SIGTERM then SIGKILL on POSIX (1 s apart with
+ * `timeoutMs`). `windowsEndLabel` runs the Windows turn end step before that kill (ADR 0367).
+ * Without `killBound`, the first trigger then names `timedOut` and `isCanceled` only if the step ran
+ * or execa reports the abort. With `killBound`, `killAfterStep(killSignal)` on the returned subprocess sends the caller's
+ * own kill after that step. `settleWithin` and the step log about the child, never its output, so a
+ * caller that reads sensitive output controls what is logged of it.
  * @param {string} command
  * @param {string[]} args
  * @param {{ cwd?: string, timeoutMs?: number, signal?: AbortSignal | null,
- *   killBound?: { timeoutMs?: number, signal?: AbortSignal | null } | null } &
+ *   killBound?: { timeoutMs?: number, signal?: AbortSignal | null } | null,
+ *   windowsEndLabel?: string, platform?: NodeJS.Platform } &
  *   import("execa").Options} [options]
  */
 export function execBounded(
@@ -618,28 +626,101 @@ export function execBounded(
     killBound = null,
     killGraceMs = KILL_GRACE_MS,
     drainGraceMs,
+    windowsEndLabel,
+    platform = process.platform,
     ...execaOptions
   } = {},
 ) {
   const drainGrace = drainGraceOf(drainGraceMs);
+  // Other keys of the options pass to execa, such as `stripFinalNewline`.
   const options = { cwd, reject: false, cleanup: true, killDescendants: true, ...execaOptions };
+  // `killBound` arms the give-up bound for a caller that sends its own kill. Its values reach
+  // `settleWithin` and never execa, so they add no execa kill. The step of `windowsEndLabel` on
+  // Windows also runs `taskkill` and ends held processes.
+  const bound = {
+    timeoutMs: killBound?.timeoutMs ?? timeoutMs,
+    signal: killBound?.signal ?? signal,
+  };
+  // A call with an already aborted signal takes the path of a plain call, so no step delays the
+  // kill of that child.
+  const ownsWindowsEnd = Boolean(windowsEndLabel) && platform === "win32" && !bound.signal?.aborted;
+  // Without `killBound`, execa holds the timeout and the cancel. This call then takes them over, and
+  // execa gets a signal that is aborted after the step.
+  const controller =
+    ownsWindowsEnd && !killBound && (timeoutMs > 0 || signal) ? new AbortController() : null;
+  if (controller && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
+  if (controller && signal) validateTurnEndSignal(signal);
   if (timeoutMs > 0) {
-    options.timeout = timeoutMs;
+    if (!controller) options.timeout = timeoutMs;
     options.forceKillAfterDelay = 1000;
   }
-  if (signal) {
+  if (controller) {
+    options.cancelSignal = controller.signal;
+  } else if (signal) {
     options.cancelSignal = signal;
   }
   const subprocess = killTreeOnExit(execa(command, args, options));
   if (typeof subprocess?.then !== "function") return subprocess;
+  const windows = ownsWindowsEnd
+    ? windowsEnd(subprocess, {
+        cwd,
+        label: windowsEndLabel,
+        signal: bound.signal,
+        forceSignal: forceCancelSignal(bound.signal),
+      })
+    : null;
+  // The entry for the own kill of a `killBound` caller: the step, if any, and then `kill`. Forced
+  // cleanup can call `kill`, so `kill` itself has no step.
+  if (killBound) {
+    subprocess.killAfterStep = (killSignal) => {
+      const kill = () => subprocess.kill(killSignal);
+      if (windows) windows.end(null, kill);
+      else kill();
+    };
+  }
   // The bounds apply to `await` and to `.then`, while `kill`, `pid`, and the streams stay execa's.
-  const settled = settleWithin(subprocess, {
-    timeoutMs: killBound?.timeoutMs ?? timeoutMs,
-    signal: killBound?.signal ?? signal,
+  let settled = settleWithin(subprocess, {
+    ...bound,
     label: `${command} (bounded)`,
     killGraceMs,
     drainGraceMs: drainGrace,
   });
+  if (windows) {
+    let first;
+    let timer;
+    let onAbort;
+    if (controller) {
+      // Only the first trigger can name the result, whatever the child state. It disarms the other.
+      const end = (trigger) => {
+        first = trigger;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        windows.end(trigger, () => controller.abort());
+      };
+      if (timeoutMs > 0) timer = setTimeout(end, timeoutMs, "timeout");
+      if (signal) {
+        onAbort = () => end("cancel");
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+    // The call settles only after the step ended or gave up.
+    settled = settled
+      .finally(async () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        await windows.step;
+      })
+      .then((result) => {
+        // The step can end the shell before execa sees the abort, so the trigger names that result.
+        // With no step, it does so only when execa reports the abort. Otherwise the shell ended
+        // first, and the flags of execa and `settleWithin` stay.
+        if (first && (windows.step || result.isCanceled)) {
+          result.timedOut = first === "timeout";
+          result.isCanceled = first === "cancel";
+        }
+        return result;
+      });
+  }
   for (const method of ["then", "catch", "finally"]) {
     subprocess[method] = (...callbacks) => settled[method](...callbacks);
   }

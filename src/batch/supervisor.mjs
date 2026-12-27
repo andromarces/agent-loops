@@ -17,6 +17,7 @@ import {
   startTimeCache,
 } from "../lib/process-identity.mjs";
 import { logError, logWarn } from "../lib/log.mjs";
+import { ownForceCancel } from "../lib/sigint.mjs";
 import { reserveAdrNumbers } from "./adr-numbers.mjs";
 import { removeEmptyDirectory } from "./audit-store.mjs";
 import { cleanupLoop } from "./cleanup.mjs";
@@ -449,6 +450,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   // The run controller and interruption state exist here, so preflight reads see the run signal.
   const controller = new AbortController();
+  // The second interrupt aborts it, so a Windows step of a command does not delay that interrupt.
+  const forceCancel = ownForceCancel(controller.signal);
   const active = new Map();
   const children = new Map();
   const slots = new Set();
@@ -565,6 +568,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     else if (!hard) {
       hard = true;
       progress("second interrupt: ending the child trees now");
+      forceCancel();
       forward("SIGKILL");
       releaseHard();
     }

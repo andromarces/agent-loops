@@ -31,11 +31,13 @@ vi.mock("execa", async () => {
   };
   const stuck = () => {
     const never = new Promise(() => {});
+    // Kept beside the child, because a caller of `execBounded` can wrap `kill`.
+    state.kill = vi.fn(() => true);
     const child = {
       pid: 4242,
-      kill: vi.fn(() => true),
+      kill: state.kill,
       all: new EventEmitter(),
-      nodeChildProcess: new EventEmitter(),
+      nodeChildProcess: Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }),
       // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
       then: (...callbacks) => never.then(...callbacks),
       catch: (...callbacks) => never.catch(...callbacks),
@@ -57,8 +59,14 @@ vi.mock("execa", async () => {
   };
 });
 
+vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  endWindowsTurn: vi.fn(),
+}));
+
 import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
+import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 
@@ -228,3 +236,59 @@ test("a test command that survives the cancel kill settles as canceled", async (
   state.mode = "quick";
   expect((await runTestCmd({ command: "stuck-command", cwd })).status).toBe("pass");
 }, 30_000);
+
+// Requirement: a test command that ends on its own starts no step, so no helper and no process-table read.
+test("runs no turn end step for a test command that ends on its own", async () => {
+  const cwd = await setup();
+  state.mode = "quick";
+  state.fixedGit = true;
+  const run = await runTestCmd({ command: "stuck-command", cwd, platform: "win32" });
+  expect(run.status).toBe("pass");
+  expect(endWindowsTurn).not.toHaveBeenCalled();
+});
+
+// Requirement: the runtime SIGKILL of a test command follows the step once, and a later cancel stays a cancel.
+test.each([
+  ["timeout", { timeout: true, cancel: false }, "timed-out"],
+  ["cancel", { timeout: false, cancel: true }, "canceled"],
+  ["timeout and a cancel during its step", { timeout: true, cancel: true }, "canceled"],
+])(
+  "kills a Windows test command once, after the step of a %s",
+  async (_name, triggers, status) => {
+    const cwd = await setup();
+    state.fixedGit = true;
+    const step = Promise.withResolvers();
+    endWindowsTurn.mockReset();
+    endWindowsTurn.mockReturnValue(step.promise);
+    const controller = new AbortController();
+    let settled = false;
+    const outcome = runTestCmd({
+      command: "stuck-command",
+      timeoutSeconds: triggers.timeout ? 0.05 : 600,
+      cwd,
+      signal: controller.signal,
+      killGraceMs: 20,
+      platform: "win32",
+    })
+      .then(
+        (run) => run,
+        (error) => error.testRun,
+      )
+      .finally(() => (settled = true));
+    await waitForChild();
+    const { kill } = state;
+    if (!triggers.timeout) controller.abort();
+    await vi.waitFor(() => expect(endWindowsTurn).toHaveBeenCalled());
+    if (triggers.timeout && triggers.cancel) controller.abort();
+    // Past the give-up bound of 20 ms, the call still waits for the step.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(kill).not.toHaveBeenCalled();
+    expect(settled).toBe(false);
+    step.resolve();
+    expect((await outcome).status).toBe(status);
+    expect(kill.mock.calls).toEqual([["SIGKILL"]]);
+    expect(endWindowsTurn).toHaveBeenCalledOnce();
+    expect(endWindowsTurn.mock.calls[0][0]).toMatchObject({ rootPid: 4242, label: "test command" });
+  },
+  30_000,
+);

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter, getEventListeners, once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,12 +7,16 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 
+import { runSetup } from "../../src/batch/worker.mjs";
 import { exec } from "../../src/lib/exec.mjs";
+import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import {
   endWindowsTurn,
   spawnTurnEndHelper,
   trustedMsysInstall,
 } from "../../src/lib/windows-turn-end.mjs";
+import { removePath } from "../fs-helpers.mjs";
+import { createTempRepo } from "../git-helpers.mjs";
 
 const OWNER = process.pid;
 const ROOT = 100;
@@ -396,6 +400,35 @@ test("kills nothing after a stage that answers past the deadline", async () => {
   expect([...helper.calls, ...helper.ended]).toEqual([]);
 });
 
+// Requirement: a forced cancel ends a running step at once, and a late stage then ends nothing.
+test("gives up on a forced signal and kills nothing after a late stage", async () => {
+  const pinned = Promise.withResolvers();
+  onTestFinished(() => pinned.resolve());
+  const helper = fakeHelper();
+  const { pin } = helper;
+  helper.pin = async (pid) => {
+    await pinned.promise;
+    return pin(pid);
+  };
+  const force = new AbortController();
+  const step = run(helper, { forceSignal: force.signal }).then(() => "gave up");
+  await settled(20);
+  force.abort();
+  expect(await Promise.race([step, settled(500)])).toBe("gave up");
+  expect(helper.close).toHaveBeenCalled();
+  pinned.resolve();
+  await settled(20);
+  expect([...helper.calls, ...helper.ended]).toEqual([]);
+  expect(warned()).toEqual([expect.stringContaining("(a forced cancel ended it)")]);
+});
+
+// Requirement: a step that ends leaves no listener on the forced signal, which outlives many steps.
+test("removes its listener of the forced signal", async () => {
+  const force = new AbortController();
+  await run(fakeHelper(), { forceSignal: force.signal });
+  expect(getEventListeners(force.signal, "abort")).toEqual([]);
+});
+
 // Usefulness: every failure must reach the present kill at once, with one line for the operator.
 test.each([
   ["a failed read", { windows: async () => Promise.reject(new Error("read failed")) }, undefined],
@@ -511,4 +544,88 @@ describe.skipIf(process.platform !== "win32")("real Git Bash tree", () => {
     expect(existsSync(other)).toBe(true);
     expect(existsSync(next)).toBe(false);
   });
+});
+
+// The two runtime commands that run the step through `execBounded` (ADR 0367). The release file
+// stays under test control. A shell that survives waits for it, for at most 300 rounds, before
+// its next step.
+describe.skipIf(process.platform !== "win32")("real Git Bash tree of a runtime command", () => {
+  // Usefulness: covers the step for both runtime commands on a real `cmd.exe` tree.
+  test.each([
+    ["test command", "timeout"],
+    ["setup command", "cancel"],
+  ])(
+    "a %s runs no next step of a nested shell after a %s",
+    async (kind, trigger) => {
+      const install = await trustedMsysInstall({ cwd: process.cwd() });
+      const bash = join(install.root, "bin", "bash.exe");
+      const cwd = await createTempRepo();
+      const dir = await mkdtemp(join(tmpdir(), "command-end-"));
+      const [fixture, ready, release, next, other, script] = [
+        "",
+        "ready",
+        "release",
+        "next",
+        "other",
+        "turn.sh",
+      ].map((name) => join(dir, name).replaceAll("\\", "/"));
+      const controller = new AbortController();
+      let settledCall;
+      let bystanderDone;
+      // Runs after a pass, a failed assertion, or a test timeout. A shell that survived leaves its
+      // loop, and both calls settle before the directories go.
+      onTestFinished(async () => {
+        try {
+          await writeFile(release, "");
+        } finally {
+          controller.abort();
+          // A rejected call must not skip the other waits or the restore.
+          await Promise.allSettled([settledCall, bystanderDone]);
+          vi.unstubAllEnvs();
+          await removePath(dir);
+          await removePath(cwd);
+        }
+      }, 60_000);
+      vi.stubEnv("AGENT_LOOP_TEST_SLOTS_ROOT", join(dir, "slots"));
+      vi.stubEnv("AGENT_LOOP_TEST_SLOTS", "1");
+      vi.stubEnv("AGENT_LOOP_TEST_SLOT_HELD", undefined);
+      // Waits until the release file exists or the directory is gone, for at most 300 rounds of 0.2 s.
+      const untilReleased = `for i in {1..300}; do [ -e '${release}' ] || ! [ -d '${fixture}' ] && break; sleep 0.2; done`;
+      await writeFile(
+        script,
+        `bash -c "echo x > '${ready}'; ${untilReleased}; echo x > '${next}'"; true\n`,
+      );
+      // A batch file holds the quoted Git Bash path, so both commands get the same `cmd.exe` text.
+      await writeFile(join(cwd, "turn.cmd"), `@"${bash}" "${script}"\r\n`);
+      const command = ".\\turn.cmd";
+      const timeoutSeconds = trigger === "timeout" ? 10 : 60;
+      const { signal } = controller;
+      settledCall =
+        kind === "test command"
+          ? runTestCmd({ command, cwd, timeoutSeconds, signal }).catch((error) => error.testRun)
+          : runSetup({ command, workTree: cwd, timeoutSeconds, signal });
+      const bystander = spawn(bash, ["-c", `${untilReleased}; sleep 1; echo x > '${other}'`], {
+        stdio: "ignore",
+      });
+      // `close` also follows a failed spawn, and `once` rejects with the error of that spawn.
+      bystanderDone = new Promise((resolve) => bystander.once("close", resolve));
+      await once(bystander, "spawn");
+      for (let round = 0; round < 400 && !existsSync(ready); round += 1) await settled(50);
+      expect(existsSync(ready)).toBe(true);
+      if (trigger === "cancel") controller.abort();
+      const result = await settledCall;
+      const timedOut = trigger === "timeout";
+      expect(result).toMatchObject(
+        kind === "test command"
+          ? { status: timedOut ? "timed-out" : "canceled", exitCode: null, timedOut }
+          : { ok: false, timedOut, isCanceled: !timedOut },
+      );
+      // The bystander writes 1 s after the release, which gives a surviving command time to write.
+      await writeFile(release, "");
+      await bystanderDone;
+      expect(existsSync(other)).toBe(true);
+      expect(existsSync(next)).toBe(false);
+    },
+    45_000,
+  );
 });

@@ -180,6 +180,8 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
         cwd: workTree,
         timeoutMs: timeoutSeconds * 1000,
         signal,
+        windowsEndLabel: "setup command",
+        platform: deps.platform,
         // Execa strips one final newline by default. A secret value that ends in a newline matches
         // the exact-value redaction (ADR 0017) only verbatim, so it stays until redaction runs.
         stripFinalNewline: false,
