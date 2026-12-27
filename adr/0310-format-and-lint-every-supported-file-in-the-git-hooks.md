@@ -11,14 +11,14 @@ Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-li
 
 Partially superseded by [ADR 0369: Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md). The superseded parts are:
 
-- Decision 1's `staged` rule string, and the rule that `pre-commit` formats staged files. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook only checks the format of staged files.
-- The consequence that `vp staged` restores the original state after a failed commit of a partially staged file. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook keeps no backup and writes no file.
+- Decision 1's `staged` rule string, and the rule that `pre-commit` formats staged files. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook checks the format of staged files and formats none.
+- The consequence that `vp staged` restores the original state after a failed commit of a partially staged file. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook keeps no backup stash, and a refused commit needs no rollback.
 
 Every other decision and consequence stays in force.
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0022: Run the dev toolchain and Git hooks through Vite+](0022-vite-plus-toolchain-and-npm-distribution.md). The replaced part is decision 5's JS/TS-only file selection in both hooks and its lint of the pushed range. The rest of decision 5 stays in force: `pre-commit` formats and does not lint, `vp check` is not adopted, and `pre-push` checks formatting repo-wide. The format by `pre-commit` is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): it only checks the format.
+This ADR partially supersedes [ADR 0022: Run the dev toolchain and Git hooks through Vite+](0022-vite-plus-toolchain-and-npm-distribution.md). The replaced part is decision 5's JS/TS-only file selection in both hooks and its lint of the pushed range. The rest of decision 5 stays in force: `pre-commit` formats and does not lint, `vp check` is not adopted, and `pre-push` checks formatting repo-wide. The format by `pre-commit` is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): it checks the format and formats no file.
 
 ## Date
 
@@ -40,11 +40,11 @@ A lint of the changed files from the checkout skips a changed file that is absen
 
 ## Consequences
 
-- `pre-commit` formats staged Markdown, YAML, and JSON. That is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): `pre-commit` only checks their format.
+- `pre-commit` formats staged Markdown, YAML, and JSON. That is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): `pre-commit` checks their format and formats none.
 - A `vite-plus` upgrade that adds a file type extends the hooks with no config change.
 - A commit or push that holds only unsupported files or only deletions passes both file-selecting steps.
 - Oxfmt still skips lockfiles.
-- A commit of a partially staged Markdown, YAML, or JSON file can fail, as it does for JS/TS. It fails when the formatter changes lines next to an unstaged edit. `vp staged` then restores the original state. That is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook writes no file and keeps no backup.
+- A commit of a partially staged Markdown, YAML, or JSON file can fail, as it does for JS/TS. It fails when the formatter changes lines next to an unstaged edit. `vp staged` then restores the original state. That is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the check rewrites no staged file, so a refused commit needs no rollback.
 - Both `pre-push` checks read the checkout. That is superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): all three `pre-push` checks read it. A lint error in a pushed branch that is not checked out is caught by the required CI check and not by the hook.
 
 ## Alternatives

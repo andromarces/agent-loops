@@ -39,7 +39,7 @@ Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-li
 
 Partially superseded by [ADR 0369: Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md). The superseded part is:
 
-- Decision 5's rule that `pre-commit` runs plain `vp staged` and formats staged files. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook runs `vp staged --no-stash`, which only checks the format.
+- Decision 5's rule that `pre-commit` runs plain `vp staged` and formats staged files. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook runs `vp staged --no-stash`, which checks the format and formats no file.
 
 Every other decision and consequence stays in force.
 

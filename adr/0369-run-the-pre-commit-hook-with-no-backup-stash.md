@@ -29,9 +29,9 @@ The work trees of one repository share one Git stash. `vp staged` stores a backu
 
 ## Decision
 
-1. **No backup.** `pre-commit` runs `pnpm exec vp staged --no-stash`.
-2. **Check only.** The `staged` rule in `vite.config.mjs` is `"*": "vp fmt --check --no-error-on-unmatched-pattern"`. The hook writes no file and changes no index entry.
-3. **No stash compare in the batch runtime.** The batch parent reads the stash list after a batch, by the rule in `docs/orchestrator/batch-runs.md`. The runtime records and compares no stash entry.
+1. **No backup stash.** `pre-commit` runs `pnpm exec vp staged --no-stash`.
+2. **Check only.** The `staged` rule in `vite.config.mjs` is `"*": "vp fmt --check --no-error-on-unmatched-pattern"`. The check rewrites no staged file, so a refused commit needs no rollback. For a partly staged file, the runner writes a patch under the Git directory. The work tree file holds the staged bytes during the check, and the runner restores its bytes after the check.
+3. **No stash compare in the batch runtime.** The batch parent reads the stash list after a batch, by the rule in `docs/orchestrator/batch-runs.md`. The runtime records and compares no stash entry. The parent drops no stash entry.
 
 ## Consequences
 
@@ -48,6 +48,7 @@ The work trees of one repository share one Git stash. `vp staged` stores a backu
 3. **A format hook with its own rollback**: not taken. It adds a script that must restore the work tree and the index.
 4. **A lock around `vp staged`**: not taken. It adds a script and a lock, and every other writer of the stash stays outside it.
 5. **A stash compare in the batch runtime**: not taken. It reports the loss after the loop, adds runtime code and report fields, and prevents nothing.
+6. **A drop by the parent after user approval, with a restore by `git stash store`**: rejected. A drop by stash index can remove another entry, even after a new list.
 
 ## Authors
 

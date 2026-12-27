@@ -30,9 +30,9 @@ Vite+ (`vite-plus`), which needs the Node range in [Requirements](install.md#req
 The `pre-commit` hook runs `vp staged --no-stash`, which needs Node 24.11.0 or
 later, and Git 2.32.0 or later. It writes no Git stash entry
 ([ADR 0369](https://github.com/andromarces/agent-loops/blob/main/adr/0369-run-the-pre-commit-hook-with-no-backup-stash.md)).
-It only checks the format of the staged files. For a refused commit, run
-`pnpm exec vp fmt <file>`, stage the file, and commit again. A stopped hook can
-leave unstaged edits only in `lint-staged/<id>/unstaged.patch` under the
+It checks the format of the staged files and formats none. For a refused commit,
+run `pnpm exec vp fmt <file>`, stage the file, and commit again. A stopped hook
+can leave unstaged edits only in `lint-staged/<id>/unstaged.patch` under the
 directory that `git rev-parse --git-dir` prints. At the top of the work tree,
 run `git apply -v --whitespace=nowarn --recount <patch>` to restore them.
 
