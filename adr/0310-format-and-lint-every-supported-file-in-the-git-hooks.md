@@ -12,7 +12,7 @@ Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-li
 Partially superseded by [ADR 0369: Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md). The superseded parts are:
 
 - Decision 1's `staged` rule string, and the rule that `pre-commit` formats staged files. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook checks the format of staged files and formats none.
-- The consequence that `vp staged` restores the original state after a failed commit of a partially staged file. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook keeps no backup stash, and a refused commit needs no rollback.
+- The consequence about a failed commit of a partially staged file, and the restore after it. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook keeps no backup stash, and the check rewrites no file.
 
 Every other decision and consequence stays in force.
 
@@ -44,7 +44,7 @@ A lint of the changed files from the checkout skips a changed file that is absen
 - A `vite-plus` upgrade that adds a file type extends the hooks with no config change.
 - A commit or push that holds only unsupported files or only deletions passes both file-selecting steps.
 - Oxfmt still skips lockfiles.
-- A commit of a partially staged Markdown, YAML, or JSON file can fail, as it does for JS/TS. It fails when the formatter changes lines next to an unstaged edit. `vp staged` then restores the original state. That is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the check rewrites no staged file, so a refused commit needs no rollback.
+- A commit of a partially staged Markdown, YAML, or JSON file can fail, as it does for JS/TS. It fails when the formatter changes lines next to an unstaged edit. `vp staged` then restores the original state. This consequence is superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the check rewrites no staged file, so a refused commit needs no rollback.
 - Both `pre-push` checks read the checkout. That is superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): all three `pre-push` checks read it. A lint error in a pushed branch that is not checked out is caught by the required CI check and not by the hook.
 
 ## Alternatives

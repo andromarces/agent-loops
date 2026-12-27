@@ -128,8 +128,8 @@ echo "stash writes: $(cat "$STASH_LOG" 2>/dev/null | wc -l | tr -d ' ')"
 `;
 
 // Process: the hook runs under `git commit`, so one shell run makes every commit.
-// Usefulness: a commit writes no shared stash and changes no file on refusal; no other commits.
-test("the pre-commit hook writes no stash entry and a refused commit changes no file", async () => {
+// Usefulness: the hook writes no shared stash, and three refusals change no file; no other commits.
+test("the pre-commit hook writes no stash entry and three refused commits change no file", async () => {
   const root = await createTempRepo();
   dirs.push(root);
   const script = async (file, ...lines) => {
