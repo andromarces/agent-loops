@@ -410,6 +410,49 @@ export function taskIdentityDigest(loop) {
 }
 
 /**
+ * Whether the loop checkpoint proves that its current task differs from the task of the recorded
+ * attempt (ADR 0381). A stored replacement mark or a recorded attempt digest proves the change.
+ * A missing digest and a missing mark fail closed.
+ */
+export function taskWasReplaced(loop) {
+  if (loop?.taskReplacementStopped === true) return true;
+  const recorded = loop?.workerRefusalTaskDigest ?? null;
+  const current = taskIdentityDigest(loop);
+  return recorded !== null && current !== null && recorded !== current;
+}
+
+/**
+ * Chooses the worker model for a replaced task after its stops and at admission (ADR 0381).
+ * cause is "worker-refusal", "no-route", or "another". fallback is "usable", "unusable", or
+ * "refused". reviewOnly ignores worker model refusals and returns the transcript model.
+ * Returns { model, fallback, failure } with failure null, "aborted", or "worker-model-refused".
+ * A null model is valid for the CLI default when failure is null.
+ */
+export function replacementWorkerModel({
+  cause,
+  fallback,
+  fallbackModel,
+  transcriptModel,
+  transcriptModelRefused,
+  reviewOnly = false,
+}) {
+  if (reviewOnly) return { model: transcriptModel, fallback: false, failure: null };
+  const usableFallback = fallback === "usable" ? fallbackModel : null;
+  if (cause === "worker-refusal") {
+    return usableFallback !== null
+      ? { model: usableFallback, fallback: true, failure: null }
+      : { model: null, fallback: false, failure: "worker-model-refused" };
+  }
+  if (cause === "no-route" && usableFallback !== null) {
+    return { model: usableFallback, fallback: true, failure: null };
+  }
+  if (transcriptModelRefused) {
+    return { model: null, fallback: false, failure: "aborted" };
+  }
+  return { model: transcriptModel, fallback: false, failure: null };
+}
+
+/**
  * The line of a resumed attempt that keeps the uncommitted edits of a refused worker turn.
  */
 export const WORKER_REFUSAL_UNCOMMITTED_RULE =

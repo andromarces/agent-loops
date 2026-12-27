@@ -10,6 +10,8 @@ Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the s
 
 Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 2's rule that a `provider.quota` reply keeps its present class, decision 3's rule that other `turns` entries stay unchanged, decision 4 as it limits the interactive `set-model` exception, and decision 5's rule that a reviewer result and every other result keep their exact bytes, for a result with `quotaExhausted`. A `provider.quota` reply still gets no `transient` and no `refusedModel`. Decision 4's `--continue-from` rules, the batch rules, and every other decision, consequence, and alternative stay in force.
 
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 7's no-route fallback rule and failed result, for a replaced task only. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

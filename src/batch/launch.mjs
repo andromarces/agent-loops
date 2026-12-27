@@ -14,13 +14,14 @@ import { loopSegment } from "./items.mjs";
 import { isSetupRetry, loopHoldsNoClaim, progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
-import { readTranscript } from "./steps.mjs";
+import { readTranscript, transcriptAbortFromData, transcriptExitFromData } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
 import { acquireClaim, batchPaths, readClaim, readLoop, releaseOwnClaim } from "./store.mjs";
 import {
   childArguments,
   childPr,
   compareHeadFallback,
+  replacementWorkerModel,
   runSetup,
   selectionFromTranscriptData,
   setupFailureLine,
@@ -28,6 +29,7 @@ import {
   spawnHeadless,
   taskIdentityDigest,
   taskTextFor,
+  taskWasReplaced,
   uncommittedWorkerNote,
 } from "./worker.mjs";
 
@@ -435,7 +437,8 @@ export function createLoopLauncher({
       return null;
     }
     loop = { ...loop, task, workTree };
-    const continuation = loop.decisionAnswer != null;
+    let continuation = loop.decisionAnswer != null;
+    let transcriptRead = null;
     let freshRecovery = { continueFrom: null, pr: null };
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
@@ -453,6 +456,20 @@ export function createLoopLauncher({
           preserveStopped: true,
         });
         return null;
+      }
+      if (!continuation && loop.attempts > 0 && taskWasReplaced(loop)) {
+        transcriptRead = await readTranscript(loop.transcript, deps.readTranscript);
+        if (transcriptRead.ok && transcriptRead.data !== null) {
+          const exit = transcriptExitFromData(transcriptRead.data);
+          if (
+            exit.ok &&
+            exit.proven &&
+            exit.exitCode === 1 &&
+            transcriptAbortFromData(transcriptRead.data, 1) !== null
+          ) {
+            continuation = true;
+          }
+        }
       }
       if (!continuation) {
         const decision = await reconcile({
@@ -900,6 +917,39 @@ export function createLoopLauncher({
       await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, former);
       return false;
     }
+    const replacement = resume.workerReplacement;
+    let replacementAdmitted = null;
+    if (replacement) {
+      const fallback =
+        replacement.fallbackModel === null
+          ? "unusable"
+          : isWorkerModelRefused(replacement.fallbackModel)
+            ? "refused"
+            : "usable";
+      const choice = replacementWorkerModel({
+        cause: replacement.cause,
+        fallback,
+        fallbackModel: replacement.fallbackModel,
+        transcriptModel: replacement.transcriptModel,
+        transcriptModelRefused: isWorkerModelRefused(replacement.transcriptModel),
+        reviewOnly,
+      });
+      if (choice.failure === null) {
+        workerModel = choice.model;
+        replacementAdmitted = choice;
+      } else {
+        await writeFormer();
+        if (loops.get(issue)?.status === "stopped") return false;
+        await finishFailure(issue, loops.get(issue) ?? loop, replacement.failureReason, {
+          stepsUsed: replacement.stepsUsed,
+          remainingSteps: replacement.remainingSteps,
+          transcript: replacement.transcript,
+          detail: replacement.failureDetail,
+          preserveStopped: true,
+        });
+        return false;
+      }
+    }
     // A worker fallback that continueLoop selected can be refused by another loop, also during the
     // control flush above. At this decision point, after the last stop check, it keeps the failed
     // outcome of a loop with no usable fallback and starts nothing. A pending stop or control keeps
@@ -1002,6 +1052,11 @@ export function createLoopLauncher({
       ...(fallbackReviewerUsed ? { fallbackUsed: true, fallbackReviewer: selectedReviewer } : {}),
       ...(fallbackWorker ? { fallbackWorkerUsed: true, fallbackWorkerModel: workerModel } : {}),
     });
+    if (replacementAdmitted !== null && !reviewOnly) {
+      const modelKind = replacementAdmitted.fallback ? "fallback worker model" : "worker model";
+      const label = workerModelLabel(workerModel);
+      progress(`issue ${issue}: replacement task; continuing with the ${modelKind} ${label}`);
+    }
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);
     const settleToken = Symbol("settle");
     currentSettle.set(issue, settleToken);

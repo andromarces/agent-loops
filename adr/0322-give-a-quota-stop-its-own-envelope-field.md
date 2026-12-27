@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced part is the consequence that a quota stop keeps the failed loop, for a replaced task only. Every other part stays in force.
 
 ## Supersedes
 

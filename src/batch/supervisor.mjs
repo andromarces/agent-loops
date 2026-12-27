@@ -95,8 +95,10 @@ import {
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
 import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
 import {
+  replacementWorkerModel,
   selectionFromTranscriptData,
   taskIdentityDigest,
+  taskWasReplaced,
   uncommittedWorkerNote,
 } from "./worker.mjs";
 import {
@@ -463,7 +465,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const remaining = new Set();
   const controlIntent = new Map();
   const launching = new Set();
-  const fallbackLaunched = new Set();
+  const fallbackLaunched = new Map();
   // The primary and fallback worker models of the batch. Refused entries name the configured
   // worker model of a transcript, with null for the CLI default; the manifest keeps the set so
   // resume keeps it.
@@ -497,6 +499,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       applyWorkerModelRefusal(value, refusedModel, workerKind),
     );
     manifest = updated.manifest;
+  };
+  // The refused and configured worker model of an accounted final refusal, or null (ADR 0274).
+  const accountedWorkerRefusal = (loop, data, steps) => {
+    const refusedWorkerModel = workerRefusedModelFromData(data);
+    if (refusedWorkerModel === null || !steps.ok) return null;
+    if (transcriptSegmentCount(data) !== loop?.attempts) return null;
+    return { refusedWorkerModel, configuredModel: configuredWorkerModelFromData(data) };
+  };
+  // Records an accounted worker refusal before a live settlement returns (ADR 0381).
+  const recordLiveWorkerRefusal = async (loop, transcript, steps) => {
+    if (loop === null || transcript === null) return;
+    const accounted = accountedWorkerRefusal(loop, transcript.ok ? transcript.data : null, steps);
+    if (accounted === null) return;
+    await recordWorkerModelRefusal(accounted.configuredModel);
   };
   const workerFallbackFor = (refusedModel) => {
     if (batchFallbackWorkerModel === null) return null;
@@ -1786,11 +1802,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
   };
 
+  // The fallback reservation belongs to the attempt task (ADR 0381).
+  const fallbackReservation = (loop) => `${taskIdentityDigest(loop) ?? ""}:${loop.attempts ?? 0}`;
   // The fallback reviewer for one aborted loop, or null. Only the stored refusal class of the last
-  // reviewer turn selects it, and one loop uses its fallback once.
+  // reviewer turn selects it, and one task uses its fallback once.
   const refusalFallbackFor = (issue, loop, transcript) => {
     if (prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined) return null;
-    if (loop.fallbackUsed === true || fallbackLaunched.has(issue)) return null;
+    if (loop.fallbackUsed === true) return null;
+    if (fallbackLaunched.get(issue) === fallbackReservation(loop)) return null;
     return reviewerRefusalFromData(transcript.ok ? transcript.data : null) === "provider-safety"
       ? prepared.fallbackReviewer
       : null;
@@ -1851,6 +1870,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         report,
         prUndeclared: recordedUndeclared(prUndeclared, loop),
         ...(pr === undefined ? {} : { pr }),
+        ...(taskWasReplaced(loop)
+          ? {
+              stoppedContinuation: {
+                taskDigest: taskIdentityDigest(loop),
+                mainWorkTreeAnswered: false,
+              },
+            }
+          : {}),
       },
       preserveStopped,
     });
@@ -1869,6 +1896,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
+    await recordLiveWorkerRefusal(loop, transcript, steps);
     let declared = { declaredPr: loop.pr, prUndeclared: loop.prUndeclared ?? null };
     try {
       declared = pullRequestOf(loop, transcript);
@@ -1920,10 +1948,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       return;
     }
     const abort = transcriptAbortFromData(transcript.ok ? transcript.data : null, exitCode ?? null);
+    // Only a proven former abort lets the replaced task continue instead (ADR 0381).
+    if (abort !== null && taskWasReplaced(loop)) {
+      await continueLoop(issue, loop);
+      return;
+    }
     if (abort) {
       const fallback = refusalFallbackFor(issue, loop, transcript);
       if (fallback !== null) {
-        fallbackLaunched.add(issue);
+        fallbackLaunched.set(issue, fallbackReservation(loop));
         progress(`issue ${issue}: reviewer refusal; continuing with the fallback reviewer`);
         await continueLoop(issue, loop, { fallbackReviewer: fallback });
         return;
@@ -1944,8 +1977,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         const configuredModel = configuredWorkerModelFromData(
           transcript.ok ? transcript.data : null,
         );
-        // The refused model is recorded before the owner stop or the fallback (ADR 0282).
-        await recordWorkerModelRefusal(configuredModel);
         const changed = mainWorkTreeChangedFromData(
           transcript.ok ? transcript.data : null,
           exitCode ?? null,
@@ -2068,6 +2099,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   attempts: loop.attempts,
                 });
           const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
+          await recordLiveWorkerRefusal(loop, transcript, steps);
           // Each branch records the pull request of the ended attempt.
           const ended = loop === null ? {} : endedPullRequest(loop, transcript);
           const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
@@ -2335,15 +2367,29 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
-    // The stored continuation acts only for the task that it was stored for (ADR 0371).
+    // The stored continuation acts only for the task that it was stored for (ADR 0371, ADR 0381).
     const stored = initial.stoppedContinuation ?? null;
-    const storedContinuation =
+    const storedForTask =
       stored !== null && stored.taskDigest === taskIdentityDigest(initial) ? stored : null;
+    const replaced = taskWasReplaced(initial);
+    const storedContinuation =
+      storedForTask === null
+        ? null
+        : replaced
+          ? storedForTask.mainWorkTreeAnswered === true ||
+            storedForTask.mainWorkTreeAnswered === false
+            ? {
+                taskDigest: storedForTask.taskDigest,
+                mainWorkTreeAnswered: storedForTask.mainWorkTreeAnswered,
+              }
+            : null
+          : storedForTask;
     fallbackReviewer =
       fallbackReviewer ??
       (storedContinuation?.reviewerFallback === true ? (prepared.fallbackReviewer ?? null) : null);
     const transcript = await readLoopTranscript(loop.transcript);
     const transcriptData = transcript.ok ? transcript.data : null;
+    const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
       const extra = { prUndeclared: loop.prUndeclared ?? null };
       // Only a running checkpoint ends an attempt here. Any other checkpoint keeps its stored
@@ -2421,6 +2467,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // The fallback this loop selected, kept in memory only, so a launch can stop when another
     // loop refuses it before the final store read.
     let workerFallbackSelection = null;
+    let workerReplacement = null;
     let workerRefusalFallback = false;
     let stoppedContinuation = null;
     if (recordedExit.ok && recordedExit.proven && [1, 2].includes(recordedExit.exitCode)) {
@@ -2428,24 +2475,35 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         recordedExit.exitCode === 1
           ? transcriptAbortFromData(transcriptData, recordedExit.exitCode)
           : null;
+      const replacedAbort = abort !== null && taskWasReplaced(loop);
       // A relaunch that this batch selected from the stored refusal continues, and every other
-      // exit 1 or 2 records its failure.
+      // exit 1 or 2 records its failure. A replaced task uses no stored fallback (ADR 0381).
       const selectedReviewerFallback =
+        !replacedAbort &&
         fallbackReviewer !== null &&
         abort !== null &&
         reviewerRefusalFromData(transcriptData) === "provider-safety";
-      const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
+      const accountedRefusal =
+        abort === null ? null : accountedWorkerRefusal(loop, transcriptData, steps);
+      const refusedWorkerModel =
+        abort === null
+          ? null
+          : (accountedRefusal?.refusedWorkerModel ?? workerRefusedModelFromData(transcriptData));
       const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
       // This path keeps the attempt-accounting guard of the refusal (ADR 0274 decision 8).
-      const refusalAccounted =
-        refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts;
+      const refusalAccounted = accountedRefusal !== null;
       const configuredModel =
         refusedWorkerModel === null ? null : configuredWorkerModelFromData(transcriptData);
       // The refused model is recorded before the owner stop or the fallback (ADR 0282).
       if (refusalAccounted) await recordWorkerModelRefusal(configuredModel);
-      // The no-route fallback keeps its present behavior, including its own main work tree check.
+      const noRouteAccounted =
+        abort !== null &&
+        steps.ok &&
+        transcriptSegments === loop.attempts &&
+        workerNoRouteFromData(transcriptData);
+      // A replaced task applies its model rule after the stops (ADR 0381).
       const noRouteFallback =
-        abort !== null && steps.ok && transcriptSegments === loop.attempts
+        !replacedAbort && noRouteAccounted
           ? workerNoRouteFallback(transcriptData, recordedExit.exitCode)
           : null;
       const changed =
@@ -2462,7 +2520,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const answersThisStop =
         accounted &&
         (storedContinuation?.mainWorkTreeAnswered === true ||
-          (await answeredMainWorkTreeChange(loop)));
+          ((!replaced || storedContinuation?.mainWorkTreeAnswered === false) &&
+            (await answeredMainWorkTreeChange(loop))));
       const ready = accounted ? await workTreeReadyForOwnerDecision(loop) : false;
       // The owner answered the main work tree change decision and both conditions hold, so the
       // recorded abort continues on the same transcript and the same continuation path as the
@@ -2476,11 +2535,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               ...(resumedMainWorkTree ? { mainWorkTreeAnswered: true } : {}),
             }
           : null;
-      const workerFallback = refusalAccounted ? workerFallbackFor(configuredModel) : null;
+      const workerFallback =
+        !replacedAbort && refusalAccounted ? workerFallbackFor(configuredModel) : null;
       // One shared rule with the live finish: a reported main work tree change takes the owner
       // stop before the fallback, with or without a usable fallback (ADR 0246, ADR 0282).
       const step =
-        refusedWorkerModel === null
+        replacedAbort || refusedWorkerModel === null
           ? null
           : await workerRefusalStep({
               changed,
@@ -2520,7 +2580,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           remainingSteps,
           transcript,
         };
-      } else if (refusedWorkerModel !== null) {
+      } else if (!replacedAbort && refusedWorkerModel !== null) {
         if (step === "fallback") {
           loop = await keepWorkerRefusalEdits(issue, loop);
           attemptWorkerFallback = workerFallback;
@@ -2548,27 +2608,31 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       const selectedFallback = selectedReviewerFallback || attemptWorkerFallback !== null;
       if (abort && !selectedFallback && !resumedMainWorkTree) {
-        const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
-          stepsUsed,
-          remainingSteps,
-          changed,
-          ready,
-          accounted,
-          transcript,
-          pr: declared.declaredPr,
-          prUndeclared: declared.prUndeclared,
-        });
-        if (stopped) return;
-        await finishFailure(issue, loop, "aborted", {
-          stepsUsed,
-          remainingSteps,
-          transcript,
-          detail: abortDetail(abort.reason),
-          preserveStopped: true,
-        });
-        return;
+        // A replaced task continues without the former abort stop or failure. A reported main
+        // work tree change still runs its stop first (ADR 0246, ADR 0381).
+        if (!replacedAbort || changed !== null) {
+          const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
+            stepsUsed,
+            remainingSteps,
+            changed,
+            ready,
+            accounted,
+            transcript,
+            pr: declared.declaredPr,
+            prUndeclared: declared.prUndeclared,
+          });
+          if (stopped) return;
+          await finishFailure(issue, loop, "aborted", {
+            stepsUsed,
+            remainingSteps,
+            transcript,
+            detail: abortDetail(abort.reason),
+            preserveStopped: true,
+          });
+          return;
+        }
       }
-      if (!selectedFallback && !resumedMainWorkTree) {
+      if (!selectedFallback && !resumedMainWorkTree && !replacedAbort) {
         await finishFailure(issue, loop, `exit-${recordedExit.exitCode}`, {
           stepsUsed,
           remainingSteps,
@@ -2576,6 +2640,59 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           preserveStopped: true,
         });
         return;
+      }
+      if (replacedAbort) {
+        const cause =
+          refusalAccounted && refusedWorkerModel !== null
+            ? "worker-refusal"
+            : noRouteAccounted
+              ? "no-route"
+              : "another";
+        const fallbackCandidate =
+          cause === "worker-refusal"
+            ? workerFallbackFor(configuredModel)
+            : cause === "no-route"
+              ? workerFallbackFor(configuredWorkerModelFromData(transcriptData))
+              : null;
+        const fallback = fallbackCandidate === null ? "unusable" : "usable";
+        const transcriptModel = transcriptSelection.workerModel;
+        const choice = replacementWorkerModel({
+          cause,
+          fallback,
+          fallbackModel: fallbackCandidate,
+          transcriptModel,
+          transcriptModelRefused: isWorkerModelRefused(transcriptModel),
+          reviewOnly: loop.mode === "review-only",
+        });
+        const failureReason =
+          cause === "worker-refusal" ? workerModelRefusedReason(configuredModel) : "aborted";
+        const failureDetail =
+          cause === "worker-refusal" ? failureReason : abortDetail(abort.reason);
+        if (choice.failure !== null) {
+          await finishFailure(issue, loop, failureReason, {
+            stepsUsed,
+            remainingSteps,
+            transcript,
+            detail: failureDetail,
+            preserveStopped: true,
+          });
+          return;
+        }
+        if (choice.fallback && cause === "worker-refusal") {
+          loop = await keepWorkerRefusalEdits(issue, loop);
+          workerRefusalFallback = true;
+        }
+        if (choice.fallback) attemptWorkerFallback = choice.model;
+        workerReplacement = {
+          cause,
+          fallbackModel: choice.fallback ? choice.model : null,
+          transcriptModel,
+          failureReason,
+          failureDetail,
+          stepsUsed,
+          remainingSteps,
+          transcript,
+        };
       }
     }
     if (!steps.ok) {
@@ -2662,13 +2779,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") return;
-    const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
-    // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
-    // resume never returns the prompt to the reviewer that refused.
+    const launchLoop = loops.get(issue) ?? loop;
+    // A reserved fallback acts only for the attempt task. A fallback that an attempt used stays
+    // selected (ADR 0381).
+    const reservedReviewer = taskWasReplaced(launchLoop) ? null : fallbackReviewer;
     const attemptReviewer =
-      fallbackReviewer ??
+      reservedReviewer ??
       transcriptSelection.reviewer ??
-      (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
+      (launchLoop.fallbackUsed === true ? (launchLoop.fallbackReviewer ?? null) : null);
     const workerModel = attemptWorkerFallback ?? transcriptSelection.workerModel;
     await launcher.launchIssue(issue, {
       recovery: {
@@ -2679,6 +2797,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(workerNote === null ? {} : { workerNote }),
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
+        ...(workerReplacement === null ? {} : { workerReplacement }),
         ...(claimChecked ? { keptEditsClaim: true } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
