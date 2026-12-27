@@ -609,31 +609,44 @@ test("an abandon answer on the rate-limit stop ends the loop without another que
     spawn: failed.spawn,
     installSignal: false,
   };
-  await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
-  const mainLoop = await readLoop(runsRoot, prepared.id, 1);
-  await answerDecision({
-    runsRoot,
-    batchId: prepared.id,
-    decisionId: mainLoop.decision,
-    option: "resume",
-  });
-  await runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh: fakeGh(), deps });
-  const rateLoop = await readLoop(runsRoot, prepared.id, 1);
-  expect(rateLoop.reason).toBe("worker-rate-limited");
-  await answerDecision({
-    runsRoot,
-    batchId: prepared.id,
-    decisionId: rateLoop.decision,
-    option: "abandon",
-  });
-  const ended = await runBatch({
-    prepared: { ...prepared, resume: true },
-    runsRoot,
-    gh: fakeGh(),
-    deps,
-  });
-  expect(ended.summary.loops[0].status).toBe("failed");
-  expect(failed.calls).toHaveLength(1);
+  const progress = captureProgress();
+  const rateLimitLines = () => progress.lines.filter((line) => line.includes("rate limited until"));
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+    expect(rateLimitLines()).toHaveLength(0);
+    const mainLoop = await readLoop(runsRoot, prepared.id, 1);
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: mainLoop.decision,
+      option: "resume",
+    });
+    await runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh: fakeGh(), deps });
+    expect(rateLimitLines()).toHaveLength(1);
+    expect(rateLimitLines()[0]).toContain("stopping as needs-owner (worker-rate-limited)");
+    const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+    expect(rateLoop.reason).toBe("worker-rate-limited");
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: rateLoop.decision,
+      option: "abandon",
+    });
+    const ended = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps,
+    });
+    expect(ended.summary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "owner-abandoned",
+    });
+    expect(rateLimitLines()).toHaveLength(1);
+    expect(failed.calls).toHaveLength(1);
+  } finally {
+    progress.restore();
+  }
 });
 
 // Usefulness: verifies an interrupted launch keeps the main work tree answer through a rate limit.
@@ -698,9 +711,8 @@ test("a rate-limit fallback blocked at admission keeps the main work tree answer
     expect(rateLoop.stoppedContinuation).toMatchObject({ mainWorkTreeAnswered: true });
     expect(resumed.calls).toHaveLength(0);
     const actions = progress.lines.filter((line) => line.includes("rate limited until"));
-    expect(actions).toHaveLength(2);
-    expect(actions[0]).toContain("main-work-tree-changed");
-    expect(actions[1]).toContain("worker-rate-limited");
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toContain("worker-rate-limited");
     await answerDecision({
       runsRoot,
       batchId: prepared.id,
@@ -719,14 +731,17 @@ test("a rate-limit fallback blocked at admission keeps the main work tree answer
       valueAfter(failed.calls[0].args, "--transcript"),
     );
     expect(continued.summary.loops[0].status).toBe("succeeded");
+    const allActions = progress.lines.filter((line) => line.includes("rate limited until"));
+    expect(allActions).toHaveLength(2);
+    expect(allActions[1]).toContain("continuing with the worker model p/m1");
   } finally {
     progress.restore();
   }
 });
 
-// Usefulness: verifies a rate-limit answer survives a held session stop before the child starts.
-// Not redundant: the held session question follows the rate-limit answer in the same attempt.
-test("a rate-limit answer survives a held session stop before launch", async () => {
+// Usefulness: verifies a rate-limit answer survives repeated held session stops without repeat lines.
+// Not redundant: the same holder remains across two resumed attempts before the child starts.
+test("a rate-limit answer survives repeated held session stops without a repeat line", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     loops: 1,
@@ -757,44 +772,60 @@ test("a rate-limit answer survives a held session stop before launch", async () 
     installSignal: false,
     readProcessCommands: async () => [],
   };
-  await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
-  const rateLoop = await readLoop(runsRoot, prepared.id, 1);
-  expect(rateLoop.reason).toBe("worker-rate-limited");
-  await answerDecision({
-    runsRoot,
-    batchId: prepared.id,
-    decisionId: rateLoop.decision,
-    option: "resume",
-  });
-  const held = await runBatch({
-    prepared: { ...prepared, resume: true },
-    runsRoot,
-    gh: fakeGh(),
-    deps: { ...deps, readProcessCommands: liveHolder },
-  });
-  expect(held.summary.loops[0]).toMatchObject({ status: "needs-owner" });
-  expect(held.summary.loops[0].reason).toBe("process 4242 holds a role session of this loop");
-  expect(resumed.calls).toHaveLength(0);
-  const heldLoop = await readLoop(runsRoot, prepared.id, 1);
-  expect(heldLoop.decision).not.toBe(rateLoop.decision);
-  await answerDecision({
-    runsRoot,
-    batchId: prepared.id,
-    decisionId: heldLoop.decision,
-    option: "resume",
-  });
-  const continued = await runBatch({
-    prepared: { ...prepared, resume: true },
-    runsRoot,
-    gh: fakeGh(),
-    deps,
-  });
-  expect(resumed.calls).toHaveLength(1);
-  expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m1");
-  expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
-    valueAfter(failed.calls[0].args, "--transcript"),
-  );
-  expect(continued.summary.loops[0].status).toBe("succeeded");
+  const progress = captureProgress();
+  const rateLimitLines = () => progress.lines.filter((line) => line.includes("rate limited until"));
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+    expect(rateLimitLines()).toHaveLength(1);
+    expect(rateLimitLines()[0]).toContain("stopping as needs-owner (worker-rate-limited)");
+    const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+    expect(rateLoop.reason).toBe("worker-rate-limited");
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: rateLoop.decision,
+      option: "resume",
+    });
+    for (const prior of [rateLoop.decision, null]) {
+      const held = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: { ...deps, readProcessCommands: liveHolder },
+      });
+      expect(held.summary.loops[0]).toMatchObject({
+        status: "needs-owner",
+        reason: "process 4242 holds a role session of this loop",
+      });
+      expect(resumed.calls).toHaveLength(0);
+      expect(rateLimitLines()).toHaveLength(1);
+      const heldLoop = await readLoop(runsRoot, prepared.id, 1);
+      if (prior !== null) expect(heldLoop.decision).not.toBe(prior);
+      await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId: heldLoop.decision,
+        option: "resume",
+      });
+    }
+    const continued = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps,
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
+      valueAfter(failed.calls[0].args, "--transcript"),
+    );
+    expect(continued.summary.loops[0].status).toBe("succeeded");
+    expect(rateLimitLines()).toHaveLength(2);
+    expect(rateLimitLines()[1]).toContain("continuing with the worker model p/m1");
+    expect(rateLimitLines().some((line) => line.includes("process 4242"))).toBe(false);
+  } finally {
+    progress.restore();
+  }
 });
 
 // Usefulness: verifies a new attempt with a new main work tree change asks that question again.
@@ -919,6 +950,9 @@ test("an interrupted fallback launch reports one line for the same stop action",
       },
     });
     expect(resumed.calls).toHaveLength(0);
+    const continuationLines = () =>
+      progress.lines.filter((line) => line.includes("continuing with"));
+    expect(continuationLines()).toHaveLength(0);
     const second = await runBatch({
       prepared: { ...prepared, resume: true },
       runsRoot,
@@ -927,10 +961,184 @@ test("an interrupted fallback launch reports one line for the same stop action",
     });
     expect(resumed.calls).toHaveLength(1);
     expect(second.summary.loops[0].status).toBe("succeeded");
-    const fallbackLines = progress.lines.filter((line) =>
+    const fallbackLines = continuationLines().filter((line) =>
       line.includes("continuing with the fallback worker model p/m2"),
     );
     expect(fallbackLines).toHaveLength(1);
+  } finally {
+    progress.restore();
+  }
+});
+
+// Usefulness: verifies an interrupted configured-model continuation prints no line before spawn.
+// Not redundant: the fallback continuation has a separate model line and path.
+test("an interrupted configured-model launch prints no continuation line before spawn", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    abort: "worker rate limited",
+    pr: 42,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const spawn = (options) =>
+    failed.calls.length === 0 ? failed.spawn(options) : resumed.spawn(options);
+  const progress = captureProgress();
+  const deps = {
+    ...fakeGitDeps,
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+  };
+  const continuationLines = () => progress.lines.filter((line) => line.includes("continuing with"));
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+    const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+    expect(rateLoop.reason).toBe("worker-rate-limited");
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: rateLoop.decision,
+      option: "resume",
+    });
+    const controller = new AbortController();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...deps,
+        signal: controller.signal,
+        reconcileLoop: async () => {
+          controller.abort();
+          return { status: "resume", reason: null, pr: 42 };
+        },
+      },
+    });
+    expect(resumed.calls).toHaveLength(0);
+    expect(continuationLines()).toHaveLength(0);
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps,
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(second.summary.loops[0].status).toBe("succeeded");
+    expect(continuationLines()).toHaveLength(1);
+    expect(continuationLines()[0]).toContain("continuing with the worker model p/m1");
+  } finally {
+    progress.restore();
+  }
+});
+
+// Usefulness: verifies a blocked fallback line appears once when the fallback later becomes usable.
+// Not redundant: the stale mark suppressed the actual spawn line after a later reset.
+test("a blocked fallback that later becomes usable prints its actual launch line", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    rateLimitMainWorkTreeChanged: [".mcp.json"],
+    abort: "worker rate limited",
+    pr: 42,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const spawn = (options) =>
+    failed.calls.length === 0 ? failed.spawn(options) : resumed.spawn(options);
+  const FALLBACK_RESET = "2026-12-28T00:00:00.000Z";
+  let now = Date.parse("2026-12-27T12:00:00.000Z");
+  const deps = {
+    ...fakeGitDeps,
+    git: rateLimitGitReads(),
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+    wallNow: () => now,
+  };
+  const progress = captureProgress();
+  const rateLimitLines = () => progress.lines.filter((line) => line.includes("rate limited until"));
+  const continuationLines = () => progress.lines.filter((line) => line.includes("continuing with"));
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+    const mainLoop = await readLoop(runsRoot, prepared.id, 1);
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: mainLoop.decision,
+      option: "resume",
+    });
+    const controller = new AbortController();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...deps,
+        signal: controller.signal,
+        reconcileLoop: async () => {
+          controller.abort();
+          return { status: "resume", reason: null, pr: 42 };
+        },
+      },
+    });
+    expect(resumed.calls).toHaveLength(0);
+    expect(continuationLines()).toHaveLength(0);
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      rateLimitedWorkerModels: [
+        ...(value.rateLimitedWorkerModels ?? []),
+        { model: "p/m2", resetAt: FALLBACK_RESET },
+      ],
+    }));
+    const blocked = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps,
+    });
+    expect(blocked.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "worker-rate-limited",
+    });
+    expect(continuationLines()).toHaveLength(0);
+    expect(rateLimitLines()).toHaveLength(1);
+    const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: rateLoop.decision,
+      option: "resume",
+    });
+    now = Date.parse("2026-12-28T12:00:00.000Z");
+    const continued = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps,
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect(continued.summary.loops[0].status).toBe("succeeded");
+    expect(continuationLines()).toHaveLength(1);
+    expect(continuationLines()[0]).toContain("continuing with the fallback worker model p/m2");
+    expect(rateLimitLines()).toHaveLength(2);
+    expect(rateLimitLines()[0]).toContain("stopping as needs-owner (worker-rate-limited)");
   } finally {
     progress.restore();
   }
@@ -1017,9 +1225,9 @@ test("a rate-limited fallback is omitted from the child until its reset time", a
   }
 });
 
-// Usefulness: verifies the rate-limit progress line names the final needs-owner action.
-// Not redundant: a failed reconciliation must not announce fallback continuation.
-test("a rate-limit line reports the final needs-owner action after reconciliation", async () => {
+// Usefulness: verifies another reconciliation stop prints no rate-limit line without a spawn.
+// Not redundant: the final outcome belongs to the reconciliation stop, not a rate-limit event.
+test("a reconciliation stop prints no rate-limit continuation line", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     loops: 1,
@@ -1097,12 +1305,7 @@ test("a rate-limit line reports the final needs-owner action after reconciliatio
       reason: "the work tree holds uncommitted changes",
     });
     const lines = progress.lines.filter((line) => line.includes("rate limited until"));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("p/m1");
-    expect(lines[0]).toContain(RESET_AT);
-    expect(lines[0]).toContain("needs-owner");
-    expect(lines[0]).toContain("the work tree holds uncommitted changes");
-    expect(lines[0]).not.toContain("continuing with the fallback");
+    expect(lines).toHaveLength(0);
   } finally {
     progress.restore();
   }

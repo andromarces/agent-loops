@@ -135,14 +135,16 @@ uncommitted edits of the refused turn. A main work tree change in
 that result takes the owner stop first. After a resume, the loop uses the fallback, or fails
 naming the refused model when none is usable. A final aborted attempt ending on
 a worker turn with transient no-route continues with the fallback too, unless a main work tree
-change is reported or the fallback is refused at the final read; it records no refused model, so
+change is reported or the fallback is unusable at the final read; it records no refused model, so
 each fresh item still starts with the primary model. A worker turn with quotaResetAt records the
 model and reset time apart from refused models. It continues with a usable fallback, or stops
-needs-owner with reason worker-rate-limited. A fresh queued item uses the fallback before the
-reset time and the primary after it. A malformed manifest entry is ignored with a warning. Only an item with no earlier
+needs-owner with reason worker-rate-limited. A main work tree change takes the owner stop first.
+A fresh queued item uses a usable fallback while its
+primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it
+starts on the primary, and its own stop follows the owner rule. A malformed manifest entry is
+ignored with a warning. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
-refused. A fresh item also starts with the fallback while its primary model is rate limited before
-the reset time. A started loop changes only after its own refusal, no-route, or rate-limit abort, or
+refused. A started loop changes only after its own refusal, no-route, or rate-limit abort, or
 when its running child switches after repeated worker timeouts. The setting and
 refused models survive batch resume. The child also switches the worker model, with a new worker
 session, after two worker turns in a row end by --timeout when a usable fallback is passed; a
@@ -156,7 +158,8 @@ effort. A latest worker turn that was refused, had transient no-route, or had qu
 worker model change with the same CLI and effort. A manual --continue-from takes a new worker model
 when the latest worker turn was refused. The same applies after a transient no-route or quotaResetAt
 worker turn, with the same worker CLI and effort. Each starts a new session. An effort-only change
-stays refused. The change is recorded in modelChanges and a reviewer CLI change in cliChanges.
+stays refused. The change is recorded in modelChanges and a reviewer
+CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and

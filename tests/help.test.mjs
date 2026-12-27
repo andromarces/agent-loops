@@ -191,7 +191,10 @@ test("help and batch docs state the rate-limit fallback rules consistently", asy
       /a started loop changes only after its own refusal, no-route, or rate-limit abort/i,
     );
     expect(help).toMatch(
-      /a fresh item also starts with the fallback while its primary model is rate limited before the reset time/i,
+      /a fresh queued item uses a usable fallback while its primary model is refused or rate limited/i,
+    );
+    expect(help).toMatch(
+      /with a rate-limited primary and no usable fallback, it starts on the primary/i,
     );
   }
   const docs = (

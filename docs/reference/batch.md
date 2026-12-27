@@ -59,9 +59,9 @@ A loop whose final aborted attempt ends after a worker turn with `quotaResetAt` 
 
 With no usable fallback, the loop stops `needs-owner` with reason `worker-rate-limited`. The evidence names the model and reset time, and the decision offers `resume` and `abandon`. A `resume` answer keeps the uncommitted edits and continues the same loop.
 
-The batch prints one line for each stop and final action. It names the loop, model, reset time, and next action. A later line for the same stop prints only when the action changes. Repeating the same action prints nothing. The loop stores a mark only when no present field proves the earlier line.
+The batch prints a rate-limit owner line when the `worker-rate-limited` decision is first recorded. It names the loop, model, reset time, and next action. A continuation line prints once after the child that continues after the stop spawns. It names that child's model. An abandon answer prints no line.
 
-A fresh queued item uses the fallback before the reset time and the primary after it. A malformed manifest entry is ignored with a warning.
+A fresh queued item uses a usable fallback while its primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule. A malformed manifest entry is ignored with a warning.
 
 When a loop's final attempt ends aborted on a worker turn with `refusedModel`, the batch records the configured worker model.
 The configured model comes from the attempt transcript `roles.worker.model`, with null for the CLI default.
@@ -77,14 +77,15 @@ After an owner `resume`, the loop uses the fallback model or fails naming the re
 
 A final aborted worker turn with `transient: "no-route"` continues with the fallback when one is usable.
 It records no refused model, so fresh queued items still start with the primary model.
-A main work tree change keeps the owner stop, and a fallback refused before the final read starts nothing.
+A main work tree change keeps the owner stop, and a fallback unusable before the final read starts nothing.
 The pre-spawn selection checkpoint records the reviewer selection it launched with.
 The worker model comes only from the transcript.
 
 A fallback reviewer or worker child records `fallbackUsed`, `fallbackReviewer`, `fallbackWorkerUsed`, and `fallbackWorkerModel` only after it starts.
 `batch status` shows those fields.
-After a primary model refusal or rate limit, each fresh queued item (`attempts` 0) starts with the usable fallback when available.
-A refused fallback skips that fresh item.
+After a primary refusal or rate limit, each fresh queued item (`attempts` 0) uses a usable fallback while the primary is refused or rate limited.
+With a rate-limited primary and no usable fallback, it starts on the primary and its own stop follows the owner rule.
+A fresh item whose primary model is refused and whose fallback is refused too is skipped naming the fallback model.
 A loop with an earlier attempt is never skipped or changed by another loop's refusal.
 It continues with the model of its own transcript.
 

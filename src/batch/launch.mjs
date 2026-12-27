@@ -11,7 +11,13 @@ import { readControlRequest } from "./controls.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
-import { isSetupRetry, loopHoldsNoClaim, progress, workerModelLabel } from "./loop-records.mjs";
+import {
+  isSetupRetry,
+  loopHoldsNoClaim,
+  progress,
+  rateLimitStopLine,
+  workerModelLabel,
+} from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { loopReportFromRead, setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
@@ -914,7 +920,7 @@ export function createLoopLauncher({
         const current = loops.get(issue) ?? loop;
         const info = fallbackSelection.workerRateLimited;
         const stoppedContinuation = current.stoppedContinuation ?? loop.stoppedContinuation ?? null;
-        await markNeedsOwner(issue, "worker-rate-limited", {
+        const created = await markNeedsOwner(issue, "worker-rate-limited", {
           evidence: `worker model ${workerModelLabel(info.model)} is rate limited until ${info.resetAt}`,
           extra: {
             stepsUsed: fallbackSelection.stepsUsed,
@@ -930,6 +936,16 @@ export function createLoopLauncher({
           },
           preserveStopped: true,
         });
+        if (created && loops.get(issue)?.status !== "stopped") {
+          progress(
+            rateLimitStopLine(
+              issue,
+              info.model,
+              info.resetAt,
+              "stopping as needs-owner (worker-rate-limited)",
+            ),
+          );
+        }
         return false;
       }
       await finishFailure(issue, loops.get(issue) ?? loop, fallbackSelection.reason, {
@@ -1001,6 +1017,13 @@ export function createLoopLauncher({
       if (loops.get(issue)?.status === "stopped") return false;
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return false;
+    }
+    if (resume.rateLimitContinuation !== undefined) {
+      const info = resume.rateLimitContinuation;
+      const next = isFallbackWorkerModel(workerModel)
+        ? `continuing with the fallback worker model ${workerModel}`
+        : `continuing with the worker model ${workerModelLabel(workerModel)}`;
+      progress(rateLimitStopLine(issue, info.model, info.resetAt, next));
     }
     child.done.then(
       () => {

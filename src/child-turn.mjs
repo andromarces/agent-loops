@@ -148,8 +148,10 @@ export async function invoke({
         ? state.contextTokens
         : null;
     delete state.contextTokens;
-    const quotaExhausted = status === "error" && readProp(err, "quotaExhausted") === true;
-    const quotaResetAt = status === "error" ? readProp(err, "quotaResetAt") : null;
+    // Only the orchestrator has no result event to carry its quota marks.
+    const orchestratorError = roleName === "orchestrator" && status === "error";
+    const quotaExhausted = orchestratorError && readProp(err, "quotaExhausted") === true;
+    const quotaResetAt = orchestratorError ? readProp(err, "quotaResetAt") : null;
     const event = {
       type: "invocation",
       role: roleName,

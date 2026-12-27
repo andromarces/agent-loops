@@ -158,6 +158,11 @@ export function workerModelLabel(model) {
   return model === null ? "the CLI default (null)" : model;
 }
 
+/** One rate-limit progress line naming the loop, model, reset time, and next action. */
+export function rateLimitStopLine(issue, model, resetAt, next) {
+  return `issue ${issue}: worker model ${workerModelLabel(model)} rate limited until ${resetAt}, ${next}`;
+}
+
 /**
  * Applies one configured refused worker model to a batch manifest. Null is a valid entry for the
  * CLI default model. Returns the same manifest value when the refusal is already recorded, so the

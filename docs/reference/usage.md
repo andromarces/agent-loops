@@ -337,7 +337,7 @@ An `invocation` event exists for every CLI call: orchestrator attempts, orchestr
 
 Do not sum Copilot `mainLoop` values across invocation events. Its usage is cumulative for the session, not per turn.
 
-An `invocation` event with `status` `error` carries `quotaExhausted: true` and `quotaResetAt` when the turn had those fields. A `provider.quota` stop carries `quotaExhausted: true` alone.
+An orchestrator `invocation` event with `status` `error` carries `quotaExhausted: true` and `quotaResetAt` when the turn had those fields. A `provider.quota` stop carries `quotaExhausted: true` alone. Worker and reviewer `invocation` events carry no quota fields.
 
 The OpenCode adapter maps usage from the `opencode run --standalone --format json` stream. A step that ends with tool calls emits a `step_finish` part carrying `tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `cost`; the adapter sums both across steps:
 

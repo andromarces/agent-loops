@@ -53,37 +53,40 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    The runtime evidence fields stay.
 3. **Carry the signal and the reset time.** A long rate-limit stop sets `quotaExhausted: true` and `quotaResetAt` with the ISO time.
    The error text names the rate limit, the model, and the reset time and holds no provider text.
-   The child-turn result, role envelope, `turns` entry, and error `invocation` transcript event keep both fields.
+   The child-turn result, role envelope, and `turns` entry keep both fields.
+   The orchestrator error `invocation` transcript event keeps both fields.
    A `provider.quota` stop gets no `quotaResetAt`.
 4. **Continue a loop on a usable fallback.** A loop whose final attempt aborted after a worker turn with `quotaResetAt` continues with a usable `--fallback-worker-model`.
    It uses the shared fallback helper of the no-route path, and the main work tree stop comes first.
    The fallback run gets the kept-edits note and claim check of ADR 0299.
    `--continue-from` accepts a changed worker model for this case with the same CLI and effort.
    A `quotaExhausted` stop with no `quotaResetAt` keeps the ADR 0322 result.
-5. **Move a fresh queued item before the reset.** The manifest stores the rate-limited worker model and reset time apart from `refusedWorkerModels`.
-   A fresh item uses the usable fallback before the reset time and the primary model after it.
+5. **Use a usable fallback for a fresh queued item.** The manifest stores the rate-limited worker model and reset time apart from `refusedWorkerModels`.
+   A fresh queued item uses a usable fallback while its primary model is refused or rate limited.
+   With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule.
    A resume in a new process reads the stored entry.
    An unchanged entry writes nothing, and the later reset time wins for one model.
    A malformed entry is ignored with a warning.
-6. **Print one progress line.** The batch prints one line for each stop and final action.
+6. **Print one progress line.** The batch prints one rate-limit owner line when the `worker-rate-limited` decision is first recorded.
    It names the loop, model, reset time, and next action.
-   A later line for the same stop prints only when the action changes.
-   Repeating the same action prints nothing.
-   The loop stores a mark only when no present field proves the earlier line.
+   A continuation line prints once after the child that continues after the stop spawns.
+   It names that child's model.
+   An abandon answer prints no line.
 7. **Stop without a usable fallback.** The fallback is unusable when missing, refused, equal to the primary model, or rate limited before its reset time.
    The loop stops as `needs-owner` with reason `worker-rate-limited`.
    The evidence names the model and reset time.
    The options stay `resume` and `abandon`.
    A `resume` answer keeps the uncommitted edits and continues the same transcript, work tree, branch, and remaining steps.
 8. **Keep reviewer and orchestrator local.** A reviewer turn that ends this way gets the same envelope fields.
-   The reviewer or orchestrator error `invocation` transcript event keeps them.
-   It starts no batch fallback.
+   The orchestrator error `invocation` transcript event keeps them.
+   Neither starts a batch fallback.
 
 ## Consequences
 
 - A long rate-limit wait ends the worker turn at once, with one envelope that names the model and reset time.
 - A batch loop with a usable fallback continues on the same transcript, work tree, branch, and pull request.
-- A fresh queued item uses the fallback only until the reset time, then returns to the primary model.
+- A fresh queued item uses a usable fallback while its primary is refused or rate limited.
+- With a rate-limited primary and no usable fallback, a fresh item starts on the primary.
 - With no usable fallback, the owner gets a `worker-rate-limited` decision, and `resume` keeps the work.
 - A `provider.quota` stop with no reset time keeps its failed result.
 - The notice text and config prompts gain no new wording for the signal.

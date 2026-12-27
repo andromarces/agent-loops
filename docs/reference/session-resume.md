@@ -140,7 +140,7 @@ The stream splits one response across several `text` parts, and each part carrie
 
 A non-zero OpenCode exit reports the exit code and the provider detail, and no stream text. The message has the form `opencode exited with code <n>: <error.type>: <message>`. A signal, a timeout, and a spawn failure are reported as themselves, because the output of a killed process names a provider error that is not why the turn died (issue #326).
 
-The OpenCode adapter reads the stdout stream during the turn. A complete `retry` event line with a `provider.rate-limit` status 429 and a finite wait above 300000 ms ends the turn at once (ADR 0380). The reset time is the read time plus the wait. The error envelope and the error `invocation` transcript event carry `quotaExhausted: true` and `quotaResetAt`. Its message names the rate limit, model, and reset time and holds no provider text. A bounded wait keeps the present result.
+The OpenCode adapter reads the stdout stream during the turn. A complete `retry` event line with a `provider.rate-limit` status 429 and a finite wait above 300000 ms ends the turn at once (ADR 0380). The reset time is the read time plus the wait. The error envelope carries `quotaExhausted: true` and `quotaResetAt`, and the orchestrator error `invocation` transcript event carries both fields. Its message names the rate limit, model, and reset time and holds no provider text. A bounded wait keeps the present result.
 
 #### OpenCode error evidence
 
