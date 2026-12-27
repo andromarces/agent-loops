@@ -117,9 +117,10 @@ Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template
 --fallback-reviewer <cli> with
 an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
 --fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
-before any state write. --fallback-worker-model keeps the worker CLI and effort, needs a worker CLI
-whose adapter reports refusedModel (codex or opencode), differs from the worker model, and is
-refused with exit 2 before any state write otherwise. A stored --reviewer-sandbox of read-only or
+before any state write. --fallback-worker-model keeps the worker CLI and effort. It needs a worker CLI
+whose adapter reports refusedModel (codex, opencode, or copilot). It must differ
+from the worker model. Otherwise it is refused with exit 2 before any state
+write. A stored --reviewer-sandbox of read-only or
 workspace-write with a
 non-Codex fallback is also refused, and the refusal names --reviewer-sandbox. The same refusal
 applies to a continuation only after that stored refusal. A reviewer CLI or model change without
