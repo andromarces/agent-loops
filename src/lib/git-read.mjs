@@ -45,11 +45,10 @@ export function workTreeReadFailure(
     !maskedFirst.includes(rest) && !maskedFirst.includes(`\n${tail}`);
   const directRestMatches = [...shown.matchAll(MARKER_WITH_REST)];
   const directRestUnsafe = directRestMatches.some(unsafe);
-  const directRestIndexes = new Set(directRestMatches.map((m) => m.index));
   const markers = [...shown.matchAll(MARKER)];
   const tailUnsafe = markers.some((m, i) => {
-    if (directRestIndexes.has(m.index)) return false;
-    const tailStart = m.index + m[0].length;
+    const direct = directRestMatches.find((d) => d.index === m.index);
+    const tailStart = direct ? direct.index + direct[0].length : m.index + m[0].length;
     const nextMarker = markers[i + 1]?.index ?? shown.length;
     const lineEnd = shown.indexOf("\n", tailStart);
     const tailEnd = Math.min(nextMarker, lineEnd === -1 ? shown.length : lineEnd);

@@ -93,13 +93,10 @@ function formsOf(value) {
 
 /**
  * Replaces each secret-named environment value, raw and JSON-escaped, and also trimmed when it ends
- * in a line break (ADR 0361). Each round finds the occurrences, merges the overlapping ones, and
- * replaces each merged run in one pass, with linear scans of the text. The first two rounds use
- * `[redacted:NAME]`, and a marker that contains a complete value becomes `[*]`. Later rounds use `[*]`, and
- * after 5 rounds text that still holds a value becomes `[*]`, so the cost is bound for any input.
- * The result holds no complete value in either form, a second call returns it unchanged, and
- * `shrink` makes every marker `[*]`. The match is literal text, and a later change of the result
- * can form a value again, so a caller redacts after it.
+ * in a line break (ADR 0361). Each round finds the occurrences, merges overlaps, and replaces each
+ * run in one linear pass. The first two rounds use `[redacted:NAME]`, later rounds and the fallback
+ * use `[*]`, and a marker that contains a complete value becomes `[*]`. The result holds no complete
+ * value in either form, a second call returns it unchanged, and `shrink` makes every marker `[*]`.
  * A secret run that hides a token URL host or `token=` prefix also masks affected token values (ADR 0377).
  * @param {string} text
  * @param {NodeJS.ProcessEnv} env
@@ -176,13 +173,12 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // Two variables with one value share one match, named for the first variable in the environment.
   const named = (run) => [...new Set([...run.names].map(markerFor))].join("");
 
-  // For one secret-named variable with no final line break in its value, the result is byte-identical
-  // when the raw and escaped occurrences do not overlap.
+  // For one secret-named variable with no final line break in its value and no hidden token URL part,
+  // the result is byte-identical when the raw and escaped occurrences do not overlap.
   // It also needs no complete value in a marker or across a marker and its text.
-  // With several values, marker text or an overlap can make the result differ. The differences are
-  // not a closed list, and the tests pin examples.
+  // With several values, marker text, an overlap, or a hidden token URL part can make the result differ.
+  // The differences are not a closed list, and the tests pin examples.
   // The match is on text: a secret that the command derives, encodes, or reads from a file is not found.
-  // A later change of the result is a cut, a removal of control characters, or a serialization.
   let out = text;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let runs = findRuns(out, patterns);
