@@ -10,9 +10,9 @@
   `batch audit start`, `batch audit resume`, and `batch audit approve`) call it.
 - Installed and authenticated CLI agents (see [Harness CLI versions](#harness-cli-versions) for the version floors)
 
-The five `--harness` names are `claude`, `codex`, `opencode`, `copilot`, and `antigravity`.
-The Antigravity adapter kind is also accepted as `agy` in `--worker`, `--reviewer`, and
-`--orchestrator`, but `--harness agy` is refused.
+The six `--harness` names are `claude`, `codex`, `opencode`, `copilot`, `antigravity`, and
+`muse`. The Antigravity adapter kind is also accepted as `agy` in `--worker`, `--reviewer`,
+and `--orchestrator`, but `--harness agy` is refused.
 
 pnpm is required only for development in a clone, not for a registry install.
 
@@ -34,6 +34,7 @@ which a feature that the adapter uses became available.
 | Antigravity CLI (`agy`) | No known floor  | None stated.                                                                                                                                                                               | No code comment, ADR, or reference page states a minimum.                                                                   |
 | OpenCode                | No known floor  | None stated. The supported agent is OpenCode v2 (`@opencode/cli`), and the oldest recorded release is v2.0.0, but neither is stated as a minimum.                                          | [Architecture and supported agents](architecture.md#supported-agents); [Session resume](session-resume.md)                  |
 | GitHub Copilot CLI      | No known floor  | None stated. The adapter relies on the pre-assigned session id in the `result` event, which 1.0.95 repeats; older versions are not recorded.                                               | [ADR 0003](https://github.com/andromarces/agent-loops/blob/main/adr/0003-copilot-session-entrypoint-and-parent-guard.md)    |
+| Muse Code (`muse`)      | No known floor  | None stated.                                                                                                                                                                               | No code comment, ADR, or reference page states a minimum.                                                                   |
 
 ## Install
 

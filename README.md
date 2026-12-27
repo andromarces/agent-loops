@@ -13,7 +13,7 @@ orchestrator ──> runtime ──> worker   (edits, tests)
 ```
 
 Supported agent CLIs: `claude`, `codex`, `agy` (alias: `antigravity`), `opencode`,
-`copilot`. The five `--harness` names that `install` and `uninstall` accept are in
+`copilot`, `muse`. The six `--harness` names that `install` and `uninstall` accept are in
 [Requirements](docs/reference/install.md#requirements).
 
 ## Requirements
@@ -60,6 +60,7 @@ Start the loop from the agent CLI that you already use:
 | Codex CLI       | `$agent-loop <task and roles>`        |
 | OpenCode        | `/agent-loop <task and roles>`        |
 | Antigravity CLI | `/agent-loop <task and roles>`        |
+| Muse Code       | `/agent-loop <task and roles>`        |
 | Copilot CLI     | `agent-loop-copilot <task and roles>` |
 
 `agent-loop-copilot` runs in a terminal and opens a Copilot session.

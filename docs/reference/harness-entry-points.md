@@ -18,6 +18,7 @@ happens only through explicit invocation.
 | Codex CLI       | `~/.agents/skills/agent-loop/SKILL.md`                 | `$agent-loop <task and role settings>`        |
 | Copilot CLI     | `agent-loop-copilot` (packaged bin)                    | `agent-loop-copilot <task and role settings>` |
 | Antigravity CLI | `~/.gemini/antigravity-cli/skills/agent-loop/SKILL.md` | `/agent-loop <task and role settings>`        |
+| Muse Code       | `~/.config/muse/skills/agent-loop/SKILL.md`            | `/agent-loop <task and role settings>`        |
 
 `agent-loop install` writes these files from the templates under
 `src/install/templates/`, and each rendered entry point points at the installed
@@ -149,7 +150,7 @@ The read step is verified on Windows 11, and a capped read with an offset is not
 
 ## Parent guard: hard read-only for the parent session
 
-Five harnesses add a hard guard for the file-edit tools, and all share the decision logic in `src/hook/decision.mjs`. See [Parent guard details](parent-guard.md) for the per-harness matchers, the session-field mapping, and the pre-tool hook availability survey.
+Six harnesses add a hard guard for the file-edit tools, and all share the decision logic in `src/hook/decision.mjs`. See [Parent guard details](parent-guard.md) for the per-harness matchers, the session-field mapping, and the pre-tool hook availability survey.
 
 ## Local files in a linked work tree
 

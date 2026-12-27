@@ -271,8 +271,8 @@ Subcommands:
   agent-loop harness-check      Exit 0 only when the nearest harness process above the
                                 shell matches the named harness, 3 when another harness
                                 is nearest, and 1 when the check cannot run or finds no
-                                harness ancestor. Used by the Claude, Codex, and
-                                Antigravity skills.
+                                harness ancestor. Used by the Claude, Codex,
+                                Antigravity, and Muse skills.
 
 Role operations:
 

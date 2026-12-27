@@ -81,6 +81,7 @@ The controller supports these CLI names:
 - Antigravity CLI: `agy` (alias: `antigravity`)
 - OpenCode: `opencode` (OpenCode v2, npm `@opencode/cli`)
 - GitHub Copilot CLI: `copilot`
+- Muse Code: `muse`
 
 Each adapter manages its own persistent session across turns. Model and effort arguments pass through to the CLI on every turn.
 
