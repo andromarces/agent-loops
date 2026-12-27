@@ -129,6 +129,7 @@ export function createLoopLauncher({
   isFallbackWorkerModel = () => false,
   recordWorkerFallback = async () => false,
   cleanupSkippedWorkTree = null,
+  heldSessionStop,
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
   let openPrRepository = null;
@@ -447,16 +448,21 @@ export function createLoopLauncher({
         }
         const continueFrom = loop.attempts > 0 ? loop.transcript : null;
         let transcriptSelection = {};
+        let transcriptRoles;
         if (continueFrom !== null) {
           const read = await readTranscript(continueFrom, deps.readTranscript);
           if (read.ok && read.data !== null) {
             transcriptSelection = selectionFromTranscriptData(read.data, prepared);
+            transcriptRoles = read.data.roles ?? {};
+          } else {
+            transcriptRoles = null;
           }
         }
         const workerNote = uncommittedWorkerNote(decision);
         freshRecovery = {
           continueFrom,
           pr: decision.pr ?? loop.pr,
+          ...(continueFrom !== null ? { transcriptRoles } : {}),
           ...transcriptSelection,
           ...(workerNote === null ? {} : { workerNote }),
         };
@@ -629,9 +635,19 @@ export function createLoopLauncher({
             cwd: loop.workTree.path,
             gh,
           });
+    // A resumed attempt checks for a live holder of a Claude session before the attempt (ADR 0370,
+    // ADR 0371). A stop or cancel during the check keeps its own outcome.
+    const held = resume.continueFrom ? await heldSessionStop(resume.transcriptRoles) : null;
     // A cancel here records no attempt, so a resume starts the loop again.
     if (isStopped()) return false;
     if (await flushControl(issue)) return false;
+    if (held !== null) {
+      await markNeedsOwner(issue, held.reason, {
+        evidence: held.evidence,
+        extra: { prUndeclared: loop.prUndeclared ?? null },
+      });
+      return false;
+    }
     const previousAttempts = loop.attempts;
     const attempt = previousAttempts + 1;
     const former = {
@@ -652,6 +668,7 @@ export function createLoopLauncher({
       fallbackReviewer: loop.fallbackReviewer,
       fallbackWorkerUsed: loop.fallbackWorkerUsed,
       fallbackWorkerModel: loop.fallbackWorkerModel,
+      stoppedContinuation: loop.stoppedContinuation ?? null,
     };
     const writeFormer = (patch = {}) =>
       changeLoop(issue, { ...former, ...patch }, { skipReport: true });
@@ -681,6 +698,7 @@ export function createLoopLauncher({
       decisionAnswer: null,
       taskReplacementStopped: false,
       workerRefusalEditsKept: false,
+      stoppedContinuation: null,
       // The digest of the task this attempt runs, so a later refusal is bound to it.
       workerRefusalTaskDigest: taskIdentityDigest(loop),
       attemptReviewer: selectedReviewer,
@@ -743,6 +761,11 @@ export function createLoopLauncher({
         claim = await readAdmissionClaim(runsRoot, prepared.repoKey, issue);
       } catch (err) {
         claimError = err;
+      }
+      // A cancel during the claim read keeps its own outcome and starts no child.
+      if (isStopped()) {
+        await writeFormer();
+        return false;
       }
       const owned =
         claimError === null && claim.exists && claim.parsed && claim.record?.batchId === batchId;

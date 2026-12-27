@@ -578,15 +578,46 @@ test.each([
   expect(resumeAdviceOf(reason, subject).abandon).toBe(true);
 });
 
+// Requirement: a claim stop has no manual recovery step (issue #2683).
+test.each([
+  ["the claim is held by another batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
+  ["the claim is not held by this batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
+  ["the claim could not be read", { ...STEP_LOOP, kind: "pr", workerRefusalEditsKept: true }],
+])("the step for %s recommends abandon", (reason, subject) => {
+  const advice = resumeAdviceOf(reason, subject);
+  expect(advice.abandon).toBe(true);
+  expect(advice.step).toContain("`abandon`");
+  expect(advice.step).not.toContain("commit every change");
+});
+
+// Requirement: a claim read error keeps its resume advice (issue #2683).
+test("the step for a claim read error keeps resume advice", () => {
+  const advice = resumeAdviceOf("the claim could not be read: EACCES", STEP_LOOP);
+  expect(advice.abandon).toBe(false);
+  expect(advice.step).toContain("Repair the claim file read error");
+});
+
+// Requirement: a held-session check step names the failed read by evidence (issue #2683).
+test.each([
+  ["the transcript could not be read", "/runs/loop.transcript.jsonl"],
+  ["the process table read failed", "process list read on this host"],
+])("the held-session check step names %s", (evidence, expected) => {
+  const advice = resumeAdviceOf(
+    "the held session check could not run",
+    { ...STEP_LOOP, transcript: "/runs/loop.transcript.jsonl" },
+    { evidence },
+  );
+  expect(advice.abandon).toBe(false);
+  expect(advice.step).toContain(expected);
+  expect(advice.step).toContain("`resume`");
+});
+
 // Requirement: abandon is recommended only when no state that gives the reason can pass (issue #2665).
 test.each([
   [
     "the ancestry of the work tree head could not be read",
     { issue: 1, workTree: { ...WORK_TREE, base: "short" } },
   ],
-  ["the claim is held by another batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
-  ["the claim is not held by this batch", { ...STEP_LOOP, workerRefusalEditsKept: true }],
-  ["the claim could not be read", { ...STEP_LOOP, kind: "pr", workerRefusalEditsKept: true }],
   [
     `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
     { ...STEP_LOOP, kind: "pr", mode: "review-only" },

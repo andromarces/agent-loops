@@ -3722,6 +3722,214 @@ test("a refused worker result with a main work tree change keeps the aborted fai
 // Usefulness: the check reads the work tree path that the checkpoint recorded, without resolving or
 // rewriting it, so a Windows 8.3 short temporary name and a macOS resolved /private/var path both
 // reach Git as recorded. Not redundant: no other case compares a recorded work tree path.
+const LIVE_HOLDER = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+
+// Requirement: a stop before the attempt keeps the main work tree answer (issue #2683). No other test stops an answered continuation.
+test.each([
+  [
+    "a live holder",
+    false,
+    { readProcessCommands: LIVE_HOLDER },
+    null,
+    "process 4242 holds a role session of this loop",
+    "",
+  ],
+  ["a damaged claim file", true, {}, "{", "the claim could not be read", ""],
+  [
+    "a failed claim read at admission",
+    true,
+    {
+      readClaim: async () => {
+        throw new Error("EIO");
+      },
+    },
+    null,
+    "the claim is not held by this batch",
+    "",
+  ],
+  [
+    "a live holder and a later dirty work tree",
+    false,
+    { readProcessCommands: LIVE_HOLDER },
+    null,
+    "process 4242 holds a role session of this loop",
+    " M src/app.mjs\n",
+  ],
+])(
+  "%s after an answered main work tree change keeps the answer",
+  async (_, refusedModel, stopDeps, claimText, reason, laterStatus) => {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(
+      repo,
+      [1],
+      refusedModel ? { worker: "opencode", workerModel: "p/m1", fallbackWorkerModel: "p/m2" } : {},
+    );
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const run = (child, { resume = true, git = scriptedGitReads(), ...deps } = {}) =>
+      runBatch({
+        prepared: { ...prepared, resume },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          git,
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+          readProcessCommands: async () => [],
+          ...deps,
+        },
+      });
+    const answer = async () => {
+      const { decision } = await readLoop(runsRoot, prepared.id, 1);
+      const answered = await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId: decision,
+        option: "resume",
+      });
+      expect(answered.ok).toBe(true);
+    };
+    try {
+      await run(
+        mainWorkTreeAbort(
+          refusedModel
+            ? { steps: 2, workerRefusalModel: "p/m1", refusalMainWorkTreeChanged: [".mcp.json"] }
+            : {
+                roles: {
+                  orchestrator: { kind: "codex" },
+                  worker: { kind: "claude", sessionId: WORKER_SESSION },
+                  reviewer: { kind: "codex" },
+                },
+              },
+        ),
+        { resume: false },
+      );
+      expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("main-work-tree-changed");
+      await answer();
+
+      const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+      const own = await readFile(claimFile, "utf8");
+      if (claimText !== null) await writeFile(claimFile, claimText);
+      const stopped = childDouble();
+      await run(stopped, stopDeps);
+      expect(stopped.calls).toHaveLength(0);
+      expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+        status: "needs-owner",
+        reason,
+        attempts: 1,
+      });
+      await writeFile(claimFile, own);
+      await answer();
+
+      const resumed = childDouble();
+      await run(resumed, { git: scriptedGitReads({ status: laterStatus }) });
+      const last = await readLoop(runsRoot, prepared.id, 1);
+      // The clean and pushed gate still runs with a kept answer.
+      if (laterStatus !== "") {
+        expect(resumed.calls).toHaveLength(0);
+        expect(last).toMatchObject({ status: "failed", reason: "aborted" });
+        return;
+      }
+      expect(resumed.calls).toHaveLength(1);
+      if (refusedModel) expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
+      expect(last.attempts).toBe(2);
+      expect(last.stoppedContinuation ?? null).toBeNull();
+    } finally {
+      await cleanupRepo(repo);
+    }
+  },
+);
+
+// Requirement: a set-task during reconciliation drops a kept main work tree answer so the new task stops.
+test("a set-task after a kept main work tree answer needs a fresh decision", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {});
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const run = (child, { resume = true, git = scriptedGitReads(), ...deps } = {}) =>
+    runBatch({
+      prepared: { ...prepared, resume },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+        ...deps,
+      },
+    });
+  const answer = async () => {
+    const { decision } = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+  };
+  try {
+    await run(
+      mainWorkTreeAbort({
+        roles: {
+          orchestrator: { kind: "codex" },
+          worker: { kind: "claude", sessionId: WORKER_SESSION },
+          reviewer: { kind: "codex" },
+        },
+      }),
+      { resume: false },
+    );
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("main-work-tree-changed");
+    await answer();
+
+    const stopped = childDouble();
+    await run(stopped, { readProcessCommands: LIVE_HOLDER });
+    expect(stopped.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "process 4242 holds a role session of this loop",
+      attempts: 1,
+    });
+    await answer();
+
+    const controller = new AbortController();
+    const replaced = childDouble();
+    await run(replaced, {
+      signal: controller.signal,
+      reconcileLoop: async () => {
+        await applyTaskControl({
+          runsRoot,
+          manifest: await readManifest(runsRoot, prepared.id),
+          item: 1,
+          request: {
+            task: "New task",
+            source: { kind: "inline", name: null, at: new Date().toISOString() },
+          },
+          initial: await readLoop(runsRoot, prepared.id, 1),
+          relaunch: true,
+        });
+        controller.abort();
+        return { status: "resume", reason: null, pr: null };
+      },
+    });
+    expect(replaced.calls).toHaveLength(0);
+
+    const next = childDouble();
+    await run(next);
+    expect(next.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+      attempts: 1,
+    });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 test("the pushed check reads the recorded work tree path unchanged", async () => {
   const forms = [
     "C:\\runner\\RUNNER~1\\Temp\\batch-root\\issue-1",
@@ -5468,53 +5676,98 @@ test("a killed worker turn resumes only with its claim, and its note names the l
   }
 });
 
-// Requirement: a held or uncheckable role session stops before an attempt, keeps the claim, and a later resume continues (issue #2665).
+// Requirement: held or unreadable session stops before attempt; covers all roles and pending recheck (issue #2683).
 test.each([
   [
-    "a live holder",
+    "worker live holder",
+    "worker",
+    "interrupted-turn",
     async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }],
     "process 4242 holds a role session of this loop",
   ],
   [
-    "an unreadable process table",
+    "worker unreadable process table",
+    "worker",
+    "interrupted-turn",
     async () => {
       throw new Error("the process table read failed");
     },
     "the held session check could not run",
   ],
-])("%s stops an interrupted resume as needs-owner", async (_, readProcessCommands, reason) => {
-  const roles = {
-    orchestrator: { kind: "codex" },
-    worker: { kind: "claude", sessionId: WORKER_SESSION },
-    reviewer: { kind: "codex" },
-  };
-  const { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts } = await killedLoop({
-    roles,
-  });
-  try {
-    const own = await readFile(claimFile, "utf8");
+  [
+    "reviewer live holder",
+    "reviewer",
+    null,
+    async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }],
+    "process 4242 holds a role session of this loop",
+  ],
+  [
+    "orchestrator live holder",
+    "orchestrator",
+    null,
+    async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }],
+    "process 4242 holds a role session of this loop",
+  ],
+  [
+    "reviewer unreadable process table",
+    "reviewer",
+    null,
+    async () => {
+      throw new Error("the process table read failed");
+    },
+    "the held session check could not run",
+  ],
+])(
+  "%s stops a resumed loop as needs-owner",
+  async (_name, role, source, readProcessCommands, reason) => {
+    const roles = {
+      orchestrator:
+        role === "orchestrator" ? { kind: "claude", sessionId: WORKER_SESSION } : { kind: "codex" },
+      worker: role === "worker" ? { kind: "claude", sessionId: WORKER_SESSION } : { kind: "codex" },
+      reviewer:
+        role === "reviewer" ? { kind: "claude", sessionId: WORKER_SESSION } : { kind: "codex" },
+    };
+    const { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts } =
+      await killedLoop({
+        roles,
+      });
+    try {
+      const own = await readFile(claimFile, "utf8");
+      const extra =
+        source === null
+          ? { reconcileLoop: async () => ({ status: "resume", reason: null, pr: null }) }
+          : {};
 
-    await killed();
-    const refused = childDouble();
-    await resume(refused, { readProcessCommands });
-    expect(refused.calls).toHaveLength(0);
-    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
-      status: "needs-owner",
-      reason,
-      pid: gone,
-      attempts,
-    });
-    expect(await readFile(claimFile, "utf8")).toBe(own);
+      await killed();
+      const refused = childDouble();
+      await resume(refused, { readProcessCommands, ...extra });
+      expect(refused.calls).toHaveLength(0);
+      const stopped = await readLoop(runsRoot, prepared.id, 1);
+      expect(stopped).toMatchObject({
+        status: "needs-owner",
+        reason,
+        attempts,
+      });
+      expect(stopped.pid).toBe(source === "interrupted-turn" ? gone : null);
+      expect(await readFile(claimFile, "utf8")).toBe(own);
 
-    await killed();
-    const resumed = childDouble();
-    await resume(resumed, { readProcessCommands: async () => [] });
-    expect(resumed.calls).toHaveLength(1);
-    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
-  } finally {
-    await cleanupRepo(repo);
-  }
-});
+      const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+      const before = await stat(checkpoint, { bigint: true });
+      const pending = childDouble();
+      await resume(pending, { readProcessCommands, ...extra });
+      expect(pending.calls).toHaveLength(0);
+      expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(before.mtimeNs);
+
+      await killed();
+      const resumed = childDouble();
+      await resume(resumed, { readProcessCommands: async () => [], ...extra });
+      expect(resumed.calls).toHaveLength(1);
+      expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
+    } finally {
+      await cleanupRepo(repo);
+    }
+  },
+);
 
 const endPid = (pid) => {
   try {
@@ -5598,3 +5851,182 @@ test("a hard kill during a worker turn resumes with every edit and the local com
     await removePath(dir);
   }
 }, 120_000);
+
+// Requirement: no Claude session skips process-table read; proves no unnecessary host scan (issue #2683).
+test("a resumed loop with no Claude session does not read the process table", async () => {
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "codex" },
+    reviewer: { kind: "codex" },
+  };
+  const { repo, prepared, runsRoot, attempts, resume, killed } = await killedLoop({ roles });
+  try {
+    await killed();
+    let reads = 0;
+    const resumed = childDouble();
+    await resume(resumed, {
+      reconcileLoop: async () => ({ status: "resume", reason: null, pr: null, uncommitted: false }),
+      readProcessCommands: async () => {
+        reads += 1;
+        return [];
+      },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(reads).toBe(0);
+    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: stop during held check keeps stop outcome; covers cancel race (issue #2683).
+test("a stop during the held-session check does not mark needs-owner", async () => {
+  const session = WORKER_SESSION;
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: session },
+    reviewer: { kind: "codex" },
+  };
+  const { repo, prepared, runsRoot, attempts, resume, killed } = await killedLoop({ roles });
+  try {
+    await killed();
+    const controller = new AbortController();
+    const child = childDouble();
+    const result = await resume(child, {
+      signal: controller.signal,
+      reconcileLoop: async () => ({ status: "resume", reason: null, pr: null, uncommitted: false }),
+      readProcessCommands: async () => {
+        controller.abort();
+        return [{ pid: 4242, command: `claude --resume ${session}` }];
+      },
+    });
+    expect(child.calls).toHaveLength(0);
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.attempts).toBe(attempts);
+    expect(loop.status).not.toBe("needs-owner");
+    expect(result.summary.status).toBe("interrupted");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: freshRecovery path checks held session; covers queued-resume launch path (issue #2683).
+// Requirement: a queued loop with an earlier attempt checks the held session on resume (issue #2683). Covers continueLoop path.
+test("a queued loop with an earlier attempt checks the held session on resume", async () => {
+  const session = WORKER_SESSION;
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: session },
+    reviewer: { kind: "codex" },
+  };
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const held = childDouble({ hold: true, roles });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: held.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(held);
+    controller.abort();
+    await run;
+    const before = await readLoop(runsRoot, prepared.id, 1);
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: null,
+      decision: null,
+      decisionAnswer: null,
+      pid: null,
+      startTime: null,
+    }));
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    const own = await readFile(claimFile, "utf8");
+    const refused = childDouble();
+    const result = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: refused.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [{ pid: 4242, command: `claude --resume ${session}` }],
+        reconcileLoop: async () => ({
+          status: "resume",
+          reason: null,
+          pr: null,
+          uncommitted: false,
+        }),
+      },
+    });
+    expect(refused.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "process 4242 holds a role session of this loop",
+      attempts: before.attempts,
+    });
+    expect(await readFile(claimFile, "utf8")).toBe(own);
+    expect(result.exitCode).toBe(1);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a task that arrives during the held check replaces the old task before the spawn (issue #2683). The spawn-window test covers a later point.
+test("a set-task during the held check replaces the old task before the spawn", async () => {
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: WORKER_SESSION },
+    reviewer: { kind: "codex" },
+  };
+  const { repo, prepared, runsRoot, attempts, resume, killed } = await killedLoop({ roles });
+  try {
+    await killed({ status: "queued", pid: null, startTime: null });
+    const before = await readLoop(runsRoot, prepared.id, 1);
+    const paths = batchPaths(runsRoot);
+    let seen = 0;
+    const readProcessCommands = async () => {
+      seen += 1;
+      if (seen === 1) {
+        await createControlRequest({
+          paths,
+          batchId: prepared.id,
+          record: {
+            kind: "set-task",
+            batchId: prepared.id,
+            item: 1,
+            task: "New task during the check.",
+            source: { kind: "inline", name: null, at: new Date().toISOString() },
+            createdAt: new Date().toISOString(),
+          },
+        });
+      }
+      return [];
+    };
+    const child = childDouble();
+    await resume(child, {
+      reconcileLoop: async () => ({ status: "resume", reason: null, pr: null, uncommitted: false }),
+      readProcessCommands,
+    });
+    expect(child.calls).toHaveLength(1);
+    expect(child.calls[0].args[child.calls[0].args.indexOf("--task") + 1]).toBe(
+      "New task during the check.",
+    );
+    expect(child.calls[0].args[child.calls[0].args.indexOf("--task") + 1]).not.toBe(before.task);
+    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});

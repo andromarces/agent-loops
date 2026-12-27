@@ -72,19 +72,10 @@ const keepLocal = ({ path }) =>
 const setToPullHead = (context, number) =>
   `${keepLocal(context)} Then set ${context.branch} to the head of pull request ${number}, which \`git fetch origin refs/pull/${number}/head\` brings.`;
 
-// A worker refusal keeps only uncommitted edits, so its clean work tree resumes with no claim
-// check. A proven killed turn needs the claim also with a clean tree (ADR 0299, ADR 0370).
-function claimStep({ keptRefusal, pullItem, path, branch }) {
-  if (!keptRefusal) {
-    return onlyAbandon(
-      "This batch does not hold the claim, and no manual step gives it back. Answer `abandon`, which keeps the work tree.",
-    );
-  }
-  const clean = pullItem
-    ? `Then save every change of ${path} outside it, push nothing, and leave it clean at its present head.`
-    : `Then commit every change of ${path} on branch ${branch}, and push ${branch} to origin.`;
-  return `This batch does not hold the claim, and \`resume\` needs it only for uncommitted edits. Wait until no other batch holds the claim of this item. ${clean} If another batch took over this work, answer \`abandon\`.`;
-}
+// A missing or foreign claim stops the loop. No manual step gives the claim back (ADR 0299, ADR 0371).
+const claimStep = onlyAbandon(
+  "This batch does not hold the claim, and no manual step gives it back. Push nothing. Answer `abandon`, which keeps the work tree.",
+);
 
 const forkStop = onlyAbandon(
   "No step merges a fork pull request, and a closed one stops the loop too. Answer `abandon`, which keeps the work tree.",
@@ -290,9 +281,9 @@ const RESUME_STEPS = [
     (context) =>
       context.evidence.startsWith("the claim could not be read: ")
         ? "Repair the claim file read error that the evidence names, then answer `resume`."
-        : claimStep(context),
+        : claimStep,
   ],
-  [/^the claim (is held by another batch|could not be read)$/, (context) => claimStep(context)],
+  [/^the claim (is held by another batch|could not be read)$/, () => claimStep],
   [
     /^the claim could not be read: /,
     () => "Repair the claim file read error that the reason names, then answer `resume`.",
@@ -303,7 +294,10 @@ const RESUME_STEPS = [
   ],
   [
     /^the held session check could not run$/,
-    () => "Repair the process list read on this host. Then answer `resume`.",
+    ({ transcript, evidence }) =>
+      evidence === "the transcript could not be read"
+        ? `Repair the transcript read of ${transcript ?? "this loop"}. Then answer \`resume\`.`
+        : "Repair the process list read on this host. Then answer `resume`.",
   ],
 ];
 
@@ -330,8 +324,8 @@ export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>", ev
         recorded: loop?.pr ?? loop?.prUndeclared ?? null,
         issue: loop?.issue,
         pullItem: loop?.kind === "pr",
-        keptRefusal: loop?.workerRefusalEditsKept === true,
         target: base,
+        transcript: loop?.transcript ?? null,
         evidence: String(evidence ?? ""),
       },
       match,
