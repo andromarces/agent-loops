@@ -430,11 +430,11 @@ export const tempPathRule = (place, literalExample = "", { platform = process.pl
  * When `turnDirectory` is true, the directory that `TMPDIR`, `TEMP`, or `TMP` names is off-limits.
  * The rule then limits removal to the worker's own scratch subdirectory, and names the fallback when its creation fails (issue #2055).
  * Otherwise, the rule exempts the private turn directory, which the runtime removes.
- * The `al-` prefix and `AGENT_LOOP_INHERITED_TMPDIR` identify it at the start of the turn.
+ * The `al-` prefix and a parent equal to the first path in `AGENT_LOOP_INHERITED_TMPDIR` identify it at the start of the turn.
  */
 export const tempRemovalRule = (place, example = "", { turnDirectory = false } = {}) => {
   if (!turnDirectory) {
-    return `Before the report record, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove. The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and \`${INHERITED_TMPDIR_ENV}\` is set. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.${example}`;
+    return `Before the report record, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove. The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and its parent is the first path in \`${INHERITED_TMPDIR_ENV}\`. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.${example}`;
   }
   return `Before the report record, remove the temporary entries that this turn created outside the ${place}. Never remove the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create, and remove only that subdirectory. If you cannot create the subdirectory, put the scratch files directly in that directory and remove only those files. The runtime removes the private turn directory that it created. Name in Notes any entry that you cannot remove.${example}`;
 };

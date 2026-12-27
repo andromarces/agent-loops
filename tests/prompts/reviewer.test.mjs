@@ -1022,7 +1022,7 @@ test("reviewer prompt tells the reviewer not to report the runtime scratch folde
 
 // Usefulness: verifies #2681 — reviewer prompt exempts only a runtime-owned private turn directory.
 test("reviewer prompt exempts only a runtime-owned private turn directory", () => {
-  const rule = `The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and \`${INHERITED_TMPDIR_ENV}\` is set. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.`;
+  const rule = `The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and its parent is the first path in \`${INHERITED_TMPDIR_ENV}\`. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.`;
   for (const prompt of [
     reviewerPrompt({ prompt: "check the fix" }),
     reviewerPrompt({ prompt: "check the fix", scratchDir: "/work/.agent-loop/rev/ab12cd34" }),

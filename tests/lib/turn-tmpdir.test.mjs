@@ -649,15 +649,19 @@ c.unref();`,
   },
 );
 
-// Usefulness: verifies #2681 — withTurnTmpdir exposes the inherited temp list only when it created a private directory.
+// Usefulness: verifies #2681 — the prompt condition holds for each created directory.
 test("withTurnTmpdir sets inherited temp env on success and gives no env on failed creation", async () => {
   await withRoot(async (root) => {
     let env;
     await withTurnTmpdir(async (turnEnv) => {
       env = turnEnv;
     });
-    expect(typeof env?.[INHERITED_TMPDIR_ENV]).toBe("string");
-    expect(env[INHERITED_TMPDIR_ENV].length).toBeGreaterThan(0);
+    const list = JSON.parse(env[INHERITED_TMPDIR_ENV]);
+    expect(Array.isArray(list)).toBe(true);
+    expect(dirname(env.TMPDIR)).toBe(list[0]);
+    expect(basename(env.TMPDIR).startsWith("al-")).toBe(true);
+    expect(env.TEMP).toBe(env.TMPDIR);
+    expect(env.TMP).toBe(env.TMPDIR);
 
     const blocker = join(root, "not-a-dir");
     writeFileSync(blocker, "");
