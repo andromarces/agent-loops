@@ -37,7 +37,7 @@ UTC date. Windows 11 10.0.26320. Node v27.0.0-alpha.0.5.0. The stand-in was a `n
 
 - Claude Code with `"shell": "powershell"` in the hook, variable clear: `pwsh` started the hook, and the stand-in did not run.
 - Antigravity: a stand-in in the folder of `hooks.json` ran in place of Node. A `.agents/hooks.json` of a workspace ran its command in `.agents`. The product registers the global file only.
-- Antigravity: the probe entry used the matcher `.*`. The matcher of the installed guard does not list `write_file`, the tool name that this version reported for a file creation. That gap is outside this decision.
+- Antigravity: the probe entry used the matcher `.*`. At the time of this probe, the matcher of the installed guard did not list `write_file`. This version reported that tool name for a file creation. That gap was outside this decision. [ADR 0105](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#parent-guard-hook-survey) records the later survey of the tool names.
 - OpenCode (code check): `src/hook/opencode-plugin.mjs`, `src/hook/decision.mjs`, and the modules that they import start `ps`, `powershell.exe`, and `taskkill.exe`, and no `node` command. The plugin templates start no process.
 - Shell check, direct calls with no harness, stand-in in the current directory, variable clear: `node "<script>"` ran the stand-in in `cmd.exe`, and ran Node in Windows PowerShell 5.1 and `pwsh` 7.
 
