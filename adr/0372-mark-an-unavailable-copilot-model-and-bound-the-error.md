@@ -17,11 +17,11 @@ Every other decision, consequence, and alternative of ADR 0274 stays in force.
 ## Context
 
 A Copilot worker turn failed when its configured default model was not available to the account (issue #2688).
-The adapter set no `refusedModel`, so a parent could not select a fallback model without reading the error text.
+The adapter set no `refusedModel`, so a parent did not select a fallback model without reading the error text.
 The adapter also rethrew the `exec` error unchanged, so `error` held the full event stream.
 
 The stream included local paths and the installed skill list.
-A parent agent paid for that text, and a report could publish it.
+A parent agent paid for that text, and a report can publish it.
 
 The recorded live event is for an unknown model name, on Copilot CLI 1.0.130-12.
 An unavailable real model was not recorded.
@@ -50,7 +50,7 @@ An unavailable real model was not recorded.
 ## Alternatives
 
 1. **Keep `reportsRefusedModel` false and document the gap.** Not taken. The live probe showed a structured terminal event that names the model.
-2. **Match refusal text anywhere in stdout.** Not taken. A model answer or tool result could carry the same words.
+2. **Match refusal text anywhere in stdout.** Not taken. A model answer or tool result can carry the same words.
 
 ## Authors
 

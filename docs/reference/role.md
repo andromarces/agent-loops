@@ -179,7 +179,7 @@ OpenCode marks a terminal `ModelDeprecated` retirement message that names the de
 Copilot marks a terminal `session.error` event whose `data.message` matches `Execution failed: Model "<model>" is not available.`
 The match is anchored and uses the last `session.error` event.
 
-Only an exit code 1 process sets `refusedModel`. A capacity failure, a dropped connection, a no-route failure, a `provider.quota` reply, a context limit, and a stopped turn never set it (ADR 0274, ADR 0276, ADR 0372).
+Only an exit code 1 process sets `refusedModel`. A capacity failure, a dropped connection, or a no-route failure never sets it. A `provider.quota` reply, a context limit, or a stopped turn also never sets it (ADR 0274, ADR 0276, ADR 0372).
 A 429 `provider.go-active` reply sets it to the configured model when `retryAfterMs` is unbounded, absent, or invalid (ADR 0276).
 
 The `turns` entry and the headless transcript keep `refusedModel`. A recognized refusal on the first turn of the role charges no step and still records its `turns` entry.

@@ -2116,11 +2116,11 @@ test("copilot sets refusedModel for an unavailable model and bounds the error", 
       type: "session.start",
       data: {
         sessionId: "copilot-sess-1",
-        context: { cwd: "/private/tmp/probe", gitRoot: "/private/tmp/probe" },
+        context: { cwd: "/home/user/project", gitRoot: "/home/user/project" },
         selectedModel: "no-such-model-xyz-999",
       },
     }),
-    JSON.stringify({ type: "session.skills_loaded", data: { skills: ["secret-skill-name"] } }),
+    JSON.stringify({ type: "session.skills_loaded", data: { skills: ["example-skill"] } }),
     JSON.stringify({
       type: "session.error",
       data: {
@@ -2150,9 +2150,9 @@ test("copilot sets refusedModel for an unavailable model and bounds the error", 
     'Execution failed: Model "no-such-model-xyz-999" is not available.',
   );
   expect(caught.message).toContain("stdout bytes");
-  expect(caught.message).not.toContain("secret-skill-name");
+  expect(caught.message).not.toContain("example-skill");
   expect(caught.message).not.toContain("session.start");
-  expect(caught.message).not.toContain("/private/tmp/probe");
+  expect(caught.message).not.toContain("/home/user/project");
 });
 
 // Usefulness: verifies refusal-shaped text outside a terminal session.error does not set refusedModel.
@@ -2400,6 +2400,153 @@ test("copilot ignores refusal text in assistant message with no session error", 
   const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
   const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
   expect(caught.refusedModel).toBeUndefined();
+});
+
+// Usefulness: verifies secret value crossing the cut is redacted before bounding.
+test("copilot redacts secret before cut", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const key = "AGENT_LOOP_TEST_SECRET";
+  const value = "SECRET_VALUE_12345678";
+  const prev = process.env[key];
+  process.env[key] = value;
+  try {
+    const message = "x".repeat(480) + value + " tail";
+    const stdout = JSON.stringify({ type: "session.error", data: { message } });
+    const err = new ExecError("copilot exited with code 1.", {
+      command: "copilot",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+      timedOut: false,
+      isCanceled: false,
+      isTerminated: false,
+    });
+    vi.mocked(exec).mockRejectedValueOnce(err);
+    const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+    const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+    expect(caught.message).not.toContain(value);
+    expect(caught.message).not.toContain("SECRET_VALUE");
+  } finally {
+    if (prev === undefined) delete process.env[key];
+    else process.env[key] = prev;
+  }
+});
+
+// Usefulness: verifies refusal match is anchored at both ends.
+test("copilot does not mark refusal text with prefix or suffix", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  for (const message of [
+    'WARNING: Execution failed: Model "no-such-model-xyz-999" is not available.',
+    'Execution failed: Model "no-such-model-xyz-999" is not available. Please retry.',
+  ]) {
+    const stdout = JSON.stringify({ type: "session.error", data: { message } });
+    const err = new ExecError("copilot exited with code 1.", {
+      command: "copilot",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+      timedOut: false,
+      isCanceled: false,
+      isTerminated: false,
+    });
+    vi.mocked(exec).mockRejectedValueOnce(err);
+    const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+    const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+    expect(caught.refusedModel).toBeUndefined();
+  }
+});
+
+// Usefulness: verifies path cleaner keeps message text and redacts local paths.
+test("copilot cleans local path forms and preserves safe text", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const { resolve } = await import("node:path");
+  const prevHome = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = "/home/example user/.copilot";
+  const cwd = "/home/user/project";
+  const spacedRoot = resolve(cwd, process.env.COPILOT_HOME);
+  const makeErr = (message) =>
+    new ExecError("copilot exited with code 1.", {
+      command: "copilot",
+      exitCode: 1,
+      stdout: JSON.stringify({ type: "session.error", data: { message } }),
+      stderr: "",
+      timedOut: false,
+      isCanceled: false,
+      isTerminated: false,
+    });
+  try {
+    const cases = [
+      {
+        name: "quoted spaced workspace",
+        message: 'open "/home/user/project/my dir/sub dir/file.txt" now',
+        expected: 'open "[path]" now',
+      },
+      {
+        name: "double-slash host path",
+        message: "open //example.invalid/share/file.txt now",
+        expected: "open [path] now",
+      },
+      {
+        name: "angle-bracket name kept",
+        message: "open report<draft>.json now",
+        expected: "open report<draft>.json now",
+      },
+      {
+        name: "known root keeps cause",
+        message: "cannot read /home/user/project/a.json because access is denied",
+        expected: "cannot read [path] because access is denied",
+      },
+      {
+        name: "outside root",
+        message: "at /opt/example/lib/index.js failed",
+        expected: "at [path] failed",
+      },
+      { name: "tilde", message: "open ~/x/y now", expected: "open [path] now" },
+      { name: "drive backslash", message: "C:\\Users\\user\\p\\a.js bad", expected: "[path] bad" },
+      { name: "drive slash", message: "c:/Users/user/p bad", expected: "[path] bad" },
+      { name: "unc", message: "\\\\srv\\share\\a bad", expected: "[path] bad" },
+      { name: "file url", message: "file:///home/user/a.js:3 bad", expected: "[path] bad" },
+      {
+        name: "quoted spaced unknown",
+        message: "open '/opt/my dir/a.json' failed",
+        expected: "open '[path]' failed",
+      },
+      {
+        name: "spaced known root",
+        message: "path " + spacedRoot + "/a.json denied",
+        expected: "path [path] denied",
+      },
+      { name: "path prefix kept", message: "path:/home/user/z", expected: "path:[path]" },
+      {
+        name: "https kept",
+        message: "see https://example.com/docs/a for it",
+        expected: "see https://example.com/docs/a for it",
+      },
+      {
+        name: "model and words kept",
+        message: "Model vendor/model-x and/or a / b",
+        expected: "Model vendor/model-x and/or a / b",
+      },
+      { name: "file colon kept", message: "file: not found", expected: "file: not found" },
+    ];
+    for (const c of cases) {
+      const err = makeErr(c.message);
+      vi.mocked(exec).mockRejectedValueOnce(err);
+      const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+      const caught = await runCopilot(state, "prompt", { cwd }).catch((e) => e);
+      const bytes = Buffer.byteLength(err.stdout, "utf8");
+      const want =
+        "copilot exited with code 1: " +
+        c.expected +
+        " (" +
+        bytes +
+        " stdout bytes, 0 stderr bytes)";
+      expect(caught.message, c.name).toBe(want);
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.COPILOT_HOME;
+    else process.env.COPILOT_HOME = prevHome;
+  }
 });
 
 // Usefulness: verifies secret value crossing the cut is redacted before bounding.

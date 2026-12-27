@@ -99,7 +99,7 @@ A Copilot turn can end on an unavailable model (issue #2688). The last `session.
 The recorded event is for an unknown model name, on Copilot CLI 1.0.130-12.
 An unavailable real model was not recorded.
 
-Only an exit code 1 turn can set `refusedModel`. Only the last terminal error event counts, and the value must be a model id. A timeout, cancel, signal, capacity failure, dropped connection, `provider.quota` reply, or context limit sets no `refusedModel`.
+Only an exit code 1 turn can set `refusedModel`. Only the last terminal error event counts, and the value must be a model id. A timeout, cancel, signal, capacity failure, or dropped connection sets no `refusedModel`. A `provider.quota` reply or context limit also sets none.
 
 The `role dispatch` error envelope adds `"refusedModel": "<model>"` beside the error text. The error text still names the refusal. The `turns` entry and headless transcript keep the field.
 On a `role dispatch` run, a first turn of the role that ends this way charges no step and still records its `turns` entry (ADR 0084, ADR 0274, ADR 0372).
