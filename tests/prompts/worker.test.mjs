@@ -1246,3 +1246,30 @@ test("a resumed worker prompt sends a delta without the first-turn rules", () =>
   expect(resumed).toContain("```agent-loop-report");
   expect(resumed).toContain("`conclusion`");
 });
+
+// The shared local-browser rule of issue #2676.
+const LOCAL_BROWSER_RULE =
+  "For a check, start a local browser with no account: headless, or Edge with `--guest --disable-sync`. Capture the page, never the screen.";
+
+// Usefulness: issue #2676; the first worker turn states the headless option, both Edge flags, and page capture.
+test("the first worker turn states the local browser rule", () => {
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain("headless");
+  expect(first).toContain("`--guest --disable-sync`");
+  expect(first).toContain("Capture the page, never the screen.");
+  expect(first).toContain(LOCAL_BROWSER_RULE);
+});
+
+// Usefulness: issue #2676; a --worker-no-browser worker turn omits the local browser rule.
+test("a --worker-no-browser worker turn omits the local browser rule", () => {
+  const prompt = workerPrompt("do the task", true, null, {}, null, { workerNoBrowser: true });
+  expect(prompt).not.toContain("start a local browser with no account");
+  expect(prompt).not.toContain("--guest --disable-sync");
+});
+
+// Usefulness: issue #2676; a resumed worker turn does not repeat the local browser rule.
+test("a resumed worker turn does not repeat the local browser rule", () => {
+  const resumed = workerPrompt("continue the task", false);
+  expect(resumed).not.toContain(LOCAL_BROWSER_RULE);
+  expect(resumed).toContain("The first-turn rules still hold.");
+});

@@ -77,6 +77,14 @@ export function unnamedHostRule({ namesHost = false } = {}) {
 }
 
 /**
+ * Local-browser rule for the worker first turn, the full reviewer prompt, and the audit reviewer
+ * prompt (issue #2676). A `--worker-no-browser` worker turn omits it, and a resumed turn sends no
+ * copy. The runtime does not see or control a browser that a shell command starts.
+ */
+export const localBrowserRule =
+  "For a check, start a local browser with no account: headless, or Edge with `--guest --disable-sync`. Capture the page, never the screen.";
+
+/**
  * What a reviewer reads when the task asks about live data. The rule beside it bars
  * contact with a host or service that the task does not name.
  */

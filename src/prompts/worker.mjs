@@ -8,6 +8,7 @@ import {
   initTaskBlock,
   jsonReportBlock,
   jsonReportKeys,
+  localBrowserRule,
   PR_BODY_SCOPE,
   PR_BODY_WHOLE_CHANGE,
   privateRepoFileRule,
@@ -283,7 +284,7 @@ Your role:
 - ${longSuiteRule}
 - ${ciWaitRule}
 ${turnLimit === null ? "" : `- ${turnLimit}\n`}- ${unnamedHostRule({ namesHost: true })}
-- ${ownNodeModulesRule}
+${run?.workerNoBrowser === true ? "" : `- ${localBrowserRule}\n`}- ${ownNodeModulesRule}
 - ${probeCopyRule("work tree", { platform })}
 - ${pnpmRunRule}
 - For PR work, the dispatcher names the PR branch. Commit your change on that
