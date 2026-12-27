@@ -780,6 +780,9 @@ export function createLoopLauncher({
                   ? "the claim is held by another batch"
                   : "the claim could not be read"
                 : "the claim is not held by this batch",
+          extra: resume.stoppedContinuation
+            ? { stoppedContinuation: resume.stoppedContinuation }
+            : {},
         });
         return false;
       }

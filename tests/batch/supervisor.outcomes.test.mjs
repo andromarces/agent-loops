@@ -7530,3 +7530,155 @@ test.each([
     }
   },
 );
+
+// Requirement: held stop keeps reviewer fallback continuation for the answered resume (issue #2683).
+test("a held stop after a reviewer refusal resumes with the fallback reviewer", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const session = "11111111-2222-4333-8444-555555555555";
+  const roles = {
+    orchestrator: { kind: "claude", sessionId: session },
+    worker: { kind: "codex" },
+    reviewer: { kind: "codex" },
+  };
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+    roles,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1 });
+  let spawnCount = 0;
+  const spawn = (options) => (spawnCount++ === 0 ? refused.spawn(options) : resumed.spawn(options));
+  try {
+    const first = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => {
+          throw new Error("the process table read failed");
+        },
+      },
+    });
+    expect(refused.calls).toHaveLength(1);
+    expect(resumed.calls).toHaveLength(0);
+    expect(first.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "the held session check could not run",
+      attempts: 1,
+    });
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    expect((await stat(claim)).isFile()).toBe(true);
+
+    const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+    const before = await stat(checkpoint, { bigint: true });
+    const pending = childDouble();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: pending.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(pending.calls).toHaveLength(0);
+    expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(before.mtimeNs);
+
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--reviewer")).toBe("claude");
+    expect(second.summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      fallbackUsed: true,
+      attempts: 2,
+    });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: task replacement clears kept continuation after a held stop (issue #2683).
+test("a task replacement clears stoppedContinuation after a held reviewer-refusal stop", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const session = "11111111-2222-4333-8444-555555555555";
+  const roles = {
+    orchestrator: { kind: "claude", sessionId: session },
+    worker: { kind: "codex" },
+    reviewer: { kind: "codex" },
+  };
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+    roles,
+  });
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: refused.spawn,
+        installSignal: false,
+        readProcessCommands: async () => {
+          throw new Error("the process table read failed");
+        },
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped.stoppedContinuation).toMatchObject({ reviewerFallback: true });
+    const changed = await applyTaskControl({
+      runsRoot,
+      manifest: await readManifest(runsRoot, prepared.id),
+      item: 1,
+      request: { task: "New task", source: { kind: "inline" } },
+      initial: stopped,
+      relaunch: true,
+    });
+    expect(changed).toBe(true);
+    expect((await readLoop(runsRoot, prepared.id, 1)).stoppedContinuation ?? null).toBe(null);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});

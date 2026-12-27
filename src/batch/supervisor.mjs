@@ -1714,8 +1714,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const workTreeReadyForOwnerDecision = (loop) =>
     workTreeCleanAndPushed(loop.workTree, prepared.repo, { runner: git });
 
-  // Whether the applied answer of the loop answers the main work tree change decision itself. An
-  // answer to another decision never skips the gate or the stop.
+  // Whether the applied answer of the loop answers the main work tree change decision itself. A
+  // kept continuation also counts, and the gate always runs.
   const answeredMainWorkTreeChange = async (loop) => {
     if (loop.decisionAnswer !== "resume" || typeof loop.decision !== "string") return false;
     const read = await readDecision(runsRoot, id, loop.decision);
