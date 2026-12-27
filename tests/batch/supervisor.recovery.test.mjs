@@ -34,6 +34,7 @@ import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { deadPid } from "../process-helpers.mjs";
+import { releaseOwnClaim } from "../../src/batch/launch.mjs";
 import { pollUntil, within } from "../wait-helpers.mjs";
 import {
   BODY,
@@ -57,6 +58,7 @@ const WORKER_SESSION = "0f0f0f0f-1111-4222-8333-444444444444";
 const lockHook = vi.hoisted(() => ({ current: null }));
 const controlListHook = vi.hoisted(() => ({ current: null }));
 const requestReadHook = vi.hoisted(() => ({ current: null }));
+const ownerCheckHook = vi.hoisted(() => ({ current: null }));
 
 // Lets one case act at a control pass read or at a request read.
 vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
@@ -70,6 +72,19 @@ vi.mock("../../src/batch/controls.mjs", async (importOriginal) => {
     readControlRequest: async (options) => {
       await requestReadHook.current?.();
       return actual.readControlRequest(options);
+    },
+  };
+});
+
+// Lets one case act after the owner check of a claim read.
+vi.mock("../../src/lib/process-identity.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    ownerAlive: async (...args) => {
+      const alive = await actual.ownerAlive(...args);
+      await ownerCheckHook.current?.();
+      return alive;
     },
   };
 });
@@ -3399,6 +3414,29 @@ test.each(claimRows)(
     }
   },
 );
+
+// Usefulness: a release deletes only the record that it checked. Not redundant: the claim rows change no file during a release.
+test("a claim that another process takes during the owner check stays", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const claimText = (pid) =>
+    JSON.stringify({ batchId: prepared.id, pid, issue: 1, startTime: null });
+  try {
+    await mkdir(dirname(claimFile), { recursive: true });
+    await writeFile(claimFile, claimText(DEAD_PID));
+    ownerCheckHook.current = async () => {
+      ownerCheckHook.current = null;
+      await writeFile(claimFile, claimText(process.ppid));
+    };
+    expect(await releaseOwnClaim(runsRoot, prepared.repoKey, 1, prepared.id)).toBe(false);
+    expect(await readFile(claimFile, "utf8")).toBe(claimText(process.ppid));
+  } finally {
+    ownerCheckHook.current = null;
+    await cleanupRepo();
+  }
+});
 
 const taskAt = (task, day) => ({
   kind: "set-task",

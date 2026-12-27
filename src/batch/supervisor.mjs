@@ -2149,7 +2149,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }),
     );
     await changeLoop(issue, { cleanup });
-    await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+    await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
     return cleanup;
   };
 
@@ -2184,7 +2184,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     );
     if (preserveStopped && loops.get(issue)?.status === "stopped") return;
     logError(`issue ${issue}: failed (${detail ?? reason})`);
-    await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+    await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
   };
 
   // A held resume lock means another resume owns the loop. The sentinel keeps that apart from a
@@ -2831,7 +2831,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             (err) => ({ removed: false, reason: err.message }),
           );
           await changeLoop(issue, { cleanup });
-          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+          await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
           return;
         }
         if (terminal(current.status) && !isSetupRetry(current)) return;

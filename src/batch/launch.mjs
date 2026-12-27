@@ -16,7 +16,7 @@ import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-ti
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
-import { acquireClaim, batchPaths, readClaim, readLoop, releaseClaim } from "./store.mjs";
+import { acquireClaim, batchPaths, readClaim, readLoop, removeClaimText } from "./store.mjs";
 import {
   childArguments,
   childPr,
@@ -87,9 +87,10 @@ function clearUndeclared(pr) {
 /** Releases a claim that this batch owns and that no different live process holds. */
 export async function releaseOwnClaim(runsRoot, repoKey, issue, batchId) {
   const claim = await readClaim(runsRoot, repoKey, issue);
-  if (!claim.exists || !claim.parsed) return false;
+  if (!claim.exists || !claim.parsed || claim.record.batchId !== batchId) return false;
   if (claim.live && claim.record.pid !== process.pid) return false;
-  return releaseClaim(runsRoot, repoKey, issue, { batchId });
+  // The removal compares the text of this read, so a claim that changed since then stays.
+  return removeClaimText(batchPaths(runsRoot).claim(repoKey, issue), claim.text);
 }
 
 // The identity of the task fields that `batch set-task` writes. `task` is not one, because a
@@ -170,9 +171,23 @@ export function createLoopLauncher({
   };
 
   // Ends a fresh launch whose selected worker model was refused before its child started. It
-  // clears the provisional attempt, removes the new work tree only through the normal cleanup
-  // checks, keeps the reference when cleanup keeps the tree, then records the skipped checkpoint.
+  // records the skip first, then removes the new work tree through the normal cleanup checks.
+  // It keeps the tree reference when cleanup keeps the tree, and gives no skip or cleanup to a
+  // loop another process stopped.
   const skipLateWorkerRefusal = async (issue, loop, model, former) => {
+    const reason = `worker model ${workerModelLabel(model)} was refused by the provider`;
+    await changeLoop(
+      issue,
+      {
+        ...former,
+        status: "skipped",
+        skipReason: "worker-model-unavailable",
+        reason,
+      },
+      { skipReport: true, preserveStopped: true },
+    );
+    slots.delete(issue);
+    if (loops.get(issue)?.status === "stopped") return false;
     let cleanup = { removed: false, reason: "the recorded work tree is missing" };
     if (loop.workTree != null && cleanupSkippedWorkTree !== null) {
       try {
@@ -191,21 +206,11 @@ export function createLoopLauncher({
     if (typeof cleanup.reason === "string") {
       cleanup = { ...cleanup, reason: redactEnvSecrets(cleanup.reason) };
     }
-    const reason = `worker model ${workerModelLabel(model)} was refused by the provider`;
     await changeLoop(
       issue,
-      {
-        ...former,
-        status: "skipped",
-        skipReason: "worker-model-unavailable",
-        reason,
-        workTree: cleanup.removed ? null : (loop.workTree ?? null),
-        cleanup,
-      },
-      { skipReport: true, preserveStopped: true },
+      { workTree: cleanup.removed ? null : (loop.workTree ?? null), cleanup },
+      { preserveStopped: true },
     );
-    slots.delete(issue);
-    if (loops.get(issue)?.status === "stopped") return false;
     progress(`issue ${issue}: skipped (worker-model-unavailable: ${workerModelLabel(model)})`);
   };
 

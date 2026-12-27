@@ -2826,6 +2826,45 @@ test("a late refusal skip bounds its line and records the whole reason", async (
   }
 });
 
+// Usefulness: the skip is stored before the cleanup removes the work tree. Not redundant: the other late refusals check only the end state.
+test("a late refusal records its skip before the work tree cleanup", async () => {
+  const prepared = await waitPrepared([1]);
+  prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ exitCode: 0 });
+  let atCleanup = null;
+  await runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      createWorkTree: async (request) => {
+        await updateManifest(runsRoot, prepared.id, (value) => ({
+          ...value,
+          refusedWorkerModels: ["p/m1"],
+        }));
+        return fakeGitDeps.createWorkTree(request);
+      },
+      cleanupLoop: async () => {
+        atCleanup = await readLoop(runsRoot, prepared.id, 1);
+        return { removed: true, reason: null };
+      },
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
+  });
+  expect(child.calls).toHaveLength(0);
+  expect(atCleanup).toMatchObject({ status: "skipped", skipReason: "worker-model-unavailable" });
+  expect(atCleanup.workTree).not.toBeNull();
+  expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+    status: "skipped",
+    workTree: null,
+    cleanup: { removed: true },
+  });
+});
+
 // Usefulness: issue #2616 stores the late-refusal cleanup reason, so a secret environment value in
 // a guard reason or a thrown error must be redacted in the checkpoint and the summary.
 test("a late refusal skip redacts its stored cleanup reason", async () => {
