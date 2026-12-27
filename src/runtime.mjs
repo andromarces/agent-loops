@@ -204,6 +204,8 @@ export async function runLoop(options) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
+  // One run-level latch shared by every Codex role, the orchestrator included.
+  const runWarningLatch = { warned: false };
   const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
   if (continued && guardPolicyActive && !startupFileGuard) {
     throw new Error(
@@ -428,6 +430,7 @@ export async function runLoop(options) {
     buildInstructions,
     assignedHook,
     startupGuard,
+    runWarningLatch,
     onEvent,
     getStepsUsed: () => stepsUsed,
     getCheckpoint: () => readOrchestratorCheckpoint(latestChildReport),
@@ -596,6 +599,7 @@ export async function runLoop(options) {
         workerNoShell,
         workerNoBrowser,
         startupGuard,
+        runWarningLatch,
         localFilesCopied: copiedLocalFiles,
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
@@ -771,6 +775,7 @@ function createOrchestratorAdapter({
   buildInstructions,
   assignedHook,
   startupGuard = null,
+  runWarningLatch,
   onEvent,
   getStepsUsed,
   getCheckpoint,
@@ -805,6 +810,7 @@ function createOrchestratorAdapter({
               const invokeOpts = assignedHook
                 ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
                 : { ...opts };
+              invokeOpts.runWarningLatch = runWarningLatch;
               if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,

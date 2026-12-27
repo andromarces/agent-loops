@@ -10,7 +10,7 @@ The fourth replaced part is the Consequence that the runtime sees no compaction.
 
 Partially supersedes [ADR 0325](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md) in one part.
 The replaced part is decision 5's sentence that a continuation restores only the replaced mark for the orchestrator.
-The continuation now also restores `compactedInstructionsPending` for the orchestrator.
+The continuation also restores `compactedInstructionsPending` for the orchestrator.
 
 Partially supersedes [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) in one part.
 The replaced part is decision 7's list of session record fields, as far as it leaves out `compactedInstructionsPending`.
@@ -46,19 +46,18 @@ The issue records the session counts and the probes that found a signal per CLI.
    The next prompt of any kind carries the instructions, `The conversation was compacted.`, and the prompt.
    That text names no lost earlier turns, and it covers a child result, finish refusal, plan-mode retry, and repair turn.
    The mark clears only when that text was delivered with no new compaction.
-   A continuation whose first prompt already holds the instructions adds no second copy.
-   When both marks exist, the replacement text wins.
+   A continuation whose first prompt already holds the instructions adds no second copy, and replacement wins when both marks exist.
 6. **Persist the marks with validation.** The marks survive a separate `role dispatch` process, the transcript, and `--continue-from`.
    The session record carries `compactedInstructionsPending` where it applies.
    A new persisted field validates as a boolean, and a record from an earlier version reads as no compaction.
    No state write exists beyond the writes that already occur.
-7. **Detect compaction per CLI.** Claude Code counts a `compact_boundary` event of the role session and excludes another session, a parent tool use, and a sidechain.
-   A timed-out Claude turn with empty stdout reads the saved session file for a boundary since turn start.
-   Codex reads the rollout file of the exact thread id for a `compacted` record of this turn, line by line.
-   Codex follows no symlink out of the sessions folder and counts a failed read as no compaction with one warning per run.
-   OpenCode reads a `compaction` message of this turn from its session export.
-   Copilot and Antigravity report no signal, and [usage](../docs/reference/usage.md) states that gap.
-8. **Store no session content.** No probe, log, test fixture, or pull request copies session content.
+7. **Detect compaction per CLI and state each gap in [usage](../docs/reference/usage.md).** Claude Code counts a role session `compact_boundary` event, excluding another session, a parent tool use, and a sidechain.
+   It reads the saved session file after any failed call with empty stdout and a held session id.
+   Codex reads the exact thread rollout line by line for a `compacted` record of this turn, following no symlink.
+   A Codex rollout read failure after CLI start gives no compaction and one warning per run, and Copilot and Antigravity report no signal.
+   OpenCode reads a `compaction` message of this turn from the session export, but not after failure, a spent budget, startup refusal, or failed export.
+8. **Store no session content in the runtime, logs, tests, or pull request.** The runtime, its logs, test fixtures, and pull request hold no session content.
+   The kept probe stdout files hold output from synthetic prompts.
 
 ## Consequences
 
@@ -73,7 +72,7 @@ The issue records the session counts and the probes that found a signal per CLI.
 1. **Start a fresh session after a compaction.** Not taken. It drops the conversation history and repeats work.
 2. **Send the full rules on every turn.** Not taken. It repeats rules that the conversation still holds.
 3. **Parse CLI output in each caller.** Not taken. One adapter signal and one invocation field serve every caller.
-4. **Treat a compaction as a replaced conversation.** Not taken. It would add a preamble or task-only turn and void a verdict.
+4. **Treat a compaction as a replaced conversation.** Not taken. It adds a preamble or task-only turn and voids a verdict.
 
 ## Authors
 

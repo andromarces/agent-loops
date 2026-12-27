@@ -356,10 +356,14 @@ Other adapters emit `invocation` events without `usage` until their CLI output i
 
 An `invocation` event also carries `conversationCompacted: true` when its turn compacted the role conversation.
 Claude Code, Codex, and OpenCode report this signal.
-OpenCode reports it from a `compaction` message of this turn in the session export.
 Copilot and Antigravity report no signal, so the runtime detects no compaction for them (ADR 0383).
 A failed Codex rollout read logs one warning for the run and counts as no compaction.
-A failed OpenCode turn reads no export, so it reports no compaction signal.
+Claude Code reads the saved session file after any failed call with empty stdout and a held session id.
+
+OpenCode reports a signal only when the session export holds a `compaction` message created in that turn.
+It reports no signal for a failed turn, a cancel before or during export, or a spent time budget after the response.
+It reports no signal when the stream has no valid message id or no confirmed session.
+It reports no signal when the startup-file check refuses or fails, or the export fails or is unreadable.
 
 An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, and Antigravity stay unclassified (ADR 0255).
 

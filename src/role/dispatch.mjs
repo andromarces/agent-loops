@@ -423,6 +423,15 @@ async function dispatchLocked(
   rememberSavedBudget(savedBudget, state);
 
   const role = { ...state.roles[roleName] };
+  // One run-level Codex rollout warning, stored on the run state across dispatch processes.
+  const runWarningLatch = {
+    get warned() {
+      return state.codexRolloutWarning === true;
+    },
+    set warned(value) {
+      if (value) state.codexRolloutWarning = true;
+    },
+  };
   const bytesBeforeTurn = role.sessionPromptBytes;
   const declaredPr = state.pr ?? null;
   const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
@@ -456,6 +465,7 @@ async function dispatchLocked(
       workerNoShell: state.workerNoShell === true,
       workerNoBrowser: state.workerNoBrowser === true,
       startupGuard,
+      runWarningLatch,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       lastReport: role.lastReport ?? null,
@@ -473,7 +483,6 @@ async function dispatchLocked(
           pendingFullRules: role.pendingFullRules === true,
           bodyEditRulesPending: role.bodyEditRulesPending === true,
           taskSentTo: state.roles[roleName].taskSentTo,
-          codexRolloutWarning: state.roles[roleName].codexRolloutWarning === true,
         });
         await writeState(paths.stateFile, state);
       },
@@ -1013,12 +1022,10 @@ function recordRoleSession(target, source) {
   } else {
     delete target.conversationReplaced;
   }
-  if (typeof source.pendingFullRules === "boolean") {
-    if (source.pendingFullRules) {
-      target.pendingFullRules = true;
-    } else {
-      delete target.pendingFullRules;
-    }
+  if (source.pendingFullRules === true) {
+    target.pendingFullRules = true;
+  } else {
+    delete target.pendingFullRules;
   }
   // The hook passes the mark as a boolean and a cleared mark leaves the role copy unset, so
   // anything but true removes it from the state.
@@ -1032,12 +1039,6 @@ function recordRoleSession(target, source) {
     target.taskSentTo = source.taskSentTo;
   } else {
     delete target.taskSentTo;
-  }
-  // One Codex rollout read warning holds for the run, across separate role dispatch processes.
-  if (source.codexRolloutWarning === true) {
-    target.codexRolloutWarning = true;
-  } else {
-    delete target.codexRolloutWarning;
   }
   // The summed prompt bytes belong to the session that the next dispatch resumes (ADR 0255).
   if (

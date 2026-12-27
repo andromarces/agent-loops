@@ -1645,6 +1645,7 @@ test("restoreSessions keeps the worker pending rules after a compaction", () => 
   delete earlier.roles.worker.taskSentTo;
   restoreSessions(next, earlier, CWD);
   expect(next.worker.pendingFullRules).toBe(true);
+  expect(next.worker.conversationReplaced).toBeUndefined();
   expect(next.worker.taskSentTo).toBeUndefined();
 });
 

@@ -2035,17 +2035,30 @@ test("a continuation restores the compaction marks of all roles", async () => {
     data.roles.orchestrator.compactedInstructionsPending = true;
     data.roles.worker.sessionId = "worker-0";
     data.roles.worker.pendingFullRules = true;
+    data.roles.reviewer.sessionId = "rev-0";
+    data.roles.reviewer.pendingFullRules = true;
     await writeFile(transcriptPath, JSON.stringify(data));
-    const prompts = { orch: [], worker: [] };
+    const prompts = { orch: [], worker: [], reviewer: [] };
     const workerReport = jsonRecord({ conclusion: "w", why: "ok", blockers: "none" });
+    const reviewerReport = jsonRecord({
+      conclusion: "r",
+      why: "ok",
+      blockers: "none",
+      checks: "t",
+      verdict: "accept",
+    });
     const agents = {
       codex: {
         async run(state, prompt) {
           prompts.orch.push(prompt);
           state.sessionId ??= "orch-0";
-          return prompts.orch.length === 1
-            ? JSON.stringify({ action: "run_worker", prompt: "do the work" })
-            : FINISH;
+          if (prompts.orch.length === 1) {
+            return JSON.stringify({ action: "run_worker", prompt: "do the work" });
+          }
+          if (prompts.orch.length === 2) {
+            return JSON.stringify({ action: "run_reviewer", prompt: "review it" });
+          }
+          return FINISH;
         },
       },
       claude: {
@@ -2056,9 +2069,10 @@ test("a continuation restores the compaction marks of all roles", async () => {
         },
       },
       agy: {
-        async run(state) {
+        async run(state, prompt) {
+          prompts.reviewer.push(prompt);
           state.sessionId ??= "rev-0";
-          return "ok";
+          return reviewerReport;
         },
       },
     };
@@ -2088,8 +2102,13 @@ test("a continuation restores the compaction marks of all roles", async () => {
     expect(prompts.worker[0]).toContain("You are the implementation agent (worker)");
     expect(prompts.worker[0]).toContain("Init task:");
     expect(prompts.worker[0]).toContain("long task");
+    expect(prompts.reviewer[0]).toContain("Review scope, in addition to the task below:");
+    expect(prompts.reviewer[0]).toContain("Init task:");
+    expect(prompts.reviewer[0]).toContain("long task");
+    expect(prompts.reviewer[0]).not.toContain("The first-turn rules still hold.");
     const continued = JSON.parse(await readFile(transcriptPath, "utf8"));
     expect(continued.roles.orchestrator.compactedInstructionsPending).toBeUndefined();
     expect(continued.roles.worker.pendingFullRules).toBeFalsy();
+    expect(continued.roles.reviewer.pendingFullRules).toBeFalsy();
   });
 });

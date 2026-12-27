@@ -54,7 +54,7 @@ async function runChildTurn(agent, role, roleName, events = []) {
   });
 }
 
-// Usefulness: compaction makes the next worker turn carry the full rules and init task, then the next return to a delta, with no preamble turn.
+// Usefulness: a compacted worker turn sends full rules and init task next, then a delta, with no preamble turn.
 test("a compacted worker turn refills the next turn, with no preamble turn", async () => {
   await newRepo();
   const prompts = [];
@@ -298,4 +298,173 @@ test("a replaced orchestrator conversation wins over a compaction mark", async (
   expect(prompts[0]).not.toContain("The conversation was compacted.");
   expect(roles.orchestrator.conversationReplaced).toBeUndefined();
   expect(roles.orchestrator.compactedInstructionsPending).toBeUndefined();
+});
+// Usefulness: the session prompt-byte bound measures the full prompt that a pending-rules turn sends, not the delta.
+test.each(["worker", "reviewer"])(
+  "the session prompt-byte bound measures the full %s prompt after a compaction",
+  async (roleName) => {
+    await newRepo();
+    const report = roleName === "worker" ? WORKER_REPORT : REVIEWER_REPORT;
+    const deltas = [];
+    const measure = {
+      async run(state, prompt) {
+        deltas.push(prompt);
+        state.sessionId ??= "s1";
+        return report;
+      },
+    };
+    const measured = await runChild({
+      agents: { fake: measure },
+      role: { kind: "fake", sessionId: "s1" },
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: TASK,
+    });
+    expect(measured.status).toBe("ok");
+    const limit = Buffer.byteLength(deltas[0], "utf8") + 200;
+    const seen = [];
+    const agent = {
+      async run(state, prompt) {
+        seen.push({ sessionId: state.sessionId, prompt });
+        state.sessionId ??= "fresh";
+        return report;
+      },
+    };
+    const role = { kind: "fake", sessionId: "s1", pendingFullRules: true };
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: TASK,
+      sessionPromptBytes: limit,
+    });
+    expect(result.status).toBe("ok");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].sessionId).toBeNull();
+    expect(seen[0].prompt).toContain(roleName === "worker" ? WORKER_FULL : REVIEWER_FULL);
+    expect(seen[0].prompt).toContain("Init task:");
+    expect(Buffer.byteLength(seen[0].prompt, "utf8")).toBeGreaterThan(limit);
+  },
+);
+
+// Usefulness: a canceled full refresh turn after a compaction keeps the session and sets no replacement mark.
+test.each(["worker", "reviewer"])(
+  "a canceled full %s turn after a compaction sets no replacement mark",
+  async (roleName) => {
+    await newRepo();
+    const controller = new AbortController();
+    const role = { kind: "fake", sessionId: "s1", pendingFullRules: true };
+    const agent = {
+      async run() {
+        controller.abort();
+        throw Object.assign(new Error("canceled"), { isCanceled: true });
+      },
+    };
+    const caught = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: TASK,
+      signal: controller.signal,
+    }).catch((err) => err);
+    expect(caught.isCanceled).toBe(true);
+    expect(role.sessionId).toBe("s1");
+    expect(role.pendingFullRules).toBe(true);
+    expect(role.conversationReplaced).toBeUndefined();
+    expect(role.taskSentTo).toBe("s1");
+  },
+);
+
+// Usefulness: a dropped session after a compacting invocation discards that invocation's settlement.
+test("a compaction mark is not reapplied after a context-limit rerun drops the session", async () => {
+  await newRepo();
+  const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+  const agent = {
+    async run(state) {
+      state.conversationCompacted = true;
+      throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+    },
+  };
+  const report = {
+    get conclusion() {
+      throw Object.assign(new Error("canceled"), { isCanceled: true });
+    },
+  };
+  const caught = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    task: TASK,
+    lastReport: report,
+  }).catch((err) => err);
+  expect(caught.isCanceled).toBe(true);
+  expect(role.sessionId).toBeNull();
+  expect(role.pendingFullRules).toBeUndefined();
+  expect(role.taskSentTo).toBeUndefined();
+});
+
+// Usefulness: a missing-session rerun discards the compacting invocation's failed settlement.
+test("a compaction mark is not reapplied after a missing-session rerun drops the session", async () => {
+  await newRepo();
+  const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+  const seen = [];
+  const agent = {
+    async run(state) {
+      seen.push(state.sessionId);
+      if (seen.length === 1) {
+        state.conversationCompacted = true;
+        throw Object.assign(new Error("missing"), { sessionMissing: true });
+      }
+      throw Object.assign(new Error("canceled"), { isCanceled: true });
+    },
+  };
+  const caught = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    task: TASK,
+  }).catch((err) => err);
+  expect(caught.isCanceled).toBe(true);
+  expect(seen).toEqual(["old", null]);
+  expect(role.pendingFullRules).toBeUndefined();
+  expect(role.taskSentTo).toBeUndefined();
+});
+
+// Usefulness: the byte-bound restore brings back the earlier pending compaction mark with the session.
+test("a failed byte-bound restart restores the earlier compaction mark with its session", async () => {
+  await newRepo();
+  const role = { kind: "fake", sessionId: "old", pendingFullRules: true };
+  const report = {
+    get conclusion() {
+      throw Object.assign(new Error("canceled"), { isCanceled: true });
+    },
+  };
+  const agent = {
+    async run() {
+      throw new Error("must not run");
+    },
+  };
+  const caught = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    task: TASK,
+    sessionPromptBytes: 1,
+    lastReport: report,
+  }).catch((err) => err);
+  expect(caught.isCanceled).toBe(true);
+  expect(role.sessionId).toBe("old");
+  expect(role.pendingFullRules).toBe(true);
+  expect(role.taskSentTo).toBeUndefined();
 });

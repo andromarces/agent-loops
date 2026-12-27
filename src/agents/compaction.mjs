@@ -3,24 +3,20 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-// The Claude fallback read covers only a session file up to this size.
-const CLAUDE_FILE_LIMIT_BYTES = 32 * 1024 * 1024;
-
 /**
  * Reads the JSON lines of a regular file from `startOffset`, passing each parsed object to `visit`.
  * Malformed lines are skipped. `visit` returns true to stop the scan. The file is never read into
  * one string. A non-regular file or a read error throws.
  * @param {string} path
- * @param {{ startOffset?: number, maxBytes?: number }} options
+ * @param {{ startOffset?: number }} options
  * @param {(record: object, context: { newOnly: boolean }) => boolean | Promise<boolean>} visit
  * @returns {Promise<boolean>} true when `visit` stopped the scan
  */
-export async function scanJsonLines(path, { startOffset = 0, maxBytes = null } = {}, visit) {
+export async function scanJsonLines(path, { startOffset = 0 } = {}, visit) {
   const info = await lstat(path);
   if (!info.isFile()) {
     throw new Error("the rollout path is not a regular file");
   }
-  if (maxBytes !== null && info.size > maxBytes) return false;
   const size = info.size;
   const newOnly = startOffset > 0 && startOffset <= size;
   const from = newOnly ? startOffset : 0;
@@ -158,7 +154,7 @@ export async function claudeSessionCompactedSince({ configDir, sessionId, turnSt
   const file = await findClaudeSessionFile(configDir, sessionId);
   if (file === null) return false;
   try {
-    return await scanJsonLines(file, { maxBytes: CLAUDE_FILE_LIMIT_BYTES }, (record) => {
+    return await scanJsonLines(file, {}, (record) => {
       if (record.type !== "system" || record.subtype !== "compact_boundary") return false;
       const id = record.sessionId ?? record.session_id;
       if (id !== sessionId) return false;

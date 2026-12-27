@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
-import { recordRunWarning } from "../lib/run-warnings.mjs";
+import { recordRunWarning, runWarningRecorded } from "../lib/run-warnings.mjs";
 import { withTurnTmpdir } from "../lib/turn-tmpdir.mjs";
 import { findCodexRollout, rolloutCompactedThisTurn } from "./compaction.mjs";
 import {
@@ -12,6 +12,7 @@ import {
   assertResumedSession,
   boundedDetail,
   byteLength,
+  childRan,
   closingText,
   DETAIL_LIMIT,
   failedForAnotherReason,
@@ -129,15 +130,19 @@ function failureMessage(err, events, timeout) {
 
 const codexHome = (env) => env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex");
 
-function warnRolloutReadFailure(state) {
-  if (state.codexRolloutWarning === true) return;
-  state.codexRolloutWarning = true;
-  const message = "codex: the rollout file could not be read, so compaction is not detected";
+function warnRolloutReadFailure(latch) {
+  const message = "codex: the rollout file read failed, so compaction is not detected";
+  if (latch) {
+    if (latch.warned) return;
+    latch.warned = true;
+  } else if (runWarningRecorded(message)) {
+    return;
+  }
   logWarn(message);
   recordRunWarning(message);
 }
 
-async function detectCodexCompaction(state, { env, threadId, turnStartedAt, startOffset }) {
+async function detectCodexCompaction(state, { env, latch, threadId, turnStartedAt, startOffset }) {
   if (!threadId) return;
   let path = null;
   try {
@@ -146,14 +151,14 @@ async function detectCodexCompaction(state, { env, threadId, turnStartedAt, star
     path = null;
   }
   if (path === null) {
-    warnRolloutReadFailure(state);
+    warnRolloutReadFailure(latch);
     return;
   }
   try {
     const compacted = await rolloutCompactedThisTurn({ path, turnStartedAt, startOffset });
     if (compacted) state.conversationCompacted = true;
   } catch {
-    warnRolloutReadFailure(state);
+    warnRolloutReadFailure(latch);
   }
 }
 
@@ -237,12 +242,20 @@ export async function runCodex(state, prompt, options = {}) {
     const failedEvents = parseJsonLines(err?.stdout ?? "");
     const started = failedEvents.find((event) => event?.type === "thread.started");
     keepFailedSessionId(state, started?.thread_id);
-    await detectCodexCompaction(state, {
-      env: options.env,
-      threadId: asSessionId(started?.thread_id) ?? asSessionId(state.sessionId),
-      turnStartedAt,
-      startOffset: preOffset,
-    });
+    flagMissingSession(err, requestedSessionId, missingSession);
+    const cliRan =
+      err?.name === "ExecError"
+        ? childRan(err)
+        : typeof err?.stdout === "string" || typeof err?.stderr === "string";
+    if (cliRan && err?.sessionMissing !== true) {
+      await detectCodexCompaction(state, {
+        env: options.env,
+        latch: options.runWarningLatch,
+        threadId: asSessionId(started?.thread_id) ?? asSessionId(state.sessionId),
+        turnStartedAt,
+        startOffset: preOffset,
+      });
+    }
     if (!(err instanceof Error)) {
       throw err;
     }
@@ -250,7 +263,6 @@ export async function runCodex(state, prompt, options = {}) {
     flagSafetyRefusal(err, failedEvents);
     flagModelRefusal(err, failedEvents);
     flagContextLimit(err, failedEvents);
-    flagMissingSession(err, requestedSessionId, missingSession);
     // Only an `exec` failure carries the message that this adapter bounds. Any other error, such
     // as a failed turn-directory callback, reaches the caller unchanged.
     if (err.name === "ExecError") {
@@ -273,6 +285,7 @@ export async function runCodex(state, prompt, options = {}) {
   setMainLoopUsage(state, events.find((event) => event.type === "turn.completed")?.usage);
   await detectCodexCompaction(state, {
     env: options.env,
+    latch: options.runWarningLatch,
     threadId: returnedId,
     turnStartedAt,
     startOffset: preOffset,

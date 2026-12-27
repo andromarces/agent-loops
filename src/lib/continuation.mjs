@@ -63,8 +63,6 @@ export async function readContinuation(path) {
       (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
       (earlier.compactedInstructionsPending !== undefined &&
         typeof earlier.compactedInstructionsPending !== "boolean") ||
-      (earlier.codexRolloutWarning !== undefined &&
-        typeof earlier.codexRolloutWarning !== "boolean") ||
       (earlier.bodyEditRulesPending !== undefined &&
         typeof earlier.bodyEditRulesPending !== "boolean") ||
       (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
@@ -592,13 +590,13 @@ export function restoreSessions(roles, earlier, cwd) {
       ) {
         roles[role].compactedInstructionsPending = true;
       }
-    } else if (
-      (earlier.roles[role].conversationReplaced === true ||
-        earlier.roles[role].pendingFullRules === true) &&
-      roles[role].sessionId !== null
-    ) {
-      roles[role].conversationReplaced = true;
-      roles[role].pendingFullRules = true;
+    } else if (roles[role].sessionId !== null) {
+      if (earlier.roles[role].conversationReplaced === true) {
+        roles[role].conversationReplaced = true;
+      }
+      if (earlier.roles[role].pendingFullRules === true) {
+        roles[role].pendingFullRules = true;
+      }
     }
     // The worker body-edit mark belongs to the session it names, so it carries over only with
     // that session id. The reviewer and orchestrator never carry it.

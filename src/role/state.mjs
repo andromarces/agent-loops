@@ -29,6 +29,11 @@ export function requireState(state, cwd, { needsBudget = false } = {}) {
   if (needsBudget) {
     assertStateMaxSteps(state);
   }
+  if (state.codexRolloutWarning !== undefined && typeof state.codexRolloutWarning !== "boolean") {
+    throw new RoleError(
+      `State file field codexRolloutWarning must be a boolean, got: ${JSON.stringify(state.codexRolloutWarning)}.`,
+    );
+  }
   return state;
 }
 

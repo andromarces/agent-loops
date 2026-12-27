@@ -429,6 +429,8 @@ export async function runChild(options) {
     // Called once the CLI has started, so the dispatcher can record which process the directory
     // belongs to. A rejection warns and never changes the turn.
     onTurnChild,
+    // One run-level latch shared by every Codex role, so a rollout read warns once per run.
+    runWarningLatch = null,
     // A test uses onMainWatch, mainWatchDeadlineMs, and mainReadDeadlineMs to bound the watch and
     // the main work tree read, tmpdirReadBoundMs to bound the worker inherited temporary directory
     // read, and tmpdirLiteralRoots to keep the host's `/tmp` out of the report.
@@ -572,6 +574,7 @@ export async function runChild(options) {
           ...(tmpdirCallback ? { onTurnTmpdir: tmpdirCallback } : {}),
           ...(onTurnChild ? { onTurnChild } : {}),
           ...(onTurnEvidence ? { onTurnEvidence } : {}),
+          ...(runWarningLatch ? { runWarningLatch } : {}),
           ...(keepsTurnEndPids
             ? { onTurnEndSurvivors: (survivors) => addKeptPids(role, survivors, { roleName }) }
             : {}),
@@ -668,6 +671,14 @@ export async function runChild(options) {
     }
   };
 
+  // Set when the runtime drops the session of this turn for a fresh start.
+  let sessionDropped = false;
+  const dropSession = () => {
+    failedTurn = null;
+    lastCallCompacted = false;
+    sessionDropped = true;
+    clearRoleSession(role);
+  };
   const runTurn = async (buildPrompt, before = null) => {
     let boundCheckpoint = null;
     // The session fields from before the byte bound cleared them. An absent field stays absent.
@@ -678,9 +689,11 @@ export async function runChild(options) {
       for (const field of SESSION_FIELDS) delete role[field];
       Object.assign(role, boundCleared);
       failedTurn = null;
+      lastCallCompacted = false;
+      sessionDropped = false;
     };
     if (sessionPromptBytes !== null && role.sessionId !== null) {
-      const candidate = buildPrompt(false, taskFor(false), null);
+      const candidate = buildPrompt(firstTurn, taskFor(firstTurn), null);
       const sum = Number.isSafeInteger(role.sessionPromptBytes) ? role.sessionPromptBytes : 0;
       const bytes = byteLength(candidate);
       if (sum + bytes > sessionPromptBytes) {
@@ -691,7 +704,7 @@ export async function runChild(options) {
           SESSION_FIELDS.filter((field) => field in role).map((field) => [field, role[field]]),
         );
         promptSent = false;
-        clearRoleSession(role);
+        dropSession();
         boundCheckpoint = await freshCheckpoint().catch((err) => {
           restoreUnsent();
           throw err;
@@ -718,7 +731,7 @@ export async function runChild(options) {
         await assertReviewerUnchanged(before);
         rerunUsed = true;
         logWarn(`${roleName}: context limit reached. Rerunning the turn once in a fresh session.`);
-        clearRoleSession(role);
+        dropSession();
         const checkpoint = await freshCheckpoint();
         return invokeAttempt(true, checkpoint, "context-limit", true);
       }
@@ -728,7 +741,7 @@ export async function runChild(options) {
       rerunUsed = true;
       logWarn(`${roleName}: session ${resumedId} is missing; rerunning the turn as a first turn`);
       onResumeMissed?.();
-      clearRoleSession(role);
+      dropSession();
       return invokeAttempt(true, null, null, true);
     }
   };
@@ -1127,7 +1140,8 @@ export async function runChild(options) {
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
       }
-      if (role.pendingFullRules === true && !(lastCallCompacted && replacementSeen === 0)) {
+      const replacementEvidence = carriedReplaced || replacementSeen > 0 || sessionDropped;
+      if (role.pendingFullRules === true && replacementEvidence) {
         role.conversationReplaced = true;
       } else {
         delete role.conversationReplaced;
@@ -1198,7 +1212,12 @@ export async function runChild(options) {
     settleSessionPromptBytes(role);
     // A role with no session id has no mark: a first turn that failed keeping no id, or a
     // withdrawn id, leaves none for the final write.
-    if (!role.sessionId) delete role.bodyEditRulesPending;
+    if (!role.sessionId) {
+      delete role.bodyEditRulesPending;
+      delete role.pendingFullRules;
+      delete role.taskSentTo;
+      delete role.conversationReplaced;
+    }
     delete role.shellDenied;
     delete role.multiPartUnidentified;
   }
