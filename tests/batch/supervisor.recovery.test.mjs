@@ -58,6 +58,7 @@ import { HARD_KILL_CHILD, hardKillFiles, hardKillGh, hardKillPids } from "./hard
 
 const WORKER_SESSION = "0f0f0f0f-1111-4222-8333-444444444444";
 const lockHook = vi.hoisted(() => ({ current: null }));
+const storeLockHook = vi.hoisted(() => ({ current: null }));
 const controlListHook = vi.hoisted(() => ({ current: null }));
 const requestReadHook = vi.hoisted(() => ({ current: null }));
 const ownerCheckHook = vi.hoisted(() => ({ current: null }));
@@ -126,6 +127,10 @@ vi.mock("../../src/lib/state-lock.mjs", async (importOriginal) => {
       return hook === null
         ? actual.tryStateLock(file, options)
         : hook(file, options, actual.tryStateLock);
+    },
+    withStateLock: async (...args) => {
+      await storeLockHook.current?.();
+      return actual.withStateLock(...args);
     },
   };
 });
@@ -8529,6 +8534,39 @@ test("a queued loop with an earlier attempt checks the held session on resume", 
     expect(await readFile(claimFile, "utf8")).toBe(own);
     expect(result.exitCode).toBe(1);
   } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a peer stop between the held session check and its owner stop write stays stored (issues #2683 and #2684). The other peer stop cases have no held session.
+test("a peer stop before the held session stop is written stays stored", async () => {
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: WORKER_SESSION },
+    reviewer: { kind: "codex" },
+  };
+  const { repo, prepared, runsRoot, resume, killed } = await killedLoop({ roles });
+  let saved = null;
+  try {
+    await killed();
+    const refused = childDouble();
+    await resume(refused, {
+      readProcessCommands: async () => {
+        // The store queue holds this write, so the peer record goes to the file directly.
+        storeLockHook.current = async () => {
+          storeLockHook.current = null;
+          const loop = await readLoop(runsRoot, prepared.id, 1);
+          saved = { ...loop, status: "stopped", claimState: "kept" };
+          await writeFile(batchPaths(runsRoot).loop(prepared.id, 1), JSON.stringify(saved));
+        };
+        return [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+      },
+    });
+    expect(refused.calls).toHaveLength(0);
+    expect(saved).not.toBeNull();
+    expect(await readLoop(runsRoot, prepared.id, 1)).toEqual(saved);
+  } finally {
+    storeLockHook.current = null;
     await cleanupRepo(repo);
   }
 });
