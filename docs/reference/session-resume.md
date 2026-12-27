@@ -80,7 +80,7 @@ A worker turn canceled after the replacement ends as canceled. This includes a c
 
 An orchestrator role keeps the mark after a cancel or another failure only when it holds a session id whose conversation has not received the replacement text. A call delivers its text when the adapter returns. A plain prompt that another conversation answered is not the replacement text, unless the resumed conversation was known to be new before the call. After a call that lands in another conversation, `sessionPromptBytes` holds the prompt of that call, and each further call in that conversation adds its prompt.
 
-A cancel also keeps the reviewer replacement mark, so its next turn sends the full rule set.
+A canceled reviewer turn sets `conversationReplaced` when `pendingFullRules` is still set. A cancel during the reads after a plain failed call is the exception: it does not set or restore the mark. While `pendingFullRules` is set, the next reviewer turn sends the full rule set.
 
 The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. A worker preamble leaves out the `Init task:` block when `taskSentTo` names the session it resumes. A canceled turn that carried the task counts as delivered only when its prompt reached the adapter call in a session with a known id. A turn refused before that call records no delivery, with or without a later cancel.
 
