@@ -35,11 +35,11 @@ On Windows, `batch start`, `batch resume`, and `batch audit` registered no liste
 4. **Console close of a batch.** `SIGHUP` runs the SIGINT listener of the supervisor twice. The second run makes one synchronous, bounded `taskkill` attempt per registered headless child tree before the listener returns. A child still in its spawn gets the cooperative cancel at its registration. The batch waits for no graceful cancel, because Windows ends the process a few seconds after a close.
 5. **Console close of an audit.** The forced steps of decision 4 of ADR 0339 apply.
 6. **Ctrl+C.** Ctrl+C keeps its result, exit code, and log text.
-7. **Recovery.** A close adds no recovery step. `batch resume` and `batch audit resume` continue from what the runtime left.
+7. **Recovery.** A close adds no recovery step. `batch resume` and `batch audit resume` continue from what the runtime left, within the known limits below.
 
 ## Probe (2026-12-26)
 
-UTC date. GitHub Actions `windows-latest`, image `windows-2025-vs2026`, Windows 10.0.26100, Node v26.15.1, git 2.56.1.windows.2, PowerShell 7.6.11 and 5.1.26100.34029. "Before" is commit cdb85944. "After" is commit 8e9dff2a. Its `src` differs from that of this change only in one comment and two help lines, so the measured behavior code is the same. The record is [run 52019798673](https://github.com/andromarces/agent-loops/actions/runs/52019798673).
+UTC date. GitHub Actions `windows-latest`, image `windows-2025-vs2026`, Windows 10.0.26100, Node v26.15.1, git 2.56.1.windows.2, PowerShell 7.6.11 and 5.1.26100.34029. "Before" is commit cdb85944. "After" is commit 8e9dff2a. Its `src` differs from that of this change only in comments, usage text, and help text, so the measured behavior code is the same. The record is [run 52019798673](https://github.com/andromarces/agent-loops/actions/runs/52019798673).
 
 - The agent CLI and `gh` were fakes. Each agent started one tool process and then hung. The repository had a local `origin`.
 - A batch held three task items in three loops: one `review-only` and two `work-first`. The worker of the third item left an uncommitted file. An audit held two reviewers.
@@ -77,13 +77,14 @@ An earlier run, [52016653041](https://github.com/andromarces/agent-loops/actions
 
 ## Consequences
 
-- `batch resume` continues a batch after a Ctrl+Break or a console close, except a loop of a known limit below. No process stayed in the measured cases.
+- Within the known limits below, `batch resume` continues a batch after a Ctrl+Break or a console close. No process stayed in the measured cases.
 - A first Ctrl+Break gives each loop the graceful cancel of a first Ctrl+C.
-- A close gives a registered child no graceful cancel. Uncommitted edits of a turn stay, and that loop then stops as `needs-owner`, as after Ctrl+C.
-- known-limit: a close of a batch runs no turn end step of ADR 0352. A Git Bash command that `taskkill` misses can then stay, as after a second Ctrl+C. The fake agents used no Git Bash.
+- A close requests the cancel of each registered child and does not wait for it. A child can be killed before it finishes the cancel.
+- known-limit: a close does not wait for the turn end step of ADR 0352, so that step can be missing or incomplete. A Git Bash command that `taskkill` misses can then stay, as after a second Ctrl+C. The fake agents used no Git Bash.
 - An audit close leaves the audit `running` with its lock file. `batch audit resume` reclaims the lock of the dead process.
-- known-limit: Windows can end the runtime before it writes the checkpoints of a close. A loop then stays `running` with a dead pid. No run measured this case.
-- known-limit: a close can kill a registered child between its spawn and the first transcript write of the loop. The loop then stops as `needs-owner` with reason `unverified-steps`, as after a second Ctrl+C. The owner runs `batch answer` with `abandon` or `skip`, which keeps the work tree, releases the claim, and resumes nothing. The kill stays, because a child that survives a close holds its session and makes the resume fail.
+- known-limit: Windows can end the runtime before it writes the checkpoints of a close. A loop can then stay `running`. No run measured this case.
+- known-limit: a canceled or killed child can end before it writes a transcript segment for its attempt. This covers a registered child that the kill ends, and a late child that reads its cancel file early. The step count is then unproved, and `batch resume` stops the loop as `needs-owner` with reason `unverified-steps`. The exit code of an earlier attempt can decide the loop first. A second Ctrl+C has the same result. The owner runs `batch answer` with `abandon` or `skip`, which keeps the work tree, releases the claim, and resumes nothing.
+  - The kill stays. An agent process that survives its headless child holds the session, and the relaunch then fails, as the `before` rows show. A live headless child with a recorded pid makes the resume wait instead.
 - known-limit: Windows can end the runtime before a late child registers, and that child then gets no cancel request. Its checkpoint stays `running`, with a charged attempt and no pid. `batch resume` waits only for a recorded pid, so it does not wait for that child. With no transcript, it stops the loop as `needs-owner` with reason `unverified-steps`. No run measured this case.
 - known-limit: the close makes one `taskkill` attempt per registered headless child, each bounded at 5 s. An attempt that fails or times out can leave its tree. On a loaded host, Windows can end the runtime before the last attempt, and the processes of a missed child can then stay.
 - known-limit: the run signal requests an asynchronous kill of a setup command or a `gh` call. A close can end the runtime before that kill completes.
@@ -99,7 +100,7 @@ Also not measured: a console event sent to an active `batch resume` or `batch au
 2. **A graceful cancel on a close.** Rejected. Windows ends the process a few seconds after a close, and a batch cancel waits up to 30 s.
 3. **`cancelOnSigInt` in the batch supervisor.** Rejected. The supervisor already holds both steps in its SIGINT listener. A second SIGINT of `cancelOnSigInt` exits at once. That changes a second Ctrl+C of a batch, which attempts to end the child trees and then writes the checkpoints.
 4. **A resume that ends a leftover session holder.** Rejected. It ends a process that the resume did not start.
-5. **A hard kill at registration.** Rejected. It can end a late child before its first transcript write. `batch resume` then stops the loop as `needs-owner` with reason `unverified-steps`. With the cooperative cancel, the child writes its transcript and the resume continues the loop.
+5. **A hard kill at registration.** Rejected. It can end a late child before its first transcript write. The cooperative cancel gives the child the chance to write its transcript. A late child already got it after a second Ctrl+C before this decision.
 
 ## Authors
 

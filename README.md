@@ -86,13 +86,13 @@ See all options: `agent-loop --help`.
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                  |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Finished.                                                                                                                                |
-| 1    | Aborted, refused, or failed.                                                                                                             |
-| 2    | Step limit reached. Continue with `--continue-from`.                                                                                     |
-| 4    | Finished, but the PR-head compare was not verified.                                                                                      |
-| 130  | Stopped with `Ctrl+C`. On Windows, Ctrl+Break or a console close also interrupts `role dispatch`, headless runs, batch runs, and audits. |
+| Code | Meaning                                                                                                                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | Finished.                                                                                                                                                                                  |
+| 1    | Aborted, refused, or failed.                                                                                                                                                               |
+| 2    | Step limit reached. Continue with `--continue-from`.                                                                                                                                       |
+| 4    | Finished, but the PR-head compare was not verified.                                                                                                                                        |
+| 130  | Stopped with `Ctrl+C`. On Windows, Ctrl+Break or a console close also interrupts `role dispatch`, headless runs, batch runs, and audits. Windows can end a closed run before it exits 130. |
 
 ## Upgrade
 

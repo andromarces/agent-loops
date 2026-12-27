@@ -84,22 +84,23 @@ describe("bounded batch reads", () => {
     const spawnGate = deferred();
     let spawning = false;
     if (!holdSpawn) spawnGate.resolve();
+    let ended = false;
+    let canceledWrite;
     const spawn = async (launch) => {
       spawning = true;
       await spawnGate.promise;
-      let dead = false;
       return {
         pid: process.pid,
         startTime: null,
         done: exited.promise,
         kill: (signal) => {
           stops.push(signal);
-          // A child that a hard kill ended writes no transcript.
-          if (dead || canceled === undefined) return;
-          void canceled.spawn(launch).then(() => exited.resolve({ exitCode: 130 }));
+          // A child that has ended writes no transcript.
+          if (ended || canceled === undefined) return;
+          canceledWrite = canceled.spawn(launch).then(() => exited.resolve({ exitCode: 130 }));
         },
         hardKill: () => {
-          dead = true;
+          ended = true;
           stops.push("SIGKILL");
           exited.resolve({ exitCode: 130 });
         },
@@ -143,6 +144,9 @@ describe("bounded batch reads", () => {
       });
     } finally {
       spawnGate.resolve();
+      // A canceled child ends only after its transcript write.
+      await canceledWrite?.catch(() => {});
+      ended = true;
       exited.resolve({ exitCode: 0 });
       // The assertion error of `during` stays the failure of the test.
       await run.catch(() => {});
@@ -170,7 +174,7 @@ describe("bounded batch reads", () => {
     expect(process.listenerCount("SIGBREAK")).toBe(before);
   });
 
-  // Usefulness: issue #2664, a console close on Windows ends the child trees of a batch at once.
+  // Usefulness: issue #2664, a console close on Windows makes a kill attempt per child tree at once.
   test("a console close on Windows acts as both SIGINT presses of a batch", async () => {
     const { exitCode, summary } = await runWithHeldChild("close", "win32", (stops, { close }) => {
       close();
@@ -180,7 +184,7 @@ describe("bounded batch reads", () => {
     expect(summary.status).toBe("interrupted");
   });
 
-  // Usefulness: issue #2664, a late child at a close gets a graceful cancel, so a resume works.
+  // Usefulness: issue #2664, a late child at a close gets a graceful cancel and no hard kill.
   test("a close during a child spawn cancels the late child and a resume continues it", async () => {
     const one = { ...prepared, id: newBatchId() };
     let sent;
@@ -210,7 +214,7 @@ describe("bounded batch reads", () => {
     expect(sent).toEqual(["SIGINT"]);
   });
 
-  // Usefulness: issue #2664, a console close ends a resumed batch as it ends a started one.
+  // Usefulness: issue #2664, a resumed batch handles a console close as a started one does.
   test("a console close ends a resumed batch as interrupted", async () => {
     const one = { ...prepared, id: newBatchId() };
     const first = childDouble({ hold: true });

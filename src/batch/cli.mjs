@@ -230,7 +230,7 @@ Exit codes: 0 every item succeeded, was skipped, or was stopped by its owner, or
 created its issue set. 1 a
 loop failed, the batch waits on an owner decision or merge, the queue paused, or an audit
 paused. 2 a refused setting or a refusal before any state write. 130 SIGINT, or on Windows
-Ctrl+Break or a console close.
+Ctrl+Break, or a console close unless Windows ends the runtime first.
 `.trim();
 
 const AUDIT_USAGE = `
@@ -265,7 +265,7 @@ keeps both.
 
 Exit codes: 0 the issue set is created or the audit is removed. 1 the audit paused or remove
 kept it. 2 a refused setting or a refusal before any state write. 130 SIGINT, or on Windows
-Ctrl+Break or a console close.
+Ctrl+Break, or a console close unless Windows ends the runtime first.
 `.trim();
 
 // The readers scan by hand rather than through `walkFlags`: `--help` wins over every later flag, and
