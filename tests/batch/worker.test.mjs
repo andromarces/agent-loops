@@ -35,6 +35,7 @@ import {
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
 import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
 import { parseWorkerTimeoutReport } from "../../src/lib/worker-timeout-report.mjs";
+import { execa } from "execa";
 import { removePath } from "../fs-helpers.mjs";
 
 // A test never shows a desktop notification.
@@ -357,7 +358,7 @@ test("a successful setup records no cause", async () => {
   expect(result).toEqual({ ok: true });
 });
 
-// Requirement: non-cmd ComSpec keeps origin/main args and no verbatim option (issue 2686) because other shells reject verbatim argv.
+// Requirement: non-cmd ComSpec keeps origin/main args and no verbatim option (issue 2686) because windowsVerbatimArguments skips quoting a spaced shell path.
 test("a Windows setup keeps the earlier arguments for a non-cmd ComSpec", async () => {
   vi.stubEnv("ComSpec", "C:\\Program Files\\Company\\shell.exe");
   onTestFinished(() => vi.unstubAllEnvs());
@@ -451,6 +452,64 @@ test.skipIf(process.platform !== "win32")(
       "--amp",
       "a&b",
     ]);
+  },
+);
+// Requirement: runSetup matches cmd.exe-typed text for quoted, redirect, and trailing-backslash cases (issue 2686) because the reference is independent.
+test.skipIf(process.platform !== "win32")(
+  "a real Windows setup matches the same text typed in cmd.exe",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "setup-ref-"));
+    const dir = join(root, "my dir");
+    const refDir = join(root, "ref");
+    const setupDir = join(root, "setup");
+    await mkdir(dir, { recursive: true });
+    await mkdir(refDir, { recursive: true });
+    await mkdir(setupDir, { recursive: true });
+    const helper = join(dir, "args.mjs");
+    await writeFile(
+      helper,
+      "import { appendFileSync } from 'node:fs';\nappendFileSync('args.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n');\n",
+      "utf8",
+    );
+    onTestFinished(async () => {
+      await removePath(root);
+    });
+    const command =
+      '"' +
+      process.execPath +
+      '" "' +
+      helper +
+      '" --name "hello world" --amp "a&b" -e "console.log(1)" && node -e "console.log(1)" > printed.txt && "' +
+      process.execPath +
+      '" "' +
+      helper +
+      '" C:\\work\\';
+    const ref = await execa(process.env.ComSpec ?? "cmd.exe", ["/d", "/q"], {
+      input: command + "\r\n",
+      cwd: refDir,
+      timeout: 30000,
+      reject: false,
+    });
+    const result = await runSetup({ command, workTree: setupDir, timeoutSeconds: 30 });
+    expect(ref.exitCode).toBe(0);
+    expect(result).toEqual({ ok: true });
+    const expectedArgs = [
+      ["--name", "hello world", "--amp", "a&b", "-e", "console.log(1)"],
+      ["C:\\work\\"],
+    ];
+    expect(await readFile(join(refDir, "printed.txt"), "utf8")).toBe("1\n");
+    expect(await readFile(join(setupDir, "printed.txt"), "utf8")).toBe(
+      await readFile(join(refDir, "printed.txt"), "utf8"),
+    );
+    expect(await readFile(join(setupDir, "args.jsonl"), "utf8")).toBe(
+      await readFile(join(refDir, "args.jsonl"), "utf8"),
+    );
+    expect(
+      (await readFile(join(setupDir, "args.jsonl"), "utf8"))
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => JSON.parse(line)),
+    ).toEqual(expectedArgs);
   },
 );
 
