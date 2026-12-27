@@ -1257,10 +1257,12 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(parentRules(prompt)).toContain("dispatch a worker to commit or discard");
     expect(parentRules(prompt)).toContain("edit landed in another checkout");
   }
-  expect(parentRules(reviewOnly)).not.toContain("body-lock call");
+  expect(parentRules(reviewOnly)).not.toContain("body-lock for each read");
   expect(parentRules(reviewOnly)).not.toContain("read-write-read");
-  for (const prompt of others)
-    expect(parentRules(prompt)).toContain("runs the edit inside one body-lock call");
+  for (const prompt of others) {
+    expect(parentRules(prompt)).toContain("uses body-lock for each read, replace, or append call");
+    expect(parentRules(prompt)).toContain("Each body-lock call takes the lock");
+  }
   const reviewOnlyNoLock = render("review-only", { bodyLock: null });
   const othersNoLock = ["work-first", "review-first", null].map((mode) =>
     render(mode, { bodyLock: null }),
@@ -2206,7 +2208,7 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
 
 // Usefulness: verifies the first prompt matches the locked and no-lock worker body rules with no shell command.
 test("initialPrompt matches the locked and no-lock body rules without a shell command", () => {
-  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const startMarker = "\n- A worker that edits ";
   const bodyRule = (prompt) => {
     const start = prompt.indexOf(startMarker);
     expect(start, "the headless prompt renders the body rule bullet").toBeGreaterThanOrEqual(0);
@@ -2226,8 +2228,14 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
   expectRule(
     locked,
     /shared issue or pull request/i,
-    /one body-lock call/i,
-    /repository and number/i,
+    /body-lock for each read, replace, or append call/i,
+  );
+  expectRule(locked, /each body-lock call takes the lock/i, /repository and number/i);
+  expectRule(locked, /each body-lock call takes the lock/i, /for itself/i);
+  expectRule(
+    locked,
+    /write between the read call and the replace call/i,
+    /refuse without writing/i,
   );
   expectRule(locked, /worker prompt/i, /body-lock read, replace, and append forms/i);
   expectRule(locked, /same-machine limit/i);
@@ -2250,8 +2258,8 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
   expectRule(fallback, /append-only edit/i, /same read-write-read path/i);
   expectRule(fallback, /concurrent writer/i, /still drop a line/i);
   expectRule(fallback, /worker prompt/i, /restore/i);
-  expect(fallback).not.toMatch(/one body-lock call/i);
-  expect(fallback).not.toMatch(/body-lock commands/i);
+  expect(fallback).not.toMatch(/body-lock for each read/i);
+  expect(fallback).not.toMatch(/body-lock read, replace, and append forms/i);
   expect(fallback).not.toMatch(/append form/i);
 
   for (const prompt of [lockedPrompt, fallbackPrompt]) {
@@ -2340,10 +2348,12 @@ test("a declared PR states that the runtime supplies the required-check status",
   expect(supplied).toMatch(/reads the required-check status/i);
 });
 
-// Usefulness: verifies requirement "the worker prompt states the body diff check before the write, line endings included" (issue #2099): this route needs its own rule.
-test("the worker prompt puts the body diff check before the write", () => {
+// Usefulness: issue #2723 — the rendered worker prompt checks printed lines after the command.
+test("the worker prompt checks printed lines after the command", () => {
   const prompt = workerPrompt("do the task", true, null, {}, null, { pr: 42 }).replace(/\s+/g, " ");
-  expectRule(prompt, /printed lines/i, /before the command writes/i);
+  expectRule(prompt, /printed lines/i, /after the command/i);
+  expectRule(prompt, /line outside the target changed/i, /read the body again/i);
+  expectRule(prompt, /line outside the target changed/i, /new replace call/i);
   expectRule(prompt, /only the target lines/i, /edited file/i);
   expect(prompt).not.toContain("body-diff");
   expect(prompt).not.toContain("node -e");
@@ -3616,7 +3626,7 @@ test("initialPrompt holds no worker shell command", () => {
   ]) {
     expect(prompt, command).not.toContain(command);
   }
-  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const startMarker = "\n- A worker that edits ";
   const start = prompt.indexOf(startMarker);
   expect(start).toBeGreaterThanOrEqual(0);
   const rule = prompt.slice(start).split("\n- ")[1];

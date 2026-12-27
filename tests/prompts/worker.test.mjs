@@ -729,8 +729,7 @@ test("the fallback worker turn reads and writes a PR or issue body through a fil
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// The re-read rule of the fallback copy: a nonzero exit status or a 0-byte re-read file stops
-// the edit, and a restore runs only from a re-read that passed the check.
+// Checks the fallback re-read rule: a failed re-read stops the edit and permits no restore.
 function expectRereadRule(text) {
   expectRule(
     text,
@@ -800,11 +799,14 @@ function expectAppendRule(text) {
 
 // Usefulness: issue #2723 — the rendered worker rule names the read, replace, and append forms.
 function expectBodyEditForms(text) {
+  expectRule(text, /each body-lock call takes the machine-wide lock/i, /for itself/i);
   expectRule(text, /read form/i, /live body to <file>/i);
-  expectRule(text, /keep the first read file unchanged/i, /copy outside the repository/i);
+  expectRule(text, /first read file unchanged/i, /copy outside the repository/i);
   expectRule(text, /replace form/i, /first read/i);
   expectRule(text, /change only the target lines/i, /edited file/i);
-  expectRule(text, /printed lines/i, /before the command writes/i);
+  expectRule(text, /printed lines/i, /after the command/i);
+  expectRule(text, /line outside the target changed/i, /read the body again/i);
+  expectRule(text, /line outside the target changed/i, /new replace call/i);
   expectRule(text, /nonzero exit/i, /unconfirmed/i);
   expectRule(text, /read form/i, /--read <file>/i);
   expectRule(text, /replace form/i, /--replace <first file> <edited file>/i);
@@ -875,8 +877,8 @@ test("the unquoted body-lock fallback covers an append-only edit", () => {
   expect(rule).toMatch(/no lock is taken/i);
 });
 
-// Usefulness: acceptance #2185: the first turn names the body lock, its command, the restore rule, and its limit.
-test("the first worker prompt runs a shared body edit inside one body lock call", () => {
+// Usefulness: acceptance #2185: the first turn names the body lock, its forms, and its limit.
+test("the first worker prompt runs a shared body edit under body-lock", () => {
   const options = {
     execPath: "/opt/node/bin/node",
     cliPath: "/opt/agent-loop/src/cli.mjs",
@@ -886,7 +888,8 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     const prompt = workerPrompt("do the task", true, null, options, null, {
       pr: 42,
     }).replace(/\s+/g, " ");
-    expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
+    expectRule(prompt, /each body-lock call takes the machine-wide lock/i, /for itself/i);
+    expectRule(prompt, /no other loop on this machine writes the body during that call/i);
     expect(prompt).toContain(
       "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.",
     );

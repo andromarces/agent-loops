@@ -523,7 +523,9 @@ export async function main(
 
   if (argv[0] === "body-lock") {
     const { runBodyLock } = await import("./lib/body-lock-cli.mjs");
-    process.exitCode = await runBodyLock(argv.slice(1));
+    const code = await runBodyLock(argv.slice(1));
+    process.exitCode = code;
+    if (code === 130 || code === 143) process.exit(code);
     return;
   }
 

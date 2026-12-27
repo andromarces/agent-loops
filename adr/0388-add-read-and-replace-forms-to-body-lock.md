@@ -51,53 +51,49 @@ The CLI can perform the whole edit under the lock for any body text, not only ap
    The append and command forms keep their present behavior.
 2. **Parser refusals.** An empty path, a missing second replace path, and a replace path that names a body-lock option exit 64.
    The same resolved path for both replace files exits 64.
+   The replace form also compares `stat` with `bigint: true` on `dev` and `ino`.
+   Same-file aliases exit 64 before the lock and before any `gh` call.
    `--append --read` and `--append --replace` are refused by the option-name check.
-   Every refusal happens before the lock and before any `gh` call.
 3. **Read form.** The read form takes the same lock and reads the body as JSON with the existing read.
    It writes the exact body text as UTF-8 to the file, with no added line break.
    It replaces an existing file, as a shell redirect does.
-   A failed, empty, or unparseable read exits 1 and writes no file.
-   An existing file stays unchanged on that failure.
+   A failed, empty, or unparseable read exits 1, writes no file, and leaves an existing file unchanged.
    A failed file write exits 1 with a message.
-4. **Replace inputs.** Both input files are read before the lock and decoded as UTF-8.
-   The decoder is fatal and keeps a leading byte order mark.
+4. **Replace inputs.** Both input files are read before the lock and decoded as UTF-8, with a fatal decoder and a kept byte order mark.
    A missing or unreadable file and invalid UTF-8 are usage errors.
    An empty first file and an empty or whitespace-only edited file are usage errors.
+   Same-file identity uses `stat` with `bigint: true` on `dev` and `ino`, with a path fallback for zero inode values.
    Each usage error exits 64 before the lock and before any `gh` call.
 5. **Replace order.** Under the lock, the command reads the live body as JSON.
    A failed read writes nothing and exits 1.
-   When the live body differs from the first file, the command writes nothing and exits 1.
-   That refusal also applies when the live body equals the edited file.
+   When the live body differs from the first file, the command writes nothing and exits 1, also when it equals the edited file.
    Its message tells the worker to read the body again and apply the edit again.
    When the edited body equals the live body, the command writes nothing and exits 0.
 6. **Diff, write, and read-back.** The command prints changed lines on stdout in the exact `body-diff` format.
    The replace form and `body-diff` share one exported function in `src/lib/body-diff-cli.mjs`.
-   It writes with `--body-file` and reads back.
+   A failed diff print writes nothing and exits 1, and the command writes with `--body-file` and reads back.
+   A failed, empty, or unparseable read-back restores nothing, writes nothing more, and exits 1.
    A read-back equal to the edited body exits 0.
-   A failed, empty, or unparseable read-back restores nothing, writes nothing more, and reports failure.
-   That failure exits 1.
 7. **Valid different read-back.** A valid read-back that differs from the edited body always exits 1.
    When it equals the first body, the first body is already live and the command writes nothing.
    The equal-to-first check comes before the normalized compare.
-   Otherwise the command compares both texts after making CRLF LF.
-   That compare also removes trailing whitespace of each line and final line breaks.
-   When the texts match, the command writes the first body back and reports the restore.
-8. **Restore and other writers.** A failed restore write is reported, and the message never claims a restore.
-   When the texts do not match, another writer changed the body after the write.
-   In that case the command restores nothing and tells the worker to read the body again.
-   A whitespace-only edit makes both the equal-to-first and normalized cases true.
-9. **Cancel and logs.** A cancel at any phase exits 130 or 143 as the append form does.
-   It starts no further `gh` call and logs no success.
-   This covers a cancel during the diff print and the body-file preparation.
+   Otherwise the command compares both texts after making CRLF LF and removing final line breaks.
+   When the texts match, the command writes the first body back without a further read.
+8. **Restore and mismatches.** A failed restore write is reported, and the message never claims a restore.
+   After a restore write exits 0, the message says the body was sent back and not read again.
+   That message tells the worker to read the body again.
+   When the texts do not match, the command restores nothing, cannot attribute the difference, and tells the worker to read the body again.
+   A whitespace-only difference is normalized only for CRLF and final line breaks.
+9. **Cancel and logs.** A cancel at any phase exits 130 or 143, starts no further `gh` call, and logs no success.
+   A cancel during a diff print on a full pipe or body-file preparation ends the command and frees the lock.
    Start, success, failure, and each unexpected state go to stderr with the existing logger.
    No log line holds body text.
    The diff on stdout is the only body output.
-10. **Prompts and docs.** A rendered command names the read, replace, and append forms and drops the shell steps.
-    The rendered path keeps the first read unchanged, edits a copy outside the repository, and changes only target lines.
-    The worker checks the printed lines and treats a nonzero exit as an unconfirmed edit.
-    The rule keeps the same-machine limit.
-    A path that cannot render the command keeps every shell read, byte count, write, compare, re-read, and restore step.
-    The task-issue protection rule stays in both paths.
+10. **Prompts and docs.** A rendered command names the read, replace, and append forms, drops shell steps, and takes the lock for itself on each call.
+    A write between read and replace makes replace refuse, and the rendered path keeps the first read unchanged.
+    The worker edits a copy outside the repository, changes only target lines, and treats a nonzero exit as an unconfirmed edit.
+    The worker checks printed lines after the command, and reads the body again with a new replace call on an unexpected line.
+    A path that cannot render the command keeps every shell fallback step, and task-issue protection stays in both paths.
 11. **Docs and help.** The interactive instructions, headless prompt, body-lock reference, body-lock help, and top-level help name the read and replace forms.
     The append form and command form keep their behavior.
 
@@ -106,14 +102,16 @@ The CLI can perform the whole edit under the lock for any body text, not only ap
 - The rendered worker prompt drops the shell read forms, byte count, separate `body-diff` run, scratch script, and manual restore steps.
 - The replace form performs a non-append edit in code under the lock.
 - A note on the rendered path states the same-machine limit and the nonzero exit rule.
+- The restore success message says the first body was sent back and was not read again.
 - **Known limit:** a writer with no lock can still race between a read and a write.
-- **Known limit:** the normalized compare cannot tell a whitespace-only edit by another writer from a change by the store.
+- **Known limit:** the normalized compare cannot tell a CRLF or final-line-break change by another writer from a store change.
+- **Known limit:** the command cannot attribute a non-normalized read-back difference to another writer.
 
 ## Alternatives
 
 1. **Keep every body edit in a worker script.** Not taken. The CLI holds the lock and can perform the edit, read-back, and restore for any body text.
 2. **Run `body-diff` as a separate worker command.** Not taken. The replace form prints the changed lines under the lock through one shared function.
-3. **Skip the restore.** Not taken. A store change after the write needs a restore when the read-back still holds only this command's text.
+3. **Skip the restore.** Not taken. A store change after the write needs a restore when the read-back matches this command's text after normalization.
 
 ## Authors
 

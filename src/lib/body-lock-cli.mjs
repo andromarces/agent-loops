@@ -1,7 +1,7 @@
 // The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335). It parses one repository and number,
 // waits for the machine-wide lock of that body, and either runs one command while it holds the
 // lock or appends the given lines to the body itself.
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compareBodyTexts } from "./body-diff-cli.mjs";
@@ -34,10 +34,6 @@ that another added. The caller puts its whole read, edit, compare, write, and
 re-read of the body in that one command, for example a scratch script outside
 the repository.
 
-Use the read form to write the live body as UTF-8 to a file, and the replace form to
-edit the body under the lock. The read, replace, append, and command forms are
-mutually exclusive.
-
 The append form does that edit in this command for an append-only change. It
 reads the body, appends every given line that the body does not already hold,
 writes it with --body-file, re-reads it, and verifies the result. When every
@@ -59,22 +55,23 @@ compares the non-empty appended rows, so a restore can leave out a separator.
 Use the read form to write the live body as UTF-8 to <file>, with no added line
 break. It replaces an existing file, as a shell redirect does. A failed, empty, or
 unparseable read exits 1 and writes no file. A failed file write exits 1 with a
-message.
+message. The read, replace, append, and command forms are mutually exclusive. The
+read and replace forms are separate calls, and each takes the lock for itself.
 
 Use the replace form to write an edited body under the lock. Read both files before
-the lock. A bad path, invalid UTF-8, an empty first file, or a whitespace-only edited
-file exits 64. The command reads the live body and exits 1 without writing when it
-differs from <first file>. It writes nothing when <edited file> equals the live body.
+the lock, and refuse an edit in place or the same file twice with exit 64. A bad
+path, invalid UTF-8, an empty first file, or a whitespace-only edited file also exits
+64. The command reads the live body and exits 1 without writing when it differs from
+<first file>. It writes nothing and exits 0 when <edited file> equals the live body.
 It prints the changed lines in body-diff format, writes with --body-file, and reads
 back.
 
-A failed, empty, or unparseable read-back restores nothing, and a valid different
-read-back exits 1. It writes nothing more when the re-read equals the first body. It
-restores the first body only when the re-read is still the written body after
-normalization. That normalization makes CRLF LF and removes trailing line whitespace
-and final line breaks. Otherwise another writer changed the body, so it restores
-nothing and tells you to read the body again. A failed restore write is reported and
-never claims a restore.
+A failed diff print writes nothing and exits 1, and a failed, empty, or unparseable
+read-back exits 1 and restores nothing. A valid different read-back exits 1 and writes
+nothing when it equals the first body. It writes the first body back only when CRLF
+and final line breaks normalize equal. That write is not read again, so read the body
+again. A failed restore write is reported and never claims a restore. Otherwise it
+restores nothing and tells you to read the body again.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -190,20 +187,17 @@ Exit codes:
   .trim()
   .replace("__WAIT_DEFAULT__", String(DEFAULT_BODY_LOCK_WAIT_SECONDS));
 
-// A value of --append, --read, or --replace that names another option of this command, or the
-// empty value, is a usage error before any read. A line that starts with a dash and a space, such
-// as a checklist item, stays a line.
+// A value of --append, --read, or --replace that names another option of this command is a
+// usage error before any read. The same applies to an empty value. A line such as a checklist item stays a line.
 const BODY_LOCK_OPTION_VALUE =
   /^(?:--(?:repo|number|wait|append-file|append|kind|help|read|replace)(?:=.*)?|-h|--)$/;
 
 /**
- * Parses the `body-lock` argv. Two or more arguments after `--` form an argument vector, returned
- * as `command` plus `args`; one argument keeps the shell-string form, returned as `command`
- * alone. Repeated `--append` values and one `--append-file` path select the append form.
- * `--read <path>` selects the read form, and `--replace <first> <edited>` selects the replace
- * form. The read, replace, append, and command forms are mutually exclusive. A flag wins over its
- * environment value, which is read only when the flag is absent; an empty environment value counts
- * as unset. Throws an error with `usage: true` on an invalid value that applies.
+ * Two or more arguments after `--` form an argument vector, returned as `command` and `args`, and one argument keeps the shell-string form as `command` alone.
+ * Repeated `--append` values and one `--append-file` path select the append form.
+ * `--read <path>` and `--replace <first> <edited>` select their forms, and the four forms are mutually exclusive.
+ * A flag wins over its env, which is read only when absent, and an empty env counts as unset.
+ * Throws an error with `usage: true` on an invalid value that applies.
  * @returns {{ help: true } | { repo: string, number: number, waitSeconds: number, command: string, args?: string[] } | { repo: string, number: number, waitSeconds: number, append: string[], appendFile?: string, kind: "issue" | "pr" } | { repo: string, number: number, waitSeconds: number, read: string, kind: "issue" | "pr" } | { repo: string, number: number, waitSeconds: number, replace: { first: string, edited: string }, kind: "issue" | "pr" }}
  */
 export function parseBodyLockArgs(argv, env = process.env) {
@@ -485,8 +479,7 @@ function survivingSeparators(written, firstAdded, reread) {
   return Math.ceil(top / weight) * weight - top;
 }
 
-// Every gh call of the body edit paths passes here, so a cancel that arrives during a preceding
-// await, such as the body-file write, starts no child.
+// Every body-edit gh call passes here. A cancel during a preceding await starts no child.
 async function sharedGh(gh, args, cwd, signal) {
   if (signal?.aborted) return { canceled: true };
   return gh(args, cwd, { signal });
@@ -515,7 +508,8 @@ async function readSharedBody({ repo, number, kind, gh, signal, cwd }) {
   return { body: parsed.body };
 }
 
-// Writes one body through a temporary --body-file. The file is removed before the call returns.
+// Writes one body through a temporary --body-file and removes the temporary folder.
+// A cleanup failure warns and keeps the edit result.
 async function writeSharedBody({ repo, number, kind, body, gh, signal, cwd }) {
   const dir = await mkdtemp(join(tmpdir(), "agent-loop-body-append-"));
   try {
@@ -531,7 +525,11 @@ async function writeSharedBody({ repo, number, kind, body, gh, signal, cwd }) {
     if (result.canceled) return { canceled: true };
     return { ok: result.status === 0, status: result.status };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    try {
+      await rm(dir, { recursive: true, force: true });
+    } catch (err) {
+      logWarn(`body temp cleanup failed for ${repo}#${number}: ${err?.message ?? err}`);
+    }
   }
 }
 
@@ -704,10 +702,11 @@ async function readReplaceInputFile(path) {
 }
 
 /**
- * Reads both files of the replace form before the lock. The first body is the body that the
- * worker read, and the edited body is the intended new body. An empty first file and an empty or
- * whitespace-only edited file are usage errors. Throws an error with `usage: true`; a message names
- * a path only, never body text.
+ * Reads both replace files before the lock and refuses the same file twice.
+ * The first body is the body that the worker read, and the edited body is the intended new body.
+ * An empty first file and an empty or whitespace-only edited file are usage errors.
+ * Same-file detection uses `stat` with `bigint: true` on `dev` and `ino`, with a path fallback.
+ * Throws an error with `usage: true`; a message names a path only, never body text.
  */
 export async function readReplaceInputs({ first, edited }) {
   const firstBody = await readReplaceInputFile(first);
@@ -718,18 +717,31 @@ export async function readReplaceInputs({ first, edited }) {
   if (editedBody.trim() === "") {
     throw usageError(`--replace edited file "${edited}" is empty or whitespace-only.`);
   }
+  let firstStat;
+  let editedStat;
+  try {
+    [firstStat, editedStat] = await Promise.all([
+      stat(first, { bigint: true }),
+      stat(edited, { bigint: true }),
+    ]);
+  } catch {
+    throw usageError(`--replace paths "${first}" and "${edited}" cannot be read.`);
+  }
+  const samePath = resolve(first) === resolve(edited);
+  const sameFile =
+    firstStat.ino !== 0n &&
+    editedStat.ino !== 0n &&
+    firstStat.dev === editedStat.dev &&
+    firstStat.ino === editedStat.ino;
+  if (sameFile || (samePath && (firstStat.ino === 0n || editedStat.ino === 0n))) {
+    throw usageError("--replace needs two different files; an edit in place loses the first read.");
+  }
   return { firstBody, editedBody };
 }
 
-// Compares two body texts as the store can normalize them: CRLF becomes LF, trailing whitespace
-// of each line goes, and final line breaks go.
+// Compares two body texts after CRLF becomes LF and final line breaks go.
 function normalizeForRestore(body) {
-  return body
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/\s+$/, ""))
-    .join("\n")
-    .replace(/\n+$/, "");
+  return body.replace(/\r\n/g, "\n").replace(/\n+$/, "");
 }
 
 /**
@@ -771,14 +783,11 @@ export async function readSharedBodyToFile({
 }
 
 /**
- * Replaces one issue or pull request body under the caller's body lock. Under the lock it reads
- * the live body, refuses when it differs from the first body, writes nothing when the edited body
- * equals the live body, prints the changed lines in the `body-diff` format, writes with
- * `--body-file`, and reads back. A valid read-back equal to the edited body exits 0. A failed,
- * empty, or unparseable read-back restores nothing and exits 1. A valid different read-back exits
- * 1: when it equals the first body it writes nothing, when it is still the written body after
- * normalization it restores the first body, and otherwise it restores nothing. No log line holds
- * body text.
+ * Replaces a body under the lock by reading live, checking the first body, printing diff, writing, and reading back.
+ * It writes nothing and exits 1 when the live body differs; it exits 0 when the edited body equals live.
+ * A failed or unparseable read-back exits 1, restores nothing, and no log line holds body text.
+ * A valid different read-back exits 1 and writes nothing when it equals the first body.
+ * When CRLF and final line breaks normalize equal, it writes the first body back, and otherwise it restores nothing.
  * @returns {Promise<{ ok: boolean, restored?: boolean, canceled?: boolean }>}
  */
 export async function replaceSharedBody({
@@ -817,8 +826,12 @@ export async function replaceSharedBody({
   if (signal?.aborted) return canceled();
   const firstLatin1 = Buffer.from(first, "utf8").toString("latin1");
   const editedLatin1 = Buffer.from(edited, "utf8").toString("latin1");
-  await compareBodyTexts(firstLatin1, editedLatin1);
+  const diff = await compareBodyTexts(firstLatin1, editedLatin1, signal);
   if (signal?.aborted) return canceled();
+  if (!diff.printed) {
+    logError(`replace diff print failed for ${repo}#${number}; wrote nothing`);
+    return { ok: false };
+  }
   let write;
   try {
     write = await writeSharedBody({ repo, number, kind, body: edited, gh, signal, cwd });
@@ -874,11 +887,13 @@ export async function replaceSharedBody({
       );
       return { ok: false };
     }
-    logInfo(`body replace finished for ${repo}#${number}: restored the first body`);
+    logWarn(
+      `body replace restore sent the first body for ${repo}#${number}; the body was not read again; read the body again`,
+    );
     return { ok: false, restored: true };
   }
   logWarn(
-    `body replace re-read for ${repo}#${number}: another writer changed the body after the write; restored nothing; read the body again`,
+    `body replace re-read for ${repo}#${number} differs from the edited body; restored nothing; read the body again`,
   );
   return { ok: false };
 }

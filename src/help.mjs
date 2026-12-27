@@ -75,25 +75,19 @@ Subcommands:
                                 exits with the command's code, 75 on a wait timeout, 64
                                 on a usage error, or 130 or 143 on a signal. See
                                 agent-loop test-slot --help.
-  agent-loop body-lock          Run one command only while it holds the machine-wide exclusive
-                                lock of one issue or pull request body. Requires --repo
-                                <owner>/<repo>, matched case-insensitively, and --number <n>;
-                                --wait <seconds> (env AGENT_LOOP_BODY_LOCK_WAIT, default 300)
-                                bounds the wait: no attempt starts at or after the bound, and
-                                the command never runs after a timeout. The read form
-                                --read <file> writes the live body to a file. The replace
-                                form --replace <first file> <edited file> checks the live
-                                body, prints changed lines, writes, and reads back. Its
-                                append mode (--append <line>, repeatable, or
-                                --append-file <path>) reads, appends, writes, and re-reads
-                                the body in the same lock. For a line with shell characters,
-                                --append-file <path> is the safe input: its rows pass through
-                                no shell. One quoted argument runs through
-                                the platform shell, and two or more arguments after --
-                                (-- <executable> <arg> [<arg>...]) run without a shell. It
-                                exits with the command's code, 75 on a wait timeout, 64 on a
-                                usage error, or 130 or 143 on a signal. See
-                                agent-loop body-lock --help.
+  agent-loop body-lock          Run one command or body edit under the machine-wide exclusive
+                                lock of one issue or pull request body, and see agent-loop
+                                body-lock --help. Requires --repo <owner>/<repo>,
+                                case-insensitive, and --number <n>, with --wait <seconds> (env
+                                AGENT_LOOP_BODY_LOCK_WAIT, default 300), and no attempt starts at
+                                or after the bound. The command never runs after a timeout.
+                                The read form --read <file> writes the body, and the replace
+                                form --replace <first file> <edited file> checks, prints,
+                                writes, and reads back. Append mode reads, appends, writes,
+                                and re-reads using repeatable --append <line> or --append-file
+                                <path>, which is the safe input for a line with shell characters.
+                                Quoted argument runs in the shell, two or more after -- run
+                                without a shell, and exits are command code, 75, 64, 130, or 143.
   agent-loop body-diff          Compare two files as latin1 bytes with line endings included. It
                                 prints each changed line as a - or + JSON-quoted line, with \\r
                                 visible. It exits 0 only for equal files, 64 on a wrong argument

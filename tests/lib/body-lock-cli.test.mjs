@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -8,11 +8,16 @@ import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { bodyLockFile } from "../../src/lib/body-lock.mjs";
 import { bodyLockLogFile } from "../../src/lib/body-lock-log.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
-import { appendSharedBody, parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
+import {
+  appendSharedBody,
+  parseBodyLockArgs,
+  readReplaceInputs,
+  runBodyLock,
+} from "../../src/lib/body-lock-cli.mjs";
 import { runBodyDiff } from "../../src/lib/body-diff-cli.mjs";
 
-// Gates a body-file write so a test can land a SIGINT during that await, before the next gh call.
-const fsGate = vi.hoisted(() => ({ writeFile: null }));
+// Gates body-file writes and temporary removals, so tests can model a cancel or cleanup failure.
+const fsGate = vi.hoisted(() => ({ writeFile: null, rm: null, stat: null }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -22,6 +27,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         await fsGate.writeFile();
       }
       return real.writeFile(...args);
+    },
+    rm: async (...args) => {
+      if (fsGate.rm && String(args[0]).includes("agent-loop-body-append-")) {
+        await fsGate.rm();
+      }
+      return real.rm(...args);
+    },
+    stat: async (...args) => {
+      if (fsGate.stat) return fsGate.stat();
+      return real.stat(...args);
     },
   };
 });
@@ -37,6 +52,8 @@ beforeEach(() => {
 afterEach(async () => {
   vi.restoreAllMocks();
   fsGate.writeFile = null;
+  fsGate.rm = null;
+  fsGate.stat = null;
   setLogsToStderr(false);
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[name];
@@ -329,8 +346,12 @@ test("the body-lock help names the read and replace forms", async () => {
   expect(help).toMatch(/replaces an existing file, as a shell redirect does/i);
   expect(help).toMatch(/no added line break/i);
   expect(help).toMatch(/body-diff format/i);
-  expect(help).toMatch(/restores the first body only when the re-read is still the written body/i);
+  expect(help).toMatch(
+    /writes the first body back only when CRLF and final line breaks normalize equal/i,
+  );
   expect(help).toMatch(/failed restore write is reported and never claims a restore/i);
+  expect(help).toMatch(/failed diff print writes nothing and exits 1/i);
+  expect(help).toMatch(/read and replace forms are separate calls/i);
 });
 
 // Usefulness: #2357 — the help states that the command form accepts --kind and does not use
@@ -345,9 +366,10 @@ test("the body-lock help states the command form accepts --kind", async () => {
   expect(help.split("[--kind issue|pr]").length - 1).toBeGreaterThanOrEqual(3);
 });
 
-// A fake gh that keeps one body in memory and records every call. A view override replaces that
-// call's result; an edit override mutates the body that the body file wrote, so a test can model a
-// lost line or a concurrent writer without a process. An edit result override models a failed edit.
+// A fake gh keeps one body in memory and records every call.
+// A view override replaces that call's result.
+// An edit override mutates the body that the body file wrote.
+// An edit result override models a failed edit result.
 function fakeGh(initialBody, { views = [], edits = [], editResults = [] } = {}) {
   const calls = [];
   const written = [];
@@ -1511,6 +1533,230 @@ test("the real CLI appends a shell-character line from a file unchanged", async 
   expect(await readFile(state, "utf8")).toBe("kept\n" + line + "\n");
 }, 60_000);
 
+// Usefulness: acceptance #2723 — temporary cleanup failures keep append and replace edit results.
+test("a failed temporary folder cleanup keeps the edit result", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  fsGate.rm = async () => {
+    throw new Error("cleanup failed");
+  };
+  const appendCase = fakeGh("kept\n");
+  const appendLogs = captureErrors();
+  const appendCode = await runBodyLock(["--repo", "o/r", "--number", "7", "--append", "added"], {
+    gh: appendCase.gh,
+  });
+  expect(appendCode).toBe(0);
+  expect(appendCase.body()).toBe("kept\nadded\n");
+  expect(appendLogs.join(" ")).toMatch(/cleanup failed/i);
+  vi.restoreAllMocks();
+  const replaceCase = fakeGh("kept\n");
+  const replaceLogs = captureErrors();
+  const replaceCode = await runBodyLock(
+    ["--repo", "o/r", "--number", "7", "--replace", first, edited],
+    { gh: replaceCase.gh },
+  );
+  expect(replaceCode).toBe(0);
+  expect(replaceCase.body()).toBe("kept\nadded\n");
+  expect(replaceLogs.join(" ")).toMatch(/cleanup failed/i);
+});
+
+// Usefulness: acceptance #2723 — a failed replace diff print writes nothing and exits 1 with a message.
+test("a failed replace diff print writes nothing and exits 1", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk, encoding, callback) => {
+    const failure = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    process.nextTick(() => {
+      (typeof encoding === "function" ? encoding : callback)?.(failure);
+      process.stdout.emit("error", failure);
+    });
+    return false;
+  });
+  const { gh, calls, body, editCalls } = fakeGh("kept\n");
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+  });
+  expect(code).toBe(1);
+  expect(calls).toHaveLength(1);
+  expect(editCalls()).toHaveLength(0);
+  expect(body()).toBe("kept\n");
+  expect(errors.join(" ")).toMatch(/diff print failed/i);
+  expect(errors.join(" ")).toMatch(/wrote nothing/i);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — the replace form refuses the same file through a hard link.
+test("a replace form refuses the same file through a hard link", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  await writeFile(first, "kept\n", "utf8");
+  const hard = join(ctx.cwd, "hard.txt");
+  await link(first, hard);
+  const { gh, calls } = fakeGh("kept\n");
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, hard], {
+    gh,
+  });
+  expect(code).toBe(64);
+  expect(calls).toEqual([]);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+  expect(errors.join(" ")).toMatch(/different files/i);
+});
+
+// Usefulness: acceptance #2723 — the replace form refuses the same file through a symbolic link.
+test("a replace form refuses the same file through a symbolic link", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  await writeFile(first, "kept\n", "utf8");
+  const symbolic = join(ctx.cwd, "symbolic.txt");
+  try {
+    await symlink(first, symbolic);
+  } catch (error) {
+    if (process.platform === "win32" && ["EPERM", "EACCES"].includes(error.code)) return;
+    throw error;
+  }
+  const { gh, calls } = fakeGh("kept\n");
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, symbolic], {
+    gh,
+  });
+  expect(code).toBe(64);
+  expect(calls).toEqual([]);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+  expect(errors.join(" ")).toMatch(/different files/i);
+});
+
+// Usefulness: acceptance #2723 — a zero inode keeps the resolved-path refusal for replace files.
+test("a zero inode keeps the resolved-path refusal for replace files", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  await writeFile(first, "kept\n", "utf8");
+  fsGate.stat = async () => ({ dev: 0n, ino: 0n });
+  await expect(
+    readReplaceInputs({ first, edited: join(ctx.cwd, ".", "first.txt") }),
+  ).rejects.toMatchObject({ usage: true });
+});
+
+// Usefulness: acceptance #2723 — the replace form refuses a case-only alias where the filesystem ignores case.
+test("a replace form refuses a case-only alias on a case-insensitive filesystem", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "CaseFile.txt");
+  const alias = join(ctx.cwd, "casefile.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  if (!existsSync(alias)) return;
+  const { gh, calls } = fakeGh("kept\n");
+  const errors = captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, alias], {
+    gh,
+  });
+  expect(code).toBe(64);
+  expect(calls).toEqual([]);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+  expect(errors.join(" ")).toMatch(/different files/i);
+});
+
+// Usefulness: acceptance #2723 — cancel during a full-pipe diff print exits 130, frees the lock, and starts no edit.
+// Behavior: a real pipe and real signal prove the process exits while the reader still does not read.
+test("the real CLI exits 130 during a blocked diff print and starts no edit", async () => {
+  if (process.platform === "win32") return;
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  const big = "x".repeat(2_000_000);
+  const bodyFile = join(ctx.cwd, "body.txt");
+  await writeFile(bodyFile, `old ${big}\n`, "utf8");
+  await writeFile(first, `old ${big}\n`, "utf8");
+  await writeFile(edited, `new ${big}\n`, "utf8");
+  const bin = join(ctx.cwd, "bin");
+  await mkdir(bin, { recursive: true });
+  const viewMarker = join(ctx.cwd, "viewed");
+  const editMarker = join(ctx.cwd, "edited");
+  const fakeGhScript = join(ctx.cwd, "fake-gh.mjs");
+  await writeFile(
+    fakeGhScript,
+    [
+      "import { readFileSync, writeFileSync } from 'node:fs';",
+      "const args = process.argv.slice(2);",
+      "if (args[1] === 'view') {",
+      "  writeFileSync(process.env.VIEW_MARKER, '1');",
+      "  process.stdout.write(JSON.stringify({ body: readFileSync(process.env.BODY_FILE, 'utf8') }));",
+      "} else if (args[1] === 'edit') {",
+      "  writeFileSync(process.env.EDIT_MARKER, '1');",
+      "} else process.exit(1);",
+    ].join("\n"),
+    "utf8",
+  );
+  await writeFile(join(bin, "gh"), `#!/bin/sh\nexec node '${fakeGhScript}' "$@"\n`, {
+    mode: 0o755,
+  });
+  const child = spawn(
+    process.execPath,
+    [
+      CLI,
+      "body-lock",
+      "--repo",
+      "owner/repo",
+      "--number",
+      "7",
+      "--wait",
+      "10",
+      "--replace",
+      first,
+      edited,
+    ],
+    {
+      cwd: ctx.cwd,
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        VIEW_MARKER: viewMarker,
+        EDIT_MARKER: editMarker,
+        BODY_FILE: bodyFile,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const waitFor = async (predicate, timeoutMs = 10_000) => {
+    const started = Date.now();
+    while (!predicate()) {
+      if (Date.now() - started > timeoutMs) throw new Error("timed out");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  await waitFor(() => existsSync(viewMarker));
+  await waitFor(() => child.stdout.readableLength > 0);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(child.exitCode).toBeNull();
+  child.kill("SIGINT");
+  const code = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("child did not exit"));
+    }, 5000);
+    child.on("close", (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    });
+  });
+  expect(code, stderr).toBe(130);
+  expect(existsSync(editMarker)).toBe(false);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+  child.stdout.destroy();
+}, 30_000);
+
 // Usefulness: acceptance #2723 — the parser selects the read form and the replace form with their paths and kind.
 test("the parser takes the read and replace forms", () => {
   expect(
@@ -1836,21 +2082,47 @@ test("a normalized read-back restores the first body and exits 1", async () => {
   const edited = join(ctx.cwd, "edited.txt");
   await writeFile(first, "kept\n", "utf8");
   await writeFile(edited, "kept\nadded\n", "utf8");
+  for (const change of [(text) => text.replace(/\n/g, "\r\n"), (text) => text.replace(/\n$/, "")]) {
+    const { gh, body, editCalls } = fakeGh("kept\n", { edits: [change] });
+    const errors = captureErrors();
+    const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+      gh,
+    });
+    expect(code).toBe(1);
+    expect(editCalls()).toHaveLength(2);
+    expect(body()).toBe("kept\n");
+    expect(errors.join(" ")).toMatch(/restore sent the first body/i);
+    expect(errors.join(" ")).toMatch(/not read again/i);
+    expect(errors.join(" ")).toMatch(/read the body again/i);
+    expect(errors.join(" ")).not.toMatch(/replace finished/i);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2723 — a hard break added in the read-back restores nothing and exits 1.
+test("a hard break added in the read-back restores nothing and exits 1", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
   const { gh, body, editCalls } = fakeGh("kept\n", {
-    edits: [(text) => text.replace(/\n/g, "\r\n")],
+    edits: [(text) => text.replace("kept\n", "kept  \n")],
   });
   const errors = captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
   });
   expect(code).toBe(1);
-  expect(editCalls()).toHaveLength(2);
-  expect(body()).toBe("kept\n");
-  expect(errors.join(" ")).toMatch(/restored the first body/i);
+  expect(editCalls()).toHaveLength(1);
+  expect(body()).toBe("kept  \nadded\n");
+  expect(errors.join(" ")).toMatch(/differs from the edited body/i);
+  expect(errors.join(" ")).toMatch(/restored nothing/i);
+  expect(errors.join(" ")).not.toMatch(/restore sent/i);
 });
 
-// Usefulness: acceptance #2723 — another writer's read-back restores nothing and tells the worker to read again.
-test("a read-back from another writer restores nothing and exits 1", async () => {
+// Usefulness: acceptance #2723 — a mismatched read-back restores nothing and tells the worker to read again.
+test("a mismatched read-back restores nothing and exits 1", async () => {
   const ctx = await setup();
   const first = join(ctx.cwd, "first.txt");
   const edited = join(ctx.cwd, "edited.txt");
@@ -1866,8 +2138,10 @@ test("a read-back from another writer restores nothing and exits 1", async () =>
   expect(code).toBe(1);
   expect(editCalls()).toHaveLength(1);
   expect(body()).toBe("other writer\n");
-  expect(errors.join(" ")).toMatch(/another writer/i);
+  expect(errors.join(" ")).toMatch(/differs from the edited body/i);
+  expect(errors.join(" ")).toMatch(/restored nothing/i);
   expect(errors.join(" ")).toMatch(/read the body again/i);
+  expect(errors.join(" ")).not.toMatch(/another writer/i);
 });
 
 // Usefulness: acceptance #2723 — a failed restore write is reported and claims no restore.

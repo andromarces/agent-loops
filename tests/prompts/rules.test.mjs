@@ -224,7 +224,7 @@ function workerBodyRuleCopy(prompt) {
 // The shared-body rule copy of the headless parent prompt runs to the next top-level bullet.
 // The copy holds no rule outside the shared-body group.
 function parentBodyRuleCopy(prompt) {
-  const start = prompt.indexOf("- A worker that edits the body of a shared issue");
+  const start = prompt.indexOf("- A worker that edits ");
   expect(start, "the headless parent renders no shared-body rule copy").toBeGreaterThanOrEqual(0);
   const end = prompt.indexOf("\n- Treat an accept without a non-empty checks value", start);
   expect(end, "the shared-body rule copy has no end").toBeGreaterThan(start);
@@ -306,7 +306,8 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
   expect(locked).toMatch(/worker prompt/i);
   expect(locked).toMatch(/body-lock read, replace, and append forms/i);
   expect(locked).toMatch(/same-machine limit/i);
-  expect(locked).toMatch(/one body-lock call/i);
+  expect(locked).toMatch(/body-lock for each read, replace, or append call/i);
+  expect(locked).toMatch(/each body-lock call takes the lock/i);
   expect(locked).not.toMatch(/read-write-read/i);
   expect(locked).not.toMatch(/no lock is taken/i);
   expect(locked).not.toMatch(/cannot render/i);
@@ -330,8 +331,8 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
   expect(fallback).toMatch(/still drop a line/i);
   expect(fallback).toMatch(/worker prompt/i);
   expect(fallback).toMatch(/restore/i);
-  expect(fallback).not.toMatch(/one body-lock call/i);
-  expect(fallback).not.toMatch(/body-lock commands/i);
+  expect(fallback).not.toMatch(/body-lock for each read, replace, or append call/i);
+  expect(fallback).not.toMatch(/body-lock read, replace, and append forms/i);
   expect(fallback).not.toMatch(/append form/i);
 
   for (const copy of [locked, fallback]) {
@@ -343,15 +344,15 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
   }
 });
 
-// The shell-labelled commands of one body-lock form, from its label to the next sentence.
-// Each shell form stays whole, so a form that is a substring of another still binds.
+// Each shell-labelled command line of one body-lock form.
 function commandFormsOf(rule, label) {
   const lead = `${label} form: `;
-  const start = rule.indexOf(lead);
-  expect(start, `the rule renders no ${label} form`).toBeGreaterThanOrEqual(0);
-  const end = rule.indexOf(". ", start);
-  expect(end, `the ${label} form has no end`).toBeGreaterThan(start);
-  return rule.slice(start + lead.length, end).split(" ; ");
+  const lines = rule
+    .split("\n")
+    .filter((line) => line.includes(lead))
+    .map((line) => line.slice(line.indexOf(lead) + lead.length).trim());
+  expect(lines.length, `the rule renders no ${label} form`).toBeGreaterThan(0);
+  return lines;
 }
 
 // Usefulness: acceptance #2301 — the shared body-lock renderer resolves the Windows runner temp
@@ -369,8 +370,9 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   expect(win).toContain("--append-file <path>");
   expect(win).not.toContain("--append <line>");
   expect(win).toMatch(
-    /Write UTF-8 lines, one per row, with one empty row where a blank line goes\. Write them to <path> outside the repository/,
+    /Write UTF-8 lines, one per row, with one empty row where a blank line goes\./,
   );
+  expect(win).toMatch(/Write them to <path> outside the repository/);
   const winNode =
     '"C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n>';
   expect(commandFormsOf(win, "Read")).toEqual([
@@ -396,8 +398,9 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   expect(mac).toContain("--append-file <path>");
   expect(mac).not.toContain("--append <line>");
   expect(mac).toMatch(
-    /Write UTF-8 lines, one per row, with one empty row where a blank line goes\. Write them to <path> outside the repository/,
+    /Write UTF-8 lines, one per row, with one empty row where a blank line goes\./,
   );
+  expect(mac).toMatch(/Write them to <path> outside the repository/);
   const macNode =
     '"/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n>';
   expect(commandFormsOf(mac, "Read")).toEqual([`sh: ${macNode} --read <file> [--kind issue|pr]`]);

@@ -4,15 +4,12 @@
 
 partially-superseded
 
-Decision 7's prompt rule for the line compare and the shared-body prompt is superseded by
-[ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md). The body edit now names
-the `body-diff` CLI subcommand and renders only for a PR run or an issue task. Decision 8's
-restore rule is superseded by
-[ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md). The restore now runs only after
-a re-read that passes the same exit-status and non-empty check as the first read. Decision 7's
-scratch-script and rendered read-write-read rule is superseded by
-[ADR 0388](0388-add-read-and-replace-forms-to-body-lock.md). The fallback read-write-read rule
-stays in force. Every other decision, consequence, and alternative stays in force.
+Decision 7's prompt rule for the line compare and shared-body prompt is superseded by [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md).
+The body edit names the `body-diff` CLI subcommand and renders only for a PR run or an issue task.
+Decision 8's restore rule is superseded by [ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md).
+The restore runs only after a re-read that passes the same exit-status and non-empty check as the first read.
+Decision 7's scratch-script and rendered read-write-read rule is superseded by [ADR 0388](0388-add-read-and-replace-forms-to-body-lock.md).
+The fallback read-write-read rule stays in force, and every other decision, consequence, and alternative stays in force.
 
 ## Superseded by
 

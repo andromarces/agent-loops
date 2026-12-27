@@ -2426,15 +2426,23 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   );
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
-  expectRule(section, /one body-lock call/i, /repository and number/i);
-  expectRule(section, /machine-wide exclusive lock/i, /body while it edits/i);
-  expectRule(section, /no other loop on this machine writes the body/i, /read and its write/i);
+  expectRule(section, /body-lock for each read, replace, or append call/i, /shared issue body/i);
+  expectRule(section, /machine-wide exclusive lock/i, /repository and number/i);
+  expectRule(section, /every loop of a batch on this machine takes the same lock/i);
+  expectRule(
+    section,
+    /write between the read call and the replace call/i,
+    /refuse without writing/i,
+  );
+  expectRule(section, /worker then reads the body again/i);
   expectRule(section, /first read file unchanged/i, /copy outside the repository/i);
   expectRule(section, /read form/i, /worker prompt/i);
   expectRule(section, /--read <file>/i, /live body as UTF-8/i);
   expectRule(section, /replace form/i, /--replace <first file> <edited file>/i);
   expectRule(section, /append form/i, /--append-file <path>/i);
-  expectRule(section, /only the target lines differ/i, /before the write/i);
+  expectRule(section, /change only the target lines/i, /edited file/i);
+  expectRule(section, /printed lines/i, /after the command/i);
+  expectRule(section, /line outside the target/i, /new replace call/i);
   expectRule(section, /prints the changed lines in body-diff format/i, /--body-file/i);
   expectRule(section, /nonzero exit/i, /not confirmed/i);
   expectRule(section, /worker prompt/i, /Node binary and CLI script/i);
@@ -2445,15 +2453,11 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /person editing the body/i, /another host/i);
   const core = await readFile(instructionsPath, "utf8");
   expectRule(section, /restores? any item/i, /first read/i, /re-read/i);
-  expectRule(
-    section,
-    /re-read the same way as the first read/i,
-    /nonzero exit status/i,
-    /0-byte re-read file/i,
-  );
+  expectRule(section, /re-read the same way as the first read/i);
+  expectRule(section, /nonzero exit status/i, /0-byte re-read file/i, /failed re-read/i);
   expectRule(section, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
   expect(section).toContain(
-    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+    "A restore runs only after a valid re-read, and it re-adds only items the first read held that it lacks.",
   );
   const listing = core.slice(
     core.indexOf("## Reference sections"),
@@ -2476,6 +2480,11 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   );
   expectRule(runsAtOnce, /keep the restore/i, /only same-machine writers/i);
   expectRule(runsAtOnce, /read form/i, /replace form/i, /append form/i);
+  expectRule(
+    runsAtOnce,
+    /write between the read call and the replace call/i,
+    /refuse without writing/i,
+  );
 });
 
 /** Sentences of at least 30 characters, with code spans and whitespace flattened. */
@@ -2615,12 +2624,11 @@ test("the body-lock reference requires a valid re-read before a restore", async 
     /\s+/g,
     " ",
   );
-  expect(text).toContain(
-    "The body edit checks the re-read the same way as the first read. A nonzero exit status or a 0-byte re-read file is a failed re-read.",
-  );
+  expect(text).toContain("The body edit checks the re-read the same way as the first read.");
+  expect(text).toContain("A nonzero exit status or a 0-byte re-read file is a failed re-read.");
   expectRule(text, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
   expect(text).toContain(
-    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+    "A restore runs only after a valid re-read, and it re-adds only items the first read held that it lacks.",
   );
 });
 
@@ -2645,13 +2653,9 @@ test("the body-lock reference names the append mode", async () => {
   expectRule(text, /appends? only the lines/i, /does not already hold/i);
   expectRule(text, /failed or empty re-read/i, /restores nothing/i, /writes nothing more/i);
   expectRule(text, /restores only the missing lines/i, /reports each one/i);
-  expectRule(
-    text,
-    /not append-only/i,
-    /read-write-read/i,
-    /restores any item/i,
-    /first read held/i,
-  );
+  expectRule(text, /not append-only/i, /fallback rule/i);
+  expectRule(text, /read-write-read/i);
+  expectRule(text, /restores any item/i, /first read/i, /re-read/i);
   expectRule(text, /cancel at any phase/i, /exits 130/i);
   expectRule(text, /write that already ran can stay/i);
 });
@@ -2670,8 +2674,11 @@ test("the body-lock reference names the read and replace modes", async () => {
   expectRule(text, /--replace <first file> <edited file>/i, /same lock/i);
   expectRule(text, /first file and the edited file/i, /byte order mark/i);
   expectRule(text, /prints the changed lines/i, /body-diff/i, /--body-file/i);
-  expectRule(text, /first body is already live/i, /writes nothing/i);
-  expectRule(text, /whitespace-only edit by another writer/i, /store/i);
+  expectRule(text, /read-back/i, /writes nothing/i, /first body/i);
+  expectRule(text, /cannot attribute the difference/i);
+  expectRule(text, /failed diff print/i, /writes nothing/i);
+  expectRule(text, /CRLF and final-line-break differences/i, /normalized replace compare/i);
+  expectRule(text, /cannot tell such a change/i, /store change/i);
   expectRule(text, /writer with no lock can still race/i, /read and a write/i);
 });
 
@@ -2716,7 +2723,7 @@ test("the shared tracking reference names the append form for a body edit", asyn
   expectRule(rule, /read-write-read rule/i, /restore/i);
   expectRule(rule, /failed re-read/i, /restore nothing/i, /report/i);
   expect(rule).toContain(
-    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+    "A restore runs only after a valid re-read, and it re-adds only items the first read held that it lacks.",
   );
 });
 
@@ -2734,7 +2741,7 @@ test("the shared tracking reference names the body-diff command", async () => {
   expect(rule).toContain("body-diff");
   expect(rule).toContain("It prints the changed lines in body-diff format");
   expect(rule).toContain(
-    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+    "A restore runs only after a valid re-read, and it re-adds only items the first read held that it lacks.",
   );
 });
 
@@ -2758,11 +2765,11 @@ test("the shared-artifact rule checks the edited body against the first read", a
   const section = (
     await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8")
   ).replace(/\s+/g, " ");
-  expectRule(section, /before the write/i, /first read/i, /edited file/i);
-  expectRule(section, /line endings included/i, /before the write/i);
-  expectRule(section, /only the target lines differ/i, /before the write/i);
-  expectNoNegation(section, /first read/i);
-  expectNoNegation(section, /only the target lines differ/i);
+  expectRule(section, /change only the target lines/i, /edited file/i);
+  expectRule(section, /printed lines/i, /after the command/i);
+  expectRule(section, /line outside the target/i, /read again/i, /new replace call/i);
+  expectNoNegation(section, /first read file unchanged/i);
+  expectNoNegation(section, /change only the target lines/i);
   expect(section).toContain("body-diff");
   expect(section).not.toContain("node -e");
 });
