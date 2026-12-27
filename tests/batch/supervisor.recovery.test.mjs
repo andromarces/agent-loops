@@ -21,12 +21,14 @@ import {
 import {
   acquireClaim,
   batchPaths,
+  createBatchStore,
   readClaim,
   readLoop,
   readManifest,
   updateLoop,
   updateManifest,
 } from "../../src/batch/store.mjs";
+import { queuedLoop } from "../../src/batch/loop-records.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { INTERRUPTED_TURN_RULE } from "../../src/batch/worker.mjs";
 import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
@@ -3751,6 +3753,90 @@ test("a launch error of a setup retry releases its claim", async () => {
     expect(outcome).toBe("rejected: probe");
     expect(child.calls).toHaveLength(0);
     await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a queued loop that is no setup retry keeps its claim after a launch error. Not redundant: the retry case releases it.
+test("a launch error of a queued loop keeps its claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const workTree = join(prepared.workTreeRoot, "issue-1");
+  try {
+    await createBatchStore(
+      runsRoot,
+      {
+        id: prepared.id,
+        repo: prepared.repo,
+        repoKey: prepared.repoKey,
+        createdAt: new Date().toISOString(),
+        base: prepared.base,
+        workTreeRoot: prepared.workTreeRoot,
+        issues: [1],
+        items: [item],
+        skipped: [],
+        status: "running",
+        completionNotified: false,
+        settings: {
+          loops: 1,
+          maxSteps: 10,
+          taskTemplate: prepared.taskTemplate,
+          requireSpecification: false,
+          trialMerge: false,
+          setupCmd: null,
+          setupTimeout: 600,
+          testCmd: null,
+          testCmdTimeout: null,
+          timeout: prepared.timeout,
+          reviewerSandbox: null,
+          reportFormat: "json",
+          workerNoShell: false,
+          workerNoBrowser: false,
+          noCopyLocalFiles: false,
+          roles: prepared.roles,
+        },
+      },
+      [
+        {
+          ...queuedLoop(batchPaths(runsRoot), prepared.id, item, 10),
+          reason: "an earlier state",
+          workTree: {
+            path: workTree,
+            canonicalPath: workTree,
+            dev: "1",
+            ino: "1",
+            branch: `batch/${prepared.id}/1`,
+          },
+        },
+      ],
+    );
+    let outcome = "ended";
+    try {
+      await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+          reconcileLoop: async () => {
+            throw new Error("probe");
+          },
+        },
+      });
+    } catch (err) {
+      outcome = `rejected: ${err.message}`;
+    }
+    expect(outcome).toBe("rejected: probe");
+    expect(child.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({ status: "queued" });
+    expect(await claimOwner({ runsRoot, prepared })).toBe(prepared.id);
   } finally {
     await cleanupRepo(repo);
   }
