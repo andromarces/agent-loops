@@ -6,6 +6,8 @@ partially-superseded
 
 Partially superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md) in part: decision 2's rule that a resumed delta with the body-edit gate closed is byte-identical to the one before that ADR. It is replaced as far as it bars the turn time limit. Decision 2's short whole-change rule stays in force, and it still renders only when the body-edit gate is open: a known PR or an issue task. Every other decision stays in force.
 
+Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 2's byte-identical rule. A resumed worker turn carries the shared output rule. Decision 2's short whole-change rule stays in force. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) decision 2's delta content rule. The replaced part is the list of delta content. It is replaced as far as it lists the delta content and leaves out a short whole-change rule. The rule applies to the pull request body and title on a resumed worker turn whose run can hold an open pull request. Decision 2's other content stays in force: the turn prompt, the worker note, the temporary-directory rule, the first-turn rules line, and the report-record restatement. The body-edit rules that ADR 0270 adds stay in force. Every other decision stays in force.

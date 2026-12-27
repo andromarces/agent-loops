@@ -966,7 +966,7 @@ ${reportFormatBlock(mode)}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 
-A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning."} The run supplies the PR number, and the head commit comes from that PR.
+A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule."} The run supplies the PR number, and the head commit comes from that PR.
 
 In a headless run, the task names the PR number.${reviewOnly ? "" : ` After each push, when the branch has an open PR, the worker updates the PR body and title in place. ${PR_BODY_WHOLE_CHANGE} It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE}`} Apply these parent rules:
 - Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.

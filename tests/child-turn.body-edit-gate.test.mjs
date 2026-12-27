@@ -139,8 +139,8 @@ test("runChild sends body-edit rules on the resumed turn after the gate opens", 
   expect(deltaBlock(p3)).not.toContain(BODY_MARKER);
   expect(deltaBlock(p3)).not.toContain("body-diff");
   expect(new Set(agent.recorded.map((e) => e.sessionId)).size).toBe(1);
-  // The delta grows by exactly the shared rule block: its bullets are string-equal to the same
-  // bullets in a full gate-open prompt rendered with the host default command paths.
+  // The delta grows by the shared rule block and the closing-issues rule: its bullets equal the
+  // same bullets in a full gate-open prompt rendered with the host default command paths.
   const fullAgent = scripted([REPORT]);
   const fullRole = { kind: "fake", sessionId: null };
   const fullResult = await runChild({
@@ -152,7 +152,13 @@ test("runChild sends body-edit rules on the resumed turn after the gate opens", 
     pr: 42,
   });
   expect(fullResult.status).toBe("ok");
-  expect(deltaBullets(p2)).toBe(fullBlock(fullAgent.recorded[0].prompt));
+  const fullPrompt = fullAgent.recorded[0].prompt;
+  const closingStart = fullPrompt.indexOf("\n- After you set or edit a pull request body");
+  const closingEnd = fullPrompt.indexOf("\n- Link an issue only", closingStart);
+  expect(closingStart).toBeGreaterThan(-1);
+  expect(closingEnd).toBeGreaterThan(closingStart);
+  expect(deltaBullets(p2)).toBe(fullBlock(fullPrompt) + fullPrompt.slice(closingStart, closingEnd));
+  expect(block).toContain("closingIssuesReferences");
 });
 
 // Usefulness: a session whose first turn had the gate open carries no rules in a resumed delta while the gate stays open, because the full turn removed the mark.

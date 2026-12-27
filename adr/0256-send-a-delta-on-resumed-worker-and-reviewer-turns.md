@@ -18,6 +18,8 @@ Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-
 
 Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decisions 5 and 9, as far as any cancel counts a carried task delivered. Only a cancel of a turn whose prompt reached the adapter call does. The saved-prompt order of decision 9, the rest of decisions 5 and 9, and every other decision stay in force.
 
+Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 2 and decision 3's delta content rules. A resumed worker turn carries the output rule, and a carrying resumed turn also carries the closing-issues rule. A resumed reviewer turn carries the output rule, the gated tracking rule, and one line that names the sandbox mode. Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes the ADRs listed below for resumed worker and reviewer turns. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.

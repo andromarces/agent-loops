@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 1's rule that every reviewer turn carries the tracking gate, and alternative 4. The gate renders only when the init task names an issue. The rest of decision 1 and decisions 2 to 6 stay in force.
 
 ## Date
 

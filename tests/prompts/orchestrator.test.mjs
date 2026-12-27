@@ -1182,11 +1182,11 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   );
   expect(reviewedBlock(reviewOnly)).not.toContain("name the PR branch in the worker prompt");
   expect(reviewedBlock(reviewOnly)).not.toContain("named-refspec push rule");
-  expect(reviewedBlock(reviewOnly)).not.toContain("matching push-default warning");
+  expect(reviewedBlock(reviewOnly)).not.toContain("named-refspec push rule.");
   for (const prompt of others) {
     expect(reviewedBlock(prompt)).toContain("name the PR branch in the worker prompt");
-    expect(reviewedBlock(prompt)).toContain("named-refspec push rule");
-    expect(reviewedBlock(prompt)).toContain("matching push-default warning");
+    expect(reviewedBlock(prompt)).toContain("named-refspec push rule.");
+    expect(reviewedBlock(prompt)).not.toContain("matching push-default warning");
   }
 
   // PR body lead: no after-push body or title rule in review-only.
@@ -3255,16 +3255,15 @@ test("initialPrompt delegates the named-refspec push rule to the worker prompt",
   expect(prompt).toContain(
     "For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head.",
   );
-  expect(prompt).toContain(
-    "The worker prompt carries the named-refspec push rule and the matching push-default warning.",
-  );
+  expect(prompt).toContain("The worker prompt carries the named-refspec push rule.");
+  expect(prompt).not.toContain("matching push-default warning");
   expect(prompt).not.toContain("git push");
   expect(prompt).not.toContain("push.default=matching");
   const worker = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(worker).toContain(
     "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
   );
-  expect(worker).toContain("`push.default=matching`");
+  expect(worker).not.toContain("push.default=matching");
 });
 
 // Usefulness: verifies the headless wait bound follows the turn --timeout the run
