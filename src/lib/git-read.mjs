@@ -21,8 +21,9 @@ const MARKER_WITH_REST = /(?:\[redacted:[^\]]*\]|\[\*\])(?![:;,.)]*(?:[\s'"]|$))
 const MARKER = /(?:\[redacted:[^\]]*\]|\[\*\])/;
 
 /**
- * The reason of a failed, timed-out, or canceled work tree read. It names the command, how it ended, and its stderr.
+ * The reason of a failed, timed-out, or canceled work tree read names the command, its end, and its stderr.
  * The stderr is one redacted line of at most 200 characters. `mask` rewrites each stderr line before the cut.
+ * A marker can hide a URL start from `mask`.
  * The stderr is left out when a marker has a URL rest absent from the masked-first text.
  * It is also left out when a marker tail is absent from that text after the same mask pass.
  */
@@ -42,7 +43,7 @@ export function workTreeReadFailure(
   // A secret that ends in a line break puts the next line directly after its marker.
   const unsafe = ([rest, tail]) =>
     !maskedFirst.includes(rest) && !maskedFirst.includes(`\n${tail}`);
-  // Compare tails in order against the masked-first text after the same mask pass.
+  // The mask can match a marker, so compare tails after the same mask pass; order keeps one forward search.
   const safe = masked(maskedFirst);
   let from = 0;
   const tailUnsafe = shown

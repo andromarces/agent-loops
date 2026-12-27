@@ -177,6 +177,7 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // For one secret-named variable with no final line break in its value and no hidden token URL part,
   // the result is byte-identical when the raw and escaped occurrences do not overlap.
   // It also needs no complete value in a marker or across a marker and its text.
+  // A literal [redacted:token] also counts as a marker when a trimmed secret value occurs in it.
   // With several values, marker text, an overlap, or a hidden token URL part can make the result differ.
   // The differences are not a closed list, and the tests pin examples.
   // The match is on text: a secret that the command derives, encodes, or reads from a file is not found.
@@ -247,19 +248,11 @@ function tokenValueSpansToMask(text, secretRuns, { shrink = false } = {}) {
             break;
           }
         }
-        const spanStart = shrink ? prefixStart + param[1].length : valueStart;
-        let spanCovered = covered;
-        if (spanStart < valueStart) {
-          spanCovered = false;
-          for (let c = k; c < secretRuns.length && secretRuns[c].start <= spanStart; c++) {
-            if (secretRuns[c].start <= spanStart && secretRuns[c].end >= valueEnd) {
-              spanCovered = true;
-              break;
-            }
-          }
+        if (!covered) {
+          // With `shrink`, the span holds `token=`, so `[*]` is never longer than the text it replaces.
+          const start = shrink ? prefixStart + param[1].length : valueStart;
+          spans.push({ start, end: valueEnd, names: new Set(["token"]) });
         }
-        if (!spanCovered)
-          spans.push({ start: spanStart, end: valueEnd, names: new Set(["token"]) });
       }
     }
   }
