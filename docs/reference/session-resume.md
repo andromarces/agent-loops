@@ -91,7 +91,7 @@ Codex reads the rollout file of the exact thread id for a `compacted` record of 
 
 OpenCode reads a `compaction` message of this turn from the session export.
 It reports no signal for a failed turn, a cancel before or during export, or a spent time budget after the response.
-It reports no signal when the stream has no valid message id or no confirmed session.
+It reports no signal when any stream part lacks a valid message id or the stream has no confirmed session.
 It reports no signal when the startup-file check refuses or fails, or the export fails or is unreadable.
 Copilot and Antigravity report no signal.
 
@@ -114,9 +114,9 @@ A worker turn canceled after the replacement ends as canceled. This includes a c
 An orchestrator role keeps the mark after a cancel or another failure only when it holds a session id whose conversation has not received the replacement text. A call delivers its text when the adapter returns. A plain prompt that another conversation answered is not the replacement text, unless the resumed conversation was known to be new before the call. After a call that lands in another conversation, `sessionPromptBytes` holds the prompt of that call, and each further call in that conversation adds its prompt.
 
 An orchestrator role also keeps `compactedInstructionsPending` after a compaction, distinct from `conversationReplaced`.
-The next prompt of any kind carries the instructions, the sentence `The conversation was compacted.`, and the prompt.
+The next delivered prompt of any kind, while the mark is pending, carries the instructions, the sentence `The conversation was compacted.`, and the prompt.
 That text names no lost earlier turns.
-The mark clears when that text was delivered with no new compaction.
+The mark clears only when that text was delivered with no new compaction, and normal prompts resume.
 A continuation whose first prompt already holds the instructions adds no second copy.
 When both marks exist, the replacement text wins.
 

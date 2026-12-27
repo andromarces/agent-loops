@@ -1186,3 +1186,24 @@ test("codex logs no rollout warning for a spawn failure or a missing session", a
     warn.mockRestore();
   }
 });
+// Usefulness: a non-Error rejection with the missing-session shape reaches the caller unchanged.
+test("codex rethrows a non-Error missing-session rejection unchanged", async () => {
+  const id = "th-non-error-missing";
+  const value = {
+    exitCode: 1,
+    stdout: "",
+    stderr: `Error: thread/resume: thread/resume failed: no rollout found for thread id ${id} (code -32600)\n`,
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  };
+  vi.mocked(exec).mockRejectedValueOnce(value);
+  const state = { kind: "codex", sessionId: id, model: null, effort: null };
+  const caught = await runCodex(state, "p", {
+    cwd: "/dir",
+    runWarningLatch: { warned: false },
+  }).catch((err) => err);
+  expect(caught).toBe(value);
+  expect(Object.hasOwn(value, "sessionMissing")).toBe(false);
+  expect(state.sessionId).toBe(id);
+});

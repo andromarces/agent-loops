@@ -238,16 +238,19 @@ export async function runCodex(state, prompt, options = {}) {
       { onCreated: onTurnTmpdir, onTurnEvidence: options.onTurnEvidence },
     ));
   } catch (err) {
+    if (!(err instanceof Error)) {
+      throw err;
+    }
     // A failed first turn still emits `thread.started` before the failure. Keep that id, then rethrow.
     const failedEvents = parseJsonLines(err?.stdout ?? "");
     const started = failedEvents.find((event) => event?.type === "thread.started");
     keepFailedSessionId(state, started?.thread_id);
     flagMissingSession(err, requestedSessionId, missingSession);
     const cliRan =
-      err?.name === "ExecError"
+      err.name === "ExecError"
         ? childRan(err)
-        : typeof err?.stdout === "string" || typeof err?.stderr === "string";
-    if (cliRan && err?.sessionMissing !== true) {
+        : typeof err.stdout === "string" || typeof err.stderr === "string";
+    if (cliRan && err.sessionMissing !== true) {
       await detectCodexCompaction(state, {
         env: options.env,
         latch: options.runWarningLatch,
@@ -255,9 +258,6 @@ export async function runCodex(state, prompt, options = {}) {
         turnStartedAt,
         startOffset: preOffset,
       });
-    }
-    if (!(err instanceof Error)) {
-      throw err;
     }
     flagCapacityFailure(err, failedEvents);
     flagSafetyRefusal(err, failedEvents);

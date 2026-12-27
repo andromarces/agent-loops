@@ -674,7 +674,6 @@ export async function runChild(options) {
   // Set when the runtime drops the session of this turn for a fresh start.
   let sessionDropped = false;
   const dropSession = () => {
-    failedTurn = null;
     lastCallCompacted = false;
     sessionDropped = true;
     clearRoleSession(role);
@@ -1133,15 +1132,19 @@ export async function runChild(options) {
     };
   } catch (err) {
     const isCanceled = readProp(err, "isCanceled");
-    if (isFatalTurnError(err)) {
+    const fatal = isFatalTurnError(err);
+    const replacementEvidence = () =>
+      (replacementSeen > 0 && (fatal || lastCallCompacted)) ||
+      (fatal && sessionDropped && !lastCallCompacted) ||
+      (!(sessionDropped && lastCallCompacted) && carriedReplaced);
+    if (fatal) {
       settleFailedTurn(Boolean(isCanceled));
       if (isCanceled) {
         logError(`${roleName} canceled by signal`);
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
       }
-      const replacementEvidence = carriedReplaced || replacementSeen > 0 || sessionDropped;
-      if (role.pendingFullRules === true && replacementEvidence) {
+      if (role.pendingFullRules === true && replacementEvidence()) {
         role.conversationReplaced = true;
       } else {
         delete role.conversationReplaced;
@@ -1195,7 +1198,7 @@ export async function runChild(options) {
       throw canceled;
     }
     settleFailedTurn(false);
-    if (role.pendingFullRules === true && carriedReplaced) role.conversationReplaced = true;
+    if (role.pendingFullRules === true && replacementEvidence()) role.conversationReplaced = true;
     else delete role.conversationReplaced;
     return {
       role: roleName,

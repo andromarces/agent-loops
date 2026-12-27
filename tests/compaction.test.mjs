@@ -408,6 +408,7 @@ test("a compaction mark is not reapplied after a context-limit rerun drops the s
   expect(role.sessionId).toBeNull();
   expect(role.pendingFullRules).toBeUndefined();
   expect(role.taskSentTo).toBeUndefined();
+  expect(role.conversationReplaced).toBeUndefined();
 });
 
 // Usefulness: a missing-session rerun discards the compacting invocation's failed settlement.
@@ -467,4 +468,119 @@ test("a failed byte-bound restart restores the earlier compaction mark with its 
   expect(role.sessionId).toBe("old");
   expect(role.pendingFullRules).toBe(true);
   expect(role.taskSentTo).toBeUndefined();
+});
+const freshFailures = ["cancel", "plain failure", "timeout"];
+const dropPaths = ["byte-bound", "missing-session", "context-limit"];
+const freshCases = ["worker", "reviewer"].flatMap((roleName) =>
+  dropPaths.flatMap((dropPath) => freshFailures.map((failure) => [roleName, dropPath, failure])),
+);
+
+// Usefulness: a compacting fresh session after a drop never takes a replacement mark, and the next turn is full with the task.
+test.each(freshCases)(
+  "a fresh %s %s turn that compacts and ends in %s keeps no replacement mark",
+  async (roleName, dropPath, failure) => {
+    await newRepo();
+    const role = {
+      kind: "fake",
+      sessionId: "old",
+      taskSentTo: "old",
+      conversationReplaced: true,
+    };
+    const calls = [];
+    const agent = {
+      async run(state, prompt) {
+        calls.push({ sessionId: state.sessionId, prompt });
+        if (dropPath === "missing-session" && calls.length === 1) {
+          throw Object.assign(new Error("missing"), { sessionMissing: true });
+        }
+        if (dropPath === "context-limit" && calls.length === 1) {
+          throw Object.assign(new Error("limit"), { errorKind: "context-limit" });
+        }
+        state.sessionId = "fresh";
+        state.conversationCompacted = true;
+        if (failure === "cancel") {
+          throw Object.assign(new Error("canceled"), { isCanceled: true });
+        }
+        if (failure === "timeout") {
+          throw Object.assign(new Error("timed out"), { timedOut: true });
+        }
+        throw new Error("plain failure");
+      },
+    };
+    const options = {
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: TASK,
+    };
+    if (dropPath === "byte-bound") options.sessionPromptBytes = 1;
+    const outcome = await runChild(options).then(
+      (result) => ({ thrown: false, result }),
+      (error) => ({ thrown: true, error }),
+    );
+    if (failure === "cancel") {
+      expect(outcome.thrown).toBe(true);
+      expect(outcome.error.isCanceled).toBe(true);
+    } else {
+      expect(outcome.thrown).toBe(false);
+      expect(outcome.result.status).toBe("error");
+    }
+    expect(calls.at(-1).sessionId).toBeNull();
+    expect(role.sessionId).toBe("fresh");
+    expect(role.pendingFullRules).toBe(true);
+    expect(role.taskSentTo).toBeUndefined();
+    expect(role.conversationReplaced).toBeUndefined();
+
+    const nextPrompts = [];
+    const nextAgent = {
+      async run(state, prompt) {
+        nextPrompts.push(prompt);
+        return roleName === "worker" ? WORKER_REPORT : REVIEWER_REPORT;
+      },
+    };
+    const next = await runChild({
+      agents: { fake: nextAgent },
+      role,
+      roleName,
+      prompt: "next work",
+      cwd: repo,
+      task: TASK,
+    });
+    expect(next.status).toBe("ok");
+    expect(nextPrompts).toHaveLength(1);
+    expect(nextPrompts[0]).toContain(roleName === "worker" ? WORKER_FULL : REVIEWER_FULL);
+    expect(nextPrompts[0]).toContain("Init task:");
+    expect(nextPrompts[0]).toContain(TASK);
+    expect(nextPrompts[0]).not.toContain("No task this turn");
+    expect(nextPrompts[0]).not.toContain("No review this turn");
+  },
+);
+
+// Usefulness: a replacement seen by the compacting call remains replacement evidence.
+test("a replacement seen by a compacting call stays evidence", async () => {
+  await newRepo();
+  const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+  const agent = {
+    async run(state) {
+      state.sessionId = "fresh";
+      state.conversationCompacted = true;
+      state.conversationReplaced = true;
+      throw Object.assign(new Error("canceled"), { isCanceled: true });
+    },
+  };
+  const caught = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    task: TASK,
+  }).catch((err) => err);
+  expect(caught.isCanceled).toBe(true);
+  expect(role.sessionId).toBe("fresh");
+  expect(role.pendingFullRules).toBe(true);
+  expect(role.taskSentTo).toBeUndefined();
+  expect(role.conversationReplaced).toBe(true);
 });

@@ -43,9 +43,9 @@ The issue records the session counts and the probes that found a signal per CLI.
    Dropped conversations include a context-limit rerun, a missing session, a byte bound, a model or CLI change, and a replaced conversation.
    When [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) restores the earlier session fields, the mark comes back with them.
 5. **Refresh the headless orchestrator.** The orchestrator state keeps a persistent `compactedInstructionsPending` mark, distinct from `conversationReplaced`.
-   The next prompt of any kind carries the instructions, `The conversation was compacted.`, and the prompt.
+   The next delivered prompt of any kind, while the mark is pending, carries the instructions, `The conversation was compacted.`, and the prompt.
    That text names no lost earlier turns, and it covers a child result, finish refusal, plan-mode retry, and repair turn.
-   The mark clears only when that text was delivered with no new compaction.
+   The mark clears only when that text was delivered with no new compaction, and normal prompts resume.
    A continuation whose first prompt already holds the instructions adds no second copy, and replacement wins when both marks exist.
 6. **Persist the marks with validation.** The marks survive a separate `role dispatch` process, the transcript, and `--continue-from`.
    The session record carries `compactedInstructionsPending` where it applies.
@@ -55,7 +55,7 @@ The issue records the session counts and the probes that found a signal per CLI.
    It reads the saved session file after any failed call with empty stdout and a held session id.
    Codex reads the exact thread rollout line by line for a `compacted` record of this turn, following no symlink.
    A Codex rollout read failure after CLI start gives no compaction and one warning per run, and Copilot and Antigravity report no signal.
-   OpenCode reads a `compaction` message of this turn from the session export, but not after failure, a spent budget, startup refusal, or failed export.
+   OpenCode reads a `compaction` message from the turn's session export, except after failure, spent budget, startup refusal, failed export, or a bad stream message id.
 8. **Store no session content in the runtime, logs, tests, or pull request.** The runtime, its logs, test fixtures, and pull request hold no session content.
    The kept probe stdout files hold output from synthetic prompts.
 

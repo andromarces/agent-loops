@@ -362,7 +362,7 @@ Claude Code reads the saved session file after any failed call with empty stdout
 
 OpenCode reports a signal only when the session export holds a `compaction` message created in that turn.
 It reports no signal for a failed turn, a cancel before or during export, or a spent time budget after the response.
-It reports no signal when the stream has no valid message id or no confirmed session.
+It reports no signal when any stream part lacks a valid message id or the stream has no confirmed session.
 It reports no signal when the startup-file check refuses or fails, or the export fails or is unreadable.
 
 An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, and Antigravity stay unclassified (ADR 0255).
