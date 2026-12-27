@@ -180,6 +180,8 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
         cwd: workTree,
         timeoutMs: timeoutSeconds * 1000,
         signal,
+        windowsEndLabel: "setup command",
+        platform: deps.platform,
         // Execa strips one final newline by default. A secret value that ends in a newline matches
         // the exact-value redaction (ADR 0017) only verbatim, so it stays until redaction runs.
         stripFinalNewline: false,
@@ -403,11 +405,18 @@ export const WORKER_REFUSAL_UNCOMMITTED_RULE =
   "The work tree holds uncommitted edits from the refused worker turn. Check them before you build on them.";
 
 /**
- * The worker note for a reconciliation that kept uncommitted edits, or null.
- * @param {{ uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" }} decision
+ * The line of a resumed attempt that keeps the leftover work of a killed worker turn (ADR 0370).
+ */
+export const INTERRUPTED_TURN_RULE =
+  "A worker turn was interrupted before it ended. Check its uncommitted edits, local commits, and unfinished merge before you build on them.";
+
+/**
+ * The worker note for a reconciliation that kept leftover work, or null.
+ * @param {{ uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" | "interrupted-turn" }} decision
  */
 export function uncommittedWorkerNote(decision) {
   if (decision?.uncommitted !== true) return null;
+  if (decision.uncommittedSource === "interrupted-turn") return INTERRUPTED_TURN_RULE;
   return decision.uncommittedSource === "worker-refusal"
     ? WORKER_REFUSAL_UNCOMMITTED_RULE
     : TASK_REPLACEMENT_UNCOMMITTED_RULE;

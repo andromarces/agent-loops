@@ -183,6 +183,10 @@ test.each([
   [{ exitCode: 128, stderr: "fatal: bad\n" }, "exit 128: fatal: bad"],
   [{ exitCode: 0, timedOut: true, stderr: "" }, "timed out"],
   [{ exitCode: undefined, stderr: "" }, "ended with no exit code"],
+  // Issue #2662: a canceled read says so, also with exit 0, and a timeout wins. No other row cancels.
+  [{ exitCode: 0, isCanceled: true, stderr: "" }, "was canceled"],
+  [{ exitCode: undefined, isCanceled: true, stderr: "" }, "was canceled"],
+  [{ exitCode: 0, isCanceled: true, timedOut: true, stderr: "" }, "timed out"],
 ])("workTreeReadFailure names the read and its end %o", (result, end) => {
   expect(workTreeReadFailure(BRANCH_READ, result)).toBe(`${BRANCH_FAILURE} ${end}`);
 });
@@ -212,6 +216,37 @@ test("workTreeReadFailure redacts a secret and then bounds the stderr", () => {
     expect(reason).not.toContain(secret.slice(0, 6));
     expect(reason).toContain("[redacted");
     expect(reason).toHaveLength(`${BRANCH_FAILURE} exit 128: `.length + 200);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Issue #2662: the rule for a masked call leaves a call with no mask alone. No other test pins that.
+test.each([
+  [
+    "AUTH_BASE_URL",
+    "https://host.example\n",
+    "fatal: https://host.example/r",
+    "fatal: [redacted:AUTH_BASE_URL]/r",
+  ],
+  [
+    "CREDENTIALS",
+    "synthetic-2662-first\nsynthetic-2662-second\n",
+    "fatal: synthetic-2662-first\nsynthetic-2662-second",
+    "fatal: [redacted:CREDENTIALS]",
+  ],
+  [
+    "AGENT_LOOP_DUMMY_TOKEN",
+    "token=[redacted:token]",
+    "fatal: https://raw.githubusercontent.com/o/r/f?token=synthetic-2662",
+    "fatal: https://raw.githubusercontent.com/o/r/f?[redacted:AGENT_LOOP_DUMMY_TOKEN]",
+  ],
+])("workTreeReadFailure with no mask keeps the %s marker", (name, value, stderr, text) => {
+  vi.stubEnv(name, value);
+  try {
+    const reason = workTreeReadFailure(BRANCH_READ, { exitCode: 128, stderr });
+
+    expect(reason === `${BRANCH_FAILURE} exit 128: ${text}`).toBe(true);
   } finally {
     vi.unstubAllEnvs();
   }

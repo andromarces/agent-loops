@@ -37,8 +37,16 @@ export async function writeLease(runsRoot, id, pid = 1) {
   await writeFile(join(dir, "lease.json"), JSON.stringify({ pid }));
 }
 
-export const writeDecision = (runsRoot, batchId, id, issue) =>
-  createDecision({ runsRoot, batchId, id, issue, attempt: 1, reason: "pr-head-unresolved" });
+export const writeDecision = (runsRoot, batchId, id, issue, extra = {}) =>
+  createDecision({
+    runsRoot,
+    batchId,
+    id,
+    issue,
+    attempt: 1,
+    reason: "pr-head-unresolved",
+    ...extra,
+  });
 
 /** Writes one role run state, and its lock when `lockPid` is given. */
 export async function writeRole(runsRoot, hash, state, lockPid = null) {

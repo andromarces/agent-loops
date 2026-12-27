@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sameModel } from "../lib/agent-kinds.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
+import { refuseHeldSessions } from "../lib/command-line.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
@@ -17,6 +18,8 @@ import {
   startTimeCache,
 } from "../lib/process-identity.mjs";
 import { logError, logWarn } from "../lib/log.mjs";
+import { redactAndClean } from "../lib/redact.mjs";
+import { ownForceCancel } from "../lib/sigint.mjs";
 import { reserveAdrNumbers } from "./adr-numbers.mjs";
 import { removeEmptyDirectory } from "./audit-store.mjs";
 import { cleanupLoop } from "./cleanup.mjs";
@@ -449,6 +452,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   // The run controller and interruption state exist here, so preflight reads see the run signal.
   const controller = new AbortController();
+  // The second interrupt aborts it, so a Windows step of a command does not delay that interrupt.
+  const forceCancel = ownForceCancel(controller.signal);
   const active = new Map();
   const children = new Map();
   const slots = new Set();
@@ -565,19 +570,33 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     else if (!hard) {
       hard = true;
       progress("second interrupt: ending the child trees now");
+      forceCancel();
       forward("SIGKILL");
       releaseHard();
     }
   };
   const onExternalAbort = () => interrupt(deps.signal.reason);
-  const installSignal = deps.installSignal !== false;
+  // A console close leaves a few seconds, so it acts as both SIGINT presses at once. The second
+  // press makes one synchronous, bounded kill attempt per registered child tree. A child still in
+  // its spawn gets the cooperative cancel when it registers (ADR 0366).
+  const onConsoleClose = () => {
+    onSigInt();
+    onSigInt();
+  };
+  // On Windows, Ctrl+Break counts as a SIGINT of the batch (ADR 0366).
+  const signalListeners = { SIGINT: onSigInt };
+  if ((deps.platform ?? process.platform) === "win32") {
+    signalListeners.SIGBREAK = onSigInt;
+    signalListeners.SIGHUP = onConsoleClose;
+  }
+  const installedSignals = deps.installSignal === false ? [] : Object.entries(signalListeners);
   const stopListening = () => {
-    if (installSignal) process.removeListener("SIGINT", onSigInt);
+    for (const [name, listener] of installedSignals) process.removeListener(name, listener);
     if (deps.signal) deps.signal.removeEventListener("abort", onExternalAbort);
   };
   run.hasLiveChildren = () => children.size > 0;
   run.stopListening = stopListening;
-  if (installSignal) process.on("SIGINT", onSigInt);
+  for (const [name, listener] of installedSignals) process.on(name, listener);
   if (deps.signal) {
     if (deps.signal.aborted) interrupt(deps.signal.reason);
     else deps.signal.addEventListener("abort", onExternalAbort, { once: true });
@@ -1235,6 +1254,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
+  // A hard kill can leave the agent CLI alive. The child then refuses the held session, the loop
+  // ends `failed`, and the claim is released. This check runs before the attempt (ADR 0370).
+  const heldSessionStop = async (roles) => {
+    try {
+      await refuseHeldSessions(roles, {
+        readProcessCommands: deps.readProcessCommands,
+        failOnReadFailure: true,
+        flag: "batch resume",
+      });
+      return null;
+    } catch (err) {
+      const reason =
+        err.heldPid === undefined
+          ? "the held session check could not run"
+          : `process ${err.heldPid} holds a role session of this loop`;
+      return { reason, evidence: redactAndClean(err.message) };
+    }
+  };
+
   // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
   // when the checkpoint does not hold the flag for the current task (ADR 0299).
   const keepWorkerRefusalEdits = async (issue, loop) => {
@@ -1608,6 +1646,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     runsRoot,
     batchId: id,
     repoKey: prepared.repoKey,
+    base: prepared.base,
     pending: pendingDecisions,
     changeLoop,
     notify: sendNotification,
@@ -2391,6 +2430,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       });
       return;
     }
+    let stepFacts = null;
     const decision = await reconcile({
       loop,
       repo: prepared.repo,
@@ -2398,6 +2438,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       gh,
       deps,
       transcript: transcript.ok ? transcript.data : null,
+      onEvidence: (facts) => {
+        stepFacts = facts;
+      },
     });
     if (decision.status === "succeeded") {
       await finishSuccess(issue, loop, {
@@ -2410,20 +2453,31 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     if (decision.status === "needs-owner") {
       await markNeedsOwner(issue, decision.reason, {
-        evidence: decision.reason,
+        evidence: stepFacts ?? decision.reason,
         extra: { stepsUsed, remainingSteps },
       });
       return;
     }
     const recordedPr = decision.pr ?? loop.pr;
     const workerNote = uncommittedWorkerNote(decision);
-    // Only a dirty resume that the kept-edits exception allows needs the claim proof. A clean
-    // fallback needs no claim proof (ADR 0299 decision 6).
-    if (decision.uncommittedSource === "worker-refusal") {
+    // Only a resume that a kept-edits exception allows needs the claim proof. A clean fallback
+    // needs no claim proof (ADR 0299 decision 6, ADR 0370).
+    const keptEdits = ["worker-refusal", "interrupted-turn"].includes(decision.uncommittedSource);
+    if (keptEdits) {
       const claimReason = await keptEditsClaimReason(issue);
       if (claimReason !== null) {
         await markNeedsOwner(issue, claimReason, {
           evidence: claimReason,
+          extra: { stepsUsed, remainingSteps },
+        });
+        return;
+      }
+    }
+    if (decision.uncommittedSource === "interrupted-turn") {
+      const held = await heldSessionStop(transcriptData?.roles ?? {});
+      if (held !== null) {
+        await markNeedsOwner(issue, held.reason, {
+          evidence: held.evidence,
           extra: { stepsUsed, remainingSteps },
         });
         return;
@@ -2434,8 +2488,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       remainingSteps,
       pr: recordedPr,
       prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
-      pid: null,
-      startTime: null,
+      // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
+      ...(decision.uncommittedSource === "interrupted-turn" ? {} : { pid: null, startTime: null }),
     });
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
@@ -2452,7 +2506,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(workerNote === null ? {} : { workerNote }),
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
-        ...(decision.uncommittedSource === "worker-refusal" ? { keptEditsClaim: true } : {}),
+        ...(keptEdits ? { keptEditsClaim: true } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });

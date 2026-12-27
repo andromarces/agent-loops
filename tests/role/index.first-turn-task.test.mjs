@@ -520,8 +520,8 @@ test("a cancel in the task-only turn does not make the next reviewer turn resend
   expect(prompts[3]).not.toContain("Fix the flaky test.");
 });
 
-// Usefulness: verifies #2139 — a turn after a canceled replacement resumes the stored session and carries the re-read rule.
-test("a reviewer turn after a canceled replacement carries the re-read rule", async () => {
+// Usefulness: verifies #2139 and #2668 — a turn after a canceled replacement resumes the session with full rules.
+test("a reviewer turn after a canceled replacement carries the full rules and re-read rule", async () => {
   const repo = await newCleanRepo();
   const reviewer = recordingAdapter([ACCEPT, replaceConversation(ACCEPT), cancelTurn, ACCEPT]);
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
@@ -534,6 +534,8 @@ test("a reviewer turn after a canceled replacement carries the re-read rule", as
   const resumed = reviewer.recorded.at(-1);
   expect(resumed.incomingSessionId).toBe("replacement");
   expect(resumed.prompt).toContain(RESUMED_RULE);
+  expect(resumed.prompt).toContain("Review scope, in addition to the task below:");
+  expect(resumed.prompt).not.toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: a state file from before the task record, or one with a bad value, must not crash a

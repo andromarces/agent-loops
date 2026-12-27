@@ -19,7 +19,7 @@ import {
   usage,
   workTreeEntries,
 } from "./args.mjs";
-import { git, gitExitError, isFailedRead } from "./git.mjs";
+import { git, gitExitError, gitFailureDetail, isFailedRead } from "./git.mjs";
 
 const MAX_REVIEWERS = 16;
 
@@ -215,16 +215,14 @@ export async function prepareAudit(options, { gitRun = git } = {}) {
     const result = await gitRun(args, cwd);
     if (result.timedOut === true) throw gitExitError(args, result);
     if (isFailedRead(result) || result.stdout === "") {
-      throw Object.assign(new Error(result.stderr || `exit ${result.exitCode}`), {
-        exitCode: result.exitCode,
-      });
+      throw Object.assign(new Error(gitFailureDetail(result)), { exitCode: result.exitCode });
     }
     return String(result.stdout).trim();
   };
   const entries = await workTreeEntries(repo, readText);
   const rootRunner = async (args, cwd) => {
     const result = await gitRun(args, cwd);
-    return result.exitCode === 0 && !result.timedOut ? result.stdout : "";
+    return isFailedRead(result) ? "" : result.stdout;
   };
   const prepared = await prepareRepository({
     options,

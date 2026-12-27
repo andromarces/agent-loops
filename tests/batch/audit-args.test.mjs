@@ -381,3 +381,35 @@ test("a completed default-branch read selects the audit base", async () => {
     base: "main",
   });
 });
+
+// Issue #2662: a canceled preflight read refuses and names the cancel. The timeout cases differ.
+test.each([
+  ["symbolic-ref", "The default base read of refs/remotes/origin/HEAD failed: canceled"],
+  ["worktree", "--repo is not a Git work tree: canceled"],
+])("a canceled %s read refuses the audit start", async (command, message) => {
+  await expect(auditWith({ [command]: { isCanceled: true, stdout: "" } })).rejects.toMatchObject({
+    message,
+    usage: true,
+  });
+});
+
+// Issue #2662: a canceled top read is no answer. No other test cancels the root check.
+test("a canceled work tree top read does not refuse the audit root", async () => {
+  const repo = await canonicalPath(await mkdtemp(join(tmpdir(), "audit-cancel-repo-")));
+  const top = await mkdtemp(join(tmpdir(), "audit-cancel-top-"));
+  roots.push(repo, top);
+  const good = { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+  const gitRun = async (args) => {
+    if (args[0] === "worktree") return { ...good, stdout: `worktree ${repo}\0` };
+    if (args[1] === "--show-toplevel") return { ...good, stdout: top, isCanceled: true };
+    return { ...good, stdout: args[0] === "symbolic-ref" ? "origin/trunk" : "a".repeat(40) };
+  };
+  const reviewers = [{ kind: "claude", model: null, effort: null }];
+
+  await expect(
+    prepareAudit(
+      { repo, reviewers, worker: "codex", workTreeRoot: join(top, "nested") },
+      { gitRun },
+    ),
+  ).resolves.toMatchObject({ base: "trunk" });
+});

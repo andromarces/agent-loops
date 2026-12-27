@@ -1,7 +1,8 @@
 // Install targets per harness. `buildTargets` declares the files each harness
 // creates and the one settings entry it owns, resolved against the installed
 // package. `src/install/templates/` holds the entry point and guard files. The
-// Antigravity entry comes from `templates/antigravity/hooks.json`.
+// Antigravity entry comes from `templates/antigravity/hooks.json`, and
+// `buildTargets` adds its matcher from `ANTIGRAVITY_GUARDED_TOOLS`.
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";

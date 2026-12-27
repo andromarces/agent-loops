@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { removePath } from "../fs-helpers.mjs";
-import { pollUntil } from "../wait-helpers.mjs";
+import { pollUntil, within } from "../wait-helpers.mjs";
 import {
   batchRepo,
   childDouble,
@@ -69,6 +69,201 @@ describe("bounded batch reads", () => {
     expect(exitCode).toBe(0);
     expect(summary.loops[0].skipReason).toBe("eligibility-unverified");
     expect(summary.loops[0].reason).toContain("timed out after 20ms");
+  });
+
+  // Two polls of a test body and three cleanup waits sum to 12 s. The runner ends a test at 15 s.
+  const pollMs = 3000;
+  const cleanupMs = 2000;
+
+  // Runs one batch with a held child and calls `during` while that child runs. `holdSpawn` calls it
+  // while the child is still in its spawn, until `release` runs. A live child that gets a cancel
+  // runs the `canceled` double, which writes its transcript, and then ends. The `finally` also ends
+  // the batch after a failed assertion. Each of its waits has a bound, so none hides that failure.
+  const runWithHeldChild = async (name, platform, during, options = {}) => {
+    const { holdSpawn = false, batch, canceled } = options;
+    const one = batch ?? { ...prepared, id: newBatchId() };
+    const stops = [];
+    const exited = deferred();
+    const settled = deferred();
+    const spawnGate = deferred();
+    let spawning = false;
+    if (!holdSpawn) spawnGate.resolve();
+    let ended = false;
+    let canceledWrite;
+    const spawn = async (launch) => {
+      spawning = true;
+      await spawnGate.promise;
+      return {
+        pid: process.pid,
+        startTime: null,
+        done: exited.promise,
+        kill: (signal) => {
+          stops.push(signal);
+          // A child that has ended writes no transcript.
+          if (ended || canceled === undefined) return;
+          canceledWrite = canceled.spawn(launch).then(() => exited.resolve({ exitCode: 130 }));
+        },
+        hardKill: () => {
+          ended = true;
+          stops.push("SIGKILL");
+          exited.resolve({ exitCode: 130 });
+        },
+        close: () => {},
+      };
+    };
+    const sighup = process.listeners("SIGHUP");
+    const added = () => process.listeners("SIGHUP").filter((entry) => !sighup.includes(entry));
+    const runsRoot = runsRootFor(name);
+    const run = runBatch({
+      prepared: one,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        platform,
+        unlinkLoopLock: async (release) => {
+          await release();
+          settled.resolve();
+        },
+      },
+    });
+    let overdue = null;
+    const bounded = (wait, label) =>
+      within(wait, cleanupMs, label).catch((err) => (overdue ??= err));
+    try {
+      // The child is registered before its PID checkpoint is written.
+      await pollUntil(
+        async () =>
+          holdSpawn
+            ? spawning || undefined
+            : ((await readLoop(runsRoot, one.id, 1))?.pid ?? undefined),
+        pollMs,
+      );
+      await during(stops, {
+        // Only the batch listeners run, so no listener of the test runner sees the event.
+        close: () => {
+          for (const listener of added()) listener("SIGHUP");
+        },
+        release: () => spawnGate.resolve(),
+      });
+    } finally {
+      spawnGate.resolve();
+      // A canceled child ends after its transcript write, or when that wait passes its bound.
+      await bounded(
+        canceledWrite?.catch(() => {}),
+        "the canceled write",
+      );
+      ended = true;
+      exited.resolve({ exitCode: 0 });
+      // The assertion error of `during` stays the failure of the test.
+      await bounded(
+        run.catch(() => {}),
+        "the batch run",
+      );
+      // A hard stop returns `run` before the child settles. The loop lock release ends that work.
+      await bounded(settled.promise, "the child settlement");
+    }
+    expect(overdue).toBeNull();
+    expect(added()).toEqual([]);
+    return run;
+  };
+
+  // Usefulness: issue #2664, Ctrl+Break on Windows acts as the first and second Ctrl+C of a batch.
+  test("SIGBREAK on Windows acts as the first and second SIGINT of a batch", async () => {
+    const before = process.listenerCount("SIGBREAK");
+    const { exitCode, summary } = await runWithHeldChild("break", "win32", (stops) => {
+      process.emit("SIGBREAK");
+      expect(stops).toEqual(["SIGINT"]);
+      process.emit("SIGBREAK");
+      expect(stops).toEqual(["SIGINT", "SIGKILL"]);
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(process.listenerCount("SIGBREAK")).toBe(before);
+  });
+
+  // Usefulness: issue #2664, a console close on Windows makes a kill attempt per child tree at once.
+  test("a console close on Windows acts as both SIGINT presses of a batch", async () => {
+    const { exitCode, summary } = await runWithHeldChild("close", "win32", (stops, { close }) => {
+      close();
+      expect(stops).toEqual(["SIGINT", "SIGKILL"]);
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+  });
+
+  // Usefulness: issue #2664, a late child at a close gets a graceful cancel and no hard kill.
+  test("a close during a child spawn cancels the late child and a resume continues it", async () => {
+    const one = { ...prepared, id: newBatchId() };
+    let sent;
+    const { exitCode, summary } = await runWithHeldChild(
+      "close-spawn",
+      "win32",
+      async (stops, { close, release }) => {
+        sent = stops;
+        close();
+        expect(stops).toEqual([]);
+        release();
+        await pollUntil(() => (stops.length > 0 ? true : undefined), pollMs);
+      },
+      { holdSpawn: true, batch: one, canceled: childDouble({ exitCode: 130 }) },
+    );
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    const next = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...one, resume: true },
+      runsRoot: runsRootFor("close-spawn"),
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: next.spawn, installSignal: false },
+    });
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
+    expect(next.calls[0].args).toContain("--continue-from");
+    expect(sent).toEqual(["SIGINT"]);
+  });
+
+  // Usefulness: issue #2664, a resumed batch handles a console close as a started one does.
+  test("a console close ends a resumed batch as interrupted", async () => {
+    const one = { ...prepared, id: newBatchId() };
+    const first = childDouble({ hold: true });
+    const abort = new AbortController();
+    const started = runBatch({
+      prepared: one,
+      runsRoot: runsRootFor("close-resume"),
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: abort.signal,
+      },
+    });
+    await waitForLaunch(first);
+    abort.abort();
+    await started;
+    const { exitCode, summary } = await runWithHeldChild(
+      "close-resume",
+      "win32",
+      (stops, { close }) => {
+        close();
+        expect(stops).toEqual(["SIGINT", "SIGKILL"]);
+      },
+      { batch: { ...one, resume: true } },
+    );
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+  });
+
+  // Usefulness: issue #2664, a batch on POSIX registers no listener beyond SIGINT.
+  test.each(["linux", "darwin"])("a batch on %s registers no console listener", async (name) => {
+    const counts = () => ["SIGBREAK", "SIGHUP"].map((signal) => process.listenerCount(signal));
+    const before = counts();
+    await runWithHeldChild(`no-console-${name}`, name, () => {
+      expect(counts()).toEqual(before);
+    });
   });
 
   // Usefulness: a refused preflight removes its SIGINT and abort listeners.

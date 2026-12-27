@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { createBatchStore } from "../../src/batch/store.mjs";
+import { createDecision, newDecisionId } from "../../src/batch/decisions.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { pageStdout } from "../gh-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -413,3 +414,36 @@ test("batch status masks a saved checkpoint report token and leaves an environme
     else process.env[name] = before;
   }
 });
+
+// Requirement: batch status renders the step and recommendation of a decision that stores neither (issue #2665).
+test.each([
+  ["the work tree is not clean", "Commit every change", "resume"],
+  ["the claim is held by another batch", "`abandon`", "abandon"],
+  ["the claim is not held by this batch", "`resume`", "resume", "the claim could not be read: EIO"],
+])(
+  "a pending decision view for %s carries its step",
+  async (reason, part, recommended, evidence) => {
+    const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-step-"));
+    try {
+      const store = manifest();
+      store.issues = [1];
+      store.items = [{ key: 1, kind: "issue", number: 1 }];
+      const id = newDecisionId(store.id, 1, 1, reason);
+      await createBatchStore(runsRoot, store, [loop({ status: "needs-owner", decision: id })]);
+      await createDecision({
+        runsRoot,
+        batchId: store.id,
+        id,
+        issue: 1,
+        attempt: 1,
+        reason,
+        evidence,
+      });
+      const status = await readBatchStatus({ runsRoot, id: store.id });
+      expect(status.loops[0].decision.step).toContain(part);
+      expect(status.loops[0].decision.recommended).toBe(recommended);
+    } finally {
+      await removePath(runsRoot);
+    }
+  },
+);

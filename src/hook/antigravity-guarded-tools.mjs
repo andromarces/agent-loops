@@ -3,6 +3,8 @@
 // list and terminate a child. The installer builds the `hooks.json` matcher from this set.
 // This module has no side effect, because the hook file runs on import.
 export const ANTIGRAVITY_GUARDED_TOOLS = new Set([
+  "write_file",
+  "edit_file",
   "write_to_file",
   "replace_file_content",
   "multi_replace_file_content",

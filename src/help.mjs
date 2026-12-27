@@ -180,6 +180,9 @@ Subcommands:
                                 Exits 0 when every item succeeded, was skipped, or was
                                 stopped by its owner. It exits 1 on a failed loop or an owner
                                 decision or merge, 2 for a refused setting, and 130 on SIGINT.
+                                On Windows, Ctrl+Break acts as SIGINT, and a console close
+                                acts as two SIGINT presses. Windows can end a closed batch
+                                before it exits 130.
   agent-loop batch answer       Answer one pending decision with one listed option.
                                 Requires --batch <id>, --decision <id>, and --option <key>.
                                 An unknown, answered, or foreign decision exits 2 and
@@ -239,7 +242,9 @@ Subcommands:
   agent-loop batch audit status Read an audit and write nothing. --audit <id> names one;
                                 with no id it lists the local audits, newest first.
   agent-loop batch audit resume Retry the reviewers and the consolidation that failed, then
-                                continue creation. Requires --audit <id>.
+                                continue creation. Requires --audit <id>. On Windows,
+                                Ctrl+Break cancels an audit as SIGINT does, and a console
+                                close forces its exit.
   agent-loop batch audit approve
                                 Record the owner's approval of partial audit results, then
                                 consolidate and create from the audits that succeeded.

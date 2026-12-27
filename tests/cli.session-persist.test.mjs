@@ -912,3 +912,38 @@ test.each([{ snapshotFails: false }, { snapshotFails: true }])(
     });
   },
 );
+
+// Requirement: a transcript outside the work tree shows a worker turn in progress during it and ended after it (issue #2665).
+test.each([
+  ["outside the work tree", () => join(scratch, "t.json"), true],
+  ["inside the work tree", () => join(repo, "t.json"), false],
+])("a transcript %s records the worker turn boundaries", async (_name, file, recorded) => {
+  const transcript = file();
+  const seen = [];
+  const lastEvents = async () =>
+    seen.push(
+      await readJson(transcript).then(
+        ({ events }) =>
+          events.map((event) => event.action?.action ?? `${event.type}:${event.role ?? ""}`),
+        () => [],
+      ),
+    );
+  const orchestrator = scriptedFakeSession([WORK, WORK, FINISH]);
+  await main([...roleArgs({ worker: "agy" }), "--cwd", repo, "--transcript", transcript], {
+    codex: {
+      async run(state, prompt, options) {
+        await lastEvents();
+        return orchestrator.run(state, prompt, options);
+      },
+    },
+    agy: {
+      async run() {
+        await lastEvents();
+        return "ok";
+      },
+    },
+  });
+  const [, inWorker, betweenWorkers] = seen;
+  expect(inWorker.at(-1) === "run_worker").toBe(recorded);
+  expect(betweenWorkers.includes("result:worker")).toBe(recorded);
+});

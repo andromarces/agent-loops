@@ -6,9 +6,13 @@ partially-superseded
 
 Partially superseded by [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md): decision 2's rule that only a `taskReplacementStopped` loop may resume a dirty or untracked work tree on a confirmed absent branch. ADR 0299 also covers a loop whose accounted worker model refusal kept the edits of the refused turn. The explicit untracked read, decision 5's kept-edits statement, decision 6's no-op rule, and every other decision stay in force.
 
+Partially superseded by [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md). It replaces the clean-tree rule of decision 2 and its matching consequence. It also replaces alternative 3 for a crash. Only a proven interrupted loop is covered. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0299-keep-the-edits-of-a-refused-worker-turn.md](0299-keep-the-edits-of-a-refused-worker-turn.md) partially supersedes this ADR. It extends the kept-edits exception to a loop whose accounted worker model refusal left edits in its owned work tree. Every other decision stays in force.
+
+[adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) partially supersedes this ADR. The replaced parts are decision 2's clean-tree rule, the matching consequence, and alternative 3 for a proven interrupted loop. Every other decision stays in force.
 
 ## Supersedes
 

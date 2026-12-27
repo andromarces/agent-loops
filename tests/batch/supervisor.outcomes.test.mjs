@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import {
   lstat,
   mkdir,
@@ -27,6 +28,7 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
+import { forceCancelSignal } from "../../src/lib/sigint.mjs";
 import { taskIdentityDigest, WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
 import {
   batchRepo,
@@ -955,6 +957,52 @@ test("a kept-edits recovery does not launch when another batch holds the claim",
     expect(fallback.calls).toHaveLength(0);
     expect(summary.loops[0]).toMatchObject({ status: "needs-owner" });
     expect((await readLoop(runsRoot, prepared.id, 1)).reason).toContain("claim");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: the decision of a continuation stop keeps the facts that its step needs (issue #2665).
+test("a reconciliation stop stores the reported facts as the decision evidence", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const loop = {
+    ...queuedLoop(batchPaths(runsRoot), prepared.id, item, 10),
+    status: "running",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    pid: null,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, storedManifest(prepared, [1]), [loop]);
+  await writeFile(loop.transcript, JSON.stringify({ events: [{ type: "gate" }], roles: {} }));
+  const reason = "the remote branch is absent and the pull request read finds pull request 5";
+  try {
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async ({ onEvidence }) => {
+          onEvidence("pull request 5 is OPEN from a fork");
+          return { status: "needs-owner", reason, pr: null };
+        },
+        notifier: noNotify,
+        installSignal: false,
+      },
+    });
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    const { decision } = await readDecision(runsRoot, prepared.id, stored.decision);
+    expect(decision).toMatchObject({
+      reason,
+      evidence: "pull request 5 is OPEN from a fork",
+      recommended: "abandon",
+    });
   } finally {
     await cleanupRepo();
   }
@@ -7275,3 +7323,50 @@ test("a PR metadata timeout on a batch without a retry keeps the completion", as
     await cleanupRepo();
   }
 });
+
+// Requirement: the second interrupt of a batch aborts the forced cancel of its setup command.
+test.each(["first launch", "setup retry"])(
+  "a second SIGINT forces the cancel of the setup command of a %s",
+  async (path) => {
+    const prepared = await waitPrepared([1], { setupCmd: "install the deps" });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const started = deferred();
+    const release = deferred();
+    let hold = false;
+    const execBounded = async (_file, _args, options) => {
+      if (hold) {
+        started.resolve(options.signal);
+        await release.promise;
+      }
+      return { exitCode: 1, isCanceled: false };
+    };
+    const deps = { ...fakeGitDeps, notifier: noNotify, spawn: childDouble().spawn, execBounded };
+    const before = new Set(getEventListeners(process, "SIGINT"));
+    let run;
+    try {
+      const retry = path === "setup retry";
+      if (retry) {
+        const quiet = { ...deps, installSignal: false };
+        await runBatch({ prepared, runsRoot, gh: fakeGh(), deps: quiet });
+      }
+      hold = true;
+      const resume = retry ? { ...prepared, resume: true } : prepared;
+      run = runBatch({ prepared: resume, runsRoot, gh: fakeGh(), deps });
+      const signal = await started.promise;
+      process.emit("SIGINT");
+      expect(signal.aborted).toBe(true);
+      expect(forceCancelSignal(signal)?.aborted).toBe(false);
+      process.emit("SIGINT");
+      expect(forceCancelSignal(signal)?.aborted).toBe(true);
+      release.resolve();
+      await run;
+    } finally {
+      release.resolve();
+      await Promise.allSettled([run]);
+      for (const listener of getEventListeners(process, "SIGINT")) {
+        if (!before.has(listener)) process.removeListener("SIGINT", listener);
+      }
+      await cleanupRepo();
+    }
+  },
+);

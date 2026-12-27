@@ -625,6 +625,37 @@ test("Antigravity hook denies guarded tools from the parent and stays silent oth
   ).toBeNull();
 });
 
+// Requirement: deny agy's `write_file` and `edit_file` only during a run; the `denies guarded tools` test reads names from the matcher and misses a removal.
+test("Antigravity hook denies the agy file tools only while a run is active", async () => {
+  await setup();
+  const repo = await newRepo();
+  const tools = ["write_file", "edit_file"];
+  const guard = (name) =>
+    hookDecision(
+      { conversationId: "parent-sess-1", toolCall: { name } },
+      ANTIGRAVITY_GUARD.deny,
+      ANTIGRAVITY_GUARD,
+    );
+
+  for (const tool of tools) {
+    expect(await guard(tool), tool).toBeNull();
+  }
+
+  await initRunAt(repo);
+  for (const tool of tools) {
+    expect(await guard(tool), tool).toEqual({ decision: "deny", reason: GUARD_DENY_REASON });
+  }
+
+  const finish = await executeRoleCommand(parseRoleArgs(["finish", "--cwd", repo]), {
+    agents: INIT_AGENTS,
+    stdin: async () => FINISH_SUMMARY,
+  });
+  expect(finish.exitCode).toBe(0);
+  for (const tool of tools) {
+    expect(await guard(tool), tool).toBeNull();
+  }
+});
+
 // Usefulness: verifies the installer registers a runnable guard command without a
 // quoted or spaced hook path, so manual placement at the user-scope target reaches
 // the adapter. The skill text and the rendered placeholders are covered by the

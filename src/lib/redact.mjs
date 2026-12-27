@@ -1,7 +1,7 @@
-// ADR 0017. Exact-value redaction of secret-named environment variables, shared by the
+// ADRs 0017 and 0361. Redaction of secret-named environment values, shared by the
 // command text, the output tail, and every error text that a CLI entry point prints.
-// Only an environment value this long is redacted; a shorter one would match
-// ordinary words and ruin the tail.
+// Only an environment value this long is redacted, because a shorter one matches
+// ordinary words and ruins the tail.
 const MIN_SECRET_LENGTH = 8;
 const SECRET_NAME = /token|secret|passw|key|credential|auth/i;
 // Whole name segments only (ADR 0327): a substring match would take in names such as `PATH`.
@@ -32,15 +32,44 @@ function* occurrences(text, pattern) {
   }
 }
 
-/** Merged hits of every pattern in `text`, sorted by start. A merged hit lists its patterns' names. */
-function findRuns(text, patterns) {
+/** Every occurrence of every pattern in `text`, sorted by start. */
+function findHits(text, patterns) {
   const hits = [];
   for (const { name, text: pattern } of patterns) {
     for (const [start, end] of occurrences(text, pattern)) {
       hits.push({ start, end, name });
     }
   }
-  hits.sort((a, b) => a.start - b.start);
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+// The hits that hold a character outside every hit of `cover`. Both lists are sorted by start.
+function uncovered(hits, cover) {
+  const spans = [];
+  for (const { start, end } of cover) {
+    const last = spans.at(-1);
+    if (last && start <= last.end) last.end = Math.max(last.end, end);
+    else spans.push({ start, end });
+  }
+  let i = 0;
+  return hits.filter(({ start, end }) => {
+    while (i < spans.length && spans[i].end <= start) i++;
+    return !(i < spans.length && spans[i].start <= start && end <= spans[i].end);
+  });
+}
+
+/**
+ * Merged hits in `text`, sorted by start. A merged hit lists its patterns' names. A `trimmed` hit
+ * whose every character lies in `complete` hits or `markers` is dropped (ADR 0361).
+ */
+function findRuns(text, { complete, trimmed, markers }) {
+  const full = findHits(text, complete);
+  let partial = findHits(text, trimmed);
+  if (partial.length > 0) {
+    const cover = [...full, ...findHits(text, markers)].sort((a, b) => a.start - b.start);
+    partial = uncovered(partial, cover);
+  }
+  const hits = [...full, ...partial].sort((a, b) => a.start - b.start);
   const runs = [];
   for (const hit of hits) {
     const last = runs.at(-1);
@@ -64,15 +93,21 @@ function replaceRuns(text, runs, markerOf) {
   return out + text.slice(pos);
 }
 
+// The raw value, and its JSON-escaped form when that form does not hold the raw value.
+function formsOf(value) {
+  const escaped = JSON.stringify(value).slice(1, -1);
+  return escaped.includes(value) ? [value] : [value, escaped];
+}
+
 /**
- * Replaces every occurrence of a secret-named environment variable value, raw and JSON-escaped,
- * so a decoded error leaks nothing. Each round finds every occurrence, merges the overlapping ones,
- * and replaces each merged run in one pass, as a linear scan per value. The first two rounds use
- * `[redacted:NAME]`, and a marker that contains a value becomes `[*]`. Later rounds use `[*]`, and
+ * Replaces each secret-named environment value, raw and JSON-escaped, and also trimmed when it ends
+ * in a line break (ADR 0361). Each round finds the occurrences, merges the overlapping ones, and
+ * replaces each merged run in one pass, with linear scans of the text. The first two rounds use
+ * `[redacted:NAME]`, and a marker that contains a complete value becomes `[*]`. Later rounds use `[*]`, and
  * after 5 rounds text that still holds a value becomes `[*]`, so the cost is bound for any input.
  * The result holds no complete value in either form, a second call returns it unchanged, and
- * `shrink` makes every marker `[*]`. Exact-value match only, and a later change of the result can
- * form a value again, so a caller redacts after it.
+ * `shrink` makes every marker `[*]`. The match is literal text, and a later change of the result
+ * can form a value again, so a caller redacts after it.
  * @param {string} text
  * @param {NodeJS.ProcessEnv} env
  * @param {{ shrink?: boolean }} [options]
@@ -85,18 +120,36 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // Every occurrence of an input value, or one that a round forms, is replaced in full.
   // Keyed by form text: the first variable in the environment owns a form that two variables share.
   const owners = new Map();
+  const endsInBreak = [];
   for (const [name, value] of Object.entries(env)) {
     const secretName = SECRET_NAME.test(name) || SECRET_SEGMENT.test(name);
     if (secretName && typeof value === "string" && value.length >= MIN_SECRET_LENGTH) {
-      const escaped = JSON.stringify(value).slice(1, -1);
-      for (const form of escaped.includes(value) ? [value] : [value, escaped]) {
+      for (const form of formsOf(value)) {
         if (!owners.has(form)) {
           owners.set(form, name);
         }
       }
+      if (/[\r\n]$/.test(value)) endsInBreak.push([name, value.trim()]);
     }
   }
-  const patterns = [...owners].map(([form, name]) => ({ name, text: form }));
+  // ADR 0361: a caller can trim text, so a value that ends in a line break also matches without its
+  // outer white space. `findRuns` drops such a hit inside a complete value or a marker, so no variable
+  // loses its marker and a present marker stays.
+  const trimmedOwners = new Map();
+  for (const [name, value] of endsInBreak) {
+    if (value.length < MIN_SECRET_LENGTH) continue;
+    for (const form of formsOf(value)) {
+      if (!trimmedOwners.has(form)) {
+        trimmedOwners.set(form, name);
+      }
+    }
+  }
+  const toPatterns = (map) => [...map].map(([form, name]) => ({ name, text: form }));
+  const patterns = {
+    complete: toPatterns(owners),
+    trimmed: toPatterns(trimmedOwners),
+    markers: [...new Set(owners.values())].map((name) => ({ name, text: `[redacted:${name}]` })),
+  };
   const formsByLength = new Map();
   for (const form of owners.keys()) {
     formsByLength.set(form.length, (formsByLength.get(form.length) ?? new Set()).add(form));
@@ -126,12 +179,12 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // Two variables with one value share one match, named for the first variable in the environment.
   const named = (run) => [...new Set([...run.names].map(markerFor))].join("");
 
-  // For one secret-named variable, the result is byte-identical when the raw and escaped occurrences
-  // do not overlap.
+  // For one secret-named variable with no final line break in its value, the result is byte-identical
+  // when the raw and escaped occurrences do not overlap.
   // It also needs no complete value in a marker or across a marker and its text.
   // With several values, marker text or an overlap can make the result differ. The differences are
   // not a closed list, and the tests pin examples.
-  // Exact-value match only: a secret that the command derives, encodes, or reads from a file is not found.
+  // The match is on text: a secret that the command derives, encodes, or reads from a file is not found.
   // A later change of the result is a cut, a removal of control characters, or a serialization.
   let out = text;
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -180,7 +233,7 @@ export function redactJsonReplacer(_key, value) {
 
 // Control characters other than newline and tab never help a reviewer and can
 // hide text in a terminal, so they are dropped.
-function stripControl(text) {
+export function stripControl(text) {
   return (
     text
       .replaceAll("\r\n", "\n")

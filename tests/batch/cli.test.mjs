@@ -39,6 +39,15 @@ vi.mock("../../src/lib/sleep-assertion.mjs", async (importOriginal) => {
   };
 });
 
+const auditRun = vi.hoisted(() => ({ fake: null }));
+vi.mock("../../src/batch/audit.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    runAudit: (options) => (auditRun.fake ?? real.runAudit)(options),
+  };
+});
+
 const slugRead = vi.hoisted(() => ({ fail: false }));
 vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
   const real = await importOriginal();
@@ -1732,4 +1741,37 @@ test("batch remove keeps a stopped loop's dead claim until the release command r
   expect(removed.code).toBe(0);
   expect(removed.summary).toMatchObject({ status: "removed", removed: true, reason: null });
   await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: issue #2664, Ctrl+Break aborts the audit run signal, and an audit listens for a close.
+test("an audit on Windows cancels on SIGBREAK and listens for SIGHUP", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "audit-console-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  const id = "20260101-000000-abcd1234";
+  const counts = () => ["SIGBREAK", "SIGHUP"].map((name) => process.listenerCount(name));
+  const before = counts();
+  let during;
+  let aborted;
+  auditRun.fake = async ({ signal }) => {
+    during = counts();
+    process.emit("SIGBREAK");
+    aborted = signal.aborted;
+    return { exitCode: 130, summary: {} };
+  };
+  try {
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    await writeAudit(runsRoot, { id, repo: runsRoot, status: "paused" });
+    const { code } = await runQuiet(["audit", "resume", "--audit", id], {
+      deps: { platform: "win32" },
+    });
+    expect(code).toBe(130);
+    expect(aborted).toBe(true);
+    expect(during).toEqual(before.map((count) => count + 1));
+    expect(counts()).toEqual(before);
+  } finally {
+    auditRun.fake = null;
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
 });

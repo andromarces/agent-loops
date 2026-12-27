@@ -1,8 +1,9 @@
-// The Windows end of a timed-out or canceled agent turn
-// (adr/0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md). MSYS (Git Bash) can leave a
-// command whose Windows parent exited, which `taskkill /T` does not reach. One helper process reads
-// the Windows and MSYS process tables, pins a pid with a handle, tells whether it exited, and ends a
-// held handle. The runtime runs `taskkill`. Every decision is made here.
+// The Windows end of a timed-out or canceled agent turn, test command, or setup command
+// (adr/0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md,
+// adr/0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md). MSYS (Git
+// Bash) can leave a command whose Windows parent exited, which `taskkill /T` does not reach. One
+// helper process reads the Windows and MSYS process tables, pins a pid with a handle, tells whether
+// it exited, and ends a held handle. The runtime runs `taskkill`. Every decision is made here.
 import { execFile, spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
@@ -273,18 +274,21 @@ async function endTree({
 }
 
 /**
- * Ends the processes of one Windows agent turn at its timeout or cancel, and never rejects. The
- * deadline counts from the call, lookup included. With no trusted `ps`, or after a failed, late, or
- * abandoned step, it warns once with the reason, and the caller still runs its tree kill.
+ * Ends the processes of one Windows agent turn or user command at its timeout or cancel. It never
+ * rejects. The deadline counts from the call, lookup included, and an abort of `forceSignal` gives
+ * the step up like that deadline. With no trusted `ps`, or after a failed, late, or abandoned step,
+ * it warns once with the reason. The caller then still runs its tree kill.
  * @param {{ rootPid: number, cwd?: string, label: string, isLive: () => boolean,
- *   deadlineMs?: number, ownerPid?: number, findInstall?: Function, openHelper?: Function,
- *   record?: Function, canonical?: (path: string) => Promise<string> }} options
+ *   forceSignal?: AbortSignal, deadlineMs?: number, ownerPid?: number, findInstall?: Function,
+ *   openHelper?: Function, record?: Function,
+ *   canonical?: (path: string) => Promise<string> }} options
  */
 export async function endWindowsTurn({
   rootPid,
   cwd,
   label,
   isLive,
+  forceSignal,
   deadlineMs = TURN_END_DEADLINE_MS,
   ownerPid = process.pid,
   findInstall = trustedMsysInstall,
@@ -297,6 +301,7 @@ export async function endWindowsTurn({
   const failed = new Set();
   let helper;
   let timer;
+  let onForce;
   let over = false;
   const late = () => new StepError(`no result within ${deadlineMs} ms`);
   const inTime = () => {
@@ -316,16 +321,20 @@ export async function endWindowsTurn({
   };
   try {
     const expired = new Promise((_, reject) => {
-      timer = setTimeout(() => {
+      const giveUp = (error) => {
         over = true;
-        reject(late());
-      }, deadlineMs);
+        reject(error);
+      };
+      timer = setTimeout(() => giveUp(late()), deadlineMs);
+      onForce = () => giveUp(new StepError("a forced cancel ended it"));
+      forceSignal?.addEventListener("abort", onForce, { once: true });
     });
     await Promise.race([step(), expired]);
   } catch (error) {
     logWarn(`${label}: the turn end step did not finish (${cause(error)}); using the tree kill`);
   } finally {
     clearTimeout(timer);
+    forceSignal?.removeEventListener("abort", onForce);
     // The helper is ended here, so a late step ends nothing afterwards.
     helper?.close();
     warnPids("pids not ended", [...failed]);

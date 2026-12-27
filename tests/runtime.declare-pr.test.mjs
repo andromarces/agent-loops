@@ -1521,3 +1521,30 @@ test("a continued compare-head run keeps its PR when the worker opens another on
     warn.mockRestore();
   }
 });
+
+// Requirement: the disk holds the worker result during the pull request lookup, and then the pull request number (issue #2665).
+test.each([
+  ["a declared pull request", { list: [MATCH] }, "pr-declared"],
+  ["an undeclared pull request", { list: [MATCH], rulesets: true }, "pr-undeclared"],
+  ["no pull request", { list: [] }, null],
+])("the worker boundary writes around the lookup of %s", async (_name, setup, event) => {
+  const events = [];
+  const written = [];
+  let atLookup;
+  const list = () => {
+    atLookup = written.at(-1);
+    return { status: 0, stdout: JSON.stringify(setup.list), stderr: "" };
+  };
+  await runWorkerPrRun({
+    gh: declareGh(list, [], [PASSING_RUN], setup.rulesets ? freePlanGh(CLEAN_REPO_HEAD) : null),
+    orchReplies: [work, review, finish()],
+    extra: {
+      onEvent: (entry) => events.push(entry.type),
+      onWorkerBoundary: async () => written.push([...events]),
+    },
+  });
+
+  expect(atLookup.at(-1)).toBe("result");
+  expect(written).toHaveLength(event === null ? 2 : 3);
+  if (event !== null) expect(written.at(-1).at(-1)).toBe(event);
+});

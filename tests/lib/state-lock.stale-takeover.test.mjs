@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -171,6 +172,78 @@ test("a new owner that releases during the stale removal leaves no lock behind",
   await expect(withStateLock(lockFile, async () => "ran")).resolves.toBe("ran");
 
   expect(await readdir(dir)).toEqual([]);
+});
+
+/** Captures the warn lines; `onLine` runs for each one. */
+function captureWarn(onLine = () => {}) {
+  const lines = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((line) => {
+    lines.push(line);
+    onLine(line);
+  });
+  return { lines, spy, stale: () => lines.filter((line) => line.includes("removing stale")) };
+}
+
+// Usefulness: #2668 — a failed content confirm prints no stale line; no other test reads it.
+test.each([
+  ["changed", replaceWithLiveLock],
+  ["vanished", rm],
+])("stale content that %s before the confirm prints no stale line", async (_how, interleave) => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  await writeFile(lockFile, await staleOwner(), "utf8");
+  afterLockRead(lockFile, () => interleave(lockFile));
+  const warn = captureWarn();
+
+  try {
+    await withStateLock(lockFile, async () => "ran").catch(() => {});
+    expect(warn.stale()).toEqual([]);
+  } finally {
+    warn.spy.mockRestore();
+  }
+});
+
+// Usefulness: #2668 — a takeover prints one stale line before the unlink; no other test reads it.
+test("a takeover prints the stale line once while the lock file still exists", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  const pid = await deadPid();
+  const stale = JSON.stringify({ pid, startedAt: "old" });
+  await writeFile(lockFile, stale, "utf8");
+  const atPrint = [];
+  const warn = captureWarn(() =>
+    atPrint.push(existsSync(lockFile) && readFileSync(lockFile, "utf8")),
+  );
+
+  try {
+    await withStateLock(lockFile, async () => "ran");
+    expect(warn.stale()).toEqual([
+      `[agent-loop] warn: removing stale state lock (dead pid ${pid})`,
+    ]);
+    expect(atPrint).toEqual([stale]);
+  } finally {
+    warn.spy.mockRestore();
+  }
+});
+
+// Usefulness: #2668 — a failed log write keeps acquisition and event; no other test fails it.
+test("a stale line that fails to print keeps the acquisition and the removal event", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  await writeFile(lockFile, await staleOwner(), "utf8");
+  const onStaleRemoving = vi.fn();
+  const warn = captureWarn(() => {
+    throw new Error("stderr closed");
+  });
+
+  try {
+    const release = await tryStateLock(lockFile, { onStaleRemoving });
+    expect(release).not.toBeNull();
+    expect(onStaleRemoving).toHaveBeenCalledOnce();
+    await release();
+  } finally {
+    warn.spy.mockRestore();
+  }
 });
 
 // Usefulness: verifies a failed re-read of the lock during the stale removal keeps a new owner's live lock and leaks no file: an unreadable lock is never treated as the stale one (#363).

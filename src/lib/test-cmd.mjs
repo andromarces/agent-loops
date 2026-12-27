@@ -161,9 +161,12 @@ async function holdSlotFor(command, signal) {
  * that runs it and the runtime adds no quoting. The command and its child
  * processes are killed when the bound expires, which reports `timed-out` with
  * `exitCode: null`, whatever code the killed command exited with. A command that
- * no kill ends settles 10 s after the bound or the cancel. The kill reaches
- * the process group of the command on POSIX and its tree on Windows only: an orphan
- * that left the group, or whose parent exited on Windows, can survive (ADR 0017).
+ * no kill ends settles 10 s after the bound or the cancel.
+ *
+ * The kill reaches the process group of the command on POSIX. On Windows it reaches the command
+ * tree, and the turn end step tries to end linked Git Bash commands (ADR 0367). An orphan outside
+ * that group or unlinked on Windows can survive (ADR 0017).
+ *
  * Output is read as a rolling window, so a noisy command cannot exhaust memory.
  * The work tree is compared before and after the command; the caller takes its
  * reviewer snapshot after this returns, so the changes are reported here and are
@@ -246,6 +249,9 @@ async function runInSlot({
         // so a command that no kill ends settles 10 s later.
         killBound: { timeoutMs: timeoutSeconds * 1000, signal },
         killGraceMs,
+        // On Windows, that SIGKILL follows the turn end step (ADR 0367).
+        windowsEndLabel: "test command",
+        platform,
       }),
     );
   } catch (err) {
@@ -263,9 +269,11 @@ async function runInSlot({
   // group reaches the command and the descendants and orphans that stayed in the group. On Windows
   // execa runs `taskkill /T /F`, which walks the parent links of the command. The runtime never
   // signals a process by name, by environment, or by a host-wide scan.
-  // Approved limit (maintainer, 2026-10-04, ADR 0017): an orphan that left the group, for example
-  // through `setsid`, survives on POSIX, and an orphan whose parent exited survives on Windows.
-  // Neither Node nor execa exposes a Windows job object.
+  //
+  // On Windows, the turn end step can run before that kill, to end linked Git Bash commands whose
+  // parent exited (ADR 0367). Approved limit (maintainer, 2026-10-04, ADR 0017): an orphan that
+  // left the group, for example through `setsid`, survives on POSIX. An orphan that the step cannot
+  // link can survive on Windows. Neither Node nor execa exposes a Windows job object.
   let timedOut = false;
   let canceled = false;
   // The request is recorded before the kill, so a later failed read can correlate the pid. The
@@ -275,7 +283,7 @@ async function runInSlot({
     if (platform === "win32" && Number.isInteger(subprocess.pid)) {
       recordProcessEnd({ pid: subprocess.pid, status: "requested" });
     }
-    subprocess.kill("SIGKILL");
+    subprocess.killAfterStep("SIGKILL");
   };
   const timer = setTimeout(() => {
     timedOut = true;
