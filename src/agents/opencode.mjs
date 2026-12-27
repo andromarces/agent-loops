@@ -406,7 +406,8 @@ export function openCodeRateLimitResetAt(line, now) {
   if (!Number.isFinite(time) || Math.abs(time) > 8.64e15) return null;
   const date = new Date(time);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toISOString();
+  const iso = date.toISOString();
+  return /^\d{4}-/.test(iso) ? iso : null;
 }
 
 function rateLimitMessage(model, resetAt) {

@@ -180,7 +180,8 @@ export function failedWithLine(err, line) {
   if (!err || typeof err !== "object") {
     return false;
   }
-  const exited = err.exitCode === 1 && !err.timedOut && !err.isCanceled && !err.isTerminated;
+  const exited =
+    err.exitCode === 1 && !err.timedOut && !err.isCanceled && !err.isTerminated && !err.streamEnded;
   const stderr = typeof err.stderr === "string" ? err.stderr.replace(/\r?\n$/, "") : null;
   return exited && err.stdout === "" && stderr === line;
 }
@@ -468,11 +469,18 @@ export function setResolvedModel(state, reported) {
  * timeout, cancel, or signal), so the turn ran no model and the resolved-model record stays. Every
  * other failure, including an error of an unknown shape, counts as a turn that ran, so the record
  * is set from what the output shows, or to unresolved, and never keeps a model the session may have left.
+ * An internal stdout-handler end counts as a turn that ran, not a spawn failure.
  * @param {unknown} err the error `exec` threw
  */
 export function childRan(err) {
   if (!err || typeof err !== "object" || err.name !== "ExecError") return true;
-  return !(err.exitCode == null && !err.timedOut && !err.isCanceled && !err.isTerminated);
+  return !(
+    err.exitCode == null &&
+    !err.timedOut &&
+    !err.isCanceled &&
+    !err.isTerminated &&
+    !err.streamEnded
+  );
 }
 
 /**

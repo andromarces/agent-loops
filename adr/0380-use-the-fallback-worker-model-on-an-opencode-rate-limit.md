@@ -10,7 +10,7 @@ This ADR partially supersedes each ADR in this list.
 
 - [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md). Replaced: decision 1's entry shape, which gains `quotaResetAt` on a rate-limit stop. In force: the rest of the entry shape and every other decision and consequence.
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). Replaced: decision 5's manual continuation and decision 7's final-aborted fallback for a worker turn with `quotaResetAt`. Replaced: decision 8's final store read and selection for `rateLimitedWorkerModels` and a rate-limited fallback. Replaced: decision 9's no-usable-fallback result for that rate-limit turn and its condition for a refused model with a rate-limited fallback. In force: every refused-model rule, the restore order, the no-await spawn, and the skipped fresh item.
-- [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Replaced: decision 4's manual continuation condition and decision 7's fallback condition, for a worker turn with `quotaResetAt`. In force: the classification rules, the shared retry bound, and every other rule.
+- [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Replaced: decision 4's manual continuation condition and decision 7's fallback condition, for a worker turn with `quotaResetAt`. Also replaced: decision 7's no-route fallback condition, which requires a fallback model not rate limited before its reset time. In force: the classification rules, the shared retry bound, and every other rule.
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md). Replaced: decision 1's refusal-only scope, decision 4's note scope, and decision 6's fallback claim scope, for a rate-limited worker turn. In force: every other rule.
 - [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). Replaced: decision 1's field list, decision 2's OpenCode signals, decisions 8 and 9, and the matching consequence and alternative. The replaced case is a rate-limited worker turn with `quotaResetAt`. In force: every rule for a `provider.quota` stop with no `quotaResetAt`.
 
@@ -53,7 +53,7 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    The runtime evidence fields stay.
 3. **Carry the signal and the reset time.** A long rate-limit stop sets `quotaExhausted: true` and `quotaResetAt` with the ISO time.
    The error text names the rate limit, the model, and the reset time and holds no provider text.
-   The child-turn result, role envelope, `turns` entry, and transcript keep `quotaResetAt`.
+   The child-turn result, role envelope, `turns` entry, and error `invocation` transcript event keep both fields.
    A `provider.quota` stop gets no `quotaResetAt`.
 4. **Continue a loop on a usable fallback.** A loop whose final attempt aborted after a worker turn with `quotaResetAt` continues with a usable `--fallback-worker-model`.
    It uses the shared fallback helper of the no-route path, and the main work tree stop comes first.
@@ -65,14 +65,18 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    A resume in a new process reads the stored entry.
    An unchanged entry writes nothing, and the later reset time wins for one model.
    A malformed entry is ignored with a warning.
-6. **Print one progress line.** The batch prints one line for each such stop.
+6. **Print one progress line.** The batch prints one line for each stop and final action.
    It names the loop, model, reset time, and next action.
-7. **Stop without a usable fallback.** A usable fallback is missing, refused, equal to the primary model, or rate limited before its reset time.
+   A later line for the same stop prints only when the action changes.
+   Repeating the same action prints nothing.
+   The loop stores a mark only when no present field proves the earlier line.
+7. **Stop without a usable fallback.** The fallback is unusable when missing, refused, equal to the primary model, or rate limited before its reset time.
    The loop stops as `needs-owner` with reason `worker-rate-limited`.
    The evidence names the model and reset time.
    The options stay `resume` and `abandon`.
    A `resume` answer keeps the uncommitted edits and continues the same transcript, work tree, branch, and remaining steps.
-8. **Keep reviewer and orchestrator local.** A reviewer or orchestrator turn that ends this way gets the same envelope fields.
+8. **Keep reviewer and orchestrator local.** A reviewer turn that ends this way gets the same envelope fields.
+   The reviewer or orchestrator error `invocation` transcript event keeps them.
    It starts no batch fallback.
 
 ## Consequences

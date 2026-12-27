@@ -1,8 +1,10 @@
 import { expect, test } from "vite-plus/test";
 import {
   boundedDetail,
+  childRan,
   clearRoleSession,
   closingText,
+  failedWithLine,
   lastClosingMessage,
   reportText,
   setMainLoopUsage,
@@ -63,6 +65,28 @@ test("boundedDetail never exceeds a limit shorter than the ellipsis", () => {
   for (const limit of [0, 1, 2, 3, 4, 5]) {
     expect(boundedDetail("abcdef", limit).length).toBeLessThanOrEqual(limit);
   }
+});
+
+// Usefulness: verifies an internal stdout end counts as a turn that ran and not as a spawn failure.
+// Not redundant: no other shared case covers the exit code absent on the internal stop identity.
+test("childRan treats an internal stdout end as a turn that ran", () => {
+  const stopped = { name: "ExecError", exitCode: null, streamEnded: true };
+  const notStarted = { name: "ExecError", exitCode: null, streamEnded: false };
+  expect(childRan(stopped)).toBe(true);
+  expect(childRan(notStarted)).toBe(false);
+});
+
+// Usefulness: verifies a missing-session line never matches an internal stdout end.
+// Not redundant: the exit code 1 bytes alone can match a spawned turn's missing-session line.
+test("failedWithLine rejects an internal stdout end", () => {
+  const error = {
+    name: "ExecError",
+    exitCode: 1,
+    streamEnded: true,
+    stdout: "",
+    stderr: "missing\n",
+  };
+  expect(failedWithLine(error, "missing")).toBe(false);
 });
 
 // Usefulness: pins the exec options every adapter passes for a turn, so an absent env or spawn hook never reaches `exec` as an explicit undefined that changes its behavior.

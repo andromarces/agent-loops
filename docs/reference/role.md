@@ -192,7 +192,7 @@ An agy or OpenCode error envelope can carry `quotaExhausted: true`, when the CLI
 
 A marked turn carries no `transient`, `refusal`, `refusedModel`, or `errorKind`. An absent field means only that no covered signal was seen. The `turns` entry and the headless transcript keep the field, and the turn charges its step. A worker or reviewer result with the field and no `mainWorkTreeChanged` gets one on-demand line in the headless prompt. That line says not to send the turn again and to abort with the quota stop in the reason (issue #2543, ADR 0322).
 
-An OpenCode long rate-limit stop also sets `quotaResetAt` with the ISO reset time. The `turns` entry and the transcript keep it. The field reaches a reviewer or orchestrator envelope with no batch fallback. A worker result with the field can continue its batch loop on a fallback worker model (ADR 0380).
+An OpenCode long rate-limit stop also sets `quotaResetAt` with the ISO reset time. The child result, role envelope, and `turns` entry keep it. A reviewer or orchestrator error `invocation` event in the headless transcript keeps `quotaExhausted` and `quotaResetAt`. Neither starts a batch fallback. A worker result with the field can continue its batch loop on a fallback worker model (ADR 0380).
 
 A context-limit failure carries `"errorKind": "context-limit"` in a child error envelope and in its turn record. On that failure, the runtime clears the role session and reruns the turn once in a fresh session with the init task and a checkpoint. The checkpoint holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn.
 

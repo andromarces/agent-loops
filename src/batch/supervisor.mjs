@@ -508,12 +508,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const primaryRefused = isWorkerModelRefused(primaryWorkerModel);
     const primaryRateLimited = isWorkerModelRateLimited(primaryWorkerModel);
     if (!primaryRefused && !primaryRateLimited) return primaryWorkerModel;
-    if (primaryRefused) {
-      if (batchFallbackWorkerModel === null) return primaryWorkerModel;
-      if (isWorkerModelRateLimited(batchFallbackWorkerModel)) return primaryWorkerModel;
+    const fallback = usableWorkerFallback();
+    if (fallback !== null) return fallback;
+    if (
+      primaryRefused &&
+      batchFallbackWorkerModel !== null &&
+      isWorkerModelRefused(batchFallbackWorkerModel)
+    ) {
       return batchFallbackWorkerModel;
     }
-    return usableWorkerFallback() ?? primaryWorkerModel;
+    return primaryWorkerModel;
   };
   const refreshRefusedWorkerModels = async () => {
     const file = batchPaths(runsRoot).manifest(id);
@@ -574,6 +578,33 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     `issue ${issue}: worker model ${workerModelLabel(model)} rate limited until ${resetAt}, ${next}`;
   const rateLimitEvidence = (model, resetAt) =>
     `worker model ${workerModelLabel(model)} is rate limited until ${resetAt}`;
+  const sameRateLimitStop = (left, right) =>
+    left?.attempts === right.attempts &&
+    left?.model === right.model &&
+    left?.resetAt === right.resetAt;
+  const rateLimitLineInFields = (loop, mark) => {
+    if (loop?.attempts === mark.attempts) {
+      if (
+        loop.status === "needs-owner" &&
+        mark.action === `stopping as needs-owner (${loop.reason})`
+      ) {
+        return true;
+      }
+      if (loop.status === "failed" && mark.action === `stopping as failed (${loop.reason})`) {
+        return true;
+      }
+      if (loop.status === "stopped" && mark.action === "stopping as stopped") return true;
+      if (loop.status === "succeeded" && mark.action === "stopping as succeeded") return true;
+    }
+    if (
+      loop?.attempts === mark.attempts + 1 &&
+      loop?.fallbackWorkerUsed === true &&
+      mark.action === `continuing with the fallback worker model ${loop.fallbackWorkerModel}`
+    ) {
+      return true;
+    }
+    return false;
+  };
   // The one order after a worker model refusal (ADR 0282). The caller records the refused model
   // first. A reported main work tree change takes the ADR 0246 owner stop before any fallback,
   // with or without a usable fallback. Only an answered stop whose gate passed lets the fallback
@@ -2497,12 +2528,27 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let workerRefusalFallback = false;
     let stoppedContinuation = null;
     let rateLimitFallback = null;
+    let rateLimitAnswered = false;
     let rateLimitReport = null;
-    let rateLimitReported = false;
-    const reportRateLimit = (next) => {
-      if (rateLimitReport === null || rateLimitReported) return;
-      rateLimitReported = true;
-      progress(rateLimitStopLine(issue, rateLimitReport.model, rateLimitReport.resetAt, next));
+    const reportRateLimit = async (next) => {
+      if (rateLimitReport === null) return;
+      const mark = {
+        attempts: rateLimitReport.attempts,
+        model: rateLimitReport.model,
+        resetAt: rateLimitReport.resetAt,
+        action: next,
+      };
+      const current = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
+      if (
+        sameRateLimitStop(current?.rateLimitProgress, mark) &&
+        current.rateLimitProgress.action === next
+      ) {
+        return;
+      }
+      progress(rateLimitStopLine(issue, mark.model, mark.resetAt, next));
+      if (rateLimitLineInFields(current, mark)) return;
+      await changeLoop(issue, { rateLimitProgress: mark }, { preserveStopped: true });
+      loop = loops.get(issue) ?? loop;
     };
     if (recordedExit.ok && recordedExit.proven && [1, 2].includes(recordedExit.exitCode)) {
       const abort =
@@ -2526,6 +2572,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         rateLimitedResetAt !== null && steps.ok && transcriptSegments === loop.attempts;
       if (rateLimitAccounted) {
         rateLimitReport = {
+          attempts: loop.attempts,
           model: configuredWorkerModelFromData(transcriptData),
           resetAt: rateLimitedResetAt,
         };
@@ -2568,16 +2615,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               ignoreMainWorkTreeChange: changed !== null && resumedMainWorkTree,
             })
           : null;
-      const rateLimitAnswered =
-        rateLimitAccounted && changed === null && rateLimitFallback === null
-          ? await answeredWorkerRateLimited(loop)
+      rateLimitAnswered =
+        rateLimitAccounted &&
+        (changed === null || resumedMainWorkTree) &&
+        rateLimitFallback === null
+          ? storedContinuation?.rateLimitAnswered === true ||
+            (await answeredWorkerRateLimited(loop))
           : false;
       stoppedContinuation =
-        selectedReviewerFallback || resumedMainWorkTree
+        selectedReviewerFallback || resumedMainWorkTree || rateLimitAnswered
           ? {
               taskDigest: taskIdentityDigest(loop),
               ...(selectedReviewerFallback ? { reviewerFallback: true } : {}),
               ...(resumedMainWorkTree ? { mainWorkTreeAnswered: true } : {}),
+              ...(rateLimitAnswered ? { rateLimitAnswered: true } : {}),
             }
           : null;
       const workerFallback = refusalAccounted ? workerFallbackFor(configuredModel) : null;
@@ -2644,11 +2695,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               report,
               prUndeclared: declared.prUndeclared,
               ...(declared.declaredPr === null ? {} : { pr: declared.declaredPr }),
+              ...(stoppedContinuation ? { stoppedContinuation } : {}),
             },
             preserveStopped: true,
           });
           if (loops.get(issue)?.status !== "stopped") {
-            reportRateLimit("stopping as needs-owner (worker-rate-limited)");
+            await reportRateLimit("stopping as needs-owner (worker-rate-limited)");
           }
           return;
         }
@@ -2702,7 +2754,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           prUndeclared: declared.prUndeclared,
         });
         if (stopped) {
-          reportRateLimit("stopping as needs-owner (main-work-tree-changed)");
+          await reportRateLimit("stopping as needs-owner (main-work-tree-changed)");
           return;
         }
         await finishFailure(issue, loop, "aborted", {
@@ -2712,7 +2764,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           detail: abortDetail(abort.reason),
           preserveStopped: true,
         });
-        reportRateLimit("stopping as failed (aborted)");
+        await reportRateLimit("stopping as failed (aborted)");
         return;
       }
       if (!selectedFallback && !resumedMainWorkTree && !rateLimitAnswered) {
@@ -2722,7 +2774,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           transcript,
           preserveStopped: true,
         });
-        reportRateLimit(`stopping as failed (exit-${recordedExit.exitCode})`);
+        await reportRateLimit(`stopping as failed (exit-${recordedExit.exitCode})`);
         return;
       }
     }
@@ -2732,7 +2784,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         extra: { stepsUsed, remainingSteps },
         preserveStopped: true,
       });
-      reportRateLimit("stopping as needs-owner (unverified-steps)");
+      await reportRateLimit("stopping as needs-owner (unverified-steps)");
       return;
     }
     if (remainingSteps <= 0) {
@@ -2742,7 +2794,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript,
         preserveStopped: true,
       });
-      reportRateLimit("stopping as failed (step-budget-exhausted)");
+      await reportRateLimit("stopping as failed (step-budget-exhausted)");
       return;
     }
     let stepFacts = null;
@@ -2765,7 +2817,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript,
         preserveStopped: true,
       });
-      reportRateLimit("stopping as succeeded");
+      await reportRateLimit("stopping as succeeded");
       return;
     }
     if (decision.status === "needs-owner") {
@@ -2774,7 +2826,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         extra: { stepsUsed, remainingSteps },
         preserveStopped: true,
       });
-      reportRateLimit(`stopping as needs-owner (${decision.reason})`);
+      await reportRateLimit(`stopping as needs-owner (${decision.reason})`);
       return;
     }
     const recordedPr = decision.pr ?? loop.pr;
@@ -2795,7 +2847,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           },
           preserveStopped: true,
         });
-        reportRateLimit(`stopping as needs-owner (${claimReason})`);
+        await reportRateLimit(`stopping as needs-owner (${claimReason})`);
         return;
       }
     }
@@ -2815,7 +2867,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") {
-      reportRateLimit("stopping as stopped");
+      await reportRateLimit("stopping as stopped");
       return;
     }
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
@@ -2839,18 +2891,23 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
-    if (rateLimitFallback !== null) {
+    if (rateLimitFallback !== null || rateLimitAnswered) {
       const after = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
-      if (after?.fallbackWorkerUsed === true || after?.fallbackWorkerModel === rateLimitFallback) {
-        reportRateLimit(`continuing with the fallback worker model ${rateLimitFallback}`);
+      if (
+        rateLimitFallback !== null &&
+        (after?.fallbackWorkerUsed === true || after?.fallbackWorkerModel === rateLimitFallback)
+      ) {
+        await reportRateLimit(`continuing with the fallback worker model ${rateLimitFallback}`);
       } else if (after?.status === "needs-owner") {
-        reportRateLimit(`stopping as needs-owner (${after.reason})`);
+        await reportRateLimit(`stopping as needs-owner (${after.reason})`);
       } else if (after?.status === "failed") {
-        reportRateLimit(`stopping as failed (${after.reason})`);
+        await reportRateLimit(`stopping as failed (${after.reason})`);
       } else if (after?.status === "stopped") {
-        reportRateLimit("stopping as stopped");
+        await reportRateLimit("stopping as stopped");
+      } else if (rateLimitFallback !== null) {
+        await reportRateLimit(`continuing with the fallback worker model ${rateLimitFallback}`);
       } else {
-        reportRateLimit(`continuing with the fallback worker model ${rateLimitFallback}`);
+        await reportRateLimit(`continuing with the worker model ${workerModelLabel(workerModel)}`);
       }
     }
   };

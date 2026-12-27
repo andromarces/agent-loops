@@ -153,6 +153,63 @@ test("runtime emits an error invocation event when the CLI call throws", async (
   }
 });
 
+// Usefulness: verifies the orchestrator error invocation event keeps quota fields and a quota
+// event without a reset time keeps only quotaExhausted.
+// Not redundant: no other case reads quota fields from the transcript error event.
+test.each([
+  [
+    "a rate-limit stop",
+    Object.assign(new Error("rate limited"), {
+      quotaExhausted: true,
+      quotaResetAt: "2099-01-01T00:00:00.000Z",
+    }),
+    { quotaExhausted: true, quotaResetAt: "2099-01-01T00:00:00.000Z" },
+  ],
+  [
+    "a provider quota stop",
+    Object.assign(new Error("quota"), { quotaExhausted: true }),
+    { quotaExhausted: true },
+  ],
+])(
+  "the orchestrator transcript error event keeps quota fields for %s",
+  async (_name, thrown, expected) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const events = [];
+      const orchAdapter = scripted([
+        () => {
+          throw thrown;
+        },
+      ]);
+      await runLoop({
+        task: "Task quota",
+        cwd: repo,
+        maxSteps: 5,
+        copyLocalFiles: false,
+        roles: {
+          orchestrator: { kind: "orch", sessionId: null },
+          worker: { kind: "work", sessionId: null },
+          reviewer: { kind: "rev", sessionId: null },
+        },
+        agents: { orch: orchAdapter, work: scripted([]), rev: scripted([]) },
+        onEvent: (event) => events.push(event),
+      }).catch(() => {});
+      const invocation = events.find(
+        (event) =>
+          event.type === "invocation" && event.role === "orchestrator" && event.status === "error",
+      );
+      expect(invocation).toMatchObject(expected);
+      if (expected.quotaResetAt === undefined) {
+        expect(invocation).not.toHaveProperty("quotaResetAt");
+      }
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
 // 28. Usefulness: verifies usage an adapter exposed before throwing reaches the error invocation
 // event and is cleared from the role state (issue #47).
 test("runtime keeps adapter usage on an error invocation event and clears it from state", async () => {

@@ -147,33 +147,33 @@ Subcommands:
                                 no-route continues with the fallback too, unless a main work
                                 tree change is reported or the fallback is refused at the
                                 final read; it records no refused model, so each fresh item
-                                still starts with the primary model. A worker turn with
-                                quotaResetAt records the model and reset time apart from refused
-                                models. It continues with a usable fallback, or stops needs-owner
-                                with reason worker-rate-limited. A fresh queued item uses the
-                                fallback before the reset time and the primary after it. A
-                                malformed manifest entry is ignored with a warning.
+                                still starts with the primary model.
+                                A worker turn with quotaResetAt records the model and reset time
+                                apart from refused models. It continues with a usable fallback,
+                                or stops needs-owner with reason worker-rate-limited. A fresh
+                                queued item uses the fallback before the reset time and the
+                                primary after it. A malformed manifest entry is ignored with a
+                                warning.
                                 Only an item with no earlier attempt starts with the fallback after
                                 that refusal, or is skipped when the selected model is refused. A
                                 fresh item also starts with the fallback while its primary model is
                                 rate limited before the reset time. A started loop changes only
                                 after its own refusal, no-route, or rate-limit abort, or when its
                                 running child switches after repeated worker timeouts. The setting
-                                and refused models survive batch resume. For a refusal, a missing or
-                                refused fallback keeps the failed result and names the refused
-                                model. Fresh queued items that run a worker end skipped naming the
-                                unavailable model. Review-only items still launch.
-                                A continued run keeps the reviewer CLI, model, and effort exactly.
-                                The exception is a stored reviewer refusal, when the reviewer CLI
-                                or model can change with its effort. A latest worker turn that was
-                                refused, had transient no-route, or had quotaResetAt lets the
-                                worker model change with the same CLI and effort. A manual
-                                --continue-from takes a new worker model when the latest worker turn
-                                was refused. The same applies after a transient no-route or
-                                quotaResetAt worker turn, with the same worker CLI and effort. Each
-                                starts a new session. An effort-only change stays refused. The
-                                change is recorded in modelChanges and a reviewer CLI change in
-                                cliChanges.
+                                and refused models survive batch resume. When no fallback is set or
+                                the fallback is refused too, the failed loop names the refused
+                                model and fresh queued items that run a worker end skipped naming
+                                the unavailable model; review-only items still launch. For a refusal,
+                                a missing or refused fallback keeps the failed result and names the
+                                refused model.
+                                A continued run keeps the reviewer CLI, model, and effort exactly,
+                                except after that stored reviewer refusal, when the reviewer CLI or
+                                model may change with its effort. A manual --continue-from takes a
+                                new worker model when the latest worker turn was refused. The same
+                                applies after a transient no-route or quotaResetAt worker turn, with
+                                the same worker CLI and effort. Each starts a new session; an
+                                effort-only change stays refused. The change is recorded in
+                                modelChanges and a reviewer CLI change in cliChanges.
                                 A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner
@@ -501,13 +501,14 @@ Options:
                                 reviewer sessions. The role kinds, the recorded role models and
                                 efforts, and --cwd must equal the earlier run's, or the run is
                                 refused before any turn. An omitted model or effort matches only
-                                an omitted one. The reviewer CLI or model may change after a final
-                                aborted attempt ending with that provider-safety refusal, and the
-                                worker model may change when the transcript's latest worker turn
-                                was refused with refusedModel, failed with transient no-route, or
-                                failed with quotaResetAt. That change needs the same worker CLI and
-                                effort. A later worker invocation without a result closes that
-                                exception. A cancel or another ending does not close it. Each starts a new session, and any
+                                an omitted one. The reviewer CLI or model can change after a final
+                                aborted attempt ending with that provider-safety refusal. The worker
+                                model can change when the transcript's latest worker turn was
+                                refused with refusedModel, failed with transient no-route, or failed
+                                with quotaResetAt. That change needs the same worker CLI and effort.
+                                A cancel or another ending does not close it. A later worker
+                                invocation without a result closes that exception. Each starts a
+                                new session, and any
                                 other worker change stays refused. For claude, copilot, and opencode, which report the
                                 model they resolved, a role whose earlier run recorded one is probed
                                 with one read-only turn before any turn of the run, under the

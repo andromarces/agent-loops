@@ -851,6 +851,173 @@ test("exec hands the child pid to onSpawn and ignores a rejecting hook", async (
   expect(Number.isInteger(pids[0])).toBe(true);
 });
 
+// A controlled child and a stubbed POSIX platform drive stdout, timeout, and cancel order in
+// process. `recordCapture` avoids a real process-table read.
+function stdoutTurnChild() {
+  const stdout = new EventEmitter();
+  const end = Promise.withResolvers();
+  const subprocess = {
+    pid: 424242,
+    stdout,
+    kill: vi.fn(() => true),
+    nodeChildProcess: new EventEmitter(),
+    // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
+    then: (...callbacks) => end.promise.then(...callbacks),
+    catch: (...callbacks) => end.promise.catch(...callbacks),
+    finally: (...callbacks) => end.promise.finally(...callbacks),
+  };
+  return { subprocess, stdout, end };
+}
+
+async function withControlledStdout(run) {
+  vi.useFakeTimers();
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  const child = stdoutTurnChild();
+  recordCapture.active = true;
+  recordCapture.calls = 0;
+  recordCapture.result = null;
+  execaCapture.active = true;
+  execaCapture.options = {};
+  execaCapture.child = child.subprocess;
+  try {
+    await run(child);
+  } finally {
+    child.end.resolve({ exitCode: 0, stdout: "", stderr: "" });
+    execaCapture.active = false;
+    execaCapture.child = null;
+    execaCapture.options = null;
+    recordCapture.active = false;
+    recordCapture.calls = 0;
+    recordCapture.result = null;
+    Object.defineProperty(process, "platform", platform);
+    vi.useRealTimers();
+  }
+}
+
+// Usefulness: verifies the first stdout callback error wins and later stdout chunks call no callback.
+// Not redundant: no other case throws on stdout twice or after the outcome is recorded.
+test("the first stdout callback error wins and later data calls no callback", async () => {
+  await withControlledStdout(async ({ stdout, end }) => {
+    const boom = new Error("first boom");
+    let calls = 0;
+    const promise = exec(process.execPath, [], {
+      turnEnd: true,
+      onStdoutData: () => {
+        calls += 1;
+        if (calls === 1) throw boom;
+        return true;
+      },
+    }).catch((error) => error);
+    stdout.emit("data", Buffer.from("one\n"));
+    stdout.emit("data", Buffer.from("two\n"));
+    expect(calls).toBe(1);
+    end.resolve({ exitCode: null, stdout: "", stderr: "" });
+    expect(await promise).toBe(boom);
+  });
+});
+
+// Usefulness: verifies a stream stop ignores a later callback error and timeout.
+// Not redundant: no other case orders a stream stop before a throwing callback.
+test("a stream stop keeps its identity over a later callback error and timeout", async () => {
+  await withControlledStdout(async ({ stdout, end }) => {
+    let calls = 0;
+    const promise = exec(process.execPath, [], {
+      turnEnd: true,
+      timeout: 1,
+      onStdoutData: () => {
+        calls += 1;
+        if (calls === 1) return true;
+        throw new Error("late callback failure");
+      },
+    }).catch((error) => error);
+    stdout.emit("data", Buffer.from("stop\n"));
+    stdout.emit("data", Buffer.from("late\n"));
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    end.resolve({ exitCode: null, stdout: "", stderr: "" });
+    const error = await promise;
+    expect(error).toBeInstanceOf(ExecError);
+    expect(error.streamEnded).toBe(true);
+    expect(error.timedOut).toBe(false);
+  });
+});
+
+// Usefulness: verifies a timeout ignores a later callback error and keeps timedOut.
+// Not redundant: no other case orders a timeout before a throwing callback.
+test("a timeout keeps its identity over a later callback error", async () => {
+  await withControlledStdout(async ({ stdout, end }) => {
+    let calls = 0;
+    const promise = exec(process.execPath, [], {
+      turnEnd: true,
+      timeout: 1,
+      onStdoutData: () => {
+        calls += 1;
+        throw new Error("late callback failure");
+      },
+    }).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(1000);
+    stdout.emit("data", Buffer.from("late\n"));
+    expect(calls).toBe(0);
+    end.resolve({ exitCode: null, stdout: "", stderr: "" });
+    const error = await promise;
+    expect(error).toBeInstanceOf(ExecError);
+    expect(error.timedOut).toBe(true);
+    expect(error.streamEnded).toBe(false);
+  });
+});
+
+// Usefulness: verifies a cancel ignores a later callback error and keeps isCanceled.
+// Not redundant: no other case orders a cancel before a throwing callback.
+test("a cancel keeps its identity over a later callback error", async () => {
+  await withControlledStdout(async ({ stdout, end }) => {
+    const controller = new AbortController();
+    let calls = 0;
+    const promise = exec(process.execPath, [], {
+      turnEnd: true,
+      signal: controller.signal,
+      onStdoutData: () => {
+        calls += 1;
+        throw new Error("late callback failure");
+      },
+    }).catch((error) => error);
+    controller.abort();
+    stdout.emit("data", Buffer.from("late\n"));
+    expect(calls).toBe(0);
+    end.resolve({ exitCode: null, isCanceled: true, stdout: "", stderr: "" });
+    const error = await promise;
+    expect(error).toBeInstanceOf(ExecError);
+    expect(error.isCanceled).toBe(true);
+    expect(error.streamEnded).toBe(false);
+  });
+});
+
+// Usefulness: verifies onStdoutData without the platform turn-end option rejects before a child starts.
+// Not redundant: both platform-required option names are checked at the call boundary.
+test.each(["linux", "win32"])(
+  "exec rejects onStdoutData without the %s turn-end option",
+  async (platformValue) => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: platformValue });
+    execaCapture.active = true;
+    execaCapture.options = null;
+    execaCapture.child = null;
+    try {
+      const error = await exec(process.execPath, ["-e", ""], {
+        onStdoutData: () => false,
+      }).catch((caught) => caught);
+      expect(error).toBeInstanceOf(TypeError);
+      expect(error.message).toMatch(/onStdoutData/);
+      expect(execaCapture.options).toBeNull();
+    } finally {
+      execaCapture.active = false;
+      execaCapture.child = null;
+      execaCapture.options = null;
+      Object.defineProperty(process, "platform", platform);
+    }
+  },
+);
+
 // Usefulness: an internal stdout end is its own identity, not a cancel or timeout, and ends the child.
 // Not redundant: no other exec case uses the stdout callback end path.
 test("an internal stdout end carries streamEnded without isCanceled or timedOut", async () => {
@@ -919,4 +1086,7 @@ test("execFailureCause reads each failure property safely", () => {
     "tool was killed by a signal.",
   );
   expect(execFailureCause("tool", hostile("exitCode", {}), 5)).toBe("tool failed to start.");
+  expect(execFailureCause("tool", { exitCode: null, streamEnded: true }, 5)).toBe(
+    "tool was ended by its stdout handler.",
+  );
 });

@@ -2345,6 +2345,13 @@ test.each([
     }),
   ],
   [
+    "year above 9999",
+    JSON.stringify({
+      type: "retry",
+      error: { type: "provider.rate-limit", status: 429, retryAfterMs: 4e14 },
+    }),
+  ],
+  [
     "text event",
     JSON.stringify({
       type: "text",

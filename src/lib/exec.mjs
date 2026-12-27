@@ -346,6 +346,7 @@ export function execFailureCause(command, failure, timeout) {
     // POSIX-only: execa cannot detect signal termination on Windows.
     return `${command} was killed by ${read("signal") ?? "a signal"}.`;
   }
+  if (read("streamEnded")) return `${command} was ended by its stdout handler.`;
   // POSIX-only: execa leaves exitCode undefined when the subprocess
   // could not be spawned (Windows reports exit code 1 instead).
   if (read("exitCode") == null) return `${command} failed to start.`;
@@ -362,6 +363,7 @@ export function execFailureCause(command, failure, timeout) {
  * `endWindowsTurn`, which has a 7 s deadline, before the abort. The call settles after that step and
  * classifies the result from the trigger. An absent `forceKillAfterDelay` is 2000 ms there. A forced
  * cancel, or a `signal` that is aborted at the start, skips the step (ADR 0352).
+ * With `onStdoutData`, pass `turnEnd` on POSIX or `windowsTurnEnd` on Windows.
  */
 export async function exec(command, args = [], options = {}) {
   const {
@@ -440,6 +442,13 @@ export async function exec(command, args = [], options = {}) {
   if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
   if (ownsTurnEnd && signal) validateTurnEndSignal(signal);
   const streamEnds = typeof onStdoutData === "function";
+  if (streamEnds && (process.platform === "win32" ? !windowsTurnEnd : !turnEnd)) {
+    throw new TypeError(
+      process.platform === "win32"
+        ? "onStdoutData requires the windowsTurnEnd option on Windows."
+        : "onStdoutData requires the turnEnd option on POSIX.",
+    );
+  }
   const turnEndController =
     ownsTurnEnd && (timeoutMs > 0 || signal || streamEnds) ? new AbortController() : null;
   if (timeoutMs > 0 && !turnEndController) {
@@ -478,6 +487,7 @@ export async function exec(command, args = [], options = {}) {
   let onStdoutDataListener = null;
   let hasStreamError = false;
   let streamError;
+  // The first trigger owns the outcome. Later triggers and stdout chunks change nothing.
   if (turnEndController !== null) {
     let recordAttempted = false;
     let triggered = false;
@@ -515,13 +525,15 @@ export async function exec(command, args = [], options = {}) {
       const stdout = subprocess.stdout ?? subprocess.nodeChildProcess?.stdout;
       if (stdout && typeof stdout.on === "function") {
         onStdoutDataListener = (chunk) => {
+          if (triggered) return;
           let endTurn = false;
           try {
             endTurn = onStdoutData(chunk) === true;
           } catch (error) {
-            hasStreamError = true;
-            streamError = error;
-            trigger("stream");
+            if (trigger("stream")) {
+              hasStreamError = true;
+              streamError = error;
+            }
             return;
           }
           if (endTurn) trigger("stream");

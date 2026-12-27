@@ -913,6 +913,7 @@ export function createLoopLauncher({
       if (fallbackSelection.workerRateLimited) {
         const current = loops.get(issue) ?? loop;
         const info = fallbackSelection.workerRateLimited;
+        const stoppedContinuation = current.stoppedContinuation ?? loop.stoppedContinuation ?? null;
         await markNeedsOwner(issue, "worker-rate-limited", {
           evidence: `worker model ${workerModelLabel(info.model)} is rate limited until ${info.resetAt}`,
           extra: {
@@ -925,6 +926,7 @@ export function createLoopLauncher({
               attempts: current.attempts,
               reviewOnly: current.mode === "review-only",
             }),
+            ...(stoppedContinuation === null ? {} : { stoppedContinuation }),
           },
           preserveStopped: true,
         });

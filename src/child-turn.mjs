@@ -142,12 +142,14 @@ export async function invoke({
   delete state.shellDenied;
   delete state.contextTokens;
   const promptBytes = byteLength(prompt);
-  const emit = (status) => {
+  const emit = (status, err) => {
     const contextTokens =
       typeof state.contextTokens === "number" && Number.isFinite(state.contextTokens)
         ? state.contextTokens
         : null;
     delete state.contextTokens;
+    const quotaExhausted = status === "error" && readProp(err, "quotaExhausted") === true;
+    const quotaResetAt = status === "error" ? readProp(err, "quotaResetAt") : null;
     const event = {
       type: "invocation",
       role: roleName,
@@ -155,6 +157,10 @@ export async function invoke({
       stepsUsed,
       promptBytes,
       contextTokens,
+      ...(quotaExhausted ? { quotaExhausted: true } : {}),
+      ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
+        ? { quotaResetAt }
+        : {}),
     };
     if (state.usage) {
       event.usage = state.usage;
@@ -243,7 +249,7 @@ export async function invoke({
       },
     );
   } catch (err) {
-    emit("error");
+    emit("error", err);
     throw err;
   } finally {
     // The child turn ended, so the identity reads that follow start fresh.

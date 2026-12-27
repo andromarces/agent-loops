@@ -54,6 +54,9 @@ function readFailure(err, timeout) {
   if (err?.timedOut) {
     return new ProcessReadError(`timed out after ${timeout} second${timeout === 1 ? "" : "s"}`);
   }
+  if (err?.streamEnded) {
+    return new ProcessReadError("was ended by its stdout handler");
+  }
   if (Number.isInteger(err?.exitCode)) {
     return new ProcessReadError(`exited with code ${err.exitCode}`);
   }

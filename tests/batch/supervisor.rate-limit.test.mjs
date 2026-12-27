@@ -10,6 +10,7 @@ import {
   readLoop,
   readManifest,
   updateLoop,
+  updateManifest,
 } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
@@ -24,6 +25,7 @@ import {
 } from "./supervisor-helpers.mjs";
 
 const RESET_AT = "2099-01-01T00:00:00.000Z";
+const WORKER_SESSION = "11111111-2222-4333-8444-555555555555";
 
 function storedManifest(prepared, issues, settings = {}, extra = {}) {
   return {
@@ -502,6 +504,476 @@ test("an owner resume after a rate-limit main work tree stop uses the fallback m
     expect(second.summary.loops[0].status).toBe("succeeded");
   } finally {
     // Shared cleanup runs after all tests in the helper module.
+  }
+});
+
+// Usefulness: verifies one attempt asks the main work tree question then the rate-limit question once.
+// Not redundant: no other case resumes both stops in order on one transcript.
+test("a main work tree change and a rate limit ask each question once on the same transcript", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    rateLimitMainWorkTreeChanged: [".mcp.json"],
+    abort: "worker rate limited",
+    pr: 42,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const spawn = (options) =>
+    failed.calls.length === 0 ? failed.spawn(options) : resumed.spawn(options);
+  const deps = {
+    ...fakeGitDeps,
+    git: rateLimitGitReads(),
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+  };
+  const first = await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+  expect(first.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "main-work-tree-changed",
+  });
+  const mainLoop = await readLoop(runsRoot, prepared.id, 1);
+  expect((await readDecision(runsRoot, prepared.id, mainLoop.decision)).decision.reason).toBe(
+    "main-work-tree-changed",
+  );
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: mainLoop.decision,
+    option: "resume",
+  });
+  const second = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps,
+  });
+  expect(second.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "worker-rate-limited",
+  });
+  const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+  expect(rateLoop.decision).not.toBe(mainLoop.decision);
+  expect(rateLoop.stoppedContinuation).toMatchObject({ mainWorkTreeAnswered: true });
+  expect(failed.calls).toHaveLength(1);
+  expect(resumed.calls).toHaveLength(0);
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: rateLoop.decision,
+    option: "resume",
+  });
+  const third = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps,
+  });
+  expect(resumed.calls).toHaveLength(1);
+  expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m1");
+  expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
+    valueAfter(failed.calls[0].args, "--transcript"),
+  );
+  expect(third.summary.loops[0].status).toBe("succeeded");
+});
+
+// Usefulness: verifies an abandon answer on the second stop ends the loop without another question.
+// Not redundant: the resume row of the same stop pair runs the child.
+test("an abandon answer on the rate-limit stop ends the loop without another question", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    rateLimitMainWorkTreeChanged: [".mcp.json"],
+    abort: "worker rate limited",
+  });
+  const deps = {
+    ...fakeGitDeps,
+    git: rateLimitGitReads(),
+    notifier: noNotify,
+    spawn: failed.spawn,
+    installSignal: false,
+  };
+  await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+  const mainLoop = await readLoop(runsRoot, prepared.id, 1);
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: mainLoop.decision,
+    option: "resume",
+  });
+  await runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh: fakeGh(), deps });
+  const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+  expect(rateLoop.reason).toBe("worker-rate-limited");
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: rateLoop.decision,
+    option: "abandon",
+  });
+  const ended = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps,
+  });
+  expect(ended.summary.loops[0].status).toBe("failed");
+  expect(failed.calls).toHaveLength(1);
+});
+
+// Usefulness: verifies an interrupted launch keeps the main work tree answer through a rate limit.
+// Not redundant: no other case blocks the rate-limit fallback at the final admission point.
+test("a rate-limit fallback blocked at admission keeps the main work tree answer", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    rateLimitMainWorkTreeChanged: [".mcp.json"],
+    abort: "worker rate limited",
+    pr: 42,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const spawn = (options) =>
+    failed.calls.length === 0 ? failed.spawn(options) : resumed.spawn(options);
+  const progress = captureProgress();
+  const deps = {
+    ...fakeGitDeps,
+    git: rateLimitGitReads(),
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+  };
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+    const mainLoop = await readLoop(runsRoot, prepared.id, 1);
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: mainLoop.decision,
+      option: "resume",
+    });
+    const blocked = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...deps,
+        reconcileLoop: async () => {
+          await updateManifest(runsRoot, prepared.id, (value) => ({
+            ...value,
+            refusedWorkerModels: ["p/m2"],
+          }));
+          return { status: "resume", reason: null, pr: 42 };
+        },
+      },
+    });
+    expect(blocked.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "worker-rate-limited",
+    });
+    const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+    expect(rateLoop.stoppedContinuation).toMatchObject({ mainWorkTreeAnswered: true });
+    expect(resumed.calls).toHaveLength(0);
+    const actions = progress.lines.filter((line) => line.includes("rate limited until"));
+    expect(actions).toHaveLength(2);
+    expect(actions[0]).toContain("main-work-tree-changed");
+    expect(actions[1]).toContain("worker-rate-limited");
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: rateLoop.decision,
+      option: "resume",
+    });
+    const continued = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps,
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
+      valueAfter(failed.calls[0].args, "--transcript"),
+    );
+    expect(continued.summary.loops[0].status).toBe("succeeded");
+  } finally {
+    progress.restore();
+  }
+});
+
+// Usefulness: verifies a rate-limit answer survives a held session stop before the child starts.
+// Not redundant: the held session question follows the rate-limit answer in the same attempt.
+test("a rate-limit answer survives a held session stop before launch", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    abort: "worker rate limited",
+    pr: 42,
+    roles: {
+      orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+      worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
+      reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
+    },
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const spawn = (options) =>
+    failed.calls.length === 0 ? failed.spawn(options) : resumed.spawn(options);
+  const liveHolder = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+  const deps = {
+    ...fakeGitDeps,
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+    readProcessCommands: async () => [],
+  };
+  await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+  const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+  expect(rateLoop.reason).toBe("worker-rate-limited");
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: rateLoop.decision,
+    option: "resume",
+  });
+  const held = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...deps, readProcessCommands: liveHolder },
+  });
+  expect(held.summary.loops[0]).toMatchObject({ status: "needs-owner" });
+  expect(held.summary.loops[0].reason).toBe("process 4242 holds a role session of this loop");
+  expect(resumed.calls).toHaveLength(0);
+  const heldLoop = await readLoop(runsRoot, prepared.id, 1);
+  expect(heldLoop.decision).not.toBe(rateLoop.decision);
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: heldLoop.decision,
+    option: "resume",
+  });
+  const continued = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps,
+  });
+  expect(resumed.calls).toHaveLength(1);
+  expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m1");
+  expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
+    valueAfter(failed.calls[0].args, "--transcript"),
+  );
+  expect(continued.summary.loops[0].status).toBe("succeeded");
+});
+
+// Usefulness: verifies a new attempt with a new main work tree change asks that question again.
+// Not redundant: a kept answer from the prior attempt must not suppress a new stop.
+test("a new attempt with a new main work tree change asks again", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    rateLimitMainWorkTreeChanged: [".mcp.json"],
+    abort: "worker rate limited",
+    pr: 42,
+  });
+  const secondFail = childDouble({
+    exitCode: 1,
+    steps: 1,
+    mainWorkTreeChanged: [".env"],
+    abort: "the main work tree changed again",
+    pr: 42,
+  });
+  const final = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const children = [failed, secondFail, final];
+  let index = 0;
+  const spawn = (options) => children[Math.min(index++, children.length - 1)].spawn(options);
+  const deps = {
+    ...fakeGitDeps,
+    git: rateLimitGitReads(),
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+  };
+  await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+  const mainLoop = await readLoop(runsRoot, prepared.id, 1);
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: mainLoop.decision,
+    option: "resume",
+  });
+  await runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh: fakeGh(), deps });
+  const rateLoop = await readLoop(runsRoot, prepared.id, 1);
+  await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: rateLoop.decision,
+    option: "resume",
+  });
+  const next = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps,
+  });
+  expect(secondFail.calls).toHaveLength(1);
+  expect(next.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "main-work-tree-changed",
+  });
+  expect((await readLoop(runsRoot, prepared.id, 1)).decision).not.toBe(rateLoop.decision);
+  expect(final.calls).toHaveLength(0);
+  expect(secondFail.calls).toHaveLength(1);
+});
+
+// Usefulness: verifies one rate-limit stop prints one fallback line when an interrupted launch repeats it.
+// Not redundant: no other case reports the same stop action across two supervisor runs.
+test("an interrupted fallback launch reports one line for the same stop action", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerRateLimitedResetAt: RESET_AT,
+    rateLimitMainWorkTreeChanged: [".mcp.json"],
+    abort: "worker rate limited",
+    pr: 42,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const spawn = (options) =>
+    failed.calls.length === 0 ? failed.spawn(options) : resumed.spawn(options);
+  const progress = captureProgress();
+  const deps = {
+    ...fakeGitDeps,
+    git: rateLimitGitReads(),
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+  };
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+    const mainLoop = await readLoop(runsRoot, prepared.id, 1);
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: mainLoop.decision,
+      option: "resume",
+    });
+    const controller = new AbortController();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...deps,
+        signal: controller.signal,
+        reconcileLoop: async () => {
+          controller.abort();
+          return { status: "resume", reason: null, pr: 42 };
+        },
+      },
+    });
+    expect(resumed.calls).toHaveLength(0);
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps,
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(second.summary.loops[0].status).toBe("succeeded");
+    const fallbackLines = progress.lines.filter((line) =>
+      line.includes("continuing with the fallback worker model p/m2"),
+    );
+    expect(fallbackLines).toHaveLength(1);
+  } finally {
+    progress.restore();
+  }
+});
+
+// Usefulness: verifies fresh selection after primary refusal keeps main skip reasons through the shared check.
+// Not redundant: a refused and rate-limited fallback must still skip naming that fallback.
+test("a fresh item after primary refusal names a refused fallback as on main", async () => {
+  for (const rateLimited of [false, true]) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const paths = batchPaths(runsRoot);
+    const manifest = storedManifest(
+      prepared,
+      [1],
+      { fallbackWorkerModel: "p/m2" },
+      {
+        status: "running",
+        refusedWorkerModels: ["p/m1", "p/m2"],
+        ...(rateLimited ? { rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }] } : {}),
+      },
+    );
+    const loop = queuedLoop(paths, prepared.id, manifest.items[0], 10);
+    await createBatchStore(runsRoot, manifest, [loop]);
+    const child = childDouble({ exitCode: 0, steps: 0 });
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({
+      status: "skipped",
+      skipReason: "worker-model-unavailable",
+    });
+    expect(summary.loops[0].reason).toContain("p/m2");
   }
 });
 
