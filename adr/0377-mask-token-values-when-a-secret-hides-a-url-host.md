@@ -26,14 +26,15 @@ A masked secret can also leave a URL rest after the marker in a work tree read r
 
 ## Decision
 
-1. **`redactEnvSecrets` masks hidden token values.** In each round, it finds token URL and parameter spans in the current text.
-   When a secret run hides the host or a `token=` prefix, it adds the affected token value spans to that round.
-   A host-hidden secret masks every token parameter of that URL. Each URL of a joined run is checked on its own.
+1. **`redactEnvSecrets` masks hidden token values.** In each round, it scans token URL run pieces and parameter spans in the current text.
+   When a secret run hides a host text or a `token=` prefix, it adds the affected token value spans to that round.
+   After a secret run hides a host text, every later token value in the same unbroken run is masked.
+   The host text of a joined URL, a path, or a query counts. Decision 1 of ADR 0275 accepts an extra masked token in such a run.
 2. **Token span marker.** An added span uses `[redacted:token]`.
    It uses `[*]` when a complete secret value occurs in that marker, in later rounds, or with `shrink`.
    With `shrink`, the span also covers `token=`, so the text never becomes longer.
    `[redacted:token]` counts as a marker for decision 4 of ADR 0361.
-3. **No change without a hidden part.** When no secret run hides a host or a `token=` prefix, the result stays byte-identical.
+3. **No change without a hidden part.** When no secret run hides a host text in a run or a `token=` prefix, the result stays byte-identical.
    A literal `[redacted:token]` in the text also counts as a marker when a trimmed secret value occurs in it.
 4. **Work tree read reason drops an unsafe marker tail.** The reason drops `stderr` when a marker direct rest is absent from the masked-first text.
    It also drops `stderr` when a marker tail is absent from that text after the same mask pass.
@@ -41,7 +42,7 @@ A masked secret can also leave a URL rest after the marker in a work tree read r
 ## Consequences
 
 - A secret value that hides a token URL part no longer leaves a token value in redacted text.
-- `redactEnvSecrets` changes result only for that hidden-part case, except the marker case in decision 3.
+- `redactEnvSecrets` changes result only for a hidden host text in a run or hidden `token=` prefix, except the marker case in decision 3.
 - A work tree read reason keeps no URL rest after a redaction marker.
 
 ## Alternatives

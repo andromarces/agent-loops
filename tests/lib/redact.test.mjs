@@ -968,7 +968,7 @@ test.each([
   const expected =
     x === "pub"
       ? `https://raw.githubusercontent.com/pub/f?token=AAAAAA${join}[redacted:A_SECRET]/f?a=1&token=[redacted:token]&token=[redacted:token]`
-      : `[redacted:A_SECRET]/f?token=[redacted:token]${join}https://raw.githubusercontent.com/pub/f?a=1&token=BBBBBB&token=CCCCCC`;
+      : `[redacted:A_SECRET]/f?token=[redacted:token]${join}https://raw.githubusercontent.com/pub/f?a=1&token=[redacted:token]&token=[redacted:token]`;
   const out = redactEnvSecrets(text, env);
   expect(out === expected).toBe(true);
   const cleaned = redactTokenUrls(out);
@@ -1009,3 +1009,57 @@ test("redactEnvSecrets scans many comma-joined host-hidden URLs in bounded time"
   expect(/token=v\d/.test(outLarge)).toBe(false);
   expect(t2 - t1 < Math.max(500, (t1 - t0) * 8)).toBe(true);
 });
+
+// Usefulness: a hidden host masks later token values when a host text continues the same run (#2690).
+// Not redundant: other rows cover single-part URLs, not path or query host texts, run resets, or shrink.
+const P_2690 = "https://raw.githubusercontent.com/priv";
+test.each([
+  [
+    "path host text in lower case",
+    { A_SECRET: P_2690 },
+    `${P_2690}/raw.githubusercontent.com/f?token=DDDDDD`,
+    "[redacted:A_SECRET]/raw.githubusercontent.com/f?token=[redacted:token]",
+    {},
+  ],
+  [
+    "path host text in upper case",
+    { A_SECRET: P_2690 },
+    `${P_2690}/RAW.GITHUBUSERCONTENT.COM/f?token=DDDDDD`,
+    "[redacted:A_SECRET]/RAW.GITHUBUSERCONTENT.COM/f?token=[redacted:token]",
+    {},
+  ],
+  [
+    "query host text",
+    { A_SECRET: P_2690 },
+    `${P_2690}/f?mirror=raw.githubusercontent.com&token=DDDDDD`,
+    "[redacted:A_SECRET]/f?mirror=raw.githubusercontent.com&token=[redacted:token]",
+    {},
+  ],
+  [
+    "query host text with shrink",
+    { A_SECRET: P_2690 },
+    `${P_2690}/f?mirror=raw.githubusercontent.com&token=DDDDDD`,
+    "[*]/f?mirror=raw.githubusercontent.com&[*]",
+    { shrink: true },
+  ],
+  [
+    "run end resets hidden host",
+    { A_SECRET: P_2690 },
+    `${P_2690}/f?token=AAAAAA https://raw.githubusercontent.com/pub/f?token=BBBBBB`,
+    "[redacted:A_SECRET]/f?token=[redacted:token] https://raw.githubusercontent.com/pub/f?token=BBBBBB",
+    {},
+  ],
+  [
+    "path host text hidden by a path secret",
+    { A_SECRET: "/raw.githubusercontent.com/keep" },
+    "https://raw.githubusercontent.com/o/raw.githubusercontent.com/keep/f?token=DDDDDD",
+    "https://raw.githubusercontent.com/o[redacted:A_SECRET]/f?token=[redacted:token]",
+    {},
+  ],
+])(
+  "a hidden host stays hidden for host text in the same run (%s)",
+  (_name, env, input, expected, options) => {
+    const out = redactEnvSecrets(input, env, options);
+    expect(out === expected).toBe(true);
+  },
+);

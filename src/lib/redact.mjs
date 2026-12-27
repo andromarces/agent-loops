@@ -174,19 +174,19 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // Two variables with one value share one match, named for the first variable in the environment.
   const named = (run) => [...new Set([...run.names].map(markerFor))].join("");
 
-  // For one secret-named variable, the result is byte-identical when no hidden token URL part exists.
+  // For one secret-named variable, the result is byte-identical when no secret run hides a host text or a `token=` prefix.
   // It also needs a value with no final line break, and raw and escaped occurrences that do not overlap.
   // It also needs no complete value in a marker or across a marker and its text.
   //
   // A literal [redacted:token] also counts as a marker when a trimmed secret value occurs in it.
-  // With several values, marker text, an overlap, or a hidden token URL part can make the result differ.
+  // With several values, marker text, an overlap, or a hidden host text or `token=` prefix can make the result differ.
   // The differences are not a closed list, and the tests pin examples.
   // The match is on text: a secret that the command derives, encodes, or reads from a file is not found.
   // A later change of the result is a cut, a removal of control characters, or a serialization.
   let out = text;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let runs = findRuns(out, patterns);
-    // ADR 0377: a secret run that hides a token URL host or token= prefix also masks affected token values.
+    // ADR 0377: a secret run that hides a host text masks later tokens in that run. A hidden token= masks that token.
     runs = mergeRuns(runs, tokenValueSpansToMask(out, runs, { shrink }));
     if (runs.length === 0) {
       return out;
@@ -204,7 +204,8 @@ const TOKEN_URL_MARKER = "[redacted:token]";
 // one linear scan.
 const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])[^\s"'`<>]*/gi;
 const TOKEN_URL_HOST = String.raw`(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])`;
-// One URL of a TOKEN_URL_RUN: the text from its host to the next host or the run end.
+// One piece of a TOKEN_URL_RUN: the text from one host text to the next host text or the run end.
+// A host text can also be a path or a query part.
 const TOKEN_URL_PART = new RegExp(`${TOKEN_URL_HOST}(?:(?!${TOKEN_URL_HOST})[^\\s"'\`<>])*`, "gi");
 // The token value follows one query separator in the run. A single backslash before u0026 matches
 // the suffix of any escape depth without a repeated quantifier. The marker starts with [, which
@@ -212,16 +213,23 @@ const TOKEN_URL_PART = new RegExp(`${TOKEN_URL_HOST}(?:(?!${TOKEN_URL_HOST})[^\\
 const TOKEN_PARAM = /(\?|&amp;|&|\\u0026)token=([^&#\s"'\\,;()[\]{}<>`]+)/g;
 const TOKEN_HOST = "raw.githubusercontent.com";
 
-/** Token value spans that a secret run hides from the token rule (ADR 0275, ADR 0377). */
+/**
+ * Token value spans to mask because a secret run hides a host text or a `token=` prefix.
+ * A hidden host text masks every later token in the same unbroken run (ADR 0275, ADR 0377).
+ */
 function tokenValueSpansToMask(text, secretRuns, { shrink = false } = {}) {
   if (secretRuns.length === 0) return [];
   const spans = [];
   let ri = 0;
-  for (const url of text.matchAll(TOKEN_URL_PART)) {
-    const runStart = url.index;
+  let hostHidden = false;
+  let partEnd = -1;
+  for (const part of text.matchAll(TOKEN_URL_PART)) {
+    const runStart = part.index;
     const hostEnd = runStart + TOKEN_HOST.length;
     while (ri < secretRuns.length && secretRuns[ri].end <= runStart) ri++;
-    let hostHidden = false;
+    // A part that starts at the last part's end is in the same run, so a hidden host stays hidden.
+    if (runStart !== partEnd) hostHidden = false;
+    partEnd = runStart + part[0].length;
     for (let j = ri; j < secretRuns.length && secretRuns[j].start < hostEnd; j++) {
       if (secretRuns[j].end > runStart) {
         hostHidden = true;
@@ -229,7 +237,7 @@ function tokenValueSpansToMask(text, secretRuns, { shrink = false } = {}) {
       }
     }
     let k = ri;
-    for (const param of url[0].matchAll(TOKEN_PARAM)) {
+    for (const param of part[0].matchAll(TOKEN_PARAM)) {
       const prefixStart = runStart + param.index;
       const prefixEnd = prefixStart + param[1].length + "token=".length;
       const valueStart = prefixEnd;
