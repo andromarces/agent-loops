@@ -1,0 +1,335 @@
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { runMuse } from "../../src/agents/muse.mjs";
+import { exec } from "../../src/lib/exec.mjs";
+
+vi.mock("../../src/lib/exec.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  exec: vi.fn(),
+}));
+vi.mock("../../src/lib/log.mjs", () => ({
+  logDebug: vi.fn(),
+  logInfo: vi.fn(),
+  logInfoFull: vi.fn(),
+  logWarn: vi.fn(),
+  logWarnFull: vi.fn(),
+  logError: vi.fn(),
+  setVerbose: vi.fn(),
+  setLogsToStderr: vi.fn(),
+}));
+
+const SESSION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const MODEL = "muse-ember-1.1";
+const DIRS = [];
+
+afterEach(async () => {
+  vi.mocked(exec).mockReset();
+  vi.unstubAllEnvs();
+  for (const dir of DIRS.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function promptDir() {
+  const dir = await mkdtemp(join(tmpdir(), "muse-adapter-"));
+  DIRS.push(dir);
+  return dir;
+}
+
+const envFor = (dir) => ({ TMPDIR: dir, TEMP: dir, TMP: dir });
+
+function event(payloadType, payload, stream = { kind: "session", id: SESSION }) {
+  return JSON.stringify({ stream, payload_type: payloadType, payload });
+}
+
+function usagePayload(
+  models = [
+    {
+      model: MODEL,
+      input_tokens: 100,
+      cached_tokens: 20,
+      output_tokens: 10,
+      reasoning_tokens: 5,
+      calls: 1,
+    },
+  ],
+) {
+  return {
+    kind: "run_usage",
+    command_id: "cmd-1",
+    run_stream: { kind: "run", id: "run-1" },
+    models,
+    calls: models.length > 0 ? 1 : 0,
+    completed_calls: models.length > 0 ? 1 : 0,
+    failed_calls: 0,
+    cancelled_calls: 0,
+    children_included: true,
+    children: { models: [] },
+    allowance: {
+      tier: null,
+      window: { used_percent: 1, resets_at_ms: 1 },
+      weekly: { used_percent: 1, resets_at_ms: 1 },
+      as_of_ms: 1,
+      source: "stream",
+    },
+  };
+}
+
+function completedOutput({ sessionId = SESSION, text = "done", models, configured = MODEL } = {}) {
+  return (
+    [
+      event(
+        "run.model.configured",
+        { kind: "run_model_configured", model_id: configured },
+        { kind: "session", id: sessionId },
+      ),
+      event("run.usage", usagePayload(models), { kind: "exec.usage", id: sessionId }),
+      event(
+        "run.terminal.completed",
+        { kind: "run_terminal", terminal: "completed", text, reason: null },
+        { kind: "session", id: sessionId },
+      ),
+    ].join("\n") + "\n"
+  );
+}
+
+function failedOutput({
+  sessionId = SESSION,
+  reason = "failed",
+  models = [],
+  configured = MODEL,
+} = {}) {
+  return (
+    [
+      event(
+        "run.model.configured",
+        { kind: "run_model_configured", model_id: configured },
+        { kind: "session", id: sessionId },
+      ),
+      event("run.usage", usagePayload(models), { kind: "exec.usage", id: sessionId }),
+      event(
+        "run.terminal.failed",
+        { kind: "run_terminal", terminal: "failed", text: "", reason },
+        { kind: "session", id: sessionId },
+      ),
+    ].join("\n") + "\n"
+  );
+}
+
+function execError(fields) {
+  return Object.assign(new Error(fields.message ?? "muse exited with code 1."), {
+    name: "ExecError",
+    exitCode: 1,
+    stdout: "",
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+    ...fields,
+  });
+}
+
+function lastPromptFile(args) {
+  const index = args.indexOf("--prompt-file");
+  return index === -1 ? null : args[index + 1];
+}
+
+// Usefulness: verifies the Muse worker prompt is written outside the work tree in the private turn
+// temporary directory, passed with --prompt-file, and removed after a successful turn.
+test("muse sends the prompt through a prompt file with the unrestricted worker profile", async () => {
+  const dir = await promptDir();
+  let promptFile = null;
+  vi.mocked(exec).mockImplementationOnce(async (command, args, options) => {
+    expect(command).toBe("muse");
+    promptFile = lastPromptFile(args);
+    expect(promptFile).not.toBeNull();
+    expect(promptFile.startsWith(dir)).toBe(true);
+    expect(await readFile(promptFile, "utf8")).toBe("do the task");
+    expect(options).toMatchObject({ cwd: "/dir", role: "worker", windowsTurnEnd: true });
+    expect(options.input).toBeUndefined();
+    return { stdout: completedOutput({ text: "answer" }), stderr: "" };
+  });
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  const response = await runMuse(state, "do the task", {
+    cwd: "/dir",
+    env: envFor(dir),
+    role: "worker",
+  });
+
+  expect(response).toBe("answer");
+  expect(state.sessionId).toBe(SESSION);
+  const [, args] = vi.mocked(exec).mock.calls[0];
+  expect(args.slice(0, 4)).toEqual(["exec", "--json", "--permission-profile", ":unrestricted"]);
+  expect(args).not.toContain("--disable-write");
+  expect(args).toContain("--prompt-file");
+  expect(args).toContain(promptFile);
+  expect(args).not.toContain("--session-id");
+  await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: verifies a read-only Muse turn adds --disable-write, resumes with --session-id, and
+// passes the requested model and reasoning effort.
+test("muse resumes a read-only turn with --disable-write, model, and effort", async () => {
+  const dir = await promptDir();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: completedOutput({ sessionId: "previous-session", text: "review" }),
+    stderr: "",
+  });
+  const state = {
+    kind: "muse",
+    sessionId: "previous-session",
+    model: MODEL,
+    effort: "ultra",
+    museListedModels: [MODEL],
+  };
+  const response = await runMuse(state, "review this", {
+    cwd: "/dir",
+    env: envFor(dir),
+    role: "reviewer",
+    readOnly: true,
+  });
+
+  expect(response).toBe("review");
+  const [, args] = vi.mocked(exec).mock.calls[0];
+  expect(args).toContain("--permission-profile");
+  expect(args).toContain(":unrestricted");
+  expect(args).toContain("--disable-write");
+  expect(args).toContain("--model");
+  expect(args).toContain(MODEL);
+  expect(args).toContain("--reasoning-effort");
+  expect(args).toContain("ultra");
+  expect(args).toContain("--session-id");
+  expect(args).toContain("previous-session");
+  expect(args).toContain("--prompt-file");
+});
+
+// Usefulness: verifies the adapter reports the usage and the resolved model confirmed by run.usage.
+test("muse reports usage and a model confirmed by the usage list", async () => {
+  const dir = await promptDir();
+  const usage = usagePayload();
+  const stdout = [
+    event("run.model.configured", {
+      kind: "run_model_configured",
+      model_id: "different-configured-name",
+    }),
+    event("run.usage", usage, { kind: "exec.usage", id: SESSION }),
+    event("run.terminal.completed", {
+      kind: "run_terminal",
+      terminal: "completed",
+      text: "ok",
+      reason: null,
+    }),
+  ].join("\n");
+  vi.mocked(exec).mockResolvedValueOnce({ stdout, stderr: "" });
+
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  await runMuse(state, "p", { cwd: "/dir", env: envFor(dir), role: "worker" });
+
+  expect(state.resolvedModel).toBe(MODEL);
+  expect(state.usage).toEqual({
+    mainLoop: usage,
+    models: {
+      [MODEL]: {
+        input_tokens: 100,
+        cached_tokens: 20,
+        output_tokens: 10,
+        reasoning_tokens: 5,
+        calls: 1,
+      },
+    },
+  });
+});
+
+// Usefulness: verifies an empty run.usage models list does not confirm the configured model as resolved.
+test("muse records an empty usage models list as unresolved, not as the configured model", async () => {
+  const dir = await promptDir();
+  const stdout = completedOutput({
+    text: "ok",
+    models: [],
+    configured: "no-such-model-1",
+  });
+  vi.mocked(exec).mockResolvedValueOnce({ stdout, stderr: "" });
+
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  await runMuse(state, "p", { cwd: "/dir", env: envFor(dir), role: "worker" });
+
+  expect(state.resolvedModel).toBeNull();
+  expect(state.usage).toEqual({ mainLoop: usagePayload([]) });
+});
+
+// Usefulness: verifies the prompt file is removed on a failed turn, a timeout, and a cancel, and
+// that a failed turn keeps its session id and reports confirmed usage.
+test.each([
+  [
+    "failed",
+    () =>
+      execError({
+        stdout: failedOutput({
+          reason: "permission denied",
+          models: [{ model: MODEL, input_tokens: 5, output_tokens: 1 }],
+        }),
+      }),
+    /muse exited with code 1: permission denied/,
+  ],
+  [
+    "timeout",
+    () => execError({ message: "muse timed out after 5 seconds.", timedOut: true }),
+    /muse timed out after 5 seconds\./,
+  ],
+  [
+    "cancel",
+    () => execError({ message: "muse was canceled.", isCanceled: true }),
+    /muse was canceled\./,
+  ],
+])("muse removes the prompt file on a %s turn", async (label, makeError, message) => {
+  const dir = await promptDir();
+  let promptFile = null;
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+    promptFile = lastPromptFile(args);
+    expect(promptFile).not.toBeNull();
+    await access(promptFile);
+    throw makeError();
+  });
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  const error = await runMuse(state, "p", {
+    cwd: "/dir",
+    env: envFor(dir),
+    timeout: 5,
+    role: "worker",
+  }).catch((err) => err);
+
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message, label).toMatch(message);
+  expect(error.isCanceled === true, label).toBe(label === "cancel");
+  await expect(access(promptFile), label).rejects.toMatchObject({ code: "ENOENT" });
+  if (label === "failed") {
+    expect(state.sessionId).toBe(SESSION);
+    expect(state.resolvedModel).toBe(MODEL);
+  }
+  if (label === "cancel") {
+    expect(error.isCanceled).toBe(true);
+  }
+});
+
+// Usefulness: verifies an ordinary Muse failure bounds and redacts its detail and adds no guessed
+// transient, quota, missing-session, or refused-model class.
+test("muse bounds and redacts a failed turn detail and adds no guessed class", async () => {
+  vi.stubEnv("MUSE_TEST_TOKEN", "supersecretvalue123");
+  const dir = await promptDir();
+  const reason = `login failed with ${"supersecretvalue123"} ${"x".repeat(700)}`;
+  vi.mocked(exec).mockRejectedValueOnce(execError({ stdout: failedOutput({ reason }) }));
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  const error = await runMuse(state, "p", { cwd: "/dir", env: envFor(dir), role: "worker" }).catch(
+    (err) => err,
+  );
+
+  expect(error.message).not.toContain("supersecretvalue123");
+  expect(error.message).toContain("...");
+  expect(error.message.length).toBeLessThan(600);
+  expect(error.transient).toBeUndefined();
+  expect(error.quotaExhausted).toBeUndefined();
+  expect(error.sessionMissing).toBeUndefined();
+  expect(error.refusedModel).toBeUndefined();
+});

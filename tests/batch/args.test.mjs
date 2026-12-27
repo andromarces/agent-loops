@@ -125,6 +125,15 @@ test("the newly accepted model and effort values parse with no warning", () => {
     ["copilot", "--worker-effort", "max"],
     ["agy", "--worker-effort", "xhigh"],
     ["agy", "--worker-effort", "max"],
+    ["muse", "--worker-model", "muse-ember-1.1"],
+    ["muse", "--worker-effort", "none"],
+    ["muse", "--worker-effort", "minimal"],
+    ["muse", "--worker-effort", "low"],
+    ["muse", "--worker-effort", "medium"],
+    ["muse", "--worker-effort", "high"],
+    ["muse", "--worker-effort", "xhigh"],
+    ["muse", "--worker-effort", "max"],
+    ["muse", "--worker-effort", "ultra"],
   ];
   for (const [worker, flag, value] of cases) {
     const warnings = warningsFrom(() =>
@@ -311,6 +320,16 @@ test("a fallback worker model is validated like the worker model", () => {
       "gpt-5.4-mini",
     ]).fallbackWorkerModel,
   ).toBe("gpt-5.4-mini");
+  const muse = BASE.map((value) => (value === "claude" ? "muse" : value));
+  expect(
+    parseBatchArgs([
+      ...muse,
+      "--worker-model",
+      "muse-ember-1.1",
+      "--fallback-worker-model",
+      "muse-spark-1.3",
+    ]).fallbackWorkerModel,
+  ).toBe("muse-spark-1.3");
   expect(() =>
     parseBatchArgs([
       ...opencode,
@@ -788,8 +807,8 @@ test("--worker-no-shell is accepted for a supported worker CLI", () => {
 
 // Usefulness: verifies batch start refuses a worker CLI whose shell denial the runtime cannot prove
 // before any batch state is written or any child starts (ADR 0243 decision 3, ADR 0247).
-test("--worker-no-shell is refused for codex and agy", () => {
-  for (const cli of ["codex", "agy"]) {
+test("--worker-no-shell is refused for codex, agy, and muse", () => {
+  for (const cli of ["codex", "agy", "muse"]) {
     const flags = BASE.map((value) => (value === "claude" ? cli : value));
     expect(() => parseBatchArgs([...flags, "--worker-no-shell"])).toThrow(
       `--worker-no-shell is not supported for --worker ${cli}`,
@@ -811,8 +830,8 @@ test("--worker-no-browser is accepted for a supported worker CLI", () => {
 // Usefulness: verifies batch start refuses a worker CLI whose browser denial the runtime cannot
 // prove before any batch state is written or any child starts (ADR 0244 decision 5, ADR 0249,
 // ADR 0250).
-test("--worker-no-browser is refused for codex and agy", () => {
-  for (const cli of ["codex", "agy"]) {
+test("--worker-no-browser is refused for codex, agy, and muse", () => {
+  for (const cli of ["codex", "agy", "muse"]) {
     const flags = BASE.map((value) => (value === "claude" ? cli : value));
     expect(() => parseBatchArgs([...flags, "--worker-no-browser"])).toThrow(
       `--worker-no-browser is not supported for --worker ${cli}`,

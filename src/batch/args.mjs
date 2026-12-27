@@ -46,12 +46,14 @@ const MODEL_PATTERNS = {
   copilot: /^(?:gpt-|claude-|o\d|gemini-|opus$|sonnet$|haiku$|auto$)/i,
   agy: /^gemini-/i,
   opencode: /^[^\s/]+\/\S+$/,
+  muse: /^muse-/i,
 };
 const EFFORTS = {
   claude: new Set(["low", "medium", "high", "xhigh", "max"]),
   codex: new Set(["minimal", "low", "medium", "high", "xhigh"]),
   copilot: new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
   agy: new Set(["low", "medium", "high", "xhigh", "max"]),
+  muse: new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]),
 };
 
 export const DEFAULT_TASK_TEMPLATE = [
