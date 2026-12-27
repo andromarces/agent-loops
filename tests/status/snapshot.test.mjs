@@ -420,3 +420,12 @@ test("a manifest value that is no item key is skipped", async () => {
     ["7", "unknown"],
   ]);
 });
+
+// Requirement: the status document carries the manual step of a decision (issue #2665).
+test("a pending decision carries the step before resume", async () => {
+  const root = await tempRoot();
+  await writeBatch(root, "b1", { loops: { 7: { status: "needs-owner", decision: "d1" } } });
+  await writeDecision(root, "b1", "d1", 7, { step: "Push the local commits." });
+  const [loop] = (await read(root)).batches[0].loops;
+  expect(loop.decision.step).toBe("Push the local commits.");
+});

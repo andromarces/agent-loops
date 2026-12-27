@@ -6,6 +6,8 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
+import { ownStartTime } from "../../src/lib/process-identity.mjs";
+import { deadPid } from "../process-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 const HEAD = "a".repeat(40);
@@ -1575,4 +1577,319 @@ test.each([
 ])("a setup retry after %s", async (_name, replies, expected) => {
   const setup = { status: "failed", reason: "setup-failed", attempts: 0 };
   expect(await resumeWithoutPr(setup, replies)).toEqual(expected);
+});
+
+const TURN_RULE = { uncommitted: true, uncommittedSource: "interrupted-turn" };
+const RECORDED = "d".repeat(40);
+const workerTurn = { type: "action", action: { action: "run_worker" } };
+const reviewerTurn = { type: "action", action: { action: "run_reviewer" } };
+const workerResult = { type: "result", role: "worker", stepsUsed: 1, result: {} };
+const turnData = (events = [workerTurn], extra = {}) => ({
+  cwd: "C:\\wt",
+  exitCode: 1,
+  error: null,
+  events,
+  ...extra,
+});
+const killed = async (overrides = {}) =>
+  loopWithBase(HEAD, { pid: await deadPid(), startTime: null, attempts: 1, ...overrides });
+
+const DIRTY = '["status","--porcelain","--untracked-files=all"]';
+const absentGit = (head = HEAD, extra = {}) =>
+  baseGit(head, {
+    [fetchKey(BRANCH)]: [1, "", "no such ref"],
+    [LS_REMOTE]: [2, ""],
+    ...extra,
+  });
+
+const reconcileTurn = async ({ loop: subject, data = turnData(), git: replies, gh, heads = [] }) =>
+  reconcileLoop({
+    loop: subject ?? (await killed()),
+    repo: "C:\\repo",
+    base: "main",
+    gh: gh ?? ghReplies(),
+    transcript: data,
+    deps: {
+      ...deps(replies ?? absentGit(HEAD, { [DIRTY]: [0, "?? new.txt"] })),
+      recordedHeads: async () => heads,
+    },
+  });
+
+// Requirement: a kill during a worker turn resumes with the edits, also when the plain status hides an untracked file (issue #2665).
+test.each([
+  ["a hidden untracked file", "?? new.txt"],
+  ["a staged and an unstaged edit", "MM a.txt\nA  b.txt"],
+  ["an unresolved merge", "UU a.txt"],
+])("an interrupted worker turn with %s resumes with the edits", async (_name, status) => {
+  const result = await reconcileTurn({ git: absentGit(HEAD, { [DIRTY]: [0, status] }) });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null, ...TURN_RULE });
+});
+
+// Requirement: a reused pid with another start time counts as gone (issue #2665).
+test("a reused pid counts as a gone process", async () => {
+  const stamp = (await ownStartTime()).replace(/\d+$/, "1");
+  const subject = await killed({ pid: process.pid, startTime: stamp });
+  expect(await reconcileTurn({ loop: subject })).toMatchObject({ status: "resume", ...TURN_RULE });
+});
+
+// Requirement: each missing or unreadable ownership proof keeps the edits for the owner (issue #2665).
+test.each([
+  ["a live process with no start stamp", { pid: process.pid, startTime: null }, turnData()],
+  ["a missing pid", { pid: null }, turnData()],
+  ["a reviewer turn", {}, turnData([workerTurn, workerResult, reviewerTurn])],
+  ["an orchestrator turn", {}, turnData([workerTurn, workerResult])],
+  ["no action", {}, turnData([])],
+  ["a turn of an earlier attempt", { attempts: 2 }, turnData([workerTurn, { type: "continued" }])],
+  ["fewer segments than attempts", { attempts: 2 }, turnData()],
+  ["a transcript of another work tree", {}, turnData(undefined, { cwd: "C:\\other" })],
+  ["a transcript with no work tree", {}, turnData(undefined, { cwd: undefined })],
+  ["a transcript with no event list", {}, turnData("nonsense")],
+  ["a transcript with a malformed event", {}, turnData([null, workerTurn, 7])],
+  ["a transcript with no exit code", {}, turnData(undefined, { exitCode: "x" })],
+])("an interrupted turn proof with %s stops as needs-owner", async (_name, overrides, data) => {
+  const result = await reconcileTurn({ loop: await killed(overrides), data });
+  expect(result).toMatchObject({ status: "needs-owner" });
+});
+
+// Requirement: a recorded end is outside the interrupted turn rule, so a Ctrl+C keeps its result (issue #2665).
+test("a recorded end keeps the earlier result for a dirty work tree", async () => {
+  const data = turnData(undefined, { exitCode: 130, error: "Interrupted by SIGINT" });
+  const result = await reconcileTurn({ data });
+  expect(result.reason).toBe("the work tree holds uncommitted changes");
+});
+
+// Requirement: HEAD must descend from the recorded base and the last recorded head (issue #2665).
+test.each([
+  [
+    "the recorded base",
+    { [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [1, ""] },
+    "the work tree head does not descend from the base commit recorded at work-tree creation",
+  ],
+  [
+    "the last recorded head",
+    {
+      [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
+      [`["merge-base","--is-ancestor","${RECORDED}","${NEW}"]`]: [1, ""],
+    },
+    "the work tree head does not descend from the last head that the loop recorded",
+  ],
+])("an interrupted turn whose head left %s stops", async (_name, replies, reason) => {
+  const result = await reconcileTurn({
+    git: absentGit(NEW, { [DIRTY]: [0, " M a.txt"], ...replies }),
+    heads: [RECORDED],
+  });
+  expect(result).toEqual({ status: "needs-owner", reason, pr: null });
+});
+
+// Requirement: a switched branch or a detached HEAD still stops an interrupted turn (issue #2665).
+test.each(["other", "HEAD"])("an interrupted turn on branch %s stops", async (branch) => {
+  const result = await reconcileTurn({
+    git: absentGit(HEAD, { '["rev-parse","--abbrev-ref","HEAD"]': [0, branch] }),
+  });
+  expect(result.reason).toBe("another branch is checked out in the work tree");
+});
+
+// Requirement: a replaced task and a refused model keep their own result and note (issue #2665).
+test.each([
+  [{ taskReplacementStopped: true }, { uncommitted: true }],
+  [{ workerRefusalEditsKept: true }, { uncommitted: true, uncommittedSource: "worker-refusal" }],
+])("an interrupted turn of a loop with %o keeps its note", async (flag, mark) => {
+  const result = await reconcileTurn({ loop: await killed(flag) });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null, ...mark });
+});
+
+const openPullGit = (head, extra = {}) =>
+  baseGit(head, {
+    [REMOTE_HEAD]: [0, HEAD],
+    [`["merge-base","--is-ancestor","${HEAD}","${head}"]`]: [0, ""],
+    ...extra,
+  });
+
+// Requirement: local commits that the own pull request lacks, clean or dirty, resume with the note (issue #2665).
+test.each(["", " M a.txt"])(
+  "an interrupted turn ahead of its open pull request resumes with status %j",
+  async (status) => {
+    const result = await reconcileTurn({
+      gh: ghReplies({ pulls: [openPull] }),
+      git: openPullGit(NEW, {
+        '["status","--porcelain"]': [0, status],
+        [DIRTY]: [0, status],
+      }),
+    });
+    expect(result).toEqual({ status: "resume", reason: null, pr: 5, ...TURN_RULE });
+  },
+);
+
+const forkPull = { ...openPull, isCrossRepository: true };
+
+// Requirement: a diverged, foreign, closed, or merged pull request keeps its present result (issue #2665).
+test.each([
+  [
+    "a diverged remote",
+    openPull,
+    { [REMOTE_HEAD]: [0, OTHER], [`["merge-base","--is-ancestor","${OTHER}","${NEW}"]`]: [1, ""] },
+    "the remote branch head differs from the local head",
+  ],
+  [
+    "a head that is not an ancestor",
+    openPull,
+    {
+      [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
+      [`["merge-base","--is-ancestor","${OTHER}","${NEW}"]`]: [1, ""],
+    },
+    "pull request 5 names another head",
+  ],
+  ["a fork", forkPull, {}, "the pull request comes from a fork"],
+  [
+    "a closed pull request",
+    { ...openPull, state: "CLOSED" },
+    {},
+    "pull request 5 is closed without a merge",
+  ],
+  [
+    "a merged pull request that lacks a local commit",
+    { ...openPull, state: "MERGED" },
+    { [`["rev-list","--count","${HEAD}..${BRANCH}"]`]: [0, "1"] },
+    "the merged pull request head lacks a local commit",
+    "CLOSED",
+  ],
+])("an interrupted turn with %s stops", async (name, pull, replies, reason, issue = "OPEN") => {
+  const head = name === "a head that is not an ancestor" ? OTHER : HEAD;
+  const result = await reconcileTurn({
+    gh: ghReplies({ pulls: [{ ...pull, headRefOid: head }], issue }),
+    git: openPullGit(NEW, replies),
+  });
+  expect(result).toEqual({ status: "needs-owner", reason, pr: null });
+});
+
+const pushedGit = (head, extra = {}) => baseGit(head, { [REMOTE_HEAD]: [0, HEAD], ...extra });
+const UNCOMMITTED = {
+  status: "needs-owner",
+  reason: "the work tree holds uncommitted changes",
+  pr: null,
+};
+
+// Requirement: a pushed branch with no pull request carries the note, and another turn with edits stops (issue #2665).
+test.each([
+  ["a worker turn", turnData(), { status: "resume", reason: null, pr: null, ...TURN_RULE }],
+  ["a reviewer turn", turnData([workerTurn, workerResult, reviewerTurn]), UNCOMMITTED],
+  ["an orchestrator turn", turnData([workerTurn, workerResult]), UNCOMMITTED],
+])("a pushed branch with a dirty tree after %s", async (_name, data, expected) => {
+  const result = await reconcileTurn({
+    data,
+    git: pushedGit(HEAD, { [DIRTY]: [0, "?? new.txt"] }),
+  });
+  expect(result).toEqual(expected);
+});
+
+// Requirement: two kills in a row resume when the second attempt has its own segment (issue #2665).
+test("a second interrupted worker turn resumes again", async () => {
+  const data = turnData([workerTurn, { type: "continued" }, workerTurn]);
+  const result = await reconcileTurn({ loop: await killed({ attempts: 2 }), data });
+  expect(result).toMatchObject({ status: "resume", ...TURN_RULE });
+});
+
+const killedPr = async (overrides = {}) => ({
+  ...prLoop(),
+  workTree: { ...loop().workTree, branch: "feature" },
+  pid: await deadPid(),
+  startTime: null,
+  attempts: 1,
+  ...overrides,
+});
+const prTurn = async ({ viewHead = NEW, subject, status = "", replies = {}, data = turnData() }) =>
+  reconcileLoop({
+    loop: subject ?? (await killedPr()),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: { 5: { state: "OPEN", headRefOid: viewHead, headRefName: "feature" } },
+    }),
+    transcript: data,
+    deps: {
+      ...deps({
+        '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+        '["rev-parse","HEAD"]': [0, NEW],
+        '["status","--porcelain"]': [0, status],
+        [DIRTY]: [0, status],
+        [fetchKey("feature")]: [0, ""],
+        [PR_REMOTE_HEAD]: [0, viewHead],
+        [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${viewHead}"]`]: [0, ""],
+        [`["merge-base","--is-ancestor","${viewHead}","${NEW}"]`]: [0, ""],
+        ...replies,
+      }),
+      recordedHeads: async () => [],
+    },
+  });
+
+// Requirement: a pull request item keeps the edits and the push of its killed worker turn (issue #2665).
+test.each([
+  ["an unmoved head and edits", HEAD, " M a.txt"],
+  ["a push of the killed turn", RECORDED, ""],
+])("a pull request item with %s resumes with the note", async (_name, viewHead, status) => {
+  expect(await prTurn({ viewHead, status })).toEqual({
+    status: "resume",
+    reason: null,
+    pr: 5,
+    ...TURN_RULE,
+  });
+});
+
+// Requirement: a moved head outside the local history, and a review-only or foreign item, keep their result (issue #2665).
+test.each([
+  [
+    "a moved head outside the local history",
+    {},
+    RECORDED,
+    { [`["merge-base","--is-ancestor","${RECORDED}","${NEW}"]`]: [1, ""] },
+    "head moved",
+  ],
+  ["a foreign item", { foreign: true }, HEAD, {}, "not clean"],
+  ["a review-only item", { mode: "review-only" }, HEAD, {}, "not clean"],
+])(
+  "a killed pull request item with %s stops",
+  async (_name, overrides, viewHead, replies, text) => {
+    const result = await prTurn({
+      subject: await killedPr(overrides),
+      viewHead,
+      status: " M a.txt",
+      replies,
+    });
+    expect(result.status).toBe("needs-owner");
+    expect(result.reason).toContain(text);
+  },
+);
+
+// Requirement: only the proof lets a trailing pull request head resume, after a worker turn alone (issue #2665).
+test("a trailing pull request head after a reviewer turn keeps its result", async () => {
+  const result = await reconcileTurn({
+    data: turnData([workerTurn, workerResult, reviewerTurn]),
+    gh: ghReplies({ pulls: [openPull] }),
+    git: openPullGit(NEW),
+  });
+  expect(result.reason).toBe("pull request 5 names another head");
+});
+
+// Requirement: a pushed head counts as the killed turn's only when it descends from the frozen head (issue #2665).
+test.each([
+  [
+    "a head that left the frozen head",
+    turnData(),
+    [`["merge-base","--is-ancestor","${HEAD}","${RECORDED}"]`],
+  ],
+  ["a push before a reviewer turn", turnData([workerTurn, workerResult, reviewerTurn]), []],
+])("a killed pull request item with %s stops", async (_name, data, failing) => {
+  const replies = Object.fromEntries(failing.map((key) => [key, [1, ""]]));
+  const result = await prTurn({ viewHead: RECORDED, data, replies });
+  expect(result.reason).toContain("head moved");
+});
+
+// Requirement: an unreadable explicit status never resumes a killed attempt that has no proof (issue #2665).
+test("an unproven killed attempt with an unreadable status stops", async () => {
+  const result = await reconcileTurn({
+    data: turnData([workerTurn, workerResult, reviewerTurn]),
+    git: pushedGit(HEAD, { [DIRTY]: [128, "", "fatal"] }),
+  });
+  expect(result.reason).toBe("the work tree status could not be read");
 });

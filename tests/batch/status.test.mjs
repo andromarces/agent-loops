@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { createBatchStore } from "../../src/batch/store.mjs";
+import { createDecision, newDecisionId } from "../../src/batch/decisions.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { pageStdout } from "../gh-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -411,5 +412,30 @@ test("batch status masks a saved checkpoint report token and leaves an environme
   } finally {
     if (before === undefined) delete process.env[name];
     else process.env[name] = before;
+  }
+});
+
+// Requirement: batch status names the manual step of a pending decision (issue #2665).
+test("a pending decision view carries its step", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-step-"));
+  try {
+    const store = manifest();
+    store.issues = [1];
+    store.items = [{ key: 1, kind: "issue", number: 1 }];
+    const id = newDecisionId(store.id, 1, 1, "a reason");
+    await createBatchStore(runsRoot, store, [loop({ status: "needs-owner", decision: id })]);
+    await createDecision({
+      runsRoot,
+      batchId: store.id,
+      id,
+      issue: 1,
+      attempt: 1,
+      reason: "a reason",
+      step: "Push the local commits.",
+    });
+    const status = await readBatchStatus({ runsRoot, id: store.id });
+    expect(status.loops[0].decision.step).toBe("Push the local commits.");
+  } finally {
+    await removePath(runsRoot);
   }
 });

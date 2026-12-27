@@ -645,6 +645,7 @@ export async function main(
     // (ADR 0183, ADR 0219).
     if (continuationChanges !== null) Object.assign(transcriptData, continuationChanges);
     const { writeTranscript, chooseSaveMode, onSessionAssigned, setStartupFileGuard } = transcript;
+    const { writeAtWorkerBoundary } = transcript;
     if (earlierStartupFileGuard) setStartupFileGuard(earlierStartupFileGuard);
     writeTranscriptOnForceExit = transcript.writeOnForceExit;
 
@@ -735,7 +736,9 @@ export async function main(
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a
           // parent crash. known-limit: a failed write only warns, as at exit, and runs that share
           // one transcript path have no write coordination.
-          ...(options.transcript ? { onSessionAssigned } : {}),
+          ...(options.transcript
+            ? { onSessionAssigned, onWorkerBoundary: writeAtWorkerBoundary }
+            : {}),
           signal: controller.signal,
           roles: transcriptData.roles,
           agents,

@@ -22,6 +22,7 @@ async function decisionView(runsRoot, batchId, loop) {
     state: "pending",
     reason: decision.reason,
     evidence: decision.evidence,
+    ...(decision.step === undefined ? {} : { step: decision.step }),
     options: decision.options.map((option) => option.key),
     recommended: decision.recommended,
     answer: null,

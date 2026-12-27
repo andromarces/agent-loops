@@ -128,6 +128,7 @@ async function decisionEntry({ runsRoot, batchId, batchState, view, issue }) {
     id,
     state: "pending",
     reason: cleanText(read.decision.reason),
+    step: cleanText(read.decision.step),
     options: options.map((option) => ({
       key: cleanText(option.key),
       label: cleanText(option.label),

@@ -28,6 +28,7 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
+import { INTERRUPTED_TURN_RULE } from "../../src/batch/worker.mjs";
 import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
@@ -50,6 +51,7 @@ import {
   waitForStatus,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
+import { HARD_KILL_CHILD, hardKillFiles, hardKillGh } from "./hard-kill-child.mjs";
 
 const lockHook = vi.hoisted(() => ({ current: null }));
 const pollSpan = vi.hoisted(() => ({ inPoll: false }));
@@ -4743,3 +4745,183 @@ test("an erased undeclared number still resumes into a head compare", async () =
     await cleanupRepo();
   }
 });
+
+// Requirement: a killed worker turn resumes only with its claim, keeps its pid on refusal, and notes the leftover work (issue #2665).
+test("a killed worker turn resumes only with its claim, and its note names the leftover work", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gone = await deadPid();
+  const held = childDouble({ hold: true });
+  const controller = new AbortController();
+  const reconcileLoop = async () => ({
+    status: "resume",
+    reason: null,
+    pr: null,
+    uncommitted: true,
+    uncommittedSource: "interrupted-turn",
+  });
+  const resume = (child, extra = {}) =>
+    runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        ...extra,
+      },
+    });
+  // A hard kill leaves a running checkpoint with the pid of the gone child.
+  const killed = (overrides = {}) =>
+    updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "running",
+      reason: null,
+      decision: null,
+      decisionAnswer: null,
+      pid: gone,
+      startTime: null,
+      ...overrides,
+    }));
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: held.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(held);
+    controller.abort();
+    await run;
+    const own = await readFile(claimFile, "utf8");
+    const attempts = (await readLoop(runsRoot, prepared.id, 1)).attempts;
+
+    await killed();
+    await writeFile(claimFile, JSON.stringify({ ...JSON.parse(own), batchId: "another-batch" }));
+    const refused = childDouble();
+    await resume(refused);
+    expect(refused.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "the claim is held by another batch",
+      pid: gone,
+      attempts,
+    });
+
+    // A second resume with the decision still pending writes no record.
+    const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+    const written = (await stat(checkpoint, { bigint: true })).mtimeNs;
+    await resume(refused);
+    expect(refused.calls).toHaveLength(0);
+    expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(written);
+
+    await killed();
+    await writeFile(claimFile, own);
+    const late = childDouble();
+    await resume(late, {
+      beforeKeptEditsAdmission: async () => {
+        await writeFile(claimFile, JSON.stringify({ ...JSON.parse(own), batchId: "late-batch" }));
+      },
+    });
+    expect(late.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      pid: gone,
+      attempts,
+    });
+
+    await killed();
+    await writeFile(claimFile, own);
+    const resumed = childDouble();
+    await resume(resumed);
+    expect(valueAfter(resumed.calls[0].args, "--worker-note")).toBe(INTERRUPTED_TURN_RULE);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+const endPid = (pid) => {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (err) {
+    if (err.code !== "ESRCH") throw err;
+  }
+};
+
+// Requirement: after a hard kill during a worker turn, resume continues and no edit is lost (issue #2665).
+// Processes: the kill needs a real supervisor, headless child, and worker process.
+test("a hard kill during a worker turn resumes with every edit and the local commit", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const dir = await mkdtemp(join(tmpdir(), "hard-kill-"));
+  const files = hardKillFiles(dir);
+  const preparedFile = join(dir, "prepared.json");
+  await writeFile(preparedFile, JSON.stringify(prepared));
+  const env = { HARD_KILL_DIR: dir, HARD_KILL_BASE: repo.base };
+  const supervisor = execa(
+    process.execPath,
+    [HARD_KILL_CHILD, "--supervisor", preparedFile, runsRoot],
+    { env: { ...env, HARD_KILL_PHASE: "kill" }, reject: false, stdio: "ignore" },
+  );
+  const pids = [supervisor.pid];
+  // A process can end with its parent, as on Windows, so a gone pid is not an error.
+  const kill = () => {
+    for (const pid of pids) if (pidAlive(pid)) endPid(pid);
+  };
+  try {
+    const ready = await pollUntil(
+      () => readFile(files.ready, "utf8").then(JSON.parse, () => undefined),
+      30_000,
+    );
+    const running = await readLoop(runsRoot, prepared.id, 1);
+    pids.push(running.pid, ready.pid);
+    // The supervisor dies first, so it sees no child end.
+    kill();
+    await within(supervisor, 10_000, "the killed supervisor");
+    await pollUntil(() => !pids.some(pidAlive) || undefined, 10_000);
+
+    const workTree = join(prepared.workTreeRoot, "issue-1");
+    const read = async () => ({
+      files: await Promise.all(
+        ["pushed.txt", "local.txt", "staged.txt", "untracked.txt"].map((name) =>
+          readFile(join(workTree, name), "base64"),
+        ),
+      ),
+      status: (await git(["status", "--porcelain", "--untracked-files=all"], workTree)).stdout,
+      staged: (await git(["diff", "--cached"], workTree)).stdout,
+      head: (await git(["rev-parse", "HEAD"], workTree)).stdout,
+    });
+    const before = await read();
+    expect(before.head).not.toBe(ready.pushed);
+
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: hardKillGh(dir),
+      deps: {
+        cliPath: HARD_KILL_CHILD,
+        notifier: noNotify,
+        installSignal: false,
+        env: { ...env, HARD_KILL_PHASE: "resume" },
+      },
+    });
+    expect(await readFile(files.prompt, "utf8")).toContain(INTERRUPTED_TURN_RULE);
+    expect(await read()).toEqual(before);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({ attempts: 2, pr: 1 });
+  } finally {
+    kill();
+    await removePath(dir);
+  }
+}, 120_000);

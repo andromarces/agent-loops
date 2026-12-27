@@ -55,6 +55,120 @@ export function recommendedOf(options) {
   return options.find((option) => option.recommended)?.key ?? options[0]?.key ?? null;
 }
 
+// The manual step before `resume` for each stop of reconciliation and work tree verification. A
+// reason with no entry needs no step (ADR 0370).
+const RESUME_STEPS = [
+  [
+    /^the recorded work tree (is missing|identity changed)$/,
+    ({ path }) => `Move the recorded work tree back to ${path}. If it was deleted, answer abandon.`,
+  ],
+  [/^the work tree read failed/, ({ path }) => `Repair the named Git read in ${path}.`],
+  [
+    /^the recorded head is not checked out$/,
+    ({ path, detachedHead }) => `Check out commit ${detachedHead} in ${path}.`,
+  ],
+  [
+    /^(the recorded branch is not checked out|another branch is checked out)/,
+    ({ path, branch, detachedHead }) =>
+      detachedHead === null
+        ? `End any rebase in ${path}. Then check out ${branch}.`
+        : `Check out commit ${detachedHead} in ${path}.`,
+  ],
+  [/^the work tree status could not be read$/, ({ path }) => `Repair \`git status\` in ${path}.`],
+  [
+    /^the work tree (is not clean|holds uncommitted changes)$/,
+    // A push moves the head of a pull request item, which its frozen head then refuses.
+    ({ path, branch, pullItem }) =>
+      pullItem
+        ? `Move the uncommitted changes out of ${path}.`
+        : `Commit the changes in ${path} and push ${branch}, or move the changes out.`,
+  ],
+  [
+    /does not descend from the base commit/,
+    ({ branch, base }) => `Check out a commit of ${branch} that descends from ${base}.`,
+  ],
+  [
+    /does not descend from the recorded pull request head$/,
+    ({ branch, head }) => `Check out a commit of ${branch} that descends from ${head}.`,
+  ],
+  [
+    /does not descend from the last head/,
+    ({ branch }) =>
+      `Check out a commit of ${branch} that descends from the last head in the transcript.`,
+  ],
+  [
+    /^(the ancestry of the work tree head|the local commit count) could not be read$/,
+    ({ path }) => `Fetch the missing commits, so Git can read the history in ${path}.`,
+  ],
+  [
+    /^the local head differs from the head of pull request/,
+    ({ path }) => `Check out the head of that pull request in ${path}.`,
+  ],
+  [
+    /^the remote branch could not be read$/,
+    ({ branch }) => `Restore access to origin, so a fetch of ${branch} succeeds.`,
+  ],
+  [
+    /^the remote branch head differs/,
+    ({ branch, pullItem }) =>
+      pullItem
+        ? `Merge origin/${branch} into the local branch, so it holds the remote head.`
+        : `Merge origin/${branch} into the local branch if they diverged. Then push it.`,
+  ],
+  [/^the remote branch is absent/, ({ branch }) => `Push ${branch} to origin again.`],
+  [
+    /^the (read of pull request|pull request list read|issue read)/,
+    () => "Restore GitHub access for gh, so that read succeeds.",
+  ],
+  [
+    /^the transcript (declares|records)/,
+    ({ branch }) => `Restore GitHub access, so the read of ${branch} finds that pull request.`,
+  ],
+  [
+    /(is merged with another head|^the merged pull request head lacks a local commit)$/,
+    ({ branch }) =>
+      `Move the commits that the merged head lacks to another branch. Then reset ${branch}.`,
+  ],
+  [/is closed without a merge$/, () => "Reopen that pull request."],
+  [
+    /head moved: the frozen head is/,
+    () => "Set the pull request head back to the frozen head, or answer abandon.",
+  ],
+  [
+    /names another head$/,
+    ({ branch }) => `Push ${branch}, so the pull request head equals the local head.`,
+  ],
+  [
+    /targets another base branch$/,
+    () => "Change that pull request to the base branch of the batch.",
+  ],
+  [/comes from a fork$/, () => "Close the open pull request of the fork."],
+  [
+    /^more than one open pull request/,
+    ({ branch }) => `Close all but one open pull request of ${branch}.`,
+  ],
+  [
+    /^the issue is closed by pull request/,
+    () => "Remove the link of that pull request to the issue, or answer abandon.",
+  ],
+  [/^the issue is closed and no pull request/, () => "Reopen the issue."],
+];
+
+/** The manual step that `resume` needs first for `reason` on `loop`, or null. */
+export function resumeStepOf(reason, loop = null) {
+  const entry = RESUME_STEPS.find(([pattern]) => pattern.test(String(reason)));
+  if (entry === undefined) return null;
+  const workTree = loop?.workTree ?? {};
+  return entry[1]({
+    path: workTree.path ?? "the work tree",
+    branch: workTree.branch ?? loop?.branch ?? "the loop branch",
+    base: workTree.base ?? "the recorded base commit",
+    head: loop?.head ?? "the recorded pull request head",
+    detachedHead: workTree.detached === true ? workTree.head : null,
+    pullItem: loop?.kind === "pr",
+  });
+}
+
 const nonEmpty = (value) => typeof value === "string" && value.trim() !== "";
 const ITEM_KEY = /^(?:pr|task)-[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const isItemKey = (value) => (Number.isInteger(value) && value >= 1) || ITEM_KEY.test(value);
@@ -80,6 +194,7 @@ function decisionProblem(value, id, batchId) {
   if (value.evidence !== null && typeof value.evidence !== "string") {
     return "the decision has unreadable evidence";
   }
+  if (value.step !== undefined && !nonEmpty(value.step)) return "the decision has unreadable step";
   if (!Array.isArray(value.options) || value.options.length < 2) {
     return "the decision lists fewer than two options";
   }
@@ -154,6 +269,7 @@ export async function createDecision({
   attempt,
   reason,
   evidence = null,
+  step = null,
   options = DECISION_OPTIONS,
   recommended = RECOMMENDED_OPTION,
 }) {
@@ -164,6 +280,7 @@ export async function createDecision({
     attempt,
     reason,
     evidence,
+    ...(step === null ? {} : { step }),
     options,
     recommended,
     createdAt: new Date().toISOString(),
@@ -383,6 +500,7 @@ export function createOwnerDecisions({
           attempt,
           reason,
           evidence,
+          step: resumeStepOf(reason, current),
           options,
           recommended,
         });
@@ -417,10 +535,12 @@ export function createOwnerDecisions({
       logInfo(`issue ${issue}: decision ${decisionId} created (${reason})`);
       const read = await readDecision(runsRoot, batchId, decisionId);
       const decision = read?.ok ? read.decision : null;
+      // The step comes last: the notifier cuts a long text, and the answer command must stay whole.
+      const before = decision?.step ? `\nBefore resume: ${decision.step}` : "";
       await notify({
         kind: "decision",
         title: "Batch decision needed",
-        text: `Batch ${batchId} issue ${issue} needs a decision: ${reason}. Options: ${optionKeysOf(decision)}. Recommended: ${recommendedOf(decision?.options ?? options)}. Answer: agent-loop batch answer --batch ${batchId} --decision ${decisionId} --option <key>`,
+        text: `Batch ${batchId} issue ${issue} needs a decision: ${reason}. Options: ${optionKeysOf(decision)}. Recommended: ${recommendedOf(decision?.options ?? options)}. Answer: agent-loop batch answer --batch ${batchId} --decision ${decisionId} --option <key>${before}`,
       });
     }
     return created;

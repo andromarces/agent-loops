@@ -175,9 +175,16 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
     );
   };
 
+  // A worker turn boundary. Only a transcript outside the work tree takes a write here, so no
+  // mutation check or reviewed state sees one (ADR 0027, ADR 0370).
+  const writeAtWorkerBoundary = async () => {
+    if (saveMode === "file") await writeTranscript();
+  };
+
   return {
     data: transcriptData,
     writeTranscript,
+    writeAtWorkerBoundary,
     writeOnForceExit,
     chooseSaveMode,
     onSessionAssigned,

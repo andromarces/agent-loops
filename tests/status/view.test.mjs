@@ -380,3 +380,21 @@ test("row counts hold for characters that the width table takes as narrow", () =
     expect(rows).toBeLessThanOrEqual(10);
   }
 });
+
+// Requirement: the loop screen names the manual step of a pending decision (issue #2665).
+test("a loop screen shows the step before resume", () => {
+  const target = loop(7, "needs-owner", {
+    decision: {
+      id: "d1",
+      state: "pending",
+      reason: "the work tree is not clean",
+      step: "Move the uncommitted changes out of the work tree.",
+      options: [{ key: "resume", label: "Resume the loop" }],
+      recommended: "resume",
+    },
+  });
+  const text = lines(loopScreen(batch("b1", "waiting", [target]), target, 80), {
+    columns: 80,
+  }).join("\n");
+  expect(text).toContain("Before resume: Move the uncommitted changes out of the work tree.");
+});

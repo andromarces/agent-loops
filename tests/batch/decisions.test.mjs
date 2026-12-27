@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -9,10 +9,13 @@ import {
   UNVERIFIED_STEPS_OPTIONS,
   answerDecision,
   createDecision,
+  createOwnerDecisions,
+  resumeStepOf,
   newDecisionId,
   readAnswer,
   readDecision,
 } from "../../src/batch/decisions.mjs";
+import { notificationInvocation } from "../../src/batch/notifier.mjs";
 import {
   acquireClaim,
   batchPaths,
@@ -488,6 +491,138 @@ test("a skip answer skips the loop and releases its claim", async () => {
     });
     await expect(stat(batchPaths(root).claim(REPO_KEY, 1))).rejects.toMatchObject({
       code: "ENOENT",
+    });
+  } finally {
+    await removePath(root);
+  }
+});
+
+const WORK_TREE = { path: "/work/root/issue-1", branch: "batch/b1/1", base: "a".repeat(40) };
+
+// Requirement: a decision whose resume needs a manual step first names that step (issue #2665).
+test.each([
+  "the recorded work tree is missing",
+  "the recorded work tree identity changed",
+  "the recorded branch is not checked out",
+  "the recorded head is not checked out",
+  "another branch is checked out in the work tree",
+  "the work tree read failed: git rev-parse HEAD exit 128",
+  "the work tree status could not be read",
+  "the work tree is not clean",
+  "the work tree holds uncommitted changes",
+  "the work tree head does not descend from the base commit recorded at work-tree creation",
+  "the work tree head does not descend from the recorded pull request head",
+  "the work tree head does not descend from the last head that the loop recorded",
+  "the ancestry of the work tree head could not be read",
+  "the local commit count could not be read",
+  "the local head differs from the head of pull request 5",
+  "the remote branch could not be read",
+  "the remote branch head differs from the local head",
+  "the remote branch is absent and the pull request read finds pull requests 5, 6",
+  "the read of pull request 5 failed: no reply",
+  "the read of pull request 5 returned unreadable JSON",
+  "the pull request list read failed: no reply",
+  "the issue read named no state",
+  "pull request 5 is merged with another head",
+  "pull request 5 is closed without a merge",
+  "pull request 5 head moved: the frozen head is a, the current head is b",
+  "pull request 5 names another head",
+  "pull request 5 targets another base branch",
+  "the pull request comes from a fork",
+  "more than one open pull request names the branch",
+  "the transcript declares pull request 5, and the read does not find it",
+  "the transcript records undeclared pull request 5, and the read does not find it",
+  "the issue is closed by pull request 9 of another branch",
+  "the issue is closed and no pull request of this branch is merged",
+  "the merged pull request head lacks a local commit",
+])("the step for %s is one sentence set of 25 words or fewer", (reason) => {
+  const step = resumeStepOf(reason, { workTree: WORK_TREE, branch: WORK_TREE.branch });
+  for (const sentence of step.split(". ")) {
+    expect(sentence.split(" ").length).toBeLessThanOrEqual(25);
+  }
+});
+
+// Requirement: a decision with no manual step carries none, so its record and notification stay as before (issue #2665).
+test.each([
+  ["the work tree is not clean", true],
+  ["pr-head-unresolved", false],
+])("a stored decision and its notification for %s", async (reason, stepped) => {
+  const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
+  const sent = [];
+  try {
+    await createBatchStore(root, manifest(BATCH, [1]), [{ ...loop(1), workTree: WORK_TREE }]);
+    const owner = createOwnerDecisions({
+      runsRoot: root,
+      batchId: BATCH,
+      repoKey: REPO_KEY,
+      pending: new Set(),
+      changeLoop: (issue, patch) =>
+        updateLoop(root, BATCH, issue, (current) => ({ ...current, ...patch })),
+      notify: async (event) => sent.push(event.text),
+      loopOf: () => undefined,
+    });
+    await owner.markNeedsOwner(1, reason, { evidence: reason });
+    const stored = await readLoop(root, BATCH, 1);
+    const { decision } = await readDecision(root, BATCH, stored.decision);
+    expect(decision.reason).toBe(reason);
+    expect("step" in decision).toBe(stepped);
+    expect(sent[0].endsWith(`--option <key>\nBefore resume: ${decision.step}`)).toBe(stepped);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Requirement: a long step never cuts the answer command out of the bounded notification text (issue #2665).
+test("a long step leaves the answer command in the notification", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
+  const sent = [];
+  try {
+    const workTree = { ...WORK_TREE, path: `/work/${"long".repeat(150)}` };
+    await createBatchStore(root, manifest(BATCH, [1]), [{ ...loop(1), workTree }]);
+    const owner = createOwnerDecisions({
+      runsRoot: root,
+      batchId: BATCH,
+      repoKey: REPO_KEY,
+      pending: new Set(),
+      changeLoop: (issue, patch) =>
+        updateLoop(root, BATCH, issue, (current) => ({ ...current, ...patch })),
+      notify: async (event) => sent.push(notificationInvocation(event, "darwin").args[2]),
+      loopOf: () => undefined,
+    });
+    await owner.markNeedsOwner(1, "the work tree is not clean");
+    const { decision: id } = await readLoop(root, BATCH, 1);
+    expect(sent[0]).toContain(`--decision ${id} --option <key>`);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Requirement: the step of a pull request item never asks for a push that its frozen head refuses (issue #2665).
+test.each(["the work tree is not clean", "the remote branch head differs from the local head"])(
+  "the step of a pull request item for %s asks for no push",
+  (reason) => {
+    const step = resumeStepOf(reason, { kind: "pr", workTree: WORK_TREE });
+    expect(step).not.toMatch(/push/i);
+  },
+);
+
+// Requirement: a detached pull request item is told to check out its recorded commit, not a branch (issue #2665).
+test("the step of a detached item names the recorded commit", () => {
+  const workTree = { ...WORK_TREE, detached: true, head: "b".repeat(40) };
+  const step = resumeStepOf("another branch is checked out in the work tree", { workTree });
+  expect(step).toBe(`Check out commit ${workTree.head} in ${workTree.path}.`);
+});
+
+// Requirement: a stored step that is not text makes the decision unreadable, like every other field (issue #2665).
+test("a decision with a non-text step is refused", async () => {
+  const { root, first } = await storeFor();
+  try {
+    const file = batchPaths(root).decision(BATCH, first);
+    const record = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...record, step: 5 }));
+    expect(await readDecision(root, BATCH, first)).toEqual({
+      ok: false,
+      reason: "the decision has unreadable step",
     });
   } finally {
     await removePath(root);

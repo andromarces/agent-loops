@@ -2417,9 +2417,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     const recordedPr = decision.pr ?? loop.pr;
     const workerNote = uncommittedWorkerNote(decision);
-    // Only a dirty resume that the kept-edits exception allows needs the claim proof. A clean
-    // fallback needs no claim proof (ADR 0299 decision 6).
-    if (decision.uncommittedSource === "worker-refusal") {
+    // Only a resume that a kept-edits exception allows needs the claim proof. A clean fallback
+    // needs no claim proof (ADR 0299 decision 6, ADR 0370).
+    const keptEdits = ["worker-refusal", "interrupted-turn"].includes(decision.uncommittedSource);
+    if (keptEdits) {
       const claimReason = await keptEditsClaimReason(issue);
       if (claimReason !== null) {
         await markNeedsOwner(issue, claimReason, {
@@ -2434,8 +2435,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       remainingSteps,
       pr: recordedPr,
       prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
-      pid: null,
-      startTime: null,
+      // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
+      ...(decision.uncommittedSource === "interrupted-turn" ? {} : { pid: null, startTime: null }),
     });
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
@@ -2452,7 +2453,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(workerNote === null ? {} : { workerNote }),
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
-        ...(decision.uncommittedSource === "worker-refusal" ? { keptEditsClaim: true } : {}),
+        ...(keptEdits ? { keptEditsClaim: true } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
