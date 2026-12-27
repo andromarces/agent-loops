@@ -80,6 +80,7 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2735](https://github.com/andromarces/agent-loops/pull/2735)
 - [Issue #2713: Support Muse Code (muse CLI) as a parent harness, worker, and reviewer](https://github.com/andromarces/agent-loops/issues/2713)
 - [ADR 0002: Harness-neutral orchestrator instructions with thin entry points](0002-harness-neutral-orchestrator-instructions.md) (partially superseded)
 - [ADR 0005: User-scope harness integrations only](0005-user-scope-integrations.md) (partially superseded)
