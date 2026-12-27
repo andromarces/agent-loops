@@ -21,7 +21,7 @@ With that id, the longest item key, and a 16-digit attempt count, the final deci
 That final name stays below the 255-byte file name limit.
 `createExclusive` in `src/batch/store.mjs` named its temp file `${file}.${process.pid}.${randomUUID()}.tmp`.
 The temp name added the full target name plus process id and UUID bytes, so it passed the limit.
-On macOS `createDecision` then failed with `ENAMETOOLONG`, and the owner could not answer the stopped loop.
+On macOS `createDecision` then failed with `ENAMETOOLONG`, and the owner had no way to answer the stopped loop.
 
 ## Decision
 
@@ -53,6 +53,7 @@ Andro Marces
 ## Links
 
 - [Issue #2687](https://github.com/andromarces/agent-loops/issues/2687)
+- [Pull Request #2701](https://github.com/andromarces/agent-loops/pull/2701)
 - [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md)
 - [ADR 0370: Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md)
 - [Implementation: batch store](../src/batch/store.mjs)
