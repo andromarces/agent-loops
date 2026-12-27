@@ -1490,6 +1490,7 @@ test("the slot text drops a whole user name at the start of a script", () => {
       [" /Users/jane Doe/x", " ~/x"],
       // An option and an assignment are no part of a name.
       ["/Users/bob --version", "~ --version"],
+      ["/Users/jane $x/y", "~ $x/y"],
       ["/Users/jane Doe/x?a=m1", "~/x?a=..."],
       ["/Users/jane  Doe/x", "~/x"],
       ["C:\\Users\\jane Doe\\x", "~\\x"],
@@ -1518,18 +1519,28 @@ test("the slot text drops a whole user name at the start of a script", () => {
 test("the slot text drops a PowerShell value up to the end of its statement", () => {
   const values = [
     ...[
-      ['"m1" + "m2"', "; npm test"],
-      ['"m1" -f "m2"', "; npm test"],
-      ['"m1" -replace "1","m2"', "; npm test"],
-      ['"m1", "m2"', "; npm test"],
-      ["Get-Secret m1", "; npm test"],
-      ['"m1" | foo "m2"', "; npm test"],
-      ['"m1" | & foo "m2"', "; npm test"],
-      ['"m1" 2>&1 + "m2"', "; npm test"],
-      ['"m1" +\n"m2"', "; npm test"],
-      ['"m1" -f\n"m2"', "; npm test"],
-      ['"m1"\n| foo "m2"', "; npm test"],
-    ].map(([value]) => [`${value}; npm test`, "; npm test"]),
+      '"m1" + "m2"',
+      '"m1" -f "m2"',
+      '"m1" -replace "1","m2"',
+      '"m1", "m2"',
+      "Get-Secret m1",
+      '"m1" | foo "m2"',
+      '"m1" | & foo "m2"',
+      '"m1" 2>&1 + "m2"',
+      // An operator at the end of a line continues the statement.
+      ...[..."+-*/%,.|<>=?:!"].map((operator) => `"m1" ${operator}\n"m2"`),
+      '"m1" ??\n"m2"',
+      '$x ?\n"m1" :\n"m2"',
+      "[X]::\nm2",
+      '"m1" -f\n"m2"',
+      '"m1"-eq\n"m2"',
+      '"m 1"-replace\n"m2"',
+      '$x-f\n"m2"',
+      // A pipe on a later line continues it too, after comments.
+      '"m1"\n| foo "m2"',
+      '"m1" # n\n| foo "m2"',
+      '"m1"\n# n\n<# n #>\n| foo "m2"',
+    ].map((value) => [`${value}; npm test`, "; npm test"]),
     // What ends a statement stays, with the space before it.
     ...[" ; x", " && x", " || x", " & x", " # x", " "].map((rest) => [`"m1"${rest}`, rest]),
     ['"m1"\nnpm test', " npm test"],
@@ -1551,6 +1562,12 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
     [`pwsh -c '$env:A = "m1" <# n #> + "m2"; x'`, null, "pwsh -c '$env:A = ..."],
     // A `set` inside the statement still takes the words after the script.
     ["bash", ["-c", `pwsh -c '$env:A="m1" | set B=m2'`, "m3"], `bash -c "pwsh -c '$env:A=..."`],
+    // A later-word cut inside the statement still takes them too.
+    [
+      "bash",
+      ["-c", `pwsh -c '$env:A="x" + (pwsh -c $env:B= "m2")'`, "m3"],
+      `bash -c "pwsh -c '$env:A=..."`,
+    ],
     // No env form, or no PowerShell script.
     ["pwsh -c 'A=m1 npm test'", null, "pwsh -c 'A=... npm test'"],
     ["bash -c '$env:A=m1 npm test'", null, "bash -c '$env:A=... npm test'"],
