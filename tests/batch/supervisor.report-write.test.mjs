@@ -714,6 +714,7 @@ test("a set-task in the final control poll drops the reviewer fallback continuat
     expect(replaced.length).toBeGreaterThan(0);
     for (const state of replaced) expect(state.stoppedContinuation ?? null).toBeNull();
     // Only the replacement task can start a child, and it uses the primary reviewer.
+    expect(second.calls).toHaveLength(1);
     for (const call of second.calls) expect(valueAfter(call.args, "--reviewer")).toBe("agy");
   } finally {
     await removePath(workTreeRoot);

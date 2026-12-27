@@ -19,7 +19,7 @@ This ADR also partially supersedes [ADR 0370: Resume a killed batch loop with a 
 
 This ADR also partially supersedes [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md).
 
-- Replaced: decision 2's rule that an answer to another decision never skips the stop, for a held-session stop or a claim stop that followed an answer to this decision.
+- Replaced: decision 2's rule that an answer to another decision never skips the stop. The replacement covers only a held-session stop or a claim stop after an answer to this decision.
 - In force: every other decision. The clean and pushed gate still runs.
 
 ## Date
@@ -45,22 +45,24 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
    - An interrupted worker turn keeps its recorded pid, as ADR 0370 requires.
    - The stop spends no attempt and starts no child.
    - The step of a failed check names the transcript or the process list by its evidence.
-4. **Stop and cancel.** A stop or cancel during the check keeps its own outcome.
+4. **Stop and cancel.** A stop or cancel during the check keeps its own outcome. A cancel during the admission claim read also starts no child.
 5. **Worker-refusal fallback.** A worker-refusal fallback resume runs the claim check in `continueLoop` and at `startChild` admission.
    - The transcript records the refusal, so the check needs no new checkpoint state.
    - The no-route fallback and the reviewer fallback keep their current claim behavior.
-6. **Kept continuation.** A held or claim stop stores the approved reviewer fallback or main-work-tree answer for that attempt.
+6. **Kept continuation.** `continueLoop` stores the approved reviewer fallback or main-work-tree answer in the checkpoint before the launch.
    - The checkpoint field `stoppedContinuation` holds two booleans and no reviewer or answer text.
-   - A later resume uses that stored continuation after the answer. The refusal checks and the clean and pushed gate run again.
-   - A stored reviewer refusal with no such stop keeps its `failed` result.
-   - The selection checkpoint and a task replacement clear it.
+   - A held stop, a claim stop, or a cancel before the spawn keeps the field. A later resume uses it.
+   - The refusal checks and the clean and pushed gate run again.
+   - A stored reviewer refusal without the field keeps its `failed` result.
+   - The selection checkpoint clears the field. A stop before the spawn restores it.
+   - A task replacement clears the field, also in the final control poll.
 
 ## Consequences
 
 - A killed orchestrator, reviewer, or worker turn resumes only after the held session ends.
 - A clean worker-refusal fallback cannot resume without the batch claim.
 - A claim stop of a worker-refusal resume recommends `abandon`, because no manual step gives the claim back.
-- A held or claim stop keeps the approved reviewer-fallback or main-work-tree continuation for the next resume.
+- A held stop, a claim stop, or a cancel keeps the approved reviewer-fallback or main-work-tree continuation for the next resume.
 
 ## Alternatives
 
@@ -81,5 +83,5 @@ Andro Marces
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md)
 - [ADR 0370: Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md)
 - Implementation: `heldSessionStop` and `continueLoop` in `src/batch/supervisor.mjs`, `startChild` and `launchWorkTree` in `src/batch/launch.mjs`
-- Tests: `tests/batch/supervisor.recovery.test.mjs`, `tests/batch/supervisor.outcomes.test.mjs`, `tests/batch/decisions.test.mjs`
+- Tests: `tests/batch/supervisor.recovery.test.mjs`, `tests/batch/supervisor.outcomes.test.mjs`, `tests/batch/decisions.test.mjs`, `tests/batch/controls.test.mjs`, `tests/batch/supervisor.report-write.test.mjs`
 - [ADR Index](README.md)
