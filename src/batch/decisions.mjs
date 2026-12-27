@@ -650,8 +650,17 @@ export function createOwnerDecisions({
    * id. A malformed decision file keeps the loop pending with the refusal as its reason. Returns
    * whether this call created the decision.
    */
-  const markNeedsOwner = async (issue, reason, { evidence = null, extra = {} } = {}) => {
+  const markNeedsOwner = async (
+    issue,
+    reason,
+    { evidence = null, extra = {}, preserveStopped = false } = {},
+  ) => {
     const current = await readLoop(runsRoot, batchId, issue);
+    // A stored stop needs no decision. The locked write below still decides a later stop.
+    if (preserveStopped && current?.status === "stopped") {
+      await changeLoop(issue, {}, { preserveStopped });
+      return false;
+    }
     const attempt = Number.isInteger(current?.attempts) ? current.attempts : 0;
     let decisionId = null;
     let created = false;
@@ -684,13 +693,18 @@ export function createOwnerDecisions({
       if (existingAtId !== null && !existingAtId.ok) {
         const refusal = `the decision file is unreadable: ${existingAtId.reason}`;
         logWarn(`issue ${issue}: ${refusal}`);
-        await changeLoop(issue, {
-          status: "needs-owner",
-          reason: refusal,
-          skipReason: null,
-          decision: idForState,
-          ...extra,
-        });
+        await changeLoop(
+          issue,
+          {
+            status: "needs-owner",
+            reason: refusal,
+            skipReason: null,
+            decision: idForState,
+            ...extra,
+          },
+          { preserveStopped },
+        );
+        if (preserveStopped && loopOf(issue)?.status === "stopped") return false;
         pending.add(issue);
         return false;
       }
@@ -725,13 +739,18 @@ export function createOwnerDecisions({
         if (result.decision === null) {
           const refusal = `the decision file is unreadable: ${result.error ?? idForState}`;
           logWarn(`issue ${issue}: ${refusal}`);
-          await changeLoop(issue, {
-            status: "needs-owner",
-            reason: refusal,
-            skipReason: null,
-            decision: idForState,
-            ...extra,
-          });
+          await changeLoop(
+            issue,
+            {
+              status: "needs-owner",
+              reason: refusal,
+              skipReason: null,
+              decision: idForState,
+              ...extra,
+            },
+            { preserveStopped },
+          );
+          if (preserveStopped && loopOf(issue)?.status === "stopped") return false;
           pending.add(issue);
           return false;
         }
@@ -740,14 +759,19 @@ export function createOwnerDecisions({
       }
     }
     // A recorded live process keeps its pid and stamp, so a later resume re-checks it first.
-    await changeLoop(issue, {
-      status: "needs-owner",
-      reason,
-      skipReason: null,
-      decision: decisionId,
-      ...(created ? { decisionAnswer: null } : {}),
-      ...extra,
-    });
+    await changeLoop(
+      issue,
+      {
+        status: "needs-owner",
+        reason,
+        skipReason: null,
+        decision: decisionId,
+        ...(created ? { decisionAnswer: null } : {}),
+        ...extra,
+      },
+      { preserveStopped },
+    );
+    if (preserveStopped && loopOf(issue)?.status === "stopped") return false;
     pending.add(issue);
     if (created) {
       logInfo(`issue ${issue}: decision ${decisionId} created (${reason})`);
