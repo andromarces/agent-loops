@@ -1540,11 +1540,26 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
       '"m1"\n| foo "m2"',
       '"m1" # n\n| foo "m2"',
       '"m1"\n# n\n<# n #>\n| foo "m2"',
+      // Each start of an expression, and a list in a command.
+      ...["1", ".5", "-not $x", "!$x", "+1", ',"m1"', '@"\nm1\n"@'].map(
+        (start) => `${start} -and\n"m2"`,
+      ),
+      "Get-Content m1,\nm2",
+      '"m1" | foo m2,\nm3',
+      // A here-string with an odd count of quotes.
+      '@"\nm1 "m2 m3\n"@ -join "m4"',
+      '"m1",@"\nm2 "m3 m4\r\n"@',
     ].map((value) => [`${value}; npm test`, "; npm test"]),
     // What ends a statement stays, with the space before it.
     ...[" ; x", " && x", " || x", " & x", " # x", " "].map((rest) => [`"m1"${rest}`, rest]),
     ['"m1"\nnpm test', " npm test"],
     ["get-x\nnpm test", " npm test"],
+    // An argument of a command, or a file name after a redirect, is no operator.
+    ["Get-Content m1 -Raw\nnpm test", " npm test"],
+    ["Get-Content m1/\nnpm test", " npm test"],
+    ['"m1" | foo -Raw\nnpm test', " npm test"],
+    ['"m1" > out-file\nnpm test', " npm test"],
+    ["Get-Content m1 -Raw # n\nnpm test", " # n npm test"],
     ['"m1"\n# n\nnpm test', " # n npm test"],
     ['"m1"\n|| x', " || x"],
   ];
@@ -1568,6 +1583,10 @@ test("the slot text drops a PowerShell value up to the end of its statement", ()
       ["-c", `pwsh -c '$env:A="x" + (pwsh -c $env:B= "m2")'`, "m3"],
       `bash -c "pwsh -c '$env:A=..."`,
     ],
+    // Single quotes, and a here-string with no closing line.
+    ["pwsh", ["-c", "$env:A = 'm1' +\n'm2'; x"], 'pwsh -c "$env:A = ...; x"'],
+    ["pwsh", ["-c", "$env:A = @'\nit's m1\n'@; x"], 'pwsh -c "$env:A = ...; x"'],
+    ["pwsh", ["-c", '$env:A = @"\nm1 "m2 m3'], 'pwsh -c "$env:A = ..."'],
     // No env form, or no PowerShell script.
     ["pwsh -c 'A=m1 npm test'", null, "pwsh -c 'A=... npm test'"],
     ["bash -c '$env:A=m1 npm test'", null, "bash -c '$env:A=... npm test'"],
@@ -1586,6 +1605,12 @@ test("the slot text reads a shell name directly after a character of shell synta
       `echo ${char}pwsh -Command '$env:A=...`,
     ]),
     ["tool --shell=pwsh -c '$env:A=' 'm1'", null, "tool --shell=pwsh -c '$env:A=..."],
+    // An earlier quoted flag hides no cut.
+    ...[..."`<>){="].map((char) => [
+      `bash "-c" "# don't run"; x ${char}pwsh -c '$env:A=' 'm1'`,
+      null,
+      `bash "-c" "# don't run"; x ${char}pwsh -c '$env:A=...`,
+    ]),
     // The script stays quoted text for a value end.
     ["tool --shell=bash -c 'A=m1 m2'", null, "tool --shell=bash -c 'A=...'"],
     ...["`", "<", ">", ")", "{", "="].map((char) => [

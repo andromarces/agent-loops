@@ -60,9 +60,14 @@ const SPACE = /\s+/y;
 const GAP = /[^\S\r\n]*/y;
 // A pipe or a redirect inside a PowerShell statement, with the `&` that can follow it.
 const STATEMENT_STEP = /[|<>](?:\s*&)?/y;
-// An operator that ends a line, so the next line continues it. The name of a command is none.
-const OPERATOR_END =
-  /(?:[-+*/%,.|<>=?:!]|(?:["')\]}]|(?:^|\s)(?:[^\sA-Za-z]\S*)?)-[A-Za-z]{1,20})$/;
+// The start of an expression. Another value is a command.
+const EXPRESSION_START = /^(?:["'$[@+!,\d-]|\.\d)/;
+// What ends a line so that the next line continues it. A command takes a word such as `-Raw` or
+// `src/` as an argument, so only a list, a pipe, or a redirect continues it.
+const EXPRESSION_OPEN = /(?:[-+*/%,.|<>=?:!]|-[A-Za-z]{1,20})$/;
+const COMMAND_OPEN = /[,|<>]$/;
+// The start of a PowerShell here-string, which ends at its quote and `@` at the start of a line.
+const HERE_STRING = /@["'][^\S\r\n]*[\r\n]/y;
 // A pipe that continues the statement after white space and at most 20 comments. A pipe after more
 // than 200 characters of a comment is not in the stored text.
 const NEXT_PIPE = /\s*(?:(?:#[^\r\n]{0,200}[\r\n]|<#(?:[^#]|#(?!>)){0,200}#>)\s*){0,20}(?=\|)/y;
@@ -254,13 +259,18 @@ const closesScript = (text, at, script) =>
 
 // The end of an unquoted value: the first space or operator outside quotes, or the quote that closes
 // the script. It is the end of the text when an escape, an expansion, a bracket, or an open quote
-// puts that end in doubt.
-function wordEnd(text, from, script) {
+// puts that end in doubt. `hereStrings` is true for a word of a PowerShell statement.
+function wordEnd(text, from, script, hereStrings = false) {
   for (let i = from; i < text.length; i++) {
     const char = text[i];
     if (/[\s;&|<>)]/.test(char)) return i;
     if (closesScript(text, i, script)) return i;
-    if (char === '"' || char === "'") {
+    HERE_STRING.lastIndex = i;
+    if (hereStrings && HERE_STRING.test(text)) {
+      const close = text.indexOf(`\n${text[i + 1]}@`, i);
+      if (close < 0) break;
+      i = close + 2;
+    } else if (char === '"' || char === "'") {
       const close = text.indexOf(char, i + 1);
       if (close < 0 || /[\\^`]/.test(text[close - 1])) break;
       if (/\$\(|`/.test(text.slice(i + 1, close))) break;
@@ -274,15 +284,17 @@ function wordEnd(text, from, script) {
   return text.length;
 }
 
-// The end of the PowerShell statement whose value runs from `from` to `end`. White space and a
-// comment before that end stay in the text. It is the end of the text when the end is in doubt.
-function statementEnd(text, from, end, script) {
-  let stop = end;
+// The end of the PowerShell statement whose value starts at `from`. White space and a comment before
+// that end stay in the text. It is the end of the text when the end is in doubt.
+function statementEnd(text, from, script) {
+  let command = !EXPRESSION_START.test(text.slice(from, from + 2));
+  let stop = wordEnd(text, from, script, true);
   while (stop > from) {
     GAP.lastIndex = stop;
     GAP.test(text);
     let at = GAP.lastIndex;
-    const open = OPERATOR_END.test(text.slice(Math.max(from, stop - PREFIX_CHARS), stop));
+    const line = text.slice(Math.max(from, stop - PREFIX_CHARS), stop);
+    const open = (command ? COMMAND_OPEN : EXPRESSION_OPEN).test(line);
     if (!open && /[\r\n#]/.test(text[at] ?? "")) {
       NEXT_PIPE.lastIndex = at;
       if (!NEXT_PIPE.test(text)) return stop;
@@ -295,7 +307,10 @@ function statementEnd(text, from, end, script) {
     if (/[;)}&]/.test(text[at]) || text.startsWith("||", at)) return stop;
     if (closesScript(text, at, script)) return stop;
     STATEMENT_STEP.lastIndex = at;
-    stop = STATEMENT_STEP.test(text) ? STATEMENT_STEP.lastIndex : wordEnd(text, at, script);
+    // A command follows a pipe, and a file name follows a redirect.
+    const step = STATEMENT_STEP.test(text);
+    command ||= step;
+    stop = step ? STATEMENT_STEP.lastIndex : wordEnd(text, at, script, true);
   }
   return stop;
 }
@@ -312,11 +327,12 @@ function setEnd(text, from) {
 }
 
 // Keeps the name of each `ASSIGNMENT` match and drops its value. A `raw` text is a vector argument
-// that is no script: no shell reads it, so an unquoted value runs to its end. `openSet` is true when
-// a `set` value reaches the end of the text. The words after it then belong to the value too.
-// `powerShell` is true for a vector argument that is a PowerShell script. `cut` is true when a value
-// in a later script word drops all that follows its `=`. An earlier value that already drops to the
-// end of that script gives no `cut`.
+// that is no script: no shell reads it, so an unquoted value runs to its end. `powerShell` is true
+// for a vector argument that is a PowerShell script.
+//
+// `openSet` is true when a `set` value reaches the end of the text. The words after it then belong to
+// the value too. `cut` is true when a value in a later script word drops all that follows its `=`. An
+// earlier value that already drops to the end of that script gives no `cut`.
 function dropAssignedValues(text, raw, powerShell) {
   const quotes = shellQuotes(text);
   const { open, script, joins } = quotes;
@@ -324,7 +340,12 @@ function dropAssignedValues(text, raw, powerShell) {
   // of each read stay, because an added script quote can hide one of them.
   const splits = raw
     ? []
-    : [quotes, shellQuotes(text, true), shellQuotes(text, true, true)]
+    : [
+        quotes,
+        shellQuotes(text, true),
+        shellQuotes(text, false, true),
+        shellQuotes(text, true, true),
+      ]
         .flatMap((reading) => splitAssignments(text, reading))
         .sort((a, b) => a.at - b.at);
   let next = 0;
@@ -354,7 +375,7 @@ function dropAssignedValues(text, raw, powerShell) {
       end = wordEnd(text, from, mark);
       // Only the PowerShell env forms start with `$`.
       if (!inside && match[0].startsWith("$") && (mark ? joins[match.index] : powerShell)) {
-        stop = statementEnd(text, from, end, mark);
+        stop = statementEnd(text, from, mark);
       }
     }
     if (end > from) {
@@ -406,15 +427,26 @@ const USER_PREFIXES = [
   new RegExp(`${PATH_START}/+home/+`, "g"),
 ];
 
-// The user name that starts at a position. In a `raw` text, it ends at a slash. Inside quotes, it ends
-// at a slash or the matching quote. Else it ends at a slash, white space, a quote, or an operator. At
-// the start of a script, the next words on its line belong to it too. A word that starts with `-` or
-// `$`, or that holds `=`, does not.
-function namePattern(raw, quote, startsScript) {
-  if (raw) return /[^\\/]+/y;
-  if (quote) return new RegExp(`[^\\\\/${quote.mark.at(-1)}]+`, "y");
-  if (!startsScript) return /[^\\/\s"'`;&|<>()]+/y;
-  return /[^\\/\s"'`;&|<>()]+(?:[^\S\r\n]+(?![-$]|[^\\/\s"'`;&|<>()=]*=)[^\\/\s"'`;&|<>()]+)*/y;
+// The end of the user name that starts at `from`, or `from` when none starts there. In a `raw` text,
+// it ends at a slash. Inside quotes, it ends at a slash or the matching quote. Else it ends at a
+// slash, white space, a quote, or an operator. At the start of a script, the next words on its line
+// belong to it too, up to a word that starts with `-` or `$`, or that holds `=`.
+function nameEnd(text, from, raw, quote, startsScript) {
+  let name = /[^\\/\s"'`;&|<>()]+/y;
+  if (raw) name = /[^\\/]+/y;
+  else if (quote) name = new RegExp(`[^\\\\/${quote.mark.at(-1)}]+`, "y");
+  name.lastIndex = from;
+  if (!name.test(text)) return from;
+  let end = name.lastIndex;
+  while (startsScript && !raw && !quote) {
+    GAP.lastIndex = end;
+    GAP.test(text);
+    name.lastIndex = GAP.lastIndex;
+    const word = name.exec(text)?.[0];
+    if (!word || /^[-$]|=/.test(word)) break;
+    end = name.lastIndex;
+  }
+  return end;
 }
 
 // The `[start, end)` ranges of the home paths in `text`, sorted by start. `isScript` is true for a
@@ -432,9 +464,9 @@ function homeRanges(text, raw, isScript) {
     let first = at;
     while (/\s/.test(text[first - 1] ?? "")) first--;
     const startsScript = script[at] ? script[first - 1] === "" : isScript && first === 0;
-    const name = namePattern(raw, open[at], startsScript);
-    name.lastIndex = at + match[0].length;
-    if (name.test(text)) ranges.push([at, name.lastIndex]);
+    const from = at + match[0].length;
+    const end = nameEnd(text, from, raw, open[at], startsScript);
+    if (end > from) ranges.push([at, end]);
   }
   return ranges.sort((a, b) => a[0] - b[0]);
 }
