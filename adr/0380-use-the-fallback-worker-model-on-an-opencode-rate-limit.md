@@ -76,10 +76,11 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    It names that child's model.
    An abandon answer prints no line.
 7. **Stop without a usable fallback.** The fallback is unusable when missing, refused, equal to the primary model, or rate limited before its reset time.
-   The loop stops as `needs-owner` with reason `worker-rate-limited`.
-   The evidence names the model and reset time.
-   The options stay `resume` and `abandon`.
+   The loop stops as `needs-owner` with reason `worker-rate-limited`, evidence naming the model and reset time, and options `resume` and `abandon`.
    A `resume` answer keeps the uncommitted edits and continues the same transcript, work tree, branch, and remaining steps.
+   It uses a usable fallback first and a transcript model not recorded as refused next.
+   Otherwise it spawns no child, opens no question, and keeps the work tree and edits.
+   It records the present `failed` result for the refused worker model with a reason naming that model.
 8. **Keep reviewer and orchestrator local.** A reviewer turn that ends this way gets the same envelope fields.
    The orchestrator error `invocation` transcript event keeps them.
    Neither starts a batch fallback.
@@ -92,6 +93,8 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
 - With a rate-limited primary and no usable fallback, a fresh item starts on the primary.
 - A refused primary with no usable fallback skips the item, also when it is rate limited.
 - With no usable fallback, the owner gets a `worker-rate-limited` decision, and `resume` keeps the work.
+- A refused transcript model with no usable fallback after `resume` ends `failed` without a spawn.
+- A review-only loop runs no worker, so the refused transcript check does not apply.
 - A `provider.quota` stop with no reset time keeps its failed result.
 - The notice text and config prompts gain no new wording for the signal.
 

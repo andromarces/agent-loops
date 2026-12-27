@@ -57,7 +57,7 @@ An OpenCode worker turn that reports a `provider.rate-limit` retry wait above 30
 
 A loop whose final aborted attempt ends after a worker turn with `quotaResetAt` records the configured model and reset time in the manifest. The record sits apart from `refusedWorkerModels`. A usable `--fallback-worker-model` continues the loop on the same transcript, work tree, branch, and pull request. It gets the kept-edits note of ADR 0299. A main work tree change takes the owner stop first.
 
-With no usable fallback, the loop stops `needs-owner` with reason `worker-rate-limited`. The evidence names the model and reset time, and the decision offers `resume` and `abandon`. A `resume` answer keeps the uncommitted edits and continues the same loop.
+With no usable fallback, the loop stops `needs-owner` with reason `worker-rate-limited`. The evidence names the model and reset time, and the decision offers `resume` and `abandon`. A `resume` answer keeps the uncommitted edits and continues the same loop. It uses a usable fallback first and a transcript model not recorded as refused next. Otherwise it fails naming the refused model with no spawn, asks no question, and keeps the work tree and edits.
 
 The batch prints a rate-limit owner line when the `worker-rate-limited` decision is first recorded. It names the loop, model, reset time, and next action. A continuation line prints once after the child that continues after the stop spawns. It names that child's model. An abandon answer prints no line.
 

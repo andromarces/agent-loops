@@ -2823,12 +2823,28 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       fallbackReviewer ??
       transcriptSelection.reviewer ??
       (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
-    const workerModel = rateLimitAnswered
+    const rateLimitChoice = rateLimitAnswered
       ? rateLimitResumeModel({
           fallbackModel: rateLimitFallback,
           transcriptModel: transcriptSelection.workerModel,
+          isRefused: isWorkerModelRefused,
         })
-      : (attemptWorkerFallback ?? transcriptSelection.workerModel);
+      : null;
+    if ((loop.mode ?? "work-first") !== "review-only" && rateLimitChoice?.blocked) {
+      const reason = workerModelRefusedReason(rateLimitChoice.model);
+      await finishFailure(issue, loops.get(issue) ?? loop, reason, {
+        stepsUsed,
+        remainingSteps,
+        transcript,
+        detail: reason,
+        preserveStopped: true,
+      });
+      return;
+    }
+    const workerModel =
+      rateLimitChoice === null
+        ? (attemptWorkerFallback ?? transcriptSelection.workerModel)
+        : rateLimitChoice.model;
     await launcher.launchIssue(issue, {
       recovery: {
         continueFrom: loop.transcript,

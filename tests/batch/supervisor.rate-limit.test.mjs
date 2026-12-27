@@ -1279,6 +1279,129 @@ test("an answered rate-limit resume keeps its answer at final admission", async 
   }
 });
 
+// Requirement: an answered rate-limit resume rejects a refused transcript model without a usable fallback.
+// Usefulness: covers before-resume and admission refusals, plus held-session and main-work-tree cases.
+test("an answered rate-limit resume does not launch a refused transcript model without a usable fallback", async () => {
+  const R1 = "2027-01-02T00:00:00.000Z";
+  const now = Date.parse("2027-01-01T00:00:00.000Z");
+  const liveHolder = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+  const heldRoles = {
+    orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+    worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
+    reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
+  };
+  const scenarios = [
+    { name: "refused before resume", timing: "before" },
+    { name: "refused at final admission", timing: "admission" },
+    { name: "refused at final admission with a held session", timing: "admission", held: true },
+    {
+      name: "refused before resume after a main work tree stop",
+      timing: "before",
+      mainWorkTree: true,
+    },
+  ];
+  for (const scenario of scenarios) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const { loop: initialLoop } = await storedRateLimitAttempt(prepared, runsRoot, {
+      rateLimitedWorkerModels: [{ model: "p/m2", resetAt: R1 }],
+      ...(scenario.held ? { roles: heldRoles } : {}),
+      ...(scenario.mainWorkTree ? { mainWorkTreeChanged: [".mcp.json"] } : {}),
+    });
+    const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+    const progress = captureProgress();
+    const baseDeps = {
+      ...fakeGitDeps,
+      ...(scenario.mainWorkTree ? { git: rateLimitGitReads() } : {}),
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      wallNow: () => now,
+      readProcessCommands: async () => [],
+    };
+    const recordRefusal = async () => {
+      await updateManifest(runsRoot, prepared.id, (value) => ({
+        ...value,
+        refusedWorkerModels: [...(value.refusedWorkerModels ?? []), "p/m1"],
+      }));
+    };
+    const runRecovered = (deps = baseDeps) =>
+      runBatch({ prepared: { ...prepared, resume: true }, runsRoot, gh: fakeGh(), deps });
+    const answerResume = async (loop) => {
+      const answered = await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId: loop.decision,
+        option: "resume",
+      });
+      expect(answered.ok).toBe(true);
+    };
+    try {
+      const first = await runRecovered();
+      let stopped = await readLoop(runsRoot, prepared.id, 1);
+      if (scenario.mainWorkTree) {
+        expect(first.summary.loops[0]).toMatchObject({
+          status: "needs-owner",
+          reason: "main-work-tree-changed",
+        });
+        await answerResume(stopped);
+        const second = await runRecovered();
+        expect(second.summary.loops[0]).toMatchObject({
+          status: "needs-owner",
+          reason: "worker-rate-limited",
+        });
+        stopped = await readLoop(runsRoot, prepared.id, 1);
+      } else {
+        expect(first.summary.loops[0]).toMatchObject({
+          status: "needs-owner",
+          reason: "worker-rate-limited",
+        });
+      }
+      if (scenario.held) {
+        await answerResume(stopped);
+        const held = await runRecovered({ ...baseDeps, readProcessCommands: liveHolder });
+        expect(held.summary.loops[0]).toMatchObject({ status: "needs-owner" });
+        expect(child.calls).toHaveLength(0);
+        stopped = await readLoop(runsRoot, prepared.id, 1);
+        await answerResume(stopped);
+      } else {
+        if (scenario.timing === "before") await recordRefusal();
+        await answerResume(stopped);
+      }
+      const finalDeps =
+        scenario.timing === "admission"
+          ? {
+              ...baseDeps,
+              reconcileLoop: async () => {
+                await recordRefusal();
+                return { status: "resume", reason: null, pr: 42 };
+              },
+            }
+          : baseDeps;
+      const final = await runRecovered(finalDeps);
+      const finalLoop = await readLoop(runsRoot, prepared.id, 1);
+      expect(child.calls, scenario.name).toHaveLength(0);
+      expect(final.summary.loops[0], scenario.name).toMatchObject({ status: "failed" });
+      expect(final.summary.loops[0].reason, scenario.name).toContain("worker-model-refused: p/m1");
+      expect(finalLoop.attempts, scenario.name).toBe(initialLoop.attempts);
+      expect(finalLoop.workTree?.path, scenario.name).toBe(initialLoop.workTree.path);
+      expect(finalLoop.decision, scenario.name).toBe(stopped.decision);
+      expect(
+        progress.lines.filter((line) => line.includes("continuing with")),
+        scenario.name,
+      ).toHaveLength(0);
+    } finally {
+      progress.restore();
+    }
+  }
+});
+
 // Requirement: a held session keeps the rate-limit resume answer through a fallback reset.
 test("an answered rate-limit resume survives a held session and a new fallback limit", async () => {
   const repo = await batchRepo();

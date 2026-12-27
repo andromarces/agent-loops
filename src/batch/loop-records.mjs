@@ -164,11 +164,19 @@ export function rateLimitStopLine(issue, model, resetAt, next) {
 }
 
 /**
- * Returns the worker model for a rate-limit resume answer at admission.
- * A usable fallback wins, else the transcript model continues.
+ * Chooses the worker model for a rate-limit resume answer at admission.
+ * Returns the usable fallback first, else the transcript model when it is not refused.
+ * Sets `blocked` when the transcript model is refused and no usable fallback exists.
+ * A review-only loop ignores `blocked`, because it runs no worker.
  */
-export function rateLimitResumeModel({ fallbackModel, transcriptModel }) {
-  return fallbackModel ?? transcriptModel;
+export function rateLimitResumeModel({ fallbackModel, transcriptModel, isRefused = () => false }) {
+  if (fallbackModel !== null && fallbackModel !== undefined) {
+    return { model: fallbackModel, blocked: false };
+  }
+  if (isRefused(transcriptModel)) {
+    return { model: transcriptModel, blocked: true };
+  }
+  return { model: transcriptModel, blocked: false };
 }
 
 /**

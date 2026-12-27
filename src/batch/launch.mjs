@@ -895,16 +895,19 @@ export function createLoopLauncher({
     }
     const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
     const rateLimitAnswered = resume.rateLimitAnswered === true;
+    const rateLimitChoice = rateLimitAnswered
+      ? rateLimitResumeModel({
+          fallbackModel: usableWorkerFallback(),
+          transcriptModel:
+            resume.rateLimitTranscriptModel === undefined
+              ? primaryWorkerModel
+              : resume.rateLimitTranscriptModel,
+          isRefused: isWorkerModelRefused,
+        })
+      : null;
     let workerModel;
-    if (rateLimitAnswered) {
-      const transcriptModel =
-        resume.rateLimitTranscriptModel === undefined
-          ? primaryWorkerModel
-          : resume.rateLimitTranscriptModel;
-      workerModel = rateLimitResumeModel({
-        fallbackModel: usableWorkerFallback(),
-        transcriptModel,
-      });
+    if (rateLimitChoice !== null) {
+      workerModel = rateLimitChoice.model;
     } else if (resume.workerModel !== undefined) {
       workerModel = resume.workerModel;
     } else if (previousAttempts === 0) {
@@ -913,6 +916,19 @@ export function createLoopLauncher({
       // A loop with an earlier attempt keeps the model of its own transcript and is not changed
       // by another loop's refusal. continueLoop supplies that transcript model in resume.
       workerModel = primaryWorkerModel;
+    }
+    if (!reviewOnly && rateLimitChoice?.blocked) {
+      await writeFormer();
+      if (loops.get(issue)?.status === "stopped") return false;
+      const reason = `worker-model-refused: ${workerModelLabel(rateLimitChoice.model)}`;
+      const current = loops.get(issue) ?? loop;
+      await finishFailure(issue, current, reason, {
+        stepsUsed: current.stepsUsed,
+        remainingSteps: current.remainingSteps,
+        detail: reason,
+        preserveStopped: true,
+      });
+      return false;
     }
     if (!reviewOnly && previousAttempts === 0 && isWorkerModelRefused(workerModel)) {
       await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, former);
