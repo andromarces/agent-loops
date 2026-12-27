@@ -22,6 +22,10 @@ Partially superseded by [ADR 0322: Give a quota stop its own envelope field and 
 
 Partially superseded by [ADR 0372: Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md). The replaced part is decision 1 and its consequence that name only Codex and OpenCode as adapters that set `refusedModel`. Every other decision, consequence, and alternative stays in force.
 
+Partially superseded by [ADR 0380: Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). Replaced: decision 5's manual continuation condition and decision 7's final-aborted fallback condition for a worker turn with `quotaResetAt`. Replaced: decision 9's no-usable-fallback result for that rate-limit turn. Replaced: decision 9's condition for a refused model whose fallback is rate limited before its reset time. In force: the refused-model failed result, the skipped fresh item, running-loop protection, and the review-only launch.
+
+The replaced part of decision 8 is the last store read and selection. They include `rateLimitedWorkerModels` and the shared usable-fallback check. A rate-limited fallback does not spawn for a refused or rate-limited loop. It is omitted from the child timeout fallback flag. Decision 8's restore order, no-await spawn, and post-read write limit stay in force.
+
 ## Superseded by
 
 [adr/0276-classify-a-no-route-and-a-go-active-worker-reply.md](0276-classify-a-no-route-and-a-go-active-worker-reply.md) partially supersedes this ADR. The replaced rules are decision 1's no-route form of `refusedModel`, its message-form list, and its quota rule; decision 3's `refusedModel`-only worker exception; decision 5's `refusedModel`-only manual continuation condition; and decision 7's `refusedModel`-only batch fallback. A no-route worker turn now sets `transient: "no-route"`, opens the same worker model change, and grants the batch fallback without a refused-model record, only when no main work tree change is reported and the fallback is not refused at the final store read. An unbounded, absent, or invalid `retryAfterMs` of a 429 `provider.go-active` reply now sets `refusedModel` to the configured model. The `refusedModel` prompt line stays, and a second line covers no-route. Every other decision, consequence, and alternative stays in force.
@@ -33,6 +37,8 @@ Partially superseded by [ADR 0372: Mark an unavailable Copilot model and bound t
 [adr/0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md) partially supersedes this ADR. The replaced part is the interactive consequence at line 81 that names `set-model` as a worker model change only. Its rule that a first-turn `refusedModel` keeps the stored session stays in force for a model change on the same CLI only. Batch and headless behavior stay unchanged. Every other decision, consequence, and alternative stays in force.
 
 [adr/0372-mark-an-unavailable-copilot-model-and-bound-the-error.md](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md) partially supersedes this ADR. The replaced part is decision 1 and its consequence that name only Codex and OpenCode as adapters that set `refusedModel`. Every other decision, consequence, and alternative stays in force.
+
+[adr/0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) partially supersedes this ADR. It replaces decision 5 and decision 7 for a rate-limited worker turn with `quotaResetAt`. It replaces decision 8's final store read and selection for `rateLimitedWorkerModels` and a rate-limited fallback. It replaces decision 9's result for that rate-limit turn and its condition for a rate-limited fallback on a refused model. The refused-model rules stay in force.
 
 ## Supersedes
 

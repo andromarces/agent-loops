@@ -9,9 +9,12 @@ accepted
 This ADR partially supersedes each ADR in this list.
 
 - [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md). Replaced: decision 1's entry shape, which gains `quotaResetAt` on a rate-limit stop. In force: the rest of the entry shape and every other decision and consequence.
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). Replaced: decision 5's manual continuation and decision 7's final-aborted fallback for a worker turn with `quotaResetAt`. Replaced: decision 8's final store read and selection for `rateLimitedWorkerModels` and a rate-limited fallback. Replaced: decision 9's no-usable-fallback result for that rate-limit turn and its condition for a refused model with a rate-limited fallback. In force: every refused-model rule, the restore order, the no-await spawn, and the skipped fresh item.
 - [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Replaced: decision 4's manual continuation condition and decision 7's fallback condition, for a worker turn with `quotaResetAt`. In force: the classification rules, the shared retry bound, and every other rule.
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md). Replaced: decision 1's refusal-only scope, decision 4's note scope, and decision 6's fallback claim scope, for a rate-limited worker turn. In force: every other rule.
 - [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). Replaced: decision 1's field list, decision 2's OpenCode signals, decisions 8 and 9, and the matching consequence and alternative. The replaced case is a rate-limited worker turn with `quotaResetAt`. In force: every rule for a `provider.quota` stop with no `quotaResetAt`.
+
+ADR 0282 is not superseded. Its refused-result rules stay in force, and this ADR adds the rate-limit case.
 
 ## Date
 
