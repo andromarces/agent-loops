@@ -159,7 +159,7 @@ export function childArguments({
 // Read inside `startUserCommand`, which names the system `cmd.exe` in an unset or empty `ComSpec`.
 function shellCommand(command, platform) {
   return platform === "win32"
-    ? [process.env.ComSpec, ["/d", "/s", "/c", command]]
+    ? [process.env.ComSpec, ["/d", "/s", "/c", `"${command}"`]]
     : ["/bin/sh", ["-c", command]];
 }
 
@@ -175,7 +175,8 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
   let result;
   try {
     result = await startUserCommand(() => {
-      const [file, args] = shellCommand(command, deps.platform ?? process.platform);
+      const platform = deps.platform ?? process.platform;
+      const [file, args] = shellCommand(command, platform);
       return run(file, args, {
         cwd: workTree,
         timeoutMs: timeoutSeconds * 1000,
@@ -185,6 +186,7 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
         // Execa strips one final newline by default. A secret value that ends in a newline matches
         // the exact-value redaction (ADR 0017) only verbatim, so it stays until redaction runs.
         stripFinalNewline: false,
+        ...(platform === "win32" ? { windowsVerbatimArguments: true } : {}),
       });
     });
   } catch (err) {

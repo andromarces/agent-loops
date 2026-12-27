@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -356,6 +356,80 @@ test("a successful setup records no cause", async () => {
   });
   expect(result).toEqual({ ok: true });
 });
+
+// Requirement: Windows setup wraps command in outer quotes with verbatim args (issue 2686); proves the arg shape.
+test("a Windows setup passes the quoted command with outer quotes and verbatim arguments", async () => {
+  vi.stubEnv("ComSpec", "C:\\Windows\\System32\\cmd.exe");
+  onTestFinished(() => vi.unstubAllEnvs());
+  let seen;
+  const result = await runSetup({
+    command: 'node -e "console.log(1)"',
+    workTree: "C:/work",
+    timeoutSeconds: 60,
+    deps: {
+      platform: "win32",
+      execBounded: async (file, args, options) => {
+        seen = { file, args, options };
+        return { exitCode: 0, timedOut: false, isCanceled: false, stderr: "" };
+      },
+    },
+  });
+  expect(result).toEqual({ ok: true });
+  expect(seen.file).toBe("C:\\Windows\\System32\\cmd.exe");
+  expect(seen.args).toEqual(["/d", "/s", "/c", '"node -e "console.log(1)""']);
+  expect(seen.options.windowsVerbatimArguments).toBe(true);
+  expect(seen.options.windowsEndLabel).toBe("setup command");
+});
+
+// Requirement: POSIX setup keeps shell, args, and result unchanged (issue 2686); no Windows quoting path.
+test("a POSIX setup passes the command to /bin/sh unchanged", async () => {
+  let seen;
+  const result = await runSetup({
+    command: 'node -e "console.log(1)"',
+    workTree: "/work",
+    timeoutSeconds: 60,
+    deps: {
+      platform: "linux",
+      execBounded: async (file, args, options) => {
+        seen = { file, args, options };
+        return { exitCode: 0, timedOut: false, isCanceled: false, stderr: "" };
+      },
+    },
+  });
+  expect(result).toEqual({ ok: true });
+  expect(seen.file).toBe("/bin/sh");
+  expect(seen.args).toEqual(["-c", 'node -e "console.log(1)"']);
+  expect(seen.options.windowsVerbatimArguments).toBeUndefined();
+});
+
+// Requirement: real Windows setup keeps quoted args, spaced path, and & (issue 2686); unit mock cannot prove cmd.exe.
+test.skipIf(process.platform !== "win32")(
+  "a real Windows setup keeps quoted arguments, a spaced path, and & inside quotes",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "setup-args-"));
+    const dir = join(root, "my dir");
+    await mkdir(dir, { recursive: true });
+    const helper = join(dir, "args.mjs");
+    const out = join(root, "out.json");
+    await writeFile(
+      helper,
+      "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)));\n",
+      "utf8",
+    );
+    onTestFinished(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+    const command = `"${process.execPath}" "${helper}" "${out}" --name "hello world" --amp "a&b"`;
+    const result = await runSetup({ command, workTree: process.cwd(), timeoutSeconds: 30 });
+    expect(result).toEqual({ ok: true });
+    expect(JSON.parse(await readFile(out, "utf8"))).toEqual([
+      "--name",
+      "hello world",
+      "--amp",
+      "a&b",
+    ]);
+  },
+);
 
 // Usefulness: the fallback argument list passes the real headless parser and continuation
 // validation, and a none sandbox is not passed to a non-Codex fallback. Not redundant: the other
