@@ -39,7 +39,7 @@ Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-li
 
 Partially superseded by [ADR 0369: Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md). The superseded part is:
 
-- Decision 5's rule that `pre-commit` runs plain `vp staged` and formats. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook runs `vp staged --no-stash`, and only checks a commit with a partly staged file.
+- Decision 5's rule that `pre-commit` runs plain `vp staged` and formats staged files. Superseded by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md): the hook runs `vp staged --no-stash`, which only checks the format.
 
 Every other decision and consequence stays in force.
 
@@ -89,7 +89,8 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
    `pre-commit` hook runs `vp staged`, whose rule formats staged JS/TS files only.
    The `pre-push` hook runs `vp fmt --check` repo-wide and `vp lint` over the JS/TS
    files of the pushed range. The JS/TS-only selection and the pushed-range
-   lint are superseded by [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md).
+   lint are superseded by [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md),
+   and the format on commit by [ADR 0369](0369-run-the-pre-commit-hook-with-no-backup-stash.md).
    The two `pre-push` checks are superseded by
    [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pre-push` also runs
    `pnpm exec markdownlint-cli2`.

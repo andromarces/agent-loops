@@ -8,12 +8,12 @@ accepted
 
 This ADR partially supersedes [ADR 0310: Format and lint every supported file in the Git hooks](0310-format-and-lint-every-supported-file-in-the-git-hooks.md). The replaced parts are:
 
-- Decision 1's `staged` rule string, and the rule that `pre-commit` formats the files of every commit.
+- Decision 1's `staged` rule string, and the rule that `pre-commit` formats staged files.
 - The consequence that `vp staged` restores the original state after a failed commit of a partially staged file.
 
 Every other decision and consequence of ADR 0310 that was in force stays in force.
 
-This ADR also partially supersedes [ADR 0022: Run the dev toolchain and Git hooks through Vite+](0022-vite-plus-toolchain-and-npm-distribution.md). The replaced part is decision 5's rule that `pre-commit` runs plain `vp staged` and formats. The rest of decision 5 that was in force stays in force.
+This ADR also partially supersedes [ADR 0022: Run the dev toolchain and Git hooks through Vite+](0022-vite-plus-toolchain-and-npm-distribution.md). The replaced part is decision 5's rule that `pre-commit` runs plain `vp staged` and formats staged files. The rest of decision 5 that was in force stays in force.
 
 ## Date
 
@@ -25,30 +25,29 @@ The work trees of one repository share one Git stash. `vp staged` stores a backu
 
 `--no-stash` turns off the backup and the revert after a failure. The runner still hides the unstaged changes of partly staged files, in a patch file under the Git directory. With plain `--no-stash`, a formatter change beside a hidden edit made `git apply` fail. The retry with `git apply --3way` then left conflict markers and an unmerged index.
 
-`vp fmt --check` changes no file, so the hidden patch applies to the text that it came from.
+`vp fmt --check` changes no file. A failed task then needs no revert, and the hidden patch applies to the text that it came from.
 
 ## Decision
 
 1. **No backup.** `pre-commit` runs `pnpm exec vp staged --no-stash`.
-2. **Check a partial commit.** The `staged` rule in `vite.config.mjs` is a function. It reads `git status -z --untracked-files=no` before the runner hides changes. When an entry has a staged and an unstaged change, it returns `vp fmt --check --no-error-on-unmatched-pattern` for the files. Otherwise it returns the same command without `--check`.
-3. **Own file arguments.** The runner appends no file to a function task, so the rule quotes each path. It starts `git` through `programOnPath`, as [ADR 0342](0342-leave-the-current-directory-out-of-windows-program-lookup.md) does for a module inside another program.
-4. **No stash compare in the batch runtime.** The batch parent reads the stash list after a batch, by the rule in `docs/orchestrator/batch-runs.md`. The runtime records and compares no stash entry.
+2. **Check only.** The `staged` rule in `vite.config.mjs` is `"*": "vp fmt --check --no-error-on-unmatched-pattern"`. The hook writes no file and changes no index entry.
+3. **No stash compare in the batch runtime.** The batch parent reads the stash list after a batch, by the rule in `docs/orchestrator/batch-runs.md`. The runtime records and compares no stash entry.
 
 ## Consequences
 
 - The hook writes no stash entry, so parallel commits cannot drop an entry through it.
-- A commit with a partly staged file is not formatted. It is refused when a staged file is not formatted. To recover, format the file, stage it, and commit again.
-- A failed format run with no partly staged file can leave formatter changes of the other staged files. The work tree and the index hold them. Review them with `git diff --cached`.
-- A staged change that the formatter removes in full is gone, and no backup holds it. When nothing else is staged, the runner refuses the empty commit.
-- A killed hook can leave the hidden edits only in `lint-staged/<id>/unstaged.patch` under the directory that `git rev-parse --git-dir` prints. Run `git apply <patch>` to restore them.
+- A commit with an unformatted staged file is refused. Run `pnpm exec vp fmt <file>`, stage the file, and commit again.
+- When an unstaged symbolic link replaces a staged file, the check can read the link target instead of the staged content. The `pre-push` hook and CI check the format of the whole repository.
+- A killed hook can leave the hidden edits only in `lint-staged/<id>/unstaged.patch` under the directory that `git rev-parse --git-dir` prints. At the top of the work tree, run `git apply -v --whitespace=nowarn --recount <patch>` to restore them.
 - A batch on a repository that keeps the default backup can still drop or leave an entry. The parent rule reports a leftover entry. It does not detect a dropped entry that the owner made.
 
 ## Alternatives
 
-1. **Plain `vp staged --no-stash`**: rejected. A partly staged file that the formatter rewrites gets conflict markers.
-2. **A lock around `vp staged`**: not taken. It adds a script and a lock, and every other writer of the stash stays outside it.
-3. **A check-only hook**: not taken. It stops the automatic format of a normal commit.
-4. **A stash compare in the batch runtime**: not taken. It reports the loss after the loop, adds runtime code and report fields, and prevents nothing.
+1. **Format with plain `--no-stash`**: rejected. A partly staged file that the formatter rewrites gets conflict markers.
+2. **A `staged` function that formats a commit with no partly staged file**: rejected. A syntax error in one staged file left another staged file rewritten and restaged. The hook with a backup restored both.
+3. **A format hook with its own rollback**: not taken. It adds a script that must restore the work tree and the index.
+4. **A lock around `vp staged`**: not taken. It adds a script and a lock, and every other writer of the stash stays outside it.
+5. **A stash compare in the batch runtime**: not taken. It reports the loss after the loop, adds runtime code and report fields, and prevents nothing.
 
 ## Authors
 
@@ -57,9 +56,9 @@ Andro Marces
 ## Links
 
 - [Issue #2660](https://github.com/andromarces/agent-loops/issues/2660)
+- [Pull Request #2678](https://github.com/andromarces/agent-loops/pull/2678)
 - Partially supersedes [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md)
 - Partially supersedes [ADR 0022](0022-vite-plus-toolchain-and-npm-distribution.md)
-- [ADR 0342: Leave the current directory out of Windows program lookup](0342-leave-the-current-directory-out-of-windows-program-lookup.md)
 - [Implementation: staged rule](../vite.config.mjs)
 - [Implementation: pre-commit hook](../.vite-hooks/pre-commit)
 - [Implementation: parent rule](../docs/orchestrator/batch-runs.md)

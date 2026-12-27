@@ -76,43 +76,50 @@ test("each Git hook protects the program lookup on Windows only and keeps a call
   );
 });
 
-// Commits three staged shapes through the real `pre-commit` file. `reference-transaction` records
+// Commits four staged shapes through the real `pre-commit` file. `reference-transaction` records
 // each write of `refs/stash`, so one commit shows a stash write without a parallel commit.
 const STAGED_COMMITS = `
 PATH="$(pwd)/bin:$(cd "$VP_BIN" && pwd):$PATH"
 export STASH_LOG="$(pwd)/.git/stash-writes"
-commit() { git commit -q "$@" >/dev/null 2>&1; echo "$name: exit=$?"; }
+commit() { git commit -q -m "$name" >/dev/null 2>&1; echo "$name: exit=$?"; }
 lines() { printf '%s\\n' "$@"; }
+state() { git hash-object --no-filters *.js; git ls-files -s; }
+refuse() {
+  before="$(state)"
+  commit
+  [ "$(state)" = "$before" ] && echo 'files and index: same'
+}
 
 git config core.hooksPath no-hooks
 printf '* text=auto eol=lf\\n' > .gitattributes
-lines 'const a = 1;' 'const b = 2;' > part.js
-lines 'const m = 1;' > old.js
+lines 'const a = 1;' > full.js
+lines 'const b = 1;' 'const c = 1;' > part.js
 git add -A && git commit -qm setup
 echo owner >> init.txt && git stash push -qm owner-entry
 git config core.hooksPath hooks
 
-name=full
-git mv old.js renamed.js
-lines 'const a = 0;' > 'a b.js' && git add 'a b.js'
-lines 'const   a   =   1;' > 'a b.js'
-commit -a -m "$name"
-git show 'HEAD:a b.js'
+name=syntax-error
+lines 'const   a   =   2;' > full.js && git add full.js
+lines 'const bad = ;' > bad.js && git add bad.js
+refuse
 
-name=refused
-lines 'const   a   =   10;' 'const b = 2;' > part.js && git add part.js
-lines 'const   a   =   10;' 'const b = 20;' > part.js
-cp part.js .git/before && staged="$(git rev-parse :part.js)"
-commit -m "$name"
-cmp -s part.js .git/before && echo 'work tree: same'
-[ "$(git rev-parse :part.js)" = "$staged" ] && echo 'index: same'
-echo "unmerged: $(git ls-files -u)"
+name=partly-staged
+lines 'const   b   =   2;' 'const c = 1;' > part.js && git add part.js
+lines 'const   b   =   2;' 'const c = 2;' > part.js
+refuse
 
-name=partial
+name=unformatted
 git reset -q --hard
-lines 'const a = 10;' 'const b = 2;' > part.js && git add part.js
-lines 'const a = 10;' 'const b = 20;' > part.js
-commit -m "$name"
+lines 'const   a   =   2;' > full.js && git add full.js
+refuse
+
+name=formatted
+git reset -q --hard
+lines 'const a = 2;' > full.js && git add full.js
+lines 'const b = 2;' 'const c = 1;' > part.js && git add part.js
+lines 'const b = 2;' 'const c = 2;' > part.js
+commit
+git show HEAD:full.js
 git show HEAD:part.js
 cat part.js
 
@@ -121,8 +128,8 @@ echo "stash writes: $(cat "$STASH_LOG" 2>/dev/null | wc -l | tr -d ' ')"
 `;
 
 // Process: the hook runs under `git commit`, so one shell run makes every commit.
-// Usefulness: parallel commits share one stash, and take no unstaged change; no other test commits.
-test("the pre-commit hook writes no stash entry and takes no unstaged change", async () => {
+// Usefulness: a commit writes no shared stash and changes no file on refusal; no other commits.
+test("the pre-commit hook writes no stash entry and a refused commit changes no file", async () => {
   const root = await createTempRepo();
   dirs.push(root);
   const script = async (file, ...lines) => {
@@ -148,17 +155,18 @@ test("the pre-commit hook writes no stash entry and takes no unstaged change", a
   );
 
   expect(stdout.trim().split(/\r?\n/)).toEqual([
-    "full: exit=0",
-    "const a = 1;",
-    "refused: exit=1",
-    "work tree: same",
-    "index: same",
-    "unmerged: ",
-    "partial: exit=0",
-    "const a = 10;",
+    "syntax-error: exit=1",
+    "files and index: same",
+    "partly-staged: exit=1",
+    "files and index: same",
+    "unformatted: exit=1",
+    "files and index: same",
+    "formatted: exit=0",
+    "const a = 2;",
     "const b = 2;",
-    "const a = 10;",
-    "const b = 20;",
+    "const c = 1;",
+    "const b = 2;",
+    "const c = 2;",
     "stash: On main: owner-entry",
     "stash writes: 0",
   ]);

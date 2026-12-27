@@ -42,9 +42,9 @@ After a batch ends, list each loop's `report.summary` items: `deferred`, `notDon
 
 Open no issue for one of these items unless the user asks. On that request, dispatch a worker to check each item for a duplicate issue before it opens one.
 
-After a batch ends, run `git stash list --format='%H %gd %gs'` in the repository of the batch. For each entry whose subject holds `lint-staged automatic backup`, run `git diff --raw --no-abbrev --no-renames <hash>^1 <hash>`. Run the same command with `<hash>^2` as the last argument. For each new blob of both outputs, run `git log --oneline --find-object=<blob> <loop branches>`. A zero blob is a deletion: count it as a file with no commit.
+After a batch ends, run `git stash list --format='%H %gd %gs'` at the repository root. Per `lint-staged automatic backup` entry, read `git diff` as `git diff --name-only --no-renames --ignore-submodules=none`. List tree paths with `git diff <h>^1 <h>`, index paths with `git diff <h>^1 <h>^2`. A commit `<c>` of `git rev-list --ancestry-path <h>^1..<loop branch>` holds the entry if `git diff <c> <h>` names no tree path and `git diff <c> <h>^2` no index path. A `<h>^3` entry is never held.
 
-When each blob has a commit, report the entry and those commits, and request approval for a drop. Otherwise, report the entry and each file with no commit, and keep the entry. Drop no entry without the user's approval. Before an approved drop, read the list again and take the `stash@{n}` of the same hash.
+Report a held entry and its commit, and request a drop. Report and keep any other entry, with its paths. Drop only on user approval, by a new list's `stash@{n}`. If the drop prints another hash, run `git stash store -m "<subject>" <printed>` and report it.
 
 ## Selecting issues for a batch
 
