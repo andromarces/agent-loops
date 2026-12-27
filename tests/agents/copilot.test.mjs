@@ -2431,3 +2431,27 @@ test("copilot redacts secret before cut", async () => {
     else process.env[key] = prev;
   }
 });
+
+// Usefulness: verifies refusal match is anchored at both ends.
+test("copilot does not mark refusal text with prefix or suffix", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  for (const message of [
+    'WARNING: Execution failed: Model "no-such-model-xyz-999" is not available.',
+    'Execution failed: Model "no-such-model-xyz-999" is not available. Please retry.',
+  ]) {
+    const stdout = JSON.stringify({ type: "session.error", data: { message } });
+    const err = new ExecError("copilot exited with code 1.", {
+      command: "copilot",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+      timedOut: false,
+      isCanceled: false,
+      isTerminated: false,
+    });
+    vi.mocked(exec).mockRejectedValueOnce(err);
+    const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+    const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+    expect(caught.refusedModel).toBeUndefined();
+  }
+});
