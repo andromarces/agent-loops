@@ -3421,19 +3421,25 @@ test.each([
     read: "open pull request list",
     matches: isOpenPulls,
     failed: { status: "queued", reason: "eligibility-unverified" },
+    expectedStatus: "paused",
   },
   {
     read: "issue state",
     matches: isIssueView,
     failed: { status: "skipped", skipReason: "eligibility-unverified" },
+    expectedStatus: "completed",
   },
 ])(
   "a failed $read read of a queued setup retry changes its reason only without an interrupt",
-  async ({ matches, failed }) => {
+  async ({ matches, failed, expectedStatus }) => {
     for (const interrupted of [true, false]) {
       try {
         const run = await resumeFailedSetup(async ({ prepared, runsRoot, abort }) => {
           await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "queued" }));
+          await updateManifest(runsRoot, prepared.id, (value) => ({
+            ...value,
+            status: "interrupted",
+          }));
           return {
             gh: async (args) => {
               if (!matches(args)) return fakeGh()(args);
@@ -3446,8 +3452,7 @@ test.each([
         expect(loop).toMatchObject(
           interrupted ? { status: "queued", reason: "setup-failed" } : failed,
         );
-        // The loop reason is the guarded value. Batch end status can differ by path.
-        if (interrupted) expect(run.summary.status).not.toBe("completed");
+        expect(run.summary.status).toBe(interrupted ? "interrupted" : expectedStatus);
         expect(run.child.calls).toHaveLength(0);
         expect(await claimOwner(run)).toBeNull();
       } finally {

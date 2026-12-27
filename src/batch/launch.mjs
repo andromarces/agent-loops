@@ -240,7 +240,6 @@ export function createLoopLauncher({
       }
       if (closures.incompletePr !== null) {
         if (preserveFailed) return null;
-        if (isSetupRetry(loop) && isStopped()) return null;
         const reason = `pull request ${closures.incompletePr} returned a 250-commit page`;
         setPausedReason(reason);
         await changeLoop(
@@ -329,8 +328,6 @@ export function createLoopLauncher({
         });
       } catch (err) {
         if (preserveFailed && PR_BRANCH_REFUSALS.has(err?.code)) return null;
-        // An interrupt during a queued setup retry keeps its stored setup-failed reason.
-        if (isSetupRetry(loop) && isStopped() && !PR_BRANCH_REFUSALS.has(err?.code)) return null;
         if (!PR_BRANCH_REFUSALS.has(err?.code)) {
           throw err;
         }
@@ -592,11 +589,11 @@ export function createLoopLauncher({
     return startChild(issue, loop, { resume: freshRecovery });
   };
 
-  // Release the own claim when this launch ends with no child.
-  // A stopped loop releases only with claimState "released". A skipped or failed loop releases.
-  // A queued setup retry releases only with no pending request, a readable request state, and an unchanged owner task.
-  // Every other status, and an unreadable record, keeps the claim by adr/0106-foreground-batch-scheduling.md decisions 7 and 9.
-  // adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4 names the setup-retry rule.
+  // Releases the own claim when a launch ends with no child. A stopped loop releases it only with
+  // claimState "released". A skipped or failed loop always releases it. A queued setup retry
+  // releases it only with a readable request state, no pending request, and an unchanged owner
+  // task (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4). Every other status
+  // and an unreadable record keep it (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
   const releaseClaimAtLaunchEnd = async (issue, startTask) => {
     // A started child owns the loop until its settlement.
     if (children?.has(issue)) return;
