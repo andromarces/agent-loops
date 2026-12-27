@@ -1928,6 +1928,145 @@ test("a replaced task asks the rate-limit question again", async () => {
   });
 });
 
+// Stores the state of a loop whose task was replaced after its rate-limited attempt.
+async function replaceStoredTask(prepared, runsRoot) {
+  await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+    ...loop,
+    workerRefusalTaskDigest: taskIdentityDigest(loop),
+  }));
+  const initial = await readLoop(runsRoot, prepared.id, 1);
+  const changed = await applyTaskControl({
+    runsRoot,
+    manifest: await readManifest(runsRoot, prepared.id),
+    item: 1,
+    request: { task: "New task", source: { kind: "inline" } },
+    initial,
+    relaunch: true,
+  });
+  expect(changed).toBe(true);
+}
+
+// Requirement: a task that replaced a rate-limited attempt uses the usable fallback (ADR 0380, ADR 0381).
+// Usefulness: the rate-limit rule and the replacement rule both match this abort, and only one can choose the model.
+test("a replaced task after a rate-limit abort starts on the usable fallback", async () => {
+  const prepared = await rateLimitPrepared();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await storedRateLimitAttempt(prepared, runsRoot);
+  await replaceStoredTask(prepared, runsRoot);
+  const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const progress = captureProgress();
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(child.calls).toHaveLength(1);
+    expect(valueAfter(child.calls[0].args, "--task")).toBe("New task");
+    expect(valueAfter(child.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+    const continued = progress.lines.filter((line) => line.includes("continuing with the"));
+    expect(continued).toHaveLength(1);
+    expect(continued[0]).toContain("rate limited until");
+  } finally {
+    progress.restore();
+  }
+});
+
+// Requirement: a replaced task keeps its own rate-limit answer through a held session stop (ADR 0380, ADR 0381).
+// Usefulness: the held stop opens a new decision, so only the stored record holds the answer of the new task.
+test("a replaced task keeps its rate-limit answer through a held session stop", async () => {
+  const prepared = await rateLimitPrepared();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await storedRateLimitAttempt(prepared, runsRoot, {
+    rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }],
+    roles: {
+      orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+      worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
+      reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
+    },
+  });
+  await replaceStoredTask(prepared, runsRoot);
+  const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const runOnce = (commands) =>
+    runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        readProcessCommands: async () => commands,
+      },
+    });
+  const answer = async () => {
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+  };
+  const asked = await runOnce([]);
+  expect(child.calls).toHaveLength(0);
+  expect(asked.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "worker-rate-limited",
+  });
+  await answer();
+  const held = await runOnce([{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }]);
+  expect(child.calls).toHaveLength(0);
+  expect(held.summary.loops[0].status).toBe("needs-owner");
+  expect(held.summary.loops[0].reason).not.toBe("worker-rate-limited");
+  await answer();
+  const { summary } = await runOnce([]);
+  expect(child.calls).toHaveLength(1);
+  expect(valueAfter(child.calls[0].args, "--task")).toBe("New task");
+  expect(valueAfter(child.calls[0].args, "--worker-model")).toBe("p/m1");
+  expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+});
+
+// Requirement: a replaced task after a no-route failure skips a fallback that is rate limited at admission (ADR 0380, ADR 0381).
+// Usefulness: the final read must apply the rate limit of the fallback, not only its refusal.
+test("a replaced task after no-route starts on its own model when the fallback becomes rate limited", async () => {
+  const prepared = await rateLimitPrepared();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const { loop } = await storedRateLimitAttempt(prepared, runsRoot);
+  const transcript = JSON.parse(await readFile(loop.transcript, "utf8"));
+  transcript.events[1].result = { role: "worker", status: "error", transient: "no-route" };
+  transcript.events[2].action.reason = "no route to the worker model";
+  await writeFile(loop.transcript, JSON.stringify(transcript));
+  await replaceStoredTask(prepared, runsRoot);
+  const child = childDouble({ exitCode: 0, steps: 1 });
+  const { summary } = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+      reconcileLoop: async () => {
+        await updateManifest(runsRoot, prepared.id, (value) => ({
+          ...value,
+          rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }],
+        }));
+        return { status: "resume", reason: null, pr: null };
+      },
+    },
+  });
+  expect(child.calls).toHaveLength(1);
+  expect(valueAfter(child.calls[0].args, "--worker-model")).toBe("p/m1");
+  expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+});
+
 // Requirement: a rate-limit answer without an attempt in the continuation record asks again.
 // Usefulness: keeps the marker reader from treating a main-form record as a rate-limit answer.
 test("a rate-limit answer without an attempt asks the owner again", async () => {

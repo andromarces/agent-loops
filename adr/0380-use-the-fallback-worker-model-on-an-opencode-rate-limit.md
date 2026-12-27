@@ -13,6 +13,7 @@ This ADR partially supersedes each ADR in this list.
 - [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Replaced: decision 4's manual continuation condition and decision 7's fallback condition, for a worker turn with `quotaResetAt`. Also replaced: decision 7's no-route fallback condition, which requires a fallback model not rate limited before its reset time. In force: the classification rules, the shared retry bound, and every other rule.
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md). Replaced: decision 1's refusal-only scope, decision 4's note scope, and decision 6's fallback claim scope, for a rate-limited worker turn. In force: every other rule.
 - [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). Replaced: decision 1's field list, decision 2's OpenCode signals, decisions 8 and 9, and the matching consequence and alternative. The replaced case is a rate-limited worker turn with `quotaResetAt`. In force: every rule for a `provider.quota` stop with no `quotaResetAt`.
+- [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). Replaced: decision 3's worker model rule, for a former worker turn with `quotaResetAt`. Also replaced: decision 3's usable fallback condition, which excludes a fallback that is rate limited before its reset time. In force: every other rule.
 
 ADR 0282 is not superseded. Its refused-result rules stay in force, and this ADR adds the rate-limit case.
 
@@ -61,6 +62,7 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    The fallback run gets the kept-edits note and claim check of ADR 0299.
    `--continue-from` accepts a changed worker model for this case with the same CLI and effort.
    A `quotaExhausted` stop with no `quotaResetAt` keeps the ADR 0322 result.
+   A task that replaced the rate-limited attempt follows the same rule and asks its own owner question.
 5. **Use a usable fallback for a fresh queued item.** The manifest stores the rate-limited worker model and reset time apart from `refusedWorkerModels`.
    A fresh queued item uses a usable fallback while its primary model is refused or rate limited.
    With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule.
@@ -136,4 +138,5 @@ Andro Marces
 - [Implementation: continuation](../src/lib/continuation.mjs)
 - [Test: OpenCode rate limit](../tests/agents/opencode.rate-limit.test.mjs)
 - [Test: batch rate limit](../tests/batch/supervisor.rate-limit.test.mjs)
+- [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md)
 - [ADR Index](README.md)

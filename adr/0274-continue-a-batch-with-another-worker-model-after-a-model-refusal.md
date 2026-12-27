@@ -26,6 +26,8 @@ Partially superseded by [ADR 0380: Use the fallback worker model when OpenCode r
 
 The replaced part of decision 8 is the last store read and selection. They include `rateLimitedWorkerModels` and the shared usable-fallback check. A rate-limited fallback does not spawn for a refused or rate-limited loop. It is omitted from the child timeout fallback flag. Decision 8's restore order, no-await spawn, and post-read write limit stay in force.
 
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced part is decision 7's worker model rule for a replaced task after an accounted worker refusal or a no-route failure. Decision 9's failed result stays in force. Every other decision stays in force.
+
 ## Superseded by
 
 [adr/0276-classify-a-no-route-and-a-go-active-worker-reply.md](0276-classify-a-no-route-and-a-go-active-worker-reply.md) partially supersedes this ADR. The replaced rules are decision 1's no-route form of `refusedModel`, its message-form list, and its quota rule; decision 3's `refusedModel`-only worker exception; decision 5's `refusedModel`-only manual continuation condition; and decision 7's `refusedModel`-only batch fallback. A no-route worker turn now sets `transient: "no-route"`, opens the same worker model change, and grants the batch fallback without a refused-model record, only when no main work tree change is reported and the fallback is not refused at the final store read. An unbounded, absent, or invalid `retryAfterMs` of a 429 `provider.go-active` reply now sets `refusedModel` to the configured model. The `refusedModel` prompt line stays, and a second line covers no-route. Every other decision, consequence, and alternative stays in force.
@@ -39,6 +41,8 @@ The replaced part of decision 8 is the last store read and selection. They inclu
 [adr/0372-mark-an-unavailable-copilot-model-and-bound-the-error.md](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md) partially supersedes this ADR. The replaced part is decision 1 and its consequence that name only Codex and OpenCode as adapters that set `refusedModel`. Every other decision, consequence, and alternative stays in force.
 
 [adr/0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) partially supersedes this ADR. It replaces decision 5 and decision 7 for a rate-limited worker turn with `quotaResetAt`. It replaces decision 8's final store read and selection for `rateLimitedWorkerModels` and a rate-limited fallback. It replaces decision 9's result for that rate-limit turn and its condition for a rate-limited fallback on a refused model. The refused-model rules stay in force.
+
+[adr/0381-run-a-replaced-task-after-a-former-task-abort.md](0381-run-a-replaced-task-after-a-former-task-abort.md) partially supersedes this ADR. The replaced part is decision 7's worker model rule for a replaced task after an accounted worker refusal or a no-route failure. Decision 9's failed result stays in force. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

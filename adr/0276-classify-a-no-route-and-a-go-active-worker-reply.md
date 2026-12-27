@@ -12,6 +12,8 @@ Partially superseded by [ADR 0322: Give a quota stop its own envelope field and 
 
 Partially superseded by [ADR 0380: Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). The replaced parts are decision 4's manual continuation condition and decision 7's fallback condition, for a worker turn with `quotaResetAt`. Decision 7's no-route fallback also requires a fallback model that is not rate limited before its reset time. The retry bound stays shared with ADR 0380. Every other decision stays in force.
 
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 7's no-route fallback rule and failed result, for a replaced task only. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

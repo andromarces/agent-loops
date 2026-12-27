@@ -6,9 +6,13 @@ partially-superseded
 
 Partially superseded by [ADR 0380](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). Replaced: decision 1's field list, decision 2's OpenCode signals, decisions 8 and 9, and the matching consequence and alternative. The replaced case is a rate-limited worker turn with `quotaResetAt`. A `provider.quota` stop with no `quotaResetAt` keeps every rule in force.
 
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced part is the consequence that a quota stop keeps the failed loop, for a replaced task only. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) partially supersedes this ADR. It adds `quotaResetAt`, the long OpenCode rate-limit stop, the batch fallback, and the continuation exception for that stop. Every other rule stays in force.
+
+[adr/0381-run-a-replaced-task-after-a-former-task-abort.md](0381-run-a-replaced-task-after-a-former-task-abort.md) partially supersedes this ADR. The replaced part is the consequence that a quota stop keeps the failed loop, for a replaced task only. Every other rule stays in force.
 
 ## Supersedes
 

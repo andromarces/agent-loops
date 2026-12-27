@@ -51,7 +51,13 @@ After two worker turns in a row end by `--timeout` in one headless loop, the chi
 
 `--fallback-reviewer` names the CLI that continues a loop whose last reviewer turn ends with `"refusal": "provider-safety"`. `--fallback-reviewer-model` and `--fallback-reviewer-effort` set its model and effort, and they are validated like the primary reviewer flags, including the OpenCode pair rule. A fallback model or effort without `--fallback-reviewer` is refused, and so is a fallback whose CLI and model equal the primary reviewer's. A stored `--reviewer-sandbox` of `read-only` or `workspace-write` with a non-Codex fallback is refused, and the refusal names `--reviewer-sandbox`. The same refusal applies to a continuation only after the provider-safety refusal; a reviewer CLI or model change without that stored refusal is refused with exit 1. A `none` sandbox is not passed to a non-Codex fallback launch and is cleared on the allowed continuation switch. The settings are stored in the batch manifest and shown by `batch status`, and `batch resume` reuses them.
 
-When a loop's headless run ends aborted because the last child turn of its final attempt is a reviewer turn with the runtime-owned `"refusal": "provider-safety"` field, a fallback is set, and this loop has not used it yet, the batch relaunches the loop once. A refusal from an earlier `continued` segment, or one followed by a later child turn, selects nothing. The relaunch keeps the loop's work tree, branch, transcript, and remaining steps, and runs the fallback reviewer in place of the reviewer. It goes through the normal reconcile and resume path, so it continues the same head, and it keeps the loop's slot until that child settles, so the running loop count never exceeds `--loops`. When reconcile does not return `resume`, or no steps remain, the loop keeps the result for that outcome and records no used fallback. The loop records `fallbackUsed` and `fallbackReviewer` only after the fallback child starts, and `batch status` shows them. A capacity error, any other abort, and a run with no reviewer fallback keep the failed loop. A worker-turn refusal uses the worker fallback below. The headless run itself still aborts on the refusal.
+When a loop's final attempt ends with a reviewer turn holding `"refusal": "provider-safety"`, a configured unused fallback relaunches the loop once. A refusal in an earlier `continued` segment selects nothing. A refusal followed by a later child turn selects nothing. The relaunch keeps the work tree, branch, transcript, and remaining steps. It runs the fallback reviewer in place of the reviewer through the normal reconcile and resume path. It keeps the loop's slot until the fallback child settles.
+
+When reconcile does not return `resume`, or no steps remain, the loop keeps that result and records no used fallback. The loop records `fallbackUsed` and `fallbackReviewer` only after the fallback child starts. `batch status` shows both fields. A capacity error, another abort, and a run with no reviewer fallback keep the failed loop, except after a replaced task abort (ADR 0381). The headless run itself still aborts on the refusal.
+
+An abort recorded by a replaced task does not fail the loop (ADR 0381). The new task keeps its remaining steps, transcript, work tree, branch, and pull request. It never uses a reviewer fallback that was only reserved for the former task. A fallback reviewer that already ran for the former task stays selected. Its own refusal selects no other fallback. A former main work tree change still runs its owner stop first.
+
+A recorded exit 1 without an abort action and recorded exit 2 keep their failure on resume and normal child finish. A pending live `set-task` keeps its ordinary relaunch path for those exits. A pending live settlement at zero budget records an accounted refusal and reports `step-budget-exhausted`. On the continuation path, an unavailable model or an abort failure reports before `step-budget-exhausted`. A missing replacement proof keeps the present result.
 
 An OpenCode worker turn that reports a `provider.rate-limit` retry wait above 300000 ms ends at once (ADR 0380). Its error envelope carries `quotaExhausted: true` and `quotaResetAt` with the ISO reset time. The message names the rate limit, model, and reset time and no provider text. A bounded wait keeps the present result, and the turn still charges its step.
 
@@ -115,6 +121,12 @@ Each such item ends `skipped` with skip reason `worker-model-unavailable` and a 
 Running loops and loops with earlier attempts are not stopped or skipped by another loop's refusal.
 
 A `review-only` item runs no worker, so it still launches (ADR 0274, ADR 0276).
+
+After a former task's accounted worker refusal, the replacement records the refusal and uses the usable fallback. With no usable fallback, the loop keeps the worker refusal failure. A former no-route failure uses the usable fallback or the same model. A no-route fallback refused before admission falls back to the transcript model. A refused transcript model keeps the failed result when no usable fallback remains. After a main work tree stop, the replacement model rule runs after the owner answer.
+
+After a former rate-limited turn, the replacement follows the rate-limit rule above and asks its own owner question.
+
+A review-only replacement needs no worker model and ignores worker model refusals.
 
 A continued run keeps the exact reviewer CLI, model, and effort by default. After a final aborted attempt ending in that reviewer refusal, the reviewer CLI or model can change with its effort. An effort-only change stays refused. The changed reviewer starts a new session with the init task. The change is recorded in `cliChanges` and `modelChanges` as `role set-model` records it (ADR 0183, ADR 0026).
 
@@ -372,13 +384,15 @@ The batch never force-pushes, resets, merges, reopens, or deletes a branch to ma
 
 ## Failure isolation and cleanup
 
-A loop that ends on headless exit 1 or 2 is `failed` with its reason. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. A failed setup records its exit code, or its timeout or cancel. It records the redacted, bounded stderr tail as `report.error`. A failure stops neither another loop nor the queue. It releases the claim and keeps the work tree, branch, transcript, and log.
+A loop that ends on headless exit 1 or 2 is `failed` with its reason. A task replaced after a proven abort continues instead (ADR 0381). A pending live `set-task` keeps its ordinary relaunch path for exits without a proven abort. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. A failed setup records its exit code, or its timeout or cancel.
+
+It records the redacted, bounded stderr tail as `report.error`. A failure stops neither another loop nor the queue. It releases the claim and keeps the work tree, branch, transcript, and log. A recorded exit 1 without an abort action and recorded exit 2 keep their failure on resume and normal child finish.
 
 A `batch resume` retries a `setup-failed` loop that has no attempt. It acquires the claim again through the normal path. It accepts the kept work tree and a remote branch absence that a successful remote read confirms. It reruns the setup command there and launches the loop. [Interruption and resume](#interruption-and-resume) states the refusals of that retry.
 
 [GitHub reconciliation](#github-reconciliation) states when a loop with an attempt and no pull request resumes on a confirmed absent branch. It also states which loops can keep uncommitted edits.
 
-Every other failed loop is not retried, with two exceptions. A batch relaunches one loop once with its fallback reviewer after a provider-safety refusal. One loop whose final attempt aborted on a worker turn with `refusedModel`, `transient: "no-route"`, or `quotaResetAt` continues with `--fallback-worker-model` (above).
+Every other failed loop is not retried, with these exceptions. A batch relaunches one loop once with its fallback reviewer after a provider-safety refusal. One loop whose final attempt aborted on a worker turn with `refusedModel`, `transient: "no-route"`, or `quotaResetAt` continues with `--fallback-worker-model` (above). A replaced task continues after a proven former abort of each cause (ADR 0381).
 
 A loop that exits 4 is `needs-owner` with reason `pr-head-unresolved`. It keeps its claim and work tree. Its decision offers `resume` and `abandon`. `resume` reconciles the pull request, so a merged pull request ends the loop `succeeded`. With no remaining step budget, resume fails with `step-budget-exhausted` before reconciliation.
 

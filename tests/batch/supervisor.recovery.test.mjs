@@ -31,7 +31,7 @@ import {
 } from "../../src/batch/store.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
-import { INTERRUPTED_TURN_RULE } from "../../src/batch/worker.mjs";
+import { INTERRUPTED_TURN_RULE, taskIdentityDigest } from "../../src/batch/worker.mjs";
 import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
@@ -7839,6 +7839,383 @@ test.each([
     }
   },
 );
+
+// Requirement: a live set-task after a worker refusal records the model and uses the fallback.
+// Usefulness: the live replacement path applies the same refusal rule. Not redundant: resume cases use stored checkpoints.
+test("a live set-task after a worker refusal records the model and uses the fallback", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+    hold: true,
+  });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    requestReadHook.current = async () => {
+      requestReadHook.current = null;
+      await requestControl(prepared, runsRoot, replacement());
+    };
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(first.calls).toHaveLength(1);
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--task")).toBe("Replacement task.");
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m1");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+    const started = await readLoop(runsRoot, prepared.id, 1);
+    expect(started.taskReplacementStopped).toBe(false);
+    expect(started.workerRefusalTaskDigest).toBe(taskIdentityDigest(started));
+  } finally {
+    requestReadHook.current = null;
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a live set-task replacement after no-route uses the transcript model when its fallback is refused at admission.
+// Usefulness: the live set-task path shares the replacement model rule. Not redundant: resume and live finish have separate setups.
+test("a live set-task replacement after a no-route fallback refusal starts on the transcript model", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerNoRoute: true,
+    abort: "no route to the worker model",
+    hold: true,
+  });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      reconcileLoop: async () => {
+        await updateManifest(runsRoot, prepared.id, (value) => ({
+          ...value,
+          refusedWorkerModels: [...(value.refusedWorkerModels ?? []), "p/m2"],
+        }));
+        return { status: "resume", reason: null, pr: null };
+      },
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    requestReadHook.current = async () => {
+      requestReadHook.current = null;
+      await requestControl(prepared, runsRoot, replacement());
+    };
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--task")).toBe("Replacement task.");
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m2");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+  } finally {
+    requestReadHook.current = null;
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a pending live set-task at zero budget records an accounted worker refusal.
+// Usefulness: the next item uses the fallback model. Not redundant: no test covers live zero-budget settlement.
+test("a pending live set-task at zero budget records the accounted worker refusal", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    loops: 1,
+    maxSteps: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 1,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+    hold: true,
+  });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    requestReadHook.current = async () => {
+      requestReadHook.current = null;
+      await requestControl(prepared, runsRoot, replacement());
+    };
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(first.calls).toHaveLength(1);
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--task")).toContain("Work 2");
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m1");
+    expect(summary.loops.find((loop) => loop.issue === 1)).toMatchObject({
+      status: "failed",
+      reason: "step-budget-exhausted",
+    });
+  } finally {
+    requestReadHook.current = null;
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a pending live stop records an accounted worker refusal for a later item.
+// Usefulness: the next item uses the fallback model. Not redundant: the stop intent takes another early return.
+test("a pending live stop records the accounted worker refusal", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    loops: 1,
+    maxSteps: 5,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 1,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+    hold: true,
+  });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    requestReadHook.current = async () => {
+      requestReadHook.current = null;
+      await requestControl(prepared, runsRoot, {
+        kind: "stop",
+        reason: "probe",
+        keepClaim: true,
+      });
+    };
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(summary.loops.find((loop) => loop.issue === 1)).toMatchObject({ status: "stopped" });
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m1");
+  } finally {
+    requestReadHook.current = null;
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: an interrupted live finish records an accounted worker refusal.
+// Usefulness: a later resume sees the refused model. Not redundant: the interrupted early return skips the normal record.
+test("an interrupted live finish records the accounted worker refusal", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    maxSteps: 5,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 1,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+    hold: true,
+  });
+  const controller = new AbortController();
+  const spawn = async (options) => ({ ...(await first.spawn(options)), kill: () => {} });
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      signal: controller.signal,
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    controller.abort();
+    first.pending[0].resolve({ exitCode: 1 });
+    await run;
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("interrupted");
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m1");
+  } finally {
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: an unreadable pull request declaration records an accounted worker refusal.
+// Usefulness: a later loop sees the refused model. Not redundant: the unreadable pull request return skips the normal record.
+test("an unreadable pull request declaration records the accounted worker refusal", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    maxSteps: 5,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 1,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+    hold: true,
+  });
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: first.spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    const transcript = first.calls[0].transcript;
+    const data = JSON.parse(await readFile(transcript, "utf8"));
+    const abortIndex = data.events.findIndex(
+      (event) => event.type === "action" && event.action?.action === "abort",
+    );
+    data.events.splice(abortIndex, 0, { type: "pr-declared", pr: "bad" });
+    await writeFile(transcript, JSON.stringify(data));
+    first.pending[0].resolve({ exitCode: 1 });
+    await run;
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop).toMatchObject({ status: "needs-owner" });
+    expect(loop.reason).toContain("unreadable pull request");
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m1");
+  } finally {
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: an interrupted set-task resumed without the replacement selector prints no model line.
+// Usefulness: the progress claim is limited to selector launches. Not redundant: the other progress cases use the selector.
+test("an interrupted set-task resumed prints no replacement model line", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ steps: 1, hold: true });
+  await interruptedRun({ prepared, runsRoot, child: first });
+  const loop = await readLoop(runsRoot, prepared.id, 1);
+  expect(loop.status).toBe("interrupted");
+  await applyTaskControl({
+    runsRoot,
+    manifest: await readManifest(runsRoot, prepared.id),
+    item: 1,
+    request: replacement(),
+    initial: loop,
+    relaunch: true,
+  });
+  const next = childDouble({ exitCode: 0, steps: 1 });
+  const lines = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  try {
+    const { summary } = await resumeRun({ prepared, runsRoot, child: next });
+    expect(next.calls).toHaveLength(1);
+    expect(valueAfter(next.calls[0].args, "--task")).toBe("Replacement task.");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded" });
+    expect(lines.some((line) => line.includes("replacement task; continuing with the"))).toBe(
+      false,
+    );
+  } finally {
+    spy.mockRestore();
+    await cleanupRepo();
+  }
+});
 
 // Sets an interrupted loop to the state that a supervisor leaves when it ends before it settles:
 // a running checkpoint with a dead child and no stored pull request.
