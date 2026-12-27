@@ -195,7 +195,7 @@ Exit codes:
 - `0`: every selected issue ended `succeeded`, `skipped`, or was stopped by its owner.
 - `1`: a loop ended `failed` or `needs-owner`, the batch waits on a decision or merge, or the queue paused.
 - `2`: a refused setting, or a refusal before any state write.
-- `130`: SIGINT ended the batch. On Windows, Ctrl+Break or a console close also ends it.
+- `130`: SIGINT ended the batch. On Windows, Ctrl+Break or a console close also gives this code.
 
 ## Interruption and resume
 
@@ -203,7 +203,7 @@ A resume that finds the batch store removed recreates no batch store, checkpoint
 
 The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes the changed checkpoints, marks the loop of each signaled child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), keeps every work tree and claim (a canceled setup retry can release its claim), and exits 130. A second SIGINT ends the child trees without waiting. A hard kill runs no handler; the next `batch resume` checks process ownership before anything else.
 
-On Windows, once a batch runs, `batch start` and `batch resume` count Ctrl+Break as a SIGINT. A console close then acts as two SIGINT presses at once. Windows ends the process a few seconds after a close, and `batch resume` continues the batch. See [ADR 0366](https://github.com/andromarces/agent-loops/blob/main/adr/0366-handle-ctrl-break-and-console-close-in-batch-commands.md).
+On Windows, once a batch runs, `batch start` and `batch resume` count Ctrl+Break as a SIGINT. A console close then acts as two SIGINT presses at once. Windows ends the process a few seconds after a close, and `batch resume` continues the batch. See [ADR 0366](https://github.com/andromarces/agent-loops/blob/main/adr/0366-handle-ctrl-break-and-console-close-in-batch-commands.md) for the known limits.
 
 A run that throws while a child is live stops that child the same way, writes the same checkpoints, and rethrows the error.
 
