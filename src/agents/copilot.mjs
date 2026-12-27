@@ -120,7 +120,7 @@ function escapeRegExp(text) {
 }
 
 const PATH_START =
-  "(?:file:(?=\\S)|~[\\/]|[A-Za-z]:[\\/]|\\\\|(?<!(?<![A-Za-z])[A-Za-z]:)(?<![A-Za-z]:)(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
+  "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
 const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
 const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
 
