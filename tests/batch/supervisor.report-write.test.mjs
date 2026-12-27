@@ -647,3 +647,75 @@ test("a stop before a worker fallback starts restores the former checkpoint", as
     await removePath(workTreeRoot);
   }
 });
+
+// Requirement: a task replaced in the final control poll never gets the earlier continuation back;
+// other tests replace the task after the stop (issue #2683).
+test("a set-task in the final control poll drops the reviewer fallback continuation", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  prepared.fallbackReviewer = { kind: "claude", model: null, effort: null };
+  const runsRoot = join(workTreeRoot, "runs");
+  const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+  const first = childDouble({ exitCode: 1, reviewerRefusal: true, abort: "refused" });
+  const second = childDouble({ exitCode: 0 });
+  const mark = writes.length;
+  let formerLog = null;
+  let created = false;
+  hooks.beforeWrite = async (file, text) => {
+    if (created || file !== loopFile) return;
+    const next = JSON.parse(text);
+    if (next.attempts !== 2 || next.status !== "running") return;
+    // The first write of attempt 2 sets the count. The next one is the selection checkpoint.
+    if (formerLog === null) {
+      formerLog = next.log;
+      return;
+    }
+    if (next.log === formerLog) return;
+    created = true;
+    const at = new Date().toISOString();
+    const result = await createControlRequest({
+      paths: batchPaths(runsRoot),
+      batchId: prepared.id,
+      record: {
+        kind: "set-task",
+        batchId: prepared.id,
+        item: 1,
+        task: "The replacement task.",
+        source: { kind: "inline", name: null, at },
+        createdAt: at,
+      },
+    });
+    expect(result.created).toBe(true);
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: (options) =>
+          first.calls.length === 0 ? first.spawn(options) : second.spawn(options),
+        installSignal: false,
+      },
+    });
+  } finally {
+    hooks.beforeWrite = null;
+  }
+  try {
+    expect(created).toBe(true);
+    const states = writes
+      .slice(mark)
+      .filter((write) => write.file === loopFile)
+      .map((write) => JSON.parse(write.after));
+    // The continuation was stored before the replacement, so its absence later is a real clear.
+    expect(states.some((state) => state.stoppedContinuation?.reviewerFallback === true)).toBe(true);
+    const replaced = states.filter((state) => state.taskText === "The replacement task.");
+    expect(replaced.length).toBeGreaterThan(0);
+    for (const state of replaced) expect(state.stoppedContinuation ?? null).toBeNull();
+    // Only the replacement task can start a child, and it uses the primary reviewer.
+    for (const call of second.calls) expect(valueAfter(call.args, "--reviewer")).toBe("agy");
+  } finally {
+    await removePath(workTreeRoot);
+  }
+});

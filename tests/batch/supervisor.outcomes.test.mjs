@@ -4619,7 +4619,7 @@ test("a no-op resume keeps an empty default work-tree root", async () => {
       spawn: childDouble().spawn,
       installSignal: false,
     };
-    await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
+    const first = await runBatch({ prepared, runsRoot, gh: fakeGh(), deps });
     expect(first.summary.status).toBe("completed");
     await mkdir(prepared.workTreeRoot, { recursive: true });
     const resumed = await runBatch({

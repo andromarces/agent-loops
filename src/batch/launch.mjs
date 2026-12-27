@@ -644,12 +644,7 @@ export function createLoopLauncher({
     if (held !== null) {
       await markNeedsOwner(issue, held.reason, {
         evidence: held.evidence,
-        extra: {
-          prUndeclared: loop.prUndeclared ?? null,
-          ...(resume.stoppedContinuation
-            ? { stoppedContinuation: resume.stoppedContinuation }
-            : {}),
-        },
+        extra: { prUndeclared: loop.prUndeclared ?? null },
       });
       return false;
     }
