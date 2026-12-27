@@ -136,7 +136,10 @@ that result takes the owner stop first. After a resume, the loop uses the fallba
 naming the refused model when none is usable. A final aborted attempt ending on
 a worker turn with transient no-route continues with the fallback too, unless a main work tree
 change is reported or the fallback is refused at the final read; it records no refused model, so
-each fresh item still starts with the primary model. Only an item with no earlier
+each fresh item still starts with the primary model. A worker turn with quotaResetAt records the
+model and reset time apart from refused models. It continues with a usable fallback, or stops
+needs-owner with reason worker-rate-limited. A fresh queued item uses the fallback before the
+reset time and the primary after it. A malformed manifest entry is ignored with a warning. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
 refused; a started loop changes only after its own refusal or no-route abort, or when its
 running child switches after repeated worker timeouts. The setting and
@@ -148,9 +151,9 @@ per streak at count 2. When no fallback is set or the fallback is refused too, t
 refused model and fresh queued items that run a worker end skipped naming the unavailable model;
 review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly,
 except after that stored reviewer refusal, when the reviewer CLI or model may change with its
-effort, and when the latest worker turn was refused or failed with transient no-route, when the
-worker model may change with the same CLI and effort; a manual --continue-from takes a new worker
-model when the latest worker turn was refused or failed with transient no-route. Each starts a new
+effort, and when the latest worker turn was refused, failed with transient no-route, or failed with
+quotaResetAt, when the worker model may change with the same CLI and effort; a manual
+--continue-from takes a new worker model in those cases. Each starts a new
 session; an effort-only change stays refused. The change is recorded in modelChanges and a reviewer
 CLI change in cliChanges.
 

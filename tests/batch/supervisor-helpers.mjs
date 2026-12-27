@@ -332,6 +332,8 @@ export function childDouble({
   refusalMainWorkTreeChanged = null,
   workerNoRoute = false,
   workerQuota = false,
+  workerRateLimitedResetAt = null,
+  rateLimitMainWorkTreeChanged = null,
   noRouteMainWorkTreeChanged = null,
   mainWorkTreeChanged = null,
   beforeWrite = null,
@@ -413,6 +415,25 @@ export function childDouble({
             ...(refusalMainWorkTreeChanged === null
               ? {}
               : { mainWorkTreeChanged: refusalMainWorkTreeChanged }),
+          },
+        },
+      );
+    }
+    if (workerRateLimitedResetAt !== null) {
+      nextEvents.push(
+        { type: "action", action: { action: "run_worker" }, stepsUsed: workerOkTurn ? 1 : 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: Math.max(steps, workerOkTurn ? 2 : 1),
+          result: {
+            role: "worker",
+            status: "error",
+            quotaExhausted: true,
+            quotaResetAt: workerRateLimitedResetAt,
+            ...(rateLimitMainWorkTreeChanged === null
+              ? {}
+              : { mainWorkTreeChanged: rateLimitMainWorkTreeChanged }),
           },
         },
       );

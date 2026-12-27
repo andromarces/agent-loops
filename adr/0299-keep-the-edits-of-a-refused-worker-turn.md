@@ -8,11 +8,15 @@ Partially superseded by [ADR 0370](0370-resume-a-killed-loop-with-a-proven-inter
 
 Partially superseded by [ADR 0371](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md). It replaces the sentence "A clean fallback runs no claim gate" of decision 6, for a worker-refusal fallback only. It also replaces the statement of decision 2 that a path without the flag gets no claim gate, for the same fallback only. Every other part stays in force.
 
+Partially superseded by [ADR 0380: Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). Replaced: decision 1's refusal-only scope, decision 4's note scope, and decision 6's fallback claim scope, for a rate-limited worker turn. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) partially supersedes this ADR. It resumes a loop without the flag when the transcript proves an interrupted worker turn. Every other decision stays in force.
 
 [adr/0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. It replaces the sentence "A clean fallback runs no claim gate" of decision 6, for a worker-refusal fallback only. It also replaces the statement of decision 2 that a path without the flag gets no claim gate, for the same fallback only. Every other part stays in force.
+
+[adr/0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) partially supersedes this ADR. It reuses the kept-edits flag, the note, and the claim check for a rate-limited worker turn. Every other part stays in force.
 
 ## Supersedes
 

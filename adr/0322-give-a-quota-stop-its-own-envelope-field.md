@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0380](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). Replaced: decision 1's field list, decision 2's OpenCode signals, decisions 8 and 9, and the matching consequence and alternative. The replaced case is a rate-limited worker turn with `quotaResetAt`. A `provider.quota` stop with no `quotaResetAt` keeps every rule in force.
+
+## Superseded by
+
+[adr/0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) partially supersedes this ADR. It adds `quotaResetAt`, the long OpenCode rate-limit stop, the batch fallback, and the continuation exception for that stop. Every other rule stays in force.
 
 ## Supersedes
 

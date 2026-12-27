@@ -1283,6 +1283,32 @@ test("restoreSessions allows a worker model change after a no-route worker turn"
   ]);
 });
 
+// Usefulness: verifies a rate-limited worker turn opens the same worker model continuation change.
+// Not redundant: refusedModel and no-route have separate cases, and quotaResetAt is new.
+test("restoreSessions allows a worker model change after a rate-limited worker turn", () => {
+  const earlier = workerNoRouteTranscript();
+  earlier.events = earlier.events.map((event) =>
+    event.type === "result" && event.role === "worker" && event.result?.transient
+      ? {
+          ...event,
+          result: {
+            status: "error",
+            quotaExhausted: true,
+            quotaResetAt: "2099-01-01T00:00:00.000Z",
+          },
+        }
+      : event,
+  );
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.worker).toMatchObject({ model: "p/m2", effort: "high", sessionId: null });
+  expect(changes.modelChanges).toEqual([
+    { role: "worker", from: "p/m1", to: "p/m2", at: expect.any(String) },
+  ]);
+});
+
 // Usefulness: verifies a capacity or connection failure does not open the continuation worker
 // exception, so only no-route counts as a possible lost model.
 test("restoreSessions refuses a worker model change after a capacity or connection turn", () => {

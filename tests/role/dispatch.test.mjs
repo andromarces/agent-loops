@@ -667,6 +667,36 @@ test("a quota stop reaches the envelope and turns entry of each role and charges
   ]);
 });
 
+// Usefulness: verifies a rate-limit stop carries quotaResetAt into the envelope and turns entry.
+// Not redundant: the quota test has no reset time, and no other test checks dispatch passthrough.
+test("a rate-limit stop carries quotaResetAt into the envelope and turns entry", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const adapter = recordingAdapter([]);
+  adapter.run = async () => {
+    throw Object.assign(new Error("rate limited"), {
+      quotaExhausted: true,
+      quotaResetAt: "2099-01-01T00:00:00.000Z",
+    });
+  };
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: adapter, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(result.payload).toMatchObject({
+    status: "error",
+    quotaExhausted: true,
+    quotaResetAt: "2099-01-01T00:00:00.000Z",
+  });
+  const state = await readRepoState(repo);
+  expect(state.turns[0]).toEqual(
+    expect.objectContaining({
+      role: "worker",
+      quotaExhausted: true,
+      quotaResetAt: "2099-01-01T00:00:00.000Z",
+    }),
+  );
+});
+
 // Usefulness: verifies acceptance of #1565 — a model refusal on a later turn charges a step as
 // before, so only the first turn of the role is refunded.
 test("a model refusal on a later turn charges a step", async () => {

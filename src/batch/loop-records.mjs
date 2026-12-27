@@ -173,6 +173,61 @@ export function applyWorkerModelRefusal(value, refusedModel, kind = null) {
   return { ...value, refusedWorkerModels: [...models, model] };
 }
 
+/**
+ * Returns the well-formed rate-limited worker model entries of a manifest value. A malformed
+ * entry is ignored and reported to `warn` when one is given.
+ * @param {unknown} value the manifest field value
+ * @param {string | null} [kind] the worker CLI kind
+ * @param {((message: string) => void) | null} [warn] warning receiver
+ */
+export function workerRateLimitsFrom(value, kind = null, warn = null) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    warn?.("the rate-limited worker model list is not a list; ignoring it");
+    return [];
+  }
+  const entries = [];
+  value.forEach((entry, index) => {
+    const model = entry?.model;
+    const resetAt = entry?.resetAt;
+    const modelOk = model === null || (typeof model === "string" && model.trim() !== "");
+    const resetOk =
+      typeof resetAt === "string" && resetAt !== "" && Number.isFinite(Date.parse(resetAt));
+    if (!entry || typeof entry !== "object" || !modelOk || !resetOk) {
+      warn?.(`ignoring malformed rate-limited worker model entry at index ${index}`);
+      return;
+    }
+    entries.push({ model, resetAt });
+  });
+  return entries;
+}
+
+/**
+ * Applies one worker model rate-limit entry to a batch manifest. The later reset time wins for
+ * one model, and the same manifest value is returned when no entry changes.
+ * @param {object} value the manifest
+ * @param {string | null | undefined} model the configured worker model
+ * @param {string} resetAt the ISO reset time
+ * @param {string | null} [kind] the worker CLI kind
+ */
+export function applyWorkerRateLimit(value, model, resetAt, kind = null) {
+  const targetModel = model === undefined ? null : model;
+  const modelOk =
+    targetModel === null || (typeof targetModel === "string" && targetModel.trim() !== "");
+  if (!modelOk || typeof resetAt !== "string" || !Number.isFinite(Date.parse(resetAt))) {
+    return value;
+  }
+  const entries = workerRateLimitsFrom(value.rateLimitedWorkerModels, kind);
+  const index = entries.findIndex((entry) => sameModel(kind, entry.model, targetModel));
+  if (index >= 0) {
+    if (Date.parse(entries[index].resetAt) >= Date.parse(resetAt)) return value;
+    const next = entries.slice();
+    next[index] = { model: targetModel, resetAt };
+    return { ...value, rateLimitedWorkerModels: next };
+  }
+  return { ...value, rateLimitedWorkerModels: [...entries, { model: targetModel, resetAt }] };
+}
+
 export function loopEntry(loop) {
   const partial = partialReasons(loop);
   return {

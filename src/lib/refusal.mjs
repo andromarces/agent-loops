@@ -136,3 +136,35 @@ export function workerNoRouteFromData(data) {
   const result = event.result;
   return result?.status === "error" && result.transient === "no-route";
 }
+
+/**
+ * The ISO reset time of the final aborted worker turn with `quotaResetAt`, or null. The segment
+ * and abort rule is the one of `workerRefusedModelFromData`.
+ * @param {unknown} data the parsed transcript
+ * @returns {string | null} the ISO reset time, or null
+ */
+export function workerRateLimitedResetAtFromData(data) {
+  if (!isJsonObject(data) || !Array.isArray(data.events)) return null;
+  if (!finalRunAborted(data)) return null;
+  const event = lastResultInSegment(data.events, finalSegmentStart(data.events));
+  if (event?.role !== "worker") return null;
+  const result = event.result;
+  if (result?.status !== "error") return null;
+  const resetAt = result.quotaResetAt;
+  return typeof resetAt === "string" && resetAt !== "" ? resetAt : null;
+}
+
+/**
+ * Whether the latest worker turn in the whole transcript failed with a non-empty `quotaResetAt`.
+ * It opens the manual continuation exception, and a later worker turn closes it.
+ * @param {unknown} data the parsed transcript
+ */
+export function latestWorkerRateLimitedFromData(data) {
+  if (!isJsonObject(data) || !Array.isArray(data.events)) return false;
+  const result = latestWorkerResult(data.events);
+  return (
+    result?.status === "error" &&
+    typeof result.quotaResetAt === "string" &&
+    result.quotaResetAt !== ""
+  );
+}

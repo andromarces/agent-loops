@@ -69,7 +69,7 @@ tree, not the work in it.
     edits.
   - The provider failures that each adapter marks, and the `transient` value it sets, are in
     [Supported agents](../reference/architecture.md#supported-agents).
-- `"quotaExhausted": true` means the CLI account has no quota left. Do not send the turn again.
+- `"quotaExhausted": true` means the CLI account has no quota left or needs a long rate-limit wait. Do not send the turn again. An OpenCode long rate-limit stop also carries `quotaResetAt`.
   A `mainWorkTreeChanged` stop comes first. Else keep the run active and the edits in place.
   - For a worker, use the `set-model` worker command above with a fallback worker that the invocation names, else stop and ask the user.
   - For a reviewer, stop and ask the user.

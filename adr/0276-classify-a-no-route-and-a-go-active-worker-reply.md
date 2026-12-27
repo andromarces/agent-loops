@@ -10,6 +10,8 @@ Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the s
 
 Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 2's rule that a `provider.quota` reply keeps its present class, decision 3's rule that other `turns` entries stay unchanged, decision 4 as it limits the interactive `set-model` exception, and decision 5's rule that a reviewer result and every other result keep their exact bytes, for a result with `quotaExhausted`. A `provider.quota` reply still gets no `transient` and no `refusedModel`. Decision 4's `--continue-from` rules, the batch rules, and every other decision, consequence, and alternative stay in force.
 
+Partially superseded by [ADR 0380: Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). The replaced parts are decision 4's manual continuation condition and decision 7's fallback condition, for a worker turn with `quotaResetAt`. The retry bound stays shared with ADR 0380. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

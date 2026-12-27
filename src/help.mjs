@@ -147,7 +147,12 @@ Subcommands:
                                 no-route continues with the fallback too, unless a main work
                                 tree change is reported or the fallback is refused at the
                                 final read; it records no refused model, so each fresh item
-                                still starts with the primary model.
+                                still starts with the primary model. A worker turn with
+                                quotaResetAt records the model and reset time apart from refused
+                                models. It continues with a usable fallback, or stops needs-owner
+                                with reason worker-rate-limited. A fresh queued item uses the
+                                fallback before the reset time and the primary after it. A
+                                malformed manifest entry is ignored with a warning.
                                 Only an item with no earlier attempt starts with the fallback after
                                 that refusal, or is skipped when the selected model is refused. A
                                 started loop changes only after its own refusal or no-route
@@ -159,8 +164,9 @@ Subcommands:
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or
                                 model may change with its effort. A manual --continue-from takes a
-                                new worker model when the latest worker turn was refused or failed
-                                with transient no-route, with the same worker CLI and effort. Each
+                                new worker model when the latest worker turn was refused, failed
+                                with transient no-route, or failed with quotaResetAt, with the
+                                same worker CLI and effort. Each
                                 starts a new session; an effort-only change stays refused. The
                                 change is recorded in modelChanges and a reviewer CLI change in
                                 cliChanges.
@@ -445,7 +451,7 @@ Options:
   --orchestrator-effort <level> Thinking effort passed to the orchestrator CLI. Optional.
   --worker-model <model>        Model passed to the worker CLI. Optional.
   --worker-effort <level>       Thinking effort passed to the worker CLI. Optional.
-  --fallback-worker-model <model> ${wrapHelp("Model the worker switches to, with a new worker session, after two worker turns in a row end by --timeout. Keeps the worker CLI and effort, must differ from --worker-model, and follows the OpenCode variant and effort checks. A timeout records no refused model. Without it the run changes no model or session.")}
+  --fallback-worker-model <model> ${wrapHelp("Model the worker switches to, with a new worker session, after two worker turns in a row end by --timeout, or a batch loop falls back after a worker turn with quotaResetAt. Keeps the worker CLI and effort, must differ from --worker-model, and follows the OpenCode variant and effort checks. A timeout records no refused model. Without it the run changes no model or session.")}
   --worker-no-shell             ${wrapHelp(`Deny the built-in tools of every worker turn that let the model run a program or command of its choice, or that trigger an operator-configured command, through the worker CLI's own flag or config. A tool whose only helper is a fixed program the CLI chooses keeps its access, and so do the file read and edit tools and the MCP connector tools; a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, and any other worker CLI are refused before any turn, because the runtime cannot prove their denial. The transcript records the policy, a --continue-from run keeps the stored value, and a continuation that names the flag on a run that stored none is refused.`)}
   --worker-no-browser           ${wrapHelp(`Deny the browser access of every worker turn through the worker CLI's own flag or config: a built-in tool that fetches a URL or searches the web, and a browser automation tool that the CLI ships or enables. The file read and edit tools and the MCP connector tools keep their access, and a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, and any other worker CLI are refused before any turn, because the runtime cannot prove their denial. For Claude Code it denies WebFetch and WebSearch and switches off Claude in Chrome; for Copilot CLI it excludes web_fetch, web_search, fetch_copilot_cli_documentation, the 7 tools of the built-in Browser Use and Computer Use plugins, and extensions_manage, extensions_reload, dynamic_workflows_manage, and run_dynamic_workflow; an operator MCP server keeps its other tools, but a tool whose model-facing name equals one of the excluded built-in names is excluded too, because the CLI cannot tell them apart. It combines with --worker-no-shell. The transcript records the policy, a --continue-from run keeps the stored value, and a continuation that names the flag on a run that stored none is refused.`)}
   --reviewer-model <model>      Model passed to the reviewer CLI. Optional.
@@ -494,9 +500,9 @@ Options:
                                 an omitted one. The reviewer CLI or model may change after a final
                                 aborted attempt ending with that provider-safety refusal, and the
                                 worker model may change when the transcript's latest worker turn
-                                was refused with refusedModel or failed with transient no-route,
-                                even after a cancel or another ending, with the same worker CLI
-                                and effort; a later worker invocation without a result
+                                was refused with refusedModel, failed with transient no-route, or
+                                failed with quotaResetAt, even after a cancel or another ending,
+                                with the same worker CLI and effort; a later worker invocation without a result
                                 closes that exception. Each starts a new session, and any
                                 other worker change stays refused. For claude, copilot, and opencode, which report the
                                 model they resolved, a role whose earlier run recorded one is probed

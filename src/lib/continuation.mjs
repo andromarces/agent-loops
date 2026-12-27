@@ -3,6 +3,7 @@ import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
 import {
   latestWorkerNoRouteFromData,
+  latestWorkerRateLimitedFromData,
   latestWorkerRefusedModelFromData,
   reviewerRefusalFromData,
 } from "./refusal.mjs";
@@ -521,7 +522,9 @@ export function restoreSessions(roles, earlier, cwd) {
   }
   const afterRefusal = reviewerRefusalFromData(earlier) === "provider-safety";
   const afterWorkerRefusal =
-    latestWorkerRefusedModelFromData(earlier) !== null || latestWorkerNoRouteFromData(earlier);
+    latestWorkerRefusedModelFromData(earlier) !== null ||
+    latestWorkerNoRouteFromData(earlier) ||
+    latestWorkerRateLimitedFromData(earlier);
   const changes = {};
   const at = new Date().toISOString();
   const changedRoles = new Set();

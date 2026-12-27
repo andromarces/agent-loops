@@ -20,6 +20,8 @@ import {
   markModelRefusal,
   markNoRouteFailure,
   markQuotaExhausted,
+  markRateLimited,
+  RATE_LIMIT_RETRY_BOUND_MS,
   recordResolvedModel,
   reportText,
   setResolvedModel,
@@ -254,6 +256,23 @@ export async function runOpenCode(state, prompt, options = {}) {
 
   const requestedSessionId = state.sessionId;
   const startedAt = Date.now();
+  let pendingLine = "";
+  let rateLimitResetAt = null;
+  const onStdoutData = (chunk) => {
+    pendingLine += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+    for (;;) {
+      const newline = pendingLine.indexOf("\n");
+      if (newline === -1) return false;
+      const line = pendingLine.slice(0, newline);
+      pendingLine = pendingLine.slice(newline + 1);
+      const resetAt = openCodeRateLimitResetAt(line, Date.now());
+      if (resetAt !== null) {
+        rateLimitResetAt = resetAt;
+        return true;
+      }
+    }
+  };
+  execOptions.onStdoutData = onStdoutData;
   let stdout;
   try {
     ({ stdout } = await exec("opencode", args, execOptions));
@@ -275,6 +294,11 @@ export async function runOpenCode(state, prompt, options = {}) {
     );
 
     const failure = err instanceof Error ? err : new Error(String(err));
+    if (failure.streamEnded === true && rateLimitResetAt !== null) {
+      failure.message = rateLimitMessage(state.model, rateLimitResetAt);
+      markRateLimited(failure, rateLimitResetAt);
+      throw failure;
+    }
     failure.message = failureMessage(err, events, timeout);
     flagTerminalFailure(failure, events, state.model);
     throw failure;
@@ -367,9 +391,24 @@ function flagTerminalFailure(err, events, configuredModel) {
   }
 }
 
-// The free-limit reply names its wait in milliseconds. A wait up to five minutes is a capacity
-// failure that a retry can outlast; a longer or absent wait means the model is unusable now.
-const GO_ACTIVE_RETRY_LIMIT_MS = 300000;
+/** Returns the ISO reset time of a long rate-limit retry line, or null. */
+export function openCodeRateLimitResetAt(line, now) {
+  const event = tryParseJson(line.trim());
+  if (!isJsonObject(event) || event.type !== "retry") return null;
+  const error = event.error;
+  if (!isJsonObject(error)) return null;
+  if (error.type !== "provider.rate-limit" || error.status !== 429) return null;
+  const wait = error.retryAfterMs;
+  if (typeof wait !== "number" || !Number.isFinite(wait) || wait <= RATE_LIMIT_RETRY_BOUND_MS) {
+    return null;
+  }
+  return new Date(now + wait).toISOString();
+}
+
+function rateLimitMessage(model, resetAt) {
+  const label = typeof model === "string" && model !== "" ? model : "the CLI default";
+  return `opencode rate limit on model ${label}: resets at ${resetAt}.`;
+}
 
 /** True when a terminal opencode error is the 429 free-limit reply. */
 function isGoActiveError(error) {
@@ -406,7 +445,7 @@ function isBoundedRetry(value) {
     typeof value === "number" &&
     Number.isFinite(value) &&
     value >= 0 &&
-    value <= GO_ACTIVE_RETRY_LIMIT_MS
+    value <= RATE_LIMIT_RETRY_BOUND_MS
   );
 }
 

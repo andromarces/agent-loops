@@ -58,7 +58,8 @@ const LOG_KEY_SPECIAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 /**
  * The class marks an adapter set on a failed turn, each only when valid: `transient` (a failure the
  * provider is expected to clear), `refusal` (the same prompt cannot clear it), `refusedModel` (the
- * CLI refused the model), `errorKind`, and `quotaExhausted` (a retry cannot clear it).
+ * CLI refused the model), `errorKind`, `quotaExhausted` (a retry cannot clear it), and
+ * `quotaResetAt` (the ISO time a long rate-limit wait resets).
  */
 function errorMarks(err) {
   const transient = readProp(err, "transient");
@@ -66,12 +67,16 @@ function errorMarks(err) {
   const refusedModel = readProp(err, "refusedModel");
   const errorKind = readProp(err, "errorKind");
   const quotaExhausted = readProp(err, "quotaExhausted") === true;
+  const quotaResetAt = readProp(err, "quotaResetAt");
   return {
     ...(typeof transient === "string" ? { transient } : {}),
     ...(typeof refusal === "string" ? { refusal } : {}),
     ...(typeof refusedModel === "string" ? { refusedModel } : {}),
     ...(errorKind === "context-limit" ? { errorKind } : {}),
     ...(quotaExhausted ? { quotaExhausted } : {}),
+    ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
+      ? { quotaResetAt }
+      : {}),
   };
 }
 
@@ -344,6 +349,7 @@ export function knownRunPr({
  *   TurnEvidence |
  *   { role: string, status: "error", error: string, timedOut?: true, transient?: string,
  *     refusal?: string, refusedModel?: string, errorKind?: "context-limit", quotaExhausted?: true,
+ *     quotaResetAt?: string,
  *     workTree?: { head: string, clean: boolean } } & TurnEvidence
  * >}
  */

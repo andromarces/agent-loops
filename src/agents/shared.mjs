@@ -11,6 +11,9 @@ const MODEL_ID = /^[^\s\p{Cc}]+$/u;
 /** The provider HTTP status that a capacity failure carries. */
 export const CAPACITY_STATUS = 529;
 
+/** The longest rate-limit wait in milliseconds that a turn waits out. */
+export const RATE_LIMIT_RETRY_BOUND_MS = 300000;
+
 /** The longest failure detail that an adapter reports. */
 export const DETAIL_LIMIT = 500;
 
@@ -248,6 +251,23 @@ export function markQuotaExhausted(err) {
     return;
   }
   err.quotaExhausted = true;
+}
+
+/**
+ * Marks a turn that ended for a long rate-limit wait, with the ISO reset time. The caller owns
+ * the early end that the runtime itself signaled, so this mark does not reject a cancel.
+ * @param {unknown} err the error the adapter throws
+ * @param {string} resetAt the ISO time when the rate limit resets
+ */
+export function markRateLimited(err, resetAt) {
+  if (!err || typeof err !== "object" || err.timedOut) {
+    return;
+  }
+  if (typeof resetAt !== "string" || resetAt === "") {
+    return;
+  }
+  err.quotaExhausted = true;
+  err.quotaResetAt = resetAt;
 }
 
 /**

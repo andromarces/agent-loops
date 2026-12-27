@@ -41,6 +41,12 @@ export function errorResult(err) {
         error: errorMessage(err),
         ...savedBudgetFields(err),
         ...(readProp(err, "errorKind") === "context-limit" ? { errorKind: "context-limit" } : {}),
+        ...(readProp(err, "quotaExhausted") === true ? { quotaExhausted: true } : {}),
+        ...(readProp(err, "quotaExhausted") === true &&
+        typeof readProp(err, "quotaResetAt") === "string" &&
+        readProp(err, "quotaResetAt") !== ""
+          ? { quotaResetAt: readProp(err, "quotaResetAt") }
+          : {}),
         ...(readProp(err, "childExitUnconfirmed") === true ? { childExitUnconfirmed: true } : {}),
       },
     };

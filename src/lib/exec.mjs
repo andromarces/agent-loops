@@ -301,10 +301,12 @@ export class ExecError extends Error {
       signal,
       timeoutStartedAt,
       timeoutEndedAt,
+      streamEnded,
     } = {},
   ) {
     super(message);
     this.name = "ExecError";
+    this.streamEnded = Boolean(streamEnded);
     this.command = command;
     this.exitCode = exitCode;
     this.stdout = stdout ?? "";
@@ -377,6 +379,7 @@ export async function exec(command, args = [], options = {}) {
     onTurnEndSurvivors,
     forceKillAfterDelay,
     drainGraceMs,
+    onStdoutData,
   } = options;
   // drainGraceMs overrides the idle pipe bound, while production keeps the 3000 ms default.
   const drainGrace = drainGraceOf(drainGraceMs);
@@ -436,7 +439,9 @@ export async function exec(command, args = [], options = {}) {
   // The same values that execa validates on the origin path, rejected before the child starts.
   if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
   if (ownsTurnEnd && signal) validateTurnEndSignal(signal);
-  const turnEndController = ownsTurnEnd && (timeoutMs > 0 || signal) ? new AbortController() : null;
+  const streamEnds = typeof onStdoutData === "function";
+  const turnEndController =
+    ownsTurnEnd && (timeoutMs > 0 || signal || streamEnds) ? new AbortController() : null;
   if (timeoutMs > 0 && !turnEndController) {
     execaOptions.timeout = timeoutMs;
   }
@@ -470,8 +475,11 @@ export async function exec(command, args = [], options = {}) {
   let turnEndTrigger = null;
   let triggerTimer;
   let onCallerAbort;
+  let onStdoutDataListener = null;
+  let streamEnded = false;
   if (turnEndController !== null) {
     let recordAttempted = false;
+    let triggered = false;
     // The first trigger makes the only read, before its signal. A failed read is not retried.
     const takeRecord = () => {
       if (recordAttempted) return;
@@ -488,13 +496,34 @@ export async function exec(command, args = [], options = {}) {
     };
     const endOnWindows = (trigger) => windows.end(trigger, () => turnEndController.abort());
     const end = ownsWindowsEnd ? endOnWindows : endOnPosix;
+    const trigger = (name) => {
+      if (triggered) return false;
+      triggered = true;
+      end(name);
+      return true;
+    };
     if (timeoutMs > 0) {
-      triggerTimer = setTimeout(end, timeoutMs, "timeout");
+      triggerTimer = setTimeout(() => trigger("timeout"), timeoutMs);
     }
     if (signal) {
-      onCallerAbort = () => end("cancel");
+      onCallerAbort = () => trigger("cancel");
       if (signal.aborted) onCallerAbort();
       else signal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+    if (streamEnds) {
+      const stdout = subprocess.stdout ?? subprocess.nodeChildProcess?.stdout;
+      if (stdout && typeof stdout.on === "function") {
+        onStdoutDataListener = (chunk) => {
+          let endTurn = false;
+          try {
+            endTurn = onStdoutData(chunk) === true;
+          } catch (error) {
+            logWarn(`${label}: the stdout stream handler failed: ${errorLine(error)}`);
+          }
+          if (endTurn && trigger("cancel")) streamEnded = true;
+        };
+        stdout.on("data", onStdoutDataListener);
+      }
     }
   }
   // Settled at once, so a rejection before the child ends is never unhandled. Called once beside
@@ -517,6 +546,10 @@ export async function exec(command, args = [], options = {}) {
   // turns an exited child into a timeout.
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
+  if (onStdoutDataListener) {
+    const stdout = subprocess.stdout ?? subprocess.nodeChildProcess?.stdout;
+    stdout?.off?.("data", onStdoutDataListener);
+  }
   // The call settles only after the step, so no caller runs beside a step that still ends processes.
   await windows?.step;
   if (windows) turnEndTrigger = windows.trigger;
@@ -584,6 +617,7 @@ export async function exec(command, args = [], options = {}) {
       isTerminated,
       isMaxBuffer,
       signal,
+      streamEnded,
       ...(timedOut && timeoutStartedAt !== null
         ? { timeoutStartedAt, timeoutEndedAt: timeoutStartedAt + timeoutMs }
         : {}),

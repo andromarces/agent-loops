@@ -18,6 +18,8 @@ The rest of the entry shape, the status values, the append points, the recovery 
 
 Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 1's entry shape, which gains `quotaExhausted: true` on a failed turn. The rest of the entry shape and every other decision and consequence stay in force.
 
+Partially superseded by [ADR 0380: Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). The replaced part is decision 1's entry shape, which gains `quotaResetAt` on a rate-limit stop. The rest of the entry shape and every other decision and consequence stay in force.
+
 ## Date
 
 2026-09-28

@@ -13,7 +13,7 @@ import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
 import { isSetupRetry, loopHoldsNoClaim, progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
-import { setupFailureReport } from "./report.mjs";
+import { loopReportFromRead, setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
 import { acquireClaim, batchPaths, readClaim, readLoop, releaseOwnClaim } from "./store.mjs";
@@ -127,6 +127,7 @@ export function createLoopLauncher({
   freshWorkerModel = () => prepared.roles?.worker?.model ?? null,
   refreshRefusedWorkerModels = async () => {},
   isWorkerModelRefused = () => false,
+  isWorkerModelRateLimited = () => false,
   isFallbackWorkerModel = () => false,
   recordWorkerFallback = async () => false,
   cleanupSkippedWorkTree = null,
@@ -905,9 +906,33 @@ export function createLoopLauncher({
     // outcome of a loop with no usable fallback and starts nothing. A pending stop or control keeps
     // its outcome, because it was handled before this check.
     const fallbackSelection = resume.workerFallbackSelection;
-    if (fallbackSelection && isWorkerModelRefused(fallbackSelection.model)) {
+    const fallbackBlocked =
+      fallbackSelection &&
+      (isWorkerModelRefused(fallbackSelection.model) ||
+        isWorkerModelRateLimited(fallbackSelection.model));
+    if (fallbackBlocked) {
       await writeFormer();
       if (loops.get(issue)?.status === "stopped") return false;
+      if (fallbackSelection.workerRateLimited) {
+        const current = loops.get(issue) ?? loop;
+        const info = fallbackSelection.workerRateLimited;
+        await markNeedsOwner(issue, "worker-rate-limited", {
+          evidence: `worker model ${workerModelLabel(info.model)} is rate limited until ${info.resetAt}`,
+          extra: {
+            stepsUsed: fallbackSelection.stepsUsed,
+            remainingSteps: fallbackSelection.remainingSteps,
+            pid: null,
+            startTime: null,
+            prUndeclared: current.prUndeclared ?? null,
+            report: loopReportFromRead(fallbackSelection.transcript, {
+              attempts: current.attempts,
+              reviewOnly: current.mode === "review-only",
+            }),
+          },
+          preserveStopped: true,
+        });
+        return false;
+      }
       await finishFailure(issue, loops.get(issue) ?? loop, fallbackSelection.reason, {
         stepsUsed: fallbackSelection.stepsUsed,
         remainingSteps: fallbackSelection.remainingSteps,
