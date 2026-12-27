@@ -5468,53 +5468,98 @@ test("a killed worker turn resumes only with its claim, and its note names the l
   }
 });
 
-// Requirement: a held or uncheckable role session stops before an attempt, keeps the claim, and a later resume continues (issue #2665).
+// Requirement: a held or uncheckable role session stops before an attempt and keeps claim state (issue #2665, #2683).
 test.each([
   [
-    "a live holder",
+    "worker live holder",
+    "worker",
+    "interrupted-turn",
     async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }],
     "process 4242 holds a role session of this loop",
   ],
   [
-    "an unreadable process table",
+    "worker unreadable process table",
+    "worker",
+    "interrupted-turn",
     async () => {
       throw new Error("the process table read failed");
     },
     "the held session check could not run",
   ],
-])("%s stops an interrupted resume as needs-owner", async (_, readProcessCommands, reason) => {
-  const roles = {
-    orchestrator: { kind: "codex" },
-    worker: { kind: "claude", sessionId: WORKER_SESSION },
-    reviewer: { kind: "codex" },
-  };
-  const { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts } = await killedLoop({
-    roles,
-  });
-  try {
-    const own = await readFile(claimFile, "utf8");
+  [
+    "reviewer live holder",
+    "reviewer",
+    null,
+    async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }],
+    "process 4242 holds a role session of this loop",
+  ],
+  [
+    "orchestrator live holder",
+    "orchestrator",
+    null,
+    async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }],
+    "process 4242 holds a role session of this loop",
+  ],
+  [
+    "reviewer unreadable process table",
+    "reviewer",
+    null,
+    async () => {
+      throw new Error("the process table read failed");
+    },
+    "the held session check could not run",
+  ],
+])(
+  "%s stops a resumed loop as needs-owner",
+  async (_name, role, source, readProcessCommands, reason) => {
+    const roles = {
+      orchestrator:
+        role === "orchestrator" ? { kind: "claude", sessionId: WORKER_SESSION } : { kind: "codex" },
+      worker: role === "worker" ? { kind: "claude", sessionId: WORKER_SESSION } : { kind: "codex" },
+      reviewer:
+        role === "reviewer" ? { kind: "claude", sessionId: WORKER_SESSION } : { kind: "codex" },
+    };
+    const { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts } =
+      await killedLoop({
+        roles,
+      });
+    try {
+      const own = await readFile(claimFile, "utf8");
+      const extra =
+        source === null
+          ? { reconcileLoop: async () => ({ status: "resume", reason: null, pr: null }) }
+          : {};
 
-    await killed();
-    const refused = childDouble();
-    await resume(refused, { readProcessCommands });
-    expect(refused.calls).toHaveLength(0);
-    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
-      status: "needs-owner",
-      reason,
-      pid: gone,
-      attempts,
-    });
-    expect(await readFile(claimFile, "utf8")).toBe(own);
+      await killed();
+      const refused = childDouble();
+      await resume(refused, { readProcessCommands, ...extra });
+      expect(refused.calls).toHaveLength(0);
+      const stopped = await readLoop(runsRoot, prepared.id, 1);
+      expect(stopped).toMatchObject({
+        status: "needs-owner",
+        reason,
+        attempts,
+      });
+      expect(stopped.pid).toBe(source === "interrupted-turn" ? gone : null);
+      expect(await readFile(claimFile, "utf8")).toBe(own);
 
-    await killed();
-    const resumed = childDouble();
-    await resume(resumed, { readProcessCommands: async () => [] });
-    expect(resumed.calls).toHaveLength(1);
-    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
-  } finally {
-    await cleanupRepo(repo);
-  }
-});
+      const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+      const before = await stat(checkpoint, { bigint: true });
+      const pending = childDouble();
+      await resume(pending, { readProcessCommands, ...extra });
+      expect(pending.calls).toHaveLength(0);
+      expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(before.mtimeNs);
+
+      await killed();
+      const resumed = childDouble();
+      await resume(resumed, { readProcessCommands: async () => [], ...extra });
+      expect(resumed.calls).toHaveLength(1);
+      expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
+    } finally {
+      await cleanupRepo(repo);
+    }
+  },
+);
 
 const endPid = (pid) => {
   try {
@@ -5599,62 +5644,8 @@ test("a hard kill during a worker turn resumes with every edit and the local com
   }
 }, 120_000);
 
-// Requirement: held non-worker session stops before attempt; covers roles outside interrupted-turn path (issue #2683).
-test.each([
-  ["reviewer", null],
-  ["orchestrator", null],
-])("issue #2683: a held %s session stops a resumed kill as needs-owner", async (role, source) => {
-  const session = "11111111-2222-4333-8444-555555555555";
-  const roles = {
-    orchestrator:
-      role === "orchestrator" ? { kind: "claude", sessionId: session } : { kind: "codex" },
-    worker: role === "worker" ? { kind: "claude", sessionId: session } : { kind: "codex" },
-    reviewer: role === "reviewer" ? { kind: "claude", sessionId: session } : { kind: "codex" },
-  };
-  const { repo, prepared, runsRoot, gone, resume, killed, claimFile, attempts } = await killedLoop({
-    roles,
-  });
-  try {
-    const own = await readFile(claimFile, "utf8");
-    await killed();
-    const reconcileLoop = async () => ({
-      status: "resume",
-      reason: null,
-      pr: null,
-      uncommitted: source === "interrupted-turn",
-      ...(source === null ? {} : { uncommittedSource: source }),
-    });
-    const refused = childDouble();
-    await resume(refused, {
-      reconcileLoop,
-      readProcessCommands: async () => [{ pid: 4242, command: `claude --resume ${session}` }],
-    });
-    expect(refused.calls).toHaveLength(0);
-    const stopped = await readLoop(runsRoot, prepared.id, 1);
-    expect(stopped).toMatchObject({
-      status: "needs-owner",
-      reason: "process 4242 holds a role session of this loop",
-      attempts,
-    });
-    // The interrupted worker turn keeps its pid proof; other turns do not (ADR 0370, ADR 0371).
-    expect(stopped.pid).toBe(source === "interrupted-turn" ? gone : null);
-    expect(await readFile(claimFile, "utf8")).toBe(own);
-
-    await killed();
-    const resumed = childDouble();
-    await resume(resumed, {
-      reconcileLoop,
-      readProcessCommands: async () => [],
-    });
-    expect(resumed.calls).toHaveLength(1);
-    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
-  } finally {
-    await cleanupRepo(repo);
-  }
-});
-
 // Requirement: no Claude session skips process-table read; proves no unnecessary host scan (issue #2683).
-test("issue #2683: a resumed loop with no Claude session does not read the process table", async () => {
+test("a resumed loop with no Claude session does not read the process table", async () => {
   const roles = {
     orchestrator: { kind: "codex" },
     worker: { kind: "codex" },
@@ -5681,8 +5672,8 @@ test("issue #2683: a resumed loop with no Claude session does not read the proce
 });
 
 // Requirement: stop during held check keeps stop outcome; covers cancel race (issue #2683).
-test("issue #2683: a stop during the held-session check does not mark needs-owner", async () => {
-  const session = "11111111-2222-4333-8444-555555555555";
+test("a stop during the held-session check does not mark needs-owner", async () => {
+  const session = WORKER_SESSION;
   const roles = {
     orchestrator: { kind: "codex" },
     worker: { kind: "claude", sessionId: session },
@@ -5712,8 +5703,8 @@ test("issue #2683: a stop during the held-session check does not mark needs-owne
 });
 
 // Requirement: freshRecovery path checks held session; covers queued-resume launch path (issue #2683).
-test("issue #2683: a freshRecovery resume with an earlier attempt checks the held session", async () => {
-  const session = "11111111-2222-4333-8444-555555555555";
+test("a freshRecovery resume with an earlier attempt checks the held session", async () => {
+  const session = WORKER_SESSION;
   const roles = {
     orchestrator: { kind: "codex" },
     worker: { kind: "claude", sessionId: session },
@@ -5779,6 +5770,43 @@ test("issue #2683: a freshRecovery resume with an earlier attempt checks the hel
     });
     expect(await readFile(claimFile, "utf8")).toBe(own);
     expect(result.exitCode).toBe(1);
+
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: null,
+      decision: null,
+      decisionAnswer: null,
+      pid: null,
+      startTime: null,
+    }));
+    const unreadable = childDouble();
+    const unreadableRun = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: unreadable.spawn,
+        installSignal: false,
+        readTranscript: async () => ({ ok: false, reason: "missing" }),
+        reconcileLoop: async () => ({
+          status: "resume",
+          reason: null,
+          pr: null,
+          uncommitted: false,
+        }),
+      },
+    });
+    expect(unreadable.calls).toHaveLength(0);
+    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(before.attempts);
+    // continueLoop (src/batch/supervisor.mjs:2229) stops unreadable resumed transcripts as unverified-steps first.
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+    });
+    expect(unreadableRun.exitCode).toBe(1);
   } finally {
     await cleanupRepo(repo);
   }

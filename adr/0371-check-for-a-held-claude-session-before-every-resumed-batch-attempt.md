@@ -8,12 +8,13 @@ accepted
 
 This ADR partially supersedes [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md).
 
-- Replaced: decision 6 for a clean worker-refusal fallback resume, including a resume with no kept-edits flag.
-- In force: the rest of decision 6, decision 2, and every other decision.
+- Replaced: the sentence "A clean fallback runs no claim gate" of decision 6, for a worker-refusal fallback only.
+- Replaced: the statement of decision 2 that a path without the flag gets no claim gate, for the same fallback only.
+- In force: every other part of decisions 2 and 6, and every other decision.
 
 This ADR also partially supersedes [ADR 0370: Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
 
-- Replaced: decision 9 and the matching consequence, limited to the check's scope of a proven interrupted worker turn.
+- Replaced: the limit of decision 9 and its consequence to a proven interrupted worker turn. The check covers every resumed attempt.
 - In force: decisions 1 to 8, 10 to 14, the other consequences, and the evidence.
 
 ## Date
@@ -38,6 +39,7 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
    - The loop keeps its claim, steps, and remaining steps.
    - An interrupted worker turn keeps its recorded pid, as ADR 0370 requires.
    - The stop spends no attempt and starts no child.
+   - The step of a failed check names the transcript or the process list by its evidence.
 4. **Stop and cancel.** A stop or cancel during the check keeps its own outcome.
 5. **Worker-refusal fallback.** A worker-refusal fallback resume runs the claim check in `continueLoop` and at `startChild` admission.
    - The transcript records the refusal, so the check needs no new checkpoint state.

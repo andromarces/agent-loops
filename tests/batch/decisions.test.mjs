@@ -597,6 +597,21 @@ test("the step for a claim read error keeps resume advice", () => {
   expect(advice.step).toContain("Repair the claim file read error");
 });
 
+// Requirement: a held-session check step names the failed read by evidence (issue #2683).
+test.each([
+  ["the transcript could not be read", "/runs/loop.transcript.jsonl"],
+  ["the process table read failed", "process list read on this host"],
+])("the held-session check step names %s", (evidence, expected) => {
+  const advice = resumeAdviceOf(
+    "the held session check could not run",
+    { ...STEP_LOOP, transcript: "/runs/loop.transcript.jsonl" },
+    { evidence },
+  );
+  expect(advice.abandon).toBe(false);
+  expect(advice.step).toContain(expected);
+  expect(advice.step).toContain("`resume`");
+});
+
 // Requirement: abandon is recommended only when no state that gives the reason can pass (issue #2665).
 test.each([
   [
@@ -722,6 +737,7 @@ test("the step and the notification are redacted", async () => {
 test.each([
   "the work tree is not clean",
   "the remote branch head differs from the local head",
+  "the claim is held by another batch",
   "the ancestry of the work tree head could not be read",
 ])("the step of a pull request item for %s asks for no push", (reason) => {
   const subject = { kind: "pr", workerRefusalEditsKept: true, workTree: WORK_TREE };

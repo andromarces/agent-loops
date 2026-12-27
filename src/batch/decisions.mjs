@@ -73,11 +73,9 @@ const setToPullHead = (context, number) =>
   `${keepLocal(context)} Then set ${context.branch} to the head of pull request ${number}, which \`git fetch origin refs/pull/${number}/head\` brings.`;
 
 // A missing or foreign claim stops the loop. No manual step gives the claim back (ADR 0299, ADR 0371).
-function claimStep() {
-  return onlyAbandon(
-    "This batch does not hold the claim, and no manual step gives it back. Answer `abandon`, which keeps the work tree.",
-  );
-}
+const claimStep = onlyAbandon(
+  "This batch does not hold the claim, and no manual step gives it back. Push nothing. Answer `abandon`, which keeps the work tree.",
+);
 
 const forkStop = onlyAbandon(
   "No step merges a fork pull request, and a closed one stops the loop too. Answer `abandon`, which keeps the work tree.",
@@ -283,9 +281,9 @@ const RESUME_STEPS = [
     (context) =>
       context.evidence.startsWith("the claim could not be read: ")
         ? "Repair the claim file read error that the evidence names, then answer `resume`."
-        : claimStep(context),
+        : claimStep,
   ],
-  [/^the claim (is held by another batch|could not be read)$/, () => claimStep()],
+  [/^the claim (is held by another batch|could not be read)$/, () => claimStep],
   [
     /^the claim could not be read: /,
     () => "Repair the claim file read error that the reason names, then answer `resume`.",
@@ -296,7 +294,10 @@ const RESUME_STEPS = [
   ],
   [
     /^the held session check could not run$/,
-    () => "Repair the process list read on this host. Then answer `resume`.",
+    ({ transcript, evidence }) =>
+      evidence === "the transcript could not be read"
+        ? `Repair the transcript read of ${transcript ?? "this loop"}. Then answer \`resume\`.`
+        : "Repair the process list read on this host. Then answer `resume`.",
   ],
 ];
 
@@ -324,6 +325,7 @@ export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>", ev
         issue: loop?.issue,
         pullItem: loop?.kind === "pr",
         target: base,
+        transcript: loop?.transcript ?? null,
         evidence: String(evidence ?? ""),
       },
       match,
