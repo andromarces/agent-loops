@@ -45,6 +45,7 @@ import {
   loopHoldsNoClaim,
   progress,
   queuedLoop,
+  rateLimitResumeModel,
   rateLimitStopLine,
   workerModelLabel,
   workerRateLimitsFrom,
@@ -2569,10 +2570,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       rateLimitAnswered =
         rateLimitAccounted &&
         (changed === null || resumedMainWorkTree) &&
-        rateLimitFallback === null
-          ? storedContinuation?.rateLimitAnswered === true ||
-            (await answeredWorkerRateLimited(loop))
-          : false;
+        (storedContinuation?.rateLimitAnswered === true || (await answeredWorkerRateLimited(loop)));
       stoppedContinuation =
         selectedReviewerFallback || resumedMainWorkTree || rateLimitAnswered
           ? {
@@ -2617,7 +2615,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return;
       }
       if (rateLimitAccounted) {
-        if (rateLimitFallback !== null) {
+        if (rateLimitAnswered) {
+          loop = await keepWorkerRefusalEdits(issue, loop);
+          workerRefusalFallback = true;
+        } else if (rateLimitFallback !== null) {
           loop = await keepWorkerRefusalEdits(issue, loop);
           attemptWorkerFallback = rateLimitFallback;
           workerRefusalFallback = true;
@@ -2630,7 +2631,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             transcript,
             workerRateLimited: { model: configuredModel, resetAt: rateLimitedResetAt },
           };
-        } else if ((changed === null || resumedMainWorkTree) && !rateLimitAnswered) {
+        } else if (changed === null || resumedMainWorkTree) {
           loop = await keepWorkerRefusalEdits(issue, loop);
           const report = loopReportFromRead(transcript, {
             attempts: loop.attempts,
@@ -2822,7 +2823,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       fallbackReviewer ??
       transcriptSelection.reviewer ??
       (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
-    const workerModel = attemptWorkerFallback ?? transcriptSelection.workerModel;
+    const workerModel = rateLimitAnswered
+      ? rateLimitResumeModel({
+          fallbackModel: rateLimitFallback,
+          transcriptModel: transcriptSelection.workerModel,
+        })
+      : (attemptWorkerFallback ?? transcriptSelection.workerModel);
     await launcher.launchIssue(issue, {
       recovery: {
         continueFrom: loop.transcript,
@@ -2831,6 +2837,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcriptRoles: transcriptData?.roles ?? {},
         ...(workerNote === null ? {} : { workerNote }),
         workerModel,
+        ...(rateLimitAnswered
+          ? {
+              rateLimitAnswered: true,
+              rateLimitTranscriptModel: transcriptSelection.workerModel,
+            }
+          : {}),
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
         ...(claimChecked ? { keptEditsClaim: true } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),

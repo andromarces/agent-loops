@@ -64,9 +64,12 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
 5. **Use a usable fallback for a fresh queued item.** The manifest stores the rate-limited worker model and reset time apart from `refusedWorkerModels`.
    A fresh queued item uses a usable fallback while its primary model is refused or rate limited.
    With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule.
+   A refused primary with no usable fallback skips the item, also when it is rate limited.
+
    A resume in a new process reads the stored entry.
    An unchanged entry writes nothing, and the later reset time wins for one model.
    A malformed entry is ignored with a warning.
+
 6. **Print one progress line.** The batch prints one rate-limit owner line when the `worker-rate-limited` decision is first recorded.
    It names the loop, model, reset time, and next action.
    A continuation line prints once after the child that continues after the stop spawns.
@@ -87,6 +90,7 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
 - A batch loop with a usable fallback continues on the same transcript, work tree, branch, and pull request.
 - A fresh queued item uses a usable fallback while its primary is refused or rate limited.
 - With a rate-limited primary and no usable fallback, a fresh item starts on the primary.
+- A refused primary with no usable fallback skips the item, also when it is rate limited.
 - With no usable fallback, the owner gets a `worker-rate-limited` decision, and `resume` keeps the work.
 - A `provider.quota` stop with no reset time keeps its failed result.
 - The notice text and config prompts gain no new wording for the signal.

@@ -15,6 +15,7 @@ import {
   isSetupRetry,
   loopHoldsNoClaim,
   progress,
+  rateLimitResumeModel,
   rateLimitStopLine,
   workerModelLabel,
 } from "./loop-records.mjs";
@@ -893,8 +894,18 @@ export function createLoopLauncher({
       }
     }
     const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
+    const rateLimitAnswered = resume.rateLimitAnswered === true;
     let workerModel;
-    if (resume.workerModel !== undefined) {
+    if (rateLimitAnswered) {
+      const transcriptModel =
+        resume.rateLimitTranscriptModel === undefined
+          ? primaryWorkerModel
+          : resume.rateLimitTranscriptModel;
+      workerModel = rateLimitResumeModel({
+        fallbackModel: usableWorkerFallback(),
+        transcriptModel,
+      });
+    } else if (resume.workerModel !== undefined) {
       workerModel = resume.workerModel;
     } else if (previousAttempts === 0) {
       workerModel = freshWorkerModel();
@@ -912,7 +923,8 @@ export function createLoopLauncher({
     // outcome of a loop with no usable fallback and starts nothing. A pending stop or control keeps
     // its outcome, because it was handled before this check.
     const fallbackSelection = resume.workerFallbackSelection;
-    const fallbackBlocked = fallbackSelection && usableWorkerFallback() !== fallbackSelection.model;
+    const fallbackBlocked =
+      !rateLimitAnswered && fallbackSelection && usableWorkerFallback() !== fallbackSelection.model;
     if (fallbackBlocked) {
       await writeFormer();
       if (loops.get(issue)?.status === "stopped") return false;

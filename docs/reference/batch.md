@@ -61,7 +61,7 @@ With no usable fallback, the loop stops `needs-owner` with reason `worker-rate-l
 
 The batch prints a rate-limit owner line when the `worker-rate-limited` decision is first recorded. It names the loop, model, reset time, and next action. A continuation line prints once after the child that continues after the stop spawns. It names that child's model. An abandon answer prints no line.
 
-A fresh queued item uses a usable fallback while its primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule. A malformed manifest entry is ignored with a warning.
+A fresh queued item uses a usable fallback while its primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule. A refused primary with no usable fallback skips the item, also when it is rate limited. A malformed manifest entry is ignored with a warning.
 
 When a loop's final attempt ends aborted on a worker turn with `refusedModel`, the batch records the configured worker model.
 The configured model comes from the attempt transcript `roles.worker.model`, with null for the CLI default.
@@ -83,8 +83,10 @@ The worker model comes only from the transcript.
 
 A fallback reviewer or worker child records `fallbackUsed`, `fallbackReviewer`, `fallbackWorkerUsed`, and `fallbackWorkerModel` only after it starts.
 `batch status` shows those fields.
+
 After a primary refusal or rate limit, each fresh queued item (`attempts` 0) uses a usable fallback while the primary is refused or rate limited.
 With a rate-limited primary and no usable fallback, it starts on the primary and its own stop follows the owner rule.
+A refused primary with no usable fallback skips the item, also when it is rate limited.
 A fresh item whose primary model is refused and whose fallback is refused too is skipped naming the fallback model.
 A loop with an earlier attempt is never skipped or changed by another loop's refusal.
 It continues with the model of its own transcript.

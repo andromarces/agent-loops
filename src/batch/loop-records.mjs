@@ -164,6 +164,14 @@ export function rateLimitStopLine(issue, model, resetAt, next) {
 }
 
 /**
+ * Returns the worker model for a rate-limit resume answer at admission.
+ * A usable fallback wins, else the transcript model continues.
+ */
+export function rateLimitResumeModel({ fallbackModel, transcriptModel }) {
+  return fallbackModel ?? transcriptModel;
+}
+
+/**
  * Applies one configured refused worker model to a batch manifest. Null is a valid entry for the
  * CLI default model. Returns the same manifest value when the refusal is already recorded, so the
  * store write is skipped.

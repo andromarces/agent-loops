@@ -144,10 +144,11 @@ Subcommands:
                                 branch, and pull request. It keeps the uncommitted edits of the
                                 refused turn.
                                 A final aborted attempt ending on a worker turn with transient
-                                no-route continues with the fallback too, unless a main work
-                                tree change is reported or the fallback is unusable at the
-                                final read; it records no refused model, so each fresh item
-                                still starts with the primary model.
+                                no-route continues with the fallback too.
+                                A main work tree change keeps the owner stop first.
+                                An unusable fallback at the final read starts nothing.
+                                It records no refused model, so each fresh item still starts with
+                                the primary model.
                                 A worker turn with quotaResetAt records the model and reset time
                                 apart from refused models. It continues with a usable fallback,
                                 or stops needs-owner with reason worker-rate-limited. A main work
@@ -158,7 +159,8 @@ Subcommands:
                                 fresh queued item uses a usable fallback while its primary model is
                                 refused or rate limited. With a rate-limited primary and no usable
                                 fallback, it starts on the primary, and its own stop follows the
-                                owner rule. A started loop changes only after its own refusal,
+                                owner rule. A refused primary with no usable fallback skips the
+                                item, also when it is rate limited. A started loop changes only after its own refusal,
                                 no-route, or rate-limit abort, or when its running child switches
                                 after repeated worker timeouts. The setting and refused models
                                 survive batch resume. When no fallback is set or
