@@ -185,13 +185,138 @@ test("initialPrompt carries an unverified criterion into deferred", () => {
   );
 });
 
-// Usefulness: verifies the headless parent names the guards and contracts at risk
-// in a reviewer prompt and does not restate the spec as the pass condition,
-// matching the interactive reviewer-prompt rule (issue #228, issue #328).
+// Usefulness: verifies the headless prompt states the read limit in every mode and orchestrator CLI.
+test("initialPrompt states the read limit in every mode and orchestrator CLI", () => {
+  const variants = [
+    initialPrompt({ task: "T", maxSteps: 10 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "work-first" }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" }),
+    initialPrompt({ task: "T", maxSteps: 10, pr: 42, requireCi: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, compareHead: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only", compareHead: 42 }),
+    ...["claude", "codex", "agy", "opencode", "copilot", null].map((orchestratorKind) =>
+      initialPrompt({ task: "T", maxSteps: 10, orchestratorKind }),
+    ),
+  ];
+  for (const prompt of variants) {
+    expectRule(
+      prompt,
+      /you read only/i,
+      /issues/i,
+      /pull request metadata/i,
+      /commit messages/i,
+      /closing issue links/i,
+      /check status/i,
+    );
+    expectRule(prompt, /an offline cli reads none of them/i);
+    expectRule(prompt, /take code facts from the worker and reviewer reports/i);
+    expectRule(prompt, /read no source file/i, /diff/i, /test log/i, /child transcript/i);
+  }
+});
+
+// Usefulness: verifies no rendered headless orchestrator prompt asks it to read code or a diff.
+test("no headless orchestrator prompt variant asks the orchestrator to read a source file or a diff", () => {
+  const changed = { role: "worker", status: "ok", response: "done" };
+  const taskIssueChanged = { number: 1, repo: "github.com/owner/repo" };
+  const variants = [
+    initialPrompt({ task: "T", maxSteps: 10 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" }),
+    initialPrompt({ task: "T", maxSteps: 10, pr: 42, requireCi: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, compareHead: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only", compareHead: 42 }),
+    ...["claude", "codex", "agy", "opencode", "copilot", null].map((orchestratorKind) =>
+      initialPrompt({
+        task: "T",
+        maxSteps: 10,
+        orchestratorKind,
+        requireCi: 42,
+        reviewerKind: "claude",
+      }),
+    ),
+    ...["claude", "codex", "agy", "opencode", "copilot", null].map((orchestratorKind) =>
+      resultPrompt({
+        result: changed,
+        stepsUsed: 1,
+        maxSteps: 3,
+        orchestratorKind,
+        taskIssueChanged,
+      }),
+    ),
+  ];
+  for (const prompt of variants) {
+    expect(prompt).not.toContain("git show <ref>:<path>");
+    expect(prompt).not.toContain("For a file of a private repository, read it");
+    expect(prompt).not.toContain(
+      "When you dispatch the reviewer, name the guards and contracts that the change puts at risk",
+    );
+    expect(prompt).not.toMatch(
+      /\byou\b[^.]{0,80}\bread(?!\s+(?:only|no)\b)[^.]{0,40}\b(?:source file|diff|test log|transcript)\b/i,
+    );
+  }
+});
+
+// Usefulness: verifies the taskIssueChanged rule matches what the orchestrator CLI can do.
+test("the taskIssueChanged rule matches what the orchestrator CLI can do", () => {
+  const changed = { role: "worker", status: "ok", response: "done" };
+  const taskIssueChanged = { number: 1, repo: "github.com/owner/repo" };
+  for (const orchestratorKind of ["claude", "agy", "opencode"]) {
+    const prompt = resultPrompt({
+      result: changed,
+      stepsUsed: 1,
+      maxSteps: 3,
+      orchestratorKind,
+      taskIssueChanged,
+    });
+    expectRule(prompt, /taskIssueChanged/);
+    expectRule(prompt, /before the reviewer turn/i, /read the live issue body yourself/i);
+    expect(prompt, String(orchestratorKind)).not.toContain(
+      "dispatch a child to read the live issue body",
+    );
+    expect(prompt, String(orchestratorKind)).not.toContain(
+      "You cannot read the issue body yourself here",
+    );
+  }
+  for (const orchestratorKind of ["codex", "copilot", null]) {
+    const prompt = resultPrompt({
+      result: changed,
+      stepsUsed: 1,
+      maxSteps: 3,
+      orchestratorKind,
+      taskIssueChanged,
+    });
+    expectRule(prompt, /taskIssueChanged/);
+    expectRule(
+      prompt,
+      /before the reviewer turn/i,
+      /get the current requirements from the live issue/i,
+    );
+    expectRule(
+      prompt,
+      /dispatch a child to read the live issue body/i,
+      /report the changed requirement/i,
+    );
+    expect(prompt, String(orchestratorKind)).not.toContain("read the live issue body yourself");
+    expect(prompt, String(orchestratorKind)).toContain(
+      "You cannot read the issue body yourself here",
+    );
+  }
+});
+
+// Usefulness: verifies the prompt states that the runtime gives each child the init task.
+test("initialPrompt states that the runtime gives each child the init task", () => {
+  for (const mode of [null, "review-only"]) {
+    const prompt = initialPrompt({ task: "T", maxSteps: 10, mode });
+    expectRule(prompt, /runtime gives each child the init task/i, /conversation lacks it/i);
+    expectRule(prompt, /child prompt holds only the decisions and facts that the task lacks/i);
+    expectRule(prompt, /resumed turn carries only a delta/i);
+  }
+});
+
+// Usefulness: verifies the headless parent tells the reviewer to find guards and trace inputs.
 test("initialPrompt states the reviewer-prompt guard and contract rule", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   expect(prompt).toContain(
-    "When you dispatch the reviewer, name the guards and contracts that the change puts at risk. The reviewer then traces each changed input through them.",
+    "When you dispatch the reviewer, tell the reviewer to find the guards and contracts that the change puts at risk. Tell the reviewer to trace each changed input through them.",
   );
   // The negation stays with the action, so "restate" cannot stand in for "do not
   // restate".

@@ -6,6 +6,12 @@ partially-superseded
 
 Partially superseded by [ADR 0377: Mask token values when a secret hides a URL host](0377-mask-token-values-when-a-secret-hides-a-url-host.md). The replaced part is the decision 2 sentence on `redactEnvSecrets` scope and results. The matching reason in alternative 1 is also replaced. Every other part stays in force.
 
+Partially superseded by [ADR 0390: Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md). The replaced part is decision 3's clause that the private-repository file rule renders in the headless orchestrator prompt. The worker, reviewer, and audit reviewer prompts keep the rule, and every other part stays in force.
+
+## Superseded by
+
+[ADR 0390: Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md) partially supersedes this ADR in part. The replaced part is decision 3's clause on the headless orchestrator prompt. Every other decision, consequence, and alternative stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md). The replaced part is the decision 6 sentence that states the exact-value redaction detects no other secret: a token query parameter value in a `raw.githubusercontent.com` URL is now also redacted at the output boundaries named below. The exact-value rule of decision 6 and every other decision remain in force.

@@ -4,7 +4,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## Reviewer prompts
 
-Name the guards and contracts that the change puts at risk. Do not
+Tell the reviewer to find the guards and contracts that the change puts at risk. Do not
 restate the spec as the pass condition.
 
 The init task reaches each role once. Restate every operator decision made after

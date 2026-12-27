@@ -464,15 +464,12 @@ test("the full reviewer prompt states the private-repository file rule", () => {
   expect(prompt).toContain("download_url");
 });
 
-// Usefulness: verifies the headless orchestrator prompt alone states the private-repository file
-// rule (issue #2403, ADR 0275).
-test("the headless orchestrator prompt states the private-repository file rule", () => {
+// Usefulness: verifies the headless orchestrator prompt omits the private-repository file rule.
+test("the headless orchestrator prompt omits the private-repository file rule", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expect(prompt).toMatch(/private repository/i);
-  expect(prompt).toContain("git show <ref>:<path>");
-  expect(prompt).toContain("Accept: application/vnd.github.raw+json");
-  expect(prompt).toContain("--jq");
-  expect(prompt).toContain("download_url");
+  expect(prompt).not.toMatch(/private repository/i);
+  expect(prompt).not.toContain("git show <ref>:<path>");
+  expect(prompt).not.toContain("download_url");
 });
 
 // Usefulness: verifies resumed worker and reviewer prompts send a delta without repeating the
