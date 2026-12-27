@@ -1,4 +1,6 @@
 // Fixtures shared by the opencode test files.
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach } from "vite-plus/test";
 import { restoreRunsRoot } from "../env-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -19,6 +21,22 @@ export function errorEvent(error) {
  * Registers the cleanup of the runs root and the paths a dispatch test creates, and returns the
  * list that the test pushes them to.
  */
+// Writes a fake opencode command with the given script body lines and returns the bin folder.
+export async function writeFakeOpenCode(dir, lines) {
+  const bin = join(dir, "bin");
+  await mkdir(bin, { recursive: true });
+  const script = join(bin, "opencode-fake.cjs");
+  await writeFile(script, `${lines.join("\n")}\n`, "utf8");
+  if (process.platform === "win32") {
+    await writeFile(join(bin, "opencode.cmd"), `@echo off\r\nnode "${script}" %*\r\n`, "utf8");
+  } else {
+    const shim = join(bin, "opencode");
+    await writeFile(shim, `#!/bin/sh\nexec node '${script}' "$@"\n`, { mode: 0o755 });
+    await chmod(shim, 0o755);
+  }
+  return bin;
+}
+
 export function trackDispatchPaths() {
   const dispatchPaths = [];
   afterEach(async () => {

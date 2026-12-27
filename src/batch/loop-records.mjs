@@ -158,6 +158,27 @@ export function workerModelLabel(model) {
   return model === null ? "the CLI default (null)" : model;
 }
 
+/** One rate-limit progress line naming the loop, model, reset time, and next action. */
+export function rateLimitStopLine(issue, model, resetAt, next) {
+  return `issue ${issue}: worker model ${workerModelLabel(model)} rate limited until ${resetAt}, ${next}`;
+}
+
+/**
+ * Chooses the worker model for a rate-limit resume answer at admission.
+ * Returns the usable fallback first, else the transcript model when it is not refused.
+ * Sets `blocked` when the transcript model is refused and no usable fallback exists.
+ * A review-only loop ignores `blocked`, because it runs no worker.
+ */
+export function rateLimitResumeModel({ fallbackModel, transcriptModel, isRefused = () => false }) {
+  if (fallbackModel !== null && fallbackModel !== undefined) {
+    return { model: fallbackModel, blocked: false };
+  }
+  if (isRefused(transcriptModel)) {
+    return { model: transcriptModel, blocked: true };
+  }
+  return { model: transcriptModel, blocked: false };
+}
+
 /**
  * Applies one configured refused worker model to a batch manifest. Null is a valid entry for the
  * CLI default model. Returns the same manifest value when the refusal is already recorded, so the
@@ -171,6 +192,61 @@ export function applyWorkerModelRefusal(value, refusedModel, kind = null) {
   const models = Array.isArray(value.refusedWorkerModels) ? value.refusedWorkerModels : [];
   if (models.some((entry) => sameModel(kind, entry, model))) return value;
   return { ...value, refusedWorkerModels: [...models, model] };
+}
+
+/**
+ * Returns the well-formed rate-limited worker model entries of a manifest value. A malformed
+ * entry is ignored and reported to `warn` when one is given.
+ * @param {unknown} value the manifest field value
+ * @param {string | null} [kind] the worker CLI kind
+ * @param {((message: string) => void) | null} [warn] warning receiver
+ */
+export function workerRateLimitsFrom(value, kind = null, warn = null) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    warn?.("the rate-limited worker model list is not a list; ignoring it");
+    return [];
+  }
+  const entries = [];
+  value.forEach((entry, index) => {
+    const model = entry?.model;
+    const resetAt = entry?.resetAt;
+    const modelOk = model === null || (typeof model === "string" && model.trim() !== "");
+    const resetOk =
+      typeof resetAt === "string" && resetAt !== "" && Number.isFinite(Date.parse(resetAt));
+    if (!entry || typeof entry !== "object" || !modelOk || !resetOk) {
+      warn?.(`ignoring malformed rate-limited worker model entry at index ${index}`);
+      return;
+    }
+    entries.push({ model, resetAt });
+  });
+  return entries;
+}
+
+/**
+ * Applies one worker model rate-limit entry to a batch manifest. The later reset time wins for
+ * one model, and the same manifest value is returned when no entry changes.
+ * @param {object} value the manifest
+ * @param {string | null | undefined} model the configured worker model
+ * @param {string} resetAt the ISO reset time
+ * @param {string | null} [kind] the worker CLI kind
+ */
+export function applyWorkerRateLimit(value, model, resetAt, kind = null) {
+  const targetModel = model === undefined ? null : model;
+  const modelOk =
+    targetModel === null || (typeof targetModel === "string" && targetModel.trim() !== "");
+  if (!modelOk || typeof resetAt !== "string" || !Number.isFinite(Date.parse(resetAt))) {
+    return value;
+  }
+  const entries = workerRateLimitsFrom(value.rateLimitedWorkerModels, kind);
+  const index = entries.findIndex((entry) => sameModel(kind, entry.model, targetModel));
+  if (index >= 0) {
+    if (Date.parse(entries[index].resetAt) >= Date.parse(resetAt)) return value;
+    const next = entries.slice();
+    next[index] = { model: targetModel, resetAt };
+    return { ...value, rateLimitedWorkerModels: next };
+  }
+  return { ...value, rateLimitedWorkerModels: [...entries, { model: targetModel, resetAt }] };
 }
 
 export function loopEntry(loop) {

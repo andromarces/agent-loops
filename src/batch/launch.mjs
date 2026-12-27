@@ -11,9 +11,16 @@ import { readControlRequest } from "./controls.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
-import { isSetupRetry, loopHoldsNoClaim, progress, workerModelLabel } from "./loop-records.mjs";
+import {
+  isSetupRetry,
+  loopHoldsNoClaim,
+  progress,
+  rateLimitResumeModel,
+  rateLimitStopLine,
+  workerModelLabel,
+} from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
-import { setupFailureReport } from "./report.mjs";
+import { loopReportFromRead, setupFailureReport } from "./report.mjs";
 import { readTranscript, transcriptAbortFromData, transcriptExitFromData } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
 import { acquireClaim, batchPaths, readClaim, readLoop, releaseOwnClaim } from "./store.mjs";
@@ -129,6 +136,7 @@ export function createLoopLauncher({
   freshWorkerModel = () => prepared.roles?.worker?.model ?? null,
   refreshRefusedWorkerModels = async () => {},
   isWorkerModelRefused = () => false,
+  usableWorkerFallback = () => null,
   isFallbackWorkerModel = () => false,
   recordWorkerFallback = async () => false,
   cleanupSkippedWorkTree = null,
@@ -789,6 +797,7 @@ export function createLoopLauncher({
     const logPath = paths.log(batchId, issue, attempt);
     const cancelFile = paths.cancel(batchId, issue, attempt);
     const reviewOnly = (loop.mode ?? "work-first") === "review-only";
+    const rateLimitAttempt = resume.rateLimitContinuation !== undefined;
     const selectedReviewer =
       resume.reviewer ??
       (loop.fallbackUsed === true ? loop.fallbackReviewer : null) ??
@@ -808,7 +817,7 @@ export function createLoopLauncher({
         decisionAnswer: null,
         taskReplacementStopped: false,
         workerRefusalEditsKept: false,
-        stoppedContinuation: null,
+        ...(rateLimitAttempt ? {} : { stoppedContinuation: null }),
         // The digest of the task this attempt runs, so a later refusal is bound to it.
         workerRefusalTaskDigest: taskIdentityDigest(loop),
         attemptReviewer: selectedReviewer,
@@ -903,8 +912,22 @@ export function createLoopLauncher({
       }
     }
     const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
+    const rateLimitAnswered = resume.rateLimitAnswered === true;
+    const usableFallback = usableWorkerFallback();
+    const rateLimitChoice = rateLimitAnswered
+      ? rateLimitResumeModel({
+          fallbackModel: usableFallback,
+          transcriptModel:
+            resume.rateLimitTranscriptModel === undefined
+              ? primaryWorkerModel
+              : resume.rateLimitTranscriptModel,
+          isRefused: isWorkerModelRefused,
+        })
+      : null;
     let workerModel;
-    if (resume.workerModel !== undefined) {
+    if (rateLimitChoice !== null) {
+      workerModel = rateLimitChoice.model;
+    } else if (resume.workerModel !== undefined) {
       workerModel = resume.workerModel;
     } else if (previousAttempts === 0) {
       workerModel = freshWorkerModel();
@@ -913,6 +936,19 @@ export function createLoopLauncher({
       // by another loop's refusal. continueLoop supplies that transcript model in resume.
       workerModel = primaryWorkerModel;
     }
+    if (!reviewOnly && rateLimitChoice?.blocked) {
+      await writeFormer();
+      if (loops.get(issue)?.status === "stopped") return false;
+      const reason = `worker-model-refused: ${workerModelLabel(rateLimitChoice.model)}`;
+      const current = loops.get(issue) ?? loop;
+      await finishFailure(issue, current, reason, {
+        stepsUsed: current.stepsUsed,
+        remainingSteps: current.remainingSteps,
+        detail: reason,
+        preserveStopped: true,
+      });
+      return false;
+    }
     if (!reviewOnly && previousAttempts === 0 && isWorkerModelRefused(workerModel)) {
       await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, former);
       return false;
@@ -920,16 +956,12 @@ export function createLoopLauncher({
     const replacement = resume.workerReplacement;
     let replacementAdmitted = null;
     if (replacement) {
-      const fallback =
-        replacement.fallbackModel === null
-          ? "unusable"
-          : isWorkerModelRefused(replacement.fallbackModel)
-            ? "refused"
-            : "usable";
+      const fallbackModel =
+        replacement.cause === "another" ? null : usableWorkerFallback(replacement.transcriptModel);
       const choice = replacementWorkerModel({
         cause: replacement.cause,
-        fallback,
-        fallbackModel: replacement.fallbackModel,
+        fallback: fallbackModel === null ? "unusable" : "usable",
+        fallbackModel,
         transcriptModel: replacement.transcriptModel,
         transcriptModelRefused: isWorkerModelRefused(replacement.transcriptModel),
         reviewOnly,
@@ -950,14 +982,54 @@ export function createLoopLauncher({
         return false;
       }
     }
-    // A worker fallback that continueLoop selected can be refused by another loop, also during the
-    // control flush above. At this decision point, after the last stop check, it keeps the failed
-    // outcome of a loop with no usable fallback and starts nothing. A pending stop or control keeps
-    // its outcome, because it was handled before this check.
+    // Final admission rechecks the fallback for a rate-limit stop and for a worker fallback that
+    // continueLoop selected. With no usable fallback it keeps the failed or owner outcome and
+    // starts nothing. A pending stop or control keeps its outcome, because it was handled before
+    // this check.
     const fallbackSelection = resume.workerFallbackSelection;
-    if (fallbackSelection && isWorkerModelRefused(fallbackSelection.model)) {
+    const rateLimitSelection =
+      !rateLimitAnswered && fallbackSelection?.workerRateLimited ? fallbackSelection : null;
+    if (rateLimitSelection && usableFallback !== null) workerModel = usableFallback;
+    const fallbackBlocked =
+      !rateLimitAnswered &&
+      fallbackSelection &&
+      (rateLimitSelection ? usableFallback === null : usableFallback !== fallbackSelection.model);
+    if (fallbackBlocked) {
       await writeFormer();
       if (loops.get(issue)?.status === "stopped") return false;
+      if (fallbackSelection.workerRateLimited) {
+        const current = loops.get(issue) ?? loop;
+        const info = fallbackSelection.workerRateLimited;
+        const stoppedContinuation = current.stoppedContinuation ?? loop.stoppedContinuation ?? null;
+        const created = await markNeedsOwner(issue, "worker-rate-limited", {
+          evidence: `worker model ${workerModelLabel(info.model)} is rate limited until ${info.resetAt}`,
+          taskDigest: taskIdentityDigest(current),
+          extra: {
+            stepsUsed: fallbackSelection.stepsUsed,
+            remainingSteps: fallbackSelection.remainingSteps,
+            pid: null,
+            startTime: null,
+            prUndeclared: current.prUndeclared ?? null,
+            report: loopReportFromRead(fallbackSelection.transcript, {
+              attempts: current.attempts,
+              reviewOnly: current.mode === "review-only",
+            }),
+            ...(stoppedContinuation === null ? {} : { stoppedContinuation }),
+          },
+          preserveStopped: true,
+        });
+        if (created && loops.get(issue)?.status !== "stopped") {
+          progress(
+            rateLimitStopLine(
+              issue,
+              info.model,
+              info.resetAt,
+              "stopping as needs-owner (worker-rate-limited)",
+            ),
+          );
+        }
+        return false;
+      }
       await finishFailure(issue, loops.get(issue) ?? loop, fallbackSelection.reason, {
         stepsUsed: fallbackSelection.stepsUsed,
         remainingSteps: fallbackSelection.remainingSteps,
@@ -969,9 +1041,7 @@ export function createLoopLauncher({
     }
     const fallbackReviewerUsed = resume.reviewer !== undefined || loop.fallbackUsed === true;
     const fallbackWorker = loop.fallbackWorkerUsed === true || isFallbackWorkerModel(workerModel);
-    const fallbackRefused =
-      typeof prepared.fallbackWorkerModel === "string" &&
-      isWorkerModelRefused(prepared.fallbackWorkerModel);
+    const fallbackUsable = usableWorkerFallback() !== null;
     const args = childArguments({
       prepared,
       loop,
@@ -982,7 +1052,7 @@ export function createLoopLauncher({
       compareHead,
       workerModel,
       reviewerSelection: selectedReviewer,
-      fallbackWorkerModelRefused: fallbackRefused,
+      fallbackWorkerModelUsable: fallbackUsable,
     });
     let reportOpen = true;
     const onChildMessage = (message) => {
@@ -1030,6 +1100,13 @@ export function createLoopLauncher({
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return false;
     }
+    if (resume.rateLimitContinuation !== undefined) {
+      const info = resume.rateLimitContinuation;
+      const next = isFallbackWorkerModel(workerModel)
+        ? `continuing with the fallback worker model ${workerModel}`
+        : `continuing with the worker model ${workerModelLabel(workerModel)}`;
+      progress(rateLimitStopLine(issue, info.model, info.resetAt, next));
+    }
     child.done.then(
       () => {
         reportOpen = false;
@@ -1049,6 +1126,7 @@ export function createLoopLauncher({
     await changeLoop(issue, {
       pid: child.pid ?? null,
       startTime: child.startTime ?? null,
+      ...(rateLimitAttempt ? { stoppedContinuation: null } : {}),
       ...(fallbackReviewerUsed ? { fallbackUsed: true, fallbackReviewer: selectedReviewer } : {}),
       ...(fallbackWorker ? { fallbackWorkerUsed: true, fallbackWorkerModel: workerModel } : {}),
     });

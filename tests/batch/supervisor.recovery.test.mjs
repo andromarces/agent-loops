@@ -6395,6 +6395,66 @@ test.each([
   },
 );
 
+// Requirement: a main work tree answer record without an attempt keeps main resume behavior.
+test("a main work tree answer record without an attempt keeps the main resume behavior", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {});
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const run = (child, { resume = true, git = scriptedGitReads(), ...deps } = {}) =>
+    runBatch({
+      prepared: { ...prepared, resume },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+        ...deps,
+      },
+    });
+  const answer = async () => {
+    const { decision } = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+  };
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: WORKER_SESSION },
+    reviewer: { kind: "codex" },
+  };
+  try {
+    await run(mainWorkTreeAbort({ roles }), { resume: false });
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("main-work-tree-changed");
+    await answer();
+    const held = childDouble();
+    await run(held, { readProcessCommands: LIVE_HOLDER });
+    expect(held.calls).toHaveLength(0);
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    const built = stopped.stoppedContinuation;
+    const mainRecord = { taskDigest: built.taskDigest, mainWorkTreeAnswered: true };
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      stoppedContinuation: mainRecord,
+    }));
+    await answer();
+    const resumed = childDouble({ exitCode: 0, steps: 1 });
+    const final = await run(resumed);
+    expect(resumed.calls).toHaveLength(1);
+    expect(final.summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+    expect(built).toEqual(mainRecord);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 // Requirement: a set-task during reconciliation drops a kept main work tree answer so the new task stops.
 test("a set-task after a kept main work tree answer needs a fresh decision", async () => {
   const repo = await batchRepo();
@@ -8010,6 +8070,66 @@ test("a pending live stop records the accounted worker refusal", async () => {
     expect(second.calls).toHaveLength(1);
     expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m2");
     expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toContain("p/m1");
+  } finally {
+    requestReadHook.current = null;
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a pending live stop records an accounted worker rate limit for a later item (ADR 0380).
+// Usefulness: a control settles the loop before the continuation path that records the limit. Not redundant: the refusal case takes another branch.
+test("a pending live stop records the accounted worker rate limit", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    loops: 1,
+    maxSteps: 5,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 1,
+    workerRateLimitedResetAt: "2099-01-01T00:00:00.000Z",
+    abort: "worker rate limited",
+    hold: true,
+  });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    requestReadHook.current = async () => {
+      requestReadHook.current = null;
+      await requestControl(prepared, runsRoot, {
+        kind: "stop",
+        reason: "probe",
+        keepClaim: true,
+      });
+    };
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(summary.loops.find((loop) => loop.issue === 1)).toMatchObject({ status: "stopped" });
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect((await readManifest(runsRoot, prepared.id)).rateLimitedWorkerModels).toEqual([
+      { model: "p/m1", resetAt: "2099-01-01T00:00:00.000Z" },
+    ]);
   } finally {
     requestReadHook.current = null;
     for (const gate of first.pending) gate.resolve({ exitCode: 1 });

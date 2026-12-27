@@ -136,24 +136,33 @@ transcript worker model as refused, with null for the CLI default, and continues
 uncommitted edits of the refused turn. A main work tree change in
 that result takes the owner stop first. After a resume, the loop uses the fallback, or fails
 naming the refused model when none is usable. A final aborted attempt ending on
-a worker turn with transient no-route continues with the fallback too, unless a main work tree
-change is reported or the fallback is refused at the final read; it records no refused model, so
-each fresh item still starts with the primary model. Only an item with no earlier
+a worker turn with transient no-route continues with the fallback too. A main
+work tree change keeps the owner stop first. An unusable fallback at the final
+read starts nothing. It records no refused model, so each fresh item still
+starts with the primary model. A worker turn with quotaResetAt records the
+model and reset time apart from refused models. It continues with a usable fallback, or stops
+needs-owner with reason worker-rate-limited. A main work tree change takes the owner stop first.
+A fresh queued item uses a usable fallback while its
+primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it
+starts on the primary, and its own stop follows the owner rule. A refused primary with no usable
+fallback skips the item, also when it is rate limited. A malformed manifest entry is
+ignored with a warning. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
-refused; a started loop changes only after its own refusal or no-route abort, or when its
-running child switches after repeated worker timeouts. The setting and
+refused. A started loop changes only after its own refusal, no-route, or rate-limit abort, or
+when its running child switches after repeated worker timeouts. The setting and
 refused models survive batch resume. The child also switches the worker model, with a new worker
 session, after two worker turns in a row end by --timeout when a usable fallback is passed; a
 timeout records no refused model and changes no other loop. The batch prints one progress line
 naming the loop and the count for each count of two or more, and sends one desktop notification
-per streak at count 2. When no fallback is set or the fallback is refused too, the failed loop names the
-refused model and fresh queued items that run a worker end skipped naming the unavailable model;
-review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly,
-except after that stored reviewer refusal, when the reviewer CLI or model may change with its
-effort, and when the latest worker turn was refused or failed with transient no-route, when the
-worker model may change with the same CLI and effort; a manual --continue-from takes a new worker
-model when the latest worker turn was refused or failed with transient no-route. Each starts a new
-session; an effort-only change stays refused. The change is recorded in modelChanges and a reviewer
+per streak at count 2. For a refusal, a missing or refused fallback keeps the failed result and names
+the refused model. Fresh queued items that run a worker end skipped naming the unavailable model.
+Review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly.
+The exception is a stored reviewer refusal, when the reviewer CLI or model can change with its
+effort. A latest worker turn that was refused, had transient no-route, or had quotaResetAt lets the
+worker model change with the same CLI and effort. A manual --continue-from takes a new worker model
+when the latest worker turn was refused. The same applies after a transient no-route or quotaResetAt
+worker turn, with the same worker CLI and effort. Each starts a new session. An effort-only change
+stays refused. The change is recorded in modelChanges and a reviewer
 CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a

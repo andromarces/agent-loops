@@ -56,9 +56,11 @@ const SHARED_GIT_READ_BOUND_MS = 10_000;
 const LOG_KEY_SPECIAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /**
- * The class marks an adapter set on a failed turn, each only when valid: `transient` (a failure the
- * provider is expected to clear), `refusal` (the same prompt cannot clear it), `refusedModel` (the
- * CLI refused the model), `errorKind`, and `quotaExhausted` (a retry cannot clear it).
+ * The class marks an adapter set on a failed turn, each only when valid.
+ * `transient` is a failure the provider is expected to clear, and `refusal` is a prompt failure.
+ * `refusedModel` means the CLI refused the model, and `errorKind` names a context limit.
+ * `quotaExhausted` means a retry cannot clear a quota stop.
+ * `quotaResetAt` is the ISO reset time of a long rate-limit wait.
  */
 function errorMarks(err) {
   const transient = readProp(err, "transient");
@@ -66,12 +68,16 @@ function errorMarks(err) {
   const refusedModel = readProp(err, "refusedModel");
   const errorKind = readProp(err, "errorKind");
   const quotaExhausted = readProp(err, "quotaExhausted") === true;
+  const quotaResetAt = readProp(err, "quotaResetAt");
   return {
     ...(typeof transient === "string" ? { transient } : {}),
     ...(typeof refusal === "string" ? { refusal } : {}),
     ...(typeof refusedModel === "string" ? { refusedModel } : {}),
     ...(errorKind === "context-limit" ? { errorKind } : {}),
     ...(quotaExhausted ? { quotaExhausted } : {}),
+    ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
+      ? { quotaResetAt }
+      : {}),
   };
 }
 
@@ -136,12 +142,16 @@ export async function invoke({
   delete state.shellDenied;
   delete state.contextTokens;
   const promptBytes = byteLength(prompt);
-  const emit = (status) => {
+  const emit = (status, err) => {
     const contextTokens =
       typeof state.contextTokens === "number" && Number.isFinite(state.contextTokens)
         ? state.contextTokens
         : null;
     delete state.contextTokens;
+    // Only the orchestrator has no result event to carry its quota marks.
+    const orchestratorError = roleName === "orchestrator" && status === "error";
+    const quotaExhausted = orchestratorError && readProp(err, "quotaExhausted") === true;
+    const quotaResetAt = orchestratorError ? readProp(err, "quotaResetAt") : null;
     const event = {
       type: "invocation",
       role: roleName,
@@ -149,6 +159,10 @@ export async function invoke({
       stepsUsed,
       promptBytes,
       contextTokens,
+      ...(quotaExhausted ? { quotaExhausted: true } : {}),
+      ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
+        ? { quotaResetAt }
+        : {}),
     };
     if (state.usage) {
       event.usage = state.usage;
@@ -237,7 +251,7 @@ export async function invoke({
       },
     );
   } catch (err) {
-    emit("error");
+    emit("error", err);
     throw err;
   } finally {
     // The child turn ended, so the identity reads that follow start fresh.
@@ -344,6 +358,7 @@ export function knownRunPr({
  *   TurnEvidence |
  *   { role: string, status: "error", error: string, timedOut?: true, transient?: string,
  *     refusal?: string, refusedModel?: string, errorKind?: "context-limit", quotaExhausted?: true,
+ *     quotaResetAt?: string,
  *     workTree?: { head: string, clean: boolean } } & TurnEvidence
  * >}
  */

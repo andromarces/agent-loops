@@ -1,9 +1,24 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { applyWorkerModelRefusal, loopEntry, progress } from "../../src/batch/loop-records.mjs";
+import {
+  applyWorkerModelRefusal,
+  applyWorkerRateLimit,
+  loopEntry,
+  progress,
+  workerRateLimitsFrom,
+} from "../../src/batch/loop-records.mjs";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+// Requirement: a main manifest without rate-limited models reads as no rate-limited models.
+// Usefulness: verifies the new manifest field stays optional for records written by main.
+test("a manifest without rate-limited models reads as empty", () => {
+  expect(workerRateLimitsFrom(undefined, "opencode")).toEqual([]);
+  expect(applyWorkerRateLimit({}, "p/m1", "2099-01-01T00:00:00.000Z", "opencode")).toEqual({
+    rateLimitedWorkerModels: [{ model: "p/m1", resetAt: "2099-01-01T00:00:00.000Z" }],
+  });
 });
 
 // Usefulness: verifies issue #1934 — a progress line can carry external error text, so a
@@ -78,4 +93,36 @@ test("the CLI default worker model is stored as its own refused entry", () => {
   expect(applyWorkerModelRefusal(withNull, "p/m1", "opencode")).toEqual({
     refusedWorkerModels: [null, "p/m1"],
   });
+});
+
+// Usefulness: verifies later reset times win and an unchanged entry returns the manifest value.
+// Not redundant: the store skips writes only when the same value returns for a repeated entry.
+test("a rate-limit entry keeps the later reset and returns the same manifest when unchanged", () => {
+  const empty = {};
+  const first = applyWorkerRateLimit(empty, "p/m1", "2099-01-01T00:00:00.000Z", "opencode");
+  expect(first).toEqual({
+    rateLimitedWorkerModels: [{ model: "p/m1", resetAt: "2099-01-01T00:00:00.000Z" }],
+  });
+  expect(applyWorkerRateLimit(first, "p/m1", "2099-01-01T00:00:00.000Z", "opencode")).toBe(first);
+  expect(applyWorkerRateLimit(first, "p/m1", "2098-01-01T00:00:00.000Z", "opencode")).toBe(first);
+  expect(applyWorkerRateLimit(first, "p/m1", "2099-06-01T00:00:00.000Z", "opencode")).toEqual({
+    rateLimitedWorkerModels: [{ model: "p/m1", resetAt: "2099-06-01T00:00:00.000Z" }],
+  });
+});
+
+// Usefulness: verifies malformed rate-limit manifest entries are ignored and reported to the caller.
+// Not redundant: no other test checks the malformed entry guard.
+test("a malformed rate-limit entry is ignored with a warning", () => {
+  const warnings = [];
+  const entries = workerRateLimitsFrom(
+    [
+      { model: "p/m1", resetAt: "2099-01-01T00:00:00.000Z" },
+      { model: "p/m2", resetAt: "bad" },
+      null,
+    ],
+    "opencode",
+    (message) => warnings.push(message),
+  );
+  expect(entries).toEqual([{ model: "p/m1", resetAt: "2099-01-01T00:00:00.000Z" }]);
+  expect(warnings).toHaveLength(2);
 });

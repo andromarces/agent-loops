@@ -136,3 +136,48 @@ export function workerNoRouteFromData(data) {
   const result = event.result;
   return result?.status === "error" && result.transient === "no-route";
 }
+
+/**
+ * Returns the valid reset time of one failed rate-limit worker result, or null. The result
+ * needs `quotaExhausted: true` and an ISO UTC time.
+ * @param {unknown} result the transcript result object
+ * @returns {string | null} the ISO reset time, or null
+ */
+function rateLimitResetAtOf(result) {
+  if (!isJsonObject(result) || result.status !== "error" || result.quotaExhausted !== true) {
+    return null;
+  }
+  const resetAt = result.quotaResetAt;
+  if (typeof resetAt !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/.exec(resetAt);
+  if (match === null) return null;
+  const time = Date.parse(resetAt);
+  if (!Number.isFinite(time)) return null;
+  const fraction = (match[7] ?? "").padEnd(3, "0");
+  if (new Date(time).toISOString() !== `${resetAt.slice(0, 19)}.${fraction}Z`) return null;
+  return resetAt;
+}
+
+/**
+ * The ISO reset time of the final aborted worker turn with a valid rate-limit result, or null.
+ * The segment and abort rule is the one of `workerRefusedModelFromData`.
+ * @param {unknown} data the parsed transcript
+ * @returns {string | null} the ISO reset time, or null
+ */
+export function workerRateLimitedResetAtFromData(data) {
+  if (!isJsonObject(data) || !Array.isArray(data.events)) return null;
+  if (!finalRunAborted(data)) return null;
+  const event = lastResultInSegment(data.events, finalSegmentStart(data.events));
+  if (event?.role !== "worker") return null;
+  return rateLimitResetAtOf(event.result);
+}
+
+/**
+ * Whether the latest worker turn in the whole transcript failed with a valid rate-limit result.
+ * It opens the manual continuation exception, and a later worker turn closes it.
+ * @param {unknown} data the parsed transcript
+ */
+export function latestWorkerRateLimitedFromData(data) {
+  if (!isJsonObject(data) || !Array.isArray(data.events)) return false;
+  return rateLimitResetAtOf(latestWorkerResult(data.events)) !== null;
+}

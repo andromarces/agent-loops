@@ -183,6 +183,23 @@ test.skipIf(!posix)(
   30_000,
 );
 
+// Usefulness: verifies an internal stdout end of the process-table read is not a spawn failure.
+// Not redundant: the reason classifier otherwise falls back to "failed to start" for a null exit code.
+test("a process-table read ended by its stdout handler names that end", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(
+    Object.assign(new Error("stopped"), {
+      name: "ExecError",
+      exitCode: null,
+      streamEnded: true,
+    }),
+  );
+  const error = await readProcessTable().catch((err) => err);
+  expect(error).toMatchObject({
+    name: "ProcessReadError",
+    reason: "was ended by its stdout handler",
+  });
+});
+
 // Usefulness: verifies the ancestry read returns pid, parent pid, and name rows through the merged
 // reader, which the harness lookup depends on (#729).
 test.skipIf(!posix)("readProcessTable lists pid, parent pid, and name", async () => {

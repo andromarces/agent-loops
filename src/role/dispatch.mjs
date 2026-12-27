@@ -550,11 +550,17 @@ async function dispatchLocked(
   } catch (err) {
     let canceled = Boolean(readProp(err, "isCanceled"));
     const refusedModel = readProp(err, "refusedModel");
+    const quotaExhausted = readProp(err, "quotaExhausted") === true;
+    const quotaResetAt = readProp(err, "quotaResetAt");
     let evidence = {
       status: "error",
       error: readableErrorMessage(err),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
       ...(readProp(err, "errorKind") === "context-limit" ? { errorKind: "context-limit" } : {}),
+      ...(quotaExhausted ? { quotaExhausted: true } : {}),
+      ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
+        ? { quotaResetAt }
+        : {}),
       ...failedTurnEvidence(err),
     };
     // A canceled turn starts no read, so it never carries `workTree.pr` (ADR 0231). The issue
@@ -1219,6 +1225,12 @@ function recordTurn(state, roleName, result, at) {
     ...(result.errorKind === "context-limit" ? { errorKind: "context-limit" } : {}),
     // An exhausted quota keeps its mark for a later `set-model` call.
     ...(result.quotaExhausted === true ? { quotaExhausted: true } : {}),
+    // A long rate-limit stop keeps the ISO reset time for the batch fallback.
+    ...(result.quotaExhausted === true &&
+    typeof result.quotaResetAt === "string" &&
+    result.quotaResetAt !== ""
+      ? { quotaResetAt: result.quotaResetAt }
+      : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
     verdict: ok && roleName === "reviewer" ? resultVerdict(result) : null,
@@ -1272,6 +1284,7 @@ function dispatchPayload(roleName, result) {
         "refusedModel",
         "errorKind",
         "quotaExhausted",
+        "quotaResetAt",
         ...TURN_EVIDENCE_FIELDS,
       ]),
     };

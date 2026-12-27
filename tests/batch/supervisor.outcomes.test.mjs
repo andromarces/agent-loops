@@ -7712,6 +7712,85 @@ test("a held stop after a reviewer refusal resumes with the fallback reviewer", 
   }
 });
 
+// Requirement: a reviewer fallback record without an attempt keeps main resume behavior.
+test("a reviewer fallback record without an attempt resumes with the fallback reviewer", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const session = "11111111-2222-4333-8444-555555555555";
+  const roles = {
+    orchestrator: { kind: "claude", sessionId: session },
+    worker: { kind: "codex" },
+    reviewer: { kind: "codex" },
+  };
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+    roles,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1 });
+  let spawnCount = 0;
+  const spawn = (options) => (spawnCount++ === 0 ? refused.spawn(options) : resumed.spawn(options));
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => {
+          throw new Error("the process table read failed");
+        },
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    const built = stopped.stoppedContinuation;
+    const mainRecord = { taskDigest: built.taskDigest, reviewerFallback: true };
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      stoppedContinuation: mainRecord,
+    }));
+    const marked = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: marked.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--reviewer")).toBe("claude");
+    expect(second.summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      fallbackUsed: true,
+      attempts: 2,
+    });
+    expect(built).toEqual(mainRecord);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 // Requirement: a replaced task after a held reviewer-refusal stop runs the new task without the earlier reviewer fallback (issue #2683, issue #2706).
 test("a task replacement after a held reviewer-refusal stop does not use the reviewer fallback", async () => {
   const repo = await batchRepo();

@@ -223,7 +223,13 @@ test("opencode invocation is identical with the reviewer sandbox input on and of
   await turn({ sandbox: "workspace-write" });
 
   const [off, on] = vi.mocked(exec).mock.calls;
-  expect(on).toEqual(off);
+  const shape = ([command, args, options]) => [
+    command,
+    args,
+    { ...options, onStdoutData: typeof options.onStdoutData },
+  ];
+  expect(shape(on)).toEqual(shape(off));
+  expect(typeof off[2].onStdoutData).toBe("function");
 });
 
 // Usefulness: verifies a later message with no record leaves the governing record in force, so a

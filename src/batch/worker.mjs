@@ -72,6 +72,7 @@ export function childArguments({
   workerModel = undefined,
   reviewerSelection = null,
   fallbackWorkerModelRefused = false,
+  fallbackWorkerModelUsable = undefined,
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
@@ -113,10 +114,11 @@ export function childArguments({
   if (reviewer.model) args.push("--reviewer-model", reviewer.model);
   if (reviewer.effort) args.push("--reviewer-effort", reviewer.effort);
   const fallbackWorkerModel = prepared.fallbackWorkerModel ?? null;
+  const fallbackUsable = fallbackWorkerModelUsable ?? !fallbackWorkerModelRefused;
   if (
     mode !== "review-only" &&
     fallbackWorkerModel !== null &&
-    !fallbackWorkerModelRefused &&
+    fallbackUsable &&
     !sameModel(prepared.roles.worker.kind, fallbackWorkerModel, effectiveWorkerModel)
   ) {
     args.push("--fallback-worker-model", fallbackWorkerModel);
@@ -423,8 +425,8 @@ export function taskWasReplaced(loop) {
 
 /**
  * Chooses the worker model for a replaced task after its stops and at admission (ADR 0381).
- * cause is "worker-refusal", "no-route", or "another". fallback is "usable", "unusable", or
- * "refused". reviewOnly ignores worker model refusals and returns the transcript model.
+ * cause is "worker-refusal", "no-route", or "another". fallback is "usable" or "unusable".
+ * reviewOnly ignores worker model refusals and returns the transcript model.
  * Returns { model, fallback, failure } with failure null, "aborted", or "worker-model-refused".
  * A null model is valid for the CLI default when failure is null.
  */

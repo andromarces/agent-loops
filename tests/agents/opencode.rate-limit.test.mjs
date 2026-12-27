@@ -1,0 +1,56 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { runOpenCode } from "../../src/agents/opencode.mjs";
+import { writeFakeOpenCode } from "./opencode-helpers.mjs";
+import { removePath } from "../fs-helpers.mjs";
+
+// Usefulness: verifies acceptance: a long 429 retry event ends the turn early with the reset time.
+// Not redundant: only this real-child case covers the stream read and early process-tree end.
+test("opencode ends a long rate-limit turn early with the model, reset time, and quota mark", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencode-rate-limit-"));
+  const oldPath = process.env.PATH;
+  const before = Date.now();
+  try {
+    const event = JSON.stringify({
+      type: "retry",
+      attempt: 2,
+      error: {
+        type: "provider.rate-limit",
+        status: 429,
+        message: "SECRET_PROVIDER_TEXT",
+        retryAfterMs: 55525000,
+      },
+    });
+    const split = event.length - 15;
+    const bin = await writeFakeOpenCode(dir, [
+      `const event = ${JSON.stringify(event)};`,
+      `process.stdout.write(event.slice(0, ${split}));`,
+      `setTimeout(() => process.stdout.write(event.slice(${split}) + String.fromCharCode(10)), 30);`,
+      "setTimeout(() => {}, 30000);",
+    ]);
+    process.env.PATH = `${bin}${delimiter}${oldPath}`;
+    const state = { kind: "opencode", sessionId: null, model: "p/m1", effort: null };
+    const error = await runOpenCode(state, "prompt", {
+      cwd: dir,
+      timeout: 4,
+      role: "worker",
+    }).catch((err) => err);
+    const elapsed = Date.now() - before;
+    expect(elapsed).toBeLessThan(3000);
+    expect(error?.timedOut).toBe(false);
+    expect(error?.quotaExhausted).toBe(true);
+    expect(typeof error?.quotaResetAt).toBe("string");
+    const resetAt = Date.parse(error.quotaResetAt);
+    expect(resetAt).toBeGreaterThanOrEqual(before + 55525000 - 5000);
+    expect(resetAt).toBeLessThanOrEqual(Date.now() + 55525000 + 5000);
+    expect(error?.message).toContain("rate limit");
+    expect(error?.message).toContain("p/m1");
+    expect(error?.message).toContain(error.quotaResetAt);
+    expect(error?.message).not.toContain("SECRET_PROVIDER_TEXT");
+  } finally {
+    process.env.PATH = oldPath;
+    await removePath(dir);
+  }
+}, 15000);

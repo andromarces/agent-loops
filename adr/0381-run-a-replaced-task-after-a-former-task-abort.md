@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0380: Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md). Replaced: decision 3's worker model rule for a former worker turn with `quotaResetAt`. Replaced: decision 3's usable fallback condition, which now excludes a fallback that is rate limited before its reset time. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

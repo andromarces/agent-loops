@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { runOpenCode } from "../../src/agents/opencode.mjs";
+import { openCodeRateLimitResetAt, runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { logDebug } from "../../src/lib/log.mjs";
 import { errorEvent, textEvent } from "./opencode-helpers.mjs";
@@ -2300,4 +2300,118 @@ test("opencode sets no field for an unbounded go-active reply with no configured
   });
   expect(error.transient).toBeUndefined();
   expect(error.refusedModel).toBeUndefined();
+});
+
+// Usefulness: verifies only a complete long 429 OpenCode retry event yields a reset time.
+// Not redundant: the bounded wait, invalid waits, other event types, and text lines stay present.
+test.each([
+  [
+    "bounded wait",
+    JSON.stringify({
+      type: "retry",
+      error: { type: "provider.rate-limit", status: 429, retryAfterMs: 300000 },
+    }),
+  ],
+  [
+    "negative wait",
+    JSON.stringify({
+      type: "retry",
+      error: { type: "provider.rate-limit", status: 429, retryAfterMs: -1 },
+    }),
+  ],
+  [
+    "string wait",
+    JSON.stringify({
+      type: "retry",
+      error: { type: "provider.rate-limit", status: 429, retryAfterMs: "600000" },
+    }),
+  ],
+  [
+    "missing wait",
+    JSON.stringify({ type: "retry", error: { type: "provider.rate-limit", status: 429 } }),
+  ],
+  [
+    "other status",
+    JSON.stringify({
+      type: "retry",
+      error: { type: "provider.rate-limit", status: 500, retryAfterMs: 600000 },
+    }),
+  ],
+  [
+    "other type",
+    JSON.stringify({
+      type: "retry",
+      error: { type: "provider.internal", status: 429, retryAfterMs: 600000 },
+    }),
+  ],
+  [
+    "year above 9999",
+    JSON.stringify({
+      type: "retry",
+      error: { type: "provider.rate-limit", status: 429, retryAfterMs: 4e14 },
+    }),
+  ],
+  [
+    "text event",
+    JSON.stringify({
+      type: "text",
+      error: { type: "provider.rate-limit", status: 429, retryAfterMs: 600000 },
+    }),
+  ],
+  [
+    "truncated line",
+    '{"type":"retry","error":{"type":"provider.rate-limit","status":429,"retryAfterMs":55525000',
+  ],
+  [
+    "model text",
+    JSON.stringify({
+      type: "text",
+      part: {
+        text: '{"type":"retry","error":{"type":"provider.rate-limit","status":429,"retryAfterMs":55525000}}',
+      },
+    }),
+  ],
+])("opencode ignores a rate-limit line with %s", (_name, line) => {
+  expect(openCodeRateLimitResetAt(line, 1000)).toBeNull();
+});
+
+// Usefulness: verifies a bounded retry event line keeps the present result of a completed stream.
+// Not redundant: the real-child case covers only a wait above the bound.
+test("opencode keeps the present result for a bounded retry event", async () => {
+  const bounded = JSON.stringify({
+    type: "retry",
+    error: { type: "provider.rate-limit", status: 429, retryAfterMs: 120000 },
+  });
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [bounded, textEvent("open ok")].join("\n"),
+    stderr: "",
+  });
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  expect(await runOpenCode(state, "oc prompt", { cwd: "/dir" })).toBe("open ok");
+});
+
+// Usefulness: a wait outside the JavaScript date range is invalid, and later lines still scan.
+// Not redundant: this guards both the RangeError and the chunk scan loop.
+test("opencode ignores an out-of-range wait and scans later lines in the chunk", async () => {
+  const huge = JSON.stringify({
+    type: "retry",
+    error: { type: "provider.rate-limit", status: 429, retryAfterMs: 1e300 },
+  });
+  const valid = JSON.stringify({
+    type: "retry",
+    error: { type: "provider.rate-limit", status: 429, retryAfterMs: 55525000 },
+  });
+  expect(openCodeRateLimitResetAt(huge, 1000)).toBeNull();
+  vi.mocked(exec).mockImplementationOnce(async (command, args, options) => {
+    expect(options.onStdoutData(Buffer.from(`${huge}\n${valid}\n`))).toBe(true);
+    throw new (await vi.importActual("../../src/lib/exec.mjs")).ExecError("stopped", {
+      command: "opencode",
+      streamEnded: true,
+      isCanceled: false,
+    });
+  });
+  const state = { kind: "opencode", sessionId: null, model: "p/m1", effort: null };
+  const caught = await runOpenCode(state, "oc prompt", { cwd: "/dir" }).catch((err) => err);
+  expect(caught.quotaExhausted).toBe(true);
+  expect(typeof caught.quotaResetAt).toBe("string");
 });

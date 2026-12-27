@@ -11,6 +11,9 @@ const MODEL_ID = /^[^\s\p{Cc}]+$/u;
 /** The provider HTTP status that a capacity failure carries. */
 export const CAPACITY_STATUS = 529;
 
+/** The longest rate-limit wait in milliseconds that a turn waits out. */
+export const RATE_LIMIT_RETRY_BOUND_MS = 300000;
+
 /** The longest failure detail that an adapter reports. */
 export const DETAIL_LIMIT = 500;
 
@@ -177,7 +180,8 @@ export function failedWithLine(err, line) {
   if (!err || typeof err !== "object") {
     return false;
   }
-  const exited = err.exitCode === 1 && !err.timedOut && !err.isCanceled && !err.isTerminated;
+  const exited =
+    err.exitCode === 1 && !err.timedOut && !err.isCanceled && !err.isTerminated && !err.streamEnded;
   const stderr = typeof err.stderr === "string" ? err.stderr.replace(/\r?\n$/, "") : null;
   return exited && err.stdout === "" && stderr === line;
 }
@@ -248,6 +252,23 @@ export function markQuotaExhausted(err) {
     return;
   }
   err.quotaExhausted = true;
+}
+
+/**
+ * Marks a turn that ended for a long rate-limit wait, with the ISO reset time. The caller owns
+ * the early end that the runtime itself signaled, so this mark does not reject a cancel.
+ * @param {unknown} err the error the adapter throws
+ * @param {string} resetAt the ISO time when the rate limit resets
+ */
+export function markRateLimited(err, resetAt) {
+  if (!err || typeof err !== "object" || err.timedOut) {
+    return;
+  }
+  if (typeof resetAt !== "string" || resetAt === "") {
+    return;
+  }
+  err.quotaExhausted = true;
+  err.quotaResetAt = resetAt;
 }
 
 /**
@@ -448,11 +469,18 @@ export function setResolvedModel(state, reported) {
  * timeout, cancel, or signal), so the turn ran no model and the resolved-model record stays. Every
  * other failure, including an error of an unknown shape, counts as a turn that ran, so the record
  * is set from what the output shows, or to unresolved, and never keeps a model the session may have left.
+ * An internal stdout-handler end counts as a turn that ran, not a spawn failure.
  * @param {unknown} err the error `exec` threw
  */
 export function childRan(err) {
   if (!err || typeof err !== "object" || err.name !== "ExecError") return true;
-  return !(err.exitCode == null && !err.timedOut && !err.isCanceled && !err.isTerminated);
+  return !(
+    err.exitCode == null &&
+    !err.timedOut &&
+    !err.isCanceled &&
+    !err.isTerminated &&
+    !err.streamEnded
+  );
 }
 
 /**

@@ -301,10 +301,12 @@ export class ExecError extends Error {
       signal,
       timeoutStartedAt,
       timeoutEndedAt,
+      streamEnded,
     } = {},
   ) {
     super(message);
     this.name = "ExecError";
+    this.streamEnded = Boolean(streamEnded);
     this.command = command;
     this.exitCode = exitCode;
     this.stdout = stdout ?? "";
@@ -344,6 +346,7 @@ export function execFailureCause(command, failure, timeout) {
     // POSIX-only: execa cannot detect signal termination on Windows.
     return `${command} was killed by ${read("signal") ?? "a signal"}.`;
   }
+  if (read("streamEnded")) return `${command} was ended by its stdout handler.`;
   // POSIX-only: execa leaves exitCode undefined when the subprocess
   // could not be spawned (Windows reports exit code 1 instead).
   if (read("exitCode") == null) return `${command} failed to start.`;
@@ -360,6 +363,7 @@ export function execFailureCause(command, failure, timeout) {
  * `endWindowsTurn`, which has a 7 s deadline, before the abort. The call settles after that step and
  * classifies the result from the trigger. An absent `forceKillAfterDelay` is 2000 ms there. A forced
  * cancel, or a `signal` that is aborted at the start, skips the step (ADR 0352).
+ * With `onStdoutData`, pass `turnEnd` on POSIX or `windowsTurnEnd` on Windows.
  */
 export async function exec(command, args = [], options = {}) {
   const {
@@ -377,6 +381,7 @@ export async function exec(command, args = [], options = {}) {
     onTurnEndSurvivors,
     forceKillAfterDelay,
     drainGraceMs,
+    onStdoutData,
   } = options;
   // drainGraceMs overrides the idle pipe bound, while production keeps the 3000 ms default.
   const drainGrace = drainGraceOf(drainGraceMs);
@@ -436,7 +441,16 @@ export async function exec(command, args = [], options = {}) {
   // The same values that execa validates on the origin path, rejected before the child starts.
   if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
   if (ownsTurnEnd && signal) validateTurnEndSignal(signal);
-  const turnEndController = ownsTurnEnd && (timeoutMs > 0 || signal) ? new AbortController() : null;
+  const streamEnds = typeof onStdoutData === "function";
+  if (streamEnds && (process.platform === "win32" ? !windowsTurnEnd : !turnEnd)) {
+    throw new TypeError(
+      process.platform === "win32"
+        ? "onStdoutData requires the windowsTurnEnd option on Windows."
+        : "onStdoutData requires the turnEnd option on POSIX.",
+    );
+  }
+  const turnEndController =
+    ownsTurnEnd && (timeoutMs > 0 || signal || streamEnds) ? new AbortController() : null;
   if (timeoutMs > 0 && !turnEndController) {
     execaOptions.timeout = timeoutMs;
   }
@@ -470,8 +484,13 @@ export async function exec(command, args = [], options = {}) {
   let turnEndTrigger = null;
   let triggerTimer;
   let onCallerAbort;
+  let onStdoutDataListener = null;
+  let hasStreamError = false;
+  let streamError;
+  // The first trigger owns the outcome. Later triggers and stdout chunks change nothing.
   if (turnEndController !== null) {
     let recordAttempted = false;
+    let triggered = false;
     // The first trigger makes the only read, before its signal. A failed read is not retried.
     const takeRecord = () => {
       if (recordAttempted) return;
@@ -488,13 +507,39 @@ export async function exec(command, args = [], options = {}) {
     };
     const endOnWindows = (trigger) => windows.end(trigger, () => turnEndController.abort());
     const end = ownsWindowsEnd ? endOnWindows : endOnPosix;
+    const trigger = (name) => {
+      if (triggered) return false;
+      triggered = true;
+      end(name);
+      return true;
+    };
     if (timeoutMs > 0) {
-      triggerTimer = setTimeout(end, timeoutMs, "timeout");
+      triggerTimer = setTimeout(() => trigger("timeout"), timeoutMs);
     }
     if (signal) {
-      onCallerAbort = () => end("cancel");
+      onCallerAbort = () => trigger("cancel");
       if (signal.aborted) onCallerAbort();
       else signal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+    if (streamEnds) {
+      const stdout = subprocess.stdout ?? subprocess.nodeChildProcess?.stdout;
+      if (stdout && typeof stdout.on === "function") {
+        onStdoutDataListener = (chunk) => {
+          if (triggered) return;
+          let endTurn = false;
+          try {
+            endTurn = onStdoutData(chunk) === true;
+          } catch (error) {
+            if (trigger("stream")) {
+              hasStreamError = true;
+              streamError = error;
+            }
+            return;
+          }
+          if (endTurn) trigger("stream");
+        };
+        stdout.on("data", onStdoutDataListener);
+      }
     }
   }
   // Settled at once, so a rejection before the child ends is never unhandled. Called once beside
@@ -517,6 +562,10 @@ export async function exec(command, args = [], options = {}) {
   // turns an exited child into a timeout.
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
+  if (onStdoutDataListener) {
+    const stdout = subprocess.stdout ?? subprocess.nodeChildProcess?.stdout;
+    stdout?.off?.("data", onStdoutDataListener);
+  }
   // The call settles only after the step, so no caller runs beside a step that still ends processes.
   await windows?.step;
   if (windows) turnEndTrigger = windows.trigger;
@@ -547,23 +596,35 @@ export async function exec(command, args = [], options = {}) {
   }
   await hook;
 
+  if (hasStreamError) throw streamError;
+
+  const internalStop = turnEndTrigger === "stream";
   const timedOut = Boolean(result.timedOut) || turnEndTrigger === "timeout";
   // On Windows the step can end the child before execa sees the abort, so the trigger decides.
   const isCanceled =
+    !internalStop &&
     turnEndTrigger !== "timeout" &&
     (Boolean(result.isCanceled) || (ownsWindowsEnd && turnEndTrigger === "cancel"));
-  const isTerminated = Boolean(result.isTerminated);
+  const isTerminated = !internalStop && Boolean(result.isTerminated);
   // execa can report an overflow with exit code 0 and a cut stream.
   const isMaxBuffer = Boolean(result.isMaxBuffer);
 
-  if (result.exitCode !== 0 || timedOut || isCanceled || isTerminated || isMaxBuffer) {
+  if (
+    result.exitCode !== 0 ||
+    timedOut ||
+    isCanceled ||
+    isTerminated ||
+    internalStop ||
+    isMaxBuffer
+  ) {
     const signal = result.signalDescription ?? result.signal;
-    const cause =
-      execFailureCause(
-        command,
-        { timedOut, isCanceled, isMaxBuffer, isTerminated, exitCode: result.exitCode, signal },
-        timeout,
-      ) || `${command} exited with code ${result.exitCode}.`;
+    const cause = internalStop
+      ? `${command} was ended by its stdout handler.`
+      : execFailureCause(
+          command,
+          { timedOut, isCanceled, isMaxBuffer, isTerminated, exitCode: result.exitCode, signal },
+          timeout,
+        ) || `${command} exited with code ${result.exitCode}.`;
 
     // An overflow cuts a stream at an arbitrary character, so it can end inside a secret value
     // that exact-value redaction no longer matches. The error therefore keeps none of the output.
@@ -584,6 +645,7 @@ export async function exec(command, args = [], options = {}) {
       isTerminated,
       isMaxBuffer,
       signal,
+      streamEnded: internalStop,
       ...(timedOut && timeoutStartedAt !== null
         ? { timeoutStartedAt, timeoutEndedAt: timeoutStartedAt + timeoutMs }
         : {}),
