@@ -3336,6 +3336,7 @@ test("a consolidation-invalid state over one hundred findings resumes and succee
       error: "the consolidation returned an invalid merged set",
       findings: [],
     },
+    issues: null,
   });
   const workerPrompts = [];
   let reviewerRuns = 0;

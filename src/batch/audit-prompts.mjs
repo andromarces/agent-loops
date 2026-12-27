@@ -464,7 +464,7 @@ function planMatchCalls({ auditId, revision, findings, issues, focus = null, lin
   });
 }
 
-/** Plans phase-one match calls by comparing each group with its halves and clipping only calls whose rows need it. */
+/** Plans phase-one match calls by comparing candidate groups with their halves and clipping calls whose rows need it. */
 export function consolidationMatchCalls({ auditId, revision, findings, issues, focus = null }) {
   return planMatchCalls({ auditId, revision, findings, issues, focus, linked: false });
 }
