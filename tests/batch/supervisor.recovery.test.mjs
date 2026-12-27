@@ -3722,6 +3722,125 @@ test("a refused worker result with a main work tree change keeps the aborted fai
 // Usefulness: the check reads the work tree path that the checkpoint recorded, without resolving or
 // rewriting it, so a Windows 8.3 short temporary name and a macOS resolved /private/var path both
 // reach Git as recorded. Not redundant: no other case compares a recorded work tree path.
+const LIVE_HOLDER = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+
+// Requirement: a stop before the attempt keeps the main work tree answer (issue #2683). No other test stops an answered continuation.
+test.each([
+  [
+    "a live holder",
+    false,
+    { readProcessCommands: LIVE_HOLDER },
+    null,
+    "process 4242 holds a role session of this loop",
+    "",
+  ],
+  ["a damaged claim file", true, {}, "{", "the claim could not be read", ""],
+  [
+    "a failed claim read at admission",
+    true,
+    {
+      readClaim: async () => {
+        throw new Error("EIO");
+      },
+    },
+    null,
+    "the claim is not held by this batch",
+    "",
+  ],
+  [
+    "a live holder and a later dirty work tree",
+    false,
+    { readProcessCommands: LIVE_HOLDER },
+    null,
+    "process 4242 holds a role session of this loop",
+    " M src/app.mjs\n",
+  ],
+])(
+  "%s after an answered main work tree change keeps the answer",
+  async (_, refusedModel, stopDeps, claimText, reason, laterStatus) => {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(
+      repo,
+      [1],
+      refusedModel ? { worker: "opencode", workerModel: "p/m1", fallbackWorkerModel: "p/m2" } : {},
+    );
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const run = (child, { resume = true, git = scriptedGitReads(), ...deps } = {}) =>
+      runBatch({
+        prepared: { ...prepared, resume },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          git,
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+          readProcessCommands: async () => [],
+          ...deps,
+        },
+      });
+    const answer = async () => {
+      const { decision } = await readLoop(runsRoot, prepared.id, 1);
+      const answered = await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId: decision,
+        option: "resume",
+      });
+      expect(answered.ok).toBe(true);
+    };
+    try {
+      await run(
+        mainWorkTreeAbort(
+          refusedModel
+            ? { steps: 2, workerRefusalModel: "p/m1", refusalMainWorkTreeChanged: [".mcp.json"] }
+            : {
+                roles: {
+                  orchestrator: { kind: "codex" },
+                  worker: { kind: "claude", sessionId: WORKER_SESSION },
+                  reviewer: { kind: "codex" },
+                },
+              },
+        ),
+        { resume: false },
+      );
+      expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("main-work-tree-changed");
+      await answer();
+
+      const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+      const own = await readFile(claimFile, "utf8");
+      if (claimText !== null) await writeFile(claimFile, claimText);
+      const stopped = childDouble();
+      await run(stopped, stopDeps);
+      expect(stopped.calls).toHaveLength(0);
+      expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+        status: "needs-owner",
+        reason,
+        attempts: 1,
+      });
+      await writeFile(claimFile, own);
+      await answer();
+
+      const resumed = childDouble();
+      await run(resumed, { git: scriptedGitReads({ status: laterStatus }) });
+      const last = await readLoop(runsRoot, prepared.id, 1);
+      // The clean and pushed gate still runs with a kept answer.
+      if (laterStatus !== "") {
+        expect(resumed.calls).toHaveLength(0);
+        expect(last).toMatchObject({ status: "failed", reason: "aborted" });
+        return;
+      }
+      expect(resumed.calls).toHaveLength(1);
+      if (refusedModel) expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
+      expect(last.attempts).toBe(2);
+      expect(last.stoppedContinuation ?? null).toBeNull();
+    } finally {
+      await cleanupRepo(repo);
+    }
+  },
+);
+
 test("the pushed check reads the recorded work tree path unchanged", async () => {
   const forms = [
     "C:\\runner\\RUNNER~1\\Temp\\batch-root\\issue-1",
