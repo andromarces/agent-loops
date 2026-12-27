@@ -408,11 +408,15 @@ export async function applyTaskControl({
     initial?.workerRefusalEditsKept === true ? { workerRefusalEditsKept: false } : {};
   // Offline, no settlement follows, so an unsettled attempt records its pull request here.
   const unsettled = changeLoop === null && initial?.status === "running" && initial.pid != null;
+  // A replacement never inherits an answered decision of the former task (ADR 0381).
+  const clearDecision =
+    relaunch || initial?.decisionAnswer != null ? { decision: null, decisionAnswer: null } : {};
   const next = {
     task: request.task,
     taskText: request.task,
     taskSource: request.source,
     ...clearKeptEdits,
+    ...clearDecision,
     ...(unsettled ? endedPullRequest(initial, await readTranscriptFile(initial.transcript)) : {}),
     ...patch,
     ...(relaunch

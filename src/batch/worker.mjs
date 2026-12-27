@@ -410,6 +410,18 @@ export function taskIdentityDigest(loop) {
 }
 
 /**
+ * Whether the loop checkpoint proves that its current task differs from the task of the recorded
+ * attempt (ADR 0381). A stored replacement mark or a recorded attempt digest proves the change.
+ * A missing digest and a missing mark fail closed.
+ */
+export function taskWasReplaced(loop) {
+  if (loop?.taskReplacementStopped === true) return true;
+  const recorded = loop?.workerRefusalTaskDigest ?? null;
+  const current = taskIdentityDigest(loop);
+  return recorded !== null && current !== null && recorded !== current;
+}
+
+/**
  * The line of a resumed attempt that keeps the uncommitted edits of a refused worker turn.
  */
 export const WORKER_REFUSAL_UNCOMMITTED_RULE =

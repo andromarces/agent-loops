@@ -27,6 +27,8 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) also partially supersedes decision 11's `needs-owner` rule for an older pull request or remote head. That applies only to a proven interrupted loop. It also replaces the rejection of a transcript write between steps, only at worker turn boundaries. Alternative 10, owner decision 3, and the matching consequence state that rejection.
 
+Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
+
 ## Superseded by
 
 [adr/0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) partially supersedes this ADR. The replaced parts are decision 16's entry that reviewer audit coordination and consolidated issue creation are deferred to milestone 2, and the Context sentence that lists reviewer audit coordination as out of scope. Decisions 1 to 15 stay in force, and milestone 1 stays standalone.
@@ -79,6 +81,8 @@ Every other decision, consequence, and acceptance check stays in force. The batc
 merges, approves, comments on, labels, force-pushes, resets, or deletes a branch.
 
 [adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) partially supersedes this ADR. The replaced part of decision 11 is the `needs-owner` rule for an ancestor head of a proven interrupted loop. Alternative 10, owner decision 3, and the matching consequence are replaced only at worker turn boundaries. Every other part stays in force.
+
+[adr/0381-run-a-replaced-task-after-a-former-task-abort.md](0381-run-a-replaced-task-after-a-former-task-abort.md) partially supersedes this ADR. The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. The new task continues instead. Every other part stays in force.
 
 ## Supersedes
 
@@ -435,7 +439,9 @@ for each non-terminal loop:
 A loop that reached exit 0 before the interruption is read as `succeeded`; it is not
 restarted. A loop that ended 1, 2, or 4 is `failed` and gets no automatic retry. A loop
 whose transcript ended a run with exit 130 but has remaining budget is resumed once, as
-part of the recovery, because the interruption was the batch's own.
+part of the recovery, because the interruption was the batch's own. Partially superseded
+by [ADR 0381](0381-run-a-replaced-task-after-a-former-task-abort.md): a replaced task
+continues after a proven plain abort of the former task. Every other failure keeps this rule.
 
 The configured `--max-steps` is the budget of the loop, not of one invocation. An invocation
 still starts its own count at 0 and its own prompt states its own `--max-steps`, but the
@@ -500,6 +506,8 @@ A loop that ends on a nonzero headless exit, a failed setup, a refused finish, o
 error is `failed` with its reason. It gets no automatic retry, and its failure does not
 stop any other loop or the queue. Superseded in part for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that loop continues once with the fallback worker model. The batch keeps launching eligible issues into the
 remaining slots.
+
+Partially superseded by [ADR 0381](0381-run-a-replaced-task-after-a-former-task-abort.md) for a plain abort of a replaced task: the new task continues instead.
 
 A failed loop releases its claim, because it is terminal and no automatic work remains. It
 keeps its work tree, branch, transcript, and log for inspection. A later batch may start the

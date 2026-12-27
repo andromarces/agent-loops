@@ -14,7 +14,7 @@ import { loopSegment } from "./items.mjs";
 import { isSetupRetry, loopHoldsNoClaim, progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
-import { readTranscript } from "./steps.mjs";
+import { readTranscript, transcriptAbortFromData, transcriptExitFromData } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
 import { acquireClaim, batchPaths, readClaim, readLoop, releaseOwnClaim } from "./store.mjs";
 import {
@@ -28,6 +28,7 @@ import {
   spawnHeadless,
   taskIdentityDigest,
   taskTextFor,
+  taskWasReplaced,
   uncommittedWorkerNote,
 } from "./worker.mjs";
 
@@ -435,7 +436,8 @@ export function createLoopLauncher({
       return null;
     }
     loop = { ...loop, task, workTree };
-    const continuation = loop.decisionAnswer != null;
+    let continuation = loop.decisionAnswer != null;
+    let transcriptRead = null;
     let freshRecovery = { continueFrom: null, pr: null };
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
@@ -453,6 +455,20 @@ export function createLoopLauncher({
           preserveStopped: true,
         });
         return null;
+      }
+      if (!continuation && loop.attempts > 0 && taskWasReplaced(loop)) {
+        transcriptRead = await readTranscript(loop.transcript, deps.readTranscript);
+        if (transcriptRead.ok && transcriptRead.data !== null) {
+          const exit = transcriptExitFromData(transcriptRead.data);
+          if (
+            exit.ok &&
+            exit.proven &&
+            exit.exitCode === 1 &&
+            transcriptAbortFromData(transcriptRead.data, 1) !== null
+          ) {
+            continuation = true;
+          }
+        }
       }
       if (!continuation) {
         const decision = await reconcile({

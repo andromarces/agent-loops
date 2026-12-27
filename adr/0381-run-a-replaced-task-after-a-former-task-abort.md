@@ -6,6 +6,11 @@ accepted
 
 ## Supersedes
 
+This ADR partially supersedes [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md).
+
+- Replaced: decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only.
+- In force: every other decision, consequence, and alternative.
+
 This ADR partially supersedes [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md).
 
 - Replaced: decision 6's sentence "A stored reviewer refusal without the field keeps its `failed` result", for a replaced task only.
@@ -41,53 +46,69 @@ Issue #2706 reproduced a lost loop after `batch set-task` replaced a refused rev
 The order was a reviewer provider-safety refusal, then a task replacement, an interrupt, and a resume.
 The resume read the former task abort and recorded `failed` with reason `aborted`.
 The new task never ran.
+
 ADR 0204 states that a replaced task runs with its remaining steps.
 ADR 0371 binds the stored reviewer fallback to the digest of its task.
 The same lost-loop path applied to a former worker model refusal, no-route failure, quota stop, and plain abort.
+A review found that the class covers more than that first abort path.
 
 ## Decision
 
-1. **Prove the replacement.** One shared helper in `src/batch/supervisor.mjs` decides that the task changed.
+1. **Prove the replacement.** One shared helper `taskWasReplaced` in `src/batch/worker.mjs` decides that the task changed.
    - The proof is true when `taskReplacementStopped` is true.
    - The proof is true when `workerRefusalTaskDigest` and the current task digest both exist and differ.
    - A missing digest and a missing mark fail closed.
    - A legacy checkpoint with no proof keeps the present result.
    - Error text and time never select the rule.
-2. **Continue the new task.** On the live child exit and on the recorded-exit resume, a proved replacement skips the former task abort failure.
-   - The loop continues through the existing reconcile, claim, and launch path.
-   - The new task keeps its remaining steps, transcript, work tree, branch, and pull request.
+2. **Limit the exception to a proven abort.** The exception covers only a recorded exit 1 whose last action before the gate is `abort`.
+   - Exit 2 and exit 1 without an abort action keep their terminal failure.
+   - The live child exit, the recorded-exit resume, and the live set-task relaunch share the rule.
+   - A proved replacement skips only the former abort failure.
+   - The new task continues through the existing reconcile, claim, and launch path.
+   - It keeps its remaining steps, transcript, work tree, branch, and pull request.
+3. **Keep the worker model bound to the attempt.** After an accounted worker refusal of the former task, both paths record the refused model.
+   - The replacement then starts on the usable fallback worker model.
+   - With no usable fallback, the loop keeps the `worker-model-refused` result of `main`.
+   - A former no-route failure starts the replacement on the usable fallback worker model.
+   - With no usable fallback there, the replacement starts on the transcript model.
+   - The fallback reservation and selected model bind to the attempt task.
+4. **Keep the reviewer fallback bound to the task.** A fallback reservation binds to the attempt task digest and attempt count.
+   - A fallback that only the former task reserved starts the replacement on the primary reviewer.
+   - The refusal of that new task can then select the fallback once.
+   - A fallback reviewer that an attempt of the former task ran stays selected for the replacement.
+   - This limit exists because `--continue-from` refuses a reviewer change without a refusal.
+   - A refusal of that new task then selects no other fallback.
+5. **Keep the stops and answers bound to their task.** The main work tree stop of ADR 0246 and ADR 0282 keeps its order.
+   - A former main work tree change records a fresh `main-work-tree-changed` stop.
+   - The owner answer counts only for the stop that it answers.
+   - A task replacement clears the former decision fields.
+   - An accepted answer is kept through a pre-launch interruption for that task.
+   - The `needs-owner` stops, claim checks, and held-session check keep their order.
+6. **Clear the proof at the new attempt.** The selection checkpoint clears the replacement mark and stores the new attempt digest.
+   - Every launch of the new task runs that selection checkpoint.
+   - A stop before the spawn restores the former checkpoint, replacement proof included.
    - An exhausted step budget keeps `step-budget-exhausted`.
    - An unreadable step count keeps `needs-owner`.
-3. **Use no stored fallback.** A replaced task never uses the reviewer fallback stored for the former task.
-   - `stoppedContinuation` acts only when no replacement proof exists.
-   - A former worker refusal or no-route turn selects no fallback for the new task.
-   - The new task starts from the worker and reviewer selection of its transcript.
-   - A refusal of the new task itself selects the fallback at most once, as before.
-4. **Keep the stops and gates first.** The stops and gates run in their present order before the new task starts.
-   - The worker refused-model record and the ADR 0246 and ADR 0282 main work tree stop keep their order.
-   - A former main work tree change records a fresh `main-work-tree-changed` decision.
-   - A refused stop gate keeps `failed` with reason `aborted`.
-   - The `needs-owner` reconciliation stops, the claim checks, and the held-session check keep their order.
-5. **Cover each abort cause.** The shared rule covers a reviewer refusal, worker model refusal, no-route, quota, and plain abort.
-   - The live path in `finishChild` and the recorded-exit path in `continueLoop` use the one helper.
-   - A second interrupt before the new task starts keeps the same proof.
    - A no-op resume writes no store file.
 
 ## Consequences
 
 - A task replaced after a reviewer refusal runs after an interrupt and a resume.
 - A loop with the same refusal and no replacement continues once with the fallback reviewer.
-- A loop with a proved replacement continues after a former worker refusal, no-route failure, quota stop, or plain abort.
-- A legacy checkpoint without replacement proof keeps its failed result.
-- The former main work tree stop still precedes the new task.
-- A refusal of the new task selects the fallback reviewer at most once.
+- A replacement after an accounted worker refusal uses the usable fallback or keeps the failure.
+- A replacement after a no-route failure uses the usable fallback or the same model.
+- A reserved reviewer fallback starts the replacement on the primary reviewer.
+- A fallback reviewer that already ran stays selected for the replacement.
+- A former main work tree stop precedes the new task, and its accepted answer survives a pre-launch stop.
+- Exit 2 and abort-free exit 1 keep their failure, and a legacy checkpoint keeps its result.
 
 ## Alternatives
 
 1. **Read the abort reason or a timestamp.** Rejected because the text is free and the marker is not stable.
 2. **Launch the new task before the stops and gates.** Rejected because a stop must keep its order.
-3. **Reuse the stored reviewer fallback for the new task.** Rejected because the new task did not receive that refusal.
-4. **Add a new checkpoint field.** Rejected because the recorded digest and replacement mark already prove the change.
+3. **Reuse a reviewer fallback that only the former task reserved.** Rejected because the new task did not receive that refusal.
+4. **Reject every fallback state of the former task.** Rejected because a fallback reviewer that ran cannot change under `--continue-from`.
+5. **Add a new checkpoint field.** Rejected because the recorded digest and replacement mark already prove the change.
 
 ## Authors
 
@@ -97,11 +118,12 @@ Andro Marces
 
 - [Issue #2706: Run a task that replaced a refused review after an interrupt and a resume](https://github.com/andromarces/agent-loops/issues/2706)
 - [Pull request #2710: fix: run a replaced task after a former task abort](https://github.com/andromarces/agent-loops/pull/2710)
+- [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md)
 - [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md)
-- Code: `taskWasReplaced`, `finishChild`, and `continueLoop` in `src/batch/supervisor.mjs`
-- Tests: `tests/batch/supervisor.outcomes.test.mjs`, `tests/batch/supervisor.recovery.test.mjs`
+- Code: `taskWasReplaced` in `src/batch/worker.mjs`, `continueLoop` and `finishChild` in `src/batch/supervisor.mjs`, `launchWorkTree` in `src/batch/launch.mjs`, and `applyTaskControl` in `src/batch/controls.mjs`
+- Tests: `tests/batch/supervisor.outcomes.test.mjs`, `tests/batch/supervisor.recovery.test.mjs`, `tests/batch/controls.test.mjs`
 - Docs: `docs/reference/batch.md`
 - [ADR Index](README.md)
