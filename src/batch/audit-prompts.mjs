@@ -95,12 +95,27 @@ const TRUNCATION_MARKER = "...[truncated]";
 
 function clipText(text, fitsCandidate) {
   if (fitsCandidate(text)) return text;
+  const isHigh = (code) => code >= 0xd800 && code <= 0xdbff;
+  const isLow = (code) => code >= 0xdc00 && code <= 0xdfff;
   let low = 0;
   let high = text.length;
   while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
+    let middle = Math.ceil((low + high) / 2);
+    if (
+      middle > 0 &&
+      middle < text.length &&
+      isHigh(text.charCodeAt(middle - 1)) &&
+      isLow(text.charCodeAt(middle))
+    ) {
+      middle -= 1;
+    }
+    if (middle <= low) {
+      const code = text.codePointAt(low);
+      middle = low + (code > 0xffff ? 2 : 1);
+    }
+    if (middle >= high) break;
     if (fitsCandidate(text.slice(0, middle))) low = middle;
-    else high = middle - 1;
+    else high = middle;
   }
   if (low > 0 && text.charCodeAt(low - 1) >= 0xd800 && text.charCodeAt(low - 1) <= 0xdbff) {
     low -= 1;
@@ -386,16 +401,13 @@ function planMatchCalls({ auditId, revision, findings, issues, focus = null, lin
       }
     }
     if (clipIndexes.length > 0) {
-      let maxClipRowBytes = 0;
-      for (const index of clipIndexes) {
-        if (rowBytes[index] > maxClipRowBytes) maxClipRowBytes = rowBytes[index];
-      }
-      const fitCap = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - maxClipRowBytes;
       const halfCap = CONSOLIDATION_PROMPT_BYTE_LIMIT / 2 - 2;
-      const clipped = clipFindingToCap(item, Math.min(halfCap, fitCap));
-      const budget = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - clipped.itemBytes;
+      const halfClipped = clipFindingToCap(item, halfCap);
+      const budget = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - halfClipped.itemBytes;
       const groups = packRowGroups(atomicRows, rowBytes, budget, clipIndexes);
       for (const group of groups) {
+        const cap = Math.min(halfCap, CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - group.bytes);
+        const clipped = clipFindingToCap(item, cap);
         calls.push(
           makeCall(
             [clipped.finding],
@@ -452,7 +464,7 @@ function planMatchCalls({ auditId, revision, findings, issues, focus = null, lin
   });
 }
 
-/** Plans phase-one match calls, keeping the smaller of a group and its two halves and clipping only needed rows. */
+/** Plans phase-one match calls by comparing each group with its halves and clipping only calls whose rows need it. */
 export function consolidationMatchCalls({ auditId, revision, findings, issues, focus = null }) {
   return planMatchCalls({ auditId, revision, findings, issues, focus, linked: false });
 }

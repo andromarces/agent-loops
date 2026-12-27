@@ -19,17 +19,17 @@ Decision 6's known limit stays in force: duplicates in different merge groups ar
 
 ## Context
 
-The consolidation planner splits findings only when a group leaves no room beside the smallest row. A large finding group then leaves room for few issue rows per call. Each call becomes a separate model session.
+The consolidation planner splits findings when a group leaves no room beside the smallest row or when a packed row group overflows beside it. A large finding group then leaves room for few issue rows per call. Each call becomes a separate model session.
 
-A clipped finding can also leave room for one row per call and need up to 999 calls. The clip took evidence first, so an over-bound evidence text held all the room and the body became empty. A merge call can hold more findings than the reply guard accepts. The reply guard accepts at most 100 findings, so a 200-finding merge call has no valid reply.
+A clipped finding can also leave room for one row per call and need up to 999 calls. The clip took evidence first, so an over-bound evidence text held all the room and the body became empty. A merge call can hold more findings than the reply guard accepts. The reply guard accepts at most 100 findings. A merge call over 100 findings has no valid reply only when duplicates cannot combine it to at most 100 results.
 
 ## Decision
 
 1. **Split groups by prompt bytes.** For each finding group, compute the whole group plan and the plan of its two halves by the same rule. Use the halves only when their total prompt bytes are strictly fewer. A whole-group plan of one call needs no comparison, because two halves cost more. A group of two or more findings is a candidate only when it fits beside every row, so a group never causes a clip.
-2. **Compare plans with arithmetic.** Measure each row's escaped bytes once. Pack rows with a sum plus one byte per newline. Render only the calls of the chosen plan where possible. Keep a final check on each rendered prompt that throws the present error when a prompt passes the bound.
+2. **Compare plans with arithmetic.** Measure each row's escaped bytes once. Pack rows with a sum plus one byte per newline. Render only the calls of the chosen plan where possible. Keep a final check on each rendered prompt. It throws the error `the consolidation prompt cannot fit within its byte bound` when a prompt passes the bound.
 3. **Send a fitting finding whole.** Send a single finding's full text with every row that it fits beside, even when that needs many calls. Rows that its full text does not fit beside go to calls that hold the clipped finding. Pack those rows together in the clipped calls. A finding is clipped only for those rows.
-4. **Cap a clipped match or link finding.** The rendered JSON of a clipped finding, escaped, holds at most half of `CONSOLIDATION_PROMPT_BYTE_LIMIT`. It also fits beside the largest row that needs the clip, so a long row still works. Keep the present error when even an empty finding does not fit.
-5. **Keep the body first in every clip.** In match, link, and merge calls, the body keeps its full text while it fits. The evidence takes the room that is left. Clip the body only when it does not fit with empty evidence. Keep the truncation marker and the surrogate guard.
+4. **Cap a clipped match or link finding.** The rendered JSON of a clipped finding, escaped, holds at most half of `CONSOLIDATION_PROMPT_BYTE_LIMIT`. Each clipped call fits its finding beside that call's rows. A long row shrinks the clip only in the call that holds that row. It throws the error `the consolidation prompt cannot fit within its byte bound` when even an empty finding cannot fit the call's clip cap.
+5. **Keep the body first in every clip.** In match, link, and merge calls, the body keeps its full text while it fits. The evidence takes the room that is left. Clip the body only when it does not fit with empty evidence. The clip cuts at whole characters and keeps the truncation marker and surrogate guard.
 6. **Cap a merge call at MAX_FINDINGS.** Put at most `MAX_FINDINGS` findings in one merge call. A merge call has no issue rows, so it clips an over-bound single finding to the full bound (ADR 0261 decision 6). Duplicates in different merge groups stay unmerged.
 7. **Keep templates, parsers, and validators.** The prompt template text, the reply parsers, and the validators do not change.
 
@@ -37,8 +37,8 @@ A clipped finding can also leave room for one row per call and need up to 999 ca
 
 - A large finding group can split into halves when the halves use fewer prompt bytes.
 - A single finding keeps full text in every call where it fits a row.
-- A clipped finding holds at most half the bound in match and link calls. Many rows share one clipped call.
-- A body keeps its full text while it fits. Evidence is clipped first.
+- A clipped finding holds at most half the bound in match and link calls. Rows that need the clip pack together beside the half-clipped finding.
+- The body stays full while it fits with empty evidence. The evidence takes the remaining room, and the body is clipped only otherwise.
 - Every merge call holds at most 100 findings, so a valid reply exists for 200 small findings.
 - Duplicates in different merge groups are not merged. This known limit stays.
 - A stored audit state from earlier code resumes and consolidates over 100 unmatched findings.

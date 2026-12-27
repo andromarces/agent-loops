@@ -267,6 +267,42 @@ function expectPromptsWithinBound(calls) {
   }
 }
 
+const TRUNCATION_MARKER = "...[truncated]";
+
+function findingItemForPrompt(finding) {
+  return {
+    id: finding.id,
+    reviewer: finding.reviewer,
+    title: finding.title,
+    body: finding.body,
+    evidence: finding.evidence,
+  };
+}
+
+function expectedClippedValue(original, field, finding, fitsMarked) {
+  const chars = Array.from(original);
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    const prefix = chars.slice(0, middle).join("");
+    const candidate =
+      prefix === "" ? "" : prefix === original ? original : `${prefix}${TRUNCATION_MARKER}`;
+    if (fitsMarked(candidate)) low = middle;
+    else high = middle - 1;
+  }
+  const prefix = chars.slice(0, low).join("");
+  if (prefix === "") return "";
+  return prefix === original ? original : `${prefix}${TRUNCATION_MARKER}`;
+}
+
+function exactBoundaryEmojiText(findingBase, measure, limit, extra) {
+  const capacity = limit - measure(findingBase) - Buffer.byteLength(TRUNCATION_MARKER);
+  const pad = capacity % 4;
+  const count = (capacity - pad) / 4;
+  return "x".repeat(pad) + "😀".repeat(count + extra);
+}
+
 // Usefulness: the first table row covers every finding-issue pair within the prompt bound.
 test("table row one keeps every finding paired with every issue within the bound", () => {
   const issues = tableIssues();
@@ -494,6 +530,177 @@ test("a clipped match finding fits beside the largest row that needs the clip", 
   expectSetEqual(matchPairSet(calls), expectedMatchPairs(findings, issues));
 });
 
+// Usefulness: a long clipped row must not shrink the clip of a short-row call.
+test("a long clipped row keeps the half-bound clip in a short-row match and link call", () => {
+  const finding = {
+    id: 0,
+    reviewer: "claude",
+    title: "Clipped",
+    body: "b".repeat(3000),
+    evidence: "e".repeat(70_000),
+  };
+  const longTitle = "L".repeat(60_000);
+  const matchIssues = [
+    { number: 1, title: "Short row", state: "OPEN", url: "https://example/1" },
+    { number: 2, title: longTitle, state: "OPEN", url: "https://example/2" },
+  ];
+  const matchCalls = consolidationMatchCalls({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [finding],
+    issues: matchIssues,
+  });
+  expect(matchCalls).toHaveLength(2);
+  expectPromptsWithinBound(matchCalls);
+  const matchShort = matchCalls.find((call) => call.issues.some((issue) => issue.number === 1));
+  const matchLong = matchCalls.find((call) => call.issues.some((issue) => issue.number === 2));
+  expect(matchShort).toBeDefined();
+  expect(matchLong).toBeDefined();
+  expect(matchShort.clippedIds).toEqual([0]);
+  expect(matchLong.clippedIds).toEqual([0]);
+  expect(promptFindings(matchShort.prompt)[0].body).toBe(finding.body);
+  expect(escapedBytes(JSON.stringify(promptFindings(matchShort.prompt)))).toBe(32_000);
+  expect(promptFindings(matchLong.prompt)[0].body).not.toBe(finding.body);
+  expectSetEqual(matchPairSet(matchCalls), expectedMatchPairs([finding], matchIssues));
+
+  const linkedIssues = [
+    { number: 1, title: "Short issue", state: "OPEN", findings: ["Short matched"] },
+    { number: 2, title: longTitle, state: "OPEN", findings: ["Long matched"] },
+  ];
+  const linkedCalls = consolidationLinkedMatchCalls({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [finding],
+    linkedIssues,
+  });
+  expect(linkedCalls).toHaveLength(2);
+  expectPromptsWithinBound(linkedCalls);
+  const linkedShort = linkedCalls.find((call) => call.issues.some((issue) => issue.number === 1));
+  const linkedLong = linkedCalls.find((call) => call.issues.some((issue) => issue.number === 2));
+  expect(linkedShort).toBeDefined();
+  expect(linkedLong).toBeDefined();
+  expect(linkedShort.clippedIds).toEqual([0]);
+  expect(linkedLong.clippedIds).toEqual([0]);
+  expect(promptFindings(linkedShort.prompt)[0].body).toBe(finding.body);
+  expect(escapedBytes(JSON.stringify(promptFindings(linkedShort.prompt)))).toBe(32_000);
+  expect(promptFindings(linkedLong.prompt)[0].body).not.toBe(finding.body);
+  expectSetEqual(
+    linkedTripleSet(linkedCalls, linkedIssues),
+    expectedLinkedTriples([finding], linkedIssues),
+  );
+});
+
+// Usefulness: a match clip cuts at whole characters and keeps the longest fitting prefix.
+test("a match clip keeps the longest whole-character body and evidence prefix", () => {
+  const title = "Emoji boundary";
+  const shortIssue = { number: 1, title: "Short row", state: "OPEN", url: "https://example/1" };
+  const matchLimit = 32_000;
+  const matchMeasure = (finding) => escapedBytes(JSON.stringify([findingItemForPrompt(finding)]));
+  const bodyBase = { id: 0, reviewer: "claude", title, body: "", evidence: "" };
+  const bodyText = exactBoundaryEmojiText(bodyBase, matchMeasure, matchLimit, 40_000);
+  const bodyFinding = { ...bodyBase, body: bodyText };
+  const expectedBody = expectedClippedValue(
+    bodyText,
+    "body",
+    bodyFinding,
+    (candidate) => matchMeasure({ ...bodyFinding, body: candidate, evidence: "" }) <= matchLimit,
+  );
+  const bodyCalls = consolidationMatchCalls({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [bodyFinding],
+    issues: [shortIssue],
+  });
+  expect(bodyCalls).toHaveLength(1);
+  expect(bodyCalls[0].clippedIds).toEqual([0]);
+  expectPromptsWithinBound(bodyCalls);
+  const parsedBody = promptFindings(bodyCalls[0].prompt)[0];
+  expect(parsedBody.body).toBe(expectedBody);
+  expect(parsedBody.body.endsWith(TRUNCATION_MARKER)).toBe(true);
+  expect(parsedBody.body).not.toBe(bodyText);
+
+  const bodyForEvidence = { id: 0, reviewer: "claude", title, body: "b".repeat(10), evidence: "" };
+  const evidenceText = exactBoundaryEmojiText(bodyForEvidence, matchMeasure, matchLimit, 40_000);
+  const evidenceFinding = { ...bodyForEvidence, evidence: evidenceText };
+  const expectedEvidence = expectedClippedValue(
+    evidenceText,
+    "evidence",
+    evidenceFinding,
+    (candidate) => matchMeasure({ ...evidenceFinding, evidence: candidate }) <= matchLimit,
+  );
+  const evidenceCalls = consolidationMatchCalls({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [evidenceFinding],
+    issues: [shortIssue],
+  });
+  expect(evidenceCalls).toHaveLength(1);
+  expect(evidenceCalls[0].clippedIds).toEqual([0]);
+  expectPromptsWithinBound(evidenceCalls);
+  const parsedEvidence = promptFindings(evidenceCalls[0].prompt)[0];
+  expect(parsedEvidence.body).toBe(evidenceFinding.body);
+  expect(parsedEvidence.evidence).toBe(expectedEvidence);
+  expect(parsedEvidence.evidence.endsWith(TRUNCATION_MARKER)).toBe(true);
+  expect(parsedEvidence.evidence).not.toBe(evidenceText);
+});
+
+// Usefulness: a merge clip cuts at whole characters and keeps the longest fitting prefix.
+test("a merge clip keeps the longest whole-character body and evidence prefix", () => {
+  const title = "Emoji boundary";
+  const mergeLimit = 64_000;
+  const mergeMeasure = (finding) =>
+    Buffer.byteLength(
+      consolidationMergePrompt({
+        auditId: "audit-1",
+        revision: "abc123",
+        findings: [finding],
+      }),
+      "utf8",
+    );
+  const bodyBase = { id: 0, reviewer: "claude", title, body: "", evidence: "" };
+  const bodyText = exactBoundaryEmojiText(bodyBase, mergeMeasure, mergeLimit, 1000);
+  const bodyFinding = { ...bodyBase, body: bodyText };
+  const expectedBody = expectedClippedValue(
+    bodyText,
+    "body",
+    bodyFinding,
+    (candidate) => mergeMeasure({ ...bodyFinding, body: candidate, evidence: "" }) <= mergeLimit,
+  );
+  const bodyCalls = consolidationMergeCalls({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [bodyFinding],
+  });
+  expect(bodyCalls).toHaveLength(1);
+  expect(bodyCalls[0].clippedIds).toEqual([0]);
+  const parsedBody = mergePromptFindings(bodyCalls[0].prompt)[0];
+  expect(parsedBody.body).toBe(expectedBody);
+  expect(parsedBody.body.endsWith(TRUNCATION_MARKER)).toBe(true);
+  expect(parsedBody.body).not.toBe(bodyText);
+
+  const bodyForEvidence = { id: 0, reviewer: "claude", title, body: "b".repeat(10), evidence: "" };
+  const evidenceText = exactBoundaryEmojiText(bodyForEvidence, mergeMeasure, mergeLimit, 1000);
+  const evidenceFinding = { ...bodyForEvidence, evidence: evidenceText };
+  const expectedEvidence = expectedClippedValue(
+    evidenceText,
+    "evidence",
+    evidenceFinding,
+    (candidate) => mergeMeasure({ ...evidenceFinding, evidence: candidate }) <= mergeLimit,
+  );
+  const evidenceCalls = consolidationMergeCalls({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [evidenceFinding],
+  });
+  expect(evidenceCalls).toHaveLength(1);
+  expect(evidenceCalls[0].clippedIds).toEqual([0]);
+  const parsedEvidence = mergePromptFindings(evidenceCalls[0].prompt)[0];
+  expect(parsedEvidence.body).toBe(evidenceFinding.body);
+  expect(parsedEvidence.evidence).toBe(expectedEvidence);
+  expect(parsedEvidence.evidence.endsWith(TRUNCATION_MARKER)).toBe(true);
+  expect(parsedEvidence.evidence).not.toBe(evidenceText);
+});
+
 // Usefulness: an over-bound body is clipped with its marker and named in clippedIds.
 test("an over-bound body is clipped with the marker and named in clippedIds", () => {
   const issues = tableIssues(5);
@@ -604,7 +811,7 @@ test("two hundred small findings split into merge calls of at most one hundred",
   );
 });
 
-// Usefulness: an empty finding beside an over-bound row reports the present bound error.
+// Usefulness: an empty finding beside an over-bound row reports the prompt-bound error.
 test("a match prompt throws when even an empty finding does not fit beside a row", () => {
   const hugeRow = { number: 1, title: "x".repeat(64_000), state: "OPEN", url: "https://example/1" };
   expect(() =>

@@ -3288,17 +3288,46 @@ test("a phase-2b reply over the 100-finding cap pauses", async () => {
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
 
-// Usefulness: an older consolidation-invalid state over one hundred findings resumes to success.
+// Usefulness: origin/main's consolidation-invalid state over 150 findings resumes to success.
 test("a consolidation-invalid state over one hundred findings resumes and succeeds", async () => {
   const prepared = await preparedAudit();
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  const findings = Array.from({ length: 150 }, (_, index) => ({
-    title: `Finding ${index}`,
-    body: `Body ${index}`,
-    evidence: "e",
-  }));
+  const findingsFor = (start, count) =>
+    Array.from({ length: count }, (_, offset) => ({
+      title: `Finding ${start + offset}`,
+      body: `Body ${start + offset}`,
+      evidence: "e",
+      existingIssue: null,
+    }));
+  const firstFindings = findingsFor(0, 100);
+  const secondFindings = findingsFor(100, 50);
+  const findings = [...firstFindings, ...secondFindings];
   await pausedAudit(prepared, {
-    reviewerOneFindings: findings,
+    focus: null,
+    reviewers: [
+      {
+        index: 0,
+        kind: "claude",
+        model: null,
+        effort: null,
+        status: "succeeded",
+        error: null,
+        findings: firstFindings,
+        auditedRevision: prepared.revision,
+        clean: true,
+      },
+      {
+        index: 1,
+        kind: "agy",
+        model: null,
+        effort: null,
+        status: "succeeded",
+        error: null,
+        findings: secondFindings,
+        auditedRevision: prepared.revision,
+        clean: true,
+      },
+    ],
     status: "paused",
     pauseReason: "consolidation-invalid",
     reason: "the consolidation returned an invalid merged set",
@@ -3309,8 +3338,12 @@ test("a consolidation-invalid state over one hundred findings resumes and succee
     },
   });
   const workerPrompts = [];
+  let reviewerRuns = 0;
   const runTurn = async (request) => {
-    if (request.roleName === "reviewer") throw new Error("reviewer ran on resume");
+    if (request.roleName === "reviewer") {
+      reviewerRuns += 1;
+      throw new Error("reviewer ran on resume");
+    }
     workerPrompts.push(request.prompt);
     const items = unmatchedFindingsFromPrompt(request.prompt);
     return mergeDocument(
@@ -3331,9 +3364,15 @@ test("a consolidation-invalid state over one hundred findings resumes and succee
   });
   expect(exitCode, failureMessage(summary, stderr)).toBe(0);
   expect(summary.status, failureMessage(summary, stderr)).toBe("created");
+  expect(reviewerRuns).toBe(0);
   expect(workerPrompts.length).toBe(2);
   const stored = await readAudit(runsRoot, prepared.id);
   expect(stored.consolidation.status).toBe("succeeded");
   expect(stored.consolidation.findings).toHaveLength(150);
+  expect(summary.issues).toHaveLength(150);
+  expect(summary.issues.every((issue) => issue.existing === false)).toBe(true);
+  expect(summary.issues.map((issue) => issue.title).sort()).toEqual(
+    findings.map((finding) => finding.title).sort(),
+  );
   expect(gh.calls.filter((args) => args[0] === "issue" && args[1] === "create")).toHaveLength(150);
 });
