@@ -2455,3 +2455,73 @@ test("copilot does not mark refusal text with prefix or suffix", async () => {
     expect(caught.refusedModel).toBeUndefined();
   }
 });
+
+// Usefulness: verifies path cleaner keeps message text and redacts local paths.
+test("copilot cleans local path forms and preserves safe text", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const { resolve } = await import("node:path");
+  const prevHome = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = "/home/example user/.copilot";
+  const cwd = "/home/user/project";
+  const spacedRoot = resolve(cwd, process.env.COPILOT_HOME);
+  const makeErr = (message) =>
+    new ExecError("copilot exited with code 1.", {
+      command: "copilot",
+      exitCode: 1,
+      stdout: JSON.stringify({ type: "session.error", data: { message } }),
+      stderr: "",
+      timedOut: false,
+      isCanceled: false,
+      isTerminated: false,
+    });
+  try {
+    const cases = [
+      {
+        name: "known root keeps cause",
+        message: "cannot read /home/user/project/a.json because access is denied",
+        expected: "cannot read [path] because access is denied",
+      },
+      {
+        name: "outside root",
+        message: "at /opt/example/lib/index.js failed",
+        expected: "at [path] failed",
+      },
+      { name: "tilde", message: "open ~/x/y now", expected: "open [path] now" },
+      { name: "drive backslash", message: "C:\\Users\\user\\p\\a.js bad", expected: "[path] bad" },
+      { name: "drive slash", message: "c:/Users/user/p bad", expected: "[path] bad" },
+      { name: "unc", message: "\\\\srv\\share\\a bad", expected: "[path] bad" },
+      { name: "file url", message: "file:///home/user/a.js:3 bad", expected: "[path] bad" },
+      {
+        name: "quoted spaced unknown",
+        message: "open '/opt/my dir/a.json' failed",
+        expected: "open '[path]' failed",
+      },
+      {
+        name: "spaced known root",
+        message: "path " + spacedRoot + "/a.json denied",
+        expected: "path [path] denied",
+      },
+      { name: "path prefix kept", message: "path:/home/user/z", expected: "path:[path]" },
+      {
+        name: "https kept",
+        message: "see https://example.com/docs/a for it",
+        expected: "see https://example.com/docs/a for it",
+      },
+      {
+        name: "model and words kept",
+        message: "Model vendor/model-x and/or a / b",
+        expected: "Model vendor/model-x and/or a / b",
+      },
+      { name: "file colon kept", message: "file: not found", expected: "file: not found" },
+    ];
+    for (const c of cases) {
+      vi.mocked(exec).mockRejectedValueOnce(makeErr(c.message));
+      const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+      const caught = await runCopilot(state, "prompt", { cwd }).catch((e) => e);
+      expect(caught.message, c.name).toContain(c.expected);
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.COPILOT_HOME;
+    else process.env.COPILOT_HOME = prevHome;
+  }
+});

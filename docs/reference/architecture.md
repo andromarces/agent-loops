@@ -105,12 +105,12 @@ The `role dispatch` error envelope adds `"refusedModel": "<model>"` beside the e
 On a `role dispatch` run, a first turn of the role that ends this way charges no step and still records its `turns` entry (ADR 0084, ADR 0274, ADR 0372).
 Every other first-turn failure, and a refusal on a later turn, charges a step as before.
 The refund needs the `turnsComplete` mark that init writes. A state written before the mark existed never refunds, now or after a later write.
-Init reads no Codex config or model cache. A headless result prompt with a worker `refusedModel` gets one on-demand line telling the orchestrator not to send the turn again and to abort with the model refusal in the reason.
+Init reads no Codex config or model cache. A headless result prompt with a worker `refusedModel` gets one on-demand line. That line tells the orchestrator not to send the turn again and to abort with the model refusal in the reason.
 Not verified: another Codex refusal wording.
 
 A failed Codex turn reports a bounded error: the exit cause, the last `error` or `turn.failed` message, and the stdout and stderr byte counts. The failure detail is bounded to 500 characters, including any ellipsis. The error holds no stream content, so command output such as `aggregated_output` never reaches the envelope or the state file. The capacity classification still reads the full event stream.
 
-A failed Copilot turn reports the same bounded form from the terminal `session.error` message. It redacts secrets, removes known local path roots, then cuts the detail to 500 characters. Capacity and refusal marks still read the original event.
+A failed Copilot turn reports the same bounded form from the terminal `session.error` message. It redacts secrets, then replaces local paths with `[path]`, then cuts the detail to 500 characters. Capacity and refusal marks still read the original event.
 
 Claude Code and OpenCode set the same field (issue #1017). The Claude Code adapter marks a failed turn whose last `result` event carries `is_error: true` and `api_error_status: 529`; the text carries an environment suffix, so the adapter matches the structured status. A truncated tail keeps an earlier one. A live provider reply is not verified. The probe evidence is in [PR #1322](https://github.com/andromarces/agent-loops/pull/1322).
 

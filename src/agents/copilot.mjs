@@ -115,41 +115,28 @@ function terminalErrorMessage(events) {
   return typeof message === "string" ? message : "";
 }
 
-function escapeRe(text) {
+function escapeRegExp(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function pathRoots(roots) {
-  return [...new Set((roots ?? []).filter((r) => typeof r === "string" && r !== ""))].sort(
-    (a, b) => b.length - a.length,
-  );
-}
+const PATH_START = "(?:file:[\\\\/]|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|\\/(?![\\s/]))";
+const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
+const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`<>]*", "gi");
 
-function isLocalPathToken(p) {
-  if (/^https?:\/\//i.test(p)) return false;
-  return /^(?:file:|~\/|[A-Za-z]:[\\/]|\\\\|\/(?!\/))/.test(p);
-}
-
-// known-limit: an unquoted path with a space is cut at the space when no known root matches.
-// known-limit: an unquoted path with a space is cut at the space when no known root matches.
+// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
 function cleanTerminalText(text, roots) {
   let out = redactEnvSecrets(String(text ?? ""));
-  const known = pathRoots(roots);
-  for (const root of known) {
-    const flags = /^[A-Za-z]:[\\/]|^\\\\/.test(root) ? "gi" : "g";
-    const boundary = "(?=$|[\\s\"'`<>)\\/\\\\])";
-    const cont = "(?:[^\\s\"'`<>):]| (?=[^\\s\"'`<>):]))*";
-    const body = escapeRe(root) + boundary + cont;
-    out = out.replace(new RegExp("(^|[\\s\"'`(=])(" + body + ")", flags), "$1[path]");
+  const spaced = (roots ?? [])
+    .filter((root) => typeof root === "string" && root !== "" && /[\s\"'`<>]/.test(root))
+    .sort((a, b) => b.length - a.length);
+  for (const root of spaced) {
+    const body = root
+      .split(/[\\/]+/)
+      .map(escapeRegExp)
+      .join("[\\\\/]+");
+    out = out.replace(new RegExp(body + "[^\\s\"'`<>]*(?![\\w-])", "gi"), () => "[path]");
   }
-  out = out.replace(
-    /(^|[\s"'`(=])((?:file:[^\s"'`<>]+|~\/[^\s"'`<>]+|[A-Za-z]:[\\/][^\s"'`<>]*|\\\\[^\s"'`<>]+|\/(?!\/)[^\s"'`<>]*))/g,
-    (m, lead, p) => {
-      if (!isLocalPathToken(p)) return m;
-      return lead + "[path]";
-    },
-  );
-  return out;
+  return out.replace(QUOTED_PATH, "$1[path]$1").replace(BARE_PATH, "[path]");
 }
 
 /**
