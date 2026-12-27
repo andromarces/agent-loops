@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { execa } from "execa";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 
 // Only the shell of a setup-step case below is a double. Every other call reaches the real execa.
@@ -35,7 +36,6 @@ import {
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
 import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
 import { parseWorkerTimeoutReport } from "../../src/lib/worker-timeout-report.mjs";
-import { execa } from "execa";
 import { removePath } from "../fs-helpers.mjs";
 
 // A test never shows a desktop notification.
@@ -454,6 +454,7 @@ test.skipIf(process.platform !== "win32")(
     ]);
   },
 );
+
 // Requirement: runSetup matches cmd.exe-typed text for quoted, redirect, and trailing-backslash cases (issue 2686) because the reference is independent.
 test.skipIf(process.platform !== "win32")(
   "a real Windows setup matches the same text typed in cmd.exe",

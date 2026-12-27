@@ -161,7 +161,8 @@ function shellCommand(command, platform) {
   if (platform !== "win32") return { file: "/bin/sh", args: ["-c", command], options: {} };
   const file = process.env.ComSpec;
   const name = win32.basename(file ?? "").toLowerCase();
-  // Node quotes shell:true cmd.exe args and execa adds /q because another ComSpec parses its own argument list.
+  // Only cmd.exe takes the text verbatim in one outer quote pair, as with the Node option shell: true.
+  // Another ComSpec program keeps the quoting of Node.
   if (name === "cmd.exe" || name === "cmd") {
     return {
       file,
