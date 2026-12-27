@@ -115,6 +115,7 @@ export function createLoopLauncher({
   waiting,
   children,
   active,
+  launchEnds = new Map(),
   signal,
   isStopped,
   changeLoop,
@@ -594,14 +595,13 @@ export function createLoopLauncher({
     return startChild(issue, loop, { resume: freshRecovery });
   };
 
-  // Releases the own claim when a launch ends with no child. A stopped loop releases it only with
-  // claimState "released". A skipped or failed loop always releases it. A queued setup retry
-  // releases it only with a readable request state, no pending request, and an unchanged owner
-  // task (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4). Every other status
-  // and an unreadable record keep it (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
+  // Releases the own claim at the end of a launch that still owes the release decision. A
+  // stopped loop releases it only with claimState "released". A skipped or failed loop always
+  // releases it. A queued setup retry releases it only with a readable request state, no pending
+  // request, and an unchanged owner task (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md
+  // decision 4). Every other status and an unreadable record keep it
+  // (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
   const releaseClaimAtLaunchEnd = async (issue, startTask) => {
-    // A started child owns the loop until its settlement.
-    if (children?.has(issue)) return;
     // The request is read first: a control pass writes the record before it removes the request.
     let pending = true;
     try {
@@ -684,19 +684,30 @@ export function createLoopLauncher({
   };
 
   const launchIssue = async (issue, options = {}) => {
+    if (launchEnds.has(issue)) {
+      return runLaunch(issue, options);
+    }
     const startTask = ownerTask(loops.get(issue));
+    const token = Symbol("launch");
+    launchEnds.set(issue, token);
     try {
       await runLaunch(issue, options);
     } catch (err) {
       // The launch error stays the result, so a failed release is only logged.
-      await releaseClaimAtLaunchEnd(issue, startTask).catch((releaseErr) => {
-        logWarn(
-          `issue ${issue}: the claim could not be released: ${releaseErr?.message ?? releaseErr}`,
-        );
-      });
+      if (launchEnds.get(issue) === token) {
+        launchEnds.delete(issue);
+        await releaseClaimAtLaunchEnd(issue, startTask).catch((releaseErr) => {
+          logWarn(
+            `issue ${issue}: the claim could not be released: ${releaseErr?.message ?? releaseErr}`,
+          );
+        });
+      }
       throw err;
     }
-    await releaseClaimAtLaunchEnd(issue, startTask);
+    if (launchEnds.get(issue) === token) {
+      launchEnds.delete(issue);
+      await releaseClaimAtLaunchEnd(issue, startTask);
+    }
   };
 
   const startChild = async (issue, loop, { resume }) => {
@@ -966,6 +977,7 @@ export function createLoopLauncher({
     // spawn window therefore takes the normal intent -> cancel -> settle path, so the attempt is
     // charged, the transcript is read, and the claim is released only after the child exits.
     children.set(issue, child);
+    launchEnds.delete(issue);
     slots.add(issue);
     await flushControl(issue, { controlsOnly: true });
     if (isStopped()) child.kill?.("SIGINT");

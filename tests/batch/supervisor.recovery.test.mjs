@@ -3291,40 +3291,51 @@ test.each([
 
 // Usefulness: a peer stop during the running write stays stored with and without an interrupt. Not redundant: the table has no interrupt.
 test.each([
-  { name: "an interrupt", interrupt: true },
-  { name: "no interrupt", interrupt: false },
-])("a peer stop at the last admission flush with $name stays stored", async ({ interrupt }) => {
-  try {
-    let stored;
-    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => {
-      controlListHook.current = async () => {
-        const loop = await readLoop(runsRoot, prepared.id, 1);
-        if (loop?.status !== "running") return;
-        await updateLoop(runsRoot, prepared.id, 1, (current) => ({
-          ...current,
-          status: "stopped",
-          reason: "peer stop",
-          claimState: "kept",
-        }));
-        stored = await readLoop(runsRoot, prepared.id, 1);
-        if (interrupt) abort();
-      };
-      return {};
-    });
-    expect(run.child.calls).toHaveLength(0);
-    const final = await readLoop(run.runsRoot, run.prepared.id, 1);
-    expect(final).toMatchObject({
-      status: "stopped",
-      reason: "peer stop",
-      claimState: "kept",
-    });
-    expect(final).toEqual(stored);
-    expect(await claimOwner(run)).toBe(run.prepared.id);
-  } finally {
-    controlListHook.current = null;
-    await cleanupRepo();
-  }
-});
+  { name: "an interrupt", interrupt: true, request: false },
+  { name: "no interrupt", interrupt: false, request: false },
+  { name: "its request still on disk", interrupt: false, request: true },
+])(
+  "a peer stop at the last admission flush with $name stays stored",
+  async ({ interrupt, request }) => {
+    try {
+      let stored;
+      const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => {
+        controlListHook.current = async () => {
+          const loop = await readLoop(runsRoot, prepared.id, 1);
+          if (loop?.status !== "running") return;
+          await updateLoop(runsRoot, prepared.id, 1, (current) => ({
+            ...current,
+            status: "stopped",
+            reason: "peer stop",
+            claimState: "kept",
+          }));
+          stored = await readLoop(runsRoot, prepared.id, 1);
+          if (request) {
+            await requestControl(prepared, runsRoot, {
+              kind: "stop",
+              reason: "peer stop",
+              keepClaim: true,
+            });
+          }
+          if (interrupt) abort();
+        };
+        return {};
+      });
+      expect(run.child.calls).toHaveLength(0);
+      const final = await readLoop(run.runsRoot, run.prepared.id, 1);
+      expect(final).toMatchObject({
+        status: "stopped",
+        reason: "peer stop",
+        claimState: "kept",
+      });
+      expect(final).toEqual(stored);
+      expect(await claimOwner(run)).toBe(run.prepared.id);
+    } finally {
+      controlListHook.current = null;
+      await cleanupRepo();
+    }
+  },
+);
 
 const DEAD_PID = 2147483646;
 // `owner` gives the claim fields, or null for no claim. `kept` tells if the file stays unchanged.
@@ -3839,6 +3850,267 @@ test("a launch error of a queued loop keeps its claim", async () => {
     expect(await claimOwner({ runsRoot, prepared })).toBe(prepared.id);
   } finally {
     await cleanupRepo(repo);
+  }
+});
+
+const freshManifest = (prepared, items) => ({
+  id: prepared.id,
+  repo: prepared.repo,
+  repoKey: prepared.repoKey,
+  createdAt: new Date().toISOString(),
+  base: prepared.base,
+  workTreeRoot: prepared.workTreeRoot,
+  issues: items.map((item) => item.key),
+  items,
+  skipped: [],
+  status: "running",
+  completionNotified: false,
+  settings: {
+    loops: items.length,
+    maxSteps: 10,
+    taskTemplate: prepared.taskTemplate,
+    requireSpecification: false,
+    trialMerge: false,
+    setupCmd: null,
+    setupTimeout: 600,
+    testCmd: null,
+    testCmdTimeout: null,
+    timeout: prepared.timeout,
+    reviewerSandbox: null,
+    reportFormat: "json",
+    workerNoShell: false,
+    workerNoBrowser: false,
+    noCopyLocalFiles: false,
+    roles: prepared.roles,
+  },
+});
+
+// Usefulness: an answer that loses to a stop keeps the claim. Not redundant: the normal answer releases it.
+test.each(["abandon", "skip"])(
+  "an answer that loses to a stop keeps the claim for %s",
+  async (option) => {
+    const prepared = await waitPrepared([1]);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+    const reason = "a waiting state";
+    const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    const claimText = JSON.stringify({
+      batchId: prepared.id,
+      pid: DEAD_PID,
+      issue: 1,
+      startTime: null,
+    });
+    try {
+      await createDecision({
+        runsRoot,
+        batchId: prepared.id,
+        id: decisionId,
+        issue: 1,
+        attempt: 1,
+        reason,
+        evidence: reason,
+        options: [
+          { key: "resume", label: "Resume the loop" },
+          { key: "abandon", label: "Abandon the loop" },
+          { key: "skip", label: "Skip the loop" },
+        ],
+        recommended: "resume",
+      });
+      await createBatchStore(runsRoot, freshManifest(prepared, [item]), [
+        {
+          ...queuedLoop(batchPaths(runsRoot), prepared.id, item, 10),
+          status: "needs-owner",
+          reason,
+          decision: decisionId,
+          decisionAnswer: null,
+          attempts: 1,
+          pid: DEAD_PID,
+          startTime: null,
+        },
+      ]);
+      await mkdir(dirname(claimFile), { recursive: true });
+      await writeFile(claimFile, claimText);
+      let stopped = null;
+      ownerCheckHook.current = async (owner) => {
+        if (owner?.pid !== DEAD_PID) return;
+        ownerCheckHook.current = null;
+        await applyStopControl({
+          runsRoot,
+          manifest: await readManifest(runsRoot, prepared.id),
+          item: 1,
+          request: { kind: "stop", reason: "peer stop", keepClaim: true },
+          initial: await readLoop(runsRoot, prepared.id, 1),
+        });
+        stopped = await readLoop(runsRoot, prepared.id, 1);
+      };
+      const result = await answerDecision({ runsRoot, batchId: prepared.id, decisionId, option });
+      expect(result.ok).toBe(true);
+      expect(stopped).not.toBeNull();
+      expect(await readLoop(runsRoot, prepared.id, 1)).toEqual(stopped);
+      const claimAfter = await readFile(claimFile, "utf8").catch(() => null);
+      expect(claimAfter).toBe(claimText);
+    } finally {
+      ownerCheckHook.current = null;
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: a release request leaves a live foreign claim and its request pending. Not redundant: the retry case releases a dead claim.
+test("a release request leaves the claim of another live process", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const claimText = JSON.stringify({
+    batchId: prepared.id,
+    pid: process.ppid,
+    issue: 1,
+    startTime: null,
+  });
+  const requestFile = batchPaths(runsRoot).control(prepared.id, 1);
+  const child = childDouble();
+  try {
+    await createBatchStore(runsRoot, freshManifest(prepared, [item]), [
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item, 10),
+        status: "interrupted",
+        reason: "interrupted",
+        attempts: 1,
+        pid: DEAD_PID,
+        startTime: null,
+      },
+    ]);
+    await mkdir(dirname(claimFile), { recursive: true });
+    await writeFile(claimFile, claimText);
+    await requestControl(prepared, runsRoot, {
+      kind: "stop",
+      reason: "probe",
+      keepClaim: false,
+    });
+    let outcome = "resolved";
+    try {
+      await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+      });
+    } catch (err) {
+      outcome = `rejected: ${err.message}`;
+    }
+    expect(outcome).toBe("resolved");
+    const claimAfter = await readFile(claimFile, "utf8").catch(() => null);
+    expect(claimAfter).toBe(claimText);
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).not.toBe("stopped");
+    expect(
+      await stat(requestFile).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(true);
+    expect(child.calls).toHaveLength(0);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a loop another process ended releases this supervisor's claim. Not redundant: the stop cases keep their claim.
+test("a decision that another process ended releases the claim of this supervisor", async () => {
+  const prepared = await waitPrepared([1, 2]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const item1 = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const item2 = { kind: "issue", number: 2, key: 2, mode: "work-first", task: null };
+  const reason = "a waiting state";
+  const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+  const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+  const claimText = JSON.stringify({
+    batchId: prepared.id,
+    pid: process.pid,
+    issue: 1,
+    startTime: null,
+  });
+  const child = childDouble();
+  let now = 0;
+  try {
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 1,
+      reason,
+      evidence: reason,
+    });
+    await createBatchStore(runsRoot, freshManifest(prepared, [item1, item2]), [
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item1, 10),
+        status: "needs-owner",
+        reason,
+        decision: decisionId,
+        decisionAnswer: null,
+        attempts: 1,
+        pid: null,
+        startTime: null,
+      },
+      {
+        ...queuedLoop(batchPaths(runsRoot), prepared.id, item2, 10),
+        status: "waiting",
+        skipReason: "blocked",
+        reason: "open blocking issues: 9",
+        blockingIssues: [{ number: 9, state: "OPEN" }],
+        pid: null,
+        startTime: null,
+      },
+    ]);
+    await mkdir(dirname(claimFile), { recursive: true });
+    await writeFile(claimFile, claimText);
+    controlListHook.current = async () => {
+      controlListHook.current = null;
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "failed",
+        reason: "peer failed",
+        pid: null,
+        startTime: null,
+      }));
+    };
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: async (args) => {
+        if (args[0] === "issue" && args[1] === "view" && args.includes("state,blockedBy")) {
+          return {
+            status: 0,
+            stdout: JSON.stringify({ state: "CLOSED", blockedBy: { nodes: [] } }),
+            stderr: "",
+          };
+        }
+        return fakeGh()(args);
+      },
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        pollIntervalMs: 1,
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+    });
+    expect(
+      await stat(claimFile).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+    expect(child.calls).toHaveLength(0);
+  } finally {
+    controlListHook.current = null;
+    await cleanupRepo();
   }
 });
 

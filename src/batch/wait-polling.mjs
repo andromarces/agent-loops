@@ -197,6 +197,13 @@ export function createWaitPolling({
       if (current.status !== "needs-owner") {
         pendingDecisions.delete(issue);
         if (current.status === "queued") remaining.add(issue);
+        if (
+          current.status === "succeeded" ||
+          current.status === "failed" ||
+          current.status === "skipped"
+        ) {
+          await releaseOwnClaim(issue);
+        }
         continue;
       }
       if (isLive(current)) {

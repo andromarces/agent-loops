@@ -87,7 +87,6 @@ import {
   readLoop,
   readManifest,
   readStoreText,
-  releaseClaim,
   updateLoop,
   updateManifest,
 } from "./store.mjs";
@@ -526,6 +525,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     sameModel(workerKind, model, batchFallbackWorkerModel);
   const workerModelRefusedReason = (model) => `worker-model-refused: ${workerModelLabel(model)}`;
   const controlApplied = new Set();
+  // The launches that still owe the claim decision of their end.
+  const launchEnds = new Map();
   // The loops whose stopped checkpoint this supervisor wrote itself.
   const stoppedHere = new Set();
   const loopLocks = new Map();
@@ -1318,19 +1319,32 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return loop;
   };
 
-  const applyStopRequest = async (issue, request, patch = {}, { transcript } = {}) => {
+  const applyStopRequest = async (
+    issue,
+    request,
+    patch = {},
+    { transcript, preserveStopped = false } = {},
+  ) => {
     await applyStopControl({
       runsRoot,
       manifest,
       item: issue,
       request,
-      changeLoop: (...args) => {
-        stoppedHere.add(issue);
-        return changeLoop(...args);
-      },
+      changeLoop: (item, next, options) =>
+        changeLoop(item, next, {
+          ...options,
+          preserveStopped,
+          // Runs under the batch lock, and only when this stop is the one that is stored.
+          beforeWrite: async () => {
+            stoppedHere.add(issue);
+          },
+        }),
       initial: loops.get(issue) ?? null,
       patch,
       transcript,
+      ...(preserveStopped
+        ? { release: (root, key, item) => releaseOwnClaim(root, key, item, id) }
+        : {}),
     });
     waiting.delete(issue);
     pendingDecisions.delete(issue);
@@ -1380,7 +1394,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (request.kind === "stop") {
       // Only a loop with no recorded child for the current attempt stores no report.
       const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
-      await applyStopRequest(issue, request, patch);
+      await applyStopRequest(issue, request, patch, { preserveStopped: true });
     } else {
       await applyTaskRequest(issue, request, {
         relaunch,
@@ -2033,7 +2047,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             });
           } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
             // The failed checkpoint never appears beside a claim that the same stop just released.
-            await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+            await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
             await applyTaskRequest(issue, intent, {
               relaunch: false,
               patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
@@ -2161,7 +2175,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }),
     );
     await changeLoop(issue, { cleanup });
-    await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+    if (!launchEnds.has(issue)) {
+      await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+    }
     return cleanup;
   };
 
@@ -2196,7 +2212,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     );
     if (preserveStopped && loops.get(issue)?.status === "stopped") return;
     logError(`issue ${issue}: failed (${detail ?? reason})`);
-    await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+    if (!launchEnds.has(issue)) {
+      await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+    }
   };
 
   // A held resume lock means another resume owns the loop. The sentinel keeps that apart from a
@@ -2706,6 +2724,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     waiting,
     children,
     active,
+    launchEnds,
     signal: controller.signal,
     isStopped: () => interrupted || hard,
     changeLoop,
@@ -2764,7 +2783,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       logWarn(`issue ${issue}: the control request is unreadable: ${control.reason}`);
     }
     if (control !== null && control.ok) {
-      await applyUnsettledRequest(issue, loop, control.request, true);
+      try {
+        await applyUnsettledRequest(issue, loop, control.request, true);
+      } catch (err) {
+        logWarn(
+          `control request for item ${issue}: ${err?.message ?? err}. The request stays pending`,
+        );
+        return;
+      }
       await removeControl({ paths, batchId: id, item: issue });
       return;
     }

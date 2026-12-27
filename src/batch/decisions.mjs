@@ -582,7 +582,7 @@ export async function answerDecision({ runsRoot, batchId, decisionId, option }) 
   }
 
   try {
-    await updateLoop(runsRoot, batchId, read.decision.issue, (current) => {
+    const changed = await updateLoop(runsRoot, batchId, read.decision.issue, (current) => {
       if (current.decision !== decisionId || current.status !== "needs-owner") return undefined;
       if (option === "abandon") {
         return {
@@ -609,7 +609,10 @@ export async function answerDecision({ runsRoot, batchId, decisionId, option }) 
         decisionAnswer: option,
       };
     });
-    if (option === "abandon" || option === "skip") {
+    if (changed && (option === "abandon" || option === "skip")) {
+      // The live supervisor of this batch can hold this claim, and the answer ends its loop, so
+      // this release has no owner process check. A normal `batch answer` runs beside that
+      // supervisor. A check leaves the claim on disk.
       await releaseClaim(runsRoot, manifest.repoKey, read.decision.issue, { batchId });
     }
   } catch (err) {
