@@ -103,7 +103,7 @@ Where no manual step passes a stop, the step says so, and `abandon` is recommend
 
 `agent-loop batch answer` binds one listed option to one decision. The answer file is created with no overwrite, so two answers to one decision have exactly one winner. An unknown batch, an unknown decision, another batch's decision, an answered decision, and an unlisted option exit 2 and write nothing.
 
-An answer of `resume` puts the loop back in the queue, and `batch resume` continues it with the remaining budget. An answer of `abandon` ends the loop as `failed` with reason `owner-abandoned` and releases its claim. An abandon of a `main-work-tree-changed` loop ends it as `failed` with reason `aborted`, the reason its stop recorded. An answer of `skip` ends it as `skipped` with reason `owner-skipped` and releases its claim. A malformed decision or answer fails closed and is reported.
+An answer of `resume` puts the loop back in the queue, and `batch resume` continues it with the remaining budget. An answer of `abandon` ends the loop as `failed` with reason `owner-abandoned` and releases its own claim when no other live process holds it. An abandon of a `main-work-tree-changed` loop ends it as `failed` with reason `aborted`, the reason its stop recorded. An answer of `skip` ends it as `skipped` with reason `owner-skipped` and releases its own claim when no other live process holds it. A malformed decision or answer fails closed and is reported.
 
 ## Stopping one loop or replacing its task
 

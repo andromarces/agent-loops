@@ -41,6 +41,7 @@ import {
   isIssueLoop,
   isSetupRetry,
   loopEntry,
+  loopHoldsNoClaim,
   progress,
   queuedLoop,
   workerModelLabel,
@@ -87,7 +88,7 @@ import {
   readLoop,
   readManifest,
   readStoreText,
-  releaseClaim,
+  releaseOwnClaim,
   updateLoop,
   updateManifest,
 } from "./store.mjs";
@@ -398,9 +399,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   let manifest;
   const loops = new Map();
   let start = true;
-  // A resume of a batch that had already reached completed or failed changes no file system
-  // state, so it never runs the root removal (issue #2022 review). A setup retry is the exception
-  // that does new work on a batch that had ended, and it reaches the completion report again
+  // A resume of a batch that had already reached completed or failed runs no root removal
+  // (issue #2022 review). It can release a left claim at finalization. A setup retry also does
+  // new work on an ended batch and reaches the completion report again
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   let terminalAtStart = false;
   let interrupted = false;
@@ -526,6 +527,48 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     sameModel(workerKind, model, batchFallbackWorkerModel);
   const workerModelRefusedReason = (model) => `worker-model-refused: ${workerModelLabel(model)}`;
   const controlApplied = new Set();
+  // The launches that still owe the claim decision of their end.
+  const launchEnds = new Map();
+  const releaseEndedClaims = async (reads = null, reportHeld = false) => {
+    for (const issue of manifest.issues) {
+      if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
+      let current;
+      try {
+        const cached = reads?.get(issue);
+        current =
+          cached !== undefined && cached === loops.get(issue)
+            ? cached
+            : await readLoop(runsRoot, id, issue);
+      } catch (err) {
+        logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
+        continue;
+      }
+      if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
+      if (current === null || !loopHoldsNoClaim(current)) continue;
+      loops.set(issue, current);
+      try {
+        const released = await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+        if (!released && reportHeld) {
+          const claim = await readClaim(runsRoot, prepared.repoKey, issue);
+          if (
+            claim.exists &&
+            claim.parsed &&
+            claim.record.batchId === id &&
+            claim.live &&
+            claim.record.pid !== process.pid
+          ) {
+            logWarn(
+              `issue ${issue}: a live process holds the claim of this batch; a later batch resume releases it`,
+            );
+          }
+        }
+      } catch (err) {
+        logWarn(`issue ${issue}: the claim could not be released: ${err?.message ?? err}`);
+      }
+    }
+  };
+  // The loops whose stopped checkpoint this supervisor wrote itself.
+  const stoppedHere = new Set();
   const loopLocks = new Map();
   const ownLoopLockNonces = new Set();
   const pendingRequeue = new Set();
@@ -683,6 +726,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const loopsAtEntry = new Map(loops);
     const lockSkippedAtEntry = new Set(lockSkipped);
     if (!interrupted && pausedReason === null) await dropFinishedLockSkips();
+    await releaseEndedClaims(null, true);
     let status;
     if (interrupted) status = "interrupted";
     else if (pausedReason !== null) status = "paused";
@@ -899,11 +943,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         if (markRefused) staleCompletion = true;
       }
     }
-    // A batch that was already completed or failed when a resume started is a no-op: its removal
-    // already ran or never applied, and a resume must change no file system state. Only a retry
-    // creates the epoch or the retry marker, so only then is the manifest read again right before
-    // the removal. A no-retry batch uses the value the final status write already returned and
-    // adds no read. A clear that lands after the status write stops the removal
+    // A batch that was already completed or failed when a resume started runs no root removal:
+    // its removal already ran or never applied. The claim sweep can still release a left claim.
+    // Only a retry creates the epoch or the retry marker, so only then is the manifest read again
+    // right before the removal. A no-retry batch uses the value the final status write already
+    // returned and adds no read. A clear that lands after the status write stops the removal
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     if (complete && !terminalAtStart && !staleCompletion) {
       if (
@@ -1198,7 +1242,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // read. A terminal write of a loop with no running attempt builds no report, and the shared loop
   // transition clears the stored report on every write that ends no attempt
   // (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
-  const changeLoop = async (issue, patch, { transcript, skipReport = false } = {}) => {
+  const changeLoop = async (
+    issue,
+    patch,
+    { transcript, skipReport = false, preserveStopped = false, beforeWrite = null } = {},
+  ) => {
     let nextPatch = patch;
     if (
       !skipReport &&
@@ -1227,10 +1275,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       id,
       issue,
       (current) => {
+        if (preserveStopped && current.status === "stopped") {
+          next = current;
+          return undefined;
+        }
         next = { ...current, ...nextPatch };
         return next;
       },
-      { initial: loops.get(issue) ?? null },
+      { initial: loops.get(issue) ?? null, beforeWrite },
     );
     loops.set(issue, storedValue(next));
     return changed;
@@ -1291,13 +1343,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // still be the current one. A missing digest or identity fails closed.
     if (recorded === null || digest === null || recorded !== digest) {
       if (loop.workerRefusalEditsKept === true) {
-        await changeLoop(issue, { workerRefusalEditsKept: false });
+        await changeLoop(issue, { workerRefusalEditsKept: false }, { preserveStopped: true });
         return { ...loop, workerRefusalEditsKept: false };
       }
       return loop;
     }
     if (loop.workerRefusalEditsKept === true) return loop;
-    await changeLoop(issue, { workerRefusalEditsKept: true });
+    await changeLoop(issue, { workerRefusalEditsKept: true }, { preserveStopped: true });
     return { ...loop, workerRefusalEditsKept: true };
   };
 
@@ -1315,16 +1367,32 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return loop;
   };
 
-  const applyStopRequest = async (issue, request, patch = {}, { transcript } = {}) => {
+  const applyStopRequest = async (
+    issue,
+    request,
+    patch = {},
+    { transcript, preserveStopped = false } = {},
+  ) => {
     await applyStopControl({
       runsRoot,
       manifest,
       item: issue,
       request,
-      changeLoop,
+      changeLoop: (item, next, options) =>
+        changeLoop(item, next, {
+          ...options,
+          preserveStopped,
+          // Runs under the batch lock, and only when this stop is the one that is stored.
+          beforeWrite: async () => {
+            stoppedHere.add(issue);
+          },
+        }),
       initial: loops.get(issue) ?? null,
       patch,
       transcript,
+      ...(preserveStopped
+        ? { release: (root, key, item) => releaseOwnClaim(root, key, item, id) }
+        : {}),
     });
     waiting.delete(issue);
     pendingDecisions.delete(issue);
@@ -1333,7 +1401,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
   };
 
-  const applyTaskRequest = async (issue, request, { relaunch = false, patch = {} } = {}) => {
+  const applyTaskRequest = async (
+    issue,
+    request,
+    { relaunch = false, patch = {}, preserveStopped = false } = {},
+  ) => {
+    const stopKept = () => loops.get(issue)?.status === "stopped";
     await applyTaskControl({
       runsRoot,
       manifest,
@@ -1343,7 +1416,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       initial: loops.get(issue) ?? null,
       relaunch,
       patch,
+      stopKept: preserveStopped ? stopKept : null,
     });
+    if (preserveStopped && stopKept()) {
+      waiting.delete(issue);
+      pendingDecisions.delete(issue);
+      remaining.delete(issue);
+      slots.delete(issue);
+      logWarn(`control request for item ${issue}: the loop is already stopped`);
+      return;
+    }
     if (relaunch && !interrupted && !hard) {
       waiting.delete(issue);
       pendingDecisions.delete(issue);
@@ -1360,9 +1442,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (request.kind === "stop") {
       // Only a loop with no recorded child for the current attempt stores no report.
       const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
-      await applyStopRequest(issue, request, patch);
+      await applyStopRequest(issue, request, patch, { preserveStopped: true });
     } else {
-      await applyTaskRequest(issue, request, { relaunch, patch: ended ?? {} });
+      await applyTaskRequest(issue, request, {
+        relaunch,
+        patch: ended ?? {},
+        preserveStopped: true,
+      });
     }
   };
 
@@ -1599,19 +1685,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   // Applies every pending control now and reports whether this issue's launch must stop. A stopped
   // checkpoint, a stop request, or a set-task that requeued the loop all end the current launch.
+  // The value "peer-stop" names a stop that another process stored and that this supervisor did
+  // not apply.
   const flushControl = async (issue, { controlsOnly = false } = {}) => {
     await processControlRequests();
     if (!controlsOnly && (interrupted || hard)) return true;
     const current = await readLoop(runsRoot, id, issue);
     if (current !== null) loops.set(issue, current);
-    if (
-      controlApplied.delete(issue) ||
-      pendingControlCleanup.has(issue) ||
-      pendingRequeue.has(issue)
-    ) {
-      return true;
-    }
-    return current?.status === "stopped";
+    const applied =
+      controlApplied.delete(issue) || pendingControlCleanup.has(issue) || pendingRequeue.has(issue);
+    const stopped = current?.status === "stopped";
+    if (stopped && !stoppedHere.has(issue)) return "peer-stop";
+    return applied || stopped;
   };
 
   const createWorkTree = deps.createWorkTree ?? createLoopWorkTree;
@@ -1652,28 +1737,29 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const { markNeedsOwner: recordNeedsOwner, applyDecisionAnswer } = createOwnerDecisions({
     runsRoot,
     batchId: id,
-    repoKey: prepared.repoKey,
     base: prepared.base,
     pending: pendingDecisions,
     changeLoop,
     notify: sendNotification,
     loopOf: (issue) => loops.get(issue),
+    releaseOwnClaim: (issue) => releaseOwnClaim(runsRoot, prepared.repoKey, issue, id),
   });
 
-  // A retried loop that ends needs-owner resets a terminal status in an epoch-bumping write before
-  // the decision is recorded, so the newer finalizer can store waiting without a terminal-status
-  // exception (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+  // A retried loop that ends needs-owner resets a terminal status and bumps the completion epoch
+  // in the same batch lock as the decision checkpoint. A stored stop that wins the checkpoint
+  // write leaves the manifest unchanged
+  // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   const markNeedsOwner = async (issue, reason, options) => {
-    if (Array.isArray(manifest.setupRetryIssues) && manifest.setupRetryIssues.includes(issue)) {
-      await resetRetryCompletionState({ clearReport: false });
-    }
-    return recordNeedsOwner(issue, reason, options);
+    return recordNeedsOwner(issue, reason, {
+      ...options,
+      beforeWrite: retryCompletionReset(issue, { clearReport: false }),
+    });
   };
 
   const markPrHeadUnresolved = async (
     issue,
     loop,
-    { pr, prUndeclared, stepsUsed, remainingSteps, transcript },
+    { pr, prUndeclared, stepsUsed, remainingSteps, transcript, preserveStopped = false },
   ) => {
     const options = {
       attempts: loop.attempts,
@@ -1696,6 +1782,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         startTime: null,
         report,
       },
+      preserveStopped,
     });
   };
 
@@ -1729,7 +1816,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const recordMainWorkTreeChangeStop = async (
     issue,
     loop,
-    { stepsUsed, remainingSteps, changed, ready, accounted, transcript, pr, prUndeclared },
+    {
+      stepsUsed,
+      remainingSteps,
+      changed,
+      ready,
+      accounted,
+      transcript,
+      pr,
+      prUndeclared,
+      preserveStopped = false,
+    },
   ) => {
     // The transcript must account for the checkpoint attempt, so an abort that a later attempt
     // outlived never offers the decision again. `accounted` is the attempt accounting of
@@ -1744,7 +1841,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       transcript === undefined
         ? await readLoopReport(loop.transcript, options)
         : loopReportFromRead(transcript, options);
-    progress(`issue ${issue}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
     await markNeedsOwner(issue, MAIN_WORK_TREE_CHANGED_REASON, {
       evidence: `the main work tree changed during the last worker turn: ${changed.join(", ")}`,
       extra: {
@@ -1756,7 +1852,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         prUndeclared: recordedUndeclared(prUndeclared, loop),
         ...(pr === undefined ? {} : { pr }),
       },
+      preserveStopped,
     });
+    if (loops.get(issue)?.status !== "stopped") {
+      progress(`issue ${issue}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
+    }
     return true;
   };
 
@@ -1995,7 +2095,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             });
           } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
             // The failed checkpoint never appears beside a claim that the same stop just released.
-            await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+            await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
             await applyTaskRequest(issue, intent, {
               relaunch: false,
               patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
@@ -2047,7 +2147,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const finishSuccess = async (
     issue,
     loop,
-    { stepsUsed, remainingSteps, pr, prUndeclared, mergedPr = null, transcript },
+    {
+      stepsUsed,
+      remainingSteps,
+      pr,
+      prUndeclared,
+      mergedPr = null,
+      transcript,
+      preserveStopped = false,
+    },
   ) => {
     const undeclared = recordedUndeclared(prUndeclared, loop);
     // A merged undeclared pull request stays undeclared (ADR 0328).
@@ -2080,16 +2188,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             repository: repositoryIdentity,
           })
       : undefined;
-    // The manifest clear is persisted before the success checkpoint, so no crash point leaves a
-    // recorded success beside an uncleared report. Only the loop that was actually retried from
-    // setup-failed clears the batch state; an ordinary loop success keeps the normal behavior. A crash
-    // between the two leaves a set marker, and the next resume recomputes the completion
-    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-    const retriedFromSetup =
-      Array.isArray(manifest.setupRetryIssues) && manifest.setupRetryIssues.includes(issue);
-    if (retriedFromSetup) {
-      await resetRetryCompletionState({ clearReport: Number.isInteger(finalPr) });
-    }
+    // A retried loop clears the batch completion state in the same batch lock as the success
+    // checkpoint, with the manifest write first. A stored stop that wins the checkpoint write
+    // changes no manifest (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     await changeLoop(
       issue,
       {
@@ -2105,8 +2206,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         report,
         ...(closesIssue === undefined ? {} : { pullRequestClosesIssue: closesIssue }),
       },
-      { transcript },
+      {
+        transcript,
+        preserveStopped,
+        beforeWrite: retryCompletionReset(issue, { clearReport: Number.isInteger(finalPr) }),
+      },
     );
+    if (preserveStopped && loops.get(issue)?.status === "stopped") {
+      return { removed: false, reason: "the loop is stopped" };
+    }
     const updated = loops.get(issue);
     const cleanup = await cleanupWorkTree({ manifest, loop: updated, runsRoot, gh }).catch(
       (err) => ({
@@ -2115,7 +2223,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }),
     );
     await changeLoop(issue, { cleanup });
-    await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+    if (!launchEnds.has(issue)) {
+      await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+    }
     return cleanup;
   };
 
@@ -2124,9 +2234,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     issue,
     loop,
     reason,
-    { stepsUsed, remainingSteps, transcript, detail = null, pr, prUndeclared },
+    {
+      stepsUsed,
+      remainingSteps,
+      transcript,
+      detail = null,
+      pr,
+      prUndeclared,
+      preserveStopped = false,
+    },
   ) => {
-    logError(`issue ${issue}: failed (${detail ?? reason})`);
     await changeLoop(
       issue,
       {
@@ -2139,9 +2256,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         pid: null,
         startTime: null,
       },
-      { transcript },
+      { transcript, preserveStopped },
     );
-    await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+    if (preserveStopped && loops.get(issue)?.status === "stopped") return;
+    logError(`issue ${issue}: failed (${detail ?? reason})`);
+    if (!launchEnds.has(issue)) {
+      await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+    }
   };
 
   // A held resume lock means another resume owns the loop. The sentinel keeps that apart from a
@@ -2236,6 +2357,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       await markNeedsOwner(issue, "unverified-steps", {
         evidence: "the transcript is missing",
         extra,
+        preserveStopped: true,
       });
       return;
     }
@@ -2249,6 +2371,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         {
           evidence: err.message,
           extra: { prUndeclared: loop.prUndeclared ?? null },
+          preserveStopped: true,
         },
       );
       return;
@@ -2256,7 +2379,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // Stored before any exit, so none drops an undeclared number. The store skips an unchanged
     // record.
     const ended = { pr: declared.declaredPr, prUndeclared: declared.prUndeclared };
-    await changeLoop(issue, resumedPullRequest(loop, ended));
+    await changeLoop(issue, resumedPullRequest(loop, ended), { preserveStopped: true });
+    if (loops.get(issue)?.status === "stopped") return;
     loop = { ...loop, ...ended };
 
     const recordedExit = transcript.ok
@@ -2269,7 +2393,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
     if (recordedExit.ok && recordedExit.proven && recordedExit.exitCode === 0) {
-      await finishSuccess(issue, loop, { stepsUsed, remainingSteps, transcript });
+      await finishSuccess(issue, loop, {
+        stepsUsed,
+        remainingSteps,
+        transcript,
+        preserveStopped: true,
+      });
       return;
     }
     if (
@@ -2284,6 +2413,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         stepsUsed,
         remainingSteps,
         transcript,
+        preserveStopped: true,
       });
       return;
     }
@@ -2366,6 +2496,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   transcript,
                   pr: declared.declaredPr,
                   prUndeclared: declared.prUndeclared,
+                  preserveStopped: true,
                 }),
             });
       if (step === "stopped") return;
@@ -2375,6 +2506,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           remainingSteps,
           transcript,
           detail: abortDetail(abort.reason),
+          preserveStopped: true,
         });
         return;
       }
@@ -2409,6 +2541,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             remainingSteps,
             transcript,
             detail: reason,
+            preserveStopped: true,
           });
           return;
         }
@@ -2431,6 +2564,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           remainingSteps,
           transcript,
           detail: abortDetail(abort.reason),
+          preserveStopped: true,
         });
         return;
       }
@@ -2439,6 +2573,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           stepsUsed,
           remainingSteps,
           transcript,
+          preserveStopped: true,
         });
         return;
       }
@@ -2447,6 +2582,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       await markNeedsOwner(issue, "unverified-steps", {
         evidence: steps.reason ?? "the step count is unreadable",
         extra: { stepsUsed, remainingSteps },
+        preserveStopped: true,
       });
       return;
     }
@@ -2455,6 +2591,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         stepsUsed,
         remainingSteps: 0,
         transcript,
+        preserveStopped: true,
       });
       return;
     }
@@ -2476,6 +2613,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         remainingSteps,
         mergedPr: decision.pr,
         transcript,
+        preserveStopped: true,
       });
       return;
     }
@@ -2483,6 +2621,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       await markNeedsOwner(issue, decision.reason, {
         evidence: stepFacts ?? decision.reason,
         extra: { stepsUsed, remainingSteps },
+        preserveStopped: true,
       });
       return;
     }
@@ -2502,19 +2641,27 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             remainingSteps,
             ...(stoppedContinuation ? { stoppedContinuation } : {}),
           },
+          preserveStopped: true,
         });
         return;
       }
     }
-    await changeLoop(issue, {
-      stepsUsed,
-      remainingSteps,
-      pr: recordedPr,
-      prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
-      // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
-      ...(decision.uncommittedSource === "interrupted-turn" ? {} : { pid: null, startTime: null }),
-      ...(stoppedContinuation || loop.stoppedContinuation ? { stoppedContinuation } : {}),
-    });
+    await changeLoop(
+      issue,
+      {
+        stepsUsed,
+        remainingSteps,
+        pr: recordedPr,
+        prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
+        // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
+        ...(decision.uncommittedSource === "interrupted-turn"
+          ? {}
+          : { pid: null, startTime: null }),
+        ...(stoppedContinuation || loop.stoppedContinuation ? { stoppedContinuation } : {}),
+      },
+      { preserveStopped: true },
+    );
+    if (loops.get(issue)?.status === "stopped") return;
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
     // resume never returns the prompt to the reviewer that refused.
@@ -2552,39 +2699,47 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   }
 
   /**
-   * Resets the batch completion state after any success of a loop retried from setup-failed. It
-   * resets a terminal status to running, bumps `completionEpoch`, and clears the notification flag
-   * in one write. A delivered pull request also clears the stored overlap report and trial result,
-   * so the next completion recomputes them; a success without a pull request keeps both
+   * Builds the beforeWrite callback of a changeLoop write for one loop retried from setup-failed.
+   * It returns null when the manifest's `setupRetryIssues` does not name the issue. The callback
+   * updates the batch manifest under the same lock before the checkpoint write. It resets a
+   * terminal status to running, bumps `completionEpoch`, and clears the notification flag. A
+   * delivered pull request also clears the stored overlap report and trial result. A success
+   * without a pull request keeps both
    * (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
    */
-  async function resetRetryCompletionState({ clearReport }) {
-    const { manifest: reset, changed } = await updateManifestReturning(runsRoot, id, (value) => {
-      // Every retry success advances the epoch, even when an earlier success already cleared the
-      // report. A finalizer that read the earlier epoch is then refused after the newer success
-      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      const epoch = Number.isInteger(value.completionEpoch) ? value.completionEpoch : 0;
-      const terminal = value.status === "completed" || value.status === "failed";
-      const next = {
-        ...value,
-        ...(terminal ? { status: "running", pauseReason: null } : {}),
-        completionEpoch: epoch + 1,
-        ...(clearReport ? { completionCleared: true } : {}),
-      };
-      if (clearReport) {
-        delete next.overlapGroups;
-        delete next.overlapIncomplete;
-        delete next.trialMergeGroups;
-      }
-      // The new epoch sends its own completion notification, even when the earlier failed run
-      // already marked the batch notified
-      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      delete next.completionNotified;
-      return next;
-    });
-    manifest = reset;
-    // A fault hook for the crash point between the reset and the success checkpoint.
-    if (changed) await deps.afterRetryCompletionClear?.();
+  function retryCompletionReset(issue, { clearReport }) {
+    if (!Array.isArray(manifest.setupRetryIssues) || !manifest.setupRetryIssues.includes(issue)) {
+      return null;
+    }
+    return async (updateHeldManifest) => {
+      let next;
+      const changed = await updateHeldManifest(async (value) => {
+        // Every retry success advances the epoch, even when an earlier success already cleared the
+        // report. A finalizer that read the earlier epoch is then refused after the newer success
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        const epoch = Number.isInteger(value.completionEpoch) ? value.completionEpoch : 0;
+        const terminal = value.status === "completed" || value.status === "failed";
+        next = {
+          ...value,
+          ...(terminal ? { status: "running", pauseReason: null } : {}),
+          completionEpoch: epoch + 1,
+          ...(clearReport ? { completionCleared: true } : {}),
+        };
+        if (clearReport) {
+          delete next.overlapGroups;
+          delete next.overlapIncomplete;
+          delete next.trialMergeGroups;
+        }
+        // The new epoch sends its own completion notification, even when the earlier failed run
+        // already marked the batch notified
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        delete next.completionNotified;
+        return next;
+      });
+      manifest = next == null ? await readManifest(runsRoot, id) : storedValue(next);
+      // A fault hook for the crash point between the reset and the success checkpoint.
+      if (changed) await deps.afterRetryCompletionClear?.();
+    };
   }
 
   /**
@@ -2635,6 +2790,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     waiting,
     children,
     active,
+    launchEnds,
     signal: controller.signal,
     isStopped: () => interrupted || hard,
     changeLoop,
@@ -2674,6 +2830,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         await markNeedsOwner(issue, "unverified-process-identity", {
           evidence: "the process start stamp cannot be read",
           extra: { prUndeclared: loop.prUndeclared ?? null },
+          preserveStopped: true,
         });
         return;
       }
@@ -2693,7 +2850,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       logWarn(`issue ${issue}: the control request is unreadable: ${control.reason}`);
     }
     if (control !== null && control.ok) {
-      await applyUnsettledRequest(issue, loop, control.request, true);
+      try {
+        await applyUnsettledRequest(issue, loop, control.request, true);
+      } catch (err) {
+        logWarn(
+          `control request for item ${issue}: ${err?.message ?? err}. The request stays pending`,
+        );
+        return;
+      }
       await removeControl({ paths, batchId: id, item: issue });
       return;
     }
@@ -2732,6 +2896,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     remaining,
     loops,
     active,
+    releaseEndedClaims,
     clock,
     pollIntervalMs,
     changeLoop,
@@ -2741,6 +2906,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     withLoopResult,
     isLive,
     isStopped: () => interrupted || hard,
+    releaseOwnClaim: (issue) => releaseOwnClaim(runsRoot, prepared.repoKey, issue, id),
   });
 
   for (const issue of manifest.issues) {
@@ -2780,7 +2946,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             (err) => ({ removed: false, reason: err.message }),
           );
           await changeLoop(issue, { cleanup });
-          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+          await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
           return;
         }
         if (terminal(current.status) && !isSetupRetry(current)) return;

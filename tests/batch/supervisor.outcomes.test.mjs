@@ -450,6 +450,43 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
   }
 });
 
+// Usefulness: a fallback relaunch that starts no child releases the claim. Not redundant: the other spawn errors have no earlier child.
+test("a fallback relaunch whose spawn fails ends failed and releases its claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+  });
+  let spawns = 0;
+  const spawn = async (options) => {
+    spawns += 1;
+    if (spawns === 1) return refused.spawn(options);
+    throw new Error("probe");
+  };
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    expect(spawns).toBe(2);
+    expect(summary.loops[0].status).toBe("failed");
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: the fallback is used once, so a second reviewer refusal fails the loop with the
 // aborted reason instead of relaunching again. Not redundant: no other test covers the second one.
 test("a second reviewer refusal fails the loop", async () => {
@@ -1706,6 +1743,9 @@ test("a no-route fallback that another loop refuses does not start", async () =>
     expect(loop.attempts).toBe(1);
     expect(loop.fallbackWorkerUsed).toBeUndefined();
     expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual(["p/m2"]);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo();
   }
@@ -1759,6 +1799,9 @@ test("a refusedModel fallback that another loop refuses does not start", async (
       "p/m1",
       "p/m2",
     ]);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo();
   }
@@ -2788,6 +2831,45 @@ test("a late refusal skip bounds its line and records the whole reason", async (
   } finally {
     errorSpy.mockRestore();
   }
+});
+
+// Usefulness: the skip is stored before the cleanup removes the work tree. Not redundant: the other late refusals check only the end state.
+test("a late refusal records its skip before the work tree cleanup", async () => {
+  const prepared = await waitPrepared([1]);
+  prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ exitCode: 0 });
+  let atCleanup = null;
+  await runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      createWorkTree: async (request) => {
+        await updateManifest(runsRoot, prepared.id, (value) => ({
+          ...value,
+          refusedWorkerModels: ["p/m1"],
+        }));
+        return fakeGitDeps.createWorkTree(request);
+      },
+      cleanupLoop: async () => {
+        atCleanup = await readLoop(runsRoot, prepared.id, 1);
+        return { removed: true, reason: null };
+      },
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
+  });
+  expect(child.calls).toHaveLength(0);
+  expect(atCleanup).toMatchObject({ status: "skipped", skipReason: "worker-model-unavailable" });
+  expect(atCleanup.workTree).not.toBeNull();
+  expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+    status: "skipped",
+    workTree: null,
+    cleanup: { removed: true },
+  });
 });
 
 // Usefulness: issue #2616 stores the late-refusal cleanup reason, so a secret environment value in
