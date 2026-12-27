@@ -895,9 +895,10 @@ export function createLoopLauncher({
     }
     const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
     const rateLimitAnswered = resume.rateLimitAnswered === true;
+    const usableFallback = usableWorkerFallback();
     const rateLimitChoice = rateLimitAnswered
       ? rateLimitResumeModel({
-          fallbackModel: usableWorkerFallback(),
+          fallbackModel: usableFallback,
           transcriptModel:
             resume.rateLimitTranscriptModel === undefined
               ? primaryWorkerModel
@@ -934,13 +935,18 @@ export function createLoopLauncher({
       await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, former);
       return false;
     }
-    // A worker fallback that continueLoop selected can be refused by another loop, also during the
-    // control flush above. At this decision point, after the last stop check, it keeps the failed
-    // outcome of a loop with no usable fallback and starts nothing. A pending stop or control keeps
-    // its outcome, because it was handled before this check.
+    // Final admission rechecks the fallback for a rate-limit stop and for a worker fallback that
+    // continueLoop selected. With no usable fallback it keeps the failed or owner outcome and
+    // starts nothing. A pending stop or control keeps its outcome, because it was handled before
+    // this check.
     const fallbackSelection = resume.workerFallbackSelection;
+    const rateLimitSelection =
+      !rateLimitAnswered && fallbackSelection?.workerRateLimited ? fallbackSelection : null;
+    if (rateLimitSelection && usableFallback !== null) workerModel = usableFallback;
     const fallbackBlocked =
-      !rateLimitAnswered && fallbackSelection && usableWorkerFallback() !== fallbackSelection.model;
+      !rateLimitAnswered &&
+      fallbackSelection &&
+      (rateLimitSelection ? usableFallback === null : usableFallback !== fallbackSelection.model);
     if (fallbackBlocked) {
       await writeFormer();
       if (loops.get(issue)?.status === "stopped") return false;

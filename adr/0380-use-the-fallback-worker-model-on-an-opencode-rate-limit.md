@@ -56,8 +56,8 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    The child-turn result, role envelope, and `turns` entry keep both fields.
    The orchestrator error `invocation` transcript event keeps both fields.
    A `provider.quota` stop gets no `quotaResetAt`.
-4. **Continue a loop on a usable fallback.** A loop whose final attempt aborted after a worker turn with `quotaResetAt` continues with a usable `--fallback-worker-model`.
-   It uses the shared fallback helper of the no-route path, and the main work tree stop comes first.
+4. **Continue a loop on a usable fallback.** A loop whose final attempt aborted after a worker turn with `quotaResetAt` continues at final admission with a usable `--fallback-worker-model`.
+   It uses the shared usable-fallback rule, and the main work tree stop comes first.
    The fallback run gets the kept-edits note and claim check of ADR 0299.
    `--continue-from` accepts a changed worker model for this case with the same CLI and effort.
    A `quotaExhausted` stop with no `quotaResetAt` keeps the ADR 0322 result.
@@ -70,17 +70,20 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    An unchanged entry writes nothing, and the later reset time wins for one model.
    A malformed entry is ignored with a warning.
 
-6. **Print one progress line.** The batch prints one rate-limit owner line when the `worker-rate-limited` decision is first recorded.
+6. **Print one progress line.** The batch prints one rate-limit owner line when final admission records the `worker-rate-limited` decision.
    It names the loop, model, reset time, and next action.
    A continuation line prints once after the child that continues after the stop spawns.
    It names that child's model.
    An abandon answer prints no line.
 7. **Stop without a usable fallback.** The fallback is unusable when missing, refused, equal to the primary model, or rate limited before its reset time.
-   The loop stops as `needs-owner` with reason `worker-rate-limited`, evidence naming the model and reset time, and options `resume` and `abandon`.
+   At final admission, an unanswered rate-limit stop without a usable fallback stops as `needs-owner`.
+   The reason is `worker-rate-limited`, with evidence naming the model and reset time and options `resume` and `abandon`.
    A `resume` answer keeps the uncommitted edits and continues the same transcript, work tree, branch, and remaining steps.
-   It uses a usable fallback first and a transcript model not recorded as refused next.
+
+   At final admission, it uses a usable fallback first and a transcript model not recorded as refused next.
    Otherwise it spawns no child, opens no question, and keeps the work tree and edits.
    It records the present `failed` result for the refused worker model with a reason naming that model.
+
 8. **Keep reviewer and orchestrator local.** A reviewer turn that ends this way gets the same envelope fields.
    The orchestrator error `invocation` transcript event keeps them.
    Neither starts a batch fallback.
@@ -92,8 +95,8 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
 - A fresh queued item uses a usable fallback while its primary is refused or rate limited.
 - With a rate-limited primary and no usable fallback, a fresh item starts on the primary.
 - A refused primary with no usable fallback skips the item, also when it is rate limited.
-- With no usable fallback, the owner gets a `worker-rate-limited` decision, and `resume` keeps the work.
-- A refused transcript model with no usable fallback after `resume` ends `failed` without a spawn.
+- At final admission, an unanswered rate-limit stop without a usable fallback gets a `worker-rate-limited` decision. A `resume` answer keeps the work.
+- At final admission, a refused transcript model with no usable fallback after `resume` ends `failed` without a spawn.
 - A review-only loop runs no worker, so the refused transcript check does not apply.
 - A `provider.quota` stop with no reset time keeps its failed result.
 - The notice text and config prompts gain no new wording for the signal.
