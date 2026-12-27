@@ -39,6 +39,7 @@ async function ghJson(gh, args, cwd, label) {
 const owner = (reason) => ({ status: "needs-owner", reason, pr: null });
 const UNCOMMITTED = "the work tree holds uncommitted changes";
 const STATUS_UNREAD = "the work tree status could not be read";
+const UNREAD_ANCESTRY = "the ancestry of the work tree head could not be read";
 
 /**
  * The reason that the work tree head does not prove the recorded base, or null when it does.
@@ -51,11 +52,11 @@ async function baseAncestryReason(
   notDescendant = "the work tree head does not descend from the base commit recorded at work-tree creation",
 ) {
   const baseCommit = workTree.base;
-  if (!isFullSha(baseCommit)) return "the ancestry of the work tree head could not be read";
+  if (!isFullSha(baseCommit)) return UNREAD_ANCESTRY;
   if (head === baseCommit) return null;
   const ancestry = await git(["merge-base", "--is-ancestor", baseCommit, head], workTree.path);
   if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
-    return "the ancestry of the work tree head could not be read";
+    return UNREAD_ANCESTRY;
   }
   if (ancestry.exitCode !== 0) return notDescendant;
   return null;
@@ -174,7 +175,7 @@ async function interruptedTurn({ loop, head, data, git, canonical, headsOf }) {
       `the work tree head does not descend from the last head ${last} that the loop recorded`,
     );
   }
-  return { proven: reason === null, reason };
+  return { proven: reason === null, reason, lastHead: last };
 }
 
 /**
@@ -226,7 +227,7 @@ async function reconcilePullRequest({
       ? await git(["merge-base", "--is-ancestor", loop.head, state.head], repo)
       : null;
     if (ancestry?.timedOut === true) {
-      return owner("the ancestry of the work tree head could not be read");
+      return owner(UNREAD_ANCESTRY);
     }
     // The interrupted worker turn can have pushed a head between the frozen and the local head.
     const ownTurnPush = async () =>
@@ -253,11 +254,11 @@ async function reconcilePullRequest({
       }
       if (state.head !== view.headRefOid) {
         if (!isFullSha(loop.head)) {
-          return owner("the ancestry of the work tree head could not be read");
+          return owner(UNREAD_ANCESTRY);
         }
         const ancestry = await git(["merge-base", "--is-ancestor", loop.head, state.head], repo);
         if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
-          return owner("the ancestry of the work tree head could not be read");
+          return owner(UNREAD_ANCESTRY);
         }
         if (ancestry.exitCode !== 0) {
           return owner("the work tree head does not descend from the recorded pull request head");
@@ -289,7 +290,7 @@ async function reconcilePullRequest({
   if (state.head !== remote.stdout) {
     const ancestor = await git(["merge-base", "--is-ancestor", remote.stdout, state.head], repo);
     if (ancestor.timedOut === true) {
-      return owner("the ancestry of the work tree head could not be read");
+      return owner(UNREAD_ANCESTRY);
     }
     if (isFailedRead(ancestor)) return owner("the remote branch head differs from the local head");
   }
@@ -311,6 +312,8 @@ async function reconcileLoopCore({
   transcript,
   readExplicitStatus,
   readTurn,
+  disownTurn,
+  onEvidence,
 }) {
   const git = asGit(deps);
   const canonical = deps.canonicalPath ?? canonicalPath;
@@ -344,7 +347,7 @@ async function reconcileLoopCore({
     return owner("another branch is checked out in the work tree");
   }
   const turn = await readTurn({ head: state.head, git, canonical, headsOf, data: transcript });
-  const proven = turn?.proven === true;
+  let proven = turn?.proven === true;
   if (loop.kind === "pr") {
     const options = { loop, repo, gh, git, state, headsOf, readExplicitStatus, proven };
     return reconcilePullRequest(options);
@@ -469,6 +472,12 @@ async function reconcileLoopCore({
   const merged = details.filter((pull) => pull.state === "MERGED");
   const open = details.filter((pull) => pull.state === "OPEN");
   const closedUnmerged = details.filter((pull) => pull.state === "CLOSED");
+  // An open pull request that the loop did not record makes the killed turn unproven for the whole
+  // reconciliation (ADR 0370).
+  if (recordedPr !== null && open.some((pull) => pull.number !== recordedPr)) {
+    disownTurn();
+    proven = false;
+  }
 
   if (loop.kind === "task") {
     if (merged.length > 0) {
@@ -500,6 +509,11 @@ async function reconcileLoopCore({
     if (pulls.length > 0) {
       const numbers = pulls.map((pull) => pull.number).join(", ");
       reason = `the remote branch is absent and the pull request read finds pull request${pulls.length === 1 ? "" : "s"} ${numbers}`;
+      const states = pulls.map(
+        (pull) =>
+          `pull request ${pull.number} is ${pull.state}${pull.isCrossRepository ? " from a fork" : ""}`,
+      );
+      onEvidence?.(states.join("; "));
     }
     if (resume) {
       const status = await readExplicitStatus(workTree.path);
@@ -536,11 +550,9 @@ async function reconcileLoopCore({
       return owner(`pull request ${pull.number} targets another base branch`);
     }
     // With the interrupted turn proof, the pull request and remote heads can trail local commits.
-    // A loop with a recorded pull request takes that relaxation for that one only.
-    const relaxed = proven && (recordedPr === null || pull.number === recordedPr);
     const holds = async (sha) =>
       sha === state.head ||
-      (relaxed && (await isAncestor(sha, state.head, workTree.path, { runner: git })));
+      (proven && (await isAncestor(sha, state.head, workTree.path, { runner: git })));
     if (!(await holds(pull.headRefOid))) {
       return owner(`pull request ${pull.number} names another head`);
     }
@@ -563,7 +575,7 @@ async function reconcileLoopCore({
           keptEditsMark = { uncommitted: true, uncommittedSource: "worker-refusal" };
         }
       }
-    } else if (!state.clean && !relaxed) {
+    } else if (!state.clean && !proven) {
       return owner("the work tree is not clean");
     }
     // A loop whose only recorded pull request is undeclared keeps the head compare. A
@@ -593,7 +605,8 @@ async function reconcileLoopCore({
  * worker turn. A killed attempt with no such proof never resumes over uncommitted changes. The
  * explicit untracked read is independent of `status.showUntrackedFiles`, is read once, and also
  * decides the dirtiness proof of a worker-refusal exception. That exception changes nothing for a
- * pushed branch with no open pull request.
+ * pushed branch with no open pull request. `options.onEvidence` gets the facts that a decision step
+ * needs beside the reason.
  * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" | "interrupted-turn" }>}
  */
 export async function reconcileLoop(options) {
@@ -610,8 +623,17 @@ export async function reconcileLoop(options) {
     turn = await interruptedTurn({ loop: options.loop, ...reads });
     return turn;
   };
-  const result = await reconcileLoopCore({ ...options, readExplicitStatus, readTurn });
-  if (result.status !== "resume") return result;
+  const disownTurn = () => {
+    if (turn !== null) turn = { proven: false, reason: null };
+  };
+  const result = await reconcileLoopCore({ ...options, readExplicitStatus, readTurn, disownTurn });
+  if (result.status !== "resume") {
+    // The result keeps its fields. A step names the last recorded head from the evidence.
+    if (result.reason === UNREAD_ANCESTRY && turn?.lastHead !== undefined) {
+      options.onEvidence?.(`the last recorded head is ${turn.lastHead}`);
+    }
+    return result;
+  }
   if (turn !== null) {
     const status = await readExplicitStatus(options.loop.workTree.path);
     if (status.timedOut === true || status.exitCode !== 0) return owner(STATUS_UNREAD);

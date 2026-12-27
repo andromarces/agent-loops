@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -1613,8 +1613,16 @@ const absentGit = (head = HEAD, extra = {}) =>
     ...extra,
   });
 
-const reconcileTurn = async ({ loop: subject, data = turnData(), git: replies, gh, heads = [] }) =>
+const reconcileTurn = async ({
+  loop: subject,
+  data = turnData(),
+  git: replies,
+  gh,
+  heads = [],
+  onEvidence,
+}) =>
   reconcileLoop({
+    onEvidence,
     loop: subject ?? (await killed()),
     repo: "C:\\repo",
     base: "main",
@@ -2018,4 +2026,164 @@ test("the recorded open pull request resumes with a local commit and an edit", a
     }),
   });
   expect(result).toEqual({ status: "resume", reason: null, pr: 5, ...TURN_RULE });
+});
+
+// Requirement: beside a recorded pull request, another open one gets no proof, so a hidden untracked file stops it (issue #2665).
+test.each([
+  ["declared", { pr: 5 }, 6],
+  ["undeclared", { prUndeclared: 5 }, null],
+])(
+  "another open pull request beside a recorded one (%s) gives no proof at the same head",
+  async (_n, record, pr) => {
+    const run = async (hidden) =>
+      reconcileTurn({
+        loop: await killed(record),
+        gh: ghReplies({ pulls: [mergedFive, openSix] }),
+        git: openPullGit(HEAD, { '["status","--porcelain"]': [0, ""], [DIRTY]: [0, hidden] }),
+      });
+    expect(await run("?? new.txt")).toEqual(UNCOMMITTED);
+    expect(await run("")).toEqual({ status: "resume", reason: null, pr });
+  },
+);
+
+// Requirement: the step of an absent branch gets the state of each pull request of the branch (issue #2665).
+test("an absent branch stop reports the state of each pull request", async () => {
+  const facts = [];
+  await reconcileTurn({
+    gh: ghReplies({
+      pulls: [
+        { ...openPull, state: "CLOSED" },
+        { ...openSix, isCrossRepository: true },
+      ],
+    }),
+    onEvidence: (text) => facts.push(text),
+  });
+  expect(facts).toEqual(["pull request 5 is CLOSED; pull request 6 is OPEN from a fork"]);
+});
+
+// Requirement: the step of unreadable ancestry gets the last recorded head too (issue #2665).
+test("an unreadable ancestry stop reports the last recorded head", async () => {
+  const facts = [];
+  const result = await reconcileTurn({
+    git: absentGit(NEW, {
+      [DIRTY]: [0, " M a.txt"],
+      [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [128, ""],
+    }),
+    heads: [RECORDED],
+    onEvidence: (text) => facts.push(text),
+  });
+  expect(result).toEqual(UNREAD_ANCESTRY);
+  expect(facts).toEqual([`the last recorded head is ${RECORDED}`]);
+});
+
+// One work tree of the shared repository serves each real Git run of a step.
+const steps = {};
+beforeAll(async () => {
+  steps.workTree = await createLoopWorkTree({
+    repo: single.clone,
+    base: single.base,
+    workTree: join(single.root, "steps"),
+    branch: "batch/steps/1",
+  });
+}, 60_000);
+
+const inSteps = async (...args) =>
+  (await execa("git", args, { cwd: steps.workTree.path })).stdout.trim();
+
+// The loop of the step work tree, moved to its own branch at the base commit.
+async function stepLoop(branch, extra = {}) {
+  await inSteps("checkout", "-f", "-B", branch, steps.workTree.base);
+  await inSteps("clean", "-fd");
+  const workTree = { ...steps.workTree, branch };
+  return { issue: 1, pr: null, attempts: 1, branch, workTree, ...extra };
+}
+
+async function commitFile(name, text) {
+  await writeFile(join(steps.workTree.path, name), text);
+  await inSteps("add", name);
+  await inSteps("commit", "-m", `${name} ${text}`);
+  return inSteps("rev-parse", "HEAD");
+}
+
+const runStep = (subject, view = null) =>
+  reconcile({
+    loop: subject,
+    repo: single.clone,
+    base: single.base,
+    gh: async (args) => ({
+      status: 0,
+      stderr: "",
+      stdout: JSON.stringify(
+        args[0] === "issue"
+          ? { state: "OPEN", closedByPullRequestsReferences: [] }
+          : args[1] === "view"
+            ? view
+            : [],
+      ),
+    }),
+  });
+
+// Requirement: a merge of the named commit into the branch passes the stop and keeps local work (issue #2665).
+test("the merge that a step names passes the ancestry stop", async () => {
+  const subject = await stepLoop("batch/steps/merge");
+  const tree = await inSteps("rev-parse", "HEAD^{tree}");
+  const named = await inSteps("commit-tree", tree, "-p", "HEAD", "-m", "named");
+  const own = await commitFile("own.txt", "own");
+  subject.workTree.base = named;
+  const stopped = await runStep(subject);
+  expect(resumeAdviceOf(stopped.reason, subject).step).toContain(`merge ${named} into`);
+  await inSteps("merge", "--no-edit", named);
+  expect(await runStep(subject)).toMatchObject({ status: "resume", reason: null });
+  await inSteps("merge-base", "--is-ancestor", own, "HEAD");
+});
+
+// Requirement: a save outside the work tree keeps a conflict resolution, then a clean tree at the same head resumes (issue #2665).
+test("a saved unfinished merge passes the stop of a pull request item", async () => {
+  const subject = await stepLoop("batch/steps/save", { kind: "pr", pr: 7 });
+  await inSteps("checkout", "-B", "batch/steps/side");
+  await commitFile("both.txt", "theirs");
+  await inSteps("checkout", subject.branch);
+  subject.head = await commitFile("both.txt", "ours");
+  await inSteps("push", "origin", subject.branch);
+  await execa("git", ["merge", "batch/steps/side"], { cwd: steps.workTree.path, reject: false });
+  await writeFile(join(steps.workTree.path, "both.txt"), "resolved");
+  await inSteps("add", "both.txt");
+  const view = { state: "OPEN", headRefName: subject.branch, headRefOid: subject.head };
+  expect((await runStep(subject, view)).reason).toBe("the work tree is not clean");
+  const saved = join(single.root, "saved.patch");
+  await inSteps("diff", "HEAD", `--output=${saved}`);
+  await inSteps("reset", "--hard");
+  expect(await runStep(subject, view)).toEqual({ status: "resume", reason: null, pr: 7 });
+  await inSteps("apply", saved);
+  expect(await readFile(join(steps.workTree.path, "both.txt"), "utf8")).toBe("resolved");
+});
+
+// Requirement: the fetch that a step names brings the merged head, and another branch keeps the local commits (issue #2665).
+test("the pull request fetch of a step reaches the merged head", async () => {
+  const subject = await stepLoop("batch/steps/merged", { kind: "pr", pr: 8 });
+  subject.head = await commitFile("kept.txt", "kept");
+  const merged = await inSteps(
+    "commit-tree",
+    await inSteps("rev-parse", "HEAD^{tree}"),
+    "-p",
+    "HEAD",
+    "-m",
+    "merged",
+  );
+  await inSteps("push", "origin", `${merged}:refs/pull/8/head`);
+  const view = { state: "MERGED", headRefOid: merged };
+  const { reason } = await runStep(subject, view);
+  const { step } = resumeAdviceOf(reason, subject);
+  const [, fetch] = step.match(/`git (fetch [^`]+)`/);
+  await inSteps("branch", "batch/steps/merged-kept");
+  await inSteps(...fetch.split(" "));
+  await inSteps("reset", "--keep", "FETCH_HEAD");
+  expect(await runStep(subject, view)).toMatchObject({ status: "succeeded" });
+  await inSteps("merge-base", "--is-ancestor", subject.head, "batch/steps/merged-kept");
+});
+
+// Requirement: a pushed branch whose pull requests are all merged resumes, which the absent branch step needs (issue #2665).
+test("a pushed branch beside a merged pull request resumes", async () => {
+  const gh = ghReplies({ pulls: [{ ...openPull, state: "MERGED" }] });
+  expect(await reconcileTurn({ gh, git: baseGit(HEAD), data: null })).toEqual(RESUMED);
 });

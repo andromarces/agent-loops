@@ -61,21 +61,41 @@ export function recommendedOf(options) {
 // A step after which `resume` cannot pass its stop, so `abandon` is recommended.
 const onlyAbandon = (step) => ({ step, abandon: true });
 
-// The commits of HEAD stay on a new branch, then HEAD moves to the head of the pull request.
-const resetToPull = ({ path, branch }, number) =>
-  `In ${path}, commit any changes and run \`git branch ${branch}-kept\`. Then run \`git fetch origin refs/pull/${number}/head\` and \`git reset --keep FETCH_HEAD\`.`;
+// A step names the state that `resume` needs. A backticked command in a step reads state, or
+// fetches into FETCH_HEAD, so it loses no work from any state that gives the reason (ADR 0370).
+const mustContain = ({ path, branch }, sha) =>
+  `Branch ${branch} in ${path} must contain commit ${sha}. Finish any merge or rebase there, and keep every uncommitted file. Then merge ${sha} into that branch.`;
 
-const mergeCommit = ({ path }, sha) =>
-  `In ${path}, run \`git merge ${sha}\`. Commit changed files first if Git asks. Resolve any conflict and commit.`;
+const keepLocal = ({ path }) =>
+  `Keep every local commit and uncommitted file of ${path} on another branch.`;
 
-const detach = ({ path, issue, detachedHead }) =>
-  `In ${path}, run \`git branch kept-${issue}\` if HEAD holds a commit to keep. Then run \`git checkout --detach ${detachedHead}\`.`;
+const setToPullHead = (context, number) =>
+  `${keepLocal(context)} Then set ${context.branch} to the head of pull request ${number}, which \`git fetch origin refs/pull/${number}/head\` brings.`;
 
-const noClaim = "No manual step gives this batch the claim again.";
+const claimStop = onlyAbandon(
+  "This batch does not hold the claim, and no manual step gives it back. Answer `abandon`, which keeps the work tree.",
+);
 
 const closedPullRequestStop = onlyAbandon(
   "No manual step passes this stop, because a closed pull request of the branch stops the loop too. Answer `abandon`, which keeps the work tree.",
 );
+
+// The evidence that reconciliation gives for an absent branch with pull requests.
+const PULL_STATES =
+  /^pull request \d+ is [A-Z]+(?: from a fork)?(?:; pull request \d+ is [A-Z]+(?: from a fork)?)*$/;
+
+function absentBranchStep({ path, branch, evidence }) {
+  const states = PULL_STATES.test(evidence) ? evidence.split("; ") : [];
+  if (states.some((state) => / is CLOSED| from a fork$/.test(state))) {
+    return onlyAbandon(
+      `A closed or fork pull request of ${branch} stops the loop after a push too. Answer \`abandon\`, which keeps the work tree.`,
+    );
+  }
+  if (states.length > 0 && states.every((state) => state.endsWith(" is MERGED"))) {
+    return `Each pull request of ${branch} is merged. Push ${branch} from ${path} to origin, so origin holds it again.`;
+  }
+  return `Check the state of each pull request that \`gh pr list --head ${branch} --state all\` names. If each one is merged, push ${branch} from ${path} to origin. Otherwise answer \`abandon\`.`;
+}
 
 // One entry for each needs-owner reason of reconciliation, work tree verification, the claim
 // checks, and the held session stop (ADR 0370).
@@ -85,156 +105,162 @@ const RESUME_STEPS = [
     ({ home }) =>
       home === undefined
         ? onlyAbandon("The checkpoint holds no work tree path. Answer `abandon`.")
-        : `Move the original work tree back to ${home}. Move any other folder there away first. If the original is deleted, answer \`abandon\`.`,
+        : `Move the original work tree back to ${home}. Move any other folder there elsewhere, and delete nothing. If the original is deleted, answer \`abandon\`.`,
   ],
   [
     /^the work tree read failed: /,
     ({ path }) =>
-      `In ${path}, run \`git rev-parse --abbrev-ref HEAD\`, \`git rev-parse HEAD\`, and \`git status --porcelain\`. Repair the error of the command that fails.`,
+      `Git must read the branch, head, and status of ${path}. Repair the Git error that the reason holds.`,
   ],
   [
     /^(the recorded head is not checked out|the recorded branch is not checked out|another branch is checked out in the work tree)$/,
-    (context) =>
-      context.detachedHead === null
-        ? `In ${context.path}, finish or abort any rebase. If HEAD is detached, run \`git branch ${context.branch}-kept\`. Run \`git checkout ${context.branch}\`. If you made that branch, run \`git merge ${context.branch}-kept\`.`
-        : detach(context),
+    ({ path, branch, detachedHead }) =>
+      detachedHead === null
+        ? `${path} must have branch ${branch} checked out, with no rebase in progress. Keep every uncommitted file, and keep each commit of the present HEAD on a branch. Then check out ${branch}, and merge into it each commit that the loop work needs.`
+        : `${path} must have commit ${detachedHead} checked out with a detached HEAD. Keep every uncommitted file, and keep each commit of the present HEAD on a branch. Then check out that commit.`,
   ],
   [
     /^the work tree status could not be read$/,
     ({ path }) =>
-      `In ${path}, run \`git status --porcelain --untracked-files=all\` and repair its error.`,
+      `\`git status --porcelain --untracked-files=all\` must answer in ${path}. Repair its error.`,
   ],
   [
     /^the work tree (is not clean|holds uncommitted changes)$/,
     // A push moves the head of a pull request item, which its frozen head then refuses.
     ({ path, branch, pullItem }) =>
       pullItem
-        ? `In ${path}, abort any merge or rebase. Then run \`git stash push --include-untracked\`.`
-        : `In ${path}, run \`git add -A\`, \`git commit -m kept-work\`, and \`git push origin ${branch}\`. To leave the changes out, run \`git stash push --include-untracked\` instead.`,
+        ? `First save every change of ${path} outside that work tree, with each conflict resolution included. \`git status --porcelain --untracked-files=all\` lists them. Then leave it clean at its present head. Push nothing.`
+        : `Commit every change of ${path} on branch ${branch}, with any merge or conflict finished first. \`git status --porcelain --untracked-files=all\` lists them. Then push ${branch} to origin, with no force.`,
   ],
   [
     /does not descend from the base commit recorded at work-tree creation$/,
-    (context) => mergeCommit(context, context.base),
+    (context) => mustContain(context, context.created),
   ],
   [
     /does not descend from the recorded pull request head$/,
-    (context) => mergeCommit(context, context.head),
+    (context) => mustContain(context, context.head),
   ],
   [
     /does not descend from the last head ([0-9a-f]+) that the loop recorded$/,
-    (context, [, last]) => mergeCommit(context, last),
+    (context, [, last]) => mustContain(context, last),
   ],
   [
     /^the ancestry of the work tree head could not be read$/,
-    ({ path, base, head, pullItem }) => {
-      const needed = pullItem ? head : base;
-      return isFullSha(needed)
-        ? `In ${path}, run \`git fetch origin ${needed}\`, then \`git merge-base --is-ancestor ${needed} HEAD\`, and repair any error. If Git cannot get that commit, answer \`abandon\`.`
-        : onlyAbandon("The checkpoint holds no full base commit. Answer `abandon`.");
+    ({ path, created, head, pullItem, evidence }) => {
+      const needed = pullItem ? head : created;
+      if (!isFullSha(needed)) {
+        return onlyAbandon("The checkpoint holds no full base commit. Answer `abandon`.");
+      }
+      const last = evidence.match(/^the last recorded head is ([0-9a-f]+)$/)?.[1];
+      const commits =
+        last === undefined || last === needed
+          ? `commit ${needed}`
+          : `commit ${needed} and commit ${last}`;
+      return `The repository of ${path} must hold ${commits}. Get each missing commit back and repair any Git error there, or answer \`abandon\`.`;
     },
   ],
   [
     /^the local commit count could not be read$/,
     ({ path, branch }) =>
-      `In ${path}, run \`git fetch origin\`. Run \`gh pr list --head ${branch} --state merged\`. For each number N there, run \`git fetch origin refs/pull/N/head\`.`,
+      `The repository of ${path} must hold the head of origin/${branch} and of each merged pull request of ${branch}. \`gh pr list --head ${branch} --state merged\` names them, and \`git fetch origin refs/pull/N/head\` brings one.`,
   ],
   [
     /^pull request (\d+) is merged with another head$/,
-    (context, [, number]) => resetToPull(context, number),
+    (context, [, number]) => setToPullHead(context, number),
   ],
   [
     /^the merged pull request head lacks a local commit$/,
-    (context) =>
-      context.recorded === null
-        ? `${resetToPull(context, "N")} Read N from \`gh pr list --head ${context.branch} --state merged\`.`
-        : resetToPull(context, context.recorded),
-  ],
-  [
-    /^the local head differs from the head of pull request (\d+)$/,
-    (context, [, number]) => resetToPull(context, number),
-  ],
-  [
-    /^the remote branch could not be read$/,
-    ({ path, branch }) =>
-      `In ${path}, run \`git fetch origin ${branch}\` and repair its error. If origin lacks the branch, run \`git push origin ${branch}\`.`,
-  ],
-  [
-    /^(the remote branch head differs from the local head|pull request \d+ names another head)$/,
-    ({ path, branch, pullItem }) => {
-      // FETCH_HEAD holds the remote head also in a clone that tracks only the base branch.
-      const merge = `In ${path}, run \`git fetch origin ${branch}\` and \`git merge FETCH_HEAD\`. Resolve any conflict and commit.`;
-      return pullItem ? merge : `${merge} Then run \`git push origin ${branch}\`.`;
+    (context) => {
+      const { branch, recorded } = context;
+      const step = `${keepLocal(context)} Then set ${branch} to the head of a merged pull request of ${branch}. \`gh pr list --head ${branch} --state merged\` names each one. \`git fetch origin refs/pull/N/head\` brings that head, where N is its number.`;
+      return recorded === null ? step : `${step} If pull request ${recorded} is merged, use it.`;
     },
   ],
   [
-    /^the remote branch is absent and/,
-    ({ path, branch }) => `In ${path}, run \`git push origin ${branch}\`.`,
+    /^the local head differs from the head of pull request (\d+)$/,
+    (context, [, number]) => setToPullHead(context, number),
   ],
+  [
+    /^the remote branch could not be read$/,
+    ({ path, branch, pullItem }) => {
+      const fetch = `A fetch of branch ${branch} from origin must succeed in ${path}.`;
+      return pullItem
+        ? `${fetch} Repair the access to origin, and push nothing. If origin lacks ${branch}, answer \`abandon\`.`
+        : `${fetch} If origin lacks ${branch}, check the pull requests that \`gh pr list --head ${branch} --state all\` names. Push ${branch} only if none is closed without a merge, and else answer \`abandon\`.`;
+    },
+  ],
+  [
+    /^(the remote branch head differs from the local head|pull request \d+ names another head)$/,
+    ({ path, branch, pullItem }) =>
+      pullItem
+        ? `Branch ${branch} in ${path} must contain the head of origin/${branch}. Finish any merge or rebase there, then merge that head into ${branch}. Push nothing, because a push moves the frozen pull request head.`
+        : `Branch ${branch} in ${path} must contain the head of origin/${branch}, and origin must then hold the local head. Finish any merge or rebase there. Then merge the origin head into ${branch}, and push ${branch} with no force.`,
+  ],
+  [/^the remote branch is absent and/, absentBranchStep],
   [
     /^the read of pull request (\d+) /,
     ({ path }, [, number]) =>
-      `In ${path}, run \`gh pr view ${number}\` and repair its error. If the pull request no longer exists, answer \`abandon\`.`,
+      `\`gh pr view ${number}\` must answer in ${path}. Repair GitHub access. If the pull request no longer exists, answer \`abandon\`.`,
   ],
   [
     /^the pull request list read /,
     ({ path, branch }) =>
-      `In ${path}, run \`gh pr list --head ${branch} --state all\` and repair its error.`,
+      `\`gh pr list --head ${branch} --state all\` must answer in ${path}. Repair GitHub access.`,
   ],
   [
     /^the issue read /,
     ({ path, issue }) =>
-      `In ${path}, run \`gh issue view ${issue}\` and repair its error. If the issue no longer exists, answer \`abandon\`.`,
+      `\`gh issue view ${issue}\` must answer in ${path}. Repair GitHub access. If the issue no longer exists, answer \`abandon\`.`,
   ],
   [
     /^the transcript (?:declares|records undeclared) pull request (\d+), and the read does not find it$/,
     ({ path, branch }, [, number]) =>
-      `In ${path}, run \`gh pr view ${number} --json headRefName\` and repair its error. If it names another branch than ${branch}, answer \`abandon\`.`,
+      `The pull request list of branch ${branch} must hold pull request ${number}. \`gh pr view ${number} --json headRefName\` in ${path} names its branch. Repair GitHub access if a read fails. Answer \`abandon\` if it names another branch.`,
   ],
   [
     /^pull request (\d+) is closed without a merge$/,
-    ({ path, pullItem }, [, number]) => {
-      const reopen = `In ${path}, run \`gh pr reopen ${number}\`. If origin lacks its head branch, push it first. If GitHub refuses, answer \`abandon\`.`;
+    ({ pullItem }, [, number]) => {
+      const reopen = `Pull request ${number} must be open again. Restore its head branch on GitHub if GitHub offers that, then reopen it there. If GitHub refuses, answer \`abandon\`.`;
       return pullItem
         ? reopen
         : `${reopen} If the next stop names a fork or a second pull request, answer \`abandon\`.`;
     },
   ],
   [
-    /head moved: the frozen head is (\S+), the current head is (\S+)$/,
-    ({ path, branch, foreign }, [, frozen, current]) =>
-      foreign || !isFullSha(frozen)
-        ? onlyAbandon("No manual step on origin restores this pull request head. Answer `abandon`.")
-        : `In ${path}, run \`git fetch origin ${branch}\` and \`git push origin ${current}:refs/heads/${branch}-kept\`. Then run \`git push --force-with-lease=${branch}:${current} origin ${frozen}:refs/heads/${branch}\`.`,
+    /^pull request (\d+) head moved: /,
+    ({ path, branch }, [, number]) =>
+      onlyAbandon(
+        `No step rewrites a shared branch, so this loop cannot resume. Answer \`abandon\`. Save the work of ${path}, remove that kept work tree, and start a new batch for pull request ${number} at its current head. Rename branch ${branch} first if it holds commits that the pull request lacks.`,
+      ),
   ],
   [
     /^pull request (\d+) targets another base branch$/,
-    ({ path, target }, [, number]) => `In ${path}, run \`gh pr edit ${number} --base ${target}\`.`,
+    ({ target }, [, number]) =>
+      `Pull request ${number} must target branch ${target}. Change its base branch on GitHub.`,
   ],
   [/^the pull request comes from a fork$/, () => closedPullRequestStop],
   [/^more than one open pull request names the branch$/, () => closedPullRequestStop],
   [
     /^the issue is closed by pull request (\d+) of another branch$/,
-    ({ path, issue }, [, number]) =>
-      `In ${path}, remove the link of pull request ${number} to issue ${issue}. Run \`gh issue reopen ${issue}\` if the issue is closed. If \`gh issue view ${issue} --json closedByPullRequestsReferences\` still names it, answer \`abandon\`.`,
+    ({ issue }, [, number]) =>
+      `Issue ${issue} must be open with no closing link to pull request ${number}. Remove that link, and reopen the issue if it is closed. If the issue still lists pull request ${number}, answer \`abandon\`.`,
   ],
   [
     /^the issue is closed and no pull request of this branch is merged$/,
-    ({ path, issue }) => `In ${path}, run \`gh issue reopen ${issue}\`.`,
+    ({ issue }) => `Issue ${issue} must be open. Reopen it on GitHub.`,
   ],
   [
     /^the claim is not held by this batch$/,
-    () =>
-      onlyAbandon(
-        `${noClaim} If the evidence names a claim read error, repair it and answer \`resume\`. Otherwise answer \`abandon\`.`,
-      ),
+    // The late claim check gives this reason for a read error too, and its evidence names it.
+    ({ evidence }) =>
+      evidence.startsWith("the claim could not be read: ")
+        ? "Repair the claim file read error that the evidence names, then answer `resume`."
+        : claimStop,
   ],
-  [
-    /^the claim (is held by another batch|could not be read)$/,
-    () => onlyAbandon(`${noClaim} Answer \`abandon\`, which keeps the work tree.`),
-  ],
+  [/^the claim (is held by another batch|could not be read)$/, () => claimStop],
   [
     /^the claim could not be read: /,
-    () => "Repair the claim file read error that the reason names.",
+    () => "Repair the claim file read error that the reason names, then answer `resume`.",
   ],
   [
     /^process (\d+) holds a role session of this loop$/,
@@ -247,12 +273,13 @@ const RESUME_STEPS = [
 ];
 
 /**
- * The manual step that `resume` needs first for `reason`, and whether only `abandon` can work.
- * Null for a reason of another source. Each view calls it when it renders, so a decision stores no
- * step. `loop` is the loop checkpoint, and `base` is the base branch of the batch (ADR 0370).
+ * The state that `resume` needs first for `reason`, and whether only `abandon` can work. Null for a
+ * reason of another source. Each view calls it when it renders, so a decision stores no step.
+ * `loop` is the loop checkpoint, `base` is the base branch of the batch, and `evidence` is the
+ * evidence of the decision (ADR 0370).
  * @returns {{ step: string, abandon: boolean } | null}
  */
-export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>" } = {}) {
+export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>", evidence } = {}) {
   for (const [pattern, render] of RESUME_STEPS) {
     const match = String(reason).match(pattern);
     if (match === null) continue;
@@ -262,14 +289,14 @@ export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>" } =
         path: workTree.path ?? "the work tree",
         home: workTree.canonicalPath ?? workTree.path,
         branch: workTree.branch ?? loop?.branch ?? "<branch>",
-        base: workTree.base,
+        created: workTree.base,
         head: loop?.head,
         detachedHead: workTree.detached === true ? workTree.head : null,
         recorded: loop?.pr ?? loop?.prUndeclared ?? null,
         issue: loop?.issue,
         pullItem: loop?.kind === "pr",
-        foreign: loop?.foreign === true,
         target: base,
+        evidence: String(evidence ?? ""),
       },
       match,
     );
@@ -281,18 +308,45 @@ export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>" } =
 
 const cut = (text, max) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-// The notifier cuts a long text at its end. The reason and the step are shortened instead, so the
-// answer command stays whole.
-function noticeText({ head, reason, tail, step }) {
-  const lead = step === null ? "" : "\nBefore resume: ";
-  const budget = NOTIFY_MAX_CHARS - head.length - tail.length - lead.length;
-  const stepLength = step?.length ?? 0;
-  const shownReason = cut(
-    redactAndClean(reason),
-    Math.max(Math.floor(budget / 2), budget - stepLength),
-  );
-  const shownStep = step === null ? "" : cut(step, budget - shownReason.length);
-  return `${head}${shownReason}${tail}${lead}${shownStep}`;
+// The room that the reason and the step keep before the head and the option list are cut too.
+const MIN_DETAIL_CHARS = 80;
+
+/**
+ * The notification of one decision. The notifier cuts a long text at its end, so every part but the
+ * answer command is shortened to fit. The head and the option list stay whole while the reason and
+ * the step keep MIN_DETAIL_CHARS.
+ */
+export function decisionNoticeText({
+  batchId,
+  issue,
+  decisionId,
+  reason,
+  options,
+  recommended,
+  step,
+}) {
+  const command = `Answer: agent-loop batch answer --batch ${batchId} --decision ${decisionId} --option <key>`;
+  const parts = {
+    head: `Batch ${batchId} issue ${issue} needs a decision: `,
+    reason: redactAndClean(reason),
+    tail: `. Options: ${options}. Recommended: ${recommended}. `,
+    step: step === null ? "" : `\nBefore resume: ${step}`,
+  };
+  let room = NOTIFY_MAX_CHARS - command.length;
+  const detailRoom = room - parts.head.length - parts.tail.length;
+  let keys = Object.keys(parts);
+  if (detailRoom >= MIN_DETAIL_CHARS) {
+    keys = ["reason", "step"];
+    room = detailRoom;
+  }
+  // The shortest part takes its share first, so its unused room goes to the longer parts.
+  keys
+    .sort((a, b) => parts[a].length - parts[b].length)
+    .forEach((key, index) => {
+      parts[key] = cut(parts[key], Math.floor(room / (keys.length - index)));
+      room -= parts[key].length;
+    });
+  return `${parts.head}${parts.reason}${parts.tail}${command}${parts.step}`;
 }
 
 const nonEmpty = (value) => typeof value === "string" && value.trim() !== "";
@@ -562,7 +616,7 @@ export function createOwnerDecisions({
     let decisionId = null;
     let created = false;
     const options = optionsForReason(reason);
-    const advice = resumeAdviceOf(reason, { ...current, ...extra }, { base });
+    const advice = resumeAdviceOf(reason, { ...current, ...extra }, { base, evidence });
     const recommended = advice?.abandon ? "abandon" : recommendedOf(options);
 
     if (typeof current?.decision === "string") {
@@ -662,10 +716,13 @@ export function createOwnerDecisions({
       await notify({
         kind: "decision",
         title: "Batch decision needed",
-        text: noticeText({
-          head: `Batch ${batchId} issue ${issue} needs a decision: `,
+        text: decisionNoticeText({
+          batchId,
+          issue,
+          decisionId,
           reason,
-          tail: `. Options: ${optionKeysOf(decision)}. Recommended: ${decision?.recommended ?? recommended}. Answer: agent-loop batch answer --batch ${batchId} --decision ${decisionId} --option <key>`,
+          options: optionKeysOf(decision),
+          recommended: decision?.recommended ?? recommended,
           step: advice?.step ?? null,
         }),
       });

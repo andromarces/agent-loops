@@ -2413,6 +2413,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       });
       return;
     }
+    let stepFacts = null;
     const decision = await reconcile({
       loop,
       repo: prepared.repo,
@@ -2420,6 +2421,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       gh,
       deps,
       transcript: transcript.ok ? transcript.data : null,
+      onEvidence: (facts) => {
+        stepFacts = facts;
+      },
     });
     if (decision.status === "succeeded") {
       await finishSuccess(issue, loop, {
@@ -2432,7 +2436,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     if (decision.status === "needs-owner") {
       await markNeedsOwner(issue, decision.reason, {
-        evidence: decision.reason,
+        evidence: stepFacts ?? decision.reason,
         extra: { stepsUsed, remainingSteps },
       });
       return;

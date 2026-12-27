@@ -18,7 +18,7 @@ async function decisionView(runsRoot, batchId, loop, base) {
   }
   const { decision } = read;
   // Rendered here, so a decision of an earlier version gets the step too.
-  const advice = resumeAdviceOf(decision.reason, loop, { base });
+  const advice = resumeAdviceOf(decision.reason, loop, { base, evidence: decision.evidence });
   const view = {
     id: decision.id,
     state: "pending",

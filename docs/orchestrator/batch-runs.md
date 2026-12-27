@@ -22,7 +22,7 @@ In `review-only` the child gets none of `--pr`, `--require-ci`, and `--require-a
 
 Do not dispatch one `role` turn per item for a batch. The batch command owns the loops, the claims, the checkpoints, and the recovery. Use [Selecting issues for a batch](../orchestrator-instructions.md#selecting-issues-for-a-batch) to choose the issues. The runtime never selects one.
 
-Read a batch with `agent-loop batch status --batch <id>`. Continue an interrupted batch with `agent-loop batch resume --batch <id>`. A `needs-owner` loop is not a failure and is not retried. Do the `step` of the decision before `resume`, or answer `abandon` where the decision recommends it.
+Read a batch with `agent-loop batch status --batch <id>`. Continue an interrupted batch with `agent-loop batch resume --batch <id>`. A `needs-owner` loop is not a failure and is not retried. Before `resume`, do the `step` of the decision, or resolve the named local or remote state when it has none. Answer `abandon` where the decision recommends it.
 
 `batch resume` retries one failed loop: a loop that failed at `--setup-cmd` before any attempt. The retry takes the claim again through the normal path and accepts its own kept work tree. It also accepts a branch absence that a successful remote read confirms. It then reruns the setup in that work tree.
 

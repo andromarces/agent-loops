@@ -89,9 +89,11 @@ Every `--test-cmd` run still passes through the machine-wide test slot, whose de
 
 A loop that stops as `needs-owner` records a pending decision. The decision has a unique id, the reason, the evidence, two option keys, and one recommendation. A normal state offers `resume` and `abandon`, and recommends `resume`, or `abandon` where no manual step passes the stop. A loop whose step count cannot be proven offers `abandon`, which is recommended, and `skip`. A loop that exits 4 offers the normal options under reason `pr-head-unresolved`. A loop that a changed main work tree stopped offers the normal options under reason `main-work-tree-changed`, and its evidence names the changed paths.
 
-Each `needs-owner` reason of reconciliation, work tree verification, the claim checks, and the held-session stop has a manual step. A reason of another source has none. `batch status`, the `status` view, and the notification render the step from the reason and the loop checkpoint. A decision stores no step, so a decision of an earlier version shows one too.
+Each `needs-owner` reason of reconciliation, work tree verification, the claim checks, and the held-session stop has a step. A reason of another source has none. `batch status`, the `status` view, and the notification render the step from the reason, the loop checkpoint, and the decision evidence. A decision stores no step, so a decision of an earlier version shows one too.
 
-Where no manual step passes a stop, the step says so, and `abandon` is recommended. The notification text has a 500-character bound. The reason and the step are shortened to it, and the answer command stays whole. `batch status` holds the full step.
+A step names the state that `resume` needs. It holds a command only when that command cannot lose work, so it is not a full Git tutorial. No step rewrites a shared branch.
+
+Where no manual step passes a stop, the step says so, and `abandon` is recommended. The notification text has a 500-character bound, and the answer command stays whole inside it. The head, the option list, the reason, and the step are shortened around the command. `batch status` holds the full step.
 
 `batch status` shows the decision state, the option keys, and the recommendation. A pending decision keeps its claim, work tree, transcript, and remaining budget. It holds no loop slot once no recorded child process is live.
 
@@ -246,11 +248,11 @@ The resume needs all of these proofs:
 - The work tree has its recorded identity and branch.
 - The head equals or descends from the recorded base commit and the last recorded head. A pull request item uses its recorded pull request head as the base.
 
-With the proof, the local head can be ahead of the open pull request head and the remote head. Both must be ancestors of the local head. A pull request item in a work mode also accepts a moved head between its recorded head and the local head. A loop with a recorded pull request takes this relaxation for that pull request only.
+With the proof, the local head can be ahead of the open pull request head and the remote head. Both must be ancestors of the local head. A pull request item in a work mode also accepts a moved head between its recorded head and the local head. When the loop records a pull request, another open number removes the proof for the whole reconciliation.
 
 A proven resume needs a successful status read with `--untracked-files=all`. A failed or timed-out read is `needs-owner`. The resumed worker gets one `--worker-note` about the interrupted turn. The claim must still name this batch before the launch and before the spawn.
 
-A hard kill can leave the agent CLI alive. Before the attempt starts, the resume checks the Claude session ids of the transcript against the process table. A live holder, or a check that cannot run, is `needs-owner`. The loop keeps its claim and its attempts, so a later `resume` continues it.
+A hard kill can leave the agent CLI alive. Before the attempt starts, the resume checks the Claude session ids of the transcript against the process table. A transcript with no such id reads no table. A live holder, or a check that cannot run, is `needs-owner`. The loop keeps its claim and its attempts, so a later `resume` continues it.
 
 Without the proof, a killed attempt with a dirty work tree is `needs-owner`. This includes a kill during a reviewer or orchestrator turn. A `review-only` item and a foreign item get no proof, and a clean one keeps its result. A second kill before the resumed attempt starts a worker turn also stops as `needs-owner`.
 

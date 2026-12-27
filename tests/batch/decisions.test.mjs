@@ -10,6 +10,7 @@ import {
   answerDecision,
   createDecision,
   createOwnerDecisions,
+  decisionNoticeText,
   resumeAdviceOf,
   newDecisionId,
   readAnswer,
@@ -537,7 +538,7 @@ const REASONS = [
   ["the issue read failed: no reply", false],
   ["pull request 5 is merged with another head", false],
   ["pull request 5 is closed without a merge", false],
-  [`pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`, false],
+  [`pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`, true],
   ["pull request 5 names another head", false],
   ["pull request 5 targets another base branch", false],
   ["the pull request comes from a fork", true],
@@ -586,7 +587,10 @@ test.each(["pr-head-unresolved", "unverified-steps", "main-work-tree-changed"])(
   },
 );
 
-async function stopped(reason, { issue = 1, batchId = BATCH, workTree = WORK_TREE } = {}) {
+async function stopped(
+  reason,
+  { issue = 1, batchId = BATCH, workTree = WORK_TREE, evidence = reason } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
   const sent = [];
   await createBatchStore(root, manifest(batchId, [issue]), [{ ...loop(issue), workTree }]);
@@ -601,7 +605,7 @@ async function stopped(reason, { issue = 1, batchId = BATCH, workTree = WORK_TRE
     notify: async (event) => sent.push(notificationInvocation(event, "darwin").args[2]),
     loopOf: () => undefined,
   });
-  await owner.markNeedsOwner(issue, reason, { evidence: reason });
+  await owner.markNeedsOwner(issue, reason, { evidence });
   const { decision: id } = await readLoop(root, batchId, issue);
   const { decision } = await readDecision(root, batchId, id);
   return { root, id, decision, text: sent[0] };
@@ -612,13 +616,14 @@ test.each([
   ["the work tree is not clean", "resume", true],
   ["the pull request comes from a fork", "abandon", true],
   ["pr-head-unresolved", "resume", false],
-])("the decision and notification for %s", async (reason, recommended, stepped) => {
-  const { root, decision, text } = await stopped(reason);
+  ["the claim is not held by this batch", "resume", true, "the claim could not be read: EIO"],
+])("the decision and notification for %s", async (reason, recommended, stepped, evidence) => {
+  const { root, decision, text } = await stopped(reason, { evidence });
   try {
     expect(decision).not.toHaveProperty("step");
     expect(decision.recommended).toBe(recommended);
     expect(text).toContain(`Recommended: ${recommended}.`);
-    const advice = resumeAdviceOf(reason, { issue: 1, workTree: WORK_TREE });
+    const advice = resumeAdviceOf(reason, { issue: 1, workTree: WORK_TREE }, { evidence });
     expect(text.endsWith(`--option <key>\nBefore resume: ${advice?.step}`)).toBe(stepped);
   } finally {
     await removePath(root);
@@ -635,7 +640,7 @@ test("a long reason and step keep the whole answer command in the notification",
   try {
     expect(text.length).toBeLessThanOrEqual(NOTIFY_MAX_CHARS);
     expect(text).toContain(
-      `Answer: agent-loop batch answer --batch ${batchId} --decision ${id} --option <key>\nBefore resume: In /work/`,
+      `Answer: agent-loop batch answer --batch ${batchId} --decision ${id} --option <key>\nBefore resume: Git must read`,
     );
     expect(text).toContain("needs a decision: the work tree read failed");
     // Both parts are shortened inside the text, and each says so.
@@ -668,7 +673,7 @@ test.each(["the work tree is not clean", "the remote branch head differs from th
   "the step of a pull request item for %s asks for no push",
   (reason) => {
     const { step } = resumeAdviceOf(reason, { kind: "pr", workTree: WORK_TREE });
-    expect(step).not.toMatch(/git push/);
+    expect(step).toContain("Push nothing");
   },
 );
 
@@ -677,6 +682,104 @@ test("the step of a detached item names the recorded commit", () => {
   const workTree = { ...WORK_TREE, detached: true, head: "b".repeat(40) };
   const reason = "another branch is checked out in the work tree";
   const { step } = resumeAdviceOf(reason, { issue: 1, workTree });
-  expect(step).toContain(`\`git checkout --detach ${workTree.head}\``);
-  expect(step).not.toContain(`git checkout ${workTree.branch}`);
+  expect(step).toContain(`commit ${workTree.head} checked out with a detached HEAD`);
+  expect(step).not.toContain(workTree.branch);
+});
+
+// A command that a step can name reads state, or fetches into FETCH_HEAD.
+const SAFE_COMMAND =
+  /^(git status --porcelain --untracked-files=all|git fetch origin refs\/pull\/(\d+|N)\/head|gh pr view \d+( --json headRefName)?|gh pr list --head \S+ --state (all|merged)|gh issue view \d+|resume|abandon)$/;
+
+// Requirement: a step holds only commands that cannot lose work, for each reason and loop kind (issue #2665).
+test("no step holds a command that changes a branch, a work tree, or GitHub", () => {
+  const subjects = [
+    STEP_LOOP,
+    { ...STEP_LOOP, kind: "pr", pr: 5, head: SHA_A },
+    { issue: 1, workTree: { ...WORK_TREE, detached: true, head: SHA_B } },
+  ];
+  for (const subject of subjects) {
+    for (const [reason] of REASONS) {
+      const { step } = resumeAdviceOf(reason, subject, { base: "main" });
+      for (const [, command] of step.matchAll(/`([^`]+)`/g)) {
+        expect(command, `${reason}: ${command}`).toMatch(SAFE_COMMAND);
+      }
+    }
+  }
+});
+
+// Requirement: a claim read error keeps resume, and a missing claim recommends abandon (issue #2665).
+test.each([
+  ["the claim could not be read: EACCES", false],
+  ["the claim is not held by this batch", true],
+  ["the claim is held by another batch", true],
+])("the claim step follows the evidence %s", (evidence, abandon) => {
+  const reason = "the claim is not held by this batch";
+  expect(resumeAdviceOf(reason, STEP_LOOP, { evidence }).abandon).toBe(abandon);
+});
+
+// Requirement: an absent remote branch gets a push only when each of its pull requests is merged (issue #2665).
+test.each([
+  ["pull request 5 is CLOSED", true, false],
+  ["pull request 5 is MERGED; pull request 6 is OPEN from a fork", true, false],
+  ["pull request 5 is MERGED; pull request 6 is MERGED", false, true],
+])("the absent branch step follows the pull request states: %s", (evidence, abandon, push) => {
+  const reason = "the remote branch is absent and the pull request read finds pull requests 5, 6";
+  const advice = resumeAdviceOf(reason, STEP_LOOP, { evidence });
+  expect(advice.abandon).toBe(abandon);
+  expect(advice.step.includes("Push ")).toBe(push);
+});
+
+// Requirement: unreadable ancestry names each commit that the proof can need (issue #2665).
+test("the ancestry step names the base commit and the last recorded head", () => {
+  const { step } = resumeAdviceOf(
+    "the ancestry of the work tree head could not be read",
+    STEP_LOOP,
+    { evidence: `the last recorded head is ${SHA_B}` },
+  );
+  expect(step).toContain(WORK_TREE.base);
+  expect(step).toContain(SHA_B);
+});
+
+// Requirement: a moved pull item head advises a new batch, and never a rewrite of the branch (issue #2665).
+test("the step of a moved head advises a new batch", () => {
+  const { step } = resumeAdviceOf(
+    `pull request 5 head moved: the frozen head is ${SHA_A}, the current head is ${SHA_B}`,
+    { issue: 1, kind: "pr", pr: 5, workTree: WORK_TREE },
+  );
+  expect(step).toContain("start a new batch for pull request 5");
+  expect(step).not.toMatch(/force|git push/);
+});
+
+// Requirement: the merged head step names the list read when the loop records another number (issue #2665).
+test("the merged head step names how to find the merged pull request", () => {
+  const { step } = resumeAdviceOf("the merged pull request head lacks a local commit", {
+    ...STEP_LOOP,
+    pr: 5,
+  });
+  expect(step).toContain(`\`gh pr list --head ${WORK_TREE.branch} --state merged\``);
+  expect(step).toContain("If pull request 5 is merged, use it.");
+});
+
+// Requirement: the answer command survives the longest legal ids and a long Git error (issue #2665).
+test("the longest ids keep the whole answer command in the notification", () => {
+  const batchId = `b${"a".repeat(127)}`;
+  const issue = `task-${"k".repeat(64)}`;
+  const reason = `the work tree read failed: fatal: ${"long ".repeat(100)}`;
+  const decisionId = `${newDecisionId(batchId, issue, 999, reason)}-0a1b2c3d`;
+  const workTree = { ...WORK_TREE, path: `/work/${"long".repeat(150)}` };
+  const text = decisionNoticeText({
+    batchId,
+    issue,
+    decisionId,
+    reason,
+    options: "resume, abandon",
+    recommended: "resume",
+    step: resumeAdviceOf(reason, { issue, workTree }).step,
+  });
+  const event = { kind: "decision", title: "Batch decision needed", text };
+  const shown = notificationInvocation(event, "darwin").args[2];
+  expect(shown.length).toBeLessThanOrEqual(NOTIFY_MAX_CHARS);
+  expect(shown).toContain(
+    `agent-loop batch answer --batch ${batchId} --decision ${decisionId} --option <key>`,
+  );
 });

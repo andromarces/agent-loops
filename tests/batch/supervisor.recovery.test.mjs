@@ -4932,11 +4932,19 @@ test("a hard kill during a worker turn resumes with every edit and the local com
     [HARD_KILL_CHILD, "--supervisor", preparedFile, runsRoot],
     { env: { ...env, HARD_KILL_PHASE: "kill" }, reject: false, stdio: "ignore" },
   );
+  // A pid leaves the cleanup list at its observed exit, so a reused pid gets no signal.
+  const ended = new Set();
+  supervisor.then(() => ended.add(supervisor.pid));
   // The supervisor first, so it sees no child end.
-  const started = () => [...new Set([supervisor.pid, ...hardKillPids(dir)])];
+  const running = () =>
+    [...new Set([supervisor.pid, ...hardKillPids(dir)])].filter((pid) => !ended.has(pid));
   // A process can end with its parent, as on Windows, so a gone pid is not an error.
-  const kill = (pids = started()) => {
-    for (const pid of pids) if (pidAlive(pid)) endPid(pid);
+  const kill = () => {
+    for (const pid of running()) if (pidAlive(pid)) endPid(pid);
+  };
+  const allEnded = () => {
+    for (const pid of running()) if (!pidAlive(pid)) ended.add(pid);
+    return running().length === 0 || undefined;
   };
   try {
     // The worker process can finish before the supervisor stores the child pid.
@@ -4945,10 +4953,9 @@ test("a hard kill during a worker turn resumes with every edit and the local com
       const running = await readLoop(runsRoot, prepared.id, 1);
       return mark !== undefined && Number.isInteger(running?.pid) ? mark : undefined;
     }, 30_000);
-    const pids = started();
-    kill(pids);
+    kill();
     await within(supervisor, 10_000, "the killed supervisor");
-    await pollUntil(() => !pids.some(pidAlive) || undefined, 10_000);
+    await pollUntil(allEnded, 10_000);
 
     const workTree = join(prepared.workTreeRoot, "issue-1");
     const read = async () => ({

@@ -34,15 +34,16 @@ The transcript was stale during a worker turn. The headless run wrote it at the 
 2. **Prove the interrupted turn at reconciliation.** The proof reads the checkpoint and the supplied transcript, and it adds no checkpoint field. The attempt records no exit code. The recorded process is gone, and a reused pid with another start time counts as gone. The transcript names the recorded work tree, and it holds one segment for each attempt. The last segment ends with a `run_worker` action that no worker result and no later action follow.
 3. **Refuse a malformed transcript.** The proof fails on an `error` value that is not a string or null. It fails on a recorded worker or reviewer head that is present and is not a full SHA. It fails on a `run_worker` action that the action validator refuses. An absent head is allowed.
 4. **Keep the recorded history.** The head equals or descends from the recorded base commit and from the last head that the loop recorded. A pull request item uses its recorded pull request head as the base. The work tree identity and branch checks do not change. A missing, unreadable, or failed value proves nothing.
-5. **Resume the proven work.** A proven loop resumes with staged, unstaged, and untracked edits, an unfinished merge, and local commits. Its open pull request head and its remote head can trail the local head. A loop with a recorded pull request takes this relaxation for that pull request only. A pull request item in a work mode accepts a moved head between the recorded head and the local head. A diverged head, a closed or merged pull request, a fork, and another base branch keep their results.
+5. **Resume the proven work.** A proven loop resumes with staged, unstaged, and untracked edits, an unfinished merge, and local commits. Its open pull request head and its remote head can trail the local head. When the loop records a pull request, declared or undeclared, another open number makes the turn unproven for the whole reconciliation. A clean tree then keeps its earlier result, and a dirty tree stops. A pull request item in a work mode accepts a moved head between the recorded head and the local head. A diverged head, a closed or merged pull request, a fork, and another base branch keep their results.
 6. **Read the status before a proven resume.** Each proven resume needs a successful `git status --untracked-files=all` read. A failed or timed-out read is `needs-owner`.
 7. **Keep the other rules.** A `review-only` item and a foreign item are unproven, and a loop with another kept-edits record is outside this rule. A killed attempt with no proof and a dirty work tree is `needs-owner` when the transcript is supplied. A call with no transcript keeps its earlier result.
 8. **Tell the worker, and check the claim.** Each proven resume passes one `--worker-note` about the interrupted turn, even with a clean work tree. The claim check of ADR 0299 decision 6 applies before the launch and before the spawn. The continuation keeps the recorded pid, so a stop before the next child keeps the proof.
 9. **Check the held session before the attempt.** A hard kill can leave the agent CLI alive. The child of a resumed attempt refuses that session, ends the loop as `failed`, and releases the claim. The supervisor therefore runs the same check on the transcript roles first. A live holder, or a check that cannot run, is `needs-owner`, and no attempt is spent. The child keeps its own guard.
 10. **Change no local Git state.** Reconciliation still fetches into the remote-tracking ref. It changes no local branch, index, or work tree file, and it pushes nothing. A resume with nothing to change writes no store record.
-11. **Render the manual step.** One function of the reason and the loop checkpoint gives the step, and each view calls it when it renders. A decision stores no step, so a decision of an earlier version shows one too. It covers each reason of reconciliation, work tree verification, the claim checks, and the held-session stop. The `reason` text of an earlier rule does not change. The new last-head reason names the commit.
-12. **Recommend `abandon` where `resume` cannot pass.** The step names that fact. A fork, a second open pull request, and a claim that this batch does not hold are such stops.
-13. **Bound and redact the notification.** Each step and the notification reason pass the redaction of stored and shown text. The reason and the step are shortened inside the 500-character bound, so the answer command stays whole.
+11. **Render the decision step.** One function of the reason, the loop checkpoint, and the decision evidence gives the step. Each view calls it when it renders, so a decision stores no step and an earlier decision shows one too. It covers each reason of reconciliation, work tree verification, the claim checks, and the held-session stop. The `reason` text of an earlier rule does not change, and the new last-head reason names the commit. An earlier stored decision keeps `recommended: resume` in its file, each view renders the derived recommendation, and `batch answer` accepts each listed option.
+12. **State the target, not a script.** A step names the state that `resume` needs, with the path, branch, commit, or pull request number. It holds a command only when that command cannot lose work: a status read, a GitHub read, or a pull request head fetch. No step rewrites a shared branch. A claim read error keeps `resume`, and the decision evidence tells it from a missing claim.
+13. **Recommend `abandon` where `resume` cannot pass.** The step names that fact. A moved pull item head, a fork, a second open pull request, and a claim that this batch does not hold are such stops. So is an absent branch beside a closed or fork pull request.
+14. **Bound and redact the notification.** Each step and the notification reason pass the redaction of stored and shown text. The answer command stays whole inside the 500-character bound. The head, the option list, the reason, and the step are shortened around it. The head and the option list stay whole while the reason and the step have room for 80 characters.
 
 ## Consequences
 
@@ -51,11 +52,13 @@ The transcript was stale during a worker turn. The headless run wrote it at the 
 - The task issue read runs between the worker turn and its `result` event. No other role ran by then, so an edit in that window is an edit of that worker turn.
 - A disk that fails a boundary write is a limit. The disk then keeps the earlier state, and a kill in a later turn can read as a killed worker turn.
 - The held-session check reads only Claude session ids from command lines, as ADR 0032 does. Another live agent process can still write the work tree. This change adds no other process scan.
-- A host whose process table cannot be read stops each proven resume of a loop with a Claude role.
+- Only a loop whose transcript holds a Claude session id reads the process table. An unreadable table then stops its proven resume.
 - A second kill before the resumed attempt starts a worker turn keeps the `needs-owner` result. The edits stay in the work tree.
 - A kill before the checkpoint holds the pid, or before the first write of the attempt, proves nothing.
-- A notification can show a shortened reason or step. `batch status` holds both in full.
-- The checkpoint does not hold every GitHub state. A step for such a state names `abandon` as its fallback.
+- A notification can show shortened text. `batch status` holds the reason and the step in full.
+- A step is not a full Git tutorial, and a reason of another source has no step.
+- The checkpoint does not hold every GitHub state. A step states the target, and some steps name `abandon` as the fallback.
+- A 128-character batch id with the longest item key gives a decision file that the store cannot write. That limit is earlier than this change.
 
 ## Alternatives
 
@@ -68,6 +71,7 @@ The transcript was stale during a worker turn. The headless run wrote it at the 
 7. **Recommend `abandon` for a missing or changed work tree.** Not taken. The owner can restore the work tree, and then `resume` works.
 8. **Let the child guard alone refuse a held session.** Not taken. That refusal releases the claim, so no later `resume` can retry the loop.
 9. **Continue after an unreadable process table.** Not taken. The child can then read the table, refuse the session, and end the loop.
+10. **Give a Git script in each step.** Not taken. A script can lose work, or fail from a state that gives the same reason.
 
 ## Authors
 
@@ -86,7 +90,7 @@ Andro Marces
   - Continuation, claim check, and held-session stop: `continueLoop` in `src/batch/supervisor.mjs`
   - Boundary writes: `writeAtWorkerBoundary` in `src/lib/transcript.mjs` and `onWorkerBoundary` in `src/runtime.mjs`
   - Worker note: `INTERRUPTED_TURN_RULE` in `src/batch/worker.mjs`
-  - Manual step and recommendation: `resumeAdviceOf` in `src/batch/decisions.mjs`
+  - Decision step, recommendation, and notification text: `resumeAdviceOf` and `decisionNoticeText` in `src/batch/decisions.mjs`
 - Docs: `docs/reference/batch.md`, `docs/orchestrator/batch-runs.md`, and `docs/reference/usage.md`
-- Tests: `tests/batch/reconcile.test.mjs`, `tests/batch/reconcile.steps.test.mjs`, `tests/batch/supervisor.recovery.test.mjs`, `tests/batch/decisions.test.mjs`, `tests/runtime.declare-pr.test.mjs`, and `tests/cli.session-persist.test.mjs`
+- Tests: `tests/batch/reconcile.test.mjs`, `tests/batch/supervisor.recovery.test.mjs`, `tests/batch/supervisor.outcomes.test.mjs`, `tests/batch/decisions.test.mjs`, `tests/batch/status.test.mjs`, `tests/runtime.declare-pr.test.mjs`, and `tests/cli.session-persist.test.mjs`
 - [ADR Index](README.md)
