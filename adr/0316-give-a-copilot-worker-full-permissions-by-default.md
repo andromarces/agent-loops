@@ -167,6 +167,18 @@ Environment: Microsoft Windows NT 10.0.26320.0 (26H2, build 26320.10270, x64), N
 
 In all three runs, `session.permissions_changed` showed `allowAllPermissions: true`, every failed subagent call returned `Tool '<name>' does not exist.`, and `subagent.selected` exposed only `read_file`, `grep_search`, `file_search` for `search-subagent`. On Copilot CLI `1.0.130-9`, `search-subagent` holds no shell tool and no web tool, so it cannot run a shell command or fetch a web page under either flag, and the inheritance of the `shell` deny rule and of the tool exclusions is not observable there (not proven).
 
+### macOS `role dispatch` probes (2026-12-27)
+
+- Host: macOS 27.4 (build `26D5036l`), Node `v27.0.0-alpha.0.5.0`, GitHub Copilot CLI `1.0.130-9`.
+- Product: commit `cdb85944a496f7606ba946d148e3fc5f320ad830`, clean work tree.
+- Fixture: a disposable repository and a local bare remote, outside every Git work tree. Each run used its own clone and branch. The `node --test` file writes a marker with its process id and a high-resolution time. Each prompt named only the task.
+- Run flags: `--role worker --worker copilot --worker-model auto --reviewer claude --mode work-first --max-steps 2 --report-format json --timeout 420`, with a fresh `--parent-session` for each run.
+- Child environment: `COPILOT_ALLOW_ALL`, `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, and `GITHUB_MCP_PAT` unset. `AGENT_LOOP_SPAWNED_RUN`, `AGENT_LOOP_CANCEL_FILE`, `AGENT_LOOP_INHERITED_TMPDIR`, `AGENT_LOOP_TEST_SLOT_LOG`, and `AGENT_LOOP_TEST_SLOT_HELD` unset. The runs root and the session records root pointed at new folders.
+- Default run: passed, with exit 0, `status: "ok"`, and no `shellDenied` field. In the events, `node --test` (through `test-slot`), the commit, and `git push -u origin probe-alpha` each ended with exit code 0. The marker existed, and `git ls-remote` showed commit `0a9b7849bebfb41ddd3db565bbcb6bcaef708cca` on `refs/heads/probe-alpha`.
+- `--worker-no-shell` run: passed, with exit 0, `status: "ok"`, and `"shellDenied": true`. Both `bash` calls failed with error code `denied` under the rule `shell`. The events hold no subagent event. The marker and the requested result file stayed absent.
+- Tool lists: both runs used model `gpt-6.1-terra` (`session.tool_baseline`). The `--worker-no-shell` run listed none of the 6 names in `COPILOT_NO_SHELL_EXCLUDED_TOOLS`.
+- Control: the default run listed `extensions_manage`, `extensions_reload`, `dynamic_workflows_manage`, and `run_dynamic_workflow`. The `--worker-no-shell` list equals that list without those 4 names. `lsp` and `computer-use-exec_js` were absent from both lists, so these runs prove nothing about their exclusion.
+
 ## Security effect
 
 - An unattended Copilot worker runs with no approval: any command, any path, and any URL. Any deny rule (including `--worker-no-shell`, `--worker-no-browser`, or an operator-configured deny rule), organization policy, or managed policy still overrides `--allow-all`.
