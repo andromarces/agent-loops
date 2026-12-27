@@ -266,7 +266,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0342 — [Leave the current directory out of Windows program lookup](0342-leave-the-current-directory-out-of-windows-program-lookup.md) — accepted
 - 0343 — [Keep the session when the bound-started call sends no prompt](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) — accepted
 - 0345 — [Skip a pending transcript rename after the forced write](0345-skip-a-pending-transcript-rename-after-the-forced-write.md) — accepted
-- 0347 — [Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md) — accepted
+- 0347 — [Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md) — partially-superseded — Partially superseded by [ADR 0374](0374-drop-powershell-expressions-and-spaced-user-names-from-the-slot-holder-text.md).
 - 0349 — [Find the package store from the Git work tree root](0349-find-the-package-store-from-the-git-work-tree-root.md) — accepted
 - 0350 — [Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md) — accepted
 - 0352 — [End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) — partially-superseded — Partially superseded by [ADR 0366](0366-handle-ctrl-break-and-console-close-in-batch-commands.md). Partially superseded by [ADR 0367](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md).
@@ -280,4 +280,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0370 — [Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) — partially-superseded — Partially superseded by [ADR 0371](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md). Partially superseded by [ADR 0379](0379-shorten-batch-decision-temp-names.md).
 - 0371 — [Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) — accepted
 - 0372 — [Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md) — accepted
+- 0374 — [Drop PowerShell expressions and spaced user names from the slot holder text](0374-drop-powershell-expressions-and-spaced-user-names-from-the-slot-holder-text.md) — accepted
 - 0379 — [Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md) — accepted
