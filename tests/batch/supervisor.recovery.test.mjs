@@ -8078,6 +8078,66 @@ test("a pending live stop records the accounted worker refusal", async () => {
   }
 });
 
+// Requirement: a pending live stop records an accounted worker rate limit for a later item (ADR 0380).
+// Usefulness: a control settles the loop before the continuation path that records the limit. Not redundant: the refusal case takes another branch.
+test("a pending live stop records the accounted worker rate limit", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    loops: 1,
+    maxSteps: 5,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    steps: 1,
+    workerRateLimitedResetAt: "2099-01-01T00:00:00.000Z",
+    abort: "worker rate limited",
+    hold: true,
+  });
+  const second = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    },
+  });
+  try {
+    await waitForLaunch(first);
+    requestReadHook.current = async () => {
+      requestReadHook.current = null;
+      await requestControl(prepared, runsRoot, {
+        kind: "stop",
+        reason: "probe",
+        keepClaim: true,
+      });
+    };
+    first.pending[0].resolve({ exitCode: 1 });
+    const { summary } = await run;
+    expect(summary.loops.find((loop) => loop.issue === 1)).toMatchObject({ status: "stopped" });
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect((await readManifest(runsRoot, prepared.id)).rateLimitedWorkerModels).toEqual([
+      { model: "p/m1", resetAt: "2099-01-01T00:00:00.000Z" },
+    ]);
+  } finally {
+    requestReadHook.current = null;
+    for (const gate of first.pending) gate.resolve({ exitCode: 1 });
+    await run.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
 // Requirement: an interrupted live finish records an accounted worker refusal.
 // Usefulness: a later resume sees the refused model. Not redundant: the interrupted early return skips the normal record.
 test("an interrupted live finish records the accounted worker refusal", async () => {

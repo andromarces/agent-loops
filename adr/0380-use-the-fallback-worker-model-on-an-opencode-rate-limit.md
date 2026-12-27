@@ -68,6 +68,7 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule.
    A refused primary with no usable fallback skips the item, also when it is rate limited.
 
+   A live settlement stores the entry before a stop, a task replacement, or an exhausted step budget.
    A resume in a new process reads the stored entry.
    An unchanged entry writes nothing, and the later reset time wins for one model.
    A malformed entry is ignored with a warning.

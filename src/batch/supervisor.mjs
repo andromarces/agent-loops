@@ -550,18 +550,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (transcriptSegmentCount(data) !== loop?.attempts) return null;
     return { refusedWorkerModel, configuredModel: configuredWorkerModelFromData(data) };
   };
-  // Records an accounted worker refusal before a live settlement returns (ADR 0381).
-  const recordLiveWorkerRefusal = async (loop, transcript, steps) => {
-    if (loop === null || transcript === null) return;
-    const accounted = accountedWorkerRefusal(loop, transcript.ok ? transcript.data : null, steps);
-    if (accounted === null) return;
-    await recordWorkerModelRefusal(accounted.configuredModel);
-  };
   const recordWorkerRateLimit = async (model, resetAt) => {
     const updated = await updateManifestReturning(runsRoot, id, (value) =>
       applyWorkerRateLimit(value, model, resetAt, workerKind),
     );
     manifest = updated.manifest;
+  };
+  // Records an accounted worker refusal (ADR 0381) or rate limit (ADR 0380) before a live
+  // settlement returns.
+  const recordLiveWorkerModelStop = async (loop, transcript, steps) => {
+    if (loop === null || transcript === null) return;
+    const data = transcript.ok ? transcript.data : null;
+    const accounted = accountedWorkerRefusal(loop, data, steps);
+    if (accounted !== null) {
+      await recordWorkerModelRefusal(accounted.configuredModel);
+      return;
+    }
+    const resetAt = workerRateLimitedResetAtFromData(data);
+    if (resetAt === null || !steps.ok || transcriptSegmentCount(data) !== loop.attempts) return;
+    await recordWorkerRateLimit(configuredWorkerModelFromData(data), resetAt);
   };
   const workerFallbackFor = (sourceModel) => usableWorkerFallback(sourceModel);
   // The live finish and the resumed path share this helper for the no-route stop.
@@ -1957,7 +1964,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
     const stepsUsed = steps.ok ? steps.steps : loop.stepsUsed;
     const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
-    await recordLiveWorkerRefusal(loop, transcript, steps);
+    await recordLiveWorkerModelStop(loop, transcript, steps);
     let declared = { declaredPr: loop.pr, prUndeclared: loop.prUndeclared ?? null };
     try {
       declared = pullRequestOf(loop, transcript);
@@ -2164,7 +2171,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                   attempts: loop.attempts,
                 });
           const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
-          await recordLiveWorkerRefusal(loop, transcript, steps);
+          await recordLiveWorkerModelStop(loop, transcript, steps);
           // Each branch records the pull request of the ended attempt.
           const ended = loop === null ? {} : endedPullRequest(loop, transcript);
           const remainingSteps = Math.max(0, prepared.maxSteps - stepsUsed);
