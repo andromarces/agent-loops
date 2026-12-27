@@ -50,7 +50,7 @@ const SHELL_IN_TEXT = new RegExp(
   "gi",
 );
 // These before a shell name count only in the extended read.
-const SHELL_START_EXTRA = new Set(["`", "<", ">", ")", "{", "=", "}"]);
+const SHELL_START_EXTRA = new Set(["`", "<", ">", ")", "{", "="]);
 // The next word of a shell text, quoted parts included. An operator or a lone quote is its own word.
 const WORD = /\s*((?:"[^"]*"|'[^']*'|[^\s"';&|<>()]+)+|\S)/gy;
 // A word in quotes or in escaped quotes. The second group is its text.
@@ -59,7 +59,7 @@ const SPACE = /\s+/y;
 const SET_PREFIX = /(?:^|[\s&|()@"'])set\s+$/i;
 const PREFIX_CHARS = 200;
 // What can follow the quote that closes a script, a value, and a `set "NAME=value"`.
-const SCRIPT_CLOSED = /^(?:$|[\s;&|<>)`{}])/;
+const SCRIPT_CLOSED = /^(?:$|[\s;&|<>)])/;
 const CLOSED = /^(?:$|[\s;&|<>)]|["'](?=$|[\s;&|<>)]))/;
 const SET_CLOSED = /^["']?[^\S\r\n]*(?:$|[&|)\r\n])/;
 
