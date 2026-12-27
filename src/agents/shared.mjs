@@ -3,7 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { execFailureCause } from "../lib/exec.mjs";
 import { oneLine } from "../lib/error-message.mjs";
-import { redactEnvSecrets } from "../lib/redact.mjs";
+import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import { hasExactReportRecordAttempt, hasReportRecordAttempt } from "../lib/report-record.mjs";
 
 // A model id has no whitespace or control character, so a sentence or a blank is not one.
@@ -402,16 +402,16 @@ export function cleanTerminalText(text, roots) {
 const DETAIL_GAP = " ... ";
 
 /**
- * Builds the stderr detail after redaction and path replacement. Cleans the complete raw stderr
- * first, drops matching lines, flattens to one line, then bounds long text to its start and end.
- * Long text keeps its start and end with ` ... ` within `DETAIL_LIMIT` characters.
+ * Builds the stderr detail after secret and download-token redaction, then path replacement.
+ * Cleans the complete raw stderr first, drops matching lines, and flattens to one line.
+ * Long text keeps its start and end with a space, three dots, and a space within `DETAIL_LIMIT` characters.
  * @param {unknown} stderr raw stderr text
  * @param {string[]} roots local roots that can hold a space
  * @param {(line: string) => boolean} [dropLine] true for a line to drop
  */
 export function stderrDetail(stderr, roots, dropLine = () => false) {
   const raw = typeof stderr === "string" ? stderr : "";
-  const cleaned = cleanTerminalText(raw, roots);
+  const cleaned = cleanTerminalText(redactTokenUrls(redactEnvSecrets(raw)), roots);
   const lines = cleaned.split(/\r?\n/).filter((line) => !dropLine(line));
   const flat = oneLine(lines.join("\n"));
   if (flat.length <= DETAIL_LIMIT) {
@@ -419,12 +419,14 @@ export function stderrDetail(stderr, roots, dropLine = () => false) {
   }
   const room = DETAIL_LIMIT - DETAIL_GAP.length;
   const head = Math.ceil(room / 2);
-  return `${flat.slice(0, head)}${DETAIL_GAP}${flat.slice(-(room - head))}`;
+  const tail = room - head;
+  return `${flat.slice(0, head).toWellFormed()}${DETAIL_GAP}${flat.slice(-tail).toWellFormed()}`;
 }
 
 /**
  * Flattens `text` to one line and keeps at most `limit` characters, the ellipsis included, so the
  * result never exceeds the limit. A limit below the ellipsis length keeps a prefix of the ellipsis.
+ * Each cut slice is converted with `toWellFormed`, so no lone surrogate remains.
  */
 export function boundedDetail(text, limit) {
   const flat = oneLine(text);
@@ -437,14 +439,13 @@ export function boundedDetail(text, limit) {
   if (limit < 3) {
     return "...".slice(0, limit);
   }
-  return `${flat.slice(0, limit - 3)}...`;
+  return `${flat.slice(0, limit - 3).toWellFormed()}...`;
 }
 
 /**
- * Builds the message for an ordinary failed turn: the exit cause when the process was killed,
- * timed out, or did not start. A start failure with no exit code reports the cause alone; any
- * other failure reports the exit code and `detail`. `detail` falls back to `noDetail` when empty,
- * and `note` follows the detail unbounded.
+ * Builds the message for a failed turn: the cause that `execFailureCause` names, else the exit
+ * code and `detail`. `detail` falls back to `noDetail` when empty, and `note` follows the detail
+ * unbounded.
  * @param {object} failure
  * @param {string} failure.agent display name of the adapter, for example `codex`
  * @param {unknown} failure.err the error `exec` threw

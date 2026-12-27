@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runClaude } from "../../src/agents/claude.mjs";
 import { exec, ExecError } from "../../src/lib/exec.mjs";
+import { redactJsonReplacer } from "../../src/lib/redact.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { runChild } from "../../src/child-turn.mjs";
 import { cleanRepoGit } from "../git-helpers.mjs";
@@ -2145,4 +2146,78 @@ test("claude keeps the capacity mark on a bounded ExecError", async () => {
   expect(caught.message.length).toBeLessThan(700);
   expect(caught.stdout).toBe(stdout);
   expect(caught.stderr).toBe("stderr note");
+});
+const DOWNLOAD_TOKEN = "SYNTHETIC-DOWNLOAD-TOKEN-2714";
+const downloadUrl = (separator) =>
+  `https://raw.githubusercontent.com/acme/repo/main/${"p".repeat(300)}/file.txt?a=1${separator}token=${DOWNLOAD_TOKEN}`;
+const structuredDownloadUrl = (separator) =>
+  `https://raw.githubusercontent.com/acme/repo/main?a=1${separator}token=${DOWNLOAD_TOKEN}&file:///home/user/project/secret.txt`;
+
+// Usefulness: verifies download-token redaction happens before the stderr cut, which plain secret tests cannot show.
+test.each([
+  ["raw ampersand", "&"],
+  ["JSON-escaped separator", "\\u0026"],
+])("claude redacts a download token at the kept stderr end for %s", async (_name, separator) => {
+  const stderr = `${"w".repeat(320)} ${downloadUrl(separator)}`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+
+  expect(caught.message).not.toContain("SYNTHETIC-DOWNLOAD");
+  expect(caught.message).not.toContain("TOKEN-2714");
+  expect(caught.message).toContain("[redacted:token]");
+});
+
+// Usefulness: verifies a structured field near the cut masks its download token before path replacement and cut.
+test.each([
+  ["raw ampersand", "&", 417],
+  ["JSON-escaped separator", "\\u0026", 412],
+])(
+  "claude masks a download token in a structured field near the cut for %s",
+  async (_name, separator, prefixLength) => {
+    const stdout = boundedClaudeStdout([
+      {
+        type: "result",
+        is_error: true,
+        session_id: "s-bounded",
+        result: `${"z".repeat(prefixLength)} ${structuredDownloadUrl(separator)}`,
+      },
+    ]);
+
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+    const serialized = JSON.stringify(
+      { status: "error", error: caught.message },
+      redactJsonReplacer,
+    );
+
+    expect(caught.message).toContain("raw.githubusercontent.com");
+    expect(caught.message).toContain("[redacted:token]");
+    expect(caught.message).toContain("[path]");
+    expect(caught.message).not.toContain("SYNTHETIC-DOWNLOAD");
+    expect(serialized).not.toContain("SYNTHETIC-DOWNLOAD");
+    expect(serialized).not.toContain("TOKEN-2714");
+  },
+);
+
+// Usefulness: verifies a surrogate pair split at the head stderr cut becomes well formed within the limit.
+test("claude keeps stderr well formed when the head cut splits a surrogate pair", async () => {
+  const stderr = `${"a".repeat(247)}😀${"b".repeat(300)}`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail.isWellFormed()).toBe(true);
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message.isWellFormed()).toBe(true);
+});
+
+// Usefulness: verifies a surrogate pair split at the tail stderr cut becomes well formed within the limit.
+test("claude keeps stderr well formed when the tail cut splits a surrogate pair", async () => {
+  const stderr = `${"a".repeat(300)}😀${"b".repeat(246)}`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail.isWellFormed()).toBe(true);
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message.isWellFormed()).toBe(true);
 });

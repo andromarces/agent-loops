@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { isJsonObject, parseJson, tryParseJson } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import {
   asSessionId,
   boundedDetail,
@@ -83,7 +84,12 @@ function failureMessage(err, timeout, cwd) {
   const shortError =
     isJsonObject(terminal) && isNonEmptyString(terminal.short_error) ? terminal.short_error : "";
   const cleanField = (text) =>
-    text ? boundedDetail(cleanTerminalText(text, roots), DETAIL_LIMIT) : "";
+    text
+      ? boundedDetail(
+          cleanTerminalText(redactTokenUrls(redactEnvSecrets(text)), roots),
+          DETAIL_LIMIT,
+        )
+      : "";
   const detail =
     cleanField(shortError) ||
     cleanField(resultErrorField(err?.stdout)) ||

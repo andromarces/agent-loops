@@ -12,6 +12,7 @@ import {
 import { exec } from "../lib/exec.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
   asSessionId,
@@ -147,7 +148,12 @@ function failureMessage(err, timeout, cwd) {
   const roots = claudeRoots(cwd);
   const fields = resultErrorFields(terminalResultEvent(err?.stdout));
   const cleanField = (text) =>
-    text ? boundedDetail(cleanTerminalText(text, roots), DETAIL_LIMIT) : "";
+    text
+      ? boundedDetail(
+          cleanTerminalText(redactTokenUrls(redactEnvSecrets(text)), roots),
+          DETAIL_LIMIT,
+        )
+      : "";
   const detail =
     cleanField(fields.result) ||
     cleanField(fields.errors) ||
