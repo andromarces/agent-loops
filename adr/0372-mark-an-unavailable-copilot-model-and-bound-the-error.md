@@ -1,0 +1,58 @@
+# 0372. Mark an unavailable Copilot model and bound the failed turn error
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
+The replaced part is decision 1 and its consequence that name only Codex and OpenCode as adapters that set `refusedModel`.
+Every other decision, consequence, and alternative of ADR 0274 stays in force.
+
+## Date
+
+2026-12-27
+
+## Context
+
+A Copilot worker turn failed when its configured default model was not available to the account (issue #2688).
+The adapter set no `refusedModel`, so a parent could not select a fallback model without reading the error text.
+The adapter also rethrew the `exec` error unchanged, so `error` held the full event stream.
+
+The stream included local paths and the installed skill list.
+A parent agent paid for that text, and a report could publish it.
+
+## Decision
+
+1. **Read the Copilot terminal failure from the last `session.error` event.** The Copilot adapter parses failed-turn output lines and reads the last `session.error` event.
+2. **Mark the unavailable-model refusal.** When the terminal `session.error` message matches `Execution failed: Model "<model>" is not available.`, the adapter sets `refusedModel` to that model id.
+   The match is anchored to the whole message and runs through `markModelRefusal`.
+   A timeout, cancel, signal, or non-matching terminal error sets no `refusedModel`.
+3. **Bound the failed Copilot error.** For an `ExecError`, the adapter replaces the message with the exit cause or exit code plus the bounded terminal error message.
+   The message includes stdout and stderr byte counts and no event stream content.
+   A failure with no terminal `session.error` names the exit code and reports no stream text.
+4. **Report the capability.** `AGENT_KINDS.copilot.reportsRefusedModel` is `true`.
+
+## Consequences
+
+- A Copilot model refusal carries `refusedModel` and charges no step on the first turn of the role, under the existing runtime rules.
+- A failed Copilot turn no longer carries the event stream, skill list, or local path from that stream in `error`.
+- Capacity marking and saved-session rules for failed Copilot turns keep their current behavior.
+
+## Alternatives
+
+1. **Keep `reportsRefusedModel` false and document the gap.** Not taken. The live probe showed a structured terminal event that names the model.
+2. **Match refusal text anywhere in stdout.** Not taken. A model answer or tool result could carry the same words.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2688: Mark an unavailable Copilot model and keep the event stream out of the error](https://github.com/andromarces/agent-loops/issues/2688)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
+- [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md)
+- [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md)
+- [ADR Index](README.md)

@@ -2106,3 +2106,221 @@ test("copilot leaves contextTokens unset", async () => {
 
   expect(state.contextTokens).toBeUndefined();
 });
+
+// Usefulness: verifies a terminal session.error that names an unavailable model sets refusedModel
+// and bounds the error so the event stream does not leak.
+test("copilot sets refusedModel for an unavailable model and bounds the error", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = [
+    JSON.stringify({
+      type: "session.start",
+      data: {
+        sessionId: "copilot-sess-1",
+        context: { cwd: "/private/tmp/probe", gitRoot: "/private/tmp/probe" },
+        selectedModel: "no-such-model-xyz-999",
+      },
+    }),
+    JSON.stringify({ type: "session.skills_loaded", data: { skills: ["secret-skill-name"] } }),
+    JSON.stringify({
+      type: "session.error",
+      data: {
+        errorType: "query",
+        message: 'Execution failed: Model "no-such-model-xyz-999" is not available.',
+      },
+    }),
+    JSON.stringify({ type: "result", sessionId: "copilot-sess-1", exitCode: 1 }),
+  ].join("\n");
+  const err = new ExecError("copilot exited with code 1.\n\n" + stdout, {
+    command: "copilot",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+
+  const state = { kind: "copilot", sessionId: null, model: "no-such-model-xyz-999", effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught).toBe(err);
+  expect(caught.refusedModel).toBe("no-such-model-xyz-999");
+  expect(caught.message).toContain(
+    'Execution failed: Model "no-such-model-xyz-999" is not available.',
+  );
+  expect(caught.message).toContain("stdout bytes");
+  expect(caught.message).not.toContain("secret-skill-name");
+  expect(caught.message).not.toContain("session.start");
+  expect(caught.message).not.toContain("/private/tmp/probe");
+});
+
+// Usefulness: verifies refusal-shaped text outside a terminal session.error does not set refusedModel.
+test("copilot does not mark refusal text in assistant content or tool output", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = [
+    JSON.stringify({
+      type: "assistant.message",
+      data: { content: 'Execution failed: Model "gpt-6.1" is not available.' },
+    }),
+    JSON.stringify({
+      type: "session.error",
+      data: { errorType: "query", message: "other failure" },
+    }),
+    JSON.stringify({ type: "result", sessionId: "copilot-sess-1", exitCode: 1 }),
+  ].join("\n");
+  const err = new ExecError("copilot exited with code 1.", {
+    command: "copilot",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(caught.refusedModel).toBeUndefined();
+  expect(caught.message).toContain("other failure");
+  expect(caught.message).not.toContain("assistant.message");
+});
+
+// Usefulness: verifies an earlier refusal followed by another terminal cause is not marked.
+test("copilot does not mark an earlier refusal when a later terminal error differs", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = [
+    JSON.stringify({
+      type: "session.error",
+      data: { message: 'Execution failed: Model "no-such-model-xyz-999" is not available.' },
+    }),
+    JSON.stringify({ type: "session.error", data: { message: "network timeout" } }),
+    JSON.stringify({ type: "result", sessionId: "copilot-sess-1", exitCode: 1 }),
+  ].join("\n");
+  const err = new ExecError("copilot exited with code 1.", {
+    command: "copilot",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(caught.refusedModel).toBeUndefined();
+  expect(caught.message).toContain("network timeout");
+});
+
+// Usefulness: verifies timeout, cancel, and signal do not set refusedModel.
+test("copilot does not mark refusal on timeout, cancel, or signal", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = JSON.stringify({
+    type: "session.error",
+    data: { message: 'Execution failed: Model "no-such-model-xyz-999" is not available.' },
+  });
+  for (const overrides of [
+    { timedOut: true, isCanceled: false, isTerminated: false },
+    { timedOut: false, isCanceled: true, isTerminated: false },
+    { timedOut: false, isCanceled: false, isTerminated: true, signal: "SIGTERM" },
+  ]) {
+    const err = new ExecError("copilot failed", {
+      command: "copilot",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+      ...overrides,
+    });
+    vi.mocked(exec).mockRejectedValueOnce(err);
+    const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+    const caught = await runCopilot(state, "prompt", { cwd: "/dir", timeout: 1000 }).catch(
+      (e) => e,
+    );
+    expect(caught.refusedModel).toBeUndefined();
+  }
+});
+
+// Usefulness: verifies a failure with no terminal session.error reports exit code and no stream text.
+test("copilot reports exit code only when no terminal session.error exists", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const stdout = [
+    JSON.stringify({
+      type: "session.start",
+      data: { sessionId: "s", context: { cwd: "/secret/path" } },
+    }),
+    JSON.stringify({ type: "session.skills_loaded", data: { skills: ["private-skill"] } }),
+  ].join("\n");
+  const err = new ExecError("copilot exited with code 1.\n\n" + stdout, {
+    command: "copilot",
+    exitCode: 1,
+    stdout,
+    stderr: "some stderr",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(caught.refusedModel).toBeUndefined();
+  expect(caught.message).toContain("exited with code 1");
+  expect(caught.message).toContain("no Copilot session.error");
+  expect(caught.message).not.toContain("private-skill");
+  expect(caught.message).not.toContain("/secret/path");
+  expect(caught.message).not.toContain("session.start");
+});
+
+// Usefulness: verifies malformed terminal error data does not throw and does not mark refusal.
+test("copilot ignores malformed session.error data", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  for (const data of [
+    null,
+    "oops",
+    { message: 42 },
+    { message: { text: 'Execution failed: Model "m" is not available.' } },
+  ]) {
+    const stdout = JSON.stringify({ type: "session.error", data });
+    const err = new ExecError("copilot exited with code 1.", {
+      command: "copilot",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+      timedOut: false,
+      isCanceled: false,
+      isTerminated: false,
+    });
+    vi.mocked(exec).mockRejectedValueOnce(err);
+    const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+    const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+    expect(caught.refusedModel).toBeUndefined();
+    expect(caught.message).not.toContain('"type":"session.error"');
+    expect(caught.message).not.toContain("secret");
+  }
+});
+
+// Usefulness: verifies capacity mark and saved-session rules stay unchanged on refusal-shaped failures.
+test("copilot keeps capacity and saved-session behavior when refusal is marked", async () => {
+  const { ExecError } = await vi.importActual("../../src/lib/exec.mjs");
+  const sessionId = "copilot-sess-cap";
+  const stdout = [
+    JSON.stringify({ type: "session.error", data: { statusCode: 529, message: "overloaded" } }),
+    JSON.stringify({ type: "result", sessionId, exitCode: 1 }),
+  ].join("\n");
+  const err = new ExecError("copilot exited with code 1.", {
+    command: "copilot",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+    timedOut: false,
+    isCanceled: false,
+    isTerminated: false,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(err);
+  const state = { kind: "copilot", sessionId: null, model: null, effort: null };
+  const caught = await runCopilot(state, "prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(caught.transient).toBe("capacity");
+  expect(caught.refusedModel).toBeUndefined();
+  expect(state.sessionId).toBe(sessionId);
+});
