@@ -9,11 +9,11 @@ accepted
 This ADR partially supersedes [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md).
 
 - Replaced: decision 6 for a clean worker-refusal fallback resume, including a resume with no kept-edits flag.
-- In force: the rest of decision 6 and every other decision.
+- In force: the rest of decision 6, decision 2, and every other decision.
 
-This ADR also partially supersedes [ADR 0370: Resume a killed loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
+This ADR also partially supersedes [ADR 0370: Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
 
-- Replaced: decision 9 and the matching consequence, limited to interrupted worker turns.
+- Replaced: decision 9 and the matching consequence, limited to the check's scope of a proven interrupted worker turn.
 - In force: decisions 1 to 8, 10 to 14, the other consequences, and the evidence.
 
 ## Date
@@ -47,7 +47,7 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
 
 - A killed orchestrator, reviewer, or worker turn resumes only after the held session ends.
 - A clean worker-refusal fallback cannot resume without the batch claim.
-- The check adds one transcript read on fresh-recovery paths that did not read roles.
+- A claim stop of a worker-refusal resume recommends `abandon`, because no manual step gives the claim back.
 
 ## Alternatives
 
@@ -65,6 +65,6 @@ Andro Marces
 - [ADR 0031: Refuse --continue-from and --resume-interrupted while a live process holds a Claude session](0031-refuse-continue-from-and-resume-interrupted-while-a-live-process-holds-a-claude-session.md)
 - [ADR 0032: Detect a live session holder on interactive init, keep the headless gap](0032-detect-a-live-session-holder-on-interactive-init.md)
 - [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md)
-- [ADR 0370: Resume a killed loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md)
+- [ADR 0370: Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md)
 - Implementation: `heldSessionStop` and `continueLoop` in `src/batch/supervisor.mjs`, `startChild` and `launchWorkTree` in `src/batch/launch.mjs`
 - [ADR Index](README.md)

@@ -5,13 +5,13 @@
 partially-superseded
 
 Partially superseded by [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md). It replaces decision 2's refusal of a dirty work tree without the flag. It also replaces the matching consequence and alternative 2. Only a proven interrupted loop is covered. Such a loop also gets a tag and the claim check on a path that resumed before.
-Partially superseded by [ADR 0371](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md). It requires the claim check for a clean worker-refusal fallback resume, including a resume with no kept-edits flag. Every other part stays in force.
+Partially superseded by [ADR 0371](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md). It requires the claim check for a clean worker-refusal fallback resume, including a resume with no kept-edits flag. Decision 2 and every other decision stay in force, except the parts named above.
 
 ## Superseded by
 
 [adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) partially supersedes this ADR. It resumes a loop without the flag when the transcript proves an interrupted worker turn. Every other decision stays in force.
 
-[adr/0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. It requires the claim check for a clean worker-refusal fallback resume, including a resume with no kept-edits flag. Every other decision stays in force.
+[adr/0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. It requires the claim check for a clean worker-refusal fallback resume, including a resume with no kept-edits flag. Decision 2 and every other decision stay in force, except the parts named above.
 
 ## Supersedes
 
