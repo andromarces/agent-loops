@@ -86,8 +86,6 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
   "RemoteTrigger",
 ];
 
-// Claude Code 2.1.316 writes `api_error_status: 529` on the result event of a provider overload.
-// The `result` text carries an environment suffix, so only the structured status is matched.
 /**
  * Returns the last complete `result` event of a failed turn's stdout, or undefined. A truncated
  * tail loses only the events it cut, so an earlier result stays decisive.
@@ -99,6 +97,8 @@ function terminalResultEvent(stdout) {
     .findLast((event) => event.type === "result");
 }
 
+// Claude Code 2.1.316 writes `api_error_status: 529` on the result event of a provider overload.
+// The `result` text carries an environment suffix, so only the structured status is matched.
 /**
  * Marks a failed turn whose terminal failure is a provider overload. The terminal failure is the
  * last `result` event of the output, so an earlier overload followed by another cause is never
