@@ -20,6 +20,7 @@ import {
   assertResumedSession,
   childRan,
   failureMessage as sharedFailureMessage,
+  redactDetailText,
   stderrDetail,
   structuredDetail,
   recordResolvedModel,
@@ -84,15 +85,20 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
   "RemoteTrigger",
 ];
 
+/** Returns every complete `result` event of a failed turn's stdout, in order. */
+function resultEvents(stdout) {
+  return parseJsonObjects(typeof stdout === "string" ? stdout : "")
+    .filter(isJsonObject)
+    .filter((event) => event.type === "result");
+}
+
 /**
  * Returns the last complete `result` event of a failed turn's stdout, or undefined. A truncated
  * tail loses only the events it cut, so an earlier result stays decisive.
  * @param {unknown} stdout failed turn output, a JSON array or object, possibly truncated
  */
 function terminalResultEvent(stdout) {
-  return parseJsonObjects(stdout ?? "")
-    .filter(isJsonObject)
-    .findLast((event) => event.type === "result");
+  return resultEvents(stdout).at(-1);
 }
 
 // Claude Code 2.1.316 writes `api_error_status: 529` on the result event of a provider overload.
@@ -136,20 +142,38 @@ function claudeRoots(cwd) {
 
 /**
  * Builds the message for a failed turn from the result text, errors entries, stderr detail,
- * error-naming subtype, or fixed text, in that order. Structured text is redacted in serialized and decoded JSON forms, then cleaned and cut at its end.
+ * error-naming subtype, or fixed text, in that order. Source text comes from the redacted
+ * original stream, then a decoded redaction, path replacement, and end cut. The detail is `[*]`
+ * when redaction breaks the result event count.
  * @param {unknown} err the error `exec` threw
  * @param {number | undefined} timeout timeout of the turn
  * @param {string | undefined} cwd role cwd
  */
 function failureMessage(err, timeout, cwd) {
   const roots = claudeRoots(cwd);
-  const fields = resultErrorFields(terminalResultEvent(err?.stdout));
-  const detail =
-    structuredDetail(fields.result, roots) ||
-    structuredDetail(fields.errors, roots) ||
-    stderrDetail(err?.stderr, roots) ||
-    structuredDetail(fields.subtype, roots) ||
-    NO_DETAIL;
+  const stdout = typeof err?.stdout === "string" ? err.stdout : "";
+  const fields = resultErrorFields(terminalResultEvent(stdout));
+  const stderr = stderrDetail(err?.stderr, roots);
+  const redactedResultDetail = (field) => {
+    const redactedStdout = redactDetailText(stdout);
+    if (resultEvents(stdout).length !== resultEvents(redactedStdout).length) {
+      return "[*]";
+    }
+    const redactedEvent = terminalResultEvent(redactedStdout);
+    return structuredDetail(resultErrorFields(redactedEvent)[field], roots);
+  };
+  let detail;
+  if (fields.result) {
+    detail = redactedResultDetail("result");
+  } else if (fields.errors) {
+    detail = redactedResultDetail("errors");
+  } else if (stderr) {
+    detail = stderr;
+  } else if (fields.subtype) {
+    detail = redactedResultDetail("subtype");
+  } else {
+    detail = NO_DETAIL;
+  }
   const stdoutBytes = byteLength(err?.stdout);
   const stderrBytes = byteLength(err?.stderr);
   return sharedFailureMessage({

@@ -10,6 +10,7 @@ import {
   keepFailedSessionId,
   markCapacityFailure,
   markQuotaExhausted,
+  redactDetailText,
   reportText,
   setMainLoopUsage,
   stderrDetail,
@@ -25,12 +26,12 @@ const AGY_ERROR_PREFIX = "AGY_ERROR: ";
 const CAPACITY_SHORT_ERROR = /^(?:[A-Z_]+ )?\(code 529\): /;
 
 /**
- * Returns the payload of the last complete `AGY_ERROR` line, or undefined. A line that does not
- * parse is dropped, and a literal JSON `null` is a payload. A truncated tail keeps an earlier line.
+ * Returns every parsed `AGY_ERROR` payload in order. A malformed line is dropped, and a literal
+ * JSON `null` stays.
  * @param {unknown} stderr the failed turn's stderr text
  */
-function terminalAgyPayload(stderr) {
-  const payloads = String(stderr ?? "")
+function agyErrorPayloads(stderr) {
+  return String(stderr ?? "")
     .split(/\r?\n/)
     .filter((line) => line.startsWith(AGY_ERROR_PREFIX))
     .flatMap((line) => {
@@ -40,7 +41,15 @@ function terminalAgyPayload(stderr) {
       // not parse is dropped, so an earlier capacity line never becomes decisive.
       return payload === null && text.trim() !== "null" ? [] : [payload];
     });
-  return payloads.at(-1);
+}
+
+/**
+ * Returns the payload of the last complete `AGY_ERROR` line, or undefined. A line that does not
+ * parse is dropped, and a literal JSON `null` is a payload. A truncated tail keeps an earlier line.
+ * @param {unknown} stderr the failed turn's stderr text
+ */
+function terminalAgyPayload(stderr) {
+  return agyErrorPayloads(stderr).at(-1);
 }
 
 /**
@@ -70,21 +79,46 @@ function resultErrorField(stdout) {
 
 /**
  * Builds the message for a failed turn from `short_error`, the stdout `error` field, the stderr
- * detail, or fixed text, in that order. Structured text is redacted in serialized and decoded JSON forms, then cleaned and cut at its end.
+ * detail, or fixed text, in that order. Source text comes from the redacted original stream, then
+ * a decoded redaction, path replacement, and end cut. The detail is `[*]` when redaction breaks
+ * the parsed source.
  * @param {unknown} err the error `exec` threw
  * @param {number | undefined} timeout timeout of the turn
  * @param {string | undefined} cwd role cwd
  */
 function failureMessage(err, timeout, cwd) {
   const roots = [cwd, homedir()].filter((root) => typeof root === "string" && root !== "");
-  const terminal = terminalAgyPayload(err?.stderr);
+  const stderr = typeof err?.stderr === "string" ? err.stderr : "";
+  const stdout = typeof err?.stdout === "string" ? err.stdout : "";
+  const terminal = terminalAgyPayload(stderr);
   const shortError =
     isJsonObject(terminal) && isNonEmptyString(terminal.short_error) ? terminal.short_error : "";
-  const detail =
-    structuredDetail(shortError, roots) ||
-    structuredDetail(resultErrorField(err?.stdout), roots) ||
-    stderrDetail(err?.stderr, roots, (line) => AGY_ERROR_LINE.test(line)) ||
-    NO_DETAIL;
+  const stdoutError = resultErrorField(stdout);
+  let detail;
+  if (shortError) {
+    const redactedStderr = redactDetailText(stderr);
+    if (agyErrorPayloads(stderr).length !== agyErrorPayloads(redactedStderr).length) {
+      detail = "[*]";
+    } else {
+      const redactedTerminal = terminalAgyPayload(redactedStderr);
+      const redactedShortError =
+        isJsonObject(redactedTerminal) && isNonEmptyString(redactedTerminal.short_error)
+          ? redactedTerminal.short_error
+          : "";
+      detail = structuredDetail(redactedShortError, roots);
+    }
+  } else if (stdoutError) {
+    const redactedStdout = redactDetailText(stdout);
+    const originalParses = isJsonObject(tryParseJson(stdout));
+    const redactedParses = isJsonObject(tryParseJson(redactedStdout));
+    if (originalParses !== redactedParses) {
+      detail = "[*]";
+    } else {
+      detail = structuredDetail(resultErrorField(redactedStdout), roots);
+    }
+  } else {
+    detail = stderrDetail(stderr, roots, (line) => AGY_ERROR_LINE.test(line)) || NO_DETAIL;
+  }
   const stdoutBytes = byteLength(err?.stdout);
   const stderrBytes = byteLength(err?.stderr);
   return sharedFailureMessage({

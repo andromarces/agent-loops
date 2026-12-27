@@ -967,7 +967,7 @@ test("agy keeps stderr well formed when the tail cut splits a surrogate pair", a
   expect(detail.length).toBeLessThanOrEqual(500);
   expect(caught.message.isWellFormed()).toBe(true);
 });
-// Usefulness: verifies Antigravity serialized short_error and error fields redact literal backslash-n secrets before decode.
+// Usefulness: verifies Antigravity JSON-text fields redact literal backslash-n secrets before parsing.
 test.each([
   [
     "short_error",
@@ -988,7 +988,7 @@ test.each([
       stderr: "",
     }),
   ],
-])("agy redacts a serialized literal backslash-n secret in %s", async (_name, makeFailure) => {
+])("agy redacts a JSON-text literal backslash-n secret in %s", async (_name, makeFailure) => {
   vi.stubEnv("AGENT_LOOP_TEST_SECRET", "PEM-A\\nPEM-B");
   try {
     const { stdout, stderr } = makeFailure("PEM-A\nPEM-B");
@@ -1001,7 +1001,7 @@ test.each([
   }
 });
 
-// Usefulness: verifies Antigravity serialized fields mask URL tokens joined across line breaks and hidden hosts.
+// Usefulness: verifies Antigravity JSON-text fields mask URL tokens joined across line breaks and hidden hosts.
 test.each([
   [
     "error line-break join",
@@ -1018,7 +1018,7 @@ test.each([
     "SYNTHETIC-HIDDEN-TOKEN-2714",
   ],
 ])(
-  "agy redacts a serialized structured URL case: %s",
+  "agy redacts a JSON-text structured URL case: %s",
   async (_name, field, envValue, text, token) => {
     vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
     try {
@@ -1041,21 +1041,144 @@ test.each([
   },
 );
 
-// Usefulness: verifies an Antigravity serialized redaction that breaks JSON escaping returns the fixed [*] marker.
-test("agy returns [*] when serialized redaction breaks JSON escaping", async () => {
+// Usefulness: verifies Go-spelled original streams redact before parsing across Antigravity structured fields.
+test.each([
+  [
+    "short_error bracket URL join",
+    "UNRELATED-SECRET-2714",
+    {
+      stdout: "",
+      stderr: `AGY_ERROR: {"short_error":"https://raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-GO-TOKEN-2714\\u003e"}\n`,
+    },
+    ["SYNTHETIC-GO-TOKEN-2714"],
+  ],
+  [
+    "short_error hidden host",
+    "raw.githubusercontent.com",
+    {
+      stdout: "",
+      stderr: `AGY_ERROR: {"short_error":"raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-HIDDEN-TOKEN-2714\\u003e"}\n`,
+    },
+    ["SYNTHETIC-HIDDEN-TOKEN-2714"],
+  ],
+  [
+    "error bracket URL join",
+    "UNRELATED-SECRET-2714",
+    {
+      stdout: `{"conversation_id":"conv","status":"ERROR","response":"","error":"https://raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-ERR-TOKEN-2714\\u003e"}`,
+      stderr: "",
+    },
+    ["SYNTHETIC-ERR-TOKEN-2714"],
+  ],
+  [
+    "error literal ampersand secret",
+    "LITERAL-\\u0026-SECRET-2714",
+    {
+      stdout: `{"conversation_id":"conv","status":"ERROR","response":"","error":"LITERAL-\\u0026-SECRET-2714"}`,
+      stderr: "",
+    },
+    ["LITERAL-", "SECRET-2714"],
+  ],
+  [
+    "error decoded-only ampersand secret",
+    "SYNTH-&-SECRET-2714",
+    {
+      stdout: `{"conversation_id":"conv","status":"ERROR","response":"","error":"SYNTH-\\u0026-SECRET-2714"}`,
+      stderr: "",
+    },
+    ["SYNTH-", "SECRET-2714"],
+  ],
+  [
+    "error decoded-only token query",
+    "UNRELATED-SECRET-2714",
+    {
+      stdout: `{"conversation_id":"conv","status":"ERROR","response":"","error":"https://raw.githubusercontent.com/acme/repo\\u003ftoken=SYNTHETIC-QUERY-TOKEN-2714"}`,
+      stderr: "",
+    },
+    ["SYNTHETIC-QUERY-TOKEN-2714"],
+  ],
+])("agy redacts a Go-spelled structured field: %s", async (_name, envValue, streams, parts) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
+  try {
+    const caught = await runFailedAgy(boundedAgyFailure(streams));
+    for (const part of parts) {
+      expect(caught.message).not.toContain(part);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies a dropped AGY_ERROR payload returns [*] without earlier or other causes.
+test("agy returns [*] when stream redaction drops an AGY_ERROR payload", async () => {
   vi.stubEnv("AGENT_LOOP_TEST_SECRET", "AAAAAAA\\");
   try {
-    const stdout = JSON.stringify({
-      conversation_id: "conv-bounded",
-      status: "ERROR",
-      response: "",
-      error: 'AAAAAAA"BBBB',
-    });
-    const caught = await runFailedAgy(boundedAgyFailure({ stdout, stderr: "" }));
+    const stderr =
+      'AGY_ERROR: {"short_error":"AAAAAAA\\"EARLIER-AGY-2714"}\n' +
+      'AGY_ERROR: {"short_error":"REAL-AGY-CAUSE-2714"}\n' +
+      "Error: STDERR-OTHER-2714\n";
+    const stdout =
+      '{"conversation_id":"conv","status":"ERROR","response":"","error":"STDOUT-OTHER-2714"}';
+    const caught = await runFailedAgy(boundedAgyFailure({ stdout, stderr }));
 
     expect(caught.message).toContain("[*]");
+    expect(caught.message).not.toContain("EARLIER-AGY-2714");
+    expect(caught.message).not.toContain("REAL-AGY-CAUSE-2714");
+    expect(caught.message).not.toContain("STDOUT-OTHER-2714");
+    expect(caught.message).not.toContain("STDERR-OTHER-2714");
     expect(caught.message).not.toContain("AAAAAAA");
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+// Usefulness: verifies a broken stdout object returns [*] without its error field or stderr cause.
+test("agy returns [*] when stream redaction breaks the stdout object", async () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "AAAAAAA\\");
+  try {
+    const stdout =
+      '{"conversation_id":"conv","status":"ERROR","response":"AAAAAAA\\"EARLIER-RESPONSE-2714","error":"REAL-AGY-CAUSE-2714"}';
+    const caught = await runFailedAgy(
+      boundedAgyFailure({ stdout, stderr: "Error: STDERR-OTHER-2714\n" }),
+    );
+
+    expect(caught.message).toContain("[*]");
+    expect(caught.message).not.toContain("REAL-AGY-CAUSE-2714");
+    expect(caught.message).not.toContain("EARLIER-RESPONSE-2714");
+    expect(caught.message).not.toContain("STDERR-OTHER-2714");
+    expect(caught.message).not.toContain("AAAAAAA");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies ordinary Go-spelled diagnostics keep their cause without a [*] fallback.
+test.each([
+  ["canonical", (text) => JSON.stringify(text)],
+  [
+    "go",
+    (text) =>
+      JSON.stringify(text)
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026")
+        .replace(/\u2028/g, "\\u2028"),
+  ],
+  [
+    "ascii",
+    (text) =>
+      JSON.stringify(text).replace(
+        /[^\u0020-\u007E]/g,
+        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      ),
+  ],
+  ["slash", (text) => JSON.stringify(text).replaceAll("/", "\\/")],
+])("agy keeps an ordinary diagnostic cause for %s spelling", async (_name, encode) => {
+  const diagnostic =
+    'quote " backslash \\ line\nbreak 日本語 😀 C:\\Users\\Example\\file.txt CAUSE-2714 <tag>&';
+  const stdout = `{"conversation_id":"conv","status":"ERROR","response":"","error":${encode(diagnostic)}}`;
+  const caught = await runFailedAgy(boundedAgyFailure({ stdout }));
+
+  expect(caught.message).not.toContain("[*]");
+  expect(caught.message).toContain("CAUSE-2714");
 });

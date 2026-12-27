@@ -2221,7 +2221,7 @@ test("claude keeps stderr well formed when the tail cut splits a surrogate pair"
   expect(detail.length).toBeLessThanOrEqual(500);
   expect(caught.message.isWellFormed()).toBe(true);
 });
-// Usefulness: verifies serialized structured fields redact literal backslash-n secrets before JSON decode.
+// Usefulness: verifies JSON-text structured fields redact literal backslash-n secrets before parsing.
 test.each([
   [
     "result",
@@ -2244,7 +2244,7 @@ test.each([
       { type: "result", is_error: true, session_id: "s-bounded", subtype: `error_${secret}` },
     ],
   ],
-])("claude redacts a serialized literal backslash-n secret in %s", async (_name, events) => {
+])("claude redacts a JSON-text literal backslash-n secret in %s", async (_name, events) => {
   vi.stubEnv("AGENT_LOOP_TEST_SECRET", "PEM-A\\nPEM-B");
   try {
     const stdout = boundedClaudeStdout(events("PEM-A\nPEM-B"));
@@ -2257,7 +2257,7 @@ test.each([
   }
 });
 
-// Usefulness: verifies serialized structured fields mask URL tokens joined across JSON line breaks and hidden hosts.
+// Usefulness: verifies JSON-text structured fields mask URL tokens joined across line breaks and hidden hosts.
 test.each([
   [
     "line-break join",
@@ -2271,7 +2271,7 @@ test.each([
     "raw.githubusercontent.com/acme/repo\nhttps://example.com/file?token=SYNTHETIC-HIDDEN-TOKEN-2714",
     "SYNTHETIC-HIDDEN-TOKEN-2714",
   ],
-])("claude redacts a serialized structured URL case: %s", async (_name, envValue, text, token) => {
+])("claude redacts a JSON-text structured URL case: %s", async (_name, envValue, text, token) => {
   vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
   try {
     const stdout = boundedClaudeStdout([
@@ -2285,18 +2285,103 @@ test.each([
   }
 });
 
-// Usefulness: verifies a serialized redaction that breaks JSON escaping returns the fixed [*] marker.
-test("claude returns [*] when serialized redaction breaks JSON escaping", async () => {
+// Usefulness: verifies Go-spelled original streams redact before parsing across Claude structured fields.
+test.each([
+  [
+    "result bracket URL join",
+    "UNRELATED-SECRET-2714",
+    `[{"type":"result","is_error":true,"result":"https://raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-GO-TOKEN-2714\\u003e"}]`,
+    ["SYNTHETIC-GO-TOKEN-2714"],
+  ],
+  [
+    "result hidden host",
+    "raw.githubusercontent.com",
+    `[{"type":"result","is_error":true,"result":"raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-HIDDEN-TOKEN-2714\\u003e"}]`,
+    ["SYNTHETIC-HIDDEN-TOKEN-2714"],
+  ],
+  [
+    "errors literal ampersand secret",
+    "LITERAL-\\u0026-SECRET-2714",
+    `[{"type":"result","is_error":true,"errors":["LITERAL-\\u0026-SECRET-2714"]}]`,
+    ["LITERAL-", "SECRET-2714"],
+  ],
+  [
+    "subtype bracket URL join",
+    "UNRELATED-SECRET-2714",
+    `[{"type":"result","is_error":true,"subtype":"error_https://raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-SUB-TOKEN-2714\\u003e"}]`,
+    ["SYNTHETIC-SUB-TOKEN-2714"],
+  ],
+  [
+    "result decoded-only ampersand secret",
+    "SYNTH-&-SECRET-2714",
+    `[{"type":"result","is_error":true,"result":"SYNTH-\\u0026-SECRET-2714"}]`,
+    ["SYNTH-", "SECRET-2714"],
+  ],
+  [
+    "result decoded-only token query",
+    "UNRELATED-SECRET-2714",
+    `[{"type":"result","is_error":true,"result":"https://raw.githubusercontent.com/acme/repo\\u003ftoken=SYNTHETIC-QUERY-TOKEN-2714"}]`,
+    ["SYNTHETIC-QUERY-TOKEN-2714"],
+  ],
+])("claude redacts a Go-spelled structured field: %s", async (_name, envValue, stdout, parts) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
+  try {
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+    for (const part of parts) {
+      expect(caught.message).not.toContain(part);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies a dropped result event returns [*] without an earlier event or stderr cause.
+test("claude returns [*] when stream redaction drops a result event", async () => {
   vi.stubEnv("AGENT_LOOP_TEST_SECRET", "AAAAAAA\\");
   try {
-    const stdout = boundedClaudeStdout([
-      { type: "result", is_error: true, session_id: "s-bounded", result: 'AAAAAAA"BBBB' },
-    ]);
-    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+    const stdout =
+      '[{"type":"result","is_error":true,"session_id":"s","result":"AAAAAAA\\"EARLIER-EVENT-2714"},{"type":"result","is_error":true,"session_id":"s","result":"REAL-CAUSE-2714"}]';
+    const caught = await runFailedClaude(
+      boundedClaudeFailure({ stdout, stderr: "Error: STDERR-CAUSE-2714\n" }),
+    );
 
     expect(caught.message).toContain("[*]");
+    expect(caught.message).not.toContain("EARLIER-EVENT-2714");
+    expect(caught.message).not.toContain("REAL-CAUSE-2714");
+    expect(caught.message).not.toContain("STDERR-CAUSE-2714");
     expect(caught.message).not.toContain("AAAAAAA");
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+// Usefulness: verifies ordinary Go-spelled diagnostics keep their cause without a [*] fallback.
+test.each([
+  ["canonical", (text) => JSON.stringify(text)],
+  [
+    "go",
+    (text) =>
+      JSON.stringify(text)
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026")
+        .replace(/\u2028/g, "\\u2028"),
+  ],
+  [
+    "ascii",
+    (text) =>
+      JSON.stringify(text).replace(
+        /[^\u0020-\u007E]/g,
+        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      ),
+  ],
+  ["slash", (text) => JSON.stringify(text).replaceAll("/", "\\/")],
+])("claude keeps an ordinary diagnostic cause for %s spelling", async (_name, encode) => {
+  const diagnostic =
+    'quote " backslash \\ line\nbreak 日本語 😀 C:\\Users\\Example\\file.txt CAUSE-2714 <tag>&';
+  const stdout = `[{"type":"result","is_error":true,"result":${encode(diagnostic)}}]`;
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).not.toContain("[*]");
+  expect(caught.message).toContain("CAUSE-2714");
 });

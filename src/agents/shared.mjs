@@ -399,27 +399,19 @@ export function cleanTerminalText(text, roots) {
   return out.replace(BARE_PATH, "[path]");
 }
 
+/** Redacts secret-named environment values, then download tokens, in order. */
+export function redactDetailText(text) {
+  return redactTokenUrls(redactEnvSecrets(text));
+}
+
 /**
- * Redacts secrets and download tokens of one structured field after JSON.stringify, then in
- * decoded form. A failed parse or non-string result returns `[*]`. Then replaces paths with
- * `cleanTerminalText` and cuts with `boundedDetail`.
- * @param {unknown} text structured field text
+ * Redacts decoded structured field text again with secrets and download tokens, then replaces
+ * paths and cuts.
+ * @param {string} text decoded structured field text
  * @param {string[]} roots local roots that can hold a space
  */
 export function structuredDetail(text, roots) {
-  let decoded;
-  try {
-    decoded = JSON.parse(redactTokenUrls(redactEnvSecrets(JSON.stringify(text))));
-  } catch {
-    return "[*]";
-  }
-  if (typeof decoded !== "string") {
-    return "[*]";
-  }
-  return boundedDetail(
-    cleanTerminalText(redactTokenUrls(redactEnvSecrets(decoded)), roots),
-    DETAIL_LIMIT,
-  );
+  return boundedDetail(cleanTerminalText(redactDetailText(text), roots), DETAIL_LIMIT);
 }
 
 const DETAIL_GAP = " ... ";
@@ -434,7 +426,7 @@ const DETAIL_GAP = " ... ";
  */
 export function stderrDetail(stderr, roots, dropLine = () => false) {
   const raw = typeof stderr === "string" ? stderr : "";
-  const cleaned = cleanTerminalText(redactTokenUrls(redactEnvSecrets(raw)), roots);
+  const cleaned = cleanTerminalText(redactDetailText(raw), roots);
   const lines = cleaned.split(/\r?\n/).filter((line) => !dropLine(line));
   const flat = oneLine(lines.join("\n"));
   if (flat.length <= DETAIL_LIMIT) {
