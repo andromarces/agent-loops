@@ -125,6 +125,24 @@ test("a full uninstall removes the install home directory", async () => {
   expect(existsSync(installRoot(home))).toBe(false);
 });
 
+// Usefulness: verifies uninstall removes a shared parent directory created by one
+// harness even when another installed harness under it removes its files afterward.
+test("uninstall removes a shared config parent created by another harness", async () => {
+  const home = await makeHome();
+  await install({
+    harnesses: ["opencode", "muse"],
+    home,
+    packageRoot: PACKAGE_ROOT,
+    xdgConfigHome: "",
+  });
+  const configDir = join(home, ".config");
+  expect(existsSync(configDir)).toBe(true);
+
+  await uninstall({ home });
+  expect(existsSync(configDir)).toBe(false);
+  expect(existsSync(manifestPath(home))).toBe(false);
+});
+
 // Usefulness: verifies Muse uninstall uses the paths recorded in the manifest, so a
 // different XDG_CONFIG_HOME at uninstall still removes the installed files.
 test("Muse uninstall under another XDG_CONFIG_HOME removes the recorded files", async () => {

@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, expect, test } from "vite-plus/test";
 import { HARNESS_ORDER } from "../../src/lib/harnesses.mjs";
 import { buildTargets } from "../../src/install/targets.mjs";
@@ -15,6 +16,13 @@ import {
 } from "./install-helpers.mjs";
 
 afterEach(cleanupHomes);
+
+// Returns the decoded Node loader source when Muse uses the quote-free base64 form,
+// or null when the command carries plain paths.
+function museLoaderSource(command) {
+  if (!command.startsWith("node -e ")) return null;
+  return Buffer.from(command.split(" ").at(-1), "base64").toString("utf8");
+}
 
 // Usefulness: verifies the shared `~/.agents/skills` acceptance — the Codex
 // skill runs the ancestry check and every later command through the resolved
@@ -396,9 +404,14 @@ test("the Muse skill and guard entry render with the shared gates", async () => 
   expect(settings.locator).toEqual({ kind: "array", path: ["hooks", "PreToolUse"] });
   expect(settings.entry.matcher.split("|")).toEqual(["write_file", "edit_file"]);
   expect(settings.entry.hooks[0].type).toBe("command");
-  expect(settings.entry.hooks[0].command).toContain(
-    join(PACKAGE_ROOT, "src", "hook", "parent-guard.mjs"),
-  );
+  const guardPath = join(PACKAGE_ROOT, "src", "hook", "parent-guard.mjs");
+  const command = settings.entry.hooks[0].command;
+  const source = museLoaderSource(command);
+  if (source === null) {
+    expect(command).toContain(guardPath);
+  } else {
+    expect(source).toContain(pathToFileURL(guardPath).href);
+  }
 });
 
 // Usefulness: verifies a Muse hook command on Windows carries no double quote, because
@@ -438,7 +451,13 @@ test("a default Muse hook command embeds the default runs root the CLI resolves"
     delete process.env.AGENT_LOOP_RUNS_ROOT;
     const home = await makeHome();
     const targets = await targetPaths("muse", home, { xdgConfigHome: join(home, "xdg") });
-    expect(targets.settings[0].entry.hooks[0].command).toContain(statePaths().root);
+    const command = targets.settings[0].entry.hooks[0].command;
+    const source = museLoaderSource(command);
+    if (source === null) {
+      expect(command).toContain(statePaths().root);
+    } else {
+      expect(source).toContain(JSON.stringify(statePaths().root));
+    }
   } finally {
     if (saved === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = saved;

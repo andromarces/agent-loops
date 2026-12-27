@@ -621,6 +621,7 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
   const selected = (harnesses ?? HARNESS_ORDER).filter((harness) => manifest.harnesses[harness]);
   const reports = [];
 
+  const selectedRecords = [];
   for (const harness of selected) {
     const record = manifest.harnesses[harness];
     for (const settings of record.settings ?? []) {
@@ -629,11 +630,40 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
     for (const file of record.files ?? []) {
       reports.push(await restoreFile({ ...file, harness }, dryRun));
     }
-    if (!dryRun) {
-      let pruned;
+    selectedRecords.push({ harness, record });
+  }
+
+  if (!dryRun) {
+    // Remove directories after every selected harness has deleted its files, in
+    // one deepest-first pass, so a parent directory created by the first harness
+    // can be removed once the directories and files of later harnesses under it
+    // are gone.
+    const ownerOf = new Map();
+    for (const { harness, record } of selectedRecords) {
+      for (const dir of record.dirs ?? []) {
+        if (!ownerOf.has(dir)) ownerOf.set(dir, harness);
+      }
+    }
+    const prunedByHarness = new Map(
+      selectedRecords.map(({ harness }) => [harness, { removed: [], notDirs: [] }]),
+    );
+    const failedByHarness = new Map();
+    const dirs = [...ownerOf.keys()].sort((a, b) => b.length - a.length);
+    for (const dir of dirs) {
+      const harness = ownerOf.get(dir);
+      if (failedByHarness.has(harness)) continue;
       try {
-        pruned = await pruneEmptyDirs(record.dirs ?? []);
+        const pruned = await pruneEmptyDirs([dir]);
+        const into = prunedByHarness.get(harness);
+        into.removed.push(...pruned.removed);
+        into.notDirs.push(...pruned.notDirs);
       } catch (err) {
+        failedByHarness.set(harness, err);
+      }
+    }
+    for (const { harness, record } of selectedRecords) {
+      const failed = failedByHarness.get(harness);
+      if (failed) {
         // The file and settings targets above were already restored or
         // deleted, so keep only the directory list. Their stale records would
         // make the next install read a missing recorded entry and skip the
@@ -643,13 +673,14 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
           harness,
           kind: "dir",
           action: "failed",
-          path: err.path,
+          path: failed.path,
           detail:
-            `the directory could not be removed (${err.code}); ` +
+            `the directory could not be removed (${failed.code}); ` +
             "kept for a later uninstall to retry",
         });
         continue;
       }
+      const pruned = prunedByHarness.get(harness);
       for (const dir of pruned.notDirs) {
         reports.push({
           harness,
@@ -676,8 +707,12 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
           });
         }
       }
+      delete manifest.harnesses[harness];
     }
-    delete manifest.harnesses[harness];
+  } else {
+    for (const { harness } of selectedRecords) {
+      delete manifest.harnesses[harness];
+    }
   }
 
   if (!dryRun) {
