@@ -71,10 +71,14 @@ describe("bounded batch reads", () => {
     expect(summary.loops[0].reason).toContain("timed out after 20ms");
   });
 
+  // Two polls of a test body and three cleanup waits sum to 12 s. The runner ends a test at 15 s.
+  const pollMs = 3000;
+  const cleanupMs = 2000;
+
   // Runs one batch with a held child and calls `during` while that child runs. `holdSpawn` calls it
   // while the child is still in its spawn, until `release` runs. A live child that gets a cancel
   // runs the `canceled` double, which writes its transcript, and then ends. The `finally` also ends
-  // the batch after a failed assertion, and waits for the child to settle.
+  // the batch after a failed assertion. Each of its waits has a bound, so none hides that failure.
   const runWithHeldChild = async (name, platform, during, options = {}) => {
     const { holdSpawn = false, batch, canceled } = options;
     const one = batch ?? { ...prepared, id: newBatchId() };
@@ -125,7 +129,9 @@ describe("bounded batch reads", () => {
         },
       },
     });
-    let unsettled = null;
+    let overdue = null;
+    const bounded = (wait, label) =>
+      within(wait, cleanupMs, label).catch((err) => (overdue ??= err));
     try {
       // The child is registered before its PID checkpoint is written.
       await pollUntil(
@@ -133,7 +139,7 @@ describe("bounded batch reads", () => {
           holdSpawn
             ? spawning || undefined
             : ((await readLoop(runsRoot, one.id, 1))?.pid ?? undefined),
-        10_000,
+        pollMs,
       );
       await during(stops, {
         // Only the batch listeners run, so no listener of the test runner sees the event.
@@ -144,18 +150,22 @@ describe("bounded batch reads", () => {
       });
     } finally {
       spawnGate.resolve();
-      // A canceled child ends only after its transcript write.
-      await canceledWrite?.catch(() => {});
+      // A canceled child ends after its transcript write, or when that wait passes its bound.
+      await bounded(
+        canceledWrite?.catch(() => {}),
+        "the canceled write",
+      );
       ended = true;
       exited.resolve({ exitCode: 0 });
       // The assertion error of `during` stays the failure of the test.
-      await run.catch(() => {});
+      await bounded(
+        run.catch(() => {}),
+        "the batch run",
+      );
       // A hard stop returns `run` before the child settles. The loop lock release ends that work.
-      await within(settled.promise, 10_000, "the child settlement").catch((err) => {
-        unsettled = err;
-      });
+      await bounded(settled.promise, "the child settlement");
     }
-    expect(unsettled).toBeNull();
+    expect(overdue).toBeNull();
     expect(added()).toEqual([]);
     return run;
   };
@@ -196,7 +206,7 @@ describe("bounded batch reads", () => {
         close();
         expect(stops).toEqual([]);
         release();
-        await pollUntil(() => (stops.length > 0 ? true : undefined), 10_000);
+        await pollUntil(() => (stops.length > 0 ? true : undefined), pollMs);
       },
       { holdSpawn: true, batch: one, canceled: childDouble({ exitCode: 130 }) },
     );
