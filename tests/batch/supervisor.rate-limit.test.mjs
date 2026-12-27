@@ -13,7 +13,7 @@ import {
   updateLoop,
   updateManifest,
 } from "../../src/batch/store.mjs";
-import { runBatch } from "../../src/batch/supervisor.mjs";
+import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
 import {
   batchRepo,
@@ -154,6 +154,21 @@ function captureProgress() {
     return true;
   });
   return { lines, restore: () => spy.mockRestore() };
+}
+
+let sharedRateLimitPrepared = null;
+async function rateLimitPrepared() {
+  if (sharedRateLimitPrepared === null) {
+    sharedRateLimitPrepared = preparedFor(await batchRepo(), [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+  }
+  const base = await sharedRateLimitPrepared;
+  const id = newBatchId();
+  return { ...base, id, workTreeRoot: join(base.workTreeRoot, id) };
 }
 
 // Usefulness: verifies acceptance: a rate-limited abort continues the loop on the usable fallback.
@@ -1302,13 +1317,7 @@ test("an answered rate-limit resume does not launch a refused transcript model w
     },
   ];
   for (const scenario of scenarios) {
-    const repo = await batchRepo();
-    const prepared = await preparedFor(repo, [1], {
-      loops: 1,
-      worker: "opencode",
-      workerModel: "p/m1",
-      fallbackWorkerModel: "p/m2",
-    });
+    const prepared = await rateLimitPrepared();
     const runsRoot = join(prepared.workTreeRoot, "runs");
     const { loop: initialLoop } = await storedRateLimitAttempt(prepared, runsRoot, {
       rateLimitedWorkerModels: [{ model: "p/m2", resetAt: R1 }],
@@ -1403,20 +1412,20 @@ test("an answered rate-limit resume does not launch a refused transcript model w
   }
 });
 
-// Requirement: a fallback whose limit ends during reconciliation is usable at final admission.
-// Usefulness: covers answered and unanswered rate-limit stops with held-session and main-work-tree cases.
-test("a fallback that becomes usable during reconciliation launches at final admission", async () => {
-  const RESET = "2027-01-02T00:00:00.000Z";
-  const BEFORE_RESET = Date.parse("2027-01-01T00:00:00.000Z");
-  const AFTER_RESET = Date.parse("2027-01-03T00:00:00.000Z");
-  const liveHolder = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
-  const heldRoles = {
-    orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
-    worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
-    reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
-  };
-  const scenarios = [];
-  for (const mainWorkTree of [false, true]) {
+for (const mainWorkTree of [false, true]) {
+  // Requirement: a fallback whose limit ends during reconciliation is usable at final admission.
+  // Usefulness: covers answered and unanswered stops with and without a held session.
+  test(`a fallback that becomes usable during reconciliation launches at final admission ${mainWorkTree ? "with" : "without"} a main work tree stop`, async () => {
+    const RESET = "2027-01-02T00:00:00.000Z";
+    const BEFORE_RESET = Date.parse("2027-01-01T00:00:00.000Z");
+    const AFTER_RESET = Date.parse("2027-01-03T00:00:00.000Z");
+    const liveHolder = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+    const heldRoles = {
+      orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+      worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
+      reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
+    };
+    const scenarios = [];
     for (const held of [false, true]) {
       for (const answered of [false, true]) {
         scenarios.push({
@@ -1427,118 +1436,105 @@ test("a fallback that becomes usable during reconciliation launches at final adm
         });
       }
     }
-  }
-  for (const scenario of scenarios) {
-    const repo = await batchRepo();
-    const prepared = await preparedFor(repo, [1], {
-      loops: 1,
-      worker: "opencode",
-      workerModel: "p/m1",
-      fallbackWorkerModel: "p/m2",
-    });
-    const runsRoot = join(prepared.workTreeRoot, "runs");
-    let now = BEFORE_RESET;
-    await storedRateLimitAttempt(prepared, runsRoot, {
-      rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET }],
-      ...(scenario.held ? { roles: heldRoles } : {}),
-      ...(scenario.mainWorkTree ? { mainWorkTreeChanged: [".mcp.json"] } : {}),
-    });
-    await updateManifest(runsRoot, prepared.id, (value) => ({
-      ...value,
-      refusedWorkerModels: ["p/m1"],
-    }));
-    const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
-    const baseDeps = {
-      ...fakeGitDeps,
-      ...(scenario.mainWorkTree ? { git: rateLimitGitReads() } : {}),
-      notifier: noNotify,
-      spawn: child.spawn,
-      installSignal: false,
-      wallNow: () => now,
-      readProcessCommands: async () => [],
-    };
-    const runResume = (extra = {}) =>
-      runBatch({
-        prepared: { ...prepared, resume: true },
-        runsRoot,
-        gh: fakeGh(),
-        deps: { ...baseDeps, ...extra },
+    for (const scenario of scenarios) {
+      const prepared = await rateLimitPrepared();
+      const runsRoot = join(prepared.workTreeRoot, "runs");
+      let now = BEFORE_RESET;
+      await storedRateLimitAttempt(prepared, runsRoot, {
+        rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET }],
+        ...(scenario.held ? { roles: heldRoles } : {}),
+        ...(scenario.mainWorkTree ? { mainWorkTreeChanged: [".mcp.json"] } : {}),
       });
-    const answerResume = async () => {
-      const loop = await readLoop(runsRoot, prepared.id, 1);
-      const answered = await answerDecision({
-        runsRoot,
-        batchId: prepared.id,
-        decisionId: loop.decision,
-        option: "resume",
-      });
-      expect(answered.ok, scenario.name).toBe(true);
-    };
-    const advanceDuringReconcile = async () => {
-      now = AFTER_RESET;
-      return { status: "resume", reason: null, pr: 42 };
-    };
-    if (scenario.mainWorkTree) {
-      const main = await runResume();
-      expect(main.summary.loops[0], scenario.name).toMatchObject({
-        status: "needs-owner",
-        reason: "main-work-tree-changed",
-      });
-      expect(child.calls, scenario.name).toHaveLength(0);
-      await answerResume();
+      await updateManifest(runsRoot, prepared.id, (value) => ({
+        ...value,
+        refusedWorkerModels: ["p/m1"],
+      }));
+      const child = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+      const baseDeps = {
+        ...fakeGitDeps,
+        ...(scenario.mainWorkTree ? { git: rateLimitGitReads() } : {}),
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        wallNow: () => now,
+        readProcessCommands: async () => [],
+      };
+      const runResume = (extra = {}) =>
+        runBatch({
+          prepared: { ...prepared, resume: true },
+          runsRoot,
+          gh: fakeGh(),
+          deps: { ...baseDeps, ...extra },
+        });
+      const answerResume = async () => {
+        const loop = await readLoop(runsRoot, prepared.id, 1);
+        const answered = await answerDecision({
+          runsRoot,
+          batchId: prepared.id,
+          decisionId: loop.decision,
+          option: "resume",
+        });
+        expect(answered.ok, scenario.name).toBe(true);
+      };
+      const advanceDuringReconcile = async () => {
+        now = AFTER_RESET;
+        return { status: "resume", reason: null, pr: 42 };
+      };
+      if (scenario.mainWorkTree) {
+        const main = await runResume();
+        expect(main.summary.loops[0], scenario.name).toMatchObject({
+          status: "needs-owner",
+          reason: "main-work-tree-changed",
+        });
+        expect(child.calls, scenario.name).toHaveLength(0);
+        await answerResume();
+      }
+      if (scenario.answered) {
+        const stop = await runResume();
+        expect(stop.summary.loops[0], scenario.name).toMatchObject({
+          status: "needs-owner",
+          reason: "worker-rate-limited",
+        });
+        expect(child.calls, scenario.name).toHaveLength(0);
+        await answerResume();
+      }
+      if (scenario.held) {
+        const held = await runResume({ readProcessCommands: liveHolder });
+        expect(held.summary.loops[0], scenario.name).toMatchObject({ status: "needs-owner" });
+        expect(held.summary.loops[0].reason, scenario.name).toContain("holds a role session");
+        expect(child.calls, scenario.name).toHaveLength(0);
+        await answerResume();
+      }
+      const final = await runResume({ reconcileLoop: advanceDuringReconcile });
+      expect(child.calls, scenario.name).toHaveLength(1);
+      expect(valueAfter(child.calls[0].args, "--worker-model"), scenario.name).toBe("p/m2");
+      expect(final.summary.loops[0].status, scenario.name).toBe("succeeded");
+      expect(now, scenario.name).toBe(AFTER_RESET);
     }
-    if (scenario.answered) {
-      const stop = await runResume();
-      expect(stop.summary.loops[0], scenario.name).toMatchObject({
-        status: "needs-owner",
-        reason: "worker-rate-limited",
-      });
-      expect(child.calls, scenario.name).toHaveLength(0);
-      await answerResume();
-    }
-    if (scenario.held) {
-      const held = await runResume({ readProcessCommands: liveHolder });
-      expect(held.summary.loops[0], scenario.name).toMatchObject({ status: "needs-owner" });
-      expect(held.summary.loops[0].reason, scenario.name).toContain("holds a role session");
-      expect(child.calls, scenario.name).toHaveLength(0);
-      await answerResume();
-    }
-    const final = await runResume({ reconcileLoop: advanceDuringReconcile });
-    expect(child.calls, scenario.name).toHaveLength(1);
-    expect(valueAfter(child.calls[0].args, "--worker-model"), scenario.name).toBe("p/m2");
-    expect(final.summary.loops[0].status, scenario.name).toBe("succeeded");
-    expect(now, scenario.name).toBe(AFTER_RESET);
-  }
-});
+  });
+}
 
-// Requirement: an accepted answer survives every return before a child spawns.
-// Usefulness: covers six return paths with the main work tree answer, rate-limit answer, and both.
-test("accepted rate-limit answers survive every return before a spawn", async () => {
-  const liveHolder = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
-  const heldRoles = {
-    orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
-    worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
-    reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
-  };
-  const returnKinds = [
-    "reconciliation question",
-    "held session",
-    "claim failure",
-    "stop request",
-    "interrupt",
-    "unreadable store",
-  ];
-  const answerKinds = ["main work tree answer", "rate-limit answer", "both"];
-  for (const answerKind of answerKinds) {
-    for (const returnKind of returnKinds) {
+for (const returnKind of [
+  "reconciliation question",
+  "held session",
+  "claim failure",
+  "stop request",
+  "interrupt",
+  "unreadable store",
+]) {
+  // Requirement: an accepted answer survives each return before a child spawns.
+  // Usefulness: covers the main work tree answer, rate-limit answer, and both for this return.
+  test(`accepted rate-limit answers survive the ${returnKind} return before a spawn`, async () => {
+    const liveHolder = async () => [{ pid: 4242, command: `claude --resume ${WORKER_SESSION}` }];
+    const heldRoles = {
+      orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+      worker: { kind: "opencode", model: "p/m1", effort: null, sessionId: null },
+      reviewer: { kind: "claude", model: null, effort: null, sessionId: WORKER_SESSION },
+    };
+    const answerKinds = ["main work tree answer", "rate-limit answer", "both"];
+    for (const answerKind of answerKinds) {
       const name = `${answerKind}, ${returnKind}`;
-      const repo = await batchRepo();
-      const prepared = await preparedFor(repo, [1], {
-        loops: 1,
-        worker: "opencode",
-        workerModel: "p/m1",
-        fallbackWorkerModel: "p/m2",
-      });
+      const prepared = await rateLimitPrepared();
       const runsRoot = join(prepared.workTreeRoot, "runs");
       const needsMain = answerKind !== "rate-limit answer";
       const wantsRate = answerKind !== "main work tree answer";
@@ -1719,8 +1715,8 @@ test("accepted rate-limit answers survive every return before a spawn", async ()
         progress.restore();
       }
     }
-  }
-});
+  });
+}
 
 // Requirement: an unanswered rate-limit stop on the last step fails by exhausted step budget.
 // Usefulness: pins the budget precedence, kept work tree, no owner line, and manifest record.
