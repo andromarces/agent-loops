@@ -43,19 +43,16 @@ export function workTreeReadFailure(
   // A secret that ends in a line break puts the next line directly after its marker.
   const unsafe = ([rest, tail]) =>
     !maskedFirst.includes(rest) && !maskedFirst.includes(`\n${tail}`);
-  const directRestMatches = [...shown.matchAll(MARKER_WITH_REST)];
-  const directRestUnsafe = directRestMatches.some(unsafe);
   const markers = [...shown.matchAll(MARKER)];
   const tailUnsafe = markers.some((m, i) => {
-    const direct = directRestMatches.find((d) => d.index === m.index);
-    const tailStart = direct ? direct.index + direct[0].length : m.index + m[0].length;
+    const tailStart = m.index + m[0].length;
     const nextMarker = markers[i + 1]?.index ?? shown.length;
     const lineEnd = shown.indexOf("\n", tailStart);
     const tailEnd = Math.min(nextMarker, lineEnd === -1 ? shown.length : lineEnd);
     const tail = shown.slice(tailStart, tailEnd);
     return !maskedFirst.includes(tail);
   });
-  if (directRestUnsafe || tailUnsafe) shown = "";
+  if ([...shown.matchAll(MARKER_WITH_REST)].some(unsafe) || tailUnsafe) shown = "";
   // The line join can form a secret value, so a second redaction runs before the cut.
   const text = redactAndClean(oneLine(shown)).slice(0, REASON_STDERR_LIMIT);
   return `the work tree read failed: git ${args.join(" ")} ${end}${text && `: ${text}`}`;

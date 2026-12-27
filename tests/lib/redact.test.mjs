@@ -800,6 +800,26 @@ test.each([
   expect(out.includes(secret.replace(/[\r\n]+$/g, ""))).toBe(false);
 });
 
+// Usefulness: a secret that hides only token= prefix masks the token with a visible host (#2690).
+// Not redundant: other rows hide the host; this hides only the prefix.
+test("masks a token when the secret hides only the token= prefix", () => {
+  const env = { SYNTH_SECRET: "/o/r/f?token=" };
+  const input = "https://raw.githubusercontent.com/o/r/f?token=SYNTHETIC_TOKEN_2690_VALUE&x=1";
+  const out = redactEnvSecrets(input, env);
+  expect(
+    out === "https://raw.githubusercontent.com[redacted:SYNTH_SECRET][redacted:token]&x=1",
+  ).toBe(true);
+});
+
+// Usefulness: span marker keeps holdsForm, so a colliding secret form yields [*] (#2690).
+// Not redundant: other rows never create a secret value inside [redacted:token].
+test("a host-hidden token span uses holdsForm for its marker", () => {
+  const env = { SYNTH_SECRET: "raw.githubusercontent.com", OTHER_SECRET: "redacted:token" };
+  const input = "https://raw.githubusercontent.com/o/r/f?token=SYNTHETIC_TOKEN_2690_VALUE&x=1";
+  const out = redactEnvSecrets(input, env);
+  expect(out === "https://[redacted:SYNTH_SECRET]/o/r/f?token=[*]&x=1").toBe(true);
+});
+
 // Usefulness: one host-hidden secret must mask every token param in the same URL run (#2690).
 // Not redundant: single-param rows do not prove the all-params rule.
 test("a host-hiding secret masks every token parameter in the URL run", () => {
@@ -883,24 +903,24 @@ test("a variable named token keeps the origin/main marker result", () => {
   expect(out === "a [*] b [redacted:OTHER_SECRET] c").toBe(true);
 });
 
-// Usefulness: host-hidden scan stays near-linear for many params and secrets in one URL run (#2690).
-// Not redundant: the bounded-time test uses many URL runs, not one run with many params.
-test("redactEnvSecrets scans one URL run with many params and secrets in bounded time", () => {
+// Usefulness: host-hidden scan stays near-linear for one URL run with many params (#2690).
+// Not redundant: prior test hid no host; this exercises the host-hidden span scan.
+test("redactEnvSecrets scans one host-hidden URL run with many params in bounded time", () => {
   const make = (n) => {
-    const secrets = Object.fromEntries(
-      Array.from({ length: n }, (_, i) => [`SYNTH_${i}_SECRET`, `seg${i}synthetic`]),
-    );
-    const params = Array.from({ length: n }, (_, i) => `token=seg${i}synthetic`).join("&");
-    return { input: `https://raw.githubusercontent.com/o/r/f?${params}`, secrets };
+    const params = Array.from({ length: n }, (_, i) => `a=synthseg&token=v${i}x`).join("&");
+    return {
+      input: `https://raw.githubusercontent.com/f?${params}`,
+      env: { A_SECRET: "raw.githubusercontent.com", B_SECRET: "synthseg" },
+    };
   };
-  const small = make(200);
-  const large = make(800);
+  const small = make(4000);
+  const large = make(16000);
   const t0 = performance.now();
-  const outSmall = redactEnvSecrets(small.input, small.secrets);
+  const outSmall = redactEnvSecrets(small.input, small.env);
   const t1 = performance.now();
-  const outLarge = redactEnvSecrets(large.input, large.secrets);
+  const outLarge = redactEnvSecrets(large.input, large.env);
   const t2 = performance.now();
-  expect(outSmall.includes("synthetic")).toBe(false);
-  expect(outLarge.includes("synthetic")).toBe(false);
-  expect(t2 - t1 < Math.max(2000, (t1 - t0) * 20)).toBe(true);
+  expect(/token=v\d/.test(outSmall)).toBe(false);
+  expect(/token=v\d/.test(outLarge)).toBe(false);
+  expect(t2 - t1 < Math.max(500, (t1 - t0) * 8)).toBe(true);
 });

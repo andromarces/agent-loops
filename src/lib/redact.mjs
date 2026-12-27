@@ -93,11 +93,13 @@ function formsOf(value) {
 
 /**
  * Replaces each secret-named environment value, raw and JSON-escaped, and also trimmed when it ends
- * in a line break (ADR 0361). Each round finds the occurrences, merges overlaps, and replaces each
- * run in one linear pass. The first two rounds use `[redacted:NAME]`, later rounds and the fallback
- * use `[*]`, and a marker that contains a complete value becomes `[*]`. The result holds no complete
- * value in either form, a second call returns it unchanged, and `shrink` makes every marker `[*]`.
- * A secret run that hides a token URL host or `token=` prefix also masks affected token values (ADR 0377).
+ * in a line break (ADR 0361). Each round finds the occurrences, merges the overlapping ones, and
+ * replaces each merged run in one pass, with linear scans of the text. The first two rounds use
+ * `[redacted:NAME]`, and a marker that contains a complete value becomes `[*]`. Later rounds use `[*]`, and
+ * after 5 rounds text that still holds a value becomes `[*]`, so the cost is bound for any input.
+ * The result holds no complete value in either form, a second call returns it unchanged, and
+ * `shrink` makes every marker `[*]`. The match is literal text, and a later change of the result
+ * can form a value again, so a caller redacts after it.
  * @param {string} text
  * @param {NodeJS.ProcessEnv} env
  * @param {{ shrink?: boolean }} [options]
@@ -182,6 +184,7 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   let out = text;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let runs = findRuns(out, patterns);
+    // ADR 0377: a secret run that hides a token URL host or token= prefix also masks affected token values.
     runs = mergeRuns(runs, tokenValueSpansToMask(out, runs));
     if (runs.length === 0) {
       return out;
