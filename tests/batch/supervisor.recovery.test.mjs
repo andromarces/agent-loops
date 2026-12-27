@@ -5468,7 +5468,7 @@ test("a killed worker turn resumes only with its claim, and its note names the l
   }
 });
 
-// Requirement: a held or uncheckable role session stops before an attempt and keeps claim state (issue #2665, #2683).
+// Requirement: held or unreadable session stops before attempt; covers all roles and pending recheck (issue #2683).
 test.each([
   [
     "worker live holder",
@@ -5801,7 +5801,7 @@ test("a freshRecovery resume with an earlier attempt checks the held session", a
     });
     expect(unreadable.calls).toHaveLength(0);
     expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(before.attempts);
-    // continueLoop (src/batch/supervisor.mjs:2229) stops unreadable resumed transcripts as unverified-steps first.
+    // continueLoop stops an unreadable resumed transcript as unverified-steps before launch.
     expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
       status: "needs-owner",
       reason: "unverified-steps",

@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rm,
   stat,
   symlink,
   writeFile,
@@ -7371,94 +7372,107 @@ test.each(["first launch", "setup retry"])(
   },
 );
 
-// Requirement: clean worker-refusal fallback resume checks claim by ownership (issue #2683).
+// Requirement: clean worker-refusal fallback resume checks claim ownership; covers later resume paths (issue #2683).
 test.each([
-  ["foreign", "another-batch", "the claim is held by another batch"],
-  ["missing", null, "the claim is not held by this batch"],
-  ["own", "self", null],
-])("a clean worker-refusal fallback resume with %s claim", async (_name, claimOwner, reason) => {
-  const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], {
-    loops: 1,
-    worker: "opencode",
-    workerModel: "p/m1",
-    fallbackWorkerModel: "p/m2",
-  });
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const paths = batchPaths(runsRoot);
-  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
-  const manifest = storedManifest(
-    prepared,
-    [1],
-    { fallbackWorkerModel: "p/m2" },
-    { refusedWorkerModels: ["p/m1"] },
-  );
-  const loop = {
-    ...queuedLoop(paths, prepared.id, item, 10),
-    status: "running",
-    attempts: 1,
-    stepsUsed: 1,
-    remainingSteps: 9,
-    workTree: recordedWorkTree(prepared, 1),
-    task: "Work 1",
-    pid: null,
-    startTime: null,
-  };
-  await createBatchStore(runsRoot, manifest, [loop]);
-  await writeFile(
-    loop.transcript,
-    JSON.stringify({
-      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
-      events: [
-        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
-        {
-          type: "result",
-          role: "worker",
-          stepsUsed: 1,
-          result: { role: "worker", status: "error", refusedModel: "p/m1" },
-        },
-        { type: "action", action: { action: "abort", reason: "worker model refused" } },
-        { type: "gate" },
-      ],
-      exitCode: 1,
-    }),
-  );
-  if (claimOwner !== null) {
-    await acquireClaim(runsRoot, prepared.repoKey, 1, {
-      batchId: claimOwner === "self" ? prepared.id : claimOwner,
-      repo: prepared.repo,
-      pid: process.pid,
+  ["foreign", "another-batch", "the claim is held by another batch", false],
+  ["missing", null, "the claim is not held by this batch", false],
+  ["own", "self", null, false],
+  ["own claim that changes at admission", "self", "the claim is not held by this batch", true],
+])(
+  "a clean worker-refusal fallback resume with %s claim",
+  async (_name, claimOwner, reason, changeAtAdmission) => {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
     });
-  }
-  const fallback = childDouble({ exitCode: 0, steps: 1 });
-  try {
-    const { summary } = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        reconcileLoop: async () => ({ status: "resume", reason: null, pr: null }),
-        notifier: noNotify,
-        spawn: fallback.spawn,
-        installSignal: false,
-      },
-    });
-    if (reason === null) {
-      expect(fallback.calls).toHaveLength(1);
-      expect(valueAfter(fallback.calls[0].args, "--worker-model")).toBe("p/m2");
-      expect(summary.loops[0]).toMatchObject({ status: "succeeded" });
-    } else {
-      expect(fallback.calls).toHaveLength(0);
-      expect(summary.loops[0]).toMatchObject({ status: "needs-owner", reason });
-      expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(1);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const paths = batchPaths(runsRoot);
+    const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+    const manifest = storedManifest(
+      prepared,
+      [1],
+      { fallbackWorkerModel: "p/m2" },
+      { refusedWorkerModels: ["p/m1"] },
+    );
+    const loop = {
+      ...queuedLoop(paths, prepared.id, item, 10),
+      status: "running",
+      attempts: 1,
+      stepsUsed: 1,
+      remainingSteps: 9,
+      workTree: recordedWorkTree(prepared, 1),
+      task: "Work 1",
+      pid: null,
+      startTime: null,
+    };
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await writeFile(
+      loop.transcript,
+      JSON.stringify({
+        roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          {
+            type: "result",
+            role: "worker",
+            stepsUsed: 1,
+            result: { role: "worker", status: "error", refusedModel: "p/m1" },
+          },
+          { type: "action", action: { action: "abort", reason: "worker model refused" } },
+          { type: "gate" },
+        ],
+        exitCode: 1,
+      }),
+    );
+    if (claimOwner !== null) {
+      await acquireClaim(runsRoot, prepared.repoKey, 1, {
+        batchId: claimOwner === "self" ? prepared.id : claimOwner,
+        repo: prepared.repo,
+        pid: process.pid,
+      });
     }
-  } finally {
-    await cleanupRepo(repo);
-  }
-});
+    const fallback = childDouble({ exitCode: 0, steps: 1 });
+    try {
+      const { summary } = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          reconcileLoop: async () => ({ status: "resume", reason: null, pr: null }),
+          ...(changeAtAdmission
+            ? {
+                beforeKeptEditsAdmission: async () => {
+                  const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+                  const current = JSON.parse(await readFile(claim, "utf8"));
+                  await writeFile(claim, JSON.stringify({ ...current, batchId: "another-batch" }));
+                },
+              }
+            : {}),
+          notifier: noNotify,
+          spawn: fallback.spawn,
+          installSignal: false,
+        },
+      });
+      if (reason === null) {
+        expect(fallback.calls).toHaveLength(1);
+        expect(valueAfter(fallback.calls[0].args, "--worker-model")).toBe("p/m2");
+        expect(summary.loops[0]).toMatchObject({ status: "succeeded" });
+      } else {
+        expect(fallback.calls).toHaveLength(0);
+        expect(summary.loops[0]).toMatchObject({ status: "needs-owner", reason });
+        expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(1);
+      }
+    } finally {
+      await cleanupRepo(repo);
+    }
+  },
+);
 
-// Requirement: live worker-refusal fallback stops when claim is missing or foreign (issue #2683).
+// Requirement: live clean worker-refusal fallback checks claim; covers live finish path (issue #2683).
 test.each([
   ["foreign", "another-batch", "the claim is held by another batch"],
   ["missing", null, "the claim is not held by this batch"],
@@ -7495,7 +7509,7 @@ test.each([
           reconcileLoop: async () => {
             const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
             if (claimOwner === null) {
-              await (await import("node:fs/promises")).rm(claim, { force: true });
+              await rm(claim, { force: true });
             } else {
               const current = JSON.parse(await readFile(claim, "utf8"));
               await writeFile(claim, JSON.stringify({ ...current, batchId: claimOwner }));
@@ -7516,86 +7530,3 @@ test.each([
     }
   },
 );
-
-// Requirement: worker-refusal fallback admission recheck stops on late claim change (issue #2683).
-test("a clean worker-refusal fallback stops when the claim changes at admission", async () => {
-  const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], {
-    loops: 1,
-    worker: "opencode",
-    workerModel: "p/m1",
-    fallbackWorkerModel: "p/m2",
-  });
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const paths = batchPaths(runsRoot);
-  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
-  const manifest = storedManifest(
-    prepared,
-    [1],
-    { fallbackWorkerModel: "p/m2" },
-    { refusedWorkerModels: ["p/m1"] },
-  );
-  const loop = {
-    ...queuedLoop(paths, prepared.id, item, 10),
-    status: "running",
-    attempts: 1,
-    stepsUsed: 1,
-    remainingSteps: 9,
-    workTree: recordedWorkTree(prepared, 1),
-    task: "Work 1",
-    pid: null,
-    startTime: null,
-  };
-  await createBatchStore(runsRoot, manifest, [loop]);
-  await writeFile(
-    loop.transcript,
-    JSON.stringify({
-      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
-      events: [
-        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
-        {
-          type: "result",
-          role: "worker",
-          stepsUsed: 1,
-          result: { role: "worker", status: "error", refusedModel: "p/m1" },
-        },
-        { type: "action", action: { action: "abort", reason: "worker model refused" } },
-        { type: "gate" },
-      ],
-      exitCode: 1,
-    }),
-  );
-  await acquireClaim(runsRoot, prepared.repoKey, 1, {
-    batchId: prepared.id,
-    repo: prepared.repo,
-    pid: process.pid,
-  });
-  const fallback = childDouble({ exitCode: 0, steps: 1 });
-  try {
-    const { summary } = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        reconcileLoop: async () => ({ status: "resume", reason: null, pr: null }),
-        beforeKeptEditsAdmission: async () => {
-          const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
-          const current = JSON.parse(await readFile(claim, "utf8"));
-          await writeFile(claim, JSON.stringify({ ...current, batchId: "another-batch" }));
-        },
-        notifier: noNotify,
-        spawn: fallback.spawn,
-        installSignal: false,
-      },
-    });
-    expect(fallback.calls).toHaveLength(0);
-    expect(summary.loops[0]).toMatchObject({
-      status: "needs-owner",
-      reason: "the claim is not held by this batch",
-    });
-    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(1);
-  } finally {
-    await cleanupRepo(repo);
-  }
-});
