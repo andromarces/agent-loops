@@ -3028,6 +3028,178 @@ test("a stop that another resume applies before the release keeps the claim", as
   }
 });
 
+// Runs `stop` once at the first gh call that `matches`, then gives the reply.
+const ghStopping = (stop, matches, reply) => {
+  let done = false;
+  return async (args) => {
+    if (!done && matches(args)) {
+      done = true;
+      await stop();
+    }
+    return reply(args);
+  };
+};
+const isOpenPulls = (args) => args[0] === "pr" && args[1] === "list";
+const isIssueView = (args) => args[0] === "issue" && args[1] === "view";
+const reconciledAs = (decision) => (stop) => ({
+  deps: {
+    reconcileLoop: async () => {
+      await stop();
+      return decision;
+    },
+  },
+});
+const setupExit = (exitCode) => (stop) => ({
+  deps: {
+    execBounded: async () => {
+      await stop();
+      return { exitCode, isCanceled: false };
+    },
+  },
+});
+
+// `claimed` tells if the launch holds the claim at that point.
+const stopPoints = [
+  {
+    at: "an unread open pull request list",
+    claimed: true,
+    arrange: (stop) => ({ gh: ghStopping(stop, isOpenPulls, fakeGh({ unreadablePulls: true })) }),
+  },
+  {
+    at: "a closed issue",
+    claimed: false,
+    arrange: (stop) => ({ gh: ghStopping(stop, isIssueView, fakeGh({ closed: new Set([1]) })) }),
+  },
+  {
+    at: "a blocked issue",
+    claimed: false,
+    arrange: (stop) => ({
+      gh: ghStopping(stop, isIssueView, fakeGh({ blocked: [{ number: 9, state: "OPEN" }] })),
+    }),
+  },
+  {
+    at: "a refused work tree",
+    claimed: true,
+    arrange: (stop) => ({
+      deps: {
+        verifyWorkTree: async () => {
+          await stop();
+          return "the recorded head is not checked out";
+        },
+      },
+    }),
+  },
+  {
+    at: "a needs-owner reconciliation",
+    claimed: true,
+    arrange: reconciledAs({ status: "needs-owner", reason: "probe" }),
+  },
+  {
+    at: "a merged reconciliation",
+    claimed: true,
+    arrange: reconciledAs({ status: "succeeded", reason: null, pr: 7 }),
+  },
+  { at: "a resumed reconciliation", claimed: true, arrange: reconciledAs(resumedDecision()) },
+  { at: "a failed setup", claimed: true, arrange: setupExit(1) },
+  { at: "a finished setup", claimed: true, arrange: setupExit(0) },
+  {
+    at: "a spawn error",
+    claimed: true,
+    arrange: (stop) => ({
+      deps: {
+        spawn: async () => {
+          await stop();
+          throw new Error("probe");
+        },
+      },
+    }),
+  },
+];
+
+// Usefulness: a peer stop survives each launch write before the child spawn. Not redundant: the other stop cases apply at a control read.
+test.each(
+  stopPoints.flatMap((point) => [
+    { ...point, claimState: "kept" },
+    { ...point, claimState: "released" },
+  ]),
+)(
+  "a peer stop at $at with a $claimState claim stays stored",
+  async ({ arrange, claimed, claimState }) => {
+    const notices = [];
+    let cleanups = 0;
+    try {
+      const run = await resumeFailedSetup(async ({ prepared, runsRoot }) => {
+        // A queued retry reaches each write. A failed retry returns early at some points.
+        await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "queued" }));
+        const { gh = fakeGh(), deps = {} } = arrange(() =>
+          updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+            ...loop,
+            status: "stopped",
+            reason: "peer stop",
+            claimState,
+          })),
+        );
+        return {
+          gh,
+          deps: {
+            notifier: async (event) => {
+              notices.push(event.kind);
+              return { spawned: false, ok: true };
+            },
+            cleanupLoop: async () => {
+              cleanups.push(1);
+              return { removed: false, reason: "test" };
+            },
+            ...deps,
+          },
+        };
+      });
+      expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+        status: "stopped",
+        reason: "peer stop",
+        claimState,
+      });
+      expect(run.child.calls).toHaveLength(0);
+      expect(cleanups).toBe(0);
+      expect(notices).not.toContain("decision");
+      expect(notices).not.toContain("merge-required");
+      expect(await claimOwner(run)).toBe(claimed && claimState === "kept" ? run.prepared.id : null);
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
+
+// Usefulness: a peer stop during the running write survives the interrupt that restores the loop. Not redundant: the table has no interrupt.
+test("a peer stop at the last admission flush survives an interrupt", async () => {
+  try {
+    const run = await resumeFailedSetup(({ prepared, runsRoot, abort }) => {
+      controlListHook.current = async () => {
+        const loop = await readLoop(runsRoot, prepared.id, 1);
+        if (loop?.status !== "running") return;
+        await updateLoop(runsRoot, prepared.id, 1, (current) => ({
+          ...current,
+          status: "stopped",
+          reason: "peer stop",
+          claimState: "kept",
+        }));
+        abort();
+      };
+      return {};
+    });
+    expect(run.child.calls).toHaveLength(0);
+    expect(await readLoop(run.runsRoot, run.prepared.id, 1)).toMatchObject({
+      status: "stopped",
+      reason: "peer stop",
+      claimState: "kept",
+    });
+    expect(await claimOwner(run)).toBe(run.prepared.id);
+  } finally {
+    controlListHook.current = null;
+    await cleanupRepo();
+  }
+});
+
 const taskAt = (task, day) => ({
   kind: "set-task",
   task,
