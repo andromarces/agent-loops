@@ -359,3 +359,12 @@ export async function releaseClaim(runsRoot, repoKey, issue, { batchId }) {
   if (!isJsonObject(record) || record.batchId !== batchId) return false;
   return removeClaimText(file, text);
 }
+
+/** Releases a claim that this batch owns and that no different live process holds. */
+export async function releaseOwnClaim(runsRoot, repoKey, issue, batchId) {
+  const claim = await readClaim(runsRoot, repoKey, issue);
+  if (!claim.exists || !claim.parsed || claim.record.batchId !== batchId) return false;
+  if (claim.live && claim.record.pid !== process.pid) return false;
+  // The removal compares the text of this read, so a claim that changed since then stays.
+  return removeClaimText(batchPaths(runsRoot).claim(repoKey, issue), claim.text);
+}

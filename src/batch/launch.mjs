@@ -16,7 +16,7 @@ import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-ti
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
-import { acquireClaim, batchPaths, readClaim, readLoop, removeClaimText } from "./store.mjs";
+import { acquireClaim, batchPaths, readClaim, readLoop, releaseOwnClaim } from "./store.mjs";
 import {
   childArguments,
   childPr,
@@ -82,15 +82,6 @@ function spawnFailureText(error) {
 /** Clears a stored undeclared PR when a declared one replaces it. An absent declaration keeps it. */
 function clearUndeclared(pr) {
   return pr === null || pr === undefined ? {} : { prUndeclared: null };
-}
-
-/** Releases a claim that this batch owns and that no different live process holds. */
-export async function releaseOwnClaim(runsRoot, repoKey, issue, batchId) {
-  const claim = await readClaim(runsRoot, repoKey, issue);
-  if (!claim.exists || !claim.parsed || claim.record.batchId !== batchId) return false;
-  if (claim.live && claim.record.pid !== process.pid) return false;
-  // The removal compares the text of this read, so a claim that changed since then stays.
-  return removeClaimText(batchPaths(runsRoot).claim(repoKey, issue), claim.text);
 }
 
 // The identity of the task fields that `batch set-task` writes. `task` is not one, because a

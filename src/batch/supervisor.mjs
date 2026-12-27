@@ -41,6 +41,7 @@ import {
   isIssueLoop,
   isSetupRetry,
   loopEntry,
+  loopHoldsNoClaim,
   progress,
   queuedLoop,
   workerModelLabel,
@@ -87,11 +88,12 @@ import {
   readLoop,
   readManifest,
   readStoreText,
+  releaseOwnClaim,
   updateLoop,
   updateManifest,
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
-import { createLoopLauncher, PR_BRANCH_REFUSALS, releaseOwnClaim } from "./launch.mjs";
+import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
 import {
   selectionFromTranscriptData,
   taskIdentityDigest,
@@ -527,6 +529,43 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const controlApplied = new Set();
   // The launches that still owe the claim decision of their end.
   const launchEnds = new Map();
+  const releaseEndedClaims = async (reads = null) => {
+    let heldByOther = false;
+    for (const issue of manifest.issues) {
+      if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
+      let current;
+      try {
+        const cached = reads?.get(issue);
+        current =
+          cached !== undefined && cached === loops.get(issue)
+            ? cached
+            : await readLoop(runsRoot, id, issue);
+      } catch (err) {
+        logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
+        continue;
+      }
+      if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
+      if (current !== null) loops.set(issue, current);
+      if (current === null || !loopHoldsNoClaim(current)) continue;
+      try {
+        const claim = await readClaim(runsRoot, prepared.repoKey, issue);
+        if (
+          claim.exists &&
+          claim.parsed &&
+          claim.record.batchId === id &&
+          claim.live &&
+          claim.record.pid !== process.pid
+        ) {
+          heldByOther = true;
+          continue;
+        }
+        await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
+      } catch (err) {
+        logWarn(`issue ${issue}: the claim could not be released: ${err?.message ?? err}`);
+      }
+    }
+    return heldByOther;
+  };
   // The loops whose stopped checkpoint this supervisor wrote itself.
   const stoppedHere = new Set();
   const loopLocks = new Map();
@@ -685,12 +724,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const pausedReasonAtEntry = pausedReason;
     const loopsAtEntry = new Map(loops);
     const lockSkippedAtEntry = new Set(lockSkipped);
+    const storedEnded = manifest.status === "completed" || manifest.status === "failed";
+    const retryStarted =
+      Array.isArray(manifest.setupRetryIssues) && manifest.setupRetryIssues.length > 0;
+    let heldByOther = false;
+    if (!storedEnded && (!terminalAtStart || retryStarted)) {
+      heldByOther = await releaseEndedClaims();
+    }
     if (!interrupted && pausedReason === null) await dropFinishedLockSkips();
     let status;
     if (interrupted) status = "interrupted";
     else if (pausedReason !== null) status = "paused";
     else if (
       lockSkipped.size > 0 ||
+      heldByOther ||
       [...loops.values()].some((loop) => loop.status === "running")
     ) {
       status = "paused";
@@ -2829,8 +2876,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     remaining,
     loops,
     active,
-    children,
-    launchEnds,
+    releaseEndedClaims,
     clock,
     pollIntervalMs,
     changeLoop,
@@ -2993,7 +3039,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   waits.endPollLog();
   // A resume runs its recovered loops one at a time; this drains any that the pass left live.
   while (active.size > 0 && !hard) await Promise.race(active.values());
-  if (!terminalAtStart) await waits.releaseEndedClaims();
 
   return finalizeBatch();
 }
