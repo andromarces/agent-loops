@@ -399,6 +399,29 @@ export function cleanTerminalText(text, roots) {
   return out.replace(BARE_PATH, "[path]");
 }
 
+/**
+ * Redacts secrets and download tokens of one structured field after JSON.stringify, then in
+ * decoded form. A failed parse or non-string result returns `[*]`. Then replaces paths with
+ * `cleanTerminalText` and cuts with `boundedDetail`.
+ * @param {unknown} text structured field text
+ * @param {string[]} roots local roots that can hold a space
+ */
+export function structuredDetail(text, roots) {
+  let decoded;
+  try {
+    decoded = JSON.parse(redactTokenUrls(redactEnvSecrets(JSON.stringify(text))));
+  } catch {
+    return "[*]";
+  }
+  if (typeof decoded !== "string") {
+    return "[*]";
+  }
+  return boundedDetail(
+    cleanTerminalText(redactTokenUrls(redactEnvSecrets(decoded)), roots),
+    DETAIL_LIMIT,
+  );
+}
+
 const DETAIL_GAP = " ... ";
 
 /**

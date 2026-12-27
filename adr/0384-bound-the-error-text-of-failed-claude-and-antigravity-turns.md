@@ -27,6 +27,7 @@ The headless result prompt and the `role dispatch` error envelope carried that m
 3. **Choose the Antigravity detail sources in order.** Read the terminal `AGY_ERROR` payload `short_error`, else the stdout result `error` field, else the stderr detail, else fixed text. A truncated `AGY_ERROR` line is dropped, and a parsed `null` is the terminal payload. The `response` field never supplies error text.
 4. **Build the stderr detail before the cut.** Redact secrets and download tokens in the complete raw stderr (ADR 0275), then replace paths with `cleanTerminalText` before any split, trim, flatten, or cut. Drop lines that open with `AGY_ERROR` for Antigravity, then flatten to one line. Keep all text of at most 500 characters. Otherwise keep its start and its end with a space, three dots, and a space between them, within 500 characters. Each cut slice is well formed, so a split surrogate pair becomes U+FFFD.
 5. **Clean secrets and paths before the cut.** Redact secret-named environment values and download tokens (ADR 0275), then replace local paths with `[path]`, then cut. The known limit keeps the tail after a space in an unquoted path outside the known roots. The roots are the role cwd, the home directory, and for Claude the resolved `CLAUDE_CONFIG_DIR` or `~/.claude`. Structured text of `result`, `errors`, `short_error`, or `error` fields is cut at its end by `boundedDetail`. A timeout, cancel, signal, buffer overflow, stdout-handler stop, or start failure with no exit code reports the cause alone.
+6. **Redact structured fields in serialized form first.** Serialize a structured field with `JSON.stringify`, then redact secrets and download tokens in that JSON text (ADR 0377). When parsing fails or yields a non-string, return `[*]`. Otherwise redact the decoded text, clean the paths, and cut the end. Claude `errors` entries join with a newline before this helper.
 
 ## Consequences
 
@@ -48,6 +49,8 @@ Andro Marces
 
 - [Issue #2714: Bound the error text of a failed Claude or Antigravity turn](https://github.com/andromarces/agent-loops/issues/2714)
 - [ADR 0372: Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md)
+- [ADR 0275: Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md)
+- [ADR 0377: Mask token values when a secret hides a URL host](0377-mask-token-values-when-a-secret-hides-a-url-host.md)
 - [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md)
 - Implementation: `src/agents/claude.mjs`, `src/agents/agy.mjs`, `src/agents/shared.mjs`, and `src/agents/copilot.mjs`
 - Tests: `tests/agents/claude.test.mjs`, `tests/agents/agy.test.mjs`, `tests/runtime.test.mjs`, and `tests/role/dispatch.test.mjs`

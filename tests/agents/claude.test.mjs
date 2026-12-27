@@ -2221,3 +2221,82 @@ test("claude keeps stderr well formed when the tail cut splits a surrogate pair"
   expect(detail.length).toBeLessThanOrEqual(500);
   expect(caught.message.isWellFormed()).toBe(true);
 });
+// Usefulness: verifies serialized structured fields redact literal backslash-n secrets before JSON decode.
+test.each([
+  [
+    "result",
+    (secret) => [{ type: "result", is_error: true, session_id: "s-bounded", result: secret }],
+  ],
+  [
+    "errors",
+    (secret) => [
+      {
+        type: "result",
+        is_error: true,
+        session_id: "s-bounded",
+        errors: [secret, "other error"],
+      },
+    ],
+  ],
+  [
+    "subtype",
+    (secret) => [
+      { type: "result", is_error: true, session_id: "s-bounded", subtype: `error_${secret}` },
+    ],
+  ],
+])("claude redacts a serialized literal backslash-n secret in %s", async (_name, events) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "PEM-A\\nPEM-B");
+  try {
+    const stdout = boundedClaudeStdout(events("PEM-A\nPEM-B"));
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+    expect(caught.message).not.toContain("PEM-A");
+    expect(caught.message).not.toContain("PEM-B");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies serialized structured fields mask URL tokens joined across JSON line breaks and hidden hosts.
+test.each([
+  [
+    "line-break join",
+    "UNRELATED-SECRET-2714",
+    "https://raw.githubusercontent.com/acme/repo\nhttps://example.com/file?token=SYNTHETIC-URL-TOKEN-2714",
+    "SYNTHETIC-URL-TOKEN-2714",
+  ],
+  [
+    "hidden host",
+    "raw.githubusercontent.com",
+    "raw.githubusercontent.com/acme/repo\nhttps://example.com/file?token=SYNTHETIC-HIDDEN-TOKEN-2714",
+    "SYNTHETIC-HIDDEN-TOKEN-2714",
+  ],
+])("claude redacts a serialized structured URL case: %s", async (_name, envValue, text, token) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
+  try {
+    const stdout = boundedClaudeStdout([
+      { type: "result", is_error: true, session_id: "s-bounded", result: text },
+    ]);
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+    expect(caught.message).not.toContain(token);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies a serialized redaction that breaks JSON escaping returns the fixed [*] marker.
+test("claude returns [*] when serialized redaction breaks JSON escaping", async () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "AAAAAAA\\");
+  try {
+    const stdout = boundedClaudeStdout([
+      { type: "result", is_error: true, session_id: "s-bounded", result: 'AAAAAAA"BBBB' },
+    ]);
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+    expect(caught.message).toContain("[*]");
+    expect(caught.message).not.toContain("AAAAAAA");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

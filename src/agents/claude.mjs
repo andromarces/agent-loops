@@ -12,19 +12,16 @@ import {
 import { exec } from "../lib/exec.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import { logWarn } from "../lib/log.mjs";
-import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
   asSessionId,
-  boundedDetail,
   byteLength,
   CAPACITY_STATUS,
   assertResumedSession,
   childRan,
-  cleanTerminalText,
-  DETAIL_LIMIT,
   failureMessage as sharedFailureMessage,
   stderrDetail,
+  structuredDetail,
   recordResolvedModel,
   failedWithLine,
   flagMissingSession,
@@ -139,7 +136,7 @@ function claudeRoots(cwd) {
 
 /**
  * Builds the message for a failed turn from the result text, errors entries, stderr detail,
- * error-naming subtype, or fixed text, in that order. Structured text is cleaned and cut at its end.
+ * error-naming subtype, or fixed text, in that order. Structured text is redacted in serialized and decoded JSON forms, then cleaned and cut at its end.
  * @param {unknown} err the error `exec` threw
  * @param {number | undefined} timeout timeout of the turn
  * @param {string | undefined} cwd role cwd
@@ -147,18 +144,11 @@ function claudeRoots(cwd) {
 function failureMessage(err, timeout, cwd) {
   const roots = claudeRoots(cwd);
   const fields = resultErrorFields(terminalResultEvent(err?.stdout));
-  const cleanField = (text) =>
-    text
-      ? boundedDetail(
-          cleanTerminalText(redactTokenUrls(redactEnvSecrets(text)), roots),
-          DETAIL_LIMIT,
-        )
-      : "";
   const detail =
-    cleanField(fields.result) ||
-    cleanField(fields.errors) ||
+    structuredDetail(fields.result, roots) ||
+    structuredDetail(fields.errors, roots) ||
     stderrDetail(err?.stderr, roots) ||
-    cleanField(fields.subtype) ||
+    structuredDetail(fields.subtype, roots) ||
     NO_DETAIL;
   const stdoutBytes = byteLength(err?.stdout);
   const stderrBytes = byteLength(err?.stderr);

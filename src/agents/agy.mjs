@@ -2,13 +2,9 @@ import { homedir } from "node:os";
 import { isJsonObject, parseJson, tryParseJson } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
-import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import {
   asSessionId,
-  boundedDetail,
   byteLength,
-  cleanTerminalText,
-  DETAIL_LIMIT,
   failureMessage as sharedFailureMessage,
   isNonEmptyString,
   keepFailedSessionId,
@@ -17,6 +13,7 @@ import {
   reportText,
   setMainLoopUsage,
   stderrDetail,
+  structuredDetail,
   turnExecOptions,
 } from "./shared.mjs";
 
@@ -73,7 +70,7 @@ function resultErrorField(stdout) {
 
 /**
  * Builds the message for a failed turn from `short_error`, the stdout `error` field, the stderr
- * detail, or fixed text, in that order. Structured text is cleaned and cut at its end.
+ * detail, or fixed text, in that order. Structured text is redacted in serialized and decoded JSON forms, then cleaned and cut at its end.
  * @param {unknown} err the error `exec` threw
  * @param {number | undefined} timeout timeout of the turn
  * @param {string | undefined} cwd role cwd
@@ -83,16 +80,9 @@ function failureMessage(err, timeout, cwd) {
   const terminal = terminalAgyPayload(err?.stderr);
   const shortError =
     isJsonObject(terminal) && isNonEmptyString(terminal.short_error) ? terminal.short_error : "";
-  const cleanField = (text) =>
-    text
-      ? boundedDetail(
-          cleanTerminalText(redactTokenUrls(redactEnvSecrets(text)), roots),
-          DETAIL_LIMIT,
-        )
-      : "";
   const detail =
-    cleanField(shortError) ||
-    cleanField(resultErrorField(err?.stdout)) ||
+    structuredDetail(shortError, roots) ||
+    structuredDetail(resultErrorField(err?.stdout), roots) ||
     stderrDetail(err?.stderr, roots, (line) => AGY_ERROR_LINE.test(line)) ||
     NO_DETAIL;
   const stdoutBytes = byteLength(err?.stdout);

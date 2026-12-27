@@ -967,3 +967,95 @@ test("agy keeps stderr well formed when the tail cut splits a surrogate pair", a
   expect(detail.length).toBeLessThanOrEqual(500);
   expect(caught.message.isWellFormed()).toBe(true);
 });
+// Usefulness: verifies Antigravity serialized short_error and error fields redact literal backslash-n secrets before decode.
+test.each([
+  [
+    "short_error",
+    (secret) => ({
+      stdout: agyLargeStdout(),
+      stderr: `${agyErrorLine(secret)}\n`,
+    }),
+  ],
+  [
+    "error",
+    (secret) => ({
+      stdout: JSON.stringify({
+        conversation_id: "conv-bounded",
+        status: "ERROR",
+        response: "",
+        error: secret,
+      }),
+      stderr: "",
+    }),
+  ],
+])("agy redacts a serialized literal backslash-n secret in %s", async (_name, makeFailure) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "PEM-A\\nPEM-B");
+  try {
+    const { stdout, stderr } = makeFailure("PEM-A\nPEM-B");
+    const caught = await runFailedAgy(boundedAgyFailure({ stdout, stderr }));
+
+    expect(caught.message).not.toContain("PEM-A");
+    expect(caught.message).not.toContain("PEM-B");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies Antigravity serialized fields mask URL tokens joined across line breaks and hidden hosts.
+test.each([
+  [
+    "error line-break join",
+    "error",
+    "UNRELATED-SECRET-2714",
+    "https://raw.githubusercontent.com/acme/repo\nhttps://example.com/file?token=SYNTHETIC-URL-TOKEN-2714",
+    "SYNTHETIC-URL-TOKEN-2714",
+  ],
+  [
+    "short_error hidden host",
+    "short_error",
+    "raw.githubusercontent.com",
+    "raw.githubusercontent.com/acme/repo\nhttps://example.com/file?token=SYNTHETIC-HIDDEN-TOKEN-2714",
+    "SYNTHETIC-HIDDEN-TOKEN-2714",
+  ],
+])(
+  "agy redacts a serialized structured URL case: %s",
+  async (_name, field, envValue, text, token) => {
+    vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
+    try {
+      const stdout =
+        field === "error"
+          ? JSON.stringify({
+              conversation_id: "conv-bounded",
+              status: "ERROR",
+              response: "",
+              error: text,
+            })
+          : agyLargeStdout();
+      const stderr = field === "short_error" ? `${agyErrorLine(text)}\n` : "";
+      const caught = await runFailedAgy(boundedAgyFailure({ stdout, stderr }));
+
+      expect(caught.message).not.toContain(token);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+// Usefulness: verifies an Antigravity serialized redaction that breaks JSON escaping returns the fixed [*] marker.
+test("agy returns [*] when serialized redaction breaks JSON escaping", async () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "AAAAAAA\\");
+  try {
+    const stdout = JSON.stringify({
+      conversation_id: "conv-bounded",
+      status: "ERROR",
+      response: "",
+      error: 'AAAAAAA"BBBB',
+    });
+    const caught = await runFailedAgy(boundedAgyFailure({ stdout, stderr: "" }));
+
+    expect(caught.message).toContain("[*]");
+    expect(caught.message).not.toContain("AAAAAAA");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
