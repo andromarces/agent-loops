@@ -2,7 +2,20 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+- Superseded by [ADR 0377](0377-mask-token-values-when-a-secret-hides-a-url-host.md) (decision 2 and alternative 1: `redactEnvSecrets` scope and results for a host-hidden token URL)
+
+Superseded parts:
+
+- Decision 2: `redactEnvSecrets` keeps its present scope and results.
+- Alternative 1: keep the exact-value rule scope and results.
+
+Parts in force:
+
+- Decision 1: a shape-based rule masks the `token` value in `raw.githubusercontent.com` download URLs.
+- Decision 2: `redactAndClean` runs the shape rule at the end beside the exact-value rule.
+- Decision 3: no network read, no log read, and no stored raw value.
 
 ## Supersedes
 

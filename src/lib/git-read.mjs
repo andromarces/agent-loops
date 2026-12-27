@@ -15,9 +15,9 @@ export const WORK_TREE_READ_TIMEOUT_MS = 60_000;
 // Characters of Git stderr that the reason of a failed work tree read keeps.
 const REASON_STDERR_LIMIT = 200;
 
-// A redaction marker with a URL rest: text directly after it, other than `:;,.)` characters before
-// white space, a quote, or the end. The match holds the marker, and its group holds that text.
-const MARKER_WITH_REST = /(?:\[redacted:[^\]]*\]|\[\*\])(?![:;,.)]*(?:[\s'"]|$))([^\s'"]*)/g;
+// A redaction marker in a work tree read reason.
+const MARKER = /(?:\[redacted:[^\]]*\]|\[\*\])/g;
+const BARE_TOKEN = /(?:\?|&amp;|&|\\u0026)token=(?!\[redacted:token\])[^&#\s"'\\,;()[\]{}<>`]+/;
 
 /**
  * The reason of a failed, timed-out, or canceled work tree read. It names the command, how it
@@ -38,10 +38,16 @@ export function workTreeReadFailure(
   const masked = (source) => source.split("\n").map(mask).join("\n");
   let shown = masked(redactAndClean(raw));
   const maskedFirst = redactAndClean(masked(raw));
-  // A secret that ends in a line break puts the next line directly after its marker.
-  const unsafe = ([rest, tail]) =>
-    !maskedFirst.includes(rest) && !maskedFirst.includes(`\n${tail}`);
-  if ([...shown.matchAll(MARKER_WITH_REST)].some(unsafe)) shown = "";
+  const markers = [...shown.matchAll(MARKER)];
+  const unsafe = markers.some((m, i) => {
+    const tailStart = m.index + m[0].length;
+    const nextMarker = markers[i + 1]?.index ?? shown.length;
+    const lineEnd = shown.indexOf("\n", tailStart);
+    const tailEnd = Math.min(nextMarker, lineEnd === -1 ? shown.length : lineEnd);
+    const tail = shown.slice(tailStart, tailEnd);
+    return !maskedFirst.includes(tail) || BARE_TOKEN.test(tail);
+  });
+  if (unsafe) shown = "";
   // The line join can form a secret value, so a second redaction runs before the cut.
   const text = redactAndClean(oneLine(shown)).slice(0, REASON_STDERR_LIMIT);
   return `the work tree read failed: git ${args.join(" ")} ${end}${text && `: ${text}`}`;

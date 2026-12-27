@@ -163,7 +163,7 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
     }
     return false;
   };
-  const markers = new Map();
+  const markers = new Map([["token", TOKEN_URL_MARKER]]);
   const markerFor = (name) => {
     if (!markers.has(name)) {
       // The marker holds the name as the environment reports it.
@@ -188,14 +188,19 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   // A later change of the result is a cut, a removal of control characters, or a serialization.
   let out = text;
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const runs = findRuns(out, patterns);
+    let runs = findRuns(out, patterns);
+    runs = mergeRuns(runs, tokenValueSpansToMask(out, runs));
     if (runs.length === 0) {
       return out;
     }
     out = replaceRuns(out, runs, round < NAMED_ROUNDS && !shrink ? named : () => SHRINK_MARKER);
   }
   // Two exceptions: the escape backslash of a raw match, and text that holds only a piece of a value.
-  return findRuns(out, patterns).length === 0 ? out : SHRINK_MARKER;
+  const rest = mergeRuns(
+    findRuns(out, patterns),
+    tokenValueSpansToMask(out, findRuns(out, patterns)),
+  );
+  return rest.length === 0 ? out : SHRINK_MARKER;
 }
 
 // The fixed marker for the shape-based rule (ADR 0275).
@@ -208,6 +213,62 @@ const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-
 // the suffix of any escape depth without a repeated quantifier. The marker starts with [, which
 // the value class excludes, so the rule is idempotent.
 const TOKEN_PARAM = /(\?|&amp;|&|\\u0026)token=([^&#\s"'\\,;()[\]{}<>`]+)/g;
+const TOKEN_HOST = "raw.githubusercontent.com";
+
+/** Token value spans that a secret run hides from the token rule (ADR 0275). */
+function tokenValueSpansToMask(text, secretRuns) {
+  if (secretRuns.length === 0) return [];
+  const spans = [];
+  let ri = 0;
+  for (const url of text.matchAll(TOKEN_URL_RUN)) {
+    const runStart = url.index;
+    const hostEnd = runStart + TOKEN_HOST.length;
+    while (ri < secretRuns.length && secretRuns[ri].end <= runStart) ri++;
+    let hostHidden = false;
+    for (let i = ri; i < secretRuns.length && secretRuns[i].start < hostEnd; i++) {
+      if (secretRuns[i].end > runStart) {
+        hostHidden = true;
+        break;
+      }
+    }
+    for (const param of url[0].matchAll(TOKEN_PARAM)) {
+      const prefixStart = runStart + param.index;
+      const prefixEnd = prefixStart + param[1].length + "token=".length;
+      let affected = hostHidden;
+      if (!affected) {
+        for (let i = ri; i < secretRuns.length && secretRuns[i].start < prefixEnd; i++) {
+          if (secretRuns[i].end > prefixStart) {
+            affected = true;
+            break;
+          }
+        }
+      }
+      if (affected) {
+        const valueStart = prefixEnd;
+        const valueEnd = runStart + param.index + param[0].length;
+        const covered = secretRuns.some((r) => r.start <= valueStart && r.end >= valueEnd);
+        if (!covered) spans.push({ start: valueStart, end: valueEnd, names: new Set(["token"]) });
+      }
+    }
+  }
+  return spans;
+}
+
+function mergeRuns(runs, extra) {
+  if (extra.length === 0) return runs;
+  const hits = [...runs, ...extra].sort((a, b) => a.start - b.start);
+  const merged = [];
+  for (const hit of hits) {
+    const last = merged.at(-1);
+    if (last && hit.start < last.end) {
+      last.end = Math.max(last.end, hit.end);
+      for (const n of hit.names) last.names.add(n);
+    } else {
+      merged.push({ start: hit.start, end: hit.end, names: new Set(hit.names) });
+    }
+  }
+  return merged;
+}
 
 /**
  * Replaces the value of a `token` query parameter in a `raw.githubusercontent.com` URL with

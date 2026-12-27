@@ -251,3 +251,90 @@ test.each([
     vi.unstubAllEnvs();
   }
 });
+
+// Requirement: a space-start URL rest after a named marker is dropped.
+test("workTreeReadFailure drops a space-start URL rest after a named marker", () => {
+  const token = "SYNTHETIC_2690_TOKEN";
+  const secret = "https://raw.githubusercontent.com/o/r/f";
+  vi.stubEnv("SYNTH_SECRET_2690", secret);
+  try {
+    const reason = workTreeReadFailure(
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { exitCode: 128, stderr: "fatal: '" + secret + " ?token=" + token + "&x=1'" },
+      { mask: (line) => line.replace(/https:\/\/[^\s']+/g, "<remote>") },
+    );
+    expect(!reason.includes(token) && !reason.includes("raw.githubusercontent.com")).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a quote-start URL rest after a named marker is dropped.
+test("workTreeReadFailure drops a quote-start URL rest after a named marker", () => {
+  const token = "SYNTHETIC_2690_TOKEN";
+  const secret = "https://raw.githubusercontent.com/o/r/f";
+  vi.stubEnv("SYNTH_SECRET_2690", secret);
+  try {
+    const reason = workTreeReadFailure(
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { exitCode: 128, stderr: "fatal: '" + secret + "'?token=" + token + "&x=1" },
+      { mask: (line) => line.replace(/https:\/\/[^\s']+/g, "<remote>") },
+    );
+    expect(!reason.includes(token) && !reason.includes("raw.githubusercontent.com")).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a space-start URL rest after a [*] marker is dropped.
+test("workTreeReadFailure drops a space-start URL rest after a star marker", () => {
+  const token = "SYNTHETIC_2690_TOKEN";
+  const secret = "https://raw.githubusercontent.com/o/r/f";
+  vi.stubEnv("SYNTH_SECRET_2690", secret);
+  vi.stubEnv("SYNTH_TOKEN_X_2690", "redacted:SYNTH_SECRET_2690");
+  try {
+    const reason = workTreeReadFailure(
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { exitCode: 128, stderr: "fatal: '" + secret + " ?token=" + token + "&x=1'" },
+      { mask: (line) => line.replace(/https:\/\/[^\s']+/g, "<remote>") },
+    );
+    expect(!reason.includes(token) && !reason.includes("raw.githubusercontent.com")).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a quote-start URL rest after a [*] marker is dropped.
+test("workTreeReadFailure drops a quote-start URL rest after a star marker", () => {
+  const token = "SYNTHETIC_2690_TOKEN";
+  const secret = "https://raw.githubusercontent.com/o/r/f";
+  vi.stubEnv("SYNTH_SECRET_2690", secret);
+  vi.stubEnv("SYNTH_TOKEN_X_2690", "redacted:SYNTH_SECRET_2690");
+  try {
+    const reason = workTreeReadFailure(
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { exitCode: 128, stderr: "fatal: '" + secret + "'?token=" + token + "&x=1" },
+      { mask: (line) => line.replace(/https:\/\/[^\s']+/g, "<remote>") },
+    );
+    expect(!reason.includes(token) && !reason.includes("raw.githubusercontent.com")).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a final line break in the secret keeps the rest guard.
+test("workTreeReadFailure drops a URL rest when the secret ends in a line break", () => {
+  const token = "SYNTHETIC_2690_TOKEN";
+  const secret = "https://raw.githubusercontent.com/o/r/f";
+  vi.stubEnv("SYNTH_SECRET_2690", secret + "\n");
+  try {
+    const reason = workTreeReadFailure(
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { exitCode: 128, stderr: "fatal: '" + secret + " ?token=" + token + "&x=1'" },
+      { mask: (line) => line.replace(/https:\/\/[^\s']+/g, "<remote>") },
+    );
+    expect(!reason.includes(token) && !reason.includes("raw.githubusercontent.com")).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
