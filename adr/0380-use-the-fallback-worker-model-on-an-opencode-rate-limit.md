@@ -97,7 +97,7 @@ Andro Marces
 ## Links
 
 - [Issue #2705: Use the fallback worker model at once when OpenCode reports a long rate-limit wait](https://github.com/andromarces/agent-loops/issues/2705)
-- [Pull request #PENDING](https://github.com/andromarces/agent-loops/pull/PENDING)
+- [Pull request #2711](https://github.com/andromarces/agent-loops/pull/2711)
 - [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
