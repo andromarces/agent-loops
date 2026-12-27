@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
 import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
 import { auditReviewerPrompt, reviewerPrompt } from "../../src/prompts/reviewer.mjs";
+import { INHERITED_TMPDIR_ENV } from "../../src/lib/inherited-tmpdir.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 
 const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
@@ -1015,6 +1016,21 @@ test("reviewer prompt tells the reviewer not to report the runtime scratch folde
     "Do not name the scratch folder in Notes or as an open or leftover item, because the runtime removes it.",
   );
   expect(prompt).toContain(
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
+  );
+});
+
+// Usefulness: verifies #2681 — reviewer prompt exempts only a runtime-owned private turn directory.
+test("reviewer prompt exempts only a runtime-owned private turn directory", () => {
+  const rule = `The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and its parent is the first path in \`${INHERITED_TMPDIR_ENV}\`. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.`;
+  for (const prompt of [
+    reviewerPrompt({ prompt: "check the fix" }),
+    reviewerPrompt({ prompt: "check the fix", scratchDir: "/work/.agent-loop/rev/ab12cd34" }),
+    auditReviewerPrompt({ prompt: "check the fix" }),
+  ]) {
+    expect(prompt).toContain(rule);
+  }
+  expect(reviewerPrompt({ prompt: "check the fix" })).toContain(
     "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
   );
 });
