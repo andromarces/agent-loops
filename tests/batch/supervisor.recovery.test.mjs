@@ -5930,3 +5930,50 @@ test("a freshRecovery resume with an earlier attempt checks the held session", a
     await cleanupRepo(repo);
   }
 });
+
+// Requirement: a task that arrives during the held check replaces the old task before the spawn (issue #2683). The spawn-window test covers a later point.
+test("a set-task during the held check replaces the old task before the spawn", async () => {
+  const roles = {
+    orchestrator: { kind: "codex" },
+    worker: { kind: "claude", sessionId: WORKER_SESSION },
+    reviewer: { kind: "codex" },
+  };
+  const { repo, prepared, runsRoot, attempts, resume, killed } = await killedLoop({ roles });
+  try {
+    await killed({ status: "queued", pid: null, startTime: null });
+    const before = await readLoop(runsRoot, prepared.id, 1);
+    const paths = batchPaths(runsRoot);
+    let seen = 0;
+    const readProcessCommands = async () => {
+      seen += 1;
+      if (seen === 1) {
+        await createControlRequest({
+          paths,
+          batchId: prepared.id,
+          record: {
+            kind: "set-task",
+            batchId: prepared.id,
+            item: 1,
+            task: "New task during the check.",
+            source: { kind: "inline", name: null, at: new Date().toISOString() },
+            createdAt: new Date().toISOString(),
+          },
+        });
+      }
+      return [];
+    };
+    const child = childDouble();
+    await resume(child, {
+      reconcileLoop: async () => ({ status: "resume", reason: null, pr: null, uncommitted: false }),
+      readProcessCommands,
+    });
+    expect(child.calls).toHaveLength(1);
+    expect(child.calls[0].args[child.calls[0].args.indexOf("--task") + 1]).toBe(
+      "New task during the check.",
+    );
+    expect(child.calls[0].args[child.calls[0].args.indexOf("--task") + 1]).not.toBe(before.task);
+    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(attempts + 1);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
