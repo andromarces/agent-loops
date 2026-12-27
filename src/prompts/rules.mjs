@@ -425,13 +425,12 @@ export const tempPathRule = (place, literalExample = "", { platform = process.pl
 };
 
 /**
- * Temporary-file removal rule for worker and reviewer prompts.
- * `place` names the tree outside the path, and `example` adds one example sentence.
- * When `turnDirectory` is true, the rule protects the inherited temporary directory and limits
- * removal to the worker's own scratch subdirectory (issue #2055).
- * It names the fallback when that subdirectory cannot be created.
- * Without it, the rule keeps removal duty and exempts the runtime-owned turn directory identified at turn start.
- * That exception needs the `al-` name prefix and `AGENT_LOOP_INHERITED_TMPDIR` set.
+ * The temporary-file removal rule of the worker and reviewer prompts.
+ * `place` names the tree that the temporary path lies outside of, and `example` optionally adds one example sentence.
+ * When `turnDirectory` is true, the directory that `TMPDIR`, `TEMP`, or `TMP` names is off-limits.
+ * The rule then limits removal to the worker's own scratch subdirectory, and names the fallback when its creation fails (issue #2055).
+ * Otherwise, the rule exempts the private turn directory, which the runtime removes.
+ * The `al-` prefix and `AGENT_LOOP_INHERITED_TMPDIR` identify it at the start of the turn.
  */
 export const tempRemovalRule = (place, example = "", { turnDirectory = false } = {}) => {
   if (!turnDirectory) {
