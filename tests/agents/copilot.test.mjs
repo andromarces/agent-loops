@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runCopilot } from "../../src/agents/copilot.mjs";
 import { exec } from "../../src/lib/exec.mjs";
@@ -2105,4 +2105,170 @@ test("copilot leaves contextTokens unset", async () => {
   await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: true });
 
   expect(state.contextTokens).toBeUndefined();
+});
+
+// The message that Copilot CLI 1.0.130-12 writes for a model that it refuses.
+const refusalText = (model) => `Execution failed: Model "${model}" is not available.`;
+const errorEvent = (data) => JSON.stringify({ type: "session.error", data });
+
+/** Runs one failed turn on `lines` and returns the thrown error with the stdout byte count. */
+async function failedTurn(lines, overrides = {}, options = {}) {
+  const stdout = lines.join("\n");
+  const failure = copilotFailure({
+    message: `copilot exited with code 1.\n\n${stdout}`,
+    stdout,
+    ...overrides,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(failure);
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  const error = await runCopilot(state, "prompt", { cwd: "/home/user/project", ...options }).catch(
+    (caught) => caught,
+  );
+  expect(error).toBe(failure);
+  return { error, bytes: Buffer.byteLength(stdout) };
+}
+
+// Requirement: a refused model sets refusedModel, and error holds only the terminal message (issue #2688).
+test("copilot names the refused model and keeps the event stream out of the error", async () => {
+  const { error, bytes } = await failedTurn([
+    JSON.stringify({ type: "session.start", data: { context: { cwd: "/home/user/project" } } }),
+    JSON.stringify({ type: "session.skills_loaded", data: { skills: ["example-skill"] } }),
+    errorEvent({ errorType: "query", message: refusalText("example-model") }),
+    JSON.stringify({ type: "result", sessionId: "copilot-sess-1", exitCode: 1 }),
+  ]);
+  expect(error.refusedModel).toBe("example-model");
+  expect(error.message).toBe(
+    `copilot exited with code 1: ${refusalText("example-model")} (${bytes} stdout bytes, 0 stderr bytes)`,
+  );
+});
+
+// Requirement: only a whole terminal refusal message of an exit code 1 turn sets refusedModel (issue #2688).
+test("copilot sets no refusedModel from other text, an earlier event, or another exit code", async () => {
+  const text = refusalText("example-model");
+  const answer = JSON.stringify({ type: "assistant.message", data: { content: text } });
+  const toolResult = JSON.stringify({
+    type: "tool.execution_complete",
+    data: { toolCallId: "call-1", success: true, message: text, result: { content: text } },
+  });
+  const other = errorEvent({ errorType: "query", message: "other failure" });
+  const refusal = errorEvent({ errorType: "query", message: text });
+  for (const [name, lines, overrides, detail, code] of [
+    [
+      "answer and tool result, no error event",
+      [answer, toolResult],
+      {},
+      "no Copilot session.error in the output",
+      1,
+    ],
+    [
+      "answer and tool result after another error",
+      [other, answer, toolResult],
+      {},
+      "other failure",
+      1,
+    ],
+    ["earlier refusal", [refusal, other], {}, "other failure", 1],
+    ["prefix", [errorEvent({ message: `Warning: ${text}` })], {}, `Warning: ${text}`, 1],
+    ["suffix", [errorEvent({ message: `${text} Try again.` })], {}, `${text} Try again.`, 1],
+    ["exit code 2", [refusal], { exitCode: 2 }, text, 2],
+  ]) {
+    const { error, bytes } = await failedTurn(lines, overrides);
+    expect(error.refusedModel, name).toBeUndefined();
+    expect(error.message, name).toBe(
+      `copilot exited with code ${code}: ${detail} (${bytes} stdout bytes, 0 stderr bytes)`,
+    );
+  }
+});
+
+// Requirement: a stopped turn names its cause, holds no stream text, and sets no refusedModel (issue #2688).
+test("copilot names only the cause of a timeout, a cancel, or a signal", async () => {
+  for (const [overrides, message] of [
+    [{ timedOut: true }, "copilot timed out after 30 seconds."],
+    [{ isCanceled: true }, "copilot was canceled."],
+    [{ isTerminated: true, signal: "SIGTERM" }, "copilot was killed by SIGTERM."],
+  ]) {
+    const lines = [errorEvent({ message: refusalText("example-model") })];
+    const { error } = await failedTurn(lines, overrides, { timeout: 30 });
+    expect(error.message).toBe(message);
+    expect(error.refusedModel).toBeUndefined();
+  }
+});
+
+// Requirement: a failure with no usable terminal message names the exit code and no stream text (issue #2688).
+test("copilot names the exit code when no terminal message exists", async () => {
+  const skills = JSON.stringify({
+    type: "session.skills_loaded",
+    data: { skills: ["example-skill"] },
+  });
+  for (const lines of [
+    [skills],
+    [skills, errorEvent(null)],
+    [skills, errorEvent("text")],
+    [skills, errorEvent({ message: 42 })],
+    [skills, errorEvent({ message: { text: refusalText("example-model") } })],
+  ]) {
+    const { error, bytes } = await failedTurn(lines, { stderr: "stderr text" });
+    expect(error.message).toBe(
+      `copilot exited with code 1: no Copilot session.error in the output (${bytes} stdout bytes, 11 stderr bytes)`,
+    );
+    expect(error.refusedModel).toBeUndefined();
+  }
+});
+
+// Requirement: a local path in the terminal message becomes [path], and the other words stay (issue #2688).
+test("copilot replaces each local path form in the terminal message", async () => {
+  vi.stubEnv("COPILOT_HOME", "/home/example user/.copilot");
+  try {
+    // `resolve` adds a drive on Windows, as the adapter does.
+    const spacedRoot = resolve("/home/user/project", "/home/example user/.copilot");
+    for (const [message, expected] of [
+      ["load file:sample.json now", "load [path] now"],
+      ["load file:./sample.json now", "load [path] now"],
+      ["at ///work/example.json bad", "at [path] bad"],
+      ["path://server/share/example.json", "path:[path]"],
+      ["HTTP://example.com/a ok", "HTTP://example.com/a ok"],
+      ["wss://example.com/a ok", "wss://example.com/a ok"],
+      [
+        "cannot read /home/user/project/a.json because access is denied",
+        "cannot read [path] because access is denied",
+      ],
+      ["at /opt/example/lib/index.js failed", "at [path] failed"],
+      ["open ~/x/y now", "open [path] now"],
+      [String.raw`C:\Users\user\p\a.js bad`, "[path] bad"],
+      ["c:/Users/user/p bad", "[path] bad"],
+      [String.raw`\\srv\share\a bad`, "[path] bad"],
+      ["file:///home/user/a.js:3 bad", "[path] bad"],
+      ["at //example.invalid/share/a.txt denied", "at [path] denied"],
+      ["open /home/user/report<draft>.json denied", "open [path] denied"],
+      ["open '/opt/my dir/a.json' failed", "open '[path]' failed"],
+      [`open "${spacedRoot}/Client Records/config.json" failed`, 'open "[path]" failed'],
+      [`path ${spacedRoot}/a.json denied`, "path [path] denied"],
+      ["path:/home/user/z", "path:[path]"],
+      ["see https://example.com/docs/a for it", "see https://example.com/docs/a for it"],
+      ["Model vendor/model-x and/or a / b", "Model vendor/model-x and/or a / b"],
+      ["file: not found", "file: not found"],
+    ]) {
+      const { error, bytes } = await failedTurn([errorEvent({ message })]);
+      expect(error.message).toBe(
+        `copilot exited with code 1: ${expected} (${bytes} stdout bytes, 0 stderr bytes)`,
+      );
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: redaction runs before the length cut, so no part of a secret stays (ADR 0017).
+test("copilot redacts a secret that crosses the length cut", async () => {
+  const value = "SYNTHETIC-VALUE-0001";
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
+  try {
+    const { error } = await failedTurn([
+      errorEvent({ message: `${"x".repeat(487)}${value} tail` }),
+    ]);
+    expect(error.message).toContain("x".repeat(400));
+    expect(error.message).not.toContain(value.slice(0, 6));
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

@@ -21,7 +21,7 @@ import {
   WORK_TREE_READ_ARGS,
 } from "./git.mjs";
 import { readGhJson } from "./gh-read.mjs";
-import { readClaim, releaseClaim } from "./store.mjs";
+import { batchPaths, readClaim, removeClaimText } from "./store.mjs";
 
 const keep = (reason) => ({ removed: false, reason });
 
@@ -308,6 +308,9 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null, runner 
     canonicalPath: workTree.canonicalPath,
   });
   if (!removed.removed) return keep(removed.reason ?? "the removal failed");
-  await releaseClaim(runsRoot, manifest.repoKey, loop.issue, { batchId: manifest.id });
+  // Only the claim record that passed the checks above is removed.
+  if (claim.exists) {
+    await removeClaimText(batchPaths(runsRoot).claim(manifest.repoKey, loop.issue), claim.text);
+  }
   return { removed: true, reason: null };
 }

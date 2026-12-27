@@ -301,6 +301,16 @@ test("a fallback worker model is validated like the worker model", () => {
   expect(() => parseBatchArgs([...BASE, "--fallback-worker-model", "m"])).toThrow(
     "--fallback-worker-model is not supported for --worker claude",
   );
+  const copilot = BASE.map((value) => (value === "claude" ? "copilot" : value));
+  expect(
+    parseBatchArgs([
+      ...copilot,
+      "--worker-model",
+      "gpt-5.4",
+      "--fallback-worker-model",
+      "gpt-5.4-mini",
+    ]).fallbackWorkerModel,
+  ).toBe("gpt-5.4-mini");
   expect(() =>
     parseBatchArgs([
       ...opencode,

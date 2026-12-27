@@ -3,7 +3,7 @@
 // is skipped when the stored value does not change.
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   linkExclusive,
@@ -152,6 +152,15 @@ export async function createBatchStore(runsRoot, manifest, loops) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+async function rewriteRecord(file, { initial = null, missing }, updater) {
+  const current = parseObject(await readStoreText(file), file) ?? initial;
+  if (current === null) throw new Error(missing);
+  const next = await updater(current);
+  if (next === undefined || next === null || same(next, current)) return false;
+  await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+  return true;
+}
+
 /**
  * Reads one record, hands it to `updater`, and writes the result only when it differs. Returns true
  * when a write happened. The read-modify-write runs chained and under `lockFile`.
@@ -166,14 +175,7 @@ async function updateRecord(
     lockFile,
     "Batch",
     "batch",
-    async () => {
-      const current = parseObject(await readStoreText(file), file) ?? initial;
-      if (current === null) throw new Error(missing);
-      const next = await updater(current);
-      if (next === undefined || next === null || same(next, current)) return false;
-      await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
-      return true;
-    },
+    () => rewriteRecord(file, { initial, missing }, updater),
     createParent,
   );
 }
@@ -181,14 +183,18 @@ async function updateRecord(
 /**
  * Reads one loop checkpoint, hands it to `updater`, and writes the result only when it differs.
  * Returns true when a write happened. The read-modify-write runs under the one batch lock, so two
- * batch commands cannot interleave a checkpoint change.
+ * batch commands cannot interleave a checkpoint change. `beforeWrite` runs under the same lock,
+ * only when `updater` returns a record. It gets a function that updates the batch manifest, so the
+ * manifest write comes first and a refused checkpoint write changes no manifest. A call of
+ * `updateManifest` or `updateLoop` inside `beforeWrite` never ends, because it waits for the lock
+ * that its caller holds.
  */
 export async function updateLoop(
   runsRoot,
   id,
   issue,
   updater,
-  { initial = null, createParent = true } = {},
+  { initial = null, createParent = true, beforeWrite = null } = {},
 ) {
   const paths = batchPaths(runsRoot);
   return updateRecord(
@@ -198,6 +204,13 @@ export async function updateLoop(
     async (current) => {
       const recorded = await updater(current);
       if (recorded === undefined || recorded === null) return recorded;
+      await beforeWrite?.((manifestUpdater) =>
+        rewriteRecord(
+          paths.manifest(id),
+          { missing: `No batch manifest for ${id}.` },
+          manifestUpdater,
+        ),
+      );
       return transitionLoopReport(current, recorded);
     },
   );
@@ -246,10 +259,14 @@ export async function readClaim(runsRoot, repoKey, issue) {
   };
 }
 
-/** Writes `text` to `file` only when the file does not exist. Returns false when it exists. */
+/**
+ * Writes `text` to `file` only when the file does not exist. Returns false when it exists.
+ * The temp name does not grow with the target name, so it stays inside the file name limit of the system.
+ */
 export async function createExclusive(file, text) {
-  await mkdir(join(file, ".."), { recursive: true });
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  const dir = dirname(file);
+  await mkdir(dir, { recursive: true });
+  const temp = join(dir, `${process.pid}.${randomUUID()}.tmp`);
   try {
     await writeFile(temp, text, "utf8");
     return await linkExclusive(temp, file, text);
@@ -345,4 +362,13 @@ export async function releaseClaim(runsRoot, repoKey, issue, { batchId }) {
   }
   if (!isJsonObject(record) || record.batchId !== batchId) return false;
   return removeClaimText(file, text);
+}
+
+/** Releases a claim that this batch owns and that no different live process holds. */
+export async function releaseOwnClaim(runsRoot, repoKey, issue, batchId) {
+  const claim = await readClaim(runsRoot, repoKey, issue);
+  if (!claim.exists || !claim.parsed || claim.record.batchId !== batchId) return false;
+  if (claim.live && claim.record.pid !== process.pid) return false;
+  // The removal compares the text of this read, so a claim that changed since then stays.
+  return removeClaimText(batchPaths(runsRoot).claim(repoKey, issue), claim.text);
 }

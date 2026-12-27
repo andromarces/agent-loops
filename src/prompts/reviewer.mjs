@@ -10,6 +10,7 @@ import {
   jsonReportBlock,
   jsonReportKeys,
   liveDataRule,
+  localBrowserRule,
   privateRepoFileRule,
   probeCopyRule,
   processRule,
@@ -103,6 +104,7 @@ const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
 - A criterion that needs a check this turn cannot run, such as a live run against a production service, a device, or a manual step, goes in Checks as unverified and in Deferred. It is a blocker only when the task states that the check must pass in this run.
 - ${TRACKING_CHECK_RULE}
 - ${unnamedHostRule()}
+- ${localBrowserRule}
 - ${liveDataRule}
 ${requiredCheckRules(noReadableChecks, prWork, pr, namedPr)}`;
 };
@@ -389,7 +391,8 @@ ${processRule}
 ${secretFileRule}
 ${privateRepoFileRule}
 ${testSlotRule()}
-${unnamedHostRule()}${sandbox}
+${unnamedHostRule()}
+${localBrowserRule}${sandbox}
 
 Instructions:
 ${prompt}`,

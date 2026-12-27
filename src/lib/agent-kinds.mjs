@@ -40,7 +40,7 @@ const AGENT_KINDS = {
     reportsResolvedModel: true,
     networkedReadOnly: true,
     waitsForChecks: false,
-    reportsRefusedModel: false,
+    reportsRefusedModel: true,
   },
 };
 

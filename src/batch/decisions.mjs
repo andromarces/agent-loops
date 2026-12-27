@@ -16,7 +16,7 @@ import {
   readLoop,
   readManifest,
   readStoreText,
-  releaseClaim,
+  releaseOwnClaim,
   updateLoop,
 } from "./store.mjs";
 
@@ -72,19 +72,10 @@ const keepLocal = ({ path }) =>
 const setToPullHead = (context, number) =>
   `${keepLocal(context)} Then set ${context.branch} to the head of pull request ${number}, which \`git fetch origin refs/pull/${number}/head\` brings.`;
 
-// A worker refusal keeps only uncommitted edits, so its clean work tree resumes with no claim
-// check. A proven killed turn needs the claim also with a clean tree (ADR 0299, ADR 0370).
-function claimStep({ keptRefusal, pullItem, path, branch }) {
-  if (!keptRefusal) {
-    return onlyAbandon(
-      "This batch does not hold the claim, and no manual step gives it back. Answer `abandon`, which keeps the work tree.",
-    );
-  }
-  const clean = pullItem
-    ? `Then save every change of ${path} outside it, push nothing, and leave it clean at its present head.`
-    : `Then commit every change of ${path} on branch ${branch}, and push ${branch} to origin.`;
-  return `This batch does not hold the claim, and \`resume\` needs it only for uncommitted edits. Wait until no other batch holds the claim of this item. ${clean} If another batch took over this work, answer \`abandon\`.`;
-}
+// A missing or foreign claim stops the loop. No manual step gives the claim back (ADR 0299, ADR 0371).
+const claimStep = onlyAbandon(
+  "This batch does not hold the claim, and no manual step gives it back. Push nothing. Answer `abandon`, which keeps the work tree.",
+);
 
 const forkStop = onlyAbandon(
   "No step merges a fork pull request, and a closed one stops the loop too. Answer `abandon`, which keeps the work tree.",
@@ -290,9 +281,9 @@ const RESUME_STEPS = [
     (context) =>
       context.evidence.startsWith("the claim could not be read: ")
         ? "Repair the claim file read error that the evidence names, then answer `resume`."
-        : claimStep(context),
+        : claimStep,
   ],
-  [/^the claim (is held by another batch|could not be read)$/, (context) => claimStep(context)],
+  [/^the claim (is held by another batch|could not be read)$/, () => claimStep],
   [
     /^the claim could not be read: /,
     () => "Repair the claim file read error that the reason names, then answer `resume`.",
@@ -303,7 +294,10 @@ const RESUME_STEPS = [
   ],
   [
     /^the held session check could not run$/,
-    () => "Repair the process list read on this host. Then answer `resume`.",
+    ({ transcript, evidence }) =>
+      evidence === "the transcript could not be read"
+        ? `Repair the transcript read of ${transcript ?? "this loop"}. Then answer \`resume\`.`
+        : "Repair the process list read on this host. Then answer `resume`.",
   ],
 ];
 
@@ -330,8 +324,8 @@ export function resumeAdviceOf(reason, loop = null, { base = "<base-branch>", ev
         recorded: loop?.pr ?? loop?.prUndeclared ?? null,
         issue: loop?.issue,
         pullItem: loop?.kind === "pr",
-        keptRefusal: loop?.workerRefusalEditsKept === true,
         target: base,
+        transcript: loop?.transcript ?? null,
         evidence: String(evidence ?? ""),
       },
       match,
@@ -582,7 +576,7 @@ export async function answerDecision({ runsRoot, batchId, decisionId, option }) 
   }
 
   try {
-    await updateLoop(runsRoot, batchId, read.decision.issue, (current) => {
+    const changed = await updateLoop(runsRoot, batchId, read.decision.issue, (current) => {
       if (current.decision !== decisionId || current.status !== "needs-owner") return undefined;
       if (option === "abandon") {
         return {
@@ -609,8 +603,11 @@ export async function answerDecision({ runsRoot, batchId, decisionId, option }) 
         decisionAnswer: option,
       };
     });
-    if (option === "abandon" || option === "skip") {
-      await releaseClaim(runsRoot, manifest.repoKey, read.decision.issue, { batchId });
+    if (changed && (option === "abandon" || option === "skip")) {
+      // The guarded release keeps a claim of a live supervisor, and that supervisor releases it
+      // at its next poll or at its end. If the answer lands after that, the next `batch resume`
+      // releases it. A dead process claim releases at once.
+      await releaseOwnClaim(runsRoot, manifest.repoKey, read.decision.issue, batchId);
     }
   } catch (err) {
     logWarn(
@@ -637,12 +634,12 @@ const decisionOptions = (decision) => decision.options.map((option) => option.ke
 export function createOwnerDecisions({
   runsRoot,
   batchId,
-  repoKey,
   base,
   pending,
   changeLoop,
   notify,
   loopOf,
+  releaseOwnClaim = async () => false,
 }) {
   /**
    * Moves one loop to `needs-owner` with its pending decision and releases its slot. A later stop
@@ -650,8 +647,17 @@ export function createOwnerDecisions({
    * id. A malformed decision file keeps the loop pending with the refusal as its reason. Returns
    * whether this call created the decision.
    */
-  const markNeedsOwner = async (issue, reason, { evidence = null, extra = {} } = {}) => {
+  const markNeedsOwner = async (
+    issue,
+    reason,
+    { evidence = null, extra = {}, preserveStopped = false, beforeWrite = null } = {},
+  ) => {
     const current = await readLoop(runsRoot, batchId, issue);
+    // A stored stop needs no decision. The locked write below still decides a later stop.
+    if (preserveStopped && current?.status === "stopped") {
+      await changeLoop(issue, {}, { preserveStopped });
+      return false;
+    }
     const attempt = Number.isInteger(current?.attempts) ? current.attempts : 0;
     let decisionId = null;
     let created = false;
@@ -684,13 +690,18 @@ export function createOwnerDecisions({
       if (existingAtId !== null && !existingAtId.ok) {
         const refusal = `the decision file is unreadable: ${existingAtId.reason}`;
         logWarn(`issue ${issue}: ${refusal}`);
-        await changeLoop(issue, {
-          status: "needs-owner",
-          reason: refusal,
-          skipReason: null,
-          decision: idForState,
-          ...extra,
-        });
+        await changeLoop(
+          issue,
+          {
+            status: "needs-owner",
+            reason: refusal,
+            skipReason: null,
+            decision: idForState,
+            ...extra,
+          },
+          { preserveStopped, beforeWrite },
+        );
+        if (preserveStopped && loopOf(issue)?.status === "stopped") return false;
         pending.add(issue);
         return false;
       }
@@ -725,13 +736,18 @@ export function createOwnerDecisions({
         if (result.decision === null) {
           const refusal = `the decision file is unreadable: ${result.error ?? idForState}`;
           logWarn(`issue ${issue}: ${refusal}`);
-          await changeLoop(issue, {
-            status: "needs-owner",
-            reason: refusal,
-            skipReason: null,
-            decision: idForState,
-            ...extra,
-          });
+          await changeLoop(
+            issue,
+            {
+              status: "needs-owner",
+              reason: refusal,
+              skipReason: null,
+              decision: idForState,
+              ...extra,
+            },
+            { preserveStopped, beforeWrite },
+          );
+          if (preserveStopped && loopOf(issue)?.status === "stopped") return false;
           pending.add(issue);
           return false;
         }
@@ -740,14 +756,19 @@ export function createOwnerDecisions({
       }
     }
     // A recorded live process keeps its pid and stamp, so a later resume re-checks it first.
-    await changeLoop(issue, {
-      status: "needs-owner",
-      reason,
-      skipReason: null,
-      decision: decisionId,
-      ...(created ? { decisionAnswer: null } : {}),
-      ...extra,
-    });
+    await changeLoop(
+      issue,
+      {
+        status: "needs-owner",
+        reason,
+        skipReason: null,
+        decision: decisionId,
+        ...(created ? { decisionAnswer: null } : {}),
+        ...extra,
+      },
+      { preserveStopped, beforeWrite },
+    );
+    if (preserveStopped && loopOf(issue)?.status === "stopped") return false;
     pending.add(issue);
     if (created) {
       logInfo(`issue ${issue}: decision ${decisionId} created (${reason})`);
@@ -773,9 +794,11 @@ export function createOwnerDecisions({
   /**
    * Applies the recorded answer of one pending decision. `resume` queues the loop and `abandon` or
    * `skip` ends it as terminal and releases its claim. A live loop, a missing or malformed record,
-   * and an unknown option leave the loop pending.
+   * and an unknown option leave the loop pending. A stop that another process stored during the
+   * read stays, and the loop leaves the pending set with its claim unchanged.
    */
   const applyDecisionAnswer = async (issue, current) => {
+    const stopped = () => loopOf(issue)?.status === "stopped";
     if (
       current.pid != null &&
       (await ownerAlive({ pid: current.pid, startTime: current.startTime }))
@@ -786,8 +809,9 @@ export function createOwnerDecisions({
       await markNeedsOwner(issue, current.reason ?? "needs-owner", {
         evidence: current.reason ?? null,
         extra: { prUndeclared: current.prUndeclared ?? null },
+        preserveStopped: true,
       });
-      return { kind: "pending" };
+      return { kind: stopped() ? "terminal" : "pending" };
     }
     const decision = await readDecision(runsRoot, batchId, current.decision);
     if (decision === null || !decision.ok) {
@@ -808,12 +832,17 @@ export function createOwnerDecisions({
     if (answer === null) return { kind: "pending" };
     const option = answer.answer.option;
     if (option === "resume") {
-      await changeLoop(issue, {
-        status: "queued",
-        reason: null,
-        skipReason: null,
-        decisionAnswer: option,
-      });
+      await changeLoop(
+        issue,
+        {
+          status: "queued",
+          reason: null,
+          skipReason: null,
+          decisionAnswer: option,
+        },
+        { preserveStopped: true },
+      );
+      if (stopped()) return { kind: "terminal" };
       return { kind: "resume", loop: loopOf(issue) };
     }
     if (option === "abandon" || option === "skip") {
@@ -825,8 +854,9 @@ export function createOwnerDecisions({
               skipReason: null,
             }
           : { status: "skipped", skipReason: SKIP_REASON, reason: "the owner stopped the loop" };
-      await changeLoop(issue, { ...patch, decisionAnswer: option });
-      await releaseClaim(runsRoot, repoKey, issue, { batchId });
+      await changeLoop(issue, { ...patch, decisionAnswer: option }, { preserveStopped: true });
+      if (stopped()) return { kind: "terminal" };
+      await releaseOwnClaim(issue);
       return { kind: "terminal" };
     }
     logWarn(`issue ${issue}: decision ${current.decision} names an unknown option`);

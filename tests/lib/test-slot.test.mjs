@@ -1479,6 +1479,161 @@ test("the slot text reads a shell path in escaped quotes", () => {
   expect(written).toEqual(expected);
 });
 
+// Usefulness: issue #2689 — a spaced user name at a script start drops whole; other tests use inner quotes only.
+test("the slot text drops a whole user name at the start of a script", () => {
+  const [written, expected] = slotTexts([
+    ...[
+      ["/Users/jane Doe/x", "~/x"],
+      ["/Users/jane Doe", "~"],
+      ["/Users/jane van Doe/x", "~/x"],
+      // White space before the path.
+      [" /Users/jane Doe/x", " ~/x"],
+      // An option and an assignment are no part of a name.
+      ["/Users/bob --version", "~ --version"],
+      ["/Users/jane $x/y", "~ $x/y"],
+      ["/Users/jane Doe/x?a=m1", "~/x?a=..."],
+      ["/Users/jane  Doe/x", "~/x"],
+      ["C:\\Users\\jane Doe\\x", "~\\x"],
+      // An operator or a line break ends the name, and the space before it stays.
+      ["/Users/bob; x", "~; x"],
+      ["/Users/bob ; x", "~ ; x"],
+      ["/Users/bob\nx", "~ x"],
+      // A later word of the script keeps the unquoted rule.
+      ["cd /Users/bob && ls", "cd ~ && ls"],
+      ["cat /Users/jane Doe/x", "cat ~ Doe/x"],
+    ].map(([script, text]) => [`pwsh -Command '${script}'`, null, `pwsh -Command '${text}'`]),
+    ["pwsh", ["-Command", "/Users/jane Doe/x"], "pwsh -Command ~/x"],
+    ["pwsh", ["-Command", "/Users/jane Doe/x;", "$env:A=m1"], 'pwsh -Command "~/x; $env:A=..."'],
+    ["pwsh", ["-Command", "cat /Users/jane Doe/x"], 'pwsh -Command "cat ~ Doe/x"'],
+    ["pwsh", ["-Command", " /Users/jane Doe/x"], 'pwsh -Command " ~/x"'],
+    ["pwsh", ["-Command", "/Users/jane $env:A=m1", "m2"], 'pwsh -Command "~ $env:A=..."'],
+    ["pwsh", ["-Command", "/Users/jane A=m1", "m2"], 'pwsh -Command "~ A=..."'],
+    ["bash", ["-c", "/Users/bob && npm test"], 'bash -c "~ && npm test"'],
+    // A shell string with no quotes.
+    ["/Users/jane Doe/x", null, "~ Doe/x"],
+  ]);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2689 — a PowerShell env expression drops to statement end; other tests use one-word values.
+test("the slot text drops a PowerShell value up to the end of its statement", () => {
+  const values = [
+    ...[
+      '"m1" + "m2"',
+      '"m1" -f "m2"',
+      '"m1" -replace "1","m2"',
+      '"m1", "m2"',
+      "Get-Secret m1",
+      '"m1" | foo "m2"',
+      '"m1" | & foo "m2"',
+      '"m1" 2>&1 + "m2"',
+      // An operator at the end of a line continues the statement.
+      ...[..."+-*/%,.|<>=?:!"].map((operator) => `"m1" ${operator}\n"m2"`),
+      '"m1" ??\n"m2"',
+      '$x ?\n"m1" :\n"m2"',
+      "[X]::\nm2",
+      '"m1" -f\n"m2"',
+      '"m1"-eq\n"m2"',
+      '"m 1"-replace\n"m2"',
+      '$x-f\n"m2"',
+      // A pipe on a later line continues it too, after comments.
+      '"m1"\n| foo "m2"',
+      '"m1" # n\n| foo "m2"',
+      '"m1"\n# n\n<# n #>\n| foo "m2"',
+      // Each start of an expression, and a list in a command.
+      ...["1", ".5", "-not $x", "!$x", "+1", ',"m1"', '@"\nm1\n"@'].map(
+        (start) => `${start} -and\n"m2"`,
+      ),
+      "Get-Content m1,\nm2",
+      '"m1" | foo m2,\nm3',
+      // A here-string with an odd count of quotes.
+      '@"\nm1 "m2 m3\n"@ -join "m4"',
+      '"m1",@"\nm2 "m3 m4\r\n"@',
+    ].map((value) => [`${value}; npm test`, "; npm test"]),
+    // What ends a statement stays, with the space before it.
+    ...[" ; x", " && x", " || x", " & x", " # x", " "].map((rest) => [`"m1"${rest}`, rest]),
+    ['"m1"\nnpm test', " npm test"],
+    ["get-x\nnpm test", " npm test"],
+    // An argument of a command, or a file name after a redirect, is no operator.
+    ["Get-Content m1 -Raw\nnpm test", " npm test"],
+    ["Get-Content m1/\nnpm test", " npm test"],
+    ['"m1" | foo -Raw\nnpm test', " npm test"],
+    ['"m1" > out-file\nnpm test', " npm test"],
+    ["Get-Content m1 -Raw # n\nnpm test", " # n npm test"],
+    ['"m1"\n# n\nnpm test', " # n npm test"],
+    ['"m1"\n|| x', " || x"],
+  ];
+  const [written, expected] = slotTexts([
+    ...values.flatMap(([value, rest]) => [
+      [`pwsh -Command '$env:A = ${value}' z`, null, `pwsh -Command '$env:A = ...${rest}' z`],
+      ["pwsh", ["-Command", `$env:A = ${value}`], `pwsh -Command "$env:A = ...${rest}"`],
+    ]),
+    ['pwsh -c \'${env:A} += "m1" + "m2"; x\'', null, "pwsh -c '${env:A} += ...; x'"],
+    // A closing bracket of the code around the statement.
+    [`pwsh -c 'if (1) { $env:A = "m1" }; x'`, null, "pwsh -c 'if (1) { $env:A = ... }; x'"],
+    [`pwsh -c '(($env:A = "m1") ); x'`, null, "pwsh -c '(($env:A = ...) ); x'"],
+    // A comment inside the expression puts its end in doubt.
+    [`pwsh -c '$env:A = "m1" + # n\n"m2"; x'`, null, "pwsh -c '$env:A = ..."],
+    [`pwsh -c '$env:A = "m1" <# n #> + "m2"; x'`, null, "pwsh -c '$env:A = ..."],
+    // A `set` inside the statement still takes the words after the script.
+    ["bash", ["-c", `pwsh -c '$env:A="m1" | set B=m2'`, "m3"], `bash -c "pwsh -c '$env:A=..."`],
+    // A later-word cut inside the statement still takes them too.
+    [
+      "bash",
+      ["-c", `pwsh -c '$env:A="x" + (pwsh -c $env:B= "m2")'`, "m3"],
+      `bash -c "pwsh -c '$env:A=..."`,
+    ],
+    // Single quotes, and a here-string with no closing line.
+    ["pwsh", ["-c", "$env:A = 'm1' +\n'm2'; x"], 'pwsh -c "$env:A = ...; x"'],
+    ["pwsh", ["-c", "$env:A = @'\nit's m1\n'@; x"], 'pwsh -c "$env:A = ...; x"'],
+    ["pwsh", ["-c", '$env:A = @"\nm1 "m2 m3'], 'pwsh -c "$env:A = ..."'],
+    // No env form, or no PowerShell script.
+    ["pwsh -c 'A=m1 npm test'", null, "pwsh -c 'A=... npm test'"],
+    ["bash -c '$env:A=m1 npm test'", null, "bash -c '$env:A=... npm test'"],
+    ["bash", ["-c", "$env:A=m1 npm test"], 'bash -c "$env:A=... npm test"'],
+    ["pwsh -c 'x'; $env:A=m1 npm test", null, "pwsh -c 'x'; $env:A=... npm test"],
+  ]);
+  expect(written).toEqual(expected);
+});
+
+// Usefulness: issue #2689 — a shell name after shell-syntax chars gives later-word cuts only; other tests use spaces.
+test("the slot text reads a shell name directly after a character of shell syntax", () => {
+  const [written, expected] = slotTexts([
+    ...[..."`<>){="].map((char) => [
+      `echo ${char}pwsh -Command '$env:A=' 'm1'`,
+      null,
+      `echo ${char}pwsh -Command '$env:A=...`,
+    ]),
+    ["tool --shell=pwsh -c '$env:A=' 'm1'", null, "tool --shell=pwsh -c '$env:A=..."],
+    // An earlier quoted flag hides no cut.
+    ...[..."`<>){="].map((char) => [
+      `bash "-c" "# don't run"; x ${char}pwsh -c '$env:A=' 'm1'`,
+      null,
+      `bash "-c" "# don't run"; x ${char}pwsh -c '$env:A=...`,
+    ]),
+    // The script stays quoted text for a value end.
+    ["tool --shell=bash -c 'A=m1 m2'", null, "tool --shell=bash -c 'A=...'"],
+    ...["`", "<", ">", ")", "{", "="].map((char) => [
+      `echo ${char}bash -c 'A=m1 m2'`,
+      null,
+      `echo ${char}bash -c 'A=...'`,
+    ]),
+    // The shell name hides no cut of another reading.
+    ...[..."`<>){="].flatMap((char) =>
+      [`${char}bash -c "# don't"; pwsh`, `${char}bash --rcfile pwsh`].map((head) => [
+        `x ${head} "-c" '$env:A=' 'm1'`,
+        null,
+        `x ${head} "-c" '$env:A=...`,
+      ]),
+    ),
+    // A character outside the list, and a script quote that one of them follows.
+    ["echo }pwsh -c '$env:A=' 'x'", null, "echo }pwsh -c '$env:A=' 'x'"],
+    ["bash -c 'A=m1'`m2 m3'", null, "bash -c 'A=..."],
+    ["bash -c 'A=m1'}m2 m3'", null, "bash -c 'A=..."],
+  ]);
+  expect(written).toEqual(expected);
+});
+
 // Usefulness: issue #2611 — the written record holds the exact text for each clause of the home
 // path bound: each shape, slash, and drive case, the end of the name in a raw argument, inside
 // quotes, and unquoted, and a path outside the shapes stays whole.

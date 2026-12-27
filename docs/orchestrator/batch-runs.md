@@ -16,7 +16,7 @@ A task item needs a unique slug id. Its branch, work tree, claim, checkpoint, an
 
 When the user asks to work the issues of a finished audit, read the audit with `agent-loop batch audit status --audit <id>`. Pass `--from-audit <id>` instead of `--issue` or `--items-file`. Run it only when the status is `created`. A paused or `needs-owner` audit is refused, and the audit command never starts a batch.
 
-A pull request item runs on its head branch in every mode. Before launch the batch checks that the head equals the head frozen at start. It skips the item as `pr-head-moved` otherwise. A closed or merged pull request is `pr-closed`. A head in another repository is `pr-head-foreign` in a work mode and allowed in `review-only`.
+A pull request item runs on its head branch in every mode. Before launch the batch checks that the head equals the head frozen at start. It skips the item as `pr-head-moved` otherwise. A resumed loop with its own work tree and a counted attempt skips this check. A closed or merged pull request is `pr-closed`, and a head in another repository is `pr-head-foreign` in a work mode and allowed in `review-only`.
 
 In `review-only` the child gets none of `--pr`, `--require-ci`, and `--require-accept`. The loop finishes after the reviewer turn, and its report records the verdict.
 

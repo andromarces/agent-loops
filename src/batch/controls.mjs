@@ -386,7 +386,8 @@ function itemOfManifest(manifest, item) {
 
 /**
  * Replaces the task text of one loop in its checkpoint and in the frozen item list. A relaunch
- * queues the loop again with the new text. Returns true when a checkpoint changed.
+ * queues the loop again with the new text. Returns true when a checkpoint changed. A caller before
+ * a child spawn passes `stopKept`, which reports a stored stop that the write left unchanged.
  */
 export async function applyTaskControl({
   runsRoot,
@@ -397,6 +398,7 @@ export async function applyTaskControl({
   initial = null,
   relaunch = false,
   patch = {},
+  stopKept = null,
   readTranscriptFile = readTranscript,
 }) {
   const batchId = manifest.id;
@@ -437,7 +439,8 @@ export async function applyTaskControl({
           }),
           { initial },
         )
-      : await changeLoop(item, next);
+      : await changeLoop(item, next, { preserveStopped: stopKept !== null });
+  if (stopKept?.()) return false;
   const entry = itemOfManifest(manifest, item);
   if (entry !== null) {
     const sameTask = entry.taskText === request.task;

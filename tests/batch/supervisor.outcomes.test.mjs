@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rm,
   stat,
   symlink,
   writeFile,
@@ -444,6 +445,43 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
       model: "claude-sonnet-5-5",
     });
     expect(status.settings.fallbackReviewer).toMatchObject({ kind: "claude" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a fallback relaunch that starts no child releases the claim. Not redundant: the other spawn errors have no earlier child.
+test("a fallback relaunch whose spawn fails ends failed and releases its claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+  });
+  let spawns = 0;
+  const spawn = async (options) => {
+    spawns += 1;
+    if (spawns === 1) return refused.spawn(options);
+    throw new Error("probe");
+  };
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    expect(spawns).toBe(2);
+    expect(summary.loops[0].status).toBe("failed");
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo();
   }
@@ -1705,6 +1743,9 @@ test("a no-route fallback that another loop refuses does not start", async () =>
     expect(loop.attempts).toBe(1);
     expect(loop.fallbackWorkerUsed).toBeUndefined();
     expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual(["p/m2"]);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo();
   }
@@ -1758,6 +1799,9 @@ test("a refusedModel fallback that another loop refuses does not start", async (
       "p/m1",
       "p/m2",
     ]);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo();
   }
@@ -2787,6 +2831,45 @@ test("a late refusal skip bounds its line and records the whole reason", async (
   } finally {
     errorSpy.mockRestore();
   }
+});
+
+// Usefulness: the skip is stored before the cleanup removes the work tree. Not redundant: the other late refusals check only the end state.
+test("a late refusal records its skip before the work tree cleanup", async () => {
+  const prepared = await waitPrepared([1]);
+  prepared.roles = { ...prepared.roles, worker: { ...prepared.roles.worker, model: "p/m1" } };
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ exitCode: 0 });
+  let atCleanup = null;
+  await runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      createWorkTree: async (request) => {
+        await updateManifest(runsRoot, prepared.id, (value) => ({
+          ...value,
+          refusedWorkerModels: ["p/m1"],
+        }));
+        return fakeGitDeps.createWorkTree(request);
+      },
+      cleanupLoop: async () => {
+        atCleanup = await readLoop(runsRoot, prepared.id, 1);
+        return { removed: true, reason: null };
+      },
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
+  });
+  expect(child.calls).toHaveLength(0);
+  expect(atCleanup).toMatchObject({ status: "skipped", skipReason: "worker-model-unavailable" });
+  expect(atCleanup.workTree).not.toBeNull();
+  expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+    status: "skipped",
+    workTree: null,
+    cleanup: { removed: true },
+  });
 });
 
 // Usefulness: issue #2616 stores the late-refusal cleanup reason, so a secret environment value in
@@ -7370,3 +7453,555 @@ test.each(["first launch", "setup retry"])(
     }
   },
 );
+
+// Requirement: clean worker-refusal fallback resume checks claim ownership; covers later resume paths (issue #2683).
+test.each([
+  ["foreign", "another-batch", "the claim is held by another batch", false],
+  ["missing", null, "the claim is not held by this batch", false],
+  ["own", "self", null, false],
+  ["own claim that changes at admission", "self", "the claim is not held by this batch", true],
+])(
+  "a clean worker-refusal fallback resume with %s claim",
+  async (_name, claimOwner, reason, changeAtAdmission) => {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const paths = batchPaths(runsRoot);
+    const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+    const manifest = storedManifest(
+      prepared,
+      [1],
+      { fallbackWorkerModel: "p/m2" },
+      { refusedWorkerModels: ["p/m1"] },
+    );
+    const loop = {
+      ...queuedLoop(paths, prepared.id, item, 10),
+      status: "running",
+      attempts: 1,
+      stepsUsed: 1,
+      remainingSteps: 9,
+      workTree: recordedWorkTree(prepared, 1),
+      task: "Work 1",
+      pid: null,
+      startTime: null,
+    };
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await writeFile(
+      loop.transcript,
+      JSON.stringify({
+        roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          {
+            type: "result",
+            role: "worker",
+            stepsUsed: 1,
+            result: { role: "worker", status: "error", refusedModel: "p/m1" },
+          },
+          { type: "action", action: { action: "abort", reason: "worker model refused" } },
+          { type: "gate" },
+        ],
+        exitCode: 1,
+      }),
+    );
+    if (claimOwner !== null) {
+      await acquireClaim(runsRoot, prepared.repoKey, 1, {
+        batchId: claimOwner === "self" ? prepared.id : claimOwner,
+        repo: prepared.repo,
+        pid: process.pid,
+      });
+    }
+    const fallback = childDouble({ exitCode: 0, steps: 1 });
+    try {
+      const { summary } = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          reconcileLoop: async () => ({ status: "resume", reason: null, pr: null }),
+          ...(changeAtAdmission
+            ? {
+                beforeKeptEditsAdmission: async () => {
+                  const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+                  const current = JSON.parse(await readFile(claim, "utf8"));
+                  await writeFile(claim, JSON.stringify({ ...current, batchId: "another-batch" }));
+                },
+              }
+            : {}),
+          notifier: noNotify,
+          spawn: fallback.spawn,
+          installSignal: false,
+        },
+      });
+      if (reason === null) {
+        expect(fallback.calls).toHaveLength(1);
+        expect(valueAfter(fallback.calls[0].args, "--worker-model")).toBe("p/m2");
+        expect(summary.loops[0]).toMatchObject({ status: "succeeded" });
+      } else {
+        expect(fallback.calls).toHaveLength(0);
+        expect(summary.loops[0]).toMatchObject({ status: "needs-owner", reason });
+        expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(1);
+      }
+    } finally {
+      await cleanupRepo(repo);
+    }
+  },
+);
+
+// Requirement: live clean worker-refusal fallback checks claim; covers live finish path (issue #2683).
+test.each([
+  ["foreign", "another-batch", "the claim is held by another batch"],
+  ["missing", null, "the claim is not held by this batch"],
+])(
+  "a live clean worker-refusal fallback with %s claim stops",
+  async (_name, claimOwner, reason) => {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      noCopyLocalFiles: true,
+      worker: "opencode",
+      workerModel: "p/m1",
+      workerEffort: "high",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const refused = childDouble({
+      exitCode: 1,
+      steps: 2,
+      workerOkTurn: true,
+      workerRefusalModel: "p/m1",
+      abort: "worker model refused",
+      pr: 42,
+    });
+    const resumed = childDouble({ exitCode: 0, steps: 2, pr: 42 });
+    const spawn = (options) =>
+      refused.calls.length === 0 ? refused.spawn(options) : resumed.spawn(options);
+    try {
+      const { summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          reconcileLoop: async () => {
+            const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+            if (claimOwner === null) {
+              await rm(claim, { force: true });
+            } else {
+              const current = JSON.parse(await readFile(claim, "utf8"));
+              await writeFile(claim, JSON.stringify({ ...current, batchId: claimOwner }));
+            }
+            return { status: "resume", reason: null, pr: null };
+          },
+          notifier: noNotify,
+          spawn,
+          installSignal: false,
+        },
+      });
+      expect(refused.calls).toHaveLength(1);
+      expect(resumed.calls).toHaveLength(0);
+      expect(summary.loops[0]).toMatchObject({ status: "needs-owner", reason });
+      expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(1);
+    } finally {
+      await cleanupRepo(repo);
+    }
+  },
+);
+
+// Requirement: held stop keeps reviewer fallback continuation for resume; covers reviewer-refusal path (issue #2683).
+test("a held stop after a reviewer refusal resumes with the fallback reviewer", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const session = "11111111-2222-4333-8444-555555555555";
+  const roles = {
+    orchestrator: { kind: "claude", sessionId: session },
+    worker: { kind: "codex" },
+    reviewer: { kind: "codex" },
+  };
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+    roles,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1 });
+  let spawnCount = 0;
+  const spawn = (options) => (spawnCount++ === 0 ? refused.spawn(options) : resumed.spawn(options));
+  try {
+    const first = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => {
+          throw new Error("the process table read failed");
+        },
+      },
+    });
+    expect(refused.calls).toHaveLength(1);
+    expect(resumed.calls).toHaveLength(0);
+    expect(first.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "the held session check could not run",
+      attempts: 1,
+    });
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    expect((await stat(claim)).isFile()).toBe(true);
+
+    const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+    const before = await stat(checkpoint, { bigint: true });
+    const pending = childDouble();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: pending.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(pending.calls).toHaveLength(0);
+    expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(before.mtimeNs);
+
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--reviewer")).toBe("claude");
+    expect(second.summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      fallbackUsed: true,
+      attempts: 2,
+    });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a replaced task after a held reviewer-refusal stop never gets the earlier reviewer fallback (issue #2683).
+test("a task replacement after a held reviewer-refusal stop does not use the reviewer fallback", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const session = "11111111-2222-4333-8444-555555555555";
+  const roles = {
+    orchestrator: { kind: "claude", sessionId: session },
+    worker: { kind: "codex" },
+    reviewer: { kind: "codex" },
+  };
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+    roles,
+  });
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: refused.spawn,
+        installSignal: false,
+        readProcessCommands: async () => {
+          throw new Error("the process table read failed");
+        },
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped.stoppedContinuation).toMatchObject({ reviewerFallback: true });
+    const changed = await applyTaskControl({
+      runsRoot,
+      manifest: await readManifest(runsRoot, prepared.id),
+      item: 1,
+      request: { task: "New task", source: { kind: "inline" } },
+      initial: stopped,
+      relaunch: true,
+    });
+    expect(changed).toBe(true);
+    const next = childDouble({ exitCode: 0, steps: 1 });
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: next.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(next.calls.map((call) => valueAfter(call.args, "--reviewer"))).not.toContain("claude");
+    expect(next.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a cancel during held-session scan keeps reviewer fallback continuation (issue #2683).
+test("a cancel during held-session scan keeps a reviewer fallback continuation", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const session = "11111111-2222-4333-8444-555555555555";
+  const roles = {
+    orchestrator: { kind: "claude", sessionId: session },
+    worker: { kind: "codex" },
+    reviewer: { kind: "codex" },
+  };
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+    roles,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 1 });
+  let spawnCount = 0;
+  const spawn = (options) => (spawnCount++ === 0 ? refused.spawn(options) : resumed.spawn(options));
+  const controller = new AbortController();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        readProcessCommands: async () => {
+          controller.abort();
+          return [];
+        },
+      },
+    });
+    expect(refused.calls).toHaveLength(1);
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.attempts).toBe(1);
+    expect(loop.status).not.toBe("failed");
+    expect(loop.status).not.toBe("needs-owner");
+
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--reviewer")).toBe("claude");
+    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(2);
+    expect(second.summary.loops[0]).toMatchObject({ status: "succeeded" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a task replaced while a fallback resume reconciles never gets the earlier task's reviewer fallback (issue #2683).
+test("a set-task during reconciliation does not pass the reviewer fallback to the new task", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    reviewerRefusal: true,
+    abort: "the provider refused the review",
+  });
+  const controller = new AbortController();
+  const base = { ...fakeGitDeps, notifier: noNotify, installSignal: false };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...base,
+        spawn: refused.spawn,
+        signal: controller.signal,
+        reconcileLoop: async () => {
+          await applyTaskControl({
+            runsRoot,
+            manifest: await readManifest(runsRoot, prepared.id),
+            item: 1,
+            request: {
+              task: "New task",
+              source: { kind: "inline", name: null, at: new Date().toISOString() },
+            },
+            initial: await readLoop(runsRoot, prepared.id, 1),
+            relaunch: true,
+          });
+          controller.abort();
+          return { status: "resume", reason: null, pr: null };
+        },
+      },
+    });
+    expect(refused.calls).toHaveLength(1);
+    const replaced = await readLoop(runsRoot, prepared.id, 1);
+    expect(replaced).toMatchObject({ taskText: "New task", attempts: 1 });
+    // The write from the earlier snapshot is present, so the digest check decides the result.
+    expect(replaced.stoppedContinuation).toMatchObject({ reviewerFallback: true });
+
+    const next = childDouble({ exitCode: 0, steps: 1 });
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...base, spawn: next.spawn, readProcessCommands: async () => [] },
+    });
+    expect(next.calls.map((call) => valueAfter(call.args, "--reviewer"))).not.toContain("claude");
+    expect(next.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a cancel during admission claim read keeps worker-refusal fallback continuation (issue #2683).
+test.each([
+  ["owned claim", "owned"],
+  ["thrown claim read", "throw"],
+])("a cancel during admission claim read with %s keeps continuation", async (_name, mode) => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(
+    prepared,
+    [1],
+    { fallbackWorkerModel: "p/m2" },
+    { refusedWorkerModels: ["p/m1"] },
+  );
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "running",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Work 1",
+    pid: null,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", refusedModel: "p/m1" },
+        },
+        { type: "action", action: { action: "abort", reason: "worker model refused" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const fallback = childDouble({ exitCode: 0, steps: 1 });
+  const controller = new AbortController();
+  let armed = false;
+  try {
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({ status: "resume", reason: null, pr: null }),
+        beforeKeptEditsAdmission: async () => {
+          armed = true;
+        },
+        readClaim: async (...args) => {
+          if (armed) {
+            armed = false;
+            controller.abort();
+            if (mode === "throw") throw new Error("claim read failed");
+          }
+          return readClaim(...args);
+        },
+        notifier: noNotify,
+        spawn: fallback.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    const current = await readLoop(runsRoot, prepared.id, 1);
+    expect(fallback.calls).toHaveLength(0);
+    expect(current.attempts).toBe(1);
+    expect(current.status).not.toBe("needs-owner");
+    expect((await stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).isFile()).toBe(true);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});

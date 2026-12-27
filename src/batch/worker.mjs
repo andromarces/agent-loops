@@ -1,7 +1,7 @@
 // The headless worker side of a batch: the child argv, the setup command, and the child process.
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
 import { normalizeAgent, sameModel } from "../lib/agent-kinds.mjs";
@@ -158,9 +158,19 @@ export function childArguments({
 
 // Read inside `startUserCommand`, which names the system `cmd.exe` in an unset or empty `ComSpec`.
 function shellCommand(command, platform) {
-  return platform === "win32"
-    ? [process.env.ComSpec, ["/d", "/s", "/c", command]]
-    : ["/bin/sh", ["-c", command]];
+  if (platform !== "win32") return { file: "/bin/sh", args: ["-c", command], options: {} };
+  const file = process.env.ComSpec;
+  const name = win32.basename(file ?? "").toLowerCase();
+  // Only cmd.exe takes the text verbatim in one outer quote pair, as with the Node option shell: true.
+  // Another ComSpec program keeps the quoting of Node.
+  if (name === "cmd.exe" || name === "cmd") {
+    return {
+      file,
+      args: ["/d", "/s", "/c", `"${command}"`],
+      options: { windowsVerbatimArguments: true },
+    };
+  }
+  return { file, args: ["/d", "/s", "/c", command], options: {} };
 }
 
 /**
@@ -175,7 +185,7 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
   let result;
   try {
     result = await startUserCommand(() => {
-      const [file, args] = shellCommand(command, deps.platform ?? process.platform);
+      const { file, args, options } = shellCommand(command, deps.platform ?? process.platform);
       return run(file, args, {
         cwd: workTree,
         timeoutMs: timeoutSeconds * 1000,
@@ -185,6 +195,7 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
         // Execa strips one final newline by default. A secret value that ends in a newline matches
         // the exact-value redaction (ADR 0017) only verbatim, so it stays until redaction runs.
         stripFinalNewline: false,
+        ...options,
       });
     });
   } catch (err) {

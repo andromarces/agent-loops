@@ -1,8 +1,8 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { answerDecision } from "../../src/batch/decisions.mjs";
-import { readLoop, updateLoop } from "../../src/batch/store.mjs";
+import { batchPaths, readLoop, updateLoop } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
 import {
@@ -333,6 +333,131 @@ test("a closed issue while waiting is skipped and not launched", async () => {
     await cleanupRepo();
   }
 });
+
+// Issue 1 waits for issue 9. `onPoll` runs at each wait read, and `reply` is its answer.
+const waitGh = (reply, onPoll) => {
+  const base = fakeGh({ blocked: [{ number: 9, state: "OPEN" }] });
+  return async (args) => {
+    if (args[0] !== "issue" || !args.includes("state,blockedBy")) return base(args);
+    await onPoll();
+    return { status: 0, stdout: JSON.stringify(reply), stderr: "" };
+  };
+};
+
+async function runWaitPoll(prepared, runsRoot, gh) {
+  let now = 0;
+  const child = childDouble();
+  const { summary } = await runBatch({
+    prepared,
+    runsRoot,
+    gh,
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      pollIntervalMs: 1000,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+    },
+  });
+  return { loop: summary.loops[0], calls: child.calls };
+}
+
+// Usefulness: a peer stop survives each wait poll write, also the write with no status. Not redundant: the launch table covers no poll.
+test.each([
+  { answer: "closed", reply: { state: "CLOSED", blockedBy: { nodes: [] } } },
+  {
+    answer: "still blocked",
+    reply: { state: "OPEN", blockedBy: { nodes: [{ number: 10, state: "OPEN" }] } },
+  },
+  { answer: "unblocked", reply: { state: "OPEN", blockedBy: { nodes: [] } } },
+])("a stop recorded during a $answer wait poll stays recorded", async ({ reply }) => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    const { loop, calls } = await runWaitPoll(
+      prepared,
+      runsRoot,
+      waitGh(reply, () =>
+        updateLoop(runsRoot, prepared.id, 1, (current) => ({
+          ...current,
+          status: "stopped",
+          reason: "peer stop",
+          skipReason: null,
+        })),
+      ),
+    );
+    expect(loop).toMatchObject({ status: "stopped", reason: "peer stop" });
+    expect(calls).toHaveLength(0);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+const DEAD_PID = 2147483646;
+// `owner` gives the claim fields, or null for no claim. `kept` tells if the file stays unchanged.
+const claimRows = [
+  {
+    claim: "an own claim of a dead process",
+    owner: (id) => ({ batchId: id, pid: DEAD_PID }),
+    kept: false,
+  },
+  {
+    claim: "an own claim of this process",
+    owner: (id) => ({ batchId: id, pid: process.pid }),
+    kept: false,
+  },
+  {
+    claim: "an own claim of another live process",
+    owner: (id) => ({ batchId: id, pid: process.ppid }),
+    kept: true,
+  },
+  {
+    claim: "a claim of another batch",
+    owner: () => ({ batchId: "other-batch", pid: DEAD_PID }),
+    kept: true,
+  },
+  { claim: "no claim", owner: null, kept: false },
+];
+
+// Usefulness: a waiting loop keeps its claim until the poll closes it. Not redundant: the launch table never waits.
+test.each(claimRows)(
+  "a closed wait poll with $claim leaves the right claim file",
+  async ({ owner, kept }) => {
+    const prepared = await waitPrepared([1]);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const claimFile = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    const claimText = () => readFile(claimFile, "utf8").catch(() => null);
+    const text =
+      owner === null ? null : JSON.stringify({ ...owner(prepared.id), issue: 1, startTime: null });
+    let waitingText;
+    try {
+      if (text !== null) {
+        await mkdir(dirname(claimFile), { recursive: true });
+        await writeFile(claimFile, text);
+      }
+      const { loop, calls } = await runWaitPoll(
+        prepared,
+        runsRoot,
+        waitGh({ state: "CLOSED", blockedBy: { nodes: [] } }, async () => {
+          waitingText = await claimText();
+        }),
+      );
+      expect(loop).toMatchObject({ status: "skipped", skipReason: "closed" });
+      expect(calls).toHaveLength(0);
+      expect(waitingText).toBe(text);
+      expect(await claimText()).toBe(kept ? text : null);
+      if (owner === null) {
+        await expect(stat(dirname(claimFile))).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    } finally {
+      await cleanupRepo();
+    }
+  },
+);
 
 // Usefulness: an abort during a poll wait ends the batch as interrupted with no child.
 test("an abort during a poll wait exits 130", async () => {

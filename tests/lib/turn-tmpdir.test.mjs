@@ -17,6 +17,7 @@ import {
   removeAbandonedTurnTmpdir,
   withTurnTmpdir,
 } from "../../src/lib/turn-tmpdir.mjs";
+import { INHERITED_TMPDIR_ENV } from "../../src/lib/inherited-tmpdir.mjs";
 import { processStartTime } from "../../src/lib/process-identity.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { deadPid, processExists } from "../process-helpers.mjs";
@@ -647,3 +648,37 @@ c.unref();`,
     }
   },
 );
+
+// Usefulness: verifies #2681 — the prompt condition holds for each created directory.
+test("withTurnTmpdir sets inherited temp env on success and gives no env on failed creation", async () => {
+  await withRoot(async (root) => {
+    let env;
+    await withTurnTmpdir(async (turnEnv) => {
+      env = turnEnv;
+    });
+    const list = JSON.parse(env[INHERITED_TMPDIR_ENV]);
+    expect(Array.isArray(list)).toBe(true);
+    expect(dirname(env.TMPDIR)).toBe(list[0]);
+    expect(basename(env.TMPDIR).startsWith("al-")).toBe(true);
+    expect(env.TEMP).toBe(env.TMPDIR);
+    expect(env.TMP).toBe(env.TMPDIR);
+
+    const blocker = join(root, "not-a-dir");
+    writeFileSync(blocker, "");
+    const names = ["TMPDIR", "TEMP", "TMP"];
+    const saved = names.map((name) => process.env[name]);
+    try {
+      for (const name of names) process.env[name] = blocker;
+      let failedEnv = "unset";
+      await withTurnTmpdir(async (turnEnv) => {
+        failedEnv = turnEnv;
+      });
+      expect(failedEnv).toBeUndefined();
+    } finally {
+      names.forEach((name, i) => {
+        if (saved[i] === undefined) delete process.env[name];
+        else process.env[name] = saved[i];
+      });
+    }
+  });
+});

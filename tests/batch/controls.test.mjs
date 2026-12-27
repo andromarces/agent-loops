@@ -15,7 +15,12 @@ import {
   removeControlRequest,
   withControlGate,
 } from "../../src/batch/controls.mjs";
-import { createDecision } from "../../src/batch/decisions.mjs";
+import {
+  createDecision,
+  answerDecision,
+  readDecision,
+  resumeAdviceOf,
+} from "../../src/batch/decisions.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
 import { readTranscript } from "../../src/batch/steps.mjs";
 import {
@@ -426,6 +431,91 @@ test("a set-task replacement before the first push resumes the loop", async () =
     const { exitCode, summary } = await run;
     expect(exitCode).toBe(0);
     expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2, pr: null });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Requirement: a relaunch inside batch start checks the held session and fails closed on unread roles (issue #2683). Other tests enter through batch resume.
+test.each([
+  ["a live holder", false, "process 4242 holds a role session of this loop"],
+  ["an unreadable transcript", true, "the held session check could not run"],
+])("%s stops the relaunch of a replaced task before its attempt", async (_, unreadable, reason) => {
+  const session = "11111111-2222-4333-8444-555555555555";
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({
+    hold: true,
+    roles: {
+      orchestrator: { kind: "codex" },
+      worker: { kind: "claude", sessionId: session },
+      reviewer: { kind: "codex" },
+    },
+  });
+  let broken = false;
+  const deps = {
+    ...fakeGitDeps,
+    createWorkTree: createLoopWorkTree,
+    notifier: noNotify,
+    installSignal: false,
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...deps,
+        spawn: child.spawn,
+        // The relaunch reads the transcript directly after this reconciliation.
+        reconcileLoop: async (input) => {
+          const decision = await reconcileLoop(input);
+          broken = unreadable;
+          return decision;
+        },
+        readTranscript: async (file) => {
+          if (broken) throw new Error("the read failed");
+          return readFile(file, "utf8");
+        },
+        readProcessCommands: async () => [{ pid: 4242, command: `claude --resume ${session}` }],
+      },
+    });
+    await waitForLaunch(child, 0);
+    const replaced = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "The replacement."]),
+    );
+    expect(replaced.code).toBe(0);
+    await run;
+    expect(child.calls).toHaveLength(1);
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({ status: "needs-owner", reason, attempts: 1 });
+    expect((await stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    const { decision } = await readDecision(runsRoot, prepared.id, stopped.decision);
+    if (unreadable) {
+      expect(resumeAdviceOf(reason, stopped, { evidence: decision.evidence }).step).toContain(
+        stopped.transcript,
+      );
+    }
+
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    const resumed = childDouble();
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...deps, reconcileLoop, spawn: resumed.spawn, readProcessCommands: async () => [] },
+    });
+    expect(resumed.calls).toHaveLength(1);
+    expect(taskOf(resumed.calls[0])).toBe("The replacement.");
+    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(2);
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);

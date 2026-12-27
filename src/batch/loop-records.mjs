@@ -83,6 +83,15 @@ export function transitionLoopReport(current, next) {
 }
 
 /**
+ * Whether the loop record owes no more work and holds no claim. True for failed, skipped, and
+ * succeeded with a recorded cleanup.
+ */
+export function loopHoldsNoClaim(loop) {
+  if (loop?.status === "failed" || loop?.status === "skipped") return true;
+  return loop?.status === "succeeded" && loop?.cleanup !== null && loop?.cleanup !== undefined;
+}
+
+/**
  * Whether a loop record names an issue item. A record written before item kinds carries no kind and
  * is an issue item, as the batch entry reads it.
  */

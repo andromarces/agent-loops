@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
 import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
 import { auditReviewerPrompt, reviewerPrompt } from "../../src/prompts/reviewer.mjs";
+import { INHERITED_TMPDIR_ENV } from "../../src/lib/inherited-tmpdir.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 
 const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
@@ -1019,6 +1020,21 @@ test("reviewer prompt tells the reviewer not to report the runtime scratch folde
   );
 });
 
+// Usefulness: verifies #2681 — reviewer prompt exempts only a runtime-owned private turn directory.
+test("reviewer prompt exempts only a runtime-owned private turn directory", () => {
+  const rule = `The private turn directory is the one exception: the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names when this turn starts. It exists only when its name starts with \`al-\` and its parent is the first path in \`${INHERITED_TMPDIR_ENV}\`. The runtime that created it removes it. Do not remove it, and do not report an entry in it as a leftover.`;
+  for (const prompt of [
+    reviewerPrompt({ prompt: "check the fix" }),
+    reviewerPrompt({ prompt: "check the fix", scratchDir: "/work/.agent-loop/rev/ab12cd34" }),
+    auditReviewerPrompt({ prompt: "check the fix" }),
+  ]) {
+    expect(prompt).toContain(rule);
+  }
+  expect(reviewerPrompt({ prompt: "check the fix" })).toContain(
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
+  );
+});
+
 // Usefulness: verifies a turn with no scratch folder keeps the earlier wording and names no folder,
 // because a failed creation must not send the reviewer to a path that does not exist.
 test("reviewer prompt without a scratch folder names none", () => {
@@ -1401,4 +1417,17 @@ test("reviewer prompt keeps every Windows form on win32", () => {
       `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
     );
   }
+});
+
+// Usefulness: issue #2676; full and audit reviewer prompts carry the local browser rule and the resumed delta omits it.
+test("reviewer prompts carry the local browser rule outside the resumed delta", () => {
+  const rule =
+    "For a check, start a local browser with no account: headless, or Edge with `--guest --disable-sync`. Capture the page, never the screen.";
+  expect(reviewerPrompt({ prompt: "review the fix" }).replace(/\s+/g, " ")).toContain(rule);
+  expect(auditReviewerPrompt({ prompt: "audit the revision" }).replace(/\s+/g, " ")).toContain(
+    rule,
+  );
+  const resumed = reviewerPrompt({ prompt: "continue the review", resumed: true });
+  expect(resumed).not.toContain("start a local browser with no account");
+  expect(resumed).not.toContain("--guest --disable-sync");
 });

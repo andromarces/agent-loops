@@ -123,10 +123,10 @@ Subcommands:
                                 fallback model or effort needs --fallback-reviewer, and a fallback
                                 whose CLI and model equal the reviewer's is refused with exit 2
                                 before any state write. --fallback-worker-model keeps the worker
-                                CLI and effort, needs a worker CLI whose adapter reports
-                                refusedModel (codex or opencode), differs from the worker model,
-                                and is refused with exit 2 before any state write otherwise. A
-                                stored --reviewer-sandbox of read-only or
+                                CLI and effort. It needs a worker CLI whose adapter reports
+                                refusedModel (codex, opencode, or copilot). It must differ
+                                from the worker model. Otherwise it is refused with exit 2
+                                before any state write. A stored --reviewer-sandbox of read-only or
                                 workspace-write with a non-Codex fallback is also refused, and the
                                 refusal names --reviewer-sandbox. The same refusal applies to a
                                 continuation only after that stored refusal. A reviewer CLI or
@@ -464,9 +464,10 @@ Options:
                                 and the two cannot be combined. An empty file is refused.
   --worker-note <text>          A statement for the first worker turn of a --continue-from
                                 continuation, such as the uncommitted state of the kept work tree.
-                                A batch resume passes it for a task replacement that stopped a
-                                dirty turn. Refused without --continue-from, in review-only, and
-                                for a blank value.
+                                A batch resume passes it for uncommitted edits from a turn under a
+                                replaced task or a refused worker turn. It also passes it for a
+                                proven interrupted worker turn. Refused without --continue-from, in
+                                review-only, and for a blank value.
   --mode <mode>                 Loop policy: work-first, review-first, or review-only, the
                                 same values the role subcommand takes. review-only
                                 dispatches no worker, so it takes neither --pr, nor

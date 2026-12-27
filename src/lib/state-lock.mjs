@@ -215,9 +215,10 @@ async function acquireLock(
     : { pid: null, startTime: null, nonce: null };
   // The waiter that wins the removal claim writes the warn line and the event. Both follow the
   // content confirm and precede the unlink, so a loser writes neither. No acquired line precedes
-  // the event. The line states a removal attempt, because the unlink can still fail after it.
+  // the event, and the line states a removal attempt because the unlink can still fail.
   // `finally` keeps the event after a failed log write, and `removeStaleFile` swallows the throw.
-  // Traceability must never fail or delay the acquisition.
+  // A stalled stderr write holds the removal claim, delays this acquisition, and makes other
+  // contenders exit busy until the write ends. A failed write never fails the acquisition.
   await removeStaleFile(lockFile, lockText, {
     label,
     depth,
@@ -289,7 +290,7 @@ async function removeStaleFile(
       try {
         await beforeUnlink?.();
       } catch {
-        // Traceability never fails or delays the removal.
+        // A throw from the callback never fails the removal, but a stalled callback delays it.
       }
       await rm(file, { force: true });
       removed = true;
@@ -466,8 +467,16 @@ async function pruneOrphanClaims(lockFile, label, entries) {
           ? !(await ownerAlive(owner))
           : text !== null && (await ownerless(claimFile));
         if (orphaned) {
-          logWarn(`removing orphaned stale-removal claim (dead pid ${owner?.pid ?? "unknown"})`);
-          await removeStaleFile(claimFile, text, { label, depth: 0, rootLockFile: lockFile });
+          await removeStaleFile(claimFile, text, {
+            label,
+            depth: 0,
+            rootLockFile: lockFile,
+            beforeUnlink: () => {
+              logWarn(
+                `removing orphaned stale-removal claim (dead pid ${owner?.pid ?? "unknown"})`,
+              );
+            },
+          });
         }
       } catch {
         // A busy guard or a failed removal leaves this claim for a later scan.

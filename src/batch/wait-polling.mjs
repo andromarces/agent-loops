@@ -46,6 +46,7 @@ export function createWaitPolling({
   remaining,
   loops,
   active,
+  releaseEndedClaims = async () => false,
   clock,
   pollIntervalMs,
   changeLoop,
@@ -55,6 +56,7 @@ export function createWaitPolling({
   withLoopResult,
   isLive,
   isStopped,
+  releaseOwnClaim = async () => false,
   readLoopRecord = readLoop,
   ownerAliveFn = ownerAlive,
   ghRead = readGhJson,
@@ -91,22 +93,33 @@ export function createWaitPolling({
   // Applies one wait read in checkpoint order. A read that failed keeps the issue waiting.
   const applyWaitRead = async (issue, read) => {
     if (String(read.state).toUpperCase() !== "OPEN") {
-      await changeLoop(issue, {
-        status: "skipped",
-        skipReason: "closed",
-        reason: `the issue state is ${read.state}`,
-        blockingIssues: [],
-        pid: null,
-        startTime: null,
-      });
+      await changeLoop(
+        issue,
+        {
+          status: "skipped",
+          skipReason: "closed",
+          reason: `the issue state is ${read.state}`,
+          blockingIssues: [],
+          pid: null,
+          startTime: null,
+        },
+        { preserveStopped: true },
+      );
+      if (loops.get(issue)?.status === "stopped") return "done";
+      await releaseOwnClaim(issue);
       progress(`issue ${issue}: skipped (closed: the issue state is ${read.state})`);
       return "done";
     }
     if (read.open.length > 0) {
-      const changed = await changeLoop(issue, {
-        blockingIssues: read.open,
-        reason: `open blocking issues: ${read.open.join(", ")}`,
-      });
+      const changed = await changeLoop(
+        issue,
+        {
+          blockingIssues: read.open,
+          reason: `open blocking issues: ${read.open.join(", ")}`,
+        },
+        { preserveStopped: true },
+      );
+      if (loops.get(issue)?.status === "stopped") return "done";
       if (changed) {
         await notify({
           kind: "merge-required",
@@ -116,14 +129,19 @@ export function createWaitPolling({
       }
       return "wait";
     }
-    await changeLoop(issue, {
-      status: "queued",
-      skipReason: null,
-      reason: null,
-      blockingIssues: [],
-      pid: null,
-      startTime: null,
-    });
+    await changeLoop(
+      issue,
+      {
+        status: "queued",
+        skipReason: null,
+        reason: null,
+        blockingIssues: [],
+        pid: null,
+        startTime: null,
+      },
+      { preserveStopped: true },
+    );
+    if (loops.get(issue)?.status === "stopped") return "done";
     logInfo(`issue ${issue}: blockers closed. Queued for launch`);
     return "ready";
   };
@@ -247,6 +265,7 @@ export function createWaitPolling({
     }
     if (includeWaiting) await refreshWaiting();
     await refreshPendingDecisions(reads);
+    await releaseEndedClaims(reads);
   };
 
   let nextPoll = 0;

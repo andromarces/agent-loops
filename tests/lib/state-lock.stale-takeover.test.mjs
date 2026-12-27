@@ -181,7 +181,15 @@ function captureWarn(onLine = () => {}) {
     lines.push(line);
     onLine(line);
   });
-  return { lines, spy, stale: () => lines.filter((line) => line.includes("removing stale")) };
+  return {
+    lines,
+    spy,
+    stale: () =>
+      lines.filter(
+        (line) =>
+          line.includes("removing stale") || line.includes("removing orphaned stale-removal claim"),
+      ),
+  };
 }
 
 // Usefulness: #2668 — a failed content confirm prints no stale line; no other test reads it.
@@ -241,6 +249,89 @@ test("a stale line that fails to print keeps the acquisition and the removal eve
     expect(release).not.toBeNull();
     expect(onStaleRemoving).toHaveBeenCalledOnce();
     await release();
+  } finally {
+    warn.spy.mockRestore();
+  }
+});
+
+const ORPHAN_CLAIM = `state.lock.reap.${"a".repeat(64)}`;
+
+// Usefulness: a changed orphan claim prints no line and stays; no other test covers the orphan confirm.
+test("a changed orphan claim prints no orphan line and stays", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  const claimFile = join(dir, ORPHAN_CLAIM);
+  await writeFile(claimFile, await staleOwner(), "utf8");
+  afterLockRead(claimFile, () => replaceWithLiveLock(claimFile));
+  const warn = captureWarn();
+
+  try {
+    await withStateLock(lockFile, async () => "ran");
+    expect(warn.stale()).toEqual([]);
+    expect(await realFs.readFile(claimFile, "utf8")).toBe(LIVE_OWNER);
+    expect(await readdir(dir)).toEqual([ORPHAN_CLAIM]);
+  } finally {
+    warn.spy.mockRestore();
+  }
+});
+
+// Usefulness: a vanished orphan claim prints no line; no other test covers the orphan removal confirm.
+test("a vanished orphan claim prints no orphan line", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  const claimFile = join(dir, ORPHAN_CLAIM);
+  await writeFile(claimFile, await staleOwner(), "utf8");
+  afterLockRead(claimFile, () => rm(claimFile));
+  const warn = captureWarn();
+
+  try {
+    await withStateLock(lockFile, async () => "ran");
+    expect(warn.stale()).toEqual([]);
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    warn.spy.mockRestore();
+  }
+});
+
+// Usefulness: a real orphan removal prints one line before unlink; no other test pins the orphan line.
+test("an orphan removal prints the orphan line once while the claim exists", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  const claimFile = join(dir, ORPHAN_CLAIM);
+  const pid = await deadPid();
+  const stale = JSON.stringify({ pid, startedAt: "old" });
+  await writeFile(claimFile, stale, "utf8");
+  const atPrint = [];
+  const warn = captureWarn(() =>
+    atPrint.push(existsSync(claimFile) && readFileSync(claimFile, "utf8")),
+  );
+
+  try {
+    await withStateLock(lockFile, async () => "ran");
+    expect(warn.stale()).toEqual([
+      `[agent-loop] warn: removing orphaned stale-removal claim (dead pid ${pid})`,
+    ]);
+    expect(atPrint).toEqual([stale]);
+    expect(await readdir(dir)).toEqual([]);
+  } finally {
+    warn.spy.mockRestore();
+  }
+});
+
+// Usefulness: a failed orphan log write still removes the claim and keeps the acquisition; no other test covers it.
+test("an orphan line write that throws still removes the claim", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  const claimFile = join(dir, ORPHAN_CLAIM);
+  await writeFile(claimFile, await staleOwner(), "utf8");
+  const warn = captureWarn(() => {
+    throw new Error("stderr closed");
+  });
+
+  try {
+    await expect(withStateLock(lockFile, async () => "ran")).resolves.toBe("ran");
+    expect(existsSync(claimFile)).toBe(false);
+    expect(await readdir(dir)).toEqual([]);
   } finally {
     warn.spy.mockRestore();
   }

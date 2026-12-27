@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { execa } from "execa";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 
 // Only the shell of a setup-step case below is a double. Every other call reaches the real execa.
@@ -356,6 +357,162 @@ test("a successful setup records no cause", async () => {
   });
   expect(result).toEqual({ ok: true });
 });
+
+// Requirement: non-cmd ComSpec keeps origin/main args and no verbatim option (issue 2686) because windowsVerbatimArguments skips quoting a spaced shell path.
+test("a Windows setup keeps the earlier arguments for a non-cmd ComSpec", async () => {
+  vi.stubEnv("ComSpec", "C:\\Program Files\\Company\\shell.exe");
+  onTestFinished(() => vi.unstubAllEnvs());
+  let seen;
+  const result = await runSetup({
+    command: 'node -e "console.log(1)"',
+    workTree: "C:/work",
+    timeoutSeconds: 60,
+    deps: {
+      platform: "win32",
+      execBounded: async (file, args, options) => {
+        seen = { file, args, options };
+        return { exitCode: 0, timedOut: false, isCanceled: false, stderr: "" };
+      },
+    },
+  });
+  expect(result).toEqual({ ok: true });
+  expect(seen.file).toBe("C:\\Program Files\\Company\\shell.exe");
+  expect(seen.args).toEqual(["/d", "/s", "/c", 'node -e "console.log(1)"']);
+  expect(seen.options.windowsVerbatimArguments).toBeUndefined();
+});
+
+// Requirement: Windows setup wraps command in outer quotes with verbatim args (issue 2686) because the arg shape proves the cmd.exe form.
+test("a Windows setup passes the quoted command with outer quotes and verbatim arguments", async () => {
+  vi.stubEnv("ComSpec", "C:\\Windows\\System32\\cmd.exe");
+  onTestFinished(() => vi.unstubAllEnvs());
+  let seen;
+  const result = await runSetup({
+    command: 'node -e "console.log(1)"',
+    workTree: "C:/work",
+    timeoutSeconds: 60,
+    deps: {
+      platform: "win32",
+      execBounded: async (file, args, options) => {
+        seen = { file, args, options };
+        return { exitCode: 0, timedOut: false, isCanceled: false, stderr: "" };
+      },
+    },
+  });
+  expect(result).toEqual({ ok: true });
+  expect(seen.file).toBe("C:\\Windows\\System32\\cmd.exe");
+  expect(seen.args).toEqual(["/d", "/s", "/c", '"node -e "console.log(1)""']);
+  expect(seen.options.windowsVerbatimArguments).toBe(true);
+  expect(seen.options.windowsEndLabel).toBe("setup command");
+});
+
+// Requirement: POSIX setup keeps shell, args, and result unchanged (issue 2686) because Windows quoting must not affect POSIX.
+test("a POSIX setup passes the command to /bin/sh unchanged", async () => {
+  let seen;
+  const result = await runSetup({
+    command: 'node -e "console.log(1)"',
+    workTree: "/work",
+    timeoutSeconds: 60,
+    deps: {
+      platform: "linux",
+      execBounded: async (file, args, options) => {
+        seen = { file, args, options };
+        return { exitCode: 0, timedOut: false, isCanceled: false, stderr: "" };
+      },
+    },
+  });
+  expect(result).toEqual({ ok: true });
+  expect(seen.file).toBe("/bin/sh");
+  expect(seen.args).toEqual(["-c", 'node -e "console.log(1)"']);
+  expect(seen.options.windowsVerbatimArguments).toBeUndefined();
+});
+
+// Requirement: real Windows setup keeps quoted args, spaced path, and & (issue 2686) because a unit mock cannot prove cmd.exe parsing.
+test.skipIf(process.platform !== "win32")(
+  "a real Windows setup keeps quoted arguments, a spaced path, and & inside quotes",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "setup-args-"));
+    const dir = join(root, "my dir");
+    await mkdir(dir, { recursive: true });
+    const helper = join(dir, "args.mjs");
+    const out = join(root, "out.json");
+    await writeFile(
+      helper,
+      "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv[2], JSON.stringify(process.argv.slice(3)));\n",
+      "utf8",
+    );
+    onTestFinished(async () => {
+      await removePath(root);
+    });
+    const command = `"${process.execPath}" "${helper}" "${out}" --name "hello world" --amp "a&b"`;
+    const result = await runSetup({ command, workTree: process.cwd(), timeoutSeconds: 30 });
+    expect(result).toEqual({ ok: true });
+    expect(JSON.parse(await readFile(out, "utf8"))).toEqual([
+      "--name",
+      "hello world",
+      "--amp",
+      "a&b",
+    ]);
+  },
+);
+
+// Requirement: runSetup matches cmd.exe-typed text for quoted, redirect, and trailing-backslash cases (issue 2686) because the reference is independent.
+test.skipIf(process.platform !== "win32")(
+  "a real Windows setup matches the same text typed in cmd.exe",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "setup-ref-"));
+    const dir = join(root, "my dir");
+    const refDir = join(root, "ref");
+    const setupDir = join(root, "setup");
+    await mkdir(dir, { recursive: true });
+    await mkdir(refDir, { recursive: true });
+    await mkdir(setupDir, { recursive: true });
+    const helper = join(dir, "args.mjs");
+    await writeFile(
+      helper,
+      "import { appendFileSync } from 'node:fs';\nappendFileSync('args.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n');\n",
+      "utf8",
+    );
+    onTestFinished(async () => {
+      await removePath(root);
+    });
+    const command =
+      '"' +
+      process.execPath +
+      '" "' +
+      helper +
+      '" --name "hello world" --amp "a&b" -e "console.log(1)" && node -e "console.log(1)" > printed.txt && "' +
+      process.execPath +
+      '" "' +
+      helper +
+      '" C:\\work\\';
+    const ref = await execa(process.env.ComSpec ?? "cmd.exe", ["/d", "/q"], {
+      input: command + "\r\n",
+      cwd: refDir,
+      timeout: 30000,
+      reject: false,
+    });
+    const result = await runSetup({ command, workTree: setupDir, timeoutSeconds: 30 });
+    expect(ref.exitCode).toBe(0);
+    expect(result).toEqual({ ok: true });
+    const expectedArgs = [
+      ["--name", "hello world", "--amp", "a&b", "-e", "console.log(1)"],
+      ["C:\\work\\"],
+    ];
+    expect(await readFile(join(refDir, "printed.txt"), "utf8")).toBe("1\n");
+    expect(await readFile(join(setupDir, "printed.txt"), "utf8")).toBe(
+      await readFile(join(refDir, "printed.txt"), "utf8"),
+    );
+    expect(await readFile(join(setupDir, "args.jsonl"), "utf8")).toBe(
+      await readFile(join(refDir, "args.jsonl"), "utf8"),
+    );
+    expect(
+      (await readFile(join(setupDir, "args.jsonl"), "utf8"))
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => JSON.parse(line)),
+    ).toEqual(expectedArgs);
+  },
+);
 
 // Usefulness: the fallback argument list passes the real headless parser and continuation
 // validation, and a none sandbox is not passed to a non-Codex fallback. Not redundant: the other

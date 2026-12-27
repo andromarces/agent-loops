@@ -251,3 +251,23 @@ test.each([
     vi.unstubAllEnvs();
   }
 });
+
+// Usefulness: line-tail check stays linear for many markers with no mask (#2690).
+// Not redundant: existing tests do not exercise many markers.
+test("workTreeReadFailure keeps linear time for many markers", () => {
+  const make = (n) => Array.from({ length: n }, (_, i) => `synthseg w${i}`).join(" ");
+  const secret = "synthseg";
+  process.env.A_SECRET = secret;
+  try {
+    const small = make(4000);
+    const large = make(16000);
+    const t0 = performance.now();
+    workTreeReadFailure(["x"], { exitCode: 1, stderr: small });
+    const t1 = performance.now();
+    workTreeReadFailure(["x"], { exitCode: 1, stderr: large });
+    const t2 = performance.now();
+    expect(t2 - t1 < Math.max(500, (t1 - t0) * 8)).toBe(true);
+  } finally {
+    delete process.env.A_SECRET;
+  }
+});

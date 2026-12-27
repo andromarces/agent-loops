@@ -16,6 +16,7 @@ test("agentHas reports each capability per agent kind", () => {
   expect(pick("reportsResolvedModel")).toEqual(["claude", "opencode", "copilot"]);
   expect(pick("networkedReadOnly")).toEqual(["claude", "agy", "opencode", "copilot"]);
   expect(pick("waitsForChecks")).toEqual(["claude", "agy", "opencode"]);
+  expect(pick("reportsRefusedModel")).toEqual(["codex", "opencode", "copilot"]);
 });
 
 // Requirement: `agentHas` returns false for an unknown kind, an inherited prototype key, and `undefined`; the per-kind test covers only the five known kinds.

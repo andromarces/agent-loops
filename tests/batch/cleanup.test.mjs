@@ -1,11 +1,11 @@
-import { mkdtemp, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { cleanupLoop } from "../../src/batch/cleanup.mjs";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
-import { acquireClaim, releaseClaim } from "../../src/batch/store.mjs";
+import { acquireClaim, batchPaths, releaseClaim } from "../../src/batch/store.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -424,8 +424,17 @@ const ghOpen = (head) => async (args) => {
 // Usefulness: a merged pull request proves the push when the remote branch was deleted.
 test("a merged pull request proves a deleted remote branch", async () => {
   const fixture = await fixtureFor(merged, { pr: 5 });
+  const claimFile = batchPaths(fixture.runsRoot).claim(REPO_KEY, 7);
+  const claimText = JSON.stringify({
+    batchId: "b1",
+    pid: process.ppid,
+    issue: 7,
+    startTime: null,
+  });
   const gh = async (args) => {
     if (args[0] === "pr" && args[1] === "view") {
+      // A claim that another process takes during the remote reads stays.
+      await writeFile(claimFile, claimText);
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -440,6 +449,7 @@ test("a merged pull request proves a deleted remote branch", async () => {
   };
   const result = await fixture.cleanup({ gh });
   expect(result.removed).toBe(true);
+  expect(await readFile(claimFile, "utf8")).toBe(claimText);
 });
 
 // Usefulness: acceptance item 1 — an open pull request whose head is the clean local head proves

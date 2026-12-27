@@ -18,12 +18,14 @@ const REASON_STDERR_LIMIT = 200;
 // A redaction marker with a URL rest: text directly after it, other than `:;,.)` characters before
 // white space, a quote, or the end. The match holds the marker, and its group holds that text.
 const MARKER_WITH_REST = /(?:\[redacted:[^\]]*\]|\[\*\])(?![:;,.)]*(?:[\s'"]|$))([^\s'"]*)/g;
+const MARKER = /(?:\[redacted:[^\]]*\]|\[\*\])/;
 
 /**
- * The reason of a failed, timed-out, or canceled work tree read. It names the command, how it
- * ended, and its stderr. The stderr is one redacted line of at most 200 characters. `mask` rewrites
- * each stderr line before the cut. A marker can hide a URL start from `mask`. So the stderr is left
- * out when a marker has a URL rest that is absent from the text of a mask before the redaction.
+ * The reason of a failed, timed-out, or canceled work tree read names the command, its end, and its stderr.
+ * The stderr is one redacted line of at most 200 characters. `mask` rewrites each stderr line before the cut.
+ * A marker can hide a URL start from `mask`.
+ * The stderr is left out when a marker has a URL rest absent from the masked-first text.
+ * It is also left out when a marker tail is absent from that text after the same mask pass.
  */
 export function workTreeReadFailure(
   args,
@@ -41,7 +43,18 @@ export function workTreeReadFailure(
   // A secret that ends in a line break puts the next line directly after its marker.
   const unsafe = ([rest, tail]) =>
     !maskedFirst.includes(rest) && !maskedFirst.includes(`\n${tail}`);
-  if ([...shown.matchAll(MARKER_WITH_REST)].some(unsafe)) shown = "";
+  // The mask can match a marker, so compare tails after the same mask pass; order keeps one forward search.
+  const safe = masked(maskedFirst);
+  let from = 0;
+  const tailUnsafe = shown
+    .split("\n")
+    .flatMap((line) => line.split(MARKER).slice(1))
+    .some((tail) => {
+      const at = safe.indexOf(tail, from);
+      from = at + tail.length;
+      return at === -1;
+    });
+  if ([...shown.matchAll(MARKER_WITH_REST)].some(unsafe) || tailUnsafe) shown = "";
   // The line join can form a secret value, so a second redaction runs before the cut.
   const text = redactAndClean(oneLine(shown)).slice(0, REASON_STDERR_LIMIT);
   return `the work tree read failed: git ${args.join(" ")} ${end}${text && `: ${text}`}`;
