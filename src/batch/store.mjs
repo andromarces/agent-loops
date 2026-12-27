@@ -248,7 +248,7 @@ export async function readClaim(runsRoot, repoKey, issue) {
 
 /**
  * Writes `text` to `file` only when the file does not exist. Returns false when it exists.
- * The temp name stays short, so a target name up to 255 bytes stays writable.
+ * The temp name does not grow with the target name, so it stays inside the file name limit of the system.
  */
 export async function createExclusive(file, text) {
   const dir = dirname(file);

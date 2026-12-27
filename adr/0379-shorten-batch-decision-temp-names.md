@@ -35,10 +35,11 @@ On macOS `createDecision` then failed with `ENAMETOOLONG`, and the owner had no 
 
 ## Consequences
 
-- A loop of a 128-character batch id and the longest item key can store, show, and answer an owner decision.
+- With a 128-character batch id and the longest item key, a loop can store, show, and answer an owner decision when the full path fits.
 - The 128-character batch id limit stays unchanged.
 - Claim files and control request files get the same short temporary name.
-- The temp name no longer carries the target name, so no code reads a temp file by target prefix.
+- The 243-byte bound covers one file name, not the full path. The macOS path limit is 1,024 bytes with the final NUL byte. `/batches/`, a 128-byte batch id, `/decisions/`, and a 243-byte name take 391 bytes, so a runs root of up to 632 bytes fits. A longer runs root still fails with `ENAMETOOLONG`, and this change does not alter that.
+- The temp name no longer carries the target name. No code finds or parses a temp file by that name.
 
 ## Alternatives
 
