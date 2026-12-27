@@ -1971,10 +1971,7 @@ test("a cancel during the replace read-back exits 130 and starts no restore", as
   const edited = join(ctx.cwd, "edited.txt");
   await writeFile(first, "kept\n", "utf8");
   await writeFile(edited, "kept\nadded\n", "utf8");
-  const gated = gatedGh("kept\n", {
-    gateCall: 3,
-    edits: [(text) => text.replace(/\n/g, "\r\n")],
-  });
+  const gated = gatedGh("kept\n", { gateCall: 3 });
   const logs = captureErrors();
   const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh: gated.gh,
