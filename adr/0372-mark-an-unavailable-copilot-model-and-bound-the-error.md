@@ -36,14 +36,15 @@ Copilot CLI 1.0.130-12 on macOS recorded three refusals, on 2026-12-27. The mode
 3. **Bound the failed Copilot error.** For an ordinary exit, the `ExecError` message becomes the exit code, the bounded terminal error message, and the stdout and stderr byte counts.
    The adapter redacts secrets, then replaces local paths with `[path]`, then cuts the detail to 500 characters.
    An ordinary exit with no terminal `session.error` message says so and holds no stream text.
-   A timeout, cancel, signal, buffer overflow, or failed start reports that cause alone.
+   A timeout, cancel, signal, buffer overflow, or start failure with no exit code reports that cause alone.
    Known limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
 4. **Report the capability.** `AGENT_KINDS.copilot.reportsRefusedModel` is `true`.
 
 ## Consequences
 
-- A Copilot model refusal carries `refusedModel` and charges no step on the first turn of the role, under the existing runtime rules.
+- A Copilot model refusal carries `refusedModel`. On a `role dispatch` run with a complete turn history, a refusal on the first turn of the role charges no step (ADR 0084). A headless or batch run charges the step.
 - A failed Copilot turn no longer carries the event stream, skill list, or local path from that stream in `error`.
+- On Windows, a start failure reports exit code 1. The error then reads as an ordinary exit with no terminal message.
 - Capacity marking and saved-session rules for failed Copilot turns keep their current behavior.
 
 ## Alternatives
