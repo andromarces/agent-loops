@@ -88,7 +88,6 @@ function clearUndeclared(pr) {
 export async function releaseOwnClaim(runsRoot, repoKey, issue, batchId) {
   const claim = await readClaim(runsRoot, repoKey, issue);
   if (!claim.exists || !claim.parsed) return false;
-  if (claim.record.batchId !== batchId) return false;
   if (claim.live && claim.record.pid !== process.pid) return false;
   return releaseClaim(runsRoot, repoKey, issue, { batchId });
 }
