@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -357,7 +357,30 @@ test("a successful setup records no cause", async () => {
   expect(result).toEqual({ ok: true });
 });
 
-// Requirement: Windows setup wraps command in outer quotes with verbatim args (issue 2686); proves the arg shape.
+// Requirement: non-cmd ComSpec keeps origin/main args and no verbatim option (issue 2686) because other shells reject verbatim argv.
+test("a Windows setup keeps the earlier arguments for a non-cmd ComSpec", async () => {
+  vi.stubEnv("ComSpec", "C:\\Program Files\\Company\\shell.exe");
+  onTestFinished(() => vi.unstubAllEnvs());
+  let seen;
+  const result = await runSetup({
+    command: 'node -e "console.log(1)"',
+    workTree: "C:/work",
+    timeoutSeconds: 60,
+    deps: {
+      platform: "win32",
+      execBounded: async (file, args, options) => {
+        seen = { file, args, options };
+        return { exitCode: 0, timedOut: false, isCanceled: false, stderr: "" };
+      },
+    },
+  });
+  expect(result).toEqual({ ok: true });
+  expect(seen.file).toBe("C:\\Program Files\\Company\\shell.exe");
+  expect(seen.args).toEqual(["/d", "/s", "/c", 'node -e "console.log(1)"']);
+  expect(seen.options.windowsVerbatimArguments).toBeUndefined();
+});
+
+// Requirement: Windows setup wraps command in outer quotes with verbatim args (issue 2686) because the arg shape proves the cmd.exe form.
 test("a Windows setup passes the quoted command with outer quotes and verbatim arguments", async () => {
   vi.stubEnv("ComSpec", "C:\\Windows\\System32\\cmd.exe");
   onTestFinished(() => vi.unstubAllEnvs());
@@ -381,7 +404,7 @@ test("a Windows setup passes the quoted command with outer quotes and verbatim a
   expect(seen.options.windowsEndLabel).toBe("setup command");
 });
 
-// Requirement: POSIX setup keeps shell, args, and result unchanged (issue 2686); no Windows quoting path.
+// Requirement: POSIX setup keeps shell, args, and result unchanged (issue 2686) because Windows quoting must not affect POSIX.
 test("a POSIX setup passes the command to /bin/sh unchanged", async () => {
   let seen;
   const result = await runSetup({
@@ -402,7 +425,7 @@ test("a POSIX setup passes the command to /bin/sh unchanged", async () => {
   expect(seen.options.windowsVerbatimArguments).toBeUndefined();
 });
 
-// Requirement: real Windows setup keeps quoted args, spaced path, and & (issue 2686); unit mock cannot prove cmd.exe.
+// Requirement: real Windows setup keeps quoted args, spaced path, and & (issue 2686) because a unit mock cannot prove cmd.exe parsing.
 test.skipIf(process.platform !== "win32")(
   "a real Windows setup keeps quoted arguments, a spaced path, and & inside quotes",
   async () => {
@@ -417,7 +440,7 @@ test.skipIf(process.platform !== "win32")(
       "utf8",
     );
     onTestFinished(async () => {
-      await rm(root, { recursive: true, force: true });
+      await removePath(root);
     });
     const command = `"${process.execPath}" "${helper}" "${out}" --name "hello world" --amp "a&b"`;
     const result = await runSetup({ command, workTree: process.cwd(), timeoutSeconds: 30 });
