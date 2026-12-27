@@ -652,7 +652,7 @@ export async function runChild(options) {
       failedTurn = null;
     };
     if (sessionPromptBytes !== null && role.sessionId !== null) {
-      const candidate = buildPrompt(false, taskFor(false), null);
+      const candidate = buildPrompt(firstTurn, taskFor(firstTurn), null);
       const sum = Number.isSafeInteger(role.sessionPromptBytes) ? role.sessionPromptBytes : 0;
       const bytes = byteLength(candidate);
       if (sum + bytes > sessionPromptBytes) {

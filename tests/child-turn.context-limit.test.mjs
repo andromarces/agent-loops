@@ -725,3 +725,161 @@ test.each(REPLACED_TURNS)(
     expect(role.sessionPromptBytes).toBe(bytesOf(...received.map((i) => agent.recorded[i].prompt)));
   },
 );
+
+const REVIEWER_REPORT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "reviewer ok",
+    why: "ok",
+    blockers: "none",
+    checks: "none",
+    verdict: "accept",
+  }) +
+  "\n```";
+
+const byteCount = (text) => Buffer.byteLength(text, "utf8");
+
+const boundRole = (extra = {}) => ({
+  kind: "fake",
+  sessionId: "kept",
+  taskSentTo: "kept-other",
+  sessionPromptBytes: 1000,
+  ...extra,
+});
+
+// Usefulness: verifies each role measures the pending-rules full prompt with the init task, not the shorter delta.
+test.each([
+  ["worker", REPORT],
+  ["reviewer", REVIEWER_REPORT],
+])(
+  "%s pending full rules over the bound starts a fresh session with the init task",
+  async (roleName, reply) => {
+    const prompt = roleName === "worker" ? "go" : "review";
+    const task = "Do the task.";
+    const options = {
+      roleName,
+      prompt,
+      task,
+      cwd: repo,
+      lastReport: previousReport,
+      maxSteps: 10,
+    };
+    // Measure the full prompt with no bound.
+    const fullAgent = recordingAgent([reply]);
+    await runChild({
+      agents: { fake: fullAgent },
+      role: boundRole({ pendingFullRules: true }),
+      ...options,
+    });
+    expect(fullAgent.recorded[0].sessionId).toBe("kept");
+    const fullBytes = byteCount(fullAgent.recorded[0].prompt);
+    // Measure the resumed delta that the old check used.
+    const deltaAgent = recordingAgent([reply]);
+    await runChild({ agents: { fake: deltaAgent }, role: boundRole(), ...options });
+    const deltaBytes = byteCount(deltaAgent.recorded[0].prompt);
+    const sum = 1000;
+    const bound = sum + fullBytes - 1;
+    expect(sum + deltaBytes).toBeLessThanOrEqual(bound);
+    // At a bound of sum plus the full prompt bytes, the kept session sends the full prompt.
+    const keepAgent = recordingAgent([reply]);
+    const keepRole = boundRole({ pendingFullRules: true });
+    const kept = await runChild({
+      agents: { fake: keepAgent },
+      role: keepRole,
+      ...options,
+      sessionPromptBytes: sum + fullBytes,
+    });
+    expect(kept.status).toBe("ok");
+    expect(keepAgent.recorded[0].sessionId).toBe("kept");
+    expect(keepRole.sessionPromptBytes).toBe(sum + fullBytes);
+    // One byte less starts a fresh session with the init task and checkpoint.
+    const freshAgent = recordingAgent([reply]);
+    const freshRole = boundRole({ pendingFullRules: true });
+    const fresh = await runChild({
+      agents: { fake: freshAgent },
+      role: freshRole,
+      ...options,
+      sessionPromptBytes: bound,
+    });
+    expect(fresh.status).toBe("ok");
+    expect(freshAgent.recorded[0].sessionId).toBeNull();
+    expect(freshRole.sessionId).not.toBe("kept");
+    const text = freshAgent.recorded[0].prompt;
+    expect(text).toContain(task);
+    expect(text).toContain("The configured session prompt-byte bound started this fresh session.");
+    expect(text).toContain(
+      '"lastReport":{"conclusion":"done","blockers":"none","deferred":"later"}',
+    );
+    expect(freshRole.sessionPromptBytes).toBe(byteCount(text));
+  },
+);
+
+// Usefulness: verifies a normal resumed turn measures its delta, so the exact bound keeps the session and sums bytes.
+test.each([
+  ["worker", REPORT],
+  ["reviewer", REVIEWER_REPORT],
+])(
+  "%s normal resumed turn keeps the session under a bound that fits the delta",
+  async (roleName, reply) => {
+    const prompt = roleName === "worker" ? "go" : "review";
+    const task = "Do the task.";
+    const options = {
+      roleName,
+      prompt,
+      task,
+      cwd: repo,
+      lastReport: previousReport,
+      maxSteps: 10,
+    };
+    // Measure the resumed delta that the turn sends with no bound.
+    const deltaAgent = recordingAgent([reply]);
+    await runChild({
+      agents: { fake: deltaAgent },
+      role: boundRole({ taskSentTo: "kept" }),
+      ...options,
+    });
+    expect(deltaAgent.recorded[0].sessionId).toBe("kept");
+    const deltaBytes = byteCount(deltaAgent.recorded[0].prompt);
+    // Measure the full prompt that this resumed turn does not send.
+    const fullAgent = recordingAgent([reply]);
+    await runChild({
+      agents: { fake: fullAgent },
+      role: boundRole({ taskSentTo: "kept", pendingFullRules: true }),
+      ...options,
+    });
+    const fullBytes = byteCount(fullAgent.recorded[0].prompt);
+    expect(fullBytes).toBeGreaterThan(deltaBytes);
+    const sum = 1000;
+    const bound = sum + deltaBytes;
+    expect(sum + fullBytes).toBeGreaterThan(bound);
+    // At the exact bound the kept session resumes its delta and sums its bytes.
+    const keepAgent = recordingAgent([reply]);
+    const keepRole = boundRole({ taskSentTo: "kept" });
+    const kept = await runChild({
+      agents: { fake: keepAgent },
+      role: keepRole,
+      ...options,
+      sessionPromptBytes: bound,
+    });
+    expect(kept.status).toBe("ok");
+    expect(keepAgent.recorded[0].sessionId).toBe("kept");
+    const sent = keepAgent.recorded[0].prompt;
+    expect(sent).not.toContain("Context checkpoint");
+    expect(keepRole.sessionPromptBytes).toBe(sum + byteCount(sent));
+    expect(keepRole.sessionPromptBytes).toBe(bound);
+    // One byte less starts a fresh session with the checkpoint.
+    const freshAgent = recordingAgent([reply]);
+    const freshRole = boundRole({ taskSentTo: "kept" });
+    const fresh = await runChild({
+      agents: { fake: freshAgent },
+      role: freshRole,
+      ...options,
+      sessionPromptBytes: bound - 1,
+    });
+    expect(fresh.status).toBe("ok");
+    expect(freshAgent.recorded[0].sessionId).toBeNull();
+    expect(freshAgent.recorded[0].prompt).toContain(
+      "The configured session prompt-byte bound started this fresh session.",
+    );
+  },
+);
