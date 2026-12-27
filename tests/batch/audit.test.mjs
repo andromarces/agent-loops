@@ -3287,3 +3287,53 @@ test("a phase-2b reply over the 100-finding cap pauses", async () => {
   expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
+
+// Usefulness: an older consolidation-invalid state over one hundred findings resumes to success.
+test("a consolidation-invalid state over one hundred findings resumes and succeeds", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const findings = Array.from({ length: 150 }, (_, index) => ({
+    title: `Finding ${index}`,
+    body: `Body ${index}`,
+    evidence: "e",
+  }));
+  await pausedAudit(prepared, {
+    reviewerOneFindings: findings,
+    status: "paused",
+    pauseReason: "consolidation-invalid",
+    reason: "the consolidation returned an invalid merged set",
+    consolidation: {
+      status: "failed",
+      error: "the consolidation returned an invalid merged set",
+      findings: [],
+    },
+  });
+  const workerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") throw new Error("reviewer ran on resume");
+    workerPrompts.push(request.prompt);
+    const items = unmatchedFindingsFromPrompt(request.prompt);
+    return mergeDocument(
+      items.map((item) => ({
+        sources: [item.id],
+        title: item.title,
+        body: item.body,
+        evidence: item.evidence,
+      })),
+    );
+  };
+  const gh = fakeGh();
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(summary.status, failureMessage(summary, stderr)).toBe("created");
+  expect(workerPrompts.length).toBe(2);
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(stored.consolidation.status).toBe("succeeded");
+  expect(stored.consolidation.findings).toHaveLength(150);
+  expect(gh.calls.filter((args) => args[0] === "issue" && args[1] === "create")).toHaveLength(150);
+});

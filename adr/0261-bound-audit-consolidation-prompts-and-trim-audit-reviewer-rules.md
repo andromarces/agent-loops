@@ -2,7 +2,14 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+[adr/0386-plan-audit-consolidation-calls-by-bytes-and-cap-clips-and-merge-groups.md](0386-plan-audit-consolidation-calls-by-bytes-and-cap-clips-and-merge-groups.md) partially supersedes this ADR. These parts are replaced:
+
+- Decision 5's grouping rule, clip size, and clip order.
+- Decision 6's count limit of a merge call only.
+
+Every other decision, consequence, and acceptance check stays in force.
 
 ## Supersedes
 

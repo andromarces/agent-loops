@@ -230,30 +230,53 @@ function splitInHalf(items) {
   return [items.slice(0, middle), items.slice(middle)];
 }
 
-function clipFindingForPrompt(finding, render) {
-  const empty = { ...finding, body: "", evidence: "" };
-  if (!promptFits(render(empty))) {
+function markClipped(originalText, candidate) {
+  if (candidate === originalText) return candidate;
+  return candidate === "" ? "" : `${candidate}${TRUNCATION_MARKER}`;
+}
+
+function findingItemBytes(finding) {
+  const text = JSON.stringify({
+    id: finding.id,
+    reviewer: finding.reviewer,
+    title: finding.title,
+    body: finding.body,
+    evidence: finding.evidence,
+  });
+  return Buffer.byteLength(escapeLineSeparators(text), "utf8");
+}
+
+function clipFindingToCap(finding, capBytes) {
+  const bytesFor = (body, evidence) => findingItemBytes({ ...finding, body, evidence });
+  const emptyBytes = bytesFor("", "");
+  if (emptyBytes > capBytes) {
     throw new Error("the consolidation prompt cannot fit within its byte bound");
   }
-  const mark = (originalText, candidate) =>
-    candidate === originalText
-      ? candidate
-      : candidate === ""
-        ? ""
-        : `${candidate}${TRUNCATION_MARKER}`;
-  const evidence = clipText(finding.evidence, (candidate) =>
-    promptFits(render({ ...finding, body: "", evidence: mark(finding.evidence, candidate) })),
+  const fullBytes = bytesFor(finding.body, finding.evidence);
+  if (fullBytes <= capBytes) return { finding, itemBytes: fullBytes, clipped: false };
+  if (bytesFor(finding.body, "") <= capBytes) {
+    const evidence = clipText(
+      finding.evidence,
+      (candidate) => bytesFor(finding.body, markClipped(finding.evidence, candidate)) <= capBytes,
+    );
+    const keptEvidence = markClipped(finding.evidence, evidence);
+    const clippedFinding = { ...finding, evidence: keptEvidence };
+    return {
+      finding: clippedFinding,
+      itemBytes: bytesFor(clippedFinding.body, keptEvidence),
+      clipped: keptEvidence !== finding.evidence,
+    };
+  }
+  const body = clipText(
+    finding.body,
+    (candidate) => bytesFor(markClipped(finding.body, candidate), "") <= capBytes,
   );
-  const keptEvidence = mark(finding.evidence, evidence);
-  const body = clipText(finding.body, (candidate) =>
-    promptFits(render({ ...finding, body: mark(finding.body, candidate), evidence: keptEvidence })),
-  );
-  const keptBody = mark(finding.body, body);
-  const clippedFinding = { ...finding, body: keptBody, evidence: keptEvidence };
+  const keptBody = markClipped(finding.body, body);
+  const clippedFinding = { ...finding, body: keptBody, evidence: "" };
   return {
     finding: clippedFinding,
-    prompt: render(clippedFinding),
-    clipped: keptBody !== finding.body || keptEvidence !== finding.evidence,
+    itemBytes: bytesFor(keptBody, ""),
+    clipped: keptBody !== finding.body,
   };
 }
 
@@ -274,12 +297,36 @@ function matchRowText(row, linked) {
   return linked ? linkedIssueRow(row, row.findings) : issueRows([row]);
 }
 
+function packRowGroups(rows, rowBytes, budget, indexes = null) {
+  const groups = [];
+  let current = null;
+  const count = indexes === null ? rows.length : indexes.length;
+  for (let position = 0; position < count; position += 1) {
+    const index = indexes === null ? position : indexes[position];
+    const row = rows[index];
+    const bytes = rowBytes[index];
+    if (current === null) {
+      current = { rows: [row], bytes };
+      continue;
+    }
+    const combined = current.bytes + 1 + bytes;
+    if (combined > budget) {
+      groups.push(current);
+      current = { rows: [row], bytes };
+    } else {
+      current.rows.push(row);
+      current.bytes = combined;
+    }
+  }
+  if (current !== null) groups.push(current);
+  return groups;
+}
+
 function planMatchCalls({ auditId, revision, findings, issues, focus = null, linked = false }) {
   const items = findings.map(normalizeFindingItem);
   if (items.length === 0 || issues.length === 0) return [];
   const atomicRows = linked ? linkedAtomicRows(issues) : issues.map((issue) => ({ ...issue }));
   if (atomicRows.length === 0) return [];
-  const calls = [];
   const render = (findingBatch, rowGroup) =>
     matchPromptText({
       auditId,
@@ -289,91 +336,128 @@ function planMatchCalls({ auditId, revision, findings, issues, focus = null, lin
       focus,
       linked,
     });
-  let smallestRow = atomicRows[0];
-  let smallestBytes = Buffer.byteLength(
-    escapeLineSeparators(matchRowText(smallestRow, linked)),
+  const baseBytes = Buffer.byteLength(
+    matchPromptText({ auditId, revision, findings: [], issues: [], focus, linked }),
     "utf8",
   );
-  for (const row of atomicRows) {
-    const rowBytes = Buffer.byteLength(escapeLineSeparators(matchRowText(row, linked)), "utf8");
-    if (rowBytes < smallestBytes) {
-      smallestRow = row;
-      smallestBytes = rowBytes;
+  const rowBytes = atomicRows.map((row) =>
+    Buffer.byteLength(escapeLineSeparators(matchRowText(row, linked)), "utf8"),
+  );
+  let maxRowBytes = 0;
+  for (const bytes of rowBytes) if (bytes > maxRowBytes) maxRowBytes = bytes;
+  const itemBytesCache = new WeakMap();
+  const itemBytesOf = (item) => {
+    let value = itemBytesCache.get(item);
+    if (value === undefined) {
+      value = findingItemBytes(item);
+      itemBytesCache.set(item, value);
     }
-  }
-  const buildRowGroups = (findingBatch) => {
-    const baseBytes = Buffer.byteLength(render(findingBatch, []), "utf8");
-    const budget = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes;
-    const groups = [];
-    let currentRows = [];
-    let currentText = "";
-    for (const row of atomicRows) {
-      const rowText = matchRowText(row, linked);
-      const candidate = currentText === "" ? rowText : `${currentText}\n${rowText}`;
-      const candidateBytes = Buffer.byteLength(escapeLineSeparators(candidate), "utf8");
-      if (currentRows.length > 0 && candidateBytes > budget) {
-        groups.push(currentRows);
-        currentRows = [row];
-        currentText = rowText;
+    return value;
+  };
+  const extraBytes = (batch) => {
+    if (batch.length === 0) return 0;
+    let total = batch.length - 1;
+    for (const item of batch) total += itemBytesOf(item);
+    return total;
+  };
+  const makeCall = (batch, extra, callRows, callRowsBytes, clippedIds) => ({
+    findings: batch,
+    issues: callRows,
+    clippedIds,
+    promptBytes: baseBytes + extra + callRowsBytes,
+  });
+  const planSingle = (item) => {
+    const fullBytes = itemBytesOf(item);
+    const fitIndexes = [];
+    const clipIndexes = [];
+    for (let index = 0; index < atomicRows.length; index += 1) {
+      if (baseBytes + fullBytes + rowBytes[index] <= CONSOLIDATION_PROMPT_BYTE_LIMIT) {
+        fitIndexes.push(index);
       } else {
-        currentRows.push(row);
-        currentText = candidate;
+        clipIndexes.push(index);
       }
     }
-    if (currentRows.length > 0) groups.push(currentRows);
-    return groups;
+    const calls = [];
+    if (fitIndexes.length > 0) {
+      const budget = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - fullBytes;
+      const groups = packRowGroups(atomicRows, rowBytes, budget, fitIndexes);
+      for (const group of groups) {
+        calls.push(makeCall([item], fullBytes, group.rows, group.bytes, []));
+      }
+    }
+    if (clipIndexes.length > 0) {
+      let maxClipRowBytes = 0;
+      for (const index of clipIndexes) {
+        if (rowBytes[index] > maxClipRowBytes) maxClipRowBytes = rowBytes[index];
+      }
+      const fitCap = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - maxClipRowBytes;
+      const halfCap = CONSOLIDATION_PROMPT_BYTE_LIMIT / 2 - 2;
+      const clipped = clipFindingToCap(item, Math.min(halfCap, fitCap));
+      const budget = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - clipped.itemBytes;
+      const groups = packRowGroups(atomicRows, rowBytes, budget, clipIndexes);
+      for (const group of groups) {
+        calls.push(
+          makeCall(
+            [clipped.finding],
+            clipped.itemBytes,
+            group.rows,
+            group.bytes,
+            clipped.clipped ? [item.id] : [],
+          ),
+        );
+      }
+    }
+    return {
+      calls,
+      totalBytes: calls.reduce((sum, call) => sum + call.promptBytes, 0),
+    };
   };
-  const walkFindings = (findingBatch) => {
-    if (findingBatch.length > 1) {
-      const aloneFits = promptFits(render(findingBatch, []));
-      const smallestFits = promptFits(render(findingBatch, [smallestRow]));
-      if (!aloneFits || !smallestFits) {
-        const [left, right] = splitInHalf(findingBatch);
-        walkFindings(left);
-        walkFindings(right);
-        return;
-      }
+  const planGroup = (batch) => {
+    if (batch.length === 1) return planSingle(batch[0]);
+    const extra = extraBytes(batch);
+    const fitsEveryRow = baseBytes + extra + maxRowBytes <= CONSOLIDATION_PROMPT_BYTE_LIMIT;
+    if (!fitsEveryRow) {
+      const [left, right] = splitInHalf(batch);
+      const leftPlan = planGroup(left);
+      const rightPlan = planGroup(right);
+      return {
+        calls: [...leftPlan.calls, ...rightPlan.calls],
+        totalBytes: leftPlan.totalBytes + rightPlan.totalBytes,
+      };
     }
-    const rowGroups = buildRowGroups(findingBatch);
-    if (
-      findingBatch.length > 1 &&
-      rowGroups.some((rowGroup) => !promptFits(render(findingBatch, rowGroup)))
-    ) {
-      const [left, right] = splitInHalf(findingBatch);
-      walkFindings(left);
-      walkFindings(right);
-      return;
+    const budget = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes - extra;
+    const groups = packRowGroups(atomicRows, rowBytes, budget);
+    const wholeCalls = groups.map((group) => makeCall(batch, extra, group.rows, group.bytes, []));
+    const wholeTotal = wholeCalls.reduce((sum, call) => sum + call.promptBytes, 0);
+    if (wholeCalls.length === 1) return { calls: wholeCalls, totalBytes: wholeTotal };
+    const [left, right] = splitInHalf(batch);
+    const leftPlan = planGroup(left);
+    const rightPlan = planGroup(right);
+    const halvesTotal = leftPlan.totalBytes + rightPlan.totalBytes;
+    if (halvesTotal < wholeTotal) {
+      return {
+        calls: [...leftPlan.calls, ...rightPlan.calls],
+        totalBytes: halvesTotal,
+      };
     }
-    for (const rowGroup of rowGroups) {
-      const prompt = render(findingBatch, rowGroup);
-      if (promptFits(prompt)) {
-        calls.push({ findings: findingBatch, issues: rowGroup, prompt, clippedIds: [] });
-        continue;
-      }
-      if (findingBatch.length === 0) {
-        throw new Error("the consolidation prompt cannot fit within its byte bound");
-      }
-      const clipped = clipFindingForPrompt(findingBatch[0], (finding) =>
-        render([finding], rowGroup),
-      );
-      calls.push({
-        findings: [clipped.finding],
-        issues: rowGroup,
-        prompt: clipped.prompt,
-        clippedIds: clipped.clipped ? [findingBatch[0].id] : [],
-      });
-    }
+    return { calls: wholeCalls, totalBytes: wholeTotal };
   };
-  walkFindings(items);
-  return calls;
+  const plan = planGroup(items);
+  return plan.calls.map((call) => {
+    const prompt = render(call.findings, call.issues);
+    if (!promptFits(prompt)) {
+      throw new Error("the consolidation prompt cannot fit within its byte bound");
+    }
+    return { findings: call.findings, issues: call.issues, prompt, clippedIds: call.clippedIds };
+  });
 }
 
-/** Plans phase-one match calls with per-group row packing and clipping last. */
+/** Plans phase-one match calls, keeping the smaller of a group and its two halves and clipping only needed rows. */
 export function consolidationMatchCalls({ auditId, revision, findings, issues, focus = null }) {
   return planMatchCalls({ auditId, revision, findings, issues, focus, linked: false });
 }
 
-/** Plans phase-2a linked match calls with the same grouping and clipping rules. */
+/** Plans phase-2a linked match calls with the same grouping, row packing, and clipping rules. */
 export function consolidationLinkedMatchCalls({
   auditId,
   revision,
@@ -391,37 +475,60 @@ export function consolidationLinkedMatchCalls({
   });
 }
 
-/** Plans phase-2b merge calls over findings that remain unmatched. */
+/** Plans phase-2b merge calls with at most MAX_FINDINGS findings and full-bound clipping. */
 export function consolidationMergeCalls({ auditId, revision, findings, focus = null }) {
   const items = findings.map(normalizeFindingItem);
   if (items.length === 0) return [];
-  const calls = [];
   const render = (findingBatch) =>
     mergePromptText({ auditId, revision, findings: findingBatch, focus });
-  const walk = (findingBatch) => {
-    const prompt = render(findingBatch);
-    if (promptFits(prompt)) {
-      calls.push({ findings: findingBatch, prompt, clippedIds: [] });
+  const baseBytes = Buffer.byteLength(
+    mergePromptText({ auditId, revision, findings: [], focus }),
+    "utf8",
+  );
+  const itemBytesCache = new WeakMap();
+  const itemBytesOf = (item) => {
+    let value = itemBytesCache.get(item);
+    if (value === undefined) {
+      value = findingItemBytes(item);
+      itemBytesCache.set(item, value);
+    }
+    return value;
+  };
+  const extraBytes = (batch) => {
+    if (batch.length === 0) return 0;
+    let total = batch.length - 1;
+    for (const item of batch) total += itemBytesOf(item);
+    return total;
+  };
+  const planned = [];
+  const planChunk = (batch) => {
+    const extra = extraBytes(batch);
+    if (baseBytes + extra <= CONSOLIDATION_PROMPT_BYTE_LIMIT) {
+      planned.push({ findings: batch, clippedIds: [] });
       return;
     }
-    if (findingBatch.length > 1) {
-      const [left, right] = splitInHalf(findingBatch);
-      walk(left);
-      walk(right);
+    if (batch.length > 1) {
+      const [left, right] = splitInHalf(batch);
+      planChunk(left);
+      planChunk(right);
       return;
     }
-    if (findingBatch.length === 0) {
-      throw new Error("the consolidation prompt cannot fit within its byte bound");
-    }
-    const clipped = clipFindingForPrompt(findingBatch[0], (finding) => render([finding]));
-    calls.push({
+    const clipped = clipFindingToCap(batch[0], CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes);
+    planned.push({
       findings: [clipped.finding],
-      prompt: clipped.prompt,
-      clippedIds: clipped.clipped ? [findingBatch[0].id] : [],
+      clippedIds: clipped.clipped ? [batch[0].id] : [],
     });
   };
-  walk(items);
-  return calls;
+  for (let start = 0; start < items.length; start += MAX_FINDINGS) {
+    planChunk(items.slice(start, start + MAX_FINDINGS));
+  }
+  return planned.map((call) => {
+    const prompt = render(call.findings);
+    if (!promptFits(prompt)) {
+      throw new Error("the consolidation prompt cannot fit within its byte bound");
+    }
+    return { findings: call.findings, prompt, clippedIds: call.clippedIds };
+  });
 }
 
 export const consolidationCalls = consolidationMatchCalls;
