@@ -438,7 +438,6 @@ export function createLoopLauncher({
     }
     loop = { ...loop, task, workTree };
     let continuation = loop.decisionAnswer != null;
-    let continuationEntry = null;
     let transcriptRead = null;
     let freshRecovery = { continueFrom: null, pr: null };
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
@@ -469,7 +468,6 @@ export function createLoopLauncher({
             transcriptAbortFromData(transcriptRead.data, 1) !== null
           ) {
             continuation = true;
-            continuationEntry = "live-set-task";
           }
         }
       }
@@ -536,13 +534,13 @@ export function createLoopLauncher({
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") return null;
-    return { loop, continuation, continuationEntry, freshRecovery };
+    return { loop, continuation, freshRecovery };
   };
 
   // The start step continues a transcript, runs the setup, or spawns the child.
   const launchStart = async (
     issue,
-    { loop, continuation, continuationEntry = null, freshRecovery, recovery, retrySetup = false },
+    { loop, continuation, freshRecovery, recovery, retrySetup = false },
   ) => {
     if (await flushControl(issue)) return;
     if (recovery !== null) {
@@ -550,7 +548,7 @@ export function createLoopLauncher({
       return startChild(issue, loop, { resume: recovery });
     }
     if (continuation) {
-      await continueLoop(issue, loop, { entry: continuationEntry ?? "resume" });
+      await continueLoop(issue, loop);
       return;
     }
     if (isStopped()) return;
@@ -690,7 +688,6 @@ export function createLoopLauncher({
       await launchStart(issue, {
         loop,
         continuation: launched.continuation,
-        continuationEntry: launched.continuationEntry,
         freshRecovery: launched.freshRecovery,
         recovery: null,
         retrySetup,
@@ -921,6 +918,7 @@ export function createLoopLauncher({
       return false;
     }
     const replacement = resume.workerReplacement;
+    let replacementAdmitted = null;
     if (replacement) {
       const fallback =
         replacement.fallbackModel === null
@@ -934,10 +932,11 @@ export function createLoopLauncher({
         fallbackModel: replacement.fallbackModel,
         transcriptModel: replacement.transcriptModel,
         transcriptModelRefused: isWorkerModelRefused(replacement.transcriptModel),
-        entry: replacement.entry,
+        reviewOnly,
       });
       if (choice.failure === null) {
         workerModel = choice.model;
+        replacementAdmitted = choice;
       } else {
         await writeFormer();
         if (loops.get(issue)?.status === "stopped") return false;
@@ -1053,6 +1052,10 @@ export function createLoopLauncher({
       ...(fallbackReviewerUsed ? { fallbackUsed: true, fallbackReviewer: selectedReviewer } : {}),
       ...(fallbackWorker ? { fallbackWorkerUsed: true, fallbackWorkerModel: workerModel } : {}),
     });
+    if (replacementAdmitted !== null && !reviewOnly) {
+      const modelKind = replacementAdmitted.fallback ? "fallback worker model" : "worker model";
+      progress(`issue ${issue}: replacement task; continuing with the ${modelKind} ${workerModel}`);
+    }
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);
     const settleToken = Symbol("settle");
     currentSettle.set(issue, settleToken);

@@ -62,7 +62,7 @@ A review found that the class covers more than that first abort path.
    - Error text and time never select the rule.
 2. **Limit the exception to a proven abort.** The exception covers only a recorded exit 1 whose last action before the gate is `abort`.
    - Exit 2 and exit 1 without an abort action keep their failure on resume and normal child finish.
-   - A pending live `set-task` keeps its ordinary relaunch path for any child exit.
+   - A pending live `set-task` keeps its ordinary relaunch path for exits without a proven abort.
    - A replacement started by that live relaunch applies the same abort rule when it finds a proven abort.
    - A proved abort skips only the former abort failure through the existing reconcile, claim, and launch path.
    - It keeps its remaining steps, transcript, work tree, branch, and pull request.
@@ -71,9 +71,10 @@ A review found that the class covers more than that first abort path.
    - After an accounted worker refusal, no usable fallback or a late fallback refusal keeps the `worker-model-refused` result of `main`.
    - A no-route failure starts on the usable fallback, or on the transcript model when no fallback is usable.
    - A no-route fallback refused before admission falls back to the transcript model.
-   - A refused transcript model keeps the failed result on these replacement paths.
+   - A refused transcript model keeps the failed result when no usable fallback remains.
    - The main work tree stop stays first, and the replacement rule runs after the owner answer.
    - Another cause starts on the transcript model, and a refused transcript model keeps the failed result.
+   - A review-only replacement needs no worker model and ignores worker model refusals.
 4. **Keep the reviewer fallback bound to the task.** A fallback reservation binds to the attempt task digest and attempt count.
    - A fallback that only the former task reserved starts the replacement on the primary reviewer.
    - The refusal of that new task can then select the fallback once.
@@ -89,7 +90,7 @@ A review found that the class covers more than that first abort path.
 6. **Clear the proof at the new attempt.** The selection checkpoint clears the replacement mark and stores the new attempt digest.
    - Every launch of the new task runs that selection checkpoint.
    - A stop before the spawn restores the former checkpoint, replacement proof included.
-   - An exhausted step budget keeps `step-budget-exhausted`.
+   - An unavailable model or an abort failure comes before `step-budget-exhausted` at a zero budget.
    - An unreadable step count keeps `needs-owner`.
    - A no-op resume writes no store file.
 
@@ -103,7 +104,8 @@ A review found that the class covers more than that first abort path.
 - A fallback reviewer that already ran stays selected for the replacement.
 - A former main work tree stop precedes the new task, and its accepted answer survives a pre-launch stop.
 - Resume and normal child finish keep exit 2 and abort-free exit 1 failures, and a legacy checkpoint keeps its result.
-- A pending live `set-task` relaunches the replacement for any child exit.
+- A pending live `set-task` relaunches the replacement for exits without a proven abort.
+- A review-only replacement launches without a worker model refusal.
 
 ## Alternatives
 

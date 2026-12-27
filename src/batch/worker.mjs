@@ -424,7 +424,7 @@ export function taskWasReplaced(loop) {
 /**
  * Chooses the worker model for a replaced task after its stops and at admission (ADR 0381).
  * cause is "worker-refusal", "no-route", or "another". fallback is "usable", "unusable", or
- * "refused". entry names "resume", "live-finish", "live-set-task", or "owner-answer".
+ * "refused". reviewOnly ignores worker model refusals and returns the transcript model.
  * Returns { model, fallback, failure }. failure is null, "aborted", or "worker-model-refused".
  * A null model is valid for the CLI default when failure is null.
  */
@@ -434,7 +434,9 @@ export function replacementWorkerModel({
   fallbackModel,
   transcriptModel,
   transcriptModelRefused,
+  reviewOnly = false,
 }) {
+  if (reviewOnly) return { model: transcriptModel, fallback: false, failure: null };
   const usableFallback = fallback === "usable" ? fallbackModel : null;
   if (cause === "worker-refusal") {
     return usableFallback !== null

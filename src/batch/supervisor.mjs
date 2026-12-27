@@ -1935,7 +1935,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const abort = transcriptAbortFromData(transcript.ok ? transcript.data : null, exitCode ?? null);
     // Only a proven former abort lets the replaced task continue instead (ADR 0381).
     if (abort !== null && taskWasReplaced(loop)) {
-      await continueLoop(issue, loop, { entry: "live-finish" });
+      await continueLoop(issue, loop);
       return;
     }
     if (abort) {
@@ -2351,11 +2351,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * applies the exhaustion check, reconciles GitHub, and launches with --continue-from and the
    * recorded pull request.
    */
-  const continueLoop = async (
-    issue,
-    initial,
-    { fallbackReviewer = null, entry = "resume" } = {},
-  ) => {
+  const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
     // The stored continuation acts only for the task that it was stored for (ADR 0371, ADR 0381).
     const stored = initial.stoppedContinuation ?? null;
@@ -2628,7 +2624,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return;
       }
       if (replacedAbort) {
-        const modelEntry = resumedMainWorkTree ? "owner-answer" : entry;
         const cause =
           refusalAccounted && refusedWorkerModel !== null
             ? "worker-refusal"
@@ -2649,7 +2644,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           fallbackModel: fallbackCandidate,
           transcriptModel,
           transcriptModelRefused: isWorkerModelRefused(transcriptModel),
-          entry: modelEntry,
+          reviewOnly: loop.mode === "review-only",
         });
         const failureReason =
           cause === "worker-refusal" ? workerModelRefusedReason(configuredModel) : "aborted";
@@ -2676,7 +2671,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           transcriptModel,
           failureReason,
           failureDetail,
-          entry: modelEntry,
           stepsUsed,
           remainingSteps,
           transcript,
