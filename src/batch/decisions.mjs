@@ -484,6 +484,7 @@ export async function createDecision({
   evidence = null,
   options = DECISION_OPTIONS,
   recommended = RECOMMENDED_OPTION,
+  taskDigest = null,
 }) {
   const record = {
     id,
@@ -494,6 +495,7 @@ export async function createDecision({
     evidence,
     options,
     recommended,
+    ...(taskDigest === null ? {} : { taskDigest }),
     createdAt: new Date().toISOString(),
   };
   const problem = decisionProblem(record, id, batchId);
@@ -650,7 +652,13 @@ export function createOwnerDecisions({
   const markNeedsOwner = async (
     issue,
     reason,
-    { evidence = null, extra = {}, preserveStopped = false, beforeWrite = null } = {},
+    {
+      evidence = null,
+      extra = {},
+      preserveStopped = false,
+      beforeWrite = null,
+      taskDigest = null,
+    } = {},
   ) => {
     const current = await readLoop(runsRoot, batchId, issue);
     // A stored stop needs no decision. The locked write below still decides a later stop.
@@ -732,6 +740,7 @@ export function createOwnerDecisions({
           evidence,
           options,
           recommended,
+          ...(taskDigest === null ? {} : { taskDigest }),
         });
         if (result.decision === null) {
           const refusal = `the decision file is unreadable: ${result.error ?? idForState}`;

@@ -70,20 +70,23 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
    An unchanged entry writes nothing, and the later reset time wins for one model.
    A malformed entry is ignored with a warning.
 
-6. **Print one progress line.** The batch prints one rate-limit owner line when final admission records the `worker-rate-limited` decision.
+6. **Print one progress line.** The batch prints a rate-limit owner line when final admission records the `worker-rate-limited` decision.
    It names the loop, model, reset time, and next action.
-   A continuation line prints once after the child that continues after the stop spawns.
+   A continuation line prints after the child that continues after the stop spawns.
    It names that child's model.
    An abandon answer prints no line.
 7. **Stop without a usable fallback.** The fallback is unusable when missing, refused, equal to the primary model, or rate limited before its reset time.
    At final admission, an unanswered rate-limit stop without a usable fallback stops as `needs-owner`.
    The reason is `worker-rate-limited`, with evidence naming the model and reset time and options `resume` and `abandon`.
-   An unanswered rate-limit stop with no remaining step ends `failed` with `step-budget-exhausted` before the owner decision.
-   A `resume` answer keeps the uncommitted edits and continues the same transcript, work tree, branch, and remaining steps.
+   The main work tree check comes first, also with no remaining step.
+   After it, no remaining step ends `failed` with `step-budget-exhausted` and asks no rate-limit question.
 
+   A `resume` answer keeps the uncommitted edits and continues the same transcript, work tree, branch, and remaining steps.
    At final admission, it uses a usable fallback first and a transcript model not recorded as refused next.
    Otherwise it spawns no child, opens no question, and keeps the work tree and edits.
    It records the present `failed` result for the refused worker model with a reason naming that model.
+   An answer acts only on its own decision, attempt, and task digest.
+   A normal return before the spawn keeps it, and an unreadable record can repeat the question.
 
 8. **Keep reviewer and orchestrator local.** A reviewer turn that ends this way gets the same envelope fields.
    The orchestrator error `invocation` transcript event keeps them.

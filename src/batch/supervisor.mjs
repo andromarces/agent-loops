@@ -1861,7 +1861,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const answeredWorkerRateLimited = async (loop) => {
     if (loop.decisionAnswer !== "resume" || typeof loop.decision !== "string") return false;
     const read = await readDecision(runsRoot, id, loop.decision);
-    return read !== null && read.ok && read.decision.reason === "worker-rate-limited";
+    return (
+      read !== null &&
+      read.ok &&
+      read.decision.reason === "worker-rate-limited" &&
+      read.decision.attempt === loop.attempts &&
+      read.decision.taskDigest === taskIdentityDigest(loop)
+    );
   };
 
   // The one stop of an aborted loop whose last worker turn reported a changed main work tree. It
@@ -2394,10 +2400,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    */
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
-    // The stored continuation acts only for the task that it was stored for (ADR 0371).
+    // The stored continuation acts only for the task and attempt that stored it (ADR 0371).
     const stored = initial.stoppedContinuation ?? null;
     const storedContinuation =
-      stored !== null && stored.taskDigest === taskIdentityDigest(initial) ? stored : null;
+      stored !== null &&
+      stored.taskDigest === taskIdentityDigest(initial) &&
+      stored.attempt === initial.attempts
+        ? stored
+        : null;
     fallbackReviewer =
       fallbackReviewer ??
       (storedContinuation?.reviewerFallback === true ? (prepared.fallbackReviewer ?? null) : null);
@@ -2550,6 +2560,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         selectedReviewerFallback || resumedMainWorkTree || rateLimitAnswered
           ? {
               taskDigest: taskIdentityDigest(loop),
+              attempt: loop.attempts,
               ...(selectedReviewerFallback ? { reviewerFallback: true } : {}),
               ...(resumedMainWorkTree ? { mainWorkTreeAnswered: true } : {}),
               ...(rateLimitAnswered ? { rateLimitAnswered: true } : {}),

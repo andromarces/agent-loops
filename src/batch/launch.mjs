@@ -957,6 +957,7 @@ export function createLoopLauncher({
         const stoppedContinuation = current.stoppedContinuation ?? loop.stoppedContinuation ?? null;
         const created = await markNeedsOwner(issue, "worker-rate-limited", {
           evidence: `worker model ${workerModelLabel(info.model)} is rate limited until ${info.resetAt}`,
+          taskDigest: taskIdentityDigest(current),
           extra: {
             stepsUsed: fallbackSelection.stepsUsed,
             remainingSteps: fallbackSelection.remainingSteps,

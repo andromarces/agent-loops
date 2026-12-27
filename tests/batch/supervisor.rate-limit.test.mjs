@@ -1,7 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { createControlRequest } from "../../src/batch/controls.mjs";
+import { applyTaskControl, createControlRequest } from "../../src/batch/controls.mjs";
 import { answerDecision, readDecision } from "../../src/batch/decisions.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
 import {
@@ -1763,6 +1763,173 @@ test("an unanswered rate-limit stop with no remaining steps fails with step-budg
   } finally {
     progress.restore();
   }
+});
+
+// Requirement: a marker left by a checkpoint read failure after spawn never answers the next attempt.
+// Usefulness: covers the rate-limit answer alone and both answers from the stopped attempt.
+test("a marker left after a post-spawn read failure does not answer the next attempt", async () => {
+  for (const answerKind of ["rate-limit answer", "both"]) {
+    const name = answerKind;
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const needsMain = answerKind === "both";
+    await storedRateLimitAttempt(prepared, runsRoot, {
+      rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }],
+      ...(needsMain ? { mainWorkTreeChanged: [".mcp.json"] } : {}),
+    });
+    const baseDeps = {
+      ...fakeGitDeps,
+      ...(needsMain ? { git: rateLimitGitReads() } : {}),
+      notifier: noNotify,
+      installSignal: false,
+      readProcessCommands: async () => [],
+    };
+    const runOnce = (extra = {}) =>
+      runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: { ...baseDeps, ...extra },
+      });
+    const answer = async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 1);
+      const answered = await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId: loop.decision,
+        option: "resume",
+      });
+      expect(answered.ok, name).toBe(true);
+    };
+    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+    const backupFile = `${loopFile}.bak`;
+    let moved = false;
+    const attemptTwo = childDouble({
+      exitCode: 1,
+      steps: 2,
+      workerRateLimitedResetAt: RESET_AT,
+      abort: "worker rate limited",
+      beforeWrite: async () => {
+        await rename(loopFile, backupFile);
+        await mkdir(loopFile);
+        moved = true;
+      },
+    });
+    try {
+      if (needsMain) {
+        const mainStop = await runOnce({ spawn: attemptTwo.spawn });
+        expect(mainStop.summary.loops[0]).toMatchObject({
+          status: "needs-owner",
+          reason: "main-work-tree-changed",
+        });
+        await answer();
+      }
+      const rateStop = await runOnce({ spawn: attemptTwo.spawn });
+      expect(rateStop.summary.loops[0]).toMatchObject({
+        status: "needs-owner",
+        reason: "worker-rate-limited",
+      });
+      await answer();
+      await expect(runOnce({ spawn: attemptTwo.spawn }), name).rejects.toThrow();
+      expect(moved, name).toBe(true);
+      await rm(loopFile, { recursive: true, force: true });
+      await rename(backupFile, loopFile);
+      moved = false;
+      const marked = await readLoop(runsRoot, prepared.id, 1);
+      expect(marked.attempts, name).toBe(2);
+      const later = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+      const next = await runOnce({ spawn: later.spawn });
+      expect(later.calls, name).toHaveLength(0);
+      expect(next.summary.loops[0], name).toMatchObject({
+        status: "needs-owner",
+        reason: "worker-rate-limited",
+      });
+    } finally {
+      if (moved) {
+        await rm(loopFile, { recursive: true, force: true });
+        await rename(backupFile, loopFile);
+      }
+    }
+  }
+});
+
+// Requirement: a replaced task does not reuse the previous task's accepted rate-limit answer.
+// Usefulness: covers a queued answer after the old attempt marker fails its digest check.
+test("a replaced task asks the rate-limit question again", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await storedRateLimitAttempt(prepared, runsRoot, {
+    rateLimitedWorkerModels: [{ model: "p/m2", resetAt: RESET_AT }],
+  });
+  const baseDeps = {
+    ...fakeGitDeps,
+    notifier: noNotify,
+    installSignal: false,
+    readProcessCommands: async () => [],
+  };
+  const unused = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const runOnce = (extra = {}) =>
+    runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...baseDeps, spawn: unused.spawn, ...extra },
+    });
+  const answer = async () => {
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+  };
+  const first = await runOnce();
+  expect(first.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "worker-rate-limited",
+  });
+  await answer();
+  const controller = new AbortController();
+  await runOnce({
+    signal: controller.signal,
+    reconcileLoop: async () => {
+      controller.abort();
+      return { status: "resume", reason: null, pr: null };
+    },
+  });
+  const marked = await readLoop(runsRoot, prepared.id, 1);
+  expect(marked.stoppedContinuation).toMatchObject({ rateLimitAnswered: true });
+  expect(marked.decisionAnswer).toBe("resume");
+  const changed = await applyTaskControl({
+    runsRoot,
+    manifest: await readManifest(runsRoot, prepared.id),
+    item: 1,
+    request: { task: "New task", source: { kind: "inline" } },
+    initial: marked,
+    relaunch: false,
+  });
+  expect(changed).toBe(true);
+  const later = childDouble({ exitCode: 0, steps: 1, pr: 42 });
+  const next = await runOnce({ spawn: later.spawn });
+  expect(later.calls).toHaveLength(0);
+  expect(next.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "worker-rate-limited",
+  });
 });
 
 // Requirement: a held session keeps the rate-limit resume answer through a fallback reset.
