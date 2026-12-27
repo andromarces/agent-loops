@@ -106,9 +106,13 @@ A failed Codex turn reports a bounded error: the exit cause, the last `error` or
 
 A failed Copilot turn reports the same bounded form from the terminal `session.error` message. It redacts secrets, then replaces local paths with `[path]`, then cuts the detail to 500 characters. Capacity and refusal marks still read the original event.
 
-A failed Claude or Antigravity turn reports the same bounded form, which ADR 0384 describes. Claude reads the last complete `result` event and uses it only when that event has `is_error: true`. It then takes its non-empty `result`, the string `errors` entries, or an error-naming `subtype`. Otherwise it reads the terminal stderr error line, then the fixed no-detail text.
+A failed Claude or Antigravity turn reports the same bounded form, which ADR 0384 describes. Claude reads the last complete `result` event only when `is_error` is true. It takes that event's `result` text, else its string `errors` entries, else the stderr detail. It then takes a non-empty error-naming `subtype`, else the fixed no-detail text.
 
-Antigravity reads the terminal `AGY_ERROR` `short_error`, then the stdout result `error` field, then the terminal stderr line, and never a raw `AGY_ERROR` line. Otherwise it uses the fixed no-detail text. Both adapters redact secrets, replace local paths with `[path]`, then cut the detail to 500 characters. Capacity, quota, and session marks still read the original output.
+Antigravity reads the terminal `AGY_ERROR` `short_error`, then the stdout result `error` field, then the stderr detail, then the fixed no-detail text. Its stderr detail drops lines that open with `AGY_ERROR` and never shows a raw line.
+
+Each adapter cleans the complete raw stderr with `cleanTerminalText` before splitting, trimming, flattening, or cutting it. It keeps all of at most 500 characters, else keeps its start and end with `...` between them within 500 characters. The stderr fallback is correct for a cause in the first or last part of a long stderr. It is also correct anywhere in stderr of at most 500 characters. A cause in the middle of a longer stderr does not count, because the output has no field that marks it.
+
+Both adapters redact secrets, then replace local paths with `[path]`, then cut structured or stderr detail. The known path limit keeps the tail after a space in an unquoted path outside the known roots. Structured `result`, `errors`, `short_error`, and `error` text is cut at its end by `boundedDetail`. Capacity, quota, and session marks still read the original output. Timeout, cancel, signal, overflow, and start failure with no exit code report the cause alone. On Windows, a start failure can report exit code 1 and then reads as an ordinary exit.
 
 Claude Code and OpenCode set the same field (issue #1017). The Claude Code adapter marks a failed turn whose last `result` event carries `is_error: true` and `api_error_status: 529`; the text carries an environment suffix, so the adapter matches the structured status. A truncated tail keeps an earlier one. A live provider reply is not verified. The probe evidence is in [PR #1322](https://github.com/andromarces/agent-loops/pull/1322).
 

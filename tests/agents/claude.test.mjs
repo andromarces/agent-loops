@@ -1739,39 +1739,99 @@ test("claude bounds a failed turn with 300 KB of stdout and keeps the terminal r
   expect(caught.refusedModel).toBeUndefined();
 });
 
-// Usefulness: verifies 300 KB stderr yields a bounded error, which no other test checks for Claude.
+// Usefulness: verifies 300 KB stderr yields a bounded start and end detail, which other tests do not check.
 test("claude bounds a failed turn with 300 KB of stderr", async () => {
   const stderr = `${CLAUDE_STDERR_FILLER}${"s".repeat(BOUNDED_OUTPUT_BYTES)}\nError: Invalid API key\n`;
   const failure = boundedClaudeFailure({ stderr });
 
   const caught = await runFailedClaude(failure);
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
 
-  expect(caught.message).toContain("claude exited with code 1: Error: Invalid API key");
+  expect(detail).toContain(CLAUDE_STDERR_FILLER);
+  expect(detail).toContain("Error: Invalid API key");
+  expect(detail).toContain(" ... ");
+  expect(detail.length).toBeLessThanOrEqual(500);
   expect(caught.message).toContain(`${Buffer.byteLength(stderr)} stderr bytes`);
   expect(caught.message.length).toBeLessThan(700);
-  expect(caught.message).not.toContain(CLAUDE_STDERR_FILLER);
   expect(caught.stdout).toBe("");
   expect(caught.stderr).toBe(stderr);
 });
 
-// Usefulness: verifies stderr label priority and last non-blank fallback, which the size test does not cover.
+// Usefulness: verifies a multiline secret in stderr is redacted before splitting, which single-line secret tests cannot show.
+test("claude redacts a multiline stderr secret before splitting lines", async () => {
+  const value = "CLAUDE-FIRST-SECRET-LINE\nCLAUDE-SECOND-SECRET-LINE";
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
+  try {
+    const stderr = `Error: ${value}\n`;
+    const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+
+    expect(caught.message).not.toContain("CLAUDE-FIRST-SECRET-LINE");
+    expect(caught.message).not.toContain("CLAUDE-SECOND-SECRET-LINE");
+    expect(caught.message).toContain("[redacted:AGENT_LOOP_TEST_SECRET]");
+    expect(caught.stderr).toBe(stderr);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies whole-stderr detail keeps panic, login, and missing-session causes, which label choice loses.
 test.each([
   [
-    "an error label",
-    `${CLAUDE_STDERR_FILLER}\nNotice: other\nError: Invalid API key\n`,
-    "Error: Invalid API key",
+    "a Go-style panic with a long stack",
+    `panic: runtime error: invalid memory address ${Array.from(
+      { length: 20 },
+      (_, i) => `\ngoroutine ${i} [running]:\nmain.func${i}()\n\t/app/main.go:${i + 1} +0x123`,
+    ).join("")}`,
+    "panic: runtime error: invalid memory address",
   ],
   [
-    "no error label",
-    `Notice: other\nNo conversation found with session ID: gone\n`,
+    "an unlabeled login failure before a telemetry warning",
+    "Invalid API key. Run login.\nwarning: telemetry upload failed\n",
+    "Invalid API key. Run login.",
+  ],
+  [
+    "a cache error before the terminal missing-session line",
+    "error: cache read failed\nNo conversation found with session ID: gone\n",
     "No conversation found with session ID: gone",
   ],
-])("claude reads the stderr terminal line from %s", async (_name, stderr, expected) => {
+])("claude keeps the cause for %s", async (_name, stderr, cause) => {
   const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
 
-  expect(caught.message).toContain(`claude exited with code 1: ${expected}`);
-  expect(caught.message).not.toContain("Notice: other");
-  expect(caught.stderr).toBe(stderr);
+  expect(caught.message).toContain(cause);
+  expect(caught.message.length).toBeLessThan(700);
+});
+
+// Usefulness: verifies a long stderr keeps its start and its end inside the 500-character detail limit.
+test("claude keeps the start and end of a long stderr", async () => {
+  const stderr = `START-CAUSE-2714 ${"m".repeat(1000)} END-CAUSE-2714`;
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail).toContain("START-CAUSE-2714");
+  expect(detail).toContain("END-CAUSE-2714");
+  expect(detail).toContain(" ... ");
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message.length).toBeLessThan(700);
+});
+
+// Usefulness: verifies stderr cause wins over an error-naming subtype while empty stderr falls back to the subtype.
+test("claude prefers a stderr cause over error_during_execution", async () => {
+  const stdout = boundedClaudeStdout([
+    {
+      type: "result",
+      is_error: true,
+      session_id: "s-bounded",
+      subtype: "error_during_execution",
+    },
+  ]);
+  const withStderr = await runFailedClaude(
+    boundedClaudeFailure({ stdout, stderr: "Error: real execution failure\n" }),
+  );
+  const withoutStderr = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(withStderr.message).toContain("Error: real execution failure");
+  expect(withStderr.message).not.toContain("error_during_execution");
+  expect(withoutStderr.message).toContain("error_during_execution");
 });
 
 // Usefulness: verifies the detail stops at the 500-character limit with ellipsis, which smaller messages do not prove.

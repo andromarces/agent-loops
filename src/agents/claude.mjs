@@ -23,6 +23,7 @@ import {
   cleanTerminalText,
   DETAIL_LIMIT,
   failureMessage as sharedFailureMessage,
+  stderrDetail,
   recordResolvedModel,
   failedWithLine,
   flagMissingSession,
@@ -35,7 +36,6 @@ import {
   requireHeldUnconfirmedSession,
   setUsageOrDelete,
   singleSessionId,
-  terminalStderrLine,
   turnExecOptions,
 } from "./shared.mjs";
 
@@ -116,20 +116,17 @@ function flagCapacityFailure(err, stdout) {
 const NO_DETAIL = "no Claude error event in the output";
 
 /**
- * Returns the terminal error text of one result event, or an empty string. Only an error result
- * contributes text: its `result`, the string entries of its `errors` array, or an error-naming
- * `subtype`.
+ * Returns the raw structured error fields of one result event. A non-error result supplies no
+ * fields. The fields are `result`, `errors`, and `subtype`.
  * @param {unknown} event the last complete result event
  */
-function resultErrorDetail(event) {
-  if (event?.is_error !== true) return "";
-  if (isNonEmptyString(event.result)) return event.result;
-  if (Array.isArray(event.errors)) {
-    const errors = event.errors.filter(isNonEmptyString);
-    if (errors.length > 0) return errors.join("\n");
-  }
-  if (isNonEmptyString(event.subtype) && /error/i.test(event.subtype)) return event.subtype;
-  return "";
+function resultErrorFields(event) {
+  if (event?.is_error !== true) return { result: "", errors: "", subtype: "" };
+  return {
+    result: isNonEmptyString(event.result) ? event.result : "",
+    errors: Array.isArray(event.errors) ? event.errors.filter(isNonEmptyString).join("\n") : "",
+    subtype: isNonEmptyString(event.subtype) && /error/i.test(event.subtype) ? event.subtype : "",
+  };
 }
 
 function claudeRoots(cwd) {
@@ -140,23 +137,30 @@ function claudeRoots(cwd) {
 }
 
 /**
- * Builds the message for a failed turn from the last complete error result event, else the
- * terminal stderr error line, else fixed text. Redaction and path replacement run before the cut.
+ * Builds the message for a failed turn from the result text, errors entries, stderr detail,
+ * error-naming subtype, or fixed text, in that order. Structured text is cleaned and cut at its end.
  * @param {unknown} err the error `exec` threw
  * @param {number | undefined} timeout timeout of the turn
  * @param {string | undefined} cwd role cwd
  */
 function failureMessage(err, timeout, cwd) {
+  const roots = claudeRoots(cwd);
+  const fields = resultErrorFields(terminalResultEvent(err?.stdout));
+  const cleanField = (text) =>
+    text ? boundedDetail(cleanTerminalText(text, roots), DETAIL_LIMIT) : "";
   const detail =
-    resultErrorDetail(terminalResultEvent(err?.stdout)) || terminalStderrLine(err?.stderr);
-  const cleaned = cleanTerminalText(detail || NO_DETAIL, claudeRoots(cwd));
+    cleanField(fields.result) ||
+    cleanField(fields.errors) ||
+    stderrDetail(err?.stderr, roots) ||
+    cleanField(fields.subtype) ||
+    NO_DETAIL;
   const stdoutBytes = byteLength(err?.stdout);
   const stderrBytes = byteLength(err?.stderr);
   return sharedFailureMessage({
     agent: "claude",
     err,
     timeout,
-    detail: boundedDetail(cleaned, DETAIL_LIMIT),
+    detail,
     noDetail: NO_DETAIL,
     note: ` (${stdoutBytes} stdout bytes, ${stderrBytes} stderr bytes)`,
   });

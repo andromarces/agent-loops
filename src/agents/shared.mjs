@@ -399,20 +399,27 @@ export function cleanTerminalText(text, roots) {
   return out.replace(BARE_PATH, "[path]");
 }
 
-const ERROR_LABEL = /^(?:(?:[A-Za-z][\w-]*\s+)*error|flags? provided but not defined|fatal)\s*:/i;
+const DETAIL_GAP = " ... ";
 
 /**
- * Returns the terminal error line of `stderr`: the last non-blank line that opens with an error
- * label, else the last non-blank line. A line that `ignore` matches is skipped.
+ * Builds the stderr detail after redaction and path replacement. Cleans the complete raw stderr
+ * first, drops matching lines, flattens to one line, then bounds long text to its start and end.
+ * Long text keeps its start and end with ` ... ` within `DETAIL_LIMIT` characters.
  * @param {unknown} stderr raw stderr text
- * @param {(line: string) => boolean} [ignore] true for a line to skip
+ * @param {string[]} roots local roots that can hold a space
+ * @param {(line: string) => boolean} [dropLine] true for a line to drop
  */
-export function terminalStderrLine(stderr, ignore = () => false) {
-  const lines = (typeof stderr === "string" ? stderr : "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !ignore(line));
-  return lines.findLast((line) => ERROR_LABEL.test(line)) ?? lines.at(-1) ?? "";
+export function stderrDetail(stderr, roots, dropLine = () => false) {
+  const raw = typeof stderr === "string" ? stderr : "";
+  const cleaned = cleanTerminalText(raw, roots);
+  const lines = cleaned.split(/\r?\n/).filter((line) => !dropLine(line));
+  const flat = oneLine(lines.join("\n"));
+  if (flat.length <= DETAIL_LIMIT) {
+    return flat;
+  }
+  const room = DETAIL_LIMIT - DETAIL_GAP.length;
+  const head = Math.ceil(room / 2);
+  return `${flat.slice(0, head)}${DETAIL_GAP}${flat.slice(-(room - head))}`;
 }
 
 /**
@@ -435,8 +442,9 @@ export function boundedDetail(text, limit) {
 
 /**
  * Builds the message for an ordinary failed turn: the exit cause when the process was killed,
- * timed out, or did not start, else the exit code and `detail`. `detail` falls back to `noDetail`
- * when empty, and `note` follows the detail unbounded.
+ * timed out, or did not start. A start failure with no exit code reports the cause alone; any
+ * other failure reports the exit code and `detail`. `detail` falls back to `noDetail` when empty,
+ * and `note` follows the detail unbounded.
  * @param {object} failure
  * @param {string} failure.agent display name of the adapter, for example `codex`
  * @param {unknown} failure.err the error `exec` threw

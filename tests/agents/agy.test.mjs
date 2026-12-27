@@ -554,17 +554,20 @@ test("agy bounds a failed turn with 300 KB of stdout and keeps the terminal erro
   expect(caught.refusedModel).toBeUndefined();
 });
 
-// Usefulness: verifies 300 KB stderr yields a bounded error, which no other test checks for Antigravity.
+// Usefulness: verifies 300 KB stderr yields a bounded start and end detail, which other tests do not check.
 test("agy bounds a failed turn with 300 KB of stderr", async () => {
   const stderr = `${AGY_STDERR_FILLER}${"s".repeat(BOUNDED_OUTPUT_BYTES)}\nerror: invalid credentials\n`;
   const failure = boundedAgyFailure({ stderr });
 
   const caught = await runFailedAgy(failure);
+  const detail = caught.message.match(/^agy exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
 
-  expect(caught.message).toContain("agy exited with code 1: error: invalid credentials");
+  expect(detail).toContain(AGY_STDERR_FILLER);
+  expect(detail).toContain("error: invalid credentials");
+  expect(detail).toContain(" ... ");
+  expect(detail.length).toBeLessThanOrEqual(500);
   expect(caught.message).toContain(`${Buffer.byteLength(stderr)} stderr bytes`);
   expect(caught.message.length).toBeLessThan(700);
-  expect(caught.message).not.toContain(AGY_STDERR_FILLER);
   expect(caught.stdout).toBe("");
   expect(caught.stderr).toBe(stderr);
 });
@@ -604,21 +607,71 @@ test("agy keeps an earlier short_error before a truncated AGY_ERROR line", async
   expect(caught.message).not.toContain("trunc");
 });
 
-// Usefulness: verifies stderr selection, skipping raw AGY_ERROR lines and reading a flag error above usage.
+// Usefulness: verifies a multiline secret in stderr is redacted before splitting, which single-line secret tests cannot show.
+test("agy redacts a multiline stderr secret before splitting lines", async () => {
+  const value = "AGY-FIRST-SECRET-LINE\nAGY-SECOND-SECRET-LINE";
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
+  try {
+    const stderr = `Error: ${value}\n`;
+    const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
+
+    expect(caught.message).not.toContain("AGY-FIRST-SECRET-LINE");
+    expect(caught.message).not.toContain("AGY-SECOND-SECRET-LINE");
+    expect(caught.message).toContain("[redacted:AGENT_LOOP_TEST_SECRET]");
+    expect(caught.stderr).toBe(stderr);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies whole-stderr detail keeps panic, login, and missing-session causes, which label choice loses.
 test.each([
-  ["an error label", "notice: other\nerror: Invalid credentials\n", "error: Invalid credentials"],
-  ["no error label", "notice: other\nconversation not found\n", "conversation not found"],
   [
-    "a flag error above usage",
-    "flags provided but not defined: -unknown\nUsage of agy:\n  --model string\n  usage Show quota\n",
-    "flags provided but not defined: -unknown",
+    "a Go-style panic with a long stack",
+    `panic: runtime error: invalid memory address ${Array.from(
+      { length: 20 },
+      (_, i) => `\ngoroutine ${i} [running]:\nmain.func${i}()\n\t/app/main.go:${i + 1} +0x123`,
+    ).join("")}`,
+    "panic: runtime error: invalid memory address",
   ],
-  ["only a raw AGY_ERROR line", 'AGY_ERROR: {"other":1}\n', AGY_NO_DETAIL],
-])("agy reads the stderr terminal line from %s", async (_name, stderr, expected) => {
+  [
+    "an unlabeled login failure before a telemetry warning",
+    "Invalid API key. Run login.\nwarning: telemetry upload failed\n",
+    "Invalid API key. Run login.",
+  ],
+  [
+    "a cache error before the terminal missing-session line",
+    "error: cache read failed\nNo conversation found with session ID: gone\n",
+    "No conversation found with session ID: gone",
+  ],
+])("agy keeps the cause for %s", async (_name, stderr, cause) => {
   const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
 
-  expect(caught.message).toContain(`agy exited with code 1: ${expected} `);
+  expect(caught.message).toContain(cause);
+  expect(caught.message.length).toBeLessThan(700);
+});
+
+// Usefulness: verifies a long stderr keeps its start and its end inside the 500-character detail limit.
+test("agy keeps the start and end of a long stderr", async () => {
+  const stderr = `START-CAUSE-2714 ${"m".repeat(1000)} END-CAUSE-2714`;
+  const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
+  const detail = caught.message.match(/^agy exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail).toContain("START-CAUSE-2714");
+  expect(detail).toContain("END-CAUSE-2714");
+  expect(detail).toContain(" ... ");
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message.length).toBeLessThan(700);
+});
+
+// Usefulness: verifies raw AGY_ERROR lines never reach the stderr detail, which a structured-field test cannot show.
+test("agy drops raw AGY_ERROR lines from the stderr detail", async () => {
+  const stderr = `Error: readable failure\nAGY_ERROR: {"other":1}\n`;
+  const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
+
+  expect(caught.message).toContain("Error: readable failure");
   expect(caught.message).not.toContain("AGY_ERROR:");
+  expect(caught.message).not.toContain('"other":1');
 });
 
 // Usefulness: verifies the detail stops at the 500-character limit with ellipsis, which smaller messages do not prove.

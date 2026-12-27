@@ -15,7 +15,7 @@ import {
   markQuotaExhausted,
   reportText,
   setMainLoopUsage,
-  terminalStderrLine,
+  stderrDetail,
   turnExecOptions,
 } from "./shared.mjs";
 
@@ -63,7 +63,7 @@ function flagTerminalFailure(err) {
 }
 
 const NO_DETAIL = "no Antigravity error in the output";
-const AGY_ERROR_LINE = /^AGY_ERROR\s*:/;
+const AGY_ERROR_LINE = /^\s*AGY_ERROR\b/;
 
 function resultErrorField(stdout) {
   const result = tryParseJson(stdout ?? "");
@@ -71,31 +71,31 @@ function resultErrorField(stdout) {
 }
 
 /**
- * Builds the message for a failed turn from the terminal `AGY_ERROR` `short_error`, the stdout
- * result `error` field, the terminal stderr line, or fixed text. Redaction and path replacement
- * run before the cut.
+ * Builds the message for a failed turn from `short_error`, the stdout `error` field, the stderr
+ * detail, or fixed text, in that order. Structured text is cleaned and cut at its end.
  * @param {unknown} err the error `exec` threw
  * @param {number | undefined} timeout timeout of the turn
  * @param {string | undefined} cwd role cwd
  */
 function failureMessage(err, timeout, cwd) {
+  const roots = [cwd, homedir()].filter((root) => typeof root === "string" && root !== "");
   const terminal = terminalAgyPayload(err?.stderr);
   const shortError =
     isJsonObject(terminal) && isNonEmptyString(terminal.short_error) ? terminal.short_error : "";
+  const cleanField = (text) =>
+    text ? boundedDetail(cleanTerminalText(text, roots), DETAIL_LIMIT) : "";
   const detail =
-    shortError ||
-    resultErrorField(err?.stdout) ||
-    terminalStderrLine(err?.stderr, (line) => AGY_ERROR_LINE.test(line)) ||
+    cleanField(shortError) ||
+    cleanField(resultErrorField(err?.stdout)) ||
+    stderrDetail(err?.stderr, roots, (line) => AGY_ERROR_LINE.test(line)) ||
     NO_DETAIL;
-  const roots = [cwd, homedir()].filter((root) => typeof root === "string" && root !== "");
-  const cleaned = cleanTerminalText(detail, roots);
   const stdoutBytes = byteLength(err?.stdout);
   const stderrBytes = byteLength(err?.stderr);
   return sharedFailureMessage({
     agent: "agy",
     err,
     timeout,
-    detail: boundedDetail(cleaned, DETAIL_LIMIT),
+    detail,
     noDetail: NO_DETAIL,
     note: ` (${stdoutBytes} stdout bytes, ${stderrBytes} stderr bytes)`,
   });
