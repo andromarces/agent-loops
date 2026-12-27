@@ -6,15 +6,15 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0299: Keep the uncommitted edits of a refused worker turn for the fallback](0299-keep-the-edits-of-a-refused-worker-turn.md).
+This ADR partially supersedes [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md).
 
-- Replaced: decision 6 for a clean worker-refusal fallback resume.
+- Replaced: decision 6 for a clean worker-refusal fallback resume, including a resume with no kept-edits flag.
 - In force: the rest of decision 6 and every other decision.
 
 This ADR also partially supersedes [ADR 0370: Resume a killed loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md).
 
 - Replaced: decision 9 and the matching consequence, limited to interrupted worker turns.
-- In force: decisions 1 to 8, the other consequences, and the evidence.
+- In force: decisions 1 to 8, 10 to 14, the other consequences, and the evidence.
 
 ## Date
 
@@ -35,7 +35,8 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
    - A transcript with no Claude session id reads no process table.
    - An unreadable transcript does not count as no session.
 3. **Stop.** A held session or a failed check stops the loop as `needs-owner`.
-   - The loop keeps its claim, steps, remaining steps, and recorded pid.
+   - The loop keeps its claim, steps, and remaining steps.
+   - An interrupted worker turn keeps its recorded pid, as ADR 0370 requires.
    - The stop spends no attempt and starts no child.
 4. **Stop and cancel.** A stop or cancel during the check keeps its own outcome.
 5. **Worker-refusal fallback.** A worker-refusal fallback resume runs the claim check in `continueLoop` and at `startChild` admission.
@@ -61,9 +62,9 @@ Andro Marces
 ## Links
 
 - [Issue #2683: Check for a held session before every resumed batch attempt](https://github.com/andromarces/agent-loops/issues/2683)
-- [ADR 0031: Record the agent session ID in the loop transcript](0031-record-the-agent-session-id-in-the-loop-transcript.md)
+- [ADR 0031: Refuse --continue-from and --resume-interrupted while a live process holds a Claude session](0031-refuse-continue-from-and-resume-interrupted-while-a-live-process-holds-a-claude-session.md)
 - [ADR 0032: Detect a live session holder on interactive init, keep the headless gap](0032-detect-a-live-session-holder-on-interactive-init.md)
-- [ADR 0299: Keep the uncommitted edits of a refused worker turn for the fallback](0299-keep-the-edits-of-a-refused-worker-turn.md)
+- [ADR 0299: Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md)
 - [ADR 0370: Resume a killed loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md)
 - Implementation: `heldSessionStop` and `continueLoop` in `src/batch/supervisor.mjs`, `startChild` and `launchWorkTree` in `src/batch/launch.mjs`
 - [ADR Index](README.md)

@@ -129,7 +129,7 @@ export function createLoopLauncher({
   isFallbackWorkerModel = () => false,
   recordWorkerFallback = async () => false,
   cleanupSkippedWorkTree = null,
-  heldSessionStop = null,
+  heldSessionStop,
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
   let openPrRepository = null;
@@ -623,29 +623,6 @@ export function createLoopLauncher({
   };
 
   const startChild = async (issue, loop, { resume }) => {
-    // A resumed attempt checks for a live holder of a Claude session before the attempt count and
-    // the spawn (ADR 0370, ADR 0371). A stop that arrives during the check keeps its outcome.
-    if (resume.continueFrom && heldSessionStop !== null) {
-      if (isStopped()) return false;
-      if (await flushControl(issue)) return false;
-      let roles = resume.transcriptRoles;
-      if (roles === undefined) {
-        const read = await readTranscript(resume.continueFrom, deps.readTranscript);
-        roles = read.ok && read.data !== null ? (read.data.roles ?? {}) : null;
-      }
-      const held = await heldSessionStop(roles);
-      if (held !== null) {
-        if (isStopped()) return false;
-        if (await flushControl(issue)) return false;
-        await markNeedsOwner(issue, held.reason, {
-          evidence: held.evidence,
-          extra: { prUndeclared: loop.prUndeclared ?? null },
-        });
-        return false;
-      }
-      if (isStopped()) return false;
-      if (await flushControl(issue)) return false;
-    }
     // A child that declares a PR whose rulesets cannot be read compares that head instead. A child
     // that declares none compares the recorded undeclared PR, which needs no gate read.
     const pr = childPr({ loop, resume });
@@ -658,9 +635,19 @@ export function createLoopLauncher({
             cwd: loop.workTree.path,
             gh,
           });
+    // A resumed attempt checks for a live holder of a Claude session before the attempt (ADR 0370,
+    // ADR 0371). A stop or cancel during the check keeps its own outcome.
+    const held = resume.continueFrom ? await heldSessionStop(resume.transcriptRoles) : null;
     // A cancel here records no attempt, so a resume starts the loop again.
     if (isStopped()) return false;
     if (await flushControl(issue)) return false;
+    if (held !== null) {
+      await markNeedsOwner(issue, held.reason, {
+        evidence: held.evidence,
+        extra: { prUndeclared: loop.prUndeclared ?? null },
+      });
+      return false;
+    }
     const previousAttempts = loop.attempts;
     const attempt = previousAttempts + 1;
     const former = {

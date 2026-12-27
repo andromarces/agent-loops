@@ -1258,10 +1258,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // ends `failed`, and the claim is released. This check runs before the attempt (ADR 0370,
   // ADR 0371).
   const heldSessionStop = async (roles) => {
-    if (roles === null) {
+    if (roles === undefined || roles === null) {
       return {
         reason: "the held session check could not run",
-        evidence: "the transcript is missing",
+        evidence: "the transcript could not be read",
       };
     }
     try {
@@ -2488,6 +2488,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       remainingSteps,
       pr: recordedPr,
       prUndeclared: recordedPr == null ? (loop.prUndeclared ?? null) : null,
+      // The pid is part of the interrupted turn proof. A stop before the next child keeps it.
+      ...(decision.uncommittedSource === "interrupted-turn" ? {} : { pid: null, startTime: null }),
     });
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
