@@ -6,7 +6,7 @@ import { runnableEntry } from "./entrypoint.mjs";
 import { errorLine } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
 import { INHERITED_TMPDIR_ENV, inheritedTmpdirsForChild } from "./inherited-tmpdir.mjs";
-import { logDebug, logWarn } from "./log.mjs";
+import { logDebug, logWarn, logWarnFull } from "./log.mjs";
 import { readProcessTableWithCreation } from "./process-ancestry.mjs";
 import { ownerAlive } from "./process-identity.mjs";
 import { rootPins } from "./root-pins.mjs";
@@ -162,10 +162,13 @@ async function createTurnTmpdir() {
  * that the platform reports, which is not verified on Windows. A mismatch there
  * refuses and leaves the directory in place.
  */
-async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
+async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, keptNote) {
+  // `keptNote` marks a dead-turn removal. It ends the log warning only, never a run warning.
+  const warnKept = (message) =>
+    keptNote === undefined ? logWarn(message) : logWarnFull(`${message}; ${keptNote}`);
   const failure = (reason) => {
     const message = `turn temporary directory not removed, delete it by hand: ${dir}: ${reason}`;
-    logWarn(message);
+    warnKept(message);
     recordRunWarning(message);
   };
   try {
@@ -184,7 +187,7 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
     } else if (result.timedOut) {
       failure(`the removal helper run passed its bound of ${boundMs} ms`);
     } else if (result.exitCode === REMOVER_REFUSED) {
-      logWarn(`turn temporary directory not removed, it is not the directory created: ${dir}`);
+      warnKept(`turn temporary directory not removed, it is not the directory created: ${dir}`);
     } else {
       failure(errorLine(result.stderr || result.shortMessage || "the removal helper failed"));
     }
@@ -237,52 +240,66 @@ export async function removeAbandonedTurnTmpdir(
     isAbsolute(dir) &&
     isAbsolute(parentReal) &&
     TURN_DIR_NAME.test(basename(dir));
+  // Printed in full, so no length bound cuts the recorded-pid row.
+  const warnKept = (message, table, reason) =>
+    logWarnFull(`${message}; ${recordedChildText(child, table, reason)}`);
   if (!wellFormed) {
-    logWarn("turn temporary directory not removed, the recorded directory is not a turn directory");
+    warnKept(
+      "turn temporary directory not removed, the recorded directory is not a turn directory",
+    );
     return;
   }
   if (!(await inInheritedTmpdir(parentReal))) {
-    logWarn(
+    warnKept(
       `turn temporary directory not removed, the recorded parent is not the temporary directory of this call: ${dir}`,
     );
     return;
   }
-  if (!Number.isInteger(child?.pid) || child.pid <= 0) {
-    logWarn(
+  if (!hasRecordedPid(child)) {
+    warnKept(
       `turn temporary directory kept, no child of the dead turn is recorded and one may still run: ${dir}`,
     );
     return;
   }
   if (await ownerAlive(child)) {
-    logWarn(
+    warnKept(
       `turn temporary directory kept, a child of the dead turn may still run (pid ${child.pid}): ${dir}`,
     );
     return;
   }
   if (process.platform !== "win32" && processGroupAlive(child.pid)) {
-    logWarn(
+    warnKept(
       `turn temporary directory kept, a process in the group of the dead child may still run (group ${child.pid}): ${dir}`,
     );
     return;
   }
+  let table;
   if (process.platform === "win32") {
     let below;
     try {
-      below = liveBelow(child.pid, await readTable(), child.startTime);
+      table = await readTable();
+      below = liveBelow(child.pid, table, child.startTime);
     } catch (err) {
-      logWarn(
+      warnKept(
         `turn temporary directory kept, the process table cannot be read: ${dir}: ${errorLine(err)}`,
+        undefined,
+        "the process table cannot be read",
       );
       return;
     }
     if (below !== null) {
-      logWarn(
+      warnKept(
         `turn temporary directory kept, a process of the dead turn may still run (${foundProcessText(below)}): ${dir}`,
+        table,
       );
       return;
     }
   }
-  await removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs);
+  await removeTurnTmpdir(
+    { dir, parentReal, device, inode },
+    boundMs,
+    recordedChildText(child, table),
+  );
 }
 
 // True unless no process runs in the POSIX process group `pgid`. A signal 0 reaches no process
@@ -305,7 +322,9 @@ export async function recheckKeptTurnTmpdir(record, options) {
   try {
     await removeAbandonedTurnTmpdir(record, undefined, options);
   } catch (err) {
-    logWarn(`turn temporary directory not re-checked: ${errorLine(err)}`);
+    logWarnFull(
+      `turn temporary directory not re-checked: ${errorLine(err)}; ${recordedChildText(record?.child, undefined, "the re-check failed")}`,
+    );
   }
 }
 
@@ -319,6 +338,21 @@ async function inInheritedTmpdir(parentReal) {
 }
 
 const WIN32_CREATION = /^win32-creation:(\d{1,15})$/;
+
+const hasRecordedPid = (child) => Number.isInteger(child?.pid) && child.pid > 0;
+
+// The end of a warning for a kept dead-turn directory (issue #2437). It is the row of the recorded
+// child pid from `table`, or why no row was read. `table` is the one that the check already read, so
+// this reads none. It prints no command line, and a malformed row never throws.
+function recordedChildText(child, table, reason = "this check reads no process table") {
+  if (!hasRecordedPid(child)) return "recorded child row: not read, no pid is recorded";
+  const { pid, startTime } = child;
+  if (table === undefined) return `recorded child row: not read for pid ${pid}, ${reason}`;
+  const row = table.find((entry) => entry.pid === pid);
+  if (row === undefined) return `recorded child row: none, the process table lists no pid ${pid}`;
+  const start = childCreationSecond(startTime) ?? "unreadable";
+  return `recorded child row: ${foundProcessText(row)}, recorded child start ${start}`;
+}
 
 // The whole second of a `win32-creation` child stamp, or null when the stamp is absent or invalid.
 function childCreationSecond(startTime) {
@@ -390,12 +424,13 @@ function liveBelow(rootPid, table, childStartTime) {
   return { pid, ppid: row?.ppid, created: row?.created, name: row?.name };
 }
 
-// The warning text for one found process: its pid, parent pid, creation time, and image name. An
-// unreadable creation time or name is stated as such.
+// The warning text for one process row: its pid, parent pid, creation time, and image name. An
+// unreadable creation time or name is stated as such, and an unreadable parent pid is `unknown`.
 function foundProcessText(found) {
   const created = rowCreationSecond({ created: found.created });
   const creation = created === null ? "creation time unreadable" : `created ${created}`;
   const readable = typeof found.name === "string" && found.name.trim() !== "";
   const name = readable ? `name ${found.name}` : "name unreadable";
-  return `pid ${found.pid}, parent pid ${found.ppid ?? "unknown"}, ${creation}, ${name}`;
+  const parent = Number.isInteger(found.ppid) ? found.ppid : "unknown";
+  return `pid ${found.pid}, parent pid ${parent}, ${creation}, ${name}`;
 }
