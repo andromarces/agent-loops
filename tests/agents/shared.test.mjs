@@ -398,6 +398,18 @@ test("terminal cleanup masks a path that follows a download token", () => {
   ).toBe(`${url}[redacted:token][path] end`);
 });
 
+// Requirement: a secret value that a token mark completes is redacted, as on main (issue #2762).
+// Usefulness: covers the redaction after the marks, in text with a sequence.
+test("terminal cleanup redacts a value that a token mark completes", () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "token],QZQZQZQZ");
+  try {
+    const text = `raw.githubusercontent.com/o/r?token=abc,QZQZQZQZ${ESC}[0m`;
+    expect(stderrDetail(text, [])).not.toContain("QZQZ");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 // Requirement: a quote inside a known root cuts no mask (issue #2762).
 // Usefulness: covers a quoted path with a space behind the root, and an open quote before the root.
 test("terminal cleanup masks around a quote inside a known root", () => {

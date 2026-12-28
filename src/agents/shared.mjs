@@ -570,7 +570,8 @@ export function cleanTerminalText(text, roots, { tokens = false } = {}) {
     .map((end, index) => bare.slice(cuts[index], end))
     .join(" ");
   const inserted = spaces.map((at) => [at, at, 1]);
-  return writeMarks(plain, [...moveRanges(moved, inserted), ...marks(plain)]);
+  // A mark can complete a secret value.
+  return redactEnvSecrets(writeMarks(plain, [...moveRanges(moved, inserted), ...marks(plain)]));
 }
 
 /** Redacts secret-named environment values, then download tokens, in order. */
