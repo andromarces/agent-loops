@@ -21,6 +21,7 @@ vi.mock("execa", async (importOriginal) => {
 
 import { main, parseArgs } from "../src/cli.mjs";
 import { readProcessCommands } from "../src/lib/process-ancestry.mjs";
+import { sessionRecordsRoot } from "../src/lib/session-record.mjs";
 import { continueAgents } from "./agent-doubles.mjs";
 import { removePath, symlinkOrSkip } from "./fs-helpers.mjs";
 import {
@@ -213,6 +214,134 @@ test("--continue-from keeps the delivered rules and the pending report follow-up
     expect(second.codex[1].prompt).toMatch(
       /^- Apply the rule sent earlier in this conversation for each of these fields:.*\breport\b/m,
     );
+  });
+});
+
+// One orchestrator run to the step limit, then the orchestrator prompts of each later continuation.
+// `transcript` names the file that a later run writes, or null for a run that writes none.
+async function continuationRuns(repo, source) {
+  const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+  const base = [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "1"];
+  await main(
+    [...base, "--transcript", source],
+    sessionAgents([work, work], { codex: [], claude: [], agy: [] }),
+  );
+  return async ({ from = source, transcript = null, task = null, agents = null } = {}) => {
+    const seen = { codex: [], claude: [], agy: [] };
+    const args = [...base, "--continue-from", from];
+    if (transcript !== null) args.push("--transcript", transcript);
+    if (task !== null) args[args.indexOf("--task") + 1] = task;
+    await main(args, agents ?? sessionAgents([work, work], seen));
+    return seen.codex[0]?.prompt ?? "";
+  };
+}
+
+const FULL_PROMPT = "You are the orchestrator in";
+
+// Usefulness: verifies #2720: a delivery record is used once. A resume that writes no transcript
+// leaves the record in the source, so only a claim outside the file can spend it.
+test("a second continuation from one transcript sends the full first prompt", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const resume = await continuationRuns(repo, transcriptPath);
+    const source = await readFile(transcriptPath, "utf8");
+
+    expect(await resume()).not.toContain(FULL_PROMPT);
+    expect(await resume()).toContain(FULL_PROMPT);
+    expect(await readFile(transcriptPath, "utf8")).toBe(source);
+  });
+});
+
+// Usefulness: verifies #2720: a record that the run cannot spend is not used. A read-only folder
+// blocks the removal on POSIX, and neither Windows nor root obeys that mode.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a continuation that cannot spend the delivery record sends the full first prompt",
+  async () => {
+    await withContinueRepo(async (repo, transcriptPath) => {
+      const resume = await continuationRuns(repo, transcriptPath);
+      const claims = join(sessionRecordsRoot(), "delivery");
+      await chmod(claims, 0o500);
+      try {
+        expect(await resume()).toContain(FULL_PROMPT);
+      } finally {
+        await chmod(claims, 0o700);
+      }
+    });
+  },
+);
+
+// Usefulness: verifies #2720: a run that dies before it writes a transcript has spent the record.
+test("a continuation that ends without a transcript spends the delivery record", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const resume = await continuationRuns(repo, transcriptPath);
+    const killed = sessionAgents([], { codex: [], claude: [], agy: [] });
+    killed.codex = {
+      run: async () => {
+        throw new Error("parent killed");
+      },
+    };
+
+    await resume({ agents: killed });
+
+    expect(await resume()).toContain(FULL_PROMPT);
+  });
+});
+
+// Usefulness: verifies #2720: a later run that replaced the task voids the record of every
+// transcript of the conversation, so no short prompt points to the replaced task.
+test("an intervening run that changes the task voids the record of another transcript", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const resume = await continuationRuns(repo, transcriptPath);
+    const second = join(dirname(transcriptPath), "second.json");
+    await resume({ transcript: second });
+
+    await resume({ task: "another task" });
+
+    expect(await resume({ from: second })).toContain(FULL_PROMPT);
+  });
+});
+
+// Usefulness: verifies #2720: a transcript written by main records no pending follow-up, so the
+// null report of its latest worker result states the obligation.
+test("a transcript with no recorded follow-up restores it from the latest null report", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const base = [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "1"];
+    const noRecord = sessionAgents([work, abort], { codex: [], claude: [], agy: [] });
+    noRecord.claude = { run: async (state) => ((state.sessionId ??= "claude-session"), "none") };
+    await main([...base, "--transcript", transcriptPath], noRecord);
+    const older = JSON.parse(await readFile(transcriptPath, "utf8"));
+    delete older.roles.worker.followUp;
+    delete older.roles.orchestrator.delivered;
+    await writeFile(transcriptPath, JSON.stringify(older));
+
+    const seen = { codex: [], claude: [], agy: [] };
+    await main([...base, "--continue-from", transcriptPath], sessionAgents([abort], seen));
+
+    expect(seen.codex[0].prompt).toContain("gets one run_worker turn of the same role");
+  });
+});
+
+// Usefulness: verifies #2720: a pending report follow-up stays through a run that takes no child
+// turn and writes a new transcript, which holds no earlier result event.
+test("a pending report follow-up survives a continuation with no child turn", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const base = [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "1"];
+    const noRecord = sessionAgents([work, abort], { codex: [], claude: [], agy: [] });
+    noRecord.claude = { run: async (state) => ((state.sessionId ??= "claude-session"), "none") };
+    await main([...base, "--transcript", transcriptPath], noRecord);
+
+    const middle = join(dirname(transcriptPath), "middle.json");
+    await main(
+      [...base, "--continue-from", transcriptPath, "--transcript", middle],
+      sessionAgents([abort], { codex: [], claude: [], agy: [] }),
+    );
+    const last = { codex: [], claude: [], agy: [] };
+    await main([...base, "--continue-from", middle], sessionAgents([abort], last));
+
+    expect(last.codex[0].prompt).toContain("gets one run_worker turn of the same role");
   });
 });
 

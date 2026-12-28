@@ -158,6 +158,7 @@ async function detectCodexCompaction(state, { env, latch, threadId, turnStartedA
   try {
     const compacted = await rolloutCompactedThisTurn({ path, turnStartedAt, startOffset });
     if (compacted) state.conversationCompacted = true;
+    if (compacted === null) state.compactionUnknown = true;
   } catch {
     state.compactionUnknown = true;
     warnRolloutReadFailure(latch);

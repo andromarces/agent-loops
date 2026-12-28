@@ -31,7 +31,7 @@ import {
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
 import { bodyLockCommandForms, REMOTE_WRITE_ACTIONS } from "../../src/prompts/rules.mjs";
-import { withOutcomeRules } from "../wait-outcome-helpers.mjs";
+import { withEveryOutcome, withOutcome } from "../wait-outcome-helpers.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 import { scripted } from "../agent-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -2000,9 +2000,9 @@ test("a copilot orchestrator in reviewer mode states no supplied read", () => {
 // required check is pending, so the run must wait, re-review, or abort (issue #319).
 test("the pending-check wait point does not put a pending check in a finish summary", () => {
   for (const kind of ["claude", "agy", "opencode", "muse"]) {
-    const line = withOutcomeRules(gatedPrompt(kind))
+    const line = gatedPrompt(kind)
       .split("\n")
-      .find((entry) => entry.startsWith("A check still pending after a wait"));
+      .find((entry) => entry.startsWith("- A check still pending after a wait"));
     expect(line, kind).toMatch(/abort/i);
     expect(line, kind).not.toMatch(/notDone/);
   }
@@ -2153,22 +2153,23 @@ test("initialPrompt states that a wait can end the run at the turn timeout", () 
 
 // Usefulness: verifies a turn that fits one wait keeps the single-read rule (issue #348).
 test("the headless wait names the timedOut outcome as a pending check", () => {
-  const prompt = withOutcomeRules(
-    initialPrompt({
-      task: "Implement feature X",
-      maxSteps: 10,
-      requireCi: 42,
-      orchestratorKind: "claude",
-      reviewerKind: "claude",
-      timeout: 600,
-    }),
-  ).replace(/\s+/g, " ");
-  expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
-  expect(prompt).toMatch(/do not wait again in the same turn/i);
-  expect(prompt).toContain("run the wait-checks --all command");
-  expect(prompt).toContain("Run the --all command once.");
-  expect(prompt).toContain("Run the --all command that the prompt names, as for noRequiredChecks.");
-  expect(prompt).not.toContain("Run the same command again for up to");
+  const base = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    requireCi: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+    timeout: 600,
+  });
+  const of = (outcome) => withOutcome(base, outcome).replace(/\s+/g, " ");
+  expect(of("timeout")).toMatch(/"timedOut": true[^.]*pending/i);
+  expect(of("timeout")).toMatch(/do not wait again in the same turn/i);
+  expect(of("noRequiredChecks")).toContain("run the wait-checks --all command");
+  expect(of("noRequiredChecks")).toContain("Run the --all command once.");
+  expect(of("refusal")).toContain(
+    "Run the --all command that the prompt names, as for noRequiredChecks.",
+  );
+  expect(withEveryOutcome(base)).not.toContain("Run the same command again for up to");
 });
 
 // Usefulness: verifies the wait budget derives from half the turn: five waits at 3600, two at 1220, one at 1219 (issue #2137).
@@ -2181,16 +2182,15 @@ test("headlessWaitCount fits the waits in half the turn timeout", () => {
 
 // Usefulness: verifies the gated prompt repeats any timedOut wait and names the total bound and stops (issue #2137).
 test("the default headless prompt repeats any timedOut wait up to its total bound", () => {
-  const prompt = withOutcomeRules(
-    initialPrompt({
-      task: "Implement feature X",
-      maxSteps: 10,
-      requireCi: 42,
-      orchestratorKind: "claude",
-      reviewerKind: "claude",
-      timeout: 3600,
-    }),
-  ).replace(/\s+/g, " ");
+  const base = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    requireCi: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+    timeout: 3600,
+  });
+  const prompt = withOutcome(base, "timeout").replace(/\s+/g, " ");
   expect(prompt).toContain(
     '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
   );
@@ -2215,12 +2215,15 @@ test("the default headless prompt repeats any timedOut wait up to its total boun
   expect(prompt).toContain(
     "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
   );
-  expect(prompt).toContain('Repeat that --all command on a "timedOut": true result');
-  expect(prompt).not.toContain("once with --all added");
-  expect(prompt).not.toContain(
+  expect(withOutcome(base, "noRequiredChecks")).toContain(
+    'Repeat that --all command on a "timedOut": true result',
+  );
+  const every = withEveryOutcome(base).replace(/\s+/g, " ");
+  expect(every).not.toContain("once with --all added");
+  expect(every).not.toContain(
     '"timedOut": true means the bound was reached with a required check still pending',
   );
-  expect(prompt).not.toContain("Do not wait again in the same turn");
+  expect(every).not.toContain("Do not wait again in the same turn");
 });
 
 // Usefulness: verifies the compare-head and undeclared-PR waits retry and name the final pending case (issue #2137).
@@ -2232,7 +2235,10 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
     orchestratorKind: "claude",
     reviewerKind: "claude",
   };
-  const prompt = withOutcomeRules(initialPrompt({ ...base, timeout: 3600 })).replace(/\s+/g, " ");
+  const prompt = withOutcome(initialPrompt({ ...base, timeout: 3600 }), "timeout").replace(
+    /\s+/g,
+    " ",
+  );
   expect(prompt).toContain(
     '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
   );
@@ -2257,10 +2263,10 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
   expect(prompt).toContain(
     "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
   );
-  const single = withOutcomeRules(initialPrompt({ ...base, timeout: 600 })).replace(/\s+/g, " ");
+  const single = withEveryOutcome(initialPrompt({ ...base, timeout: 600 })).replace(/\s+/g, " ");
   expect(single).not.toContain("Run the same command again for up to");
 
-  const undeclared = withOutcomeRules(
+  const undeclared = withOutcome(
     resultPrompt({
       result: { role: "worker", status: "ok", response: "opened PR #42" },
       stepsUsed: 1,
@@ -2269,6 +2275,7 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
       orchestratorKind: "claude",
       timeout: 3600,
     }),
+    "timeout",
   ).replace(/\s+/g, " ");
   expect(undeclared).toContain(
     "Run the same command again for up to 5 waits and 1500 seconds in total.",
@@ -2301,7 +2308,7 @@ test("the repeated wait renders within sentence limits under both command forms"
       cwd,
       waitCommand,
     });
-    const raw = withOutcomeRules(first);
+    const raw = withEveryOutcome(first);
     const prompt = raw.replace(/\s+/g, " ");
     expect(prompt).toContain(
       "Run the same command again for up to 5 waits and 1500 seconds in total.",
@@ -3414,7 +3421,7 @@ test("compare-head prompt renders bounded wait commands or a full-suite requirem
   expect(waiting).not.toContain("--timeout 300");
   expect(waiting).toContain("run the required wait on the reviewed head first");
   expect(waiting).toContain("A wait result can ask for the --all wait.");
-  expect(withOutcomeRules(waiting)).toContain("Run the --all command on the same head");
+  expect(withOutcome(waiting, "refusal")).toContain("Run the --all command on the same head");
   expect(waiting).toContain("A pending or failing check goes into notDone or blocks the finish.");
   const fallback = initialPrompt({
     task: "t",
@@ -3451,7 +3458,7 @@ test("a pr-undeclared result prompt carries the compare-head wait rule", () => {
   );
   expect(waiting).toContain("run the required wait on the reviewed head first");
   expect(waiting).toContain("A wait result can ask for the --all wait.");
-  expect(withOutcomeRules(waiting)).toContain("Run the --all command on the same head");
+  expect(withOutcome(waiting, "refusal")).toContain("Run the --all command on the same head");
   expect(waiting).toContain("A pending or failing check goes into notDone or blocks the finish.");
 
   const fallback = resultPrompt({

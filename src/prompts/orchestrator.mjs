@@ -195,7 +195,7 @@ function inheritedTmpdirRule(mode) {
   return [
     `- ${who} carries inheritedTmpdirEntries for new names in the inherited temporary directory, reported too. A literal-tmp/ name is an entry of a literal system temporary directory. The directories are shared, so the runtime cannot attribute a name and does not delete one. It is a diagnostic: the field creates no open item by itself, and it never refuses a finish. \`open\` stays \`none\` when nothing else is open.`,
     "  - An unattributed name with the literal-tmp/ prefix goes under `notes` in the finish summary, by name, and never under `open`. Every other unattributed entry adds no `open` item and no `notes` item.",
-    "  - A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item.",
+    "  - A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn. It adds no `notes` item and no `open` item.",
     "  - An entry that a turn explicitly reports as its own leftover stays actionable: report it under `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it.",
     "  - The parent never deletes an entry that inheritedTmpdirEntries names, and it leaves removal to the user. A reviewer Notes line never makes an entry safe to delete.",
   ].join("\n");
@@ -287,6 +287,43 @@ function reportCopiedTaskLabelsRule(mode) {
 }
 
 const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
+
+// The result fields whose rule asks for one more turn of the same role, so the rule stays pending
+// until that turn is handled (issue #2720).
+const FOLLOW_UP_RULES = {
+  report: (role) => reportFollowUpRule(role),
+  reportOutsideBlockLabels: (_role, mode) => reportOutsideBlockLabelsRule(mode),
+  reportCopiedTaskLabels: (_role, mode) => reportCopiedTaskLabelsRule(mode),
+};
+
+/** The follow-up fields of one child result with a `report` field. */
+export const followUpFields = (result) =>
+  Object.keys(FOLLOW_UP_RULES).filter((field) =>
+    field === "report" ? !result.report : carriesField(result[field]),
+  );
+
+export const followUpRules = (fields, role, mode = null) =>
+  fields.map((field) => FOLLOW_UP_RULES[field](role, mode));
+
+/**
+ * The text that carries a pending follow-up into a prompt: the `rules` that the prompt does not
+ * state, and the reviewed state that a null-report reviewer follow-up compares. Empty when neither
+ * applies.
+ * @param {"worker" | "reviewer"} role
+ * @param {{ fields: string[], reviewed?: object | null }} followUp
+ * @param {string[]} rules
+ */
+export function followUpNote(role, followUp, rules) {
+  const reviewed =
+    role === "reviewer" && followUp.fields.includes("report")
+      ? [
+          `- The null-report reviewer turn returned this reviewed state: ${JSON.stringify(followUp.reviewed)}.`,
+        ]
+      : [];
+  const lines = [...rules, ...reviewed];
+  if (lines.length === 0) return "";
+  return escapeLineSeparators([`A ${role} follow-up turn is still pending.`, ...lines].join("\n"));
+}
 
 // The field rules of one result prompt, each with the name of the result field it handles.
 function resultFieldRules(result, mode) {
@@ -430,7 +467,7 @@ function prGateLines({
     return [
       gate,
       "- This run excepts one read from the role rule above: you may read the pull request check status yourself. A status read is not a review, not a test, not an edit, and not a remote write. Agent-loop role wait-checks is the only command it covers.",
-      "- Wait for the required checks at two points:",
+      "- Wait for the required checks at these points:",
       "  - Before you dispatch the reviewer on a new PR head, wait for the required checks on that head to complete.",
       "  - When a reviewer turn reports a pending required check, wait for that check to complete before you finish.",
       "  - When a reviewer turn reports a failing required check, run the required wait on that head before you act on it.",
@@ -441,6 +478,13 @@ function prGateLines({
           ]
         : []),
       `- The command prints a JSON envelope with "timedOut", the last "checks" it read, and "outcomeRules". Follow each rule of "outcomeRules" before you act on the result. The status read changes nothing and spends no step. A step is charged only to run_worker and run_reviewer. This turn is bounded by the turn --timeout (${typeof timeout === "number" ? `${timeout} seconds` : `${DEFAULT_TIMEOUT} seconds by default`}). A turn that outlasts it ends the run on exit 1 before it returns an action.`,
+      '- The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since.',
+      ...(waits > 1
+        ? [
+            '- Stop when a result names a non-null "head" that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.',
+          ]
+        : []),
+      "- A check still pending after a wait is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Dispatch the reviewer again, wait again on a later turn, or abort with the pending check named in the reason.",
     ];
   }
 
@@ -602,12 +646,16 @@ function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitComman
         ({ shell, command }) =>
           `${shell}: ${command}${all} --pr ${pr} --head <reviewed.head> --timeout ${seconds} ${flag}`,
       )
-      .join(" ; ");
+      .join(" or ");
   const allRule =
     allBound === null
       ? ""
       : `\n- A wait result can ask for the --all wait. Run it with: ${commands(" --all", allBound)}`;
-  return `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${commands("", bound)}${allRule}\n- Follow each rule of "outcomeRules" in a wait result before you act on it.\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.`;
+  const movedHead =
+    waits > 1
+      ? '\n- Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.'
+      : "";
+  return `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${commands("", bound)}${allRule}\n- Follow each rule of "outcomeRules" in a wait result before you act on it.\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${movedHead}`;
 }
 
 /**
@@ -667,20 +715,27 @@ const CONTINUED_LEAD =
  * changed. The budget is new, and no reviewer accept carries over unless the
  * runtime restored the earlier gate state. Empty for a fresh run, so that prompt stays byte for byte as before.
  */
-function continuedBlock(continued, gateRestored, mode = null) {
+function continuedBlock(continued, gateRestored, mode = null, newSessionRoles = []) {
   if (!continued) return "";
+  const lead =
+    newSessionRoles.length === 0
+      ? CONTINUED_LEAD
+      : CONTINUED_LEAD.replace(
+          ", with the same role sessions.",
+          `. A new session starts for each of these roles, so make its prompt self-contained: ${newSessionRoles.join(", ")}.`,
+        );
   if (gateRestored) {
     const lastSentence =
       mode === "review-only"
         ? "If its last reviewer turn returned a report, that report counts until a state change: a finish needs no new reviewer turn."
         : "If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.";
-    return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. ${lastSentence}`;
+    return `\n- ${lead} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. ${lastSentence}`;
   }
   const requireAcceptSentence =
     mode === "review-only"
       ? ""
       : " Under --require-accept the runtime refuses a finish until you do.";
-  return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish.${requireAcceptSentence}`;
+  return `\n- ${lead} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish.${requireAcceptSentence}`;
 }
 
 /**
@@ -999,6 +1054,8 @@ export function resultPrompt({
   excerpts = {},
   // True when this result answers the report follow-up of a null report.
   followsNullReport = false,
+  // Leaves the report out of a restated result, for a send whose checkpoint holds that report.
+  omitReport = false,
   // `{ holds(rule), carry(rule) }` of the orchestrator conversation. Null sends every rule in full.
   delivery = null,
 }) {
@@ -1031,8 +1088,8 @@ export function resultPrompt({
     ...(result.status === "ok" ? {} : { error: result.error }),
     // Both envelopes carry the report, or its excerpt over the limit. The headless parent keys
     // the closing-block-only turn on `report: null` instead of the response text (issue #2156).
-    ...(hasReport ? { report: reportValue } : {}),
-    ...(reportExcerpt === null ? {} : { reportExcerpt }),
+    ...(hasReport && !omitReport ? { report: reportValue } : {}),
+    ...(reportExcerpt === null || omitReport ? {} : { reportExcerpt }),
     // A null report or worker outside-block exception sends the response once as `raw`, or an excerpt when still over the limit (issue #2332).
     ...(hasRaw ? { raw: rawValue } : {}),
     ...(rawExcerpt === null ? {} : { rawExcerpt }),
@@ -1084,17 +1141,24 @@ ${nextActionTail(mode)}
  * The first prompt of a continued run whose conversation already holds the instructions (issue
  * #2720). It carries the state that changed and no rule of the first prompt.
  * A null `task` states that the conversation already holds the task.
- * @param {{ task: string | null, maxSteps: number, gateRestored?: boolean, mode?: string | null }}
- *   input
+ * @param {{ task: string | null, maxSteps: number, gateRestored?: boolean, mode?: string | null,
+ *   newSessionRoles?: string[] }} input
+ * `newSessionRoles` names each child role that has no session to resume.
  */
-export function continuationPrompt({ task, maxSteps, gateRestored = false, mode = null }) {
+export function continuationPrompt({
+  task,
+  maxSteps,
+  gateRestored = false,
+  mode = null,
+  newSessionRoles = [],
+}) {
   const taskLine =
     task === null
       ? "The user task is unchanged."
       : `The user task changed. This task replaces the earlier one:\n${task}`;
   return escapeLineSeparators(
     `
-You have a maximum step budget of ${maxSteps} steps.${continuedBlock(true, gateRestored, mode)}
+You have a maximum step budget of ${maxSteps} steps.${continuedBlock(true, gateRestored, mode, newSessionRoles)}
 - The rules and action formats that this conversation holds still apply.
 
 ${taskLine}

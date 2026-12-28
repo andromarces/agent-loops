@@ -2280,3 +2280,214 @@ test("a failed carrying turn leaves nothing delivered", async () => {
     expect(prompts[1]).toContain(QUOTA_RULE_TEXT);
   });
 });
+
+const DISPATCH_REVIEW = JSON.stringify({ action: "run_reviewer", prompt: "review it" });
+const followUpRule = (role) =>
+  `A ${role} result with \`report: null\` gets one run_${role} turn of the same role.`;
+const REVIEWED_STATE =
+  /The null-report reviewer turn returned this reviewed state: \{.*"head".*"exact":true.*"digest"/;
+const NOT_AN_ACTION = "not json";
+const compactedReply = (reply) => (state) => {
+  state.conversationCompacted = true;
+  return reply;
+};
+
+const WORKER_RECORD = `\`\`\`agent-loop-report\n${JSON.stringify({ conclusion: "done", why: "ok", blockers: "none" })}\n\`\`\``;
+
+// Runs one loop whose first child turn returns `firstReply`. `orchReplies` follow that dispatch.
+async function followUpRun({ repo, role = "worker", firstReply = "no record", ...rest }) {
+  const { orchReplies, ...options } = rest;
+  const orch = scripted([role === "worker" ? DISPATCH_WORK : DISPATCH_REVIEW, ...orchReplies]);
+  const followUp = role === "worker" ? WORKER_RECORD : REVIEW_ACCEPT;
+  const child = () => scripted([firstReply, followUp, followUp]);
+  await runLoop({
+    task: "Task 2720",
+    cwd: repo,
+    maxSteps: 5,
+    roles: heldRoles(),
+    agents: { claude: orch, work: child(), rev: child() },
+    requireAccept: true,
+    ...options,
+  });
+  return orch.recorded.map((call) => call.prompt);
+}
+
+// Usefulness: verifies #2720: a null report stays an obligation until its follow-up result is
+// handled. Every later prompt of that wait carries the rule, a standalone one included.
+test.each([
+  ["an action repair", [NOT_AN_ACTION, ABORT_REPLY], 2],
+  ["a finish refusal", [ORCHESTRATOR_FINISH, ABORT_REPLY], 2],
+  ["a compacted repair", [compactedReply(NOT_AN_ACTION), ABORT_REPLY], 2],
+  [
+    "a replaced finish refusal",
+    [
+      ORCHESTRATOR_FINISH,
+      (state) => {
+        state.sessionId = "replacement";
+        state.conversationReplaced = true;
+        return ABORT_REPLY;
+      },
+      ABORT_REPLY,
+    ],
+    3,
+  ],
+  [
+    "a context-limit restart of a finish refusal",
+    [
+      ORCHESTRATOR_FINISH,
+      () => {
+        throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+      },
+      ABORT_REPLY,
+    ],
+    3,
+  ],
+  ["a repair after the follow-up result", [DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY], 3],
+  ["a repair after another role", [DISPATCH_REVIEW, NOT_AN_ACTION, ABORT_REPLY], 3],
+])("a pending report follow-up reaches %s", async (_name, orchReplies, index) => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({ repo, orchReplies });
+
+    expect(prompts[index]).toContain(followUpRule("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: the follow-up comparison needs the earlier reviewed state, which a
+// prompt without the earlier result does not hold.
+test("a pending reviewer follow-up carries the earlier reviewed state", async () => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      role: "reviewer",
+      orchReplies: [NOT_AN_ACTION, ABORT_REPLY],
+    });
+
+    expect(prompts[2]).toContain(followUpRule("reviewer"));
+    expect(prompts[2]).toMatch(REVIEWED_STATE);
+  });
+});
+
+// Usefulness: verifies #2720: a handled follow-up ends the obligation.
+test("a handled report follow-up leaves later prompts without the rule", async () => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      orchReplies: [DISPATCH_WORK, DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY],
+    });
+
+    expect(prompts[4]).not.toContain(followUpRule("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: the other one-turn rules of a result have the same loss as the null
+// report, so a finish refusal states them again.
+test("a pending outside-block follow-up reaches a finish refusal", async () => {
+  await inCleanRepo(async (repo) => {
+    const record = JSON.stringify({
+      conclusion: "done",
+      why: "the failure described above.",
+      blockers: "none",
+    });
+    const prompts = await followUpRun({
+      repo,
+      firstReply: `The failure above shows the cause.\n\n\`\`\`agent-loop-report\n${record}\n\`\`\``,
+      orchReplies: [ORCHESTRATOR_FINISH, ABORT_REPLY],
+    });
+
+    expect(prompts[2]).toContain("adds `reportOutsideBlockLabels`");
+  });
+});
+
+// Usefulness: verifies #2720: a refreshed standalone prompt lost the result that it answers, so it
+// states the pending result and its rules again.
+test("a compacted finish refusal carries the pending result", async () => {
+  await inCleanRepo(async (repo) => {
+    const { prompts } = await deliveryRun({
+      repo,
+      roles: heldRoles(),
+      orchReplies: [DISPATCH_WORK, compactedReply(ORCHESTRATOR_FINISH), ABORT_REPLY],
+      requireAccept: true,
+    });
+
+    expect(prompts[2]).toContain("Role execution result:");
+    expect(prompts[2]).toContain(QUOTA_RULE_TEXT);
+  });
+});
+
+// Usefulness: verifies #2720: the plan-mode retry is a standalone prompt, so it states a follow-up
+// that a continued run holds.
+test("a pending report follow-up reaches a plan-mode retry", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    roles.worker.followUp = { fields: ["report"] };
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      orchReplies: [JSON.stringify({ action: "abort", reason: "plan mode is on" }), ABORT_REPLY],
+    });
+
+    expect(prompts[1]).toContain(followUpRule("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: the short continuation prompt names each child role that starts a new
+// session, and claims the same sessions only when both roles keep theirs.
+test.each([
+  ["keep their sessions", { worker: "w-1", reviewer: "r-1" }, "with the same role sessions."],
+  [
+    "include a new reviewer session",
+    { worker: "w-1", reviewer: null },
+    "A new session starts for each of these roles, so make its prompt self-contained: reviewer.",
+  ],
+])("a continuation whose child roles %s says so", async (_name, sessions, sentence) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [ORCHESTRATOR_FINISH] });
+    roles.worker.sessionId = sessions.worker;
+    roles.reviewer.sessionId = sessions.reviewer;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered: roles.orchestrator.delivered,
+      orchReplies: [ABORT_REPLY],
+    });
+
+    expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
+    expect(prompts[0]).toContain(sentence);
+    expect(prompts[0].includes("same role sessions")).toBe(sessions.reviewer !== null);
+  });
+});
+
+// Usefulness: verifies #2720: a result prompt of the other role adds no note for a follow-up whose
+// rule the conversation holds.
+test("a held follow-up rule is not restated on the result of the other role", async () => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      orchReplies: [DISPATCH_REVIEW, ABORT_REPLY],
+      requireAccept: false,
+    });
+
+    expect(prompts[1]).toContain(followUpRule("worker"));
+    expect(prompts[2]).toContain("Role execution result:");
+    expect(prompts[2]).not.toContain("A worker follow-up turn is still pending.");
+  });
+});
+
+// Usefulness: verifies #2720: a repair to a conversation that holds the last result does not send
+// that result again.
+test("a repair to a held conversation does not restate the last result", async () => {
+  await inCleanRepo(async (repo) => {
+    const { prompts } = await deliveryRun({
+      repo,
+      roles: heldRoles(),
+      orchReplies: [DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY],
+    });
+
+    expect(prompts[1]).toContain("Role execution result:");
+    expect(prompts[2]).not.toContain("Role execution result:");
+  });
+});

@@ -812,8 +812,8 @@ function streamSession(events) {
  * part with no valid message id, and an export with a message that has no valid id or a repeated
  * id, because neither side then proves which assistant message belongs to the turn.
  * It also returns `compacted`, true when the export holds a `compaction` message created in this
- * turn (ADR 0383). `unknown` is true when no export message list was read, so the compaction check
- * did not complete. No failure of the export reaches the caller, because its output can hold session
+ * turn (ADR 0383). `unknown` is true when the export does not prove that it holds every message of
+ * this turn, so the compaction check did not complete. No failure of the export reaches the caller, because its output can hold session
  * content. Only the model values and the two compaction flags leave this function. `runOpenCode`
  * ends the turn as canceled when the signal is aborted, whatever this function returned.
  * known-limit: the export prints the whole session, so a long session enlarges the buffered output.
@@ -881,7 +881,7 @@ async function exportedModels(
   const byId = new Map();
   for (const message of messages) {
     if (!isJsonObject(message) || !isNonEmptyString(message.id) || byId.has(message.id)) {
-      return { models: [], compacted };
+      return { models: [], compacted, unknown: true };
     }
     byId.set(message.id, message);
   }
@@ -898,7 +898,9 @@ async function exportedModels(
     const value = `${model.providerID}/${model.id}`;
     return redactEnvSecrets(value) === value ? value : undefined;
   });
-  return { models, compacted };
+  // An export without a message of this turn is cut short or stale.
+  const unknown = [...ids].some((id) => !byId.has(id));
+  return { models, compacted, unknown };
 }
 
 /**

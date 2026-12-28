@@ -273,4 +273,6 @@ The [wait rules](../orchestrator/waiting-for-checks.md#waiting-for-required-chec
 
 `--cwd` must be inside a Git work tree, as it is for `dispatch`.
 
-The headless prompt passes `--outcome-rules`. The envelope then also holds `outcomeRules`, a list of the orchestrator rules for its outcome. `<gate|compare>` names the run type, `<waits>` is the wait count of one turn, and `<all|none>` states whether the prompt names an `--all` command. Without the flag, the envelope is unchanged ([ADR 0415](https://github.com/andromarces/agent-loops/blob/main/adr/0415-send-each-headless-orchestrator-rule-once-per-conversation.md)).
+The headless prompt passes `--outcome-rules`. The envelope then also holds `outcomeRules`, a list of the orchestrator rules for its outcome. A canceled command exits 130, and its envelope holds no `outcomeRules`.
+
+`<gate|compare>` names the run type. `<waits>` is the wait count of one turn. `<all|none>` states whether the prompt names an `--all` command. Without the flag, the envelope is unchanged ([ADR 0415](https://github.com/andromarces/agent-loops/blob/main/adr/0415-send-each-headless-orchestrator-rule-once-per-conversation.md)).

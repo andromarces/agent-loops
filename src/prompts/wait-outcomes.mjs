@@ -30,10 +30,8 @@ export const FLAKY_CHECK_RULE = [
 
 export const PENDING_EXIT_RULE = "Exit 8 is pending.";
 
-const CHECKED_HEAD_RULES = [
-  'The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since.',
-  'A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.',
-];
+const PR_FAILURES_RULE =
+  'A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.';
 
 const FLAG = /^(gate|compare):([1-9]\d*):(all|none)$/;
 
@@ -55,15 +53,18 @@ const ALL_WAIT_RULES = [
   "The --all wait holds a pass while a pull_request workflow of the base branch can run for the PR. It holds while a github-actions check suite on the head is not completed. It also holds while the head has no github-actions suite. A dependent job of that workflow then needs no --expect.",
   'The hold ends at the bound with "timedOut": true, never a pass. A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait. The suite read is pinned to the head SHA, like the check-run and status reads. Only a github-actions suite holds the pass, so a suite of another app never holds it. --expect stays needed for a check of a third-party app.',
   "The hold covers no workflow that runs only on push. That workflow never holds the pass, whatever its branches or paths filters say. --expect stays needed for its check.",
+  "The hold also covers a workflow file that the PR changes, and a read that fails or cannot be parsed.",
 ];
 
-const repeatAll = (waits) =>
+const repeatAll = ({ waits, bound }) =>
   waits > 1
-    ? ' Repeat that --all command on a "timedOut": true result under the wait rule of that result.'
+    ? ` Repeat that --all command on a "timedOut": true result, for up to ${waits} waits and ${waits * bound} seconds in total. That limit covers the required wait too.`
     : " Run the --all command once.";
 
-function failingRules(mode) {
+// Only a run without --all proves that a listed failing check is required.
+function failingRules({ mode, allRun }) {
   if (mode === "compare") return ["A failing check goes into notDone or blocks the finish."];
+  if (allRun) return ["A listed failing check is settled, so act on the failure."];
   return [
     "A failing required check is settled, so act on the failure.",
     FLAKY_CHECK_RULE,
@@ -72,26 +73,19 @@ function failingRules(mode) {
 }
 
 function boundRules({ mode, waits, bound }) {
-  const rules =
-    waits === 1
-      ? [
-          mode === "gate"
-            ? '"timedOut": true means the bound was reached with a required check still pending, or with no check state read. It is a completed read and not a pass. The pending check is not a finish condition. Do not wait again in the same turn. Dispatch the reviewer, or abort with the pending check named in the reason.'
-            : '"timedOut": true is a completed read that is never a pass.',
-        ]
-      : [
-          '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
-          `Run the same command again for up to ${waits} waits and ${waits * bound} seconds in total. The count and the total bound cover every wait of the turn, the required wait and any --all wait.`,
-          'Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
-          `Stop when a result names a non-null "head" that differs from the target head. The target head is ${mode === "gate" ? "the latest worker result head, or the reviewed head before any worker turn" : "the reviewed head"}.`,
-          'After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone. When the timeout holds with no pending check entry, name the timed-out wait in notDone.',
-        ];
-  rules.push(
-    mode === "gate"
-      ? "A check still pending after a wait is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Dispatch the reviewer again, wait again on a later turn, or abort with the pending check named in the reason."
-      : "A pending or failing check goes into notDone or blocks the finish.",
-  );
-  return rules;
+  if (waits === 1) {
+    return [
+      mode === "gate"
+        ? '"timedOut": true means the bound was reached with a required check still pending, or with no check state read. It is a completed read and not a pass. The pending check is not a finish condition. Do not wait again in the same turn. Dispatch the reviewer, or abort with the pending check named in the reason.'
+        : '"timedOut": true is a completed read that is never a pass.',
+    ];
+  }
+  return [
+    '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
+    `Run the same command again for up to ${waits} waits and ${waits * bound} seconds in total. The count and the total bound cover every wait of the turn, the required wait and any --all wait.`,
+    'Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
+    'After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone. When the timeout holds with no pending check entry, name the timed-out wait in notDone.',
+  ];
 }
 
 function timedOutRules(input) {
@@ -105,41 +99,49 @@ function timedOutRules(input) {
   return rules;
 }
 
-function noRequiredChecksRules({ all, waits }) {
+function noRequiredChecksRules(input) {
+  const lead = '"noRequiredChecks": true means the branch has no required check.';
+  if (input.mode === "compare") return [`${lead} It is no pass.`];
+  const full = `${lead} Nothing is required to wait for. It is no pass.`;
   const dispatch =
     "Dispatch the reviewer. It reads the CI status itself. Never record the CI status as passed from the noRequiredChecks envelope.";
-  const lead =
-    '"noRequiredChecks": true means the branch has no required check. Nothing is required to wait for. It is no pass.';
-  if (!all) return [`${lead} ${dispatch}`];
+  if (!input.all) return [`${full} ${dispatch}`];
   return [
-    lead,
+    full,
     'On "noRequiredChecks", run the wait-checks --all command, then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope.',
-    `It waits on every check of the PR head inside the bound. The reviewer reads the CI status itself.${repeatAll(waits)}`,
+    `It waits on every check of the PR head inside the bound. The reviewer reads the CI status itself.${repeatAll(input)}`,
     ...ALL_WAIT_RULES,
   ];
 }
 
-const NO_CHECK_SOURCE_RULES = [
-  '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself.',
-  "Record the CI status as not verified. Never record it as passed. The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen.",
-];
+function noCheckSourceRules({ mode }) {
+  if (mode === "compare") {
+    return [
+      '"noCheckSource": true on --all means no source can report a check for the PR head. It is no pass.',
+    ];
+  }
+  return [
+    '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself.',
+    "Record the CI status as not verified. Never record it as passed. The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen.",
+  ];
+}
 
-function refusalRules({ mode, all, waits }) {
+function refusalRules(input) {
   const lead =
     "This error is a refusal of a required-check source. It leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. That refusal is not a read failure. The required wait refuses at once on the first poll with the unresolved-source error when both sources settle nothing and no source names a check.";
-  if (mode === "compare") {
-    return all
+  if (input.mode === "compare") {
+    return input.all
       ? [
           lead,
-          "Run the --all command on the same head, with the same --head value. A pending or failing check goes into notDone or blocks the finish.",
+          `Run the --all command on the same head, with the same --head value. A pending or failing check goes into notDone or blocks the finish.${repeatAll(input)}`,
           ...ALL_WAIT_RULES,
         ]
       : [lead, "Require a read of every check on the reviewed head instead."];
   }
-  return all
+  return input.all
     ? [
         lead,
-        `Run the --all command that the prompt names, as for noRequiredChecks.${repeatAll(waits)} Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal.`,
+        `Run the --all command that the prompt names, as for noRequiredChecks.${repeatAll(input)} Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal.`,
         ...ALL_WAIT_RULES,
       ]
     : [lead, "Dispatch the reviewer. Never record the CI status as passed from the refusal."];
@@ -147,25 +149,37 @@ function refusalRules({ mode, all, waits }) {
 
 function errorRules(input) {
   if (input.sourceRefusal) return refusalRules(input);
+  const noAll = input.all && !input.allRun ? " Do not run the --all command for it." : "";
+  const stop = input.waits > 1 ? " Do not run the wait again in this turn." : "";
   return [
-    `This error is an unresolved read, never a pass. Never record its checks as passed. That includes a reply that "could not be parsed" and a failed read of the required check names.${input.all && !input.allRun ? " Do not run the --all command for it." : ""}`,
+    `This error is an unresolved read, never a pass. Never record its checks as passed. That includes a reply that "could not be parsed" and a failed read of the required check names.${noAll}${stop}`,
   ];
 }
 
 function resultRules(envelope, input) {
   const rules = [];
-  if (envelope.prFailures?.length > 0 || envelope.checks?.some(isFailing)) {
-    rules.push(...failingRules(input.mode));
-  }
+  const failed = envelope.prFailures?.length > 0 || envelope.checks?.some(isFailing) === true;
+  if (failed) rules.push(...failingRules(input));
   if (envelope.conflicting) {
     rules.push(
-      `"conflicting": true means GitHub reports a merge conflict on ${input.all ? "either" : "the"} wait, so it stopped before the bound. That result is no pass: dispatch a worker to merge the base branch, then run the same wait on the new head. With --head, a conflict settles the wait when the reply head equals --head. A conflict on another commit keeps the wait. The bound then returns "timedOut": true. A merge state of UNKNOWN, a null mergeable value, and a merge field that the read cannot parse each keep the wait.`,
+      input.mode === "compare"
+        ? '"conflicting": true means GitHub reports a merge conflict. It is no pass.'
+        : `"conflicting": true means GitHub reports a merge conflict on ${input.all ? "either" : "the"} wait, so it stopped before the bound. That result is no pass: dispatch a worker to merge the base branch, then run the same wait on the new head. With --head, a conflict settles the wait when the reply head equals --head. A conflict on another commit keeps the wait. The bound then returns "timedOut": true. A merge state of UNKNOWN, a null mergeable value, and a merge field that the read cannot parse each keep the wait.`,
     );
   }
   if (envelope.noRequiredChecks) rules.push(...noRequiredChecksRules(input));
-  if (envelope.noCheckSource) rules.push(...NO_CHECK_SOURCE_RULES);
-  if (envelope.timedOut) rules.push(...timedOutRules(input));
-  if (envelope.head || envelope.prFailures?.length > 0) rules.push(...CHECKED_HEAD_RULES);
+  if (envelope.noCheckSource) rules.push(...noCheckSourceRules(input));
+  if (envelope.timedOut) {
+    // A listed failure is settled, so the bound asks for no other wait.
+    rules.push(
+      ...(failed
+        ? [
+            'The listed failure settles this wait, although "timedOut" is true. Do not wait again before you handle it.',
+          ]
+        : timedOutRules(input)),
+    );
+  }
+  if (envelope.prFailures?.length > 0) rules.push(PR_FAILURES_RULE);
   return rules;
 }
 

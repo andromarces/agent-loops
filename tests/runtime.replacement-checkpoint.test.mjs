@@ -169,6 +169,46 @@ test("a replaced repair turn holds the checkpoint of the worker report", async (
   for (const call of calls) expect(call.opts).not.toHaveProperty("holdsWorkerResult");
 });
 
+// Usefulness: verifies #2720: a replaced standalone prompt restates the pending result, and the
+// report stays in the checkpoint alone, so it is sent once.
+test("a replaced repair turn restates the worker result with one copy of the report", async () => {
+  const { prompts } = await run({
+    replies: [RUN_WORKER, INVALID, replaced(INVALID), FINISH],
+    worker: [report("worker done")],
+  });
+  expect(prompts[3]).toContain("Role execution result:");
+  expect(prompts[3]).toContain(CAUSE);
+  expect(prompts[3].split('"conclusion":"worker done"')).toHaveLength(2);
+});
+
+// Usefulness: verifies #2720: the checkpoint holds no reviewer report after a replacement, so the
+// restated reviewer result keeps its own.
+test("a replaced refusal restates a reviewer result with its report", async () => {
+  const { prompts } = await run({
+    requireAccept: true,
+    replies: [RUN_WORKER, RUN_REVIEWER, FINISH, replaced(FINISH), FINISH],
+    worker: [report("worker done")],
+    reviewer: [report("reviewer done", { verdict: "reject" })],
+  });
+  expect(prompts[4]).toContain('"conclusion":"reviewer done"');
+  expect(prompts[4]).toContain('"conclusion":"worker done"');
+});
+
+// Usefulness: verifies #2720: a compacted conversation gets no checkpoint, so the restated result
+// keeps its report.
+test("a compacted repair restates the worker result with its report", async () => {
+  const compacted = (state) => {
+    state.conversationCompacted = true;
+    return INVALID;
+  };
+  const { prompts } = await run({
+    replies: [RUN_WORKER, compacted, FINISH],
+    worker: [report("worker done")],
+  });
+  expect(prompts[2]).toContain("The conversation was compacted.");
+  expect(prompts[2]).toContain('"conclusion":"worker done"');
+});
+
 // Usefulness: verifies a replaced turn after a refused finish gets the worker report.
 test("a replaced turn after a refused finish holds the checkpoint", async () => {
   const { prompts } = await run({

@@ -269,6 +269,17 @@ const compactBoundary = (event, sessionId) =>
   (event.parent_tool_use_id === undefined || event.parent_tool_use_id === null) &&
   event.isSidechain !== true;
 
+// Output without the init and result events of the session can miss a boundary event, so it proves
+// no absence of one.
+const isWholeTurn = (events, sessionId) =>
+  events.some((event) => event?.type === "result") &&
+  events.some(
+    (event) =>
+      event?.type === "system" &&
+      event.subtype === "init" &&
+      asSessionId(event.session_id) === sessionId,
+  );
+
 const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 
 /**
@@ -449,10 +460,11 @@ export async function runClaude(state, prompt, options = {}) {
 
   state.sessionId = sessionId;
   delete state.sessionUnconfirmed;
-  if (
-    (Array.isArray(parsed) ? parsed : [parsed]).some((event) => compactBoundary(event, sessionId))
-  ) {
+  const events = Array.isArray(parsed) ? parsed : [parsed];
+  if (events.some((event) => compactBoundary(event, sessionId))) {
     state.conversationCompacted = true;
+  } else if (!isWholeTurn(events, sessionId)) {
+    state.compactionUnknown = true;
   }
   setUsage(state, resultEvent, parsed);
 

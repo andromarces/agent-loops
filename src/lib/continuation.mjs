@@ -130,18 +130,32 @@ function childReportsFromEvents(events) {
 }
 
 /**
- * The roles whose latest completed turn in the transcript returned a null report. The next result
- * of such a role answers a report follow-up (issue #2720).
- * @param {{ events?: object[] }} transcript
- * @returns {string[]}
+ * The pending follow-up of each child role (issue #2720). The role record holds it, also after runs
+ * with no turn of that role. A transcript with no such record yields one for a role whose latest
+ * completed turn returned a null report.
+ * @param {{ roles?: object, events?: object[] }} transcript
+ * @returns {{ worker?: object, reviewer?: object }}
  */
-export function nullReportRolesFromTranscript(transcript) {
+export function followUpsFromTranscript(transcript) {
   const latest = new Map();
   for (const event of Array.isArray(transcript?.events) ? transcript.events : []) {
     if (event?.type !== "result" || event.result?.status !== "ok") continue;
-    if ("report" in event.result) latest.set(event.role, event.result.report);
+    if ("report" in event.result) latest.set(event.role, event.result);
   }
-  return [...latest.keys()].filter((role) => !latest.get(role));
+  const followUps = {};
+  for (const role of ["worker", "reviewer"]) {
+    const recorded = transcript?.roles?.[role]?.followUp;
+    const result = latest.get(role);
+    if (Array.isArray(recorded?.fields)) {
+      followUps[role] = recorded;
+    } else if (result !== undefined && !result.report) {
+      followUps[role] = {
+        fields: ["report"],
+        ...(role === "reviewer" ? { reviewed: result.reviewed ?? null } : {}),
+      };
+    }
+  }
+  return followUps;
 }
 
 /**

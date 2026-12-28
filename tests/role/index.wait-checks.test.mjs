@@ -715,6 +715,144 @@ test("wait-checks --outcome-rules separates a source refusal from another read e
   expect(rulesOf(other)).not.toContain("Run the --all command");
 });
 
+// The rules that main stated for a wait outcome, each by a phrase that only it holds.
+const OUTCOME_RULES = {
+  requiredFailing: "A failing required check is settled",
+  flaky: "known flaky test",
+  listedFailing: "A listed failing check is settled, so act on the failure.",
+  compareFailing: "A failing check goes into notDone or blocks the finish.",
+  settledAtBound: "settles this wait",
+  retry: "Run the same command again for up to 3 waits and 180 seconds in total.",
+  notDone: "name each still pending check",
+  noWaitAgain: "Do not wait again in the same turn.",
+  exit8: "Exit 8 is pending.",
+  noChecksYet: "exact no-checks-yet reply keeps",
+  expect: "--expect",
+  holdWorkflow: "while a pull_request workflow of the base branch can run",
+  holdChangedFile: "a workflow file that the PR changes",
+  holdUnreadable: "a read that fails or cannot be parsed",
+  holdPush: "runs only on push",
+  conflict: '"conflicting": true means',
+  noRequired: '"noRequiredChecks": true means',
+  allLimit:
+    'Repeat that --all command on a "timedOut": true result, for up to 3 waits and 180 seconds in total.',
+  refusal: "refusal of a required-check source",
+  allRecovery: "Run the --all command",
+  unresolved: "This error is an unresolved read",
+  stopAtError: "Do not run the wait again in this turn.",
+  prFailures: 'A "prFailures" field lists',
+};
+const ALL_HOLDS = ["expect", "holdWorkflow", "holdChangedFile", "holdUnreadable", "holdPush"];
+
+// A listed failure whose commit read then runs into the bound, so the result is timed out and
+// holds `prFailures`.
+function failureAtBound(repo) {
+  let time = 0;
+  let commitReads = 0;
+  const inner = scriptedGh([SETTLED, FAILING], { commits: { [HEAD_A]: SETTLED.checks } });
+  const gh = (args, cwd, options) => {
+    if (args[0] === "api" && args[1].includes("/commits/")) {
+      commitReads += 1;
+      if (commitReads === 1) {
+        return Promise.resolve({ status: 1, stdout: blockOf(500), stderr: "gh: HTTP 500" });
+      }
+      if (commitReads > 2) {
+        return new Promise((resolve) => {
+          options.signal.addEventListener("abort", () => resolve({ status: 1, stderr: "" }));
+        });
+      }
+    }
+    return inner(args, cwd, options);
+  };
+  const args = ["wait-checks", "--cwd", repo, "--pr", "42", "--timeout", "60"];
+  return executeRoleCommand(parseRoleArgs([...args, "--outcome-rules", "gate:3:all"]), {
+    gh,
+    now: () => time,
+    sleep: async () => {
+      time = 59_999;
+    },
+  });
+}
+
+// Usefulness: verifies #2720: each real outcome of the command carries each rule that applied to it
+// and no rule of another outcome.
+test("each wait-checks outcome carries the rules of that outcome alone", async () => {
+  const repo = await newRunRepo();
+  const noRequired = () =>
+    scriptedGh([NO_REQUIRED_CHECKS_READ], {
+      rules: { status: 0, stdout: pageStdout([{ type: "deletion" }]), stderr: "" },
+    });
+  const unreadable = () => scriptedGh([NO_REQUIRED_CHECKS_READ], UNREADABLE_RULES);
+  const broken = () => scriptedGh([{ status: 1, checks: PENDING.checks, stderr: "boom" }]);
+  const conflicting = scriptedGh([PENDING], {
+    mergeStates: [{ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }],
+  });
+  const optional = scriptedGh([FAILING], { all: true });
+  const outcomes = [
+    [
+      "a required failure",
+      waitWith(repo, scriptedGh([FAILING]), "gate:3:all"),
+      ["requiredFailing", "flaky", "prFailures"],
+    ],
+    [
+      "a failure under --all",
+      waitWith(repo, optional, "gate:3:all", "--all"),
+      ["listedFailing", "prFailures"],
+    ],
+    [
+      "a failure at the bound",
+      failureAtBound(repo),
+      ["requiredFailing", "flaky", "settledAtBound", "prFailures"],
+    ],
+    [
+      "a required timeout",
+      waitWith(repo, scriptedGh([PENDING]), "gate:3:all"),
+      ["retry", "notDone", "exit8", "noChecksYet"],
+    ],
+    [
+      "a one-wait timeout",
+      waitWith(repo, scriptedGh([PENDING]), "gate:1:all"),
+      ["noWaitAgain", "exit8", "noChecksYet"],
+    ],
+    [
+      "an --all timeout",
+      waitWith(repo, scriptedGh([PENDING], { all: true }), "gate:3:all", "--all"),
+      ["retry", "notDone", "exit8", "noChecksYet", ...ALL_HOLDS],
+    ],
+    ["a conflict", waitWith(repo, conflicting, "gate:3:all"), ["conflict"]],
+    [
+      "no required check",
+      waitWith(repo, noRequired(), "gate:3:all"),
+      ["noRequired", "allLimit", ...ALL_HOLDS],
+    ],
+    [
+      "a source refusal",
+      waitWith(repo, unreadable(), "gate:3:all"),
+      ["refusal", "allRecovery", "allLimit", ...ALL_HOLDS],
+    ],
+    [
+      "a compare refusal",
+      waitWith(repo, unreadable(), "compare:3:all"),
+      ["refusal", "allRecovery", "allLimit", ...ALL_HOLDS],
+    ],
+    ["another read error", waitWith(repo, broken(), "gate:3:all"), ["unresolved", "stopAtError"]],
+    [
+      "a compare failure",
+      waitWith(repo, scriptedGh([FAILING]), "compare:3:all"),
+      ["compareFailing", "prFailures"],
+    ],
+    ["a compare no required check", waitWith(repo, noRequired(), "compare:3:all"), ["noRequired"]],
+    ["a pass", waitWith(repo, scriptedGh([SETTLED]), "gate:3:all"), []],
+  ];
+
+  for (const [name, run, expected] of outcomes) {
+    const { payload } = await run;
+    const text = (payload.outcomeRules ?? []).join("\n");
+    const found = Object.keys(OUTCOME_RULES).filter((rule) => text.includes(OUTCOME_RULES[rule]));
+    expect.soft(found.sort(), name).toEqual([...expected].sort());
+  }
+});
+
 // Usefulness: verifies #2720: a canceled wait read no outcome, so its envelope carries no rule.
 test("a canceled wait-checks --outcome-rules carries no rule", async () => {
   const repo = await newRunRepo();

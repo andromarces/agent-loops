@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultAgents } from "../../src/agents/index.mjs";
 import { runCodex } from "../../src/agents/codex.mjs";
@@ -1090,6 +1090,43 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     }
   },
 );
+
+// Usefulness: verifies #2720: a rollout that the turn did not extend proves nothing, so the check is
+// unknown and not "no compaction".
+test("codex marks the compaction check unknown when the turn adds no rollout record", async () => {
+  const id = "th-unchanged";
+  await writeRollout(rolloutFile(id), [
+    { type: "session_meta", timestamp: "2000-01-01T00:00:00.000Z" },
+  ]);
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+
+  const state = { kind: "codex", sessionId: id, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir" });
+
+  expect(state.compactionUnknown).toBe(true);
+  expect(state.conversationCompacted).toBeUndefined();
+});
+
+// Usefulness: verifies #2720: a cut-short last line can be the compaction record, so the check is
+// unknown. A complete turn of the same thread stays checked.
+test("codex marks the compaction check unknown when a turn record is cut short", async () => {
+  const id = "th-cut";
+  const record = () => ({ type: "event_msg", timestamp: new Date().toISOString() });
+  const turn = (tail) => async () => {
+    await mkdir(join(rolloutFile(id), ".."), { recursive: true });
+    await appendFile(rolloutFile(id), JSON.stringify(record()) + "\n" + tail);
+    return { stdout: OK_EVENTS_AT(id), stderr: "" };
+  };
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+
+  vi.mocked(exec).mockImplementationOnce(turn(""));
+  await runCodex(state, "p", { cwd: "/dir" });
+  expect(state.compactionUnknown).toBeUndefined();
+
+  vi.mocked(exec).mockImplementationOnce(turn('{"type":"compac'));
+  await runCodex(state, "p", { cwd: "/dir" });
+  expect(state.compactionUnknown).toBe(true);
+});
 
 // Usefulness: a malformed rollout line is skipped and a later compacted line still counts.
 test("codex skips a malformed rollout line and still detects compaction", async () => {

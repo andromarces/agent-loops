@@ -58,6 +58,9 @@ import {
 import {
   continuationPrompt,
   initialPrompt,
+  followUpFields,
+  followUpNote,
+  followUpRules,
   planModeRetryPrompt,
   resultPrompt,
 } from "./prompts/orchestrator.mjs";
@@ -174,17 +177,16 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * pull request declaration of that turn (ADR 0370).
  * `earlierDelivered`: the `delivered` record of the earlier orchestrator role. The loop removes
  * `orchestrator.delivered` at its start and writes it again when it ends (ADR 0415).
- * `earlierNullReportRoles`: the roles whose latest report of the earlier run is null.
  * @param {object} options
  * @returns {Promise<({ exitCode: 0, summary: object, unresolvedCompare: boolean, headCompare?: "verified" } | { exitCode: 1 | 2, reason: string }) & { gate: object }>}
  */
 export async function runLoop(options) {
   const excerptState = { privateDir: null };
-  const delivery = createDelivery(options.earlierDelivered, options.roles.orchestrator);
+  const delivery = await createDelivery(options.earlierDelivered, options.roles.orchestrator);
   try {
     return await runLoopBody(options, excerptState, delivery);
   } finally {
-    delivery.save();
+    await delivery.save();
     if (excerptState.privateDir !== null) {
       await rm(excerptState.privateDir, { recursive: true, force: true }).catch((err) => {
         logWarn(
@@ -232,7 +234,6 @@ async function runLoopBody(options, excerptState, delivery) {
     earlierChildReport = null,
     // The latest worker report of the earlier run, for a replaced conversation (ADR 0325).
     earlierWorkerReport = null,
-    earlierNullReportRoles = [],
     copyLocalFiles = true,
     // A statement for the first worker turn of this run. The batch uses it to carry the
     // uncommitted state of a work tree that a task replacement stopped.
@@ -385,8 +386,16 @@ async function runLoopBody(options, excerptState, delivery) {
     earlierChildReport ?? (continued ? (reviewer?.lastReport ?? worker?.lastReport ?? null) : null);
   // Held apart from the role record, which a worker model switch clears (ADR 0325).
   let latestWorkerReport = earlierWorkerReport;
-  // The roles whose next result answers a report follow-up (issue #2720).
-  const followUpRoles = new Set(earlierNullReportRoles);
+  // A follow-up stays pending from the result that asks for it until the result of the follow-up
+  // turn is handled: by the next child dispatch or by a passing finish (issue #2720). The role
+  // record holds it, so the transcript carries it to a later run.
+  const settleFollowUps = () => {
+    for (const role of [worker, reviewer]) {
+      if (role.followUp?.answered) delete role.followUp;
+    }
+  };
+  // The latest child result prompt, with what it holds, for a refreshed standalone prompt.
+  let pendingResult = null;
   // Completion gate state. Without `mode`, a worker turn marks work mode,
   // and work mode needs a later reviewer accept. A run with no worker turn maps
   // to review-only and needs at least one reviewer report. `mode: "review-only"`
@@ -525,6 +534,11 @@ async function runLoopBody(options, excerptState, delivery) {
         maxSteps,
         gateRestored: restoredGate !== null,
         mode,
+        newSessionRoles: Object.entries(
+          mode === "review-only" ? { reviewer } : { worker, reviewer },
+        )
+          .filter(([, role]) => !role.sessionId)
+          .map(([name]) => name),
       }),
     assignedHook,
     startupGuard,
@@ -537,6 +551,9 @@ async function runLoopBody(options, excerptState, delivery) {
     getWorkerCheckpoint: () =>
       latestWorkerReport === null ? null : readOrchestratorCheckpoint(latestWorkerReport),
     getExcerptDir: currentExcerptDir,
+    mode,
+    getFollowUps: () => ({ worker: worker.followUp, reviewer: reviewer.followUp }),
+    getPendingResult: () => pendingResult,
   });
 
   let prompt = instructions;
@@ -589,7 +606,10 @@ async function runLoopBody(options, excerptState, delivery) {
         onEvent,
         stopLoop,
       });
-      if (outcome.stop) return outcome.stop;
+      if (outcome.stop) {
+        if (outcome.stop.exitCode === 0) settleFollowUps();
+        return outcome.stop;
+      }
       finishRefused = true;
       prompt = outcome.prompt;
       promptHoldsWorkerResult = false;
@@ -662,6 +682,7 @@ async function runLoopBody(options, excerptState, delivery) {
         return stopLoop(1, { reason: startupCheck.error });
       }
     }
+    settleFollowUps();
     stepsUsed += 1;
     const sendWorkerNote =
       isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
@@ -856,10 +877,17 @@ async function runLoopBody(options, excerptState, delivery) {
         ...(limitedRaw?.excerpt ? { raw: limitedRaw.excerpt } : {}),
       };
     }
-    const followsNullReport = followUpRoles.has(roleName);
+    const followsNullReport = targetRole.followUp?.fields.includes("report") === true;
     if (result.status === "ok" && "report" in result) {
-      if (result.report) followUpRoles.delete(roleName);
-      else followUpRoles.add(roleName);
+      const fields = followUpFields(result);
+      if (fields.length > 0) {
+        targetRole.followUp = {
+          fields,
+          ...(isWorkerDispatch ? {} : { reviewed: result.reviewed ?? null }),
+        };
+      } else if (targetRole.followUp) {
+        targetRole.followUp.answered = true;
+      }
     }
     const resultInput = {
       result: preparedResult,
@@ -877,10 +905,17 @@ async function runLoopBody(options, excerptState, delivery) {
       cwd,
     };
     // Rendered at each send, because only the send knows what its conversation holds.
-    prompt = (delivered) => resultPrompt({ ...resultInput, delivery: delivered });
+    const renderResult = (delivered, { omitReport = false } = {}) =>
+      resultPrompt({ ...resultInput, delivery: delivered, omitReport });
+    prompt = (delivered) => renderResult(delivered);
     promptHoldsWorkerResult = isWorkerDispatch;
     promptHoldsReport =
       result.status === "ok" && result.report !== null && result.report !== undefined;
+    pendingResult = {
+      render: renderResult,
+      holdsWorkerResult: promptHoldsWorkerResult,
+      holdsPromptReport: promptHoldsReport,
+    };
     // The hash moves only after the result prompt carried the field or the unchanged read.
     issueTracker?.commit();
   }
@@ -902,8 +937,8 @@ async function runLoopBody(options, excerptState, delivery) {
  *
  * The checkpoint condition: `getWorkerCheckpoint` has a report, and returns null without one, and
  * its read succeeds. Under it, the rerun of a prompt that holds no worker result carries the
- * checkpoint. A first prompt already holds the instructions, so it is rerun only to add the
- * checkpoint. A first prompt to a session with no id, or with a carried mark, goes to a
+ * checkpoint. A full first prompt already holds the instructions, so it is rerun only to add the
+ * checkpoint. A short continuation prompt holds none, so its rerun sends the full first prompt. A first prompt to a session with no id, or with a carried mark, goes to a
  * conversation known to be new: it holds the checkpoint under the same condition, is otherwise the
  * instructions alone, and is never rerun as a replacement.
  *
@@ -918,6 +953,10 @@ async function runLoopBody(options, excerptState, delivery) {
  * call proves its text only when it completes in the same conversation, with a compaction check
  * that completed and found none. Any other outcome clears the record. The first prompt of a run
  * whose conversation holds the same instructions is `buildContinuation(taskChanged)`.
+ *
+ * `getFollowUps` returns the pending report follow-ups, and a prompt that lacks their rules gets
+ * them. `getPendingResult` returns the last result prompt, which a refreshed standalone prompt
+ * restates.
  * @param {object} options
  */
 function createOrchestratorAdapter({
@@ -937,6 +976,9 @@ function createOrchestratorAdapter({
   hasWorkerReport,
   getWorkerCheckpoint,
   getExcerptDir = () => null,
+  mode = null,
+  getFollowUps = () => ({}),
+  getPendingResult = () => null,
 }) {
   // A failed read costs the report and never the run.
   const workerCheckpoint = async () => {
@@ -949,7 +991,8 @@ function createOrchestratorAdapter({
     }
   };
   return {
-    async run(state, p, { holdsWorkerResult = false, holdsPromptReport = false, ...opts }) {
+    async run(state, p, options) {
+      let { holdsWorkerResult = false, holdsPromptReport = false, ...opts } = options;
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
@@ -1025,21 +1068,47 @@ function createOrchestratorAdapter({
       if (carriedReplaced || carriedCompacted) delivery.clear();
       // For a conversation known to be new, the first prompt is the replacement text.
       const knownNew = first && (carriedReplaced || !state.sessionId);
+      // A repair or a refusal states no result, so a refreshed conversation needs the pending one.
+      const answered = !first && typeof p === "string" ? getPendingResult() : null;
       // The text of one send with the rules it carries in full. Only a plain send to the held
       // conversation names a held rule.
-      const render = (plain = false) => {
+      // `checkpoint` is the one that this send adds. A restated result leaves out a report that it
+      // holds: after a context limit the latest report of any role, else the latest worker report.
+      const render = (plain = false, { checkpoint = null, trigger = null } = {}) => {
         const rules = [];
-        const text =
-          typeof p === "function"
-            ? p({
-                holds: plain ? delivery.holds : () => false,
-                carry: (rule) => rules.push(rule),
-              })
-            : p;
-        return { text, rules };
+        const rendering = {
+          holds: plain ? delivery.holds : () => false,
+          carry: (rule) => rules.push(rule),
+        };
+        if (typeof p === "function") return { text: p(rendering), rules, result: true };
+        const refreshed = !plain || (delivery.supported && delivery.held() === null);
+        if (answered === null || !refreshed) return { text: p, rules };
+        const omitReport =
+          answered.holdsPromptReport &&
+          checkpoint?.lastReport !== undefined &&
+          (trigger === "context-limit" || answered.holdsWorkerResult);
+        return { text: `${answered.render(rendering, { omitReport })}\n\n${p}`, rules };
       };
-      const wrapped = (wrap) => {
-        const { text, rules } = render();
+      // Appends each pending follow-up to a prompt that does not state it. A result prompt to the
+      // conversation that holds the rule needs nothing.
+      const withFollowUps = ({ text, rules = [], result = false }) => {
+        const carried = [...rules];
+        const notes = [];
+        for (const [role, followUp] of Object.entries(getFollowUps())) {
+          if (!followUp) continue;
+          const missing = followUpRules(followUp.fields, role, mode).filter(
+            (rule) => !text.includes(rule),
+          );
+          if (result && missing.every((rule) => delivery.holds(rule))) continue;
+          const note = followUpNote(role, followUp, missing);
+          if (note === "") continue;
+          notes.push(note);
+          carried.push(...missing);
+        }
+        return { text: [text, ...notes].join("\n\n"), rules: carried };
+      };
+      const wrapped = (wrap, added) => {
+        const { text, rules } = render(false, added);
         return { text: wrap(text), rules };
       };
       // True while a replaced conversation has not received its replacement text.
@@ -1049,7 +1118,8 @@ function createOrchestratorAdapter({
       const includesInstructions = (text) => text === instructions || text.startsWith(instructions);
       // The one place that reads the outcome of a call for the marks and the delivery record.
       // `invoke()` settles the byte sum. `plain` marks the prompt as it is, with no replacement text.
-      const send = async ({ text, rules = [] }, { plain = false, continuation = false } = {}) => {
+      const send = async (message, { plain = false, continuation = false } = {}) => {
+        const { text, rules } = withFollowUps({ ...message, result: plain && message.result });
         let returned = false;
         let response;
         try {
@@ -1095,8 +1165,10 @@ function createOrchestratorAdapter({
         return send(
           first
             ? { text: firstPrompt(checkpoint, "context-limit") }
-            : wrapped((text) =>
-                replacedConversationPrompt(instructions, text, checkpoint, "context-limit"),
+            : wrapped(
+                (text) =>
+                  replacedConversationPrompt(instructions, text, checkpoint, "context-limit"),
+                { checkpoint, trigger: "context-limit" },
               ),
         );
       };
@@ -1145,13 +1217,15 @@ function createOrchestratorAdapter({
             response = await sendWithRecovery(
               first
                 ? { text: firstPrompt(checkpoint, "conversation-replaced") }
-                : wrapped((text) =>
-                    replacedConversationPrompt(
-                      instructions,
-                      text,
-                      checkpoint,
-                      "conversation-replaced",
-                    ),
+                : wrapped(
+                    (text) =>
+                      replacedConversationPrompt(
+                        instructions,
+                        text,
+                        checkpoint,
+                        "conversation-replaced",
+                      ),
+                    { checkpoint, trigger: "conversation-replaced" },
                   ),
             );
           }

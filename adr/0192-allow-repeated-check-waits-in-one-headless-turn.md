@@ -6,7 +6,7 @@ partially-superseded
 
 Superseded by [ADR 0326: Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md): decisions 1 and 3 are replaced in part, only at a wait count of 1. The replaced parts are two statements of decision 1, that `headlessWaitCount` returns the most waits one turn can run and that all waits together fit in half the turn timeout, and the statement of decision 3 that the total bound covers every wait. The count formula, the rest of decisions 1 and 3, decisions 2 and 4 to 7, and the alternatives remain in force.
 
-Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced part is the placement in the prompt of the rules of decisions 2 to 6. Those rules go out in the wait envelope. Every other part stays in force.
+Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md). The replaced parts are the prompt placement of the rules of decisions 2 to 6, and the no-envelope-field sentence of decision 7. Most of those rules go out in the wait envelope. The moved-head stop and the later-turn choices stay in the first prompt. Every other part stays in force.
 
 ## Supersedes
 

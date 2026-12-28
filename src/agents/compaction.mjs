@@ -5,14 +5,14 @@ import { createInterface } from "node:readline";
 
 /**
  * Reads the JSON lines of a regular file from `startOffset`, passing each parsed object to `visit`.
- * Malformed lines are skipped. `visit` returns true to stop the scan. The file is never read into
+ * Malformed lines are skipped and passed to `onMalformed`. `visit` returns true to stop the scan. The file is never read into
  * one string. A non-regular file or a read error throws.
  * @param {string} path
- * @param {{ startOffset?: number }} options
+ * @param {{ startOffset?: number, onMalformed?: () => void }} options
  * @param {(record: object, context: { newOnly: boolean }) => boolean | Promise<boolean>} visit
  * @returns {Promise<boolean>} true when `visit` stopped the scan
  */
-export async function scanJsonLines(path, { startOffset = 0 } = {}, visit) {
+export async function scanJsonLines(path, { startOffset = 0, onMalformed } = {}, visit) {
   const info = await lstat(path);
   if (!info.isFile()) {
     throw new Error("the rollout path is not a regular file");
@@ -31,6 +31,7 @@ export async function scanJsonLines(path, { startOffset = 0 } = {}, visit) {
       try {
         record = JSON.parse(trimmed);
       } catch {
+        onMalformed?.();
         continue;
       }
       if (record === null || typeof record !== "object" || Array.isArray(record)) continue;
@@ -88,18 +89,30 @@ export async function findCodexRollout(codexHome, threadId) {
 }
 
 /**
- * Reads a Codex rollout for a compaction record of the current turn. Returns false when the file
- * is missing or unreadable, and true when a compaction record belongs to this turn.
+ * Reads a Codex rollout for a compaction record of the current turn. Returns true for one, false
+ * when the records of the turn are complete and hold none, and null when that is not proven: no
+ * file, no record of this turn, or a line that does not parse. A read error throws.
  * @param {{ path: string | null, turnStartedAt: number, startOffset: number }} options
  */
 export async function rolloutCompactedThisTurn({ path, turnStartedAt, startOffset }) {
-  if (path === null) return false;
-  return scanJsonLines(path, { startOffset }, (record, { newOnly }) => {
-    if (record.type !== "compacted") return false;
-    if (newOnly) return true;
-    const timestamp = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
-    return Number.isFinite(timestamp) && timestamp >= turnStartedAt;
-  });
+  if (path === null) return null;
+  let seen = false;
+  let malformed = false;
+  const onMalformed = () => {
+    malformed = true;
+  };
+  const compacted = await scanJsonLines(
+    path,
+    { startOffset, onMalformed },
+    (record, { newOnly }) => {
+      const timestamp = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
+      if (!newOnly && !(timestamp >= turnStartedAt)) return false;
+      seen = true;
+      return record.type === "compacted";
+    },
+  );
+  if (compacted) return true;
+  return seen && !malformed ? false : null;
 }
 
 /**
