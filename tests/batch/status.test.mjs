@@ -450,6 +450,8 @@ test.each([
 
 // Usefulness: compact status omits every task-text source but keeps taskSource and all other fields (issue 2725).
 test("compact status equals the full view except the named removals and bounded lists", () => {
+  const paths = (prefix) => Array.from({ length: 21 }, (_, index) => `${prefix}${index}.mjs`);
+  const source = { kind: "inline", time: "2026-01-01T00:00:00.000Z" };
   const full = {
     id: "b1",
     status: "completed",
@@ -466,11 +468,25 @@ test("compact status equals the full view except the named removals and bounded 
         taskText: "skipped taskText",
         taskOverride: "skipped override",
         text: "skipped text",
-        taskSource: { kind: "inline", time: "2026-01-01T00:00:00.000Z" },
+        taskSource: source,
+      },
+      {
+        issue: 4,
+        key: 4,
+        kind: "issue",
+        status: "skipped",
+        task: "second skipped task",
+        taskText: "second skipped taskText",
+        taskOverride: "second skipped override",
+        text: "second skipped text",
+        taskSource: { kind: "file", name: "second.md" },
       },
     ],
-    overlapGroups: [{ pulls: [11, 12], paths: ["a.mjs", "b.mjs"] }],
-    overlapIncomplete: [13],
+    overlapGroups: [
+      { pulls: [11, 12], paths: paths("group-a-") },
+      { pulls: [13, 14], paths: paths("group-b-") },
+    ],
+    overlapIncomplete: [13, 15],
     trialMergeNotRun: "no overlap group",
     trialMergeSkippedGroups: [
       { pulls: [14, 15], reason: "fewer than two succeeded loop pull requests" },
@@ -478,15 +494,28 @@ test("compact status equals the full view except the named removals and bounded 
     trialMergeGroups: [
       {
         pulls: [11, 12],
-        paths: ["a.mjs", "b.mjs"],
+        paths: paths("trial-a-"),
         allPulls: true,
         cleanupError: "leftover work tree",
         trialMerge: {
           merges: [
-            { pr: 11, head: "h1", conflicts: ["x.mjs", "y.mjs"] },
-            { pr: 12, head: "h2", conflicts: [] },
+            { pr: 11, head: "h1", conflicts: paths("conflict-a1-") },
+            { pr: 12, head: "h2", conflicts: paths("conflict-a2-") },
           ],
           tests: "failed",
+        },
+      },
+      {
+        pulls: [13, 14],
+        paths: paths("trial-b-"),
+        allPulls: false,
+        cleanupError: "leftover work tree 2",
+        trialMerge: {
+          merges: [
+            { pr: 13, head: "h3", conflicts: paths("conflict-b1-") },
+            { pr: 14, head: "h4", conflicts: paths("conflict-b2-") },
+          ],
+          tests: "passed",
         },
       },
     ],
@@ -498,9 +527,9 @@ test("compact status equals the full view except the named removals and bounded 
         taskText: "long set task",
         taskOverride: "long override task",
         text: "long free-text task",
-        taskSource: { kind: "inline", time: "2026-01-01T00:00:00.000Z" },
+        taskSource: source,
         needsCombinedValidation: true,
-        baseAdvanced: { from: "c", to: "b", overlappingPaths: ["p.mjs", "q.mjs"] },
+        baseAdvanced: { from: "c", to: "b", overlappingPaths: paths("overlap-a-") },
         partial: true,
         partialReasons: ["not-done"],
         transcript: "transcript.json",
@@ -529,7 +558,17 @@ test("compact status equals the full view except the named removals and bounded 
       {
         issue: 2,
         status: "succeeded",
+        task: "second rendered task",
+        taskText: "second set task",
+        taskOverride: "second override task",
+        text: "second free task",
         taskSource: { kind: "file", name: "task.md" },
+        needsCombinedValidation: true,
+        baseAdvanced: { from: "d", to: "c", overlappingPaths: paths("overlap-b-") },
+      },
+      {
+        issue: 3,
+        status: "succeeded",
         baseAdvanceError: "the compare read failed",
       },
     ],
@@ -543,28 +582,40 @@ test("compact status equals the full view except the named removals and bounded 
   void loops;
   void overlapGroups;
   void trialMergeGroups;
+  const first20 = (list) => list.slice(0, 20);
   const expected = {
     ...rest,
     settings: { loops: settings.loops, maxSteps: settings.maxSteps },
     skipped: full.skipped.map((entry) => ({ ...entry })),
-    overlapGroups: [{ ...full.overlapGroups[0], pathsTotal: 2 }],
-    trialMergeGroups: [
-      {
-        ...full.trialMergeGroups[0],
-        pathsTotal: 2,
-        trialMerge: {
-          ...full.trialMergeGroups[0].trialMerge,
-          merges: full.trialMergeGroups[0].trialMerge.merges.map((merge) => ({
-            ...merge,
-            conflictsTotal: merge.conflicts.length,
-          })),
-        },
+    overlapGroups: full.overlapGroups.map((group) => ({
+      ...group,
+      paths: first20(group.paths),
+      pathsTotal: group.paths.length,
+    })),
+    trialMergeGroups: full.trialMergeGroups.map((group) => ({
+      ...group,
+      paths: first20(group.paths),
+      pathsTotal: group.paths.length,
+      trialMerge: {
+        ...group.trialMerge,
+        merges: group.trialMerge.merges.map((merge) => ({
+          ...merge,
+          conflicts: first20(merge.conflicts),
+          conflictsTotal: merge.conflicts.length,
+        })),
       },
-    ],
+    })),
     loops: full.loops.map((entry) =>
       entry.baseAdvanced === undefined
         ? { ...entry }
-        : { ...entry, baseAdvanced: { ...entry.baseAdvanced, overlappingPathsTotal: 2 } },
+        : {
+            ...entry,
+            baseAdvanced: {
+              ...entry.baseAdvanced,
+              overlappingPaths: first20(entry.baseAdvanced.overlappingPaths),
+              overlappingPathsTotal: entry.baseAdvanced.overlappingPaths.length,
+            },
+          },
     ),
   };
   for (const entry of expected.skipped) {
@@ -585,7 +636,7 @@ test("compact status equals the full view except the named removals and bounded 
   expect(compact.loops[0].decision.evidence.task).toBe("decision evidence stays");
   expect(compact.loops[0].decision.step).toBe("Run resume now.");
   expect(compact.loops[0].decision.recommended).toBe("resume");
-  expect(compact.loops[1].baseAdvanceError).toBe("the compare read failed");
+  expect(compact.loops[2].baseAdvanceError).toBe("the compare read failed");
 });
 
 // Usefulness: all four compact path lists keep 20 entries and report the total at 20 and 21 entries (issue 2725).

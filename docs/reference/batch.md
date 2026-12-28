@@ -204,7 +204,7 @@ The claim option is `--keep-claim` by default, because the work tree, branch, an
 
 The replacement is stored in the loop checkpoint and in the frozen item list. A later launch and `batch resume` use it instead of the text frozen at start. A queued or waiting loop keeps its status and uses the new text when it launches. A running loop's child is stopped alone. The loop returns to the queue with the new text, its remaining step budget, and the uncommitted edits of the stopped turn. The other loops keep running.
 
-Only when the work tree holds uncommitted edits, the first worker turn of the next attempt states that it holds them. Those edits came from a turn under the replaced task. That turn tells the worker to check them against the new task before it builds on them. The relaunch takes the worker model and reviewer selection from the loop transcript. The checkpoint records `taskSource` with the source kind (`inline` or `file`), the file's base name for a file source, and the source time.
+Only with uncommitted work-tree edits, the next attempt's first worker turn states those edits are from a turn under the replaced task. Only with uncommitted work-tree edits, the next attempt's first worker turn tells the worker to check them against the new task before building on them. The relaunch takes the worker model and reviewer selection from the loop transcript. The checkpoint records `taskSource` with the source kind (`inline` or `file`), the file's base name for a file source, and the source time.
 
 `batch status` shows `taskSource`. `--full` shows `task` and `taskText` too.
 
