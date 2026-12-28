@@ -426,6 +426,10 @@ Role flags:
                                 timedOut: true with head null and no checks.
   --timeout <seconds>           wait-checks: bound on the wait. Defaults to 300. 0 is
                                 refused, because the wait must stay bounded.
+  --outcome-rules <mode:waits:all>
+                                wait-checks only: add outcomeRules, the orchestrator
+                                rules for the outcome, to the envelope. The headless
+                                prompt passes it as <gate|compare>:<waits>:<all|none>.
   --require-ci <pr>             finish only: refuse unless the PR head matches the
                                 reviewed commit, the reviewed tree is clean, the PR is
                                 not behind its base under a strict rule, has no merge

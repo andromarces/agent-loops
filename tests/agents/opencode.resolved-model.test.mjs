@@ -687,6 +687,8 @@ test("skips opencode session export with a warning and keeps the turn result whe
   expect(state.resolvedModel).toBeNull();
   expect(vi.mocked(exec)).toHaveBeenCalledTimes(1);
   expect(vi.mocked(logWarn)).toHaveBeenCalledWith(expect.stringContaining("session export"));
+  // A skipped export is no proof that the conversation was kept (issue #2720).
+  expect(state.compactionUnknown).toBe(true);
 });
 // Usefulness: a compaction message that the export records for this turn sets the compaction signal.
 test("opencode detects a compaction message created in this turn", async () => {

@@ -2025,3 +2025,258 @@ test.each(["worker", "reviewer"])(
     }
   },
 );
+
+// An orchestrator CLI with a compaction signal, so the runtime can prove what its conversation holds.
+const heldRoles = () => ({ ...gateRoles(), orchestrator: { kind: "claude", sessionId: null } });
+const DISPATCH_WORK = JSON.stringify({ action: "run_worker", prompt: "do the work" });
+const ABORT_REPLY = JSON.stringify({ action: "abort", reason: "stop" });
+const FULL_PROMPT_LEAD = "You are the orchestrator in an automated multi-agent coding loop.";
+const QUOTA_RULE_TEXT = "A quota stop ended this turn";
+const HELD_QUOTA_LINE =
+  /^- Apply the rule sent earlier in this conversation for each of these fields:.*\bquotaExhausted\b/m;
+const quotaStop = () => {
+  throw Object.assign(new Error("quota"), { quotaExhausted: true });
+};
+
+// Runs one headless loop in which each worker turn ends on a quota stop, so each result prompt
+// carries the same field.
+async function deliveryRun({ repo, roles, orchReplies, ...options }) {
+  const orch = scripted(orchReplies);
+  const work = scripted(Array(8).fill(quotaStop));
+  const result = await runLoop({
+    task: "Task 2720",
+    cwd: repo,
+    maxSteps: 5,
+    roles,
+    agents: { claude: orch, orch, work, rev: scripted([]) },
+    ...options,
+  });
+  return { result, prompts: orch.recorded.map((call) => call.prompt) };
+}
+
+async function inCleanRepo(body) {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    await body(repo);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+}
+
+// Usefulness: verifies #2720: the second result with a field names it in one line. Only a CLI whose
+// compaction signal proves that the conversation holds the rule gets that line.
+test.each([
+  ["a compaction signal", "claude", true],
+  ["no compaction signal", "orch", false],
+])("a repeated result field on a CLI with %s", async (_name, kind, held) => {
+  await inCleanRepo(async (repo) => {
+    const roles = { ...gateRoles(), orchestrator: { kind, sessionId: null } };
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      orchReplies: [DISPATCH_WORK, DISPATCH_WORK, ORCHESTRATOR_FINISH],
+    });
+
+    expect(prompts[1]).toContain(QUOTA_RULE_TEXT);
+    expect(prompts[1]).not.toMatch(HELD_QUOTA_LINE);
+    expect(prompts[2].includes(QUOTA_RULE_TEXT)).toBe(!held);
+    expect(HELD_QUOTA_LINE.test(prompts[2])).toBe(held);
+  });
+});
+
+// Usefulness: verifies #2720: a turn whose compaction check could not complete leaves no proof, so
+// the next result carries the full rule. A later checked turn proves that rule again.
+test("an unread compaction check brings the full rule again", async () => {
+  await inCleanRepo(async (repo) => {
+    const { prompts } = await deliveryRun({
+      repo,
+      roles: heldRoles(),
+      orchReplies: [
+        DISPATCH_WORK,
+        (state) => {
+          state.compactionUnknown = true;
+          return DISPATCH_WORK;
+        },
+        DISPATCH_WORK,
+        ORCHESTRATOR_FINISH,
+      ],
+    });
+
+    expect(prompts[2]).toContain(QUOTA_RULE_TEXT);
+    expect(prompts[2]).not.toMatch(HELD_QUOTA_LINE);
+    expect(prompts[3]).toMatch(HELD_QUOTA_LINE);
+  });
+});
+
+// Usefulness: verifies #2720: the rerun in a replaced conversation carries the full rule, and the
+// replacement conversation then holds it.
+test("a replaced orchestrator conversation receives the full rule again", async () => {
+  await inCleanRepo(async (repo) => {
+    const { prompts } = await deliveryRun({
+      repo,
+      roles: heldRoles(),
+      orchReplies: [
+        DISPATCH_WORK,
+        DISPATCH_WORK,
+        (state) => {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return ORCHESTRATOR_FINISH;
+        },
+        DISPATCH_WORK,
+        ORCHESTRATOR_FINISH,
+      ],
+    });
+
+    expect(prompts[2]).toMatch(HELD_QUOTA_LINE);
+    expect(prompts[3]).toContain(FULL_PROMPT_LEAD);
+    expect(prompts[3]).toContain(QUOTA_RULE_TEXT);
+    expect(prompts[3]).not.toMatch(HELD_QUOTA_LINE);
+    expect(prompts[4]).toMatch(HELD_QUOTA_LINE);
+  });
+});
+
+// Usefulness: verifies #2720: a continuation of a held conversation sends the current state, not the
+// first prompt. The delivered-rule state survives one continuation after another.
+test("a continued run sends a short prompt to a conversation that holds the instructions", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const replies = () => [DISPATCH_WORK, ORCHESTRATOR_FINISH];
+    await deliveryRun({ repo, roles, orchReplies: replies() });
+    const next = { repo, roles, continued: true };
+    const second = await deliveryRun({
+      ...next,
+      orchReplies: replies(),
+      earlierDelivered: roles.orchestrator.delivered,
+    });
+    const third = await deliveryRun({
+      ...next,
+      task: "Task 2720, with a new instruction",
+      maxSteps: 7,
+      orchReplies: replies(),
+      earlierDelivered: roles.orchestrator.delivered,
+    });
+
+    for (const { prompts } of [second, third]) {
+      expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
+      expect(prompts[0]).toContain("This run continues an earlier run");
+      expect(prompts[0]).toContain("Supported actions: run_worker, run_reviewer, finish, abort.");
+      expect(prompts[1]).toMatch(HELD_QUOTA_LINE);
+      expect(prompts[1]).not.toContain(QUOTA_RULE_TEXT);
+    }
+    expect(second.prompts[0]).toContain("maximum step budget of 5 steps");
+    expect(second.prompts[0]).not.toContain("Task 2720");
+    expect(third.prompts[0]).toContain("maximum step budget of 7 steps");
+    expect(third.prompts[0]).toContain("Task 2720, with a new instruction");
+  });
+});
+
+// Usefulness: verifies #2720: a continuation sends the full first prompt whenever the earlier run
+// cannot prove that this conversation holds the same instructions.
+test.each([
+  ["a transcript with no delivered state", { earlierDelivered: undefined }],
+  ["changed instructions", { requireAccept: true }],
+  ["another conversation", { sessionId: "other-session" }],
+])("a continued run with %s sends the full prompt", async (_name, change) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [ORCHESTRATOR_FINISH] });
+    const earlierDelivered = roles.orchestrator.delivered;
+    const { sessionId, ...options } = change;
+    if (sessionId) roles.orchestrator.sessionId = sessionId;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered,
+      orchReplies: [ABORT_REPLY],
+      ...options,
+    });
+
+    expect(prompts[0]).toContain(FULL_PROMPT_LEAD);
+  });
+});
+
+// Usefulness: verifies #2720: a continuation prompt holds no instructions, so a resume that lands in
+// another conversation reruns the turn in full. The replacement holds no earlier rule, also when it
+// reports the same session id.
+test("a continuation that the resume replaces is rerun with the full prompt", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH] });
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered: roles.orchestrator.delivered,
+      orchReplies: [
+        (state) => {
+          state.conversationReplaced = true;
+          return ABORT_REPLY;
+        },
+        DISPATCH_WORK,
+        ABORT_REPLY,
+      ],
+    });
+
+    expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
+    expect(prompts[1]).toContain(FULL_PROMPT_LEAD);
+    expect(prompts[2]).toContain(QUOTA_RULE_TEXT);
+  });
+});
+
+// Usefulness: verifies #2720: a compaction mark from the earlier run outranks its delivery record, so
+// the compacted conversation receives the full rule again.
+test("a restored compaction mark drops the delivered rules", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH] });
+    const earlierDelivered = roles.orchestrator.delivered;
+    roles.orchestrator.compactedInstructionsPending = true;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered,
+      orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH],
+    });
+
+    expect(prompts[1]).toContain(QUOTA_RULE_TEXT);
+  });
+});
+
+// Usefulness: verifies #2720: a turn that failed proves no delivery, so the next run sends the full
+// prompt and the full rule.
+test("a failed carrying turn leaves nothing delivered", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await expect(
+      deliveryRun({
+        repo,
+        roles,
+        orchReplies: [
+          DISPATCH_WORK,
+          () => {
+            throw new Error("orchestrator turn failed");
+          },
+        ],
+      }),
+    ).rejects.toThrow("orchestrator turn failed");
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered: roles.orchestrator.delivered,
+      orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH],
+    });
+
+    expect(prompts[0]).toContain(FULL_PROMPT_LEAD);
+    expect(prompts[1]).toContain(QUOTA_RULE_TEXT);
+  });
+});

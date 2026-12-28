@@ -635,3 +635,96 @@ test("wait-checks reports a transport failure that lasts to the bound as an erro
   expect(result.payload.error).toMatch(/dial tcp .*connect: operation timed out/);
   expect(result.payload).not.toHaveProperty("timedOut");
 }, 20000);
+
+const waitWith = (repo, gh, flag, ...extra) =>
+  executeRoleCommand(
+    parseRoleArgs([
+      "wait-checks",
+      "--cwd",
+      repo,
+      "--pr",
+      "42",
+      "--timeout",
+      "60",
+      "--outcome-rules",
+      flag,
+      ...extra,
+    ]),
+    { gh, ...fakeClock() },
+  );
+const rulesOf = (result) => result.payload.outcomeRules.join("\n");
+const FAILING = { status: 1, checks: [{ name: "ci", state: "FAILURE", bucket: "fail" }] };
+const UNREADABLE_RULES = {
+  rules: {
+    status: 1,
+    stdout: "",
+    stderr:
+      "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
+  },
+};
+
+// Usefulness: verifies #2720: each wait result that needs an action carries the rule of its own
+// outcome. The headless first prompt states none of them.
+test("wait-checks --outcome-rules carries the rules of the outcome it returns", async () => {
+  const repo = await newRunRepo();
+
+  const failing = await waitWith(repo, scriptedGh([FAILING]), "gate:3:all");
+  const timedOut = await waitWith(repo, scriptedGh([PENDING]), "gate:3:all");
+  const single = await waitWith(repo, scriptedGh([PENDING]), "gate:1:all");
+  const noChecks = await waitWith(
+    repo,
+    scriptedGh([NO_REQUIRED_CHECKS_READ], {
+      rules: { status: 0, stdout: pageStdout([{ type: "deletion" }]), stderr: "" },
+    }),
+    "gate:3:all",
+  );
+
+  expect(rulesOf(failing)).toContain("A failing required check is settled");
+  expect(rulesOf(failing)).toContain("known flaky test");
+  expect(rulesOf(failing)).not.toContain('"timedOut": true');
+  expect(rulesOf(timedOut)).toContain("up to 3 waits and 180 seconds in total");
+  expect(rulesOf(timedOut)).not.toContain("known flaky test");
+  expect(rulesOf(single)).toContain("Do not wait again in the same turn.");
+  expect(rulesOf(noChecks)).toContain('"noRequiredChecks": true');
+  expect(rulesOf(noChecks)).toContain("--all");
+  expect(rulesOf(noChecks)).toContain("--expect");
+});
+
+// Usefulness: verifies #2720: a refusal of a required-check source reaches the parent with the
+// all-checks recovery, and any other read error reaches it with none.
+test("wait-checks --outcome-rules separates a source refusal from another read error", async () => {
+  const repo = await newRunRepo();
+  const refused = () => scriptedGh([NO_REQUIRED_CHECKS_READ], UNREADABLE_RULES);
+
+  const gate = await waitWith(repo, refused(), "gate:1:all");
+  const unreadSource = await waitWith(repo, scriptedGh([PENDING], UNREADABLE_RULES), "gate:1:all");
+  const compare = await waitWith(repo, refused(), "compare:1:none");
+  const other = await waitWith(
+    repo,
+    scriptedGh([{ status: 1, checks: PENDING.checks, stderr: "could not read the checks" }]),
+    "gate:1:all",
+  );
+
+  for (const result of [gate, unreadSource, compare, other]) {
+    expect(result.payload.status).toBe("error");
+  }
+  expect(rulesOf(gate)).toContain("Run the --all command");
+  expect(rulesOf(unreadSource)).toContain("Run the --all command");
+  expect(rulesOf(compare)).toContain("Require a read of every check on the reviewed head");
+  expect(rulesOf(other)).toContain("unresolved read");
+  expect(rulesOf(other)).not.toContain("Run the --all command");
+});
+
+// Usefulness: verifies #2720: a flag value that names no prompt form is refused, and so is the flag
+// on another operation. No result silently drops its rules.
+test("wait-checks refuses an unknown or misplaced --outcome-rules value", async () => {
+  const repo = await newRunRepo();
+  expect(() =>
+    parseRoleArgs(["wait-checks", "--pr", "42", "--outcome-rules", "gate:0:all"]),
+  ).toThrow(/--outcome-rules/);
+  const misplaced = await executeRoleCommand(
+    parseRoleArgs(["finish", "--cwd", repo, "--outcome-rules", "gate:1:all"]),
+    {},
+  );
+  expect(misplaced.payload.error).toMatch(/--outcome-rules is only valid for wait-checks/);
+});

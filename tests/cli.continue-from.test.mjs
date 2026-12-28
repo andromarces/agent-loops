@@ -193,6 +193,29 @@ test("--continue-from resumes the earlier role sessions with a new budget", asyn
   });
 });
 
+// Usefulness: verifies #2720: the transcript file carries the delivered state and the pending report
+// follow-up into a continued run.
+test("--continue-from keeps the delivered rules and the pending report follow-up", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const args = [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "1"];
+    args.push("--transcript", transcriptPath);
+    const first = { codex: [], claude: [], agy: [] };
+    const noRecord = sessionAgents([work, work], first);
+    noRecord.claude = { run: async (state) => ((state.sessionId ??= "claude-session"), "none") };
+    await main(args, noRecord);
+
+    const second = { codex: [], claude: [], agy: [] };
+    await main([...args, "--continue-from", transcriptPath], sessionAgents([work, work], second));
+
+    expect(first.codex[1].prompt).toContain("gets one run_worker turn of the same role");
+    expect(second.codex[0].prompt).not.toContain("You are the orchestrator in");
+    expect(second.codex[1].prompt).toMatch(
+      /^- Apply the rule sent earlier in this conversation for each of these fields:.*\breport\b/m,
+    );
+  });
+});
+
 // Usefulness: verifies a pre-assigned worker session id is in the transcript, with its unconfirmed
 // mark, before the CLI runs. A parent killed during a first turn then leaves a record that
 // --continue-from resumes after the ownership check (#564). No other test reads the transcript

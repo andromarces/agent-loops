@@ -151,6 +151,7 @@ async function detectCodexCompaction(state, { env, latch, threadId, turnStartedA
     path = null;
   }
   if (path === null) {
+    state.compactionUnknown = true;
     warnRolloutReadFailure(latch);
     return;
   }
@@ -158,6 +159,7 @@ async function detectCodexCompaction(state, { env, latch, threadId, turnStartedA
     const compacted = await rolloutCompactedThisTurn({ path, turnStartedAt, startOffset });
     if (compacted) state.conversationCompacted = true;
   } catch {
+    state.compactionUnknown = true;
     warnRolloutReadFailure(latch);
   }
 }

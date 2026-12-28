@@ -1061,6 +1061,8 @@ test("codex logs one warning when the rollout path is not a readable file", asyn
     const warnings = warn.mock.calls.filter(([line]) => String(line).includes("rollout file"));
     expect(warnings).toHaveLength(1);
     expect(state.conversationCompacted).toBeUndefined();
+    // The failed check is not a proof that the conversation was kept (issue #2720).
+    expect(state.compactionUnknown).toBe(true);
   } finally {
     warn.mockRestore();
   }

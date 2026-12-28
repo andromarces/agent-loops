@@ -130,6 +130,21 @@ function childReportsFromEvents(events) {
 }
 
 /**
+ * The roles whose latest completed turn in the transcript returned a null report. The next result
+ * of such a role answers a report follow-up (issue #2720).
+ * @param {{ events?: object[] }} transcript
+ * @returns {string[]}
+ */
+export function nullReportRolesFromTranscript(transcript) {
+  const latest = new Map();
+  for (const event of Array.isArray(transcript?.events) ? transcript.events : []) {
+    if (event?.type !== "result" || event.result?.status !== "ok") continue;
+    if ("report" in event.result) latest.set(event.role, event.result.report);
+  }
+  return [...latest.keys()].filter((role) => !latest.get(role));
+}
+
+/**
  * Returns the latest parsed child report in the transcript, or null. The latest result event wins,
  * and role records order the reports of a transcript with no child result event (ADR 0255).
  * @param {{ events?: object[], roles?: object }} transcript

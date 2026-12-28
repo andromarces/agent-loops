@@ -283,6 +283,7 @@ async function loadContinuation({
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
       latestWorkerReportFromTranscript,
+      nullReportRolesFromTranscript,
       earlierWorkerNoShell,
       resolveIsolateRoles,
       resolveReportFormat,
@@ -442,6 +443,8 @@ async function loadContinuation({
       changes,
       earlierChildReport,
       earlierWorkerReport,
+      earlierDelivered: earlier.roles?.orchestrator?.delivered ?? null,
+      earlierNullReportRoles: nullReportRolesFromTranscript(earlier),
       earlierStartupFileGuard: loadedStartupFileGuard,
     };
   } catch (err) {
@@ -652,6 +655,8 @@ export async function main(
     let earlierPr = null;
     let earlierChildReport = null;
     let earlierWorkerReport = null;
+    let earlierDelivered = null;
+    let earlierNullReportRoles = [];
     let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
@@ -667,6 +672,7 @@ export async function main(
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox, earlierStartupFileGuard } = continuation);
       ({ earlierChildReport, earlierWorkerReport } = continuation);
+      ({ earlierDelivered, earlierNullReportRoles } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
@@ -773,6 +779,8 @@ export async function main(
           earlierPr,
           earlierChildReport,
           earlierWorkerReport,
+          earlierDelivered,
+          earlierNullReportRoles,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

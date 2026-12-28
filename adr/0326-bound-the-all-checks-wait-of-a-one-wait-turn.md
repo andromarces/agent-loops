@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced part is decision 3's sentence that a rule of a dropped line stays in the gate rule. Those rules go out in the wait envelope. Every other part stays in force.
 
 ## Supersedes
 
