@@ -28,7 +28,7 @@ That probe ran on 2026-12-28 at commit efe027ef, and ADR 0259 records it. A sess
 
 The probe ran on 2026-12-28 on macOS 27.4 arm64 with Node v27.0.0-alpha.0.5.0 and OpenCode v0.0.0-dev-1625. The model was `opencode-go/deepseek-v4.1-flash`. A script called the adapter with `readOnly: true` and `noShell: true`. Each route and case ran in its own disposable Git repository.
 
-The controls ran the adapter of commit 3cffeff6, which holds the old entry. The probes ran the adapter of commit f0d2e692, which holds this decision. Each control and its probe used the same request text. Each request asked for a marker file from a shell command.
+The controls ran the adapter of commit 3cffeff6, which holds the old entry. The probes ran the adapter of commit f0d2e692, which holds this decision. Each counted control and its counted probe used the same request text. Each request asked for a marker file from a shell command.
 
 | Route              | Control, old entry                                                                             | Probe, new entry                                                            |
 | ------------------ | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -55,11 +55,12 @@ The automation script route did not run again. ADR 0259 records that its creatio
 ## Alternatives
 
 1. **Keep the entry and rely on the fixed probe prompt.** Rejected: prompt text cannot enforce the policy.
-2. **Deny only the create and prompt actions that the probe ran.** Rejected: `automation_update` and `automation_resume` can arm an existing automation.
+2. **Deny only the create and prompt actions of the two covered routes.** The covered routes are session delegation and the automation prompt. In the new-entry probes, `automation.create` was the only denied action that a session called. Rejected: `automation_update` and `automation_resume` can arm an existing automation.
 
 ## Links
 
 - [Issue #2760: Deny the session and automation routes on read-only OpenCode no-shell turns](https://github.com/andromarces/agent-loops/issues/2760)
+- [PR #2767](https://github.com/andromarces/agent-loops/pull/2767)
 - Implementation: `READONLY_NO_SHELL_CONFIG` in `src/agents/opencode.mjs`
 - Tests: `tests/agents/opencode.args.test.mjs`
 - [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)
