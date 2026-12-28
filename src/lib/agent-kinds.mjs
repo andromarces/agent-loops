@@ -2,8 +2,9 @@
 // `src/lib` can read them without loading every adapter. A new adapter kind needs one entry here.
 // - `reportsResolvedModel`: the adapter output names the model the CLI resolved, so it sets
 //   `state.resolvedModel` and `--continue-from` can compare it (ADR 0026). The others report no model.
-// - `networkedReadOnly`: a read-only turn keeps shell network access, so a reviewer turn on the CLI
-//   can read the required checks with `gh pr checks`. A `codex` turn in a sandboxed mode
+// - `networkedReadOnly`: a read-only turn keeps shell network access. A reviewer turn on the CLI
+//   can read the required checks with `gh pr checks`. A headless orchestrator turn reads the live
+//   issue body and other GitHub facts itself. A `codex` turn in a sandboxed mode
 //   (`read-only` or `workspace-write`) has the network of its shell commands blocked. An unknown
 //   CLI is treated like a sandboxed one, because a wait it cannot perform costs a run.
 // - `waitsForChecks`: the CLI can also run `role wait-checks`. A `copilot` turn refuses that

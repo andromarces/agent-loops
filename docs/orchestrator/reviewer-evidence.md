@@ -7,7 +7,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 Name the guards and contracts that the change puts at risk. Do not
 restate the spec as the pass condition.
 
-The init task reaches each role once. Restate every operator decision made after
+The runtime records the session id that carried the init task. It does not detect a compaction under the same id, and it sends the task again on a new session or when the id differs. Restate every operator decision made after
 init in the next reviewer prompt, beside the worker prompt that carries it. State
 the decision as an approved change of the spec, with the guard or contract that it
 changes.

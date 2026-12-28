@@ -7,6 +7,13 @@ partially-superseded
 Partially superseded by [ADR 0377: Mask token values when a secret hides a URL host](0377-mask-token-values-when-a-secret-hides-a-url-host.md). The replaced part is the decision 2 sentence on `redactEnvSecrets` scope and results. The matching reason in alternative 1 is also replaced. Every other part stays in force.
 
 Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 3's rule that `privateRepoFileRule` renders in the full worker prompt. A `--worker-no-shell` worker prompt omits it because the rule directs `git` or `gh`. Every other part stays in force.
+Partially superseded by [ADR 0390: Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md). The replaced part is decision 3's clause that the private-repository file rule renders in the headless orchestrator prompt. Its consequence that the rule adds a constant there is also replaced. The rule stays in the full worker, reviewer, and audit reviewer prompts, and every other part stays in force.
+
+## Superseded by
+
+[ADR 0377: Mask token values when a secret hides a URL host](0377-mask-token-values-when-a-secret-hides-a-url-host.md) partially supersedes this ADR in part. The replaced part is the decision 2 sentence on `redactEnvSecrets` scope and results and the matching reason in alternative 1. Every other part stays in force.
+
+[ADR 0390: Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md) partially supersedes this ADR in part. The replaced part is decision 3's clause on the headless orchestrator prompt and the consequence that the rule adds a constant there. The rule stays in the full worker, reviewer, and audit reviewer prompts. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 
@@ -38,7 +45,7 @@ The exact-value rule of ADR 0017 matches the exact values of secret-named enviro
 
 - A temporary download token in a `raw.githubusercontent.com` URL is replaced before it reaches the named output forms. A child that already received the URL in its model response or session still holds what the provider recorded before the runtime redacts its output.
 - Every other secret that the shape rule does not match stays outside the exact-value rule of ADR 0017. The prompt rule lowers the chance that a child calls the contents API without a safe filter.
-- The rule adds one shared prompt constant to the full worker, reviewer, headless orchestrator, and audit reviewer prompts. The interactive parent instructions gain one sentence inside the size cap.
+- The rule adds one shared prompt constant to the full worker, reviewer, and audit reviewer prompts. The headless orchestrator clause is obsolete under [ADR 0390](0390-limit-what-the-headless-orchestrator-reads-itself.md). The interactive parent instructions gain one sentence inside the size cap.
 - Every URL that follows a `raw.githubusercontent.com` URL in the same unbroken run masks its token parameter too, including a join by a comma or by a JSON-escaped line break such as `\n`. An extra masked token does no harm, and a missed one leaks.
 
 ## Alternatives

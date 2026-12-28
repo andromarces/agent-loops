@@ -185,13 +185,231 @@ test("initialPrompt carries an unverified criterion into deferred", () => {
   );
 });
 
-// Usefulness: verifies the headless parent names the guards and contracts at risk
-// in a reviewer prompt and does not restate the spec as the pass condition,
-// matching the interactive reviewer-prompt rule (issue #228, issue #328).
+// Usefulness: verifies the headless prompt states the read limit in every mode and orchestrator CLI.
+test("initialPrompt states the read limit in every mode and orchestrator CLI", () => {
+  const variants = [
+    initialPrompt({ task: "T", maxSteps: 10 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "work-first" }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" }),
+    initialPrompt({ task: "T", maxSteps: 10, pr: 42, requireCi: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, compareHead: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only", compareHead: 42 }),
+    ...["claude", "codex", "agy", "opencode", "copilot", null].map((orchestratorKind) =>
+      initialPrompt({ task: "T", maxSteps: 10, orchestratorKind }),
+    ),
+  ];
+  for (const prompt of variants) {
+    expectRule(
+      prompt,
+      /you read only/i,
+      /issues/i,
+      /pull request metadata/i,
+      /commit messages/i,
+      /closing issue links/i,
+      /check status/i,
+      /results that the runtime sends you/i,
+    );
+    expectRule(prompt, /take every other fact/i, /child reports/i);
+    expectRule(prompt, /take one of these from them too/i, /shell cannot fetch/i);
+    expectRule(prompt, /the runtime sends the init task/i, /each child conversation/i);
+    expectRule(prompt, /child prompt holds only the decisions and facts that the task lacks/i);
+    expect(prompt).not.toContain("testRun");
+    expect(prompt).not.toContain("opening a log");
+    expect(prompt).not.toContain("recorded delivery");
+    expect(prompt).not.toContain("resumed turn");
+    expect(prompt).not.toContain("full turn");
+    expectRule(prompt, /read no source file/i, /diff/i, /test log/i, /child transcript/i);
+  }
+});
+
+// Usefulness: verifies no rendered headless orchestrator prompt asks it to read code or a diff.
+test("no headless orchestrator prompt variant asks the orchestrator to read a source file or a diff", () => {
+  const changed = { role: "worker", status: "ok", response: "done" };
+  const taskIssueChanged = { number: 1, repo: "github.com/owner/repo" };
+  const variants = [
+    initialPrompt({ task: "T", maxSteps: 10 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" }),
+    initialPrompt({ task: "T", maxSteps: 10, pr: 42, requireCi: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, compareHead: 42 }),
+    initialPrompt({ task: "T", maxSteps: 10, mode: "review-only", compareHead: 42 }),
+    ...["claude", "codex", "agy", "opencode", "copilot", null].map((orchestratorKind) =>
+      initialPrompt({
+        task: "T",
+        maxSteps: 10,
+        orchestratorKind,
+        requireCi: 42,
+        reviewerKind: "claude",
+      }),
+    ),
+    ...["claude", "codex", "agy", "opencode", "copilot", null].map((orchestratorKind) =>
+      resultPrompt({
+        result: changed,
+        stepsUsed: 1,
+        maxSteps: 3,
+        orchestratorKind,
+        taskIssueChanged,
+      }),
+    ),
+  ];
+  for (const prompt of variants) {
+    expect(prompt).not.toContain("git show <ref>:<path>");
+    expect(prompt).not.toContain("For a file of a private repository, read it");
+    expect(prompt).not.toContain(
+      "When you dispatch the reviewer, name the guards and contracts that the change puts at risk",
+    );
+    expect(prompt).not.toMatch(
+      /\byou\b[^.]{0,80}\bread(?!\s+(?:only|no)\b)[^.]{0,40}\b(?:source file|diff|test log|transcript)\b/i,
+    );
+  }
+});
+
+// Usefulness: verifies the taskIssueChanged rule matches what the orchestrator CLI can do.
+test("the taskIssueChanged rule matches what the orchestrator CLI can do", () => {
+  const changed = { role: "worker", status: "ok", response: "done" };
+  const taskIssueChanged = { number: 1, repo: "github.com/owner/repo" };
+  for (const orchestratorKind of ["claude", "agy", "opencode", "copilot"]) {
+    const prompt = resultPrompt({
+      result: changed,
+      stepsUsed: 1,
+      maxSteps: 3,
+      orchestratorKind,
+      taskIssueChanged,
+    });
+    expectRule(prompt, /taskIssueChanged/);
+    expectRule(prompt, /before the reviewer turn/i, /read the live issue body yourself/i);
+    expect(prompt, String(orchestratorKind)).not.toContain(
+      "dispatch a child to read the live issue body",
+    );
+    expect(prompt, String(orchestratorKind)).not.toContain(
+      "You cannot read the issue body yourself here",
+    );
+  }
+  for (const orchestratorKind of ["codex", null]) {
+    const prompt = resultPrompt({
+      result: changed,
+      stepsUsed: 1,
+      maxSteps: 3,
+      orchestratorKind,
+      taskIssueChanged,
+    });
+    expectRule(prompt, /taskIssueChanged/);
+    expectRule(
+      prompt,
+      /before the reviewer turn/i,
+      /get the current requirements from the live issue/i,
+    );
+    expectRule(
+      prompt,
+      /dispatch a child to read the live issue body/i,
+      /report the changed requirement/i,
+    );
+    expect(prompt, String(orchestratorKind)).not.toContain("read the live issue body yourself");
+    expect(prompt, String(orchestratorKind)).toContain(
+      "You cannot read the issue body yourself here",
+    );
+  }
+});
+
+// Usefulness: verifies the init task statement in each mode.
+test("initialPrompt states the init task statement in each mode", () => {
+  for (const mode of [null, "work-first", "review-first", "review-only"]) {
+    const prompt = initialPrompt({ task: "T", maxSteps: 10, mode });
+    expect(prompt).toContain(
+      "The runtime sends the init task to each child conversation. So a child prompt holds only the decisions and facts that the task lacks.",
+    );
+    expect(prompt, String(mode)).not.toContain("recorded delivery");
+    expect(prompt, String(mode)).not.toContain("A later turn in that conversation");
+    expect(prompt, String(mode)).not.toContain("A resumed turn carries only a delta");
+    expect(prompt, String(mode)).not.toContain("A full turn can resend");
+    expect(prompt, String(mode)).not.toContain("conversation lacks");
+  }
+});
+
+// Usefulness: verifies the parent compare line renders only when the runtime does not compare.
+test("no first prompt both requires and forbids a parent PR head compare", () => {
+  const kinds = [null, "claude", "codex", "copilot"];
+  const modes = [null, "work-first", "review-first", "review-only"];
+  const gates = [
+    {},
+    { continued: true },
+    { continued: true, gateRestored: true },
+    { requireCi: 42, reviewerKind: "claude" },
+    { compareHead: 42 },
+    { pr: 42, requireCi: 42, reviewerKind: "claude" },
+    { continued: true, requireCi: 42, reviewerKind: "claude" },
+    { pr: 42 },
+    { declaredPrRule: true },
+  ];
+  const compareLine =
+    "- Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.";
+  for (const mode of modes) {
+    for (const orchestratorKind of kinds) {
+      for (const gate of gates) {
+        const prompt = initialPrompt({
+          task: "T",
+          maxSteps: 10,
+          mode,
+          orchestratorKind,
+          ...gate,
+        });
+        const label = JSON.stringify({ mode, orchestratorKind, gate });
+        const runtimeCompares = gate.requireCi != null || gate.compareHead != null;
+        const hasLine = prompt.split("\n").includes(compareLine);
+        expect(hasLine, label).toBe(!runtimeCompares);
+        expect(prompt, label).not.toContain("unless this prompt or a result");
+        if (runtimeCompares) {
+          expect(prompt, label).toContain("You do not compare the PR head.");
+        } else {
+          expect(prompt, label).not.toContain("You do not compare the PR head.");
+        }
+      }
+    }
+  }
+});
+
+// Usefulness: verifies a reviewer-wait prompt tells the reviewer to read and report required checks.
+test("a reviewer-wait prompt tells the reviewer to read and report required checks", () => {
+  for (const orchestratorKind of ["codex", "copilot"]) {
+    const prompt = initialPrompt({
+      task: "T",
+      maxSteps: 10,
+      requireCi: 42,
+      orchestratorKind,
+      reviewerKind: "claude",
+    });
+    expectRule(
+      prompt,
+      /before you dispatch the reviewer on a new pr head/i,
+      /tell the reviewer to read and report the required checks/i,
+    );
+    expect(prompt).not.toContain("name the required checks in the reviewer prompt");
+    expect(prompt).not.toContain("That turn reads and reports them");
+  }
+});
+
+// Usefulness: verifies follow-up prompts do not repeat the read limit.
+test("follow-up orchestrator prompts do not repeat the read limit", () => {
+  const prompts = [
+    resultPrompt({
+      result: { role: "worker", status: "ok", response: "done" },
+      stepsUsed: 1,
+      maxSteps: 3,
+    }),
+    repairPrompt("bad action"),
+    refusalPrompt("finish refused"),
+    planModeRetryPrompt("aborted on plan mode"),
+  ];
+  for (const prompt of prompts) {
+    expect(prompt).not.toContain("You read only issues");
+    expect(prompt).not.toContain("You read no source file");
+  }
+});
+
+// Usefulness: verifies the headless parent tells the reviewer to find guards and trace inputs.
 test("initialPrompt states the reviewer-prompt guard and contract rule", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   expect(prompt).toContain(
-    "When you dispatch the reviewer, name the guards and contracts that the change puts at risk. The reviewer then traces each changed input through them.",
+    "When you dispatch the reviewer, tell the reviewer to find the guards and contracts that the change puts at risk. Tell the reviewer to trace each changed input through them.",
   );
   // The negation stays with the action, so "restate" cannot stand in for "do not
   // restate".
@@ -1292,14 +1510,17 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(deps(prompt)).toContain("Never tell a worker to link or junction");
   }
 
-  // Sparse checkout: review-only states the paths in the reviewer prompt.
+  // Sparse checkout: the child finds the excluded paths in each mode.
   const sparse = (text) => between(text, "A linked work tree with", "Map the report fields");
-  expect(sparse(reviewOnly)).toContain("state the affected paths in the reviewer prompt");
-  expect(sparse(reviewOnly)).toContain("the reviewer does not report them as deleted");
-  expect(sparse(reviewOnly)).not.toContain("state the affected paths in the worker prompt");
+  expect(sparse(reviewOnly)).toContain(
+    "tell the reviewer to find the excluded paths, so the reviewer does not report them as deleted",
+  );
+  expect(sparse(reviewOnly)).not.toContain("state the affected paths");
   for (const prompt of others) {
-    expect(sparse(prompt)).toContain("state the affected paths in the worker prompt");
-    expect(sparse(prompt)).toContain("the worker does not restore them");
+    expect(sparse(prompt)).toContain(
+      "tell the worker to find the excluded paths, so the worker does not restore them",
+    );
+    expect(sparse(prompt)).not.toContain("state the affected paths");
   }
 
   // Deferred carry-forward: review-only carries reviewer items forward with no worker-done clause.
@@ -3259,9 +3480,14 @@ test("initialPrompt delegates the named-refspec push rule to the worker prompt",
   );
   expect(prompt).toContain("The worker prompt carries the named-refspec push rule.");
   expect(prompt).not.toContain("matching push-default warning");
+  expect(prompt).toContain("Otherwise tell the worker to find it.");
+  expect(prompt).toContain("The worker prompt carries the named-refspec push rule.");
   expect(prompt).not.toContain("git push");
   expect(prompt).not.toContain("push.default=matching");
   const worker = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(worker).toContain(
+    "For PR work, the dispatcher names the PR branch or tells you to find it.",
+  );
   expect(worker).toContain(
     "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
   );

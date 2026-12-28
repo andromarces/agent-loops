@@ -310,7 +310,7 @@ ${reportRules}`);
       : [
           `- ${ownNodeModulesRule}`,
           `- ${probeCopyRule("work tree", { platform })}`,
-          "- For PR work, the dispatcher names the PR branch. Commit your change on that\n  branch and push it, so the reviewer sees a committed head and the PR head\n  matches that commit. A task is PR work when its change is delivered on a pull\n  request.",
+          "- For PR work, the dispatcher names the PR branch or tells you to find it. Commit your change on that\n  branch and push it, so the reviewer sees a committed head and the PR head\n  matches that commit. A task is PR work when its change is delivered on a pull\n  request.",
         ]),
     ...prTurnRules(slotOptions, bodyEdit, workerNoShell).map((rule) => `- ${rule}`),
     ...(workerNoShell
