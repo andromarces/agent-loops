@@ -2241,11 +2241,11 @@ test("the instructions and the headless prompt share the tool-cache open rule", 
   }
 });
 
-// Usefulness: verifies the interactive instructions and the headless prompt state the same
-// repeated-reject rule, so a parent in either path restates the blocker bar or asks the maintainer
-// after two rejects of one finding class, and never narrows the bar for a guard or a normal-use
-// regression (issue #1194). The core file is read alone for the first-reject paragraph, so the
-// work-first and review-first condition heads the bound rule in that copy (issue #2544).
+// Usefulness: verifies the interactive instructions and headless prompt share the repeated-reject
+// rule and its ceiling (issues #1194, #2712). A parent in either path restates the blocker bar or
+// asks the maintainer after two rejects of one class. It never narrows the bar for a guard or a
+// normal-use regression. The core file is read alone, so the work-first and review-first condition
+// heads the bound rule there (issue #2544).
 test("the instructions and the headless prompt share the repeated-reject rule", async () => {
   const { instructions, prompt } = await readParentTexts();
   for (const [name, text] of Object.entries({ instructions, prompt })) {
@@ -2264,6 +2264,12 @@ test("the instructions and the headless prompt share the repeated-reject rule", 
   expect(core.split(/\r?\n\r?\n/)).toContain(
     `The rest of this paragraph applies to work-first and review-first only. ${rule}`,
   );
+  const ceiling =
+    "Except for those four items, the bound is never wider than the task, its acceptance, and its constraints. When a finding needs a wider bound, record it in deferred, or ask the maintainer. Before you state a bound or change a rule of the task, compare the text with the task.";
+  expect(prompt.replaceAll("`", "")).toContain(ceiling);
+  const paragraphs = core.split(/\r?\n\r?\n/);
+  const boundParagraph = `The rest of this paragraph applies to work-first and review-first only. ${rule}`;
+  expect(paragraphs[paragraphs.indexOf(boundParagraph) + 1]).toBe(ceiling);
 });
 
 // Usefulness: verifies the reviewer rule and both parent copies state the same classification bar.
