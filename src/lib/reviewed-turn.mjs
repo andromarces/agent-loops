@@ -2,6 +2,9 @@
 // record per session, outside the transcript and the run state. The role holds `reviewedMark`,
 // which binds that record to the last reviewer turn of the loaded state or transcript.
 
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { canonicalPath, firstAncestorMatch } from "./canonical-path.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { sha256 } from "./hash.mjs";
 import { logWarn } from "./log.mjs";
@@ -25,6 +28,15 @@ function parsed(text) {
 const warn = (action, err) =>
   logWarn(`reviewer: reviewed record ${action} failed: ${redactAndClean(readableErrorText(err))}`);
 
+// The nearest directory at or above the real path of `cwd` with a `.git` entry, else `cwd`.
+const markedRoot = async (cwd) =>
+  (await firstAncestorMatch(await canonicalPath(cwd), (dir) =>
+    lstat(join(dir, ".git")).then(
+      () => dir,
+      () => undefined,
+    ),
+  )) ?? cwd;
+
 /**
  * Tracks one reviewer turn of `role` in `cwd`. Call it before the turn sends a prompt. `compare`
  * runs before the CLI starts, `complete` runs after an ok turn, and `discard` after any other end.
@@ -45,10 +57,10 @@ export function createReviewedTurn(role, cwd) {
   let kept = false;
   let removed = false;
   let rootRead;
-  // The work tree that a record must stay outside of. Outside a repository, `cwd` stands for it.
-  // One root read serves the guard and the compare. The compared state holds the root after that.
+  // The work tree that a record must stay outside of. One root read serves the guard and the
+  // compare. The compared state holds the root after that. A failed read leaves the `.git` entries.
   const topLevel = () => (rootRead ??= workTreeRoot(cwd).catch(() => null));
-  const root = async () => current?.root ?? (await topLevel()) ?? cwd;
+  const root = async () => current?.root ?? (await topLevel()) ?? (await markedRoot(cwd));
 
   // Only the session that the turn started with can hold a record.
   const discard = async () => {

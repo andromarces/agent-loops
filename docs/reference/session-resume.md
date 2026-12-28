@@ -217,7 +217,7 @@ The reviewer reads the listed files again, and each assessed file that its sessi
 
 ### The reviewed record
 
-The baseline sits in `<tmpdir>/agent-loops/session-records/reviewed-<key>.json`, one file for each CLI and session id. `AGENT_LOOP_SESSION_RECORDS_ROOT` moves that directory. The transcript and the run state hold only `reviewedMark`, which names the record by its digest. The runtime reads and writes no record inside the work tree or through a symbolic link. No age prunes the files.
+The baseline sits in `<tmpdir>/agent-loops/session-records/reviewed-<key>.json`, one file for each CLI and session id. `AGENT_LOOP_SESSION_RECORDS_ROOT` moves that directory. The transcript and the run state hold only `reviewedMark`, which names the record by its digest. The runtime reads, writes, and removes no record inside the work tree, and follows no symbolic link. When the Git root read fails, that tree is the nearest directory with a `.git` entry from the real `--cwd` upward, else `--cwd`. No age prunes the files.
 
 A turn with an empty list keeps the record. Each other turn removes it before the CLI starts. A turn that records nothing removes it too. A failed removal empties the file. An older transcript can still match, when the session last reviewed the same content.
 

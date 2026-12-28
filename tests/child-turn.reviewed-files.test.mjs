@@ -1,5 +1,16 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, open, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
@@ -136,7 +147,77 @@ test("a resumed turn names an uncommitted edit on an earlier uncommitted state",
   expect(await listedAfter(reviewer)).toContain(NONE);
 });
 
-// Usefulness: requirement #2722 record writes: an unchanged state writes and deletes nothing, and a changed one drops the record before the turn.
+// A reviewer with one completed turn in `repo`, so a later turn has a session and can remove its record.
+async function reviewedRepo() {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  return { repo, reviewer };
+}
+
+// A broken config fails each Git read, the work tree root read included.
+const breakGit = (repo) => writeFile(join(repo, ".git", "config"), "[broken\n", { flag: "a" });
+
+async function subdirectory(tree) {
+  await mkdir(join(tree, "sub"));
+  return { tree, cwd: join(tree, "sub") };
+}
+
+// Usefulness: requirement #2722 record location: with no Git root, the guard still covers the whole work tree.
+test.each([
+  ["a subdirectory", (repo) => subdirectory(repo)],
+  [
+    "a subdirectory of a linked work tree",
+    async (repo) => {
+      const tree = `${repo}-linked`;
+      dirs.push(tree);
+      await execa("git", ["worktree", "add", "-q", "--detach", tree], { cwd: repo });
+      return subdirectory(tree);
+    },
+  ],
+  [
+    "a link to a subdirectory",
+    async (repo, ctx) => {
+      const { tree, cwd } = await subdirectory(repo);
+      const link = `${repo}-link`;
+      dirs.push(link);
+      await symlinkOrSkip(ctx, cwd, link, process.platform === "win32" ? "junction" : "dir");
+      return { tree, cwd: link };
+    },
+  ],
+  [
+    "a directory with no `.git` entry",
+    async () => {
+      const tree = await mkdtemp(join(tmpdir(), "no-git-"));
+      dirs.push(tree);
+      return { tree, cwd: tree };
+    },
+  ],
+])("a failed Git read keeps an in-tree record when --cwd is %s", async (_name, setUp, ctx) => {
+  const { repo, reviewer } = await reviewedRepo();
+  const { tree, cwd } = await setUp(repo, ctx);
+  process.env.AGENT_LOOP_SESSION_RECORDS_ROOT = join(tree, "records");
+  await mkdir(dirname(record()), { recursive: true });
+  await writeFile(record(), "kept");
+  await breakGit(repo);
+
+  await expect(reviewer.turn({ cwd })).rejects.toThrow();
+
+  expect(await readFile(record(), "utf8")).toBe("kept");
+});
+
+// Usefulness: requirement #2722 record removal: with no Git root, a record outside the work tree is still removed.
+test("a failed Git read still removes a record outside the work tree", async () => {
+  const { repo, reviewer } = await reviewedRepo();
+  const { cwd } = await subdirectory(repo);
+  await breakGit(repo);
+
+  await expect(reviewer.turn({ cwd })).rejects.toThrow();
+
+  expect(held()).toBe(false);
+});
+
+// Usefulness: requirement #2722 staged entry: a stage and an unstage: an unchanged state writes and deletes nothing, and a changed one drops the record before the turn.
 test("an unchanged state causes no record write, and a changed one drops the record first", async () => {
   const repo = await committedRepo();
   const reviewer = reviewerOn(repo);
