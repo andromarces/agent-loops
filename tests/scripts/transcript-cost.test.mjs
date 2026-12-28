@@ -7,6 +7,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { buildReport, parseLog, readInputs, run } from "../../scripts/transcript-cost.mjs";
+import {
+  action,
+  at,
+  claude,
+  codex,
+  counters,
+  gate,
+  headless,
+  invocation,
+  logLines,
+  meta,
+  model,
+  opaque,
+  report,
+  result,
+  source,
+} from "./transcript-cost-fixtures.mjs";
 
 const script = fileURLToPath(new URL("../../scripts/transcript-cost.mjs", import.meta.url));
 
@@ -17,115 +34,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
-
-const at = (seconds) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000).toISOString();
-
-const counters = ({ input = 0, read = 0, w5 = 0, w1 = 0, output = 0 }) => ({
-  inputTokens: input,
-  cacheReadInputTokens: read,
-  cacheCreationInputTokens: w5 + w1,
-  cacheCreationEphemeral5mInputTokens: w5,
-  cacheCreationEphemeral1hInputTokens: w1,
-  outputTokens: output,
-});
-
-/** A Claude usage object: the per-turn main loop, and the running per-model totals of the session. */
-const claude = (turn, total = turn, model = "claude-sonnet-5-6") => ({
-  mainLoop: {
-    input_tokens: turn.input ?? 0,
-    cache_read_input_tokens: turn.read ?? 0,
-    cache_creation_input_tokens: (turn.w5 ?? 0) + (turn.w1 ?? 0),
-    cache_creation: {
-      ephemeral_5m_input_tokens: turn.w5 ?? 0,
-      ephemeral_1h_input_tokens: turn.w1 ?? 0,
-    },
-    output_tokens: turn.output ?? 0,
-    speed: "standard",
-    inference_geo: "global",
-  },
-  models: { [model]: counters(total) },
-});
-
-/** A Codex usage object: running totals of the thread. */
-const codex = (input, cached, output, written = 0) => ({
-  mainLoop: {
-    input_tokens: input,
-    cached_input_tokens: cached,
-    cache_write_input_tokens: written,
-    output_tokens: output,
-    reasoning_output_tokens: 1,
-  },
-});
-
-const invocation = (role, step, seconds, usage, extra = {}) => ({
-  type: "invocation",
-  role,
-  status: "ok",
-  stepsUsed: step,
-  promptBytes: 100,
-  contextTokens: null,
-  ...(usage ? { usage } : {}),
-  at: at(seconds),
-  ...extra,
-});
-
-const action = (name, step, seconds) => ({
-  type: "action",
-  action: { action: name },
-  stepsUsed: step,
-  at: at(seconds),
-});
-
-const result = (role, step, seconds, fields = {}) => ({
-  type: "result",
-  role,
-  stepsUsed: step,
-  result: { role, status: "ok", report: { conclusion: "c" }, ...fields },
-  at: at(seconds),
-});
-
-const gate = (seconds) => ({ type: "gate", at: at(seconds) });
-
-const ROLES = {
-  orchestrator: { kind: "claude", model: "claude-opus-5-6", effort: "high", sessionId: null },
-  worker: { kind: "claude", model: "claude-sonnet-5-6", effort: "high", sessionId: null },
-  reviewer: { kind: "codex", model: "gpt-6.2-sol", effort: "high", sessionId: null },
-};
-
-const headless = (events, extra = {}) => ({
-  task: "t",
-  cwd: "/c",
-  options: {},
-  roles: structuredClone(ROLES),
-  events,
-  exitCode: 0,
-  error: null,
-  ...extra,
-});
-
-/** A source as `readInputs` returns it, for an in-memory transcript. */
-const source = (data, meta = null, ordinal = 1) => ({
-  ordinal,
-  kind: Array.isArray(data) ? "jsonl" : "headless",
-  data,
-  meta,
-});
-
-const meta = (issue, attempts = 1, key = String(issue)) => ({
-  batch: "b1",
-  key,
-  issue,
-  repo: "repo-one",
-  attempts,
-});
-
-const report = (sources, log = []) => buildReport({ sources, log });
-
-const logLines = (...records) =>
-  parseLog(records.map((record) => JSON.stringify(record)).join("\n"));
-
-/** The loop totals of one model. */
-const model = (built, name) => built.consumption.loops.byModel[name];
 
 /** One finished run: worker, reviewer accept, finish. */
 const finishedRun = (offset = 0) =>
@@ -204,6 +112,7 @@ describe("Claude usage", () => {
       partial: true,
       known: 0,
       total: 1,
+      omitted: 2,
     });
   });
 });
@@ -249,7 +158,13 @@ describe("Codex usage", () => {
     const built = report([source(events)]);
     expect(model(built, "gpt-6.2-sol")).toBeUndefined();
     const unknownModel = model(built, "unknown").tokens;
-    expect(unknownModel.input).toEqual({ sum: 200, partial: true, known: 1, total: 2 });
+    expect(unknownModel.input).toEqual({
+      sum: 200,
+      partial: true,
+      known: 1,
+      total: 2,
+      omitted: 2,
+    });
     expect(built.coverage.missingBaselines).toBe(1);
   });
 });
@@ -296,13 +211,13 @@ describe("unknown values", () => {
         ),
       ),
     ]);
-    const open = model(built, "opencode/some-free");
+    const open = model(built, opaque("opencode/some-free"));
     expect(open.tokens.output).toEqual({ sum: 8, partial: true, known: 0, total: 1 });
     expect(open.tokens.cacheWriteUnknown).toMatchObject({ sum: 2 });
     expect(open.costUsd).toBe("unavailable");
     expect(open.tokens.weightedInput).toBe("unavailable");
     expect(model(built, "auto").tokens.input).toBe("unavailable");
-    expect(built.unpricedModels).toEqual(["auto", "opencode/some-free"]);
+    expect(built.unpricedModels).toEqual(["auto", opaque("opencode/some-free")]);
   });
 });
 
@@ -312,7 +227,7 @@ describe("model names and empty runs", () => {
   test("groups a model id that names a built-in object property", () => {
     const usage = claude({ input: 2 }, undefined, "constructor");
     const built = report([source(headless([invocation("worker", 1, 1, usage)]))]);
-    expect(model(built, "constructor").tokens.input).toBe(2);
+    expect(model(built, opaque("constructor")).tokens.input).toBe(2);
   });
 
   // Criterion "keep attempts separate without a recorded identity": two runs ended before any turn.
@@ -565,7 +480,7 @@ describe("routing", () => {
       ),
       log,
     );
-    expect(built.routing.switchesByCause).toEqual({
+    expect(built.routing.switchesByCause.worker).toEqual({
       availability: 1,
       "timeout-promotion": 0,
       stall: 1,
@@ -582,6 +497,7 @@ describe("routing", () => {
     const first = built.loops.find((loop) => loop.issue === 1);
     expect(first.switches).toEqual([
       {
+        role: "worker",
         cause: "availability",
         trigger: "quota",
         toCli: "claude",
@@ -618,13 +534,13 @@ describe("routing", () => {
     );
     const built = report([source(runWith(0, {}, "claude-opus-5-6"), meta(1))], log);
     expect(built.loops[0].switches[0]).toMatchObject({
-      cause: "timeout-promotion",
+      cause: "unknown",
       toModel: "claude-opus-5-6",
     });
     const { run } = built.loops[0];
     expect(built.coverage.logConflicts).toEqual([
       { run, field: "model" },
-      { run, field: "toModel" },
+      { run, field: "switch" },
     ]);
   });
 });
@@ -743,6 +659,7 @@ describe("experiment log", () => {
           cli: "claude",
           window: "weekly",
           unit: "percent",
+          reading: "used",
           before: 10,
           after: 14,
         },
@@ -754,7 +671,15 @@ describe("experiment log", () => {
     expect(built.coverage.parentTotals).toBe("complete");
     expect(built.coverage.prepTotals).toBe("recorded");
     expect(built.allowance).toEqual([
-      { cli: "claude", window: "weekly", unit: "percent", before: 10, after: 14, used: 4 },
+      {
+        cli: "claude",
+        window: "weekly",
+        unit: "percent",
+        reading: "used",
+        before: 10,
+        after: 14,
+        change: 4,
+      },
     ]);
     expect(built.totals.issuesCompleted).toBe(1);
     // With no record, the parent and preparation costs are unknown, never zero.

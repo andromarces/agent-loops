@@ -2,16 +2,22 @@
 // only and writes aggregates to stdout. docs/reference/transcript-cost.md holds the definitions.
 import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { transcriptAbortFromData, transcriptExitFromData } from "../src/batch/steps.mjs";
 import { modelComparisonKey } from "../src/lib/agent-kinds.mjs";
 import { ROLE_KINDS } from "../src/lib/args.mjs";
 import { isEntryPoint } from "../src/lib/entrypoint.mjs";
+import { applyResult } from "../src/lib/gate.mjs";
 import { sha256 } from "../src/lib/hash.mjs";
 import { isJsonObject, tryParseJson } from "../src/lib/json.mjs";
-import { redactAndClean } from "../src/lib/redact.mjs";
+import {
+  latestWorkerNoRouteFromData,
+  latestWorkerRateLimitedFromData,
+  latestWorkerRefusedModelFromData,
+  reviewerRefusalFromData,
+} from "../src/lib/refusal.mjs";
 
 export const RATES_DATE = "2026-12-28";
 
@@ -61,13 +67,17 @@ const RATES = {
   "deepseek-v4-pro": deepseekRate([0.66, 0.022, 1.98], [1.32, 0.044, 3.96]),
 };
 
-/** The rate of a model id, after the two documented alias steps only. */
+/** A model id after the two documented alias steps only. */
+const baseModel = (model) =>
+  model.replace(/\[1m\]$/, "").replace(/^(anthropic|openai|deepseek)\//, "");
+
 function rateOf(model) {
-  const id = model.replace(/\[1m\]$/, "").replace(/^(anthropic|openai|deepseek)\//, "");
+  const id = baseModel(model);
   return Object.hasOwn(RATES, id) ? RATES[id] : null;
 }
 
 const CLIS = ["claude", "codex", "agy", "opencode", "copilot", "muse"];
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const COMPACTION_CLIS = new Set(["claude", "codex", "opencode"]);
 const TOKEN_FIELDS = [
   "input",
@@ -77,8 +87,18 @@ const TOKEN_FIELDS = [
   "cacheWriteUnknown",
   "output",
 ];
+const CHILD_ROLES = ["worker", "reviewer"];
 const CAUSES = ["availability", "timeout-promotion", "stall", "unknown"];
-const TRIGGERS = ["quota", "worker-timeouts", "no-change-turns", "confirmed-blocker", "unknown"];
+const TRIGGERS = [
+  "quota",
+  "worker-timeouts",
+  "no-change-turns",
+  "confirmed-blocker",
+  "provider-safety",
+  "refused-model",
+  "no-route",
+  "unknown",
+];
 const REASONS = [
   "simple-criteria-met",
   "uncertainty",
@@ -90,28 +110,33 @@ const REASONS = [
   "other",
 ];
 
-// The output is an allowlist. A model or effort value that does not look like one prints as "other".
-const MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._#:[\]-]*(\/[A-Za-z0-9._#:[\]-]+){0,2}$/;
-const SECRET_SHAPE = /^(sk|ghp|gho|ghs|ghu|github_pat|xox[a-z])[-_]/i;
+// The only model ids that print as written: the rate table, the public aliases, and the public ids
+// that the repository docs name. Every other id prints as an opaque label.
+const PUBLIC_MODELS = new Set([
+  ...Object.keys(RATES),
+  "auto",
+  "fable",
+  "opus",
+  "sonnet",
+  "haiku",
+  "gemini-3.8-flash-low",
+  "opencode-go/claude-haiku-5-5",
+  "opencode-go/deepseek-v4.1-flash",
+  "opencode-go/glm-5.3-flash",
+  "opencode-go/gpt-5.6-luna",
+  "opencode-go/subq-savant-1.4-free",
+]);
 
-function safeModel(value) {
+function modelLabel(value) {
   if (value === null || value === undefined) return "unknown";
-  if (
-    typeof value !== "string" ||
-    value.length > 80 ||
-    !MODEL_SHAPE.test(value) ||
-    /^[A-Za-z]:\//.test(value) ||
-    SECRET_SHAPE.test(value) ||
-    redactAndClean(value) !== value
-  ) {
-    return "other";
-  }
-  return value;
+  const id = String(value);
+  return PUBLIC_MODELS.has(baseModel(id)) ? id : `model-${short(id)}`;
 }
 
-const safeCli = (value) => (CLIS.includes(value) ? value : "unknown");
-const safeEffort = (value) =>
-  value === null || value === undefined ? "unknown" : /^[a-z]{1,12}$/.test(value) ? value : "other";
+const cliLabel = (value) =>
+  value === null || value === undefined ? "unknown" : CLIS.includes(value) ? value : "other";
+const effortLabel = (value) =>
+  value === null || value === undefined ? "unknown" : EFFORTS.includes(value) ? value : "other";
 
 const isCount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const count = (value) => (isCount(value) ? value : null);
@@ -149,6 +174,7 @@ const object = (fields) => (value, fail) => {
 
 const ROLE_FIELDS = { cli: oneOf(CLIS), model: text, effort: text };
 const SWITCH_FIELDS = {
+  role: oneOf(CHILD_ROLES),
   atStep: integer,
   cause: oneOf(CAUSES),
   trigger: oneOf(TRIGGERS),
@@ -184,6 +210,7 @@ const LOG_FIELDS = {
     cli: oneOf(CLIS),
     window: oneOf(["5-hour", "weekly", "monthly"]),
     unit: oneOf(["percent", "requests"]),
+    reading: oneOf(["used", "remaining"]),
     before: isCount,
     after: isCount,
   },
@@ -194,7 +221,7 @@ const LOG_REQUIRED = {
   parent: (record) => record.parentSession !== undefined && record.model !== undefined,
   prep: (record) => record.model !== undefined,
   allowance: (record) =>
-    record.cli !== undefined && record.before !== undefined && record.after !== undefined,
+    ["cli", "reading", "before", "after"].every((field) => record[field] !== undefined),
 };
 const DOCUMENTED = new Set([
   "type",
@@ -230,7 +257,9 @@ export function parseLog(content) {
       const record = tryParseJson(line);
       if (!isJsonObject(record)) fail("invalid JSON");
       const { type, ...rest } = record;
-      if (!Object.hasOwn(LOG_FIELDS, type)) fail("wrong value of type");
+      if (typeof type !== "string" || !Object.hasOwn(LOG_FIELDS, type)) {
+        fail("wrong value of type");
+      }
       checkFields(rest, LOG_FIELDS[type], fail);
       if (!LOG_REQUIRED[type](record)) fail("a required field is missing");
       records.push(record);
@@ -251,6 +280,8 @@ async function readTranscriptFile(file, ordinal, meta, badLines) {
   const input = createReadStream(file, { encoding: "utf8" });
   const lines = createInterface({ input, crlfDelay: Infinity });
   const events = [];
+  const path = resolve(file);
+  let bad = 0;
   let number = 0;
   let format = null;
   for await (const raw of lines) {
@@ -263,16 +294,19 @@ async function readTranscriptFile(file, ordinal, meta, badLines) {
       if (format === "headless") break;
     }
     if (isJsonObject(parsed) && typeof parsed.type === "string") events.push(parsed);
-    else badLines.push({ input: ordinal, line: number });
+    else {
+      bad += 1;
+      badLines.push({ input: ordinal, line: number });
+    }
   }
   lines.close();
   input.destroy();
-  if (format !== "headless") return { ordinal, kind: "jsonl", data: events, meta };
+  if (format !== "headless") return { ordinal, kind: "jsonl", data: events, meta, path, bad };
   const content = (await readFile(file, "utf8")).replace(/^\uFEFF/, "");
   try {
     const data = JSON.parse(content);
     if (isJsonObject(data) && Array.isArray(data.events)) {
-      return { ordinal, kind: "headless", data, meta };
+      return { ordinal, kind: "headless", data, meta, path, bad: 0 };
     }
     badLines.push({ input: ordinal, line: 1 });
   } catch (err) {
@@ -351,6 +385,536 @@ export async function readInputs(paths) {
   return { sources, badLines };
 }
 
+// ---- Scope and join -----------------------------------------------------------------------
+
+const eventsOf = (source) =>
+  (source.kind === "jsonl" ? source.data : (source.data?.events ?? [])).filter(isJsonObject);
+
+/** The facts of one source that decide which sources belong to one loop. */
+function sourceFacts(source) {
+  const { kind, data, meta } = source;
+  const events = eventsOf(source);
+  const key = sha256(canonical([kind, data, meta]));
+  const seen = new Map();
+  // An identity is the event and its position among equal events of one source.
+  const ids = events.map((event) => {
+    const hash = sha256(canonical(event));
+    const nth = seen.get(hash) ?? 0;
+    seen.set(hash, nth + 1);
+    return `${hash}#${nth}`;
+  });
+  const times = events.map(timeOf).filter((ms) => ms !== null);
+  return {
+    source,
+    kind,
+    data,
+    meta,
+    key,
+    events,
+    ids,
+    bad: source.bad ?? 0,
+    paths: new Set(source.path ? [source.path] : []),
+    firstMs: times[0] ?? null,
+    lastMs: times.at(-1) ?? null,
+    cwd: data?.cwd ?? null,
+    issue: integer(meta?.issue) ? `${meta.repo}\n${meta.issue}` : null,
+    loop: meta ? `${meta.batch}/${meta.key}` : null,
+    sessions: new Set(
+      ROLE_KINDS.map((role) => data?.roles?.[role]?.sessionId).filter(
+        (id) => typeof id === "string" && id !== "",
+      ),
+    ),
+    carried: events.some((event) => event.type === "continued"),
+    continueFrom: data?.options?.continueFrom ?? null,
+    predecessor: false,
+  };
+}
+
+/** Whether `from` names the file of `source`: the same path, or its name with a shared session. */
+function namesFile(from, source, sessions) {
+  if (source.paths.has(from)) return true;
+  const shares = [...source.sessions].some((id) => sessions.has(id));
+  return shares && [...source.paths].some((path) => basename(path) === basename(from));
+}
+
+/** Marks a successor whose recorded predecessor is among the inputs, and returns the pairs. */
+function predecessorLinks(sources) {
+  const pairs = [];
+  for (const later of sources) {
+    if (!later.continueFrom) continue;
+    for (const earlier of sources) {
+      if (earlier === later || earlier.cwd !== later.cwd) continue;
+      // A predecessor ends before its successor starts, so an overwritten file does not link.
+      if ((earlier.lastMs ?? 0) > (later.firstMs ?? Infinity)) continue;
+      if (!namesFile(later.continueFrom, earlier, later.sessions)) continue;
+      later.predecessor = true;
+      pairs.push([earlier, later]);
+    }
+  }
+  return pairs;
+}
+
+const isPrefix = (a, b) =>
+  a.ids.length > 0 && a.ids.length <= b.ids.length && a.ids.every((id, i) => id === b.ids[i]);
+
+/** A carried or copied file: the events of one start the events of the other. */
+const sameLineage = (a, b) =>
+  a.kind === b.kind && a.cwd === b.cwd && (isPrefix(a, b) || isPrefix(b, a));
+
+const sharesSession = (a, b) => a.cwd === b.cwd && [...a.sessions].some((id) => b.sessions.has(id));
+
+/**
+ * Joins sources of one loop: a batch loop record, a carried or copied event list, a recorded
+ * predecessor, or a role session id. Sources of two issues never join.
+ */
+function joinSources(sources) {
+  // Equal inputs are one source. The order of the inputs never reaches the result.
+  const unique = new Map();
+  for (const source of sources.map(sourceFacts)) {
+    const held = unique.get(source.key);
+    if (!held) unique.set(source.key, source);
+    else {
+      source.paths.forEach((path) => held.paths.add(path));
+      held.bad = Math.max(held.bad, source.bad);
+    }
+  }
+  const all = [...unique.values()]
+    .filter((item) => item.loop !== null || item.events.length > 0 || item.data?.events)
+    .sort((a, b) => a.key.localeCompare(b.key));
+  const group = new Map(all.map((item) => [item, { files: [item], issues: new Set() }]));
+  for (const item of all) if (item.issue !== null) group.get(item).issues.add(item.issue);
+  const union = (a, b) => {
+    const left = group.get(a);
+    const right = group.get(b);
+    if (left === right) return;
+    const issues = new Set([...left.issues, ...right.issues]);
+    if (issues.size > 1) return;
+    left.issues = issues;
+    for (const file of right.files) {
+      left.files.push(file);
+      group.set(file, left);
+    }
+  };
+  const links = predecessorLinks(all);
+  const pairs = (relation) => {
+    for (let i = 0; i < all.length; i += 1) {
+      for (let j = i + 1; j < all.length; j += 1)
+        if (relation(all[i], all[j])) union(all[i], all[j]);
+    }
+  };
+  pairs((a, b) => a.loop !== null && a.loop === b.loop);
+  pairs(sameLineage);
+  links.forEach(([a, b]) => union(a, b));
+  pairs(sharesSession);
+  const chains = [...new Set(group.values())].map((chain) => chain.files);
+  const dropped = [...unique.values()].filter((item) => !all.includes(item));
+  return { chains, dropped };
+}
+
+// ---- One joined timeline ------------------------------------------------------------------
+
+/** The value of a role field at `ms`, from the recorded changes and the final value. */
+function valueAt(changes, role, ms, final) {
+  const own = (Array.isArray(changes) ? changes : []).filter((change) => change?.role === role);
+  if (own.length === 0) return final ?? null;
+  const next = own.find((change) => ms !== null && timeOf(change) > ms);
+  return (next ? next.from : own.at(-1).to) ?? null;
+}
+
+function splitAttempts(events) {
+  const segments = [[]];
+  for (const event of events) {
+    if (event.type === "continued" && segments.at(-1).length > 0) segments.push([]);
+    segments.at(-1).push(event);
+  }
+  return segments;
+}
+
+/** Whether a continuation after segment `index` could have changed the role (ADR 0183, 0274). */
+function mayHaveChanged(role, segments, index) {
+  if (role === "orchestrator") return false;
+  const boundary = segments[index + 1][0].earlier;
+  const earlier = {
+    events: segments.slice(0, index + 1).flat(),
+    exitCode: boundary?.exitCode,
+    error: boundary?.error,
+    options: { maxSteps: boundary?.maxSteps },
+  };
+  if (role === "reviewer") return reviewerRefusalFromData(earlier) === "provider-safety";
+  return (
+    latestWorkerRefusedModelFromData(earlier) !== null ||
+    latestWorkerNoRouteFromData(earlier) ||
+    latestWorkerRateLimitedFromData(earlier)
+  );
+}
+
+/**
+ * The time of the last point of a segment where a worker timeout promotion was possible, or null.
+ * A rewrite of the transcript drops the change record of that segment.
+ */
+function promotionPoint(segment) {
+  let streak = 0;
+  let point = null;
+  for (const event of segment) {
+    if (event.type !== "result" || event.role !== "worker") continue;
+    streak = event.result?.timedOut === true ? streak + 1 : 0;
+    const changed = event.result?.mainWorkTreeChanged;
+    const kept = Array.isArray(changed) ? changed.length > 0 : Boolean(changed);
+    if (streak >= 2 && !kept) point = timeOf(event);
+  }
+  return point;
+}
+
+/**
+ * The CLI, model, and effort of each role for each segment of a headless transcript. The last
+ * segment is the run that the file records. An earlier segment is a carried copy, and a value
+ * that the file cannot recover is null with `lost` set.
+ */
+function segmentRoles(data, segments) {
+  const last = segments.length - 1;
+  const lastMs = (index) => timeOf(segments[index].findLast((event) => timeOf(event) !== null));
+  const views = [];
+  views[last] = (role, ms) => {
+    const record = data.roles?.[role];
+    return {
+      cli: valueAt(data.cliChanges, role, ms, record?.kind),
+      model: valueAt(data.modelChanges, role, ms, record?.model ?? record?.resolvedModel),
+      effort: record?.effort ?? null,
+      lost: false,
+    };
+  };
+  for (let index = last - 1; index >= 0; index -= 1) {
+    const ends = {};
+    for (const role of ROLE_KINDS) {
+      const record = data.roles?.[role];
+      const after = segments[index + 1];
+      if (index === last - 1) {
+        // The file holds the change records of its own continuation.
+        const end = lastMs(index);
+        const changed = [data.modelChanges, data.cliChanges].some(
+          (changes) =>
+            Array.isArray(changes) &&
+            changes.some(
+              (change) =>
+                change?.role === role &&
+                timeOf(change) > end &&
+                timeOf(change) <= (timeOf(after.find((event) => event.role === role)) ?? Infinity),
+            ),
+        );
+        ends[role] = {
+          cli: valueAt(data.cliChanges, role, end, record?.kind),
+          model: valueAt(data.modelChanges, role, end, record?.model),
+          // No record holds an earlier effort.
+          effort: changed && role === "reviewer" ? null : (record?.effort ?? null),
+          lost: false,
+        };
+        continue;
+      }
+      const start = views[index + 1](role, timeOf(after[0]));
+      ends[role] = mayHaveChanged(role, segments, index)
+        ? {
+            // A continuation never changes the worker CLI or effort.
+            cli: role === "reviewer" ? null : start.cli,
+            model: null,
+            effort: role === "reviewer" ? null : start.effort,
+            lost: true,
+          }
+        : start;
+    }
+    const point = promotionPoint(segments[index]);
+    views[index] = (role, ms) =>
+      role === "worker" && point !== null && ms < point
+        ? { ...ends[role], model: null, lost: true }
+        : ends[role];
+  }
+  return views;
+}
+
+function attemptOutcome(segment, { kind, data, next }) {
+  if (kind === "jsonl") return { outcome: "unknown", finishIndex: null };
+  const exit = next ? next.earlier?.exitCode : data.exitCode;
+  const finish = segment.findLastIndex(
+    (event) => event.type === "action" && event.action?.action === "finish",
+  );
+  const refused = segment.slice(finish + 1).some((event) => event.type === "refusal");
+  const finishIndex = finish >= 0 && !refused ? finish : null;
+  let outcome = "incomplete";
+  if (finishIndex !== null && exit === 0) outcome = "finished";
+  else if (exit === 4) outcome = "unresolved-compare";
+  else if (transcriptAbortFromData({ events: segment }, exit) !== null) outcome = "aborted";
+  else if (exit === 130) outcome = "interrupted";
+  else if (Number.isInteger(exit) && exit !== 0) {
+    // A run that ended no turn yet records exit 1 and no error.
+    if (next || transcriptExitFromData(data).proven) outcome = "failed";
+  }
+  return { outcome, finishIndex };
+}
+
+/** False when a child step of a JSONL file is absent: the number of absent steps. */
+function missingSteps(events) {
+  const steps = new Set(
+    events
+      .filter((event) => event.type === "invocation" && CHILD_ROLES.includes(event.role))
+      .map((event) => event.stepsUsed)
+      .filter(integer),
+  );
+  const highest = [...steps].reduce((a, b) => Math.max(a, b), 0);
+  return highest - [...steps].filter((step) => step > 0).length;
+}
+
+/** A continuation writes these events, so a first segment that holds one is not the loop start. */
+const provesEarlierRun = (segment) =>
+  segment.some(
+    (event) =>
+      event.type === "worker-report" || (event.type === "pr-declared" && event.restored === true),
+  );
+
+/**
+ * Merges the raw events of the sources of one loop. An event of several sources counts once, and it
+ * takes its attempt and role values from the source whose own run wrote it.
+ */
+function timelineOf(files) {
+  const merged = new Map();
+  const attempts = new Map();
+  const changes = new Map();
+  const holes = new Set();
+  const starts = new Set();
+  // Each file keeps its own event order. Files follow their first event, and the longer of two
+  // that share it goes first, so a carried copy states the whole order.
+  const ordered = [...files].sort(
+    (a, b) =>
+      (a.firstMs ?? 0) - (b.firstMs ?? 0) ||
+      b.ids.length - a.ids.length ||
+      a.key.localeCompare(b.key),
+  );
+  for (const file of ordered) {
+    const { kind, data, events, ids } = file;
+    for (const [field, key] of [
+      ["modelChanges", "toModel"],
+      ["cliChanges", "toCli"],
+    ]) {
+      for (const change of data?.[field] ?? []) {
+        if (!CHILD_ROLES.includes(change?.role)) continue;
+        const id = `${change.role}\n${change.at}`;
+        const held = changes.get(id) ?? {
+          role: change.role,
+          ms: timeOf(change),
+          toModel: null,
+          toCli: null,
+        };
+        held[key] = change.to ?? null;
+        changes.set(id, held);
+      }
+    }
+    if (data === null || (kind === "jsonl" && events.length === 0)) continue;
+    const segments = events.length > 0 ? splitAttempts(events) : [[]];
+    const views = kind === "headless" ? segmentRoles(data, segments) : null;
+    const separate = kind === "headless" && file.continueFrom && !file.carried;
+    // A missing predecessor leaves the start of this file without a baseline.
+    if (separate && !file.predecessor && ids.length > 0) holes.add(ids[0]);
+    if (kind === "headless" && !file.continueFrom && !provesEarlierRun(segments[0])) {
+      if (ids.length > 0) starts.add(ids[0]);
+    }
+    let offset = 0;
+    segments.forEach((segment, number) => {
+      const attemptId = ids[offset] ?? file.key;
+      const { outcome, finishIndex } = attemptOutcome(segment, {
+        kind,
+        data,
+        next: segments[number + 1]?.[0],
+      });
+      const owned = number === segments.length - 1;
+      const attempt = {
+        id: attemptId,
+        owned,
+        outcome,
+        size: segment.length,
+        startMs: timeOf(segment[0]),
+        finishMs: finishIndex === null ? null : timeOf(segment[finishIndex]),
+        finishId: finishIndex === null ? null : ids[offset + finishIndex],
+      };
+      const held = attempts.get(attemptId);
+      const rank = (item) => [Number(item.owned), item.size, Number(item.outcome !== "incomplete")];
+      if (!held || rank(attempt).join() > rank(held).join()) attempts.set(attemptId, attempt);
+      segment.forEach((event, index) => {
+        const id = ids[offset + index];
+        const roleView =
+          views && ROLE_KINDS.includes(event.role)
+            ? views[number](event.role, timeOf(event))
+            : null;
+        const found = merged.get(id);
+        if (!found) {
+          merged.set(id, { id, event, attempt: attemptId, view: roleView, owned, kind });
+        } else if (owned && !found.owned) {
+          Object.assign(found, { view: roleView, owned });
+        } else if (owned === found.owned && roleView && found.view) {
+          // A copy can hold a change record that a later rewrite dropped.
+          found.view = {
+            cli: found.view.cli ?? roleView.cli,
+            model: found.view.model ?? roleView.model,
+            effort: found.view.effort ?? roleView.effort,
+            lost: found.view.lost && roleView.lost,
+          };
+        }
+      });
+      offset += segment.length;
+    });
+  }
+  let previous = 0;
+  const events = [...merged.values()].map((item) => {
+    previous = timeOf(item.event) ?? previous;
+    return { ...item, ms: previous };
+  });
+  const jsonl = files.every((file) => file.kind === "jsonl");
+  const absent = jsonl ? missingSteps(events.map((item) => item.event)) : 0;
+  const first = events[0];
+  // A batch continues each transcript in place from its first run.
+  const batch = files.some((file) => file.meta !== null);
+  const started = jsonl
+    ? absent === 0
+    : Boolean(first) &&
+      (starts.has(first.id) ||
+        (batch &&
+          !holes.has(first.id) &&
+          !provesEarlierRun(
+            events.filter((item) => item.attempt === first.attempt).map((i) => i.event),
+          )));
+  const earlierMissing =
+    !jsonl &&
+    Boolean(first) &&
+    !started &&
+    provesEarlierRun(events.filter((item) => item.attempt === first.attempt).map((i) => i.event));
+  return {
+    events,
+    attempts: [...attempts.values()].sort(
+      (a, b) => (a.startMs ?? 0) - (b.startMs ?? 0) || a.id.localeCompare(b.id),
+    ),
+    changes: [...changes.values()].sort((a, b) => a.ms - b.ms || a.role.localeCompare(b.role)),
+    holes,
+    started,
+    jsonl,
+    absentSteps: absent,
+    missingHistory: holes.size + (earlierMissing && holes.size === 0 ? 1 : 0),
+  };
+}
+
+/** The results, and each invocation with its turn number, joined to the result that ended it. */
+function turnsOf(timeline) {
+  const results = [];
+  const invocations = [];
+  const open = new Map();
+  const charged = new Map();
+  for (const item of timeline.events) {
+    const { event } = item;
+    const role = event.role;
+    if (event.type === "result" && ROLE_KINDS.includes(role)) {
+      const result = isJsonObject(event.result) ? event.result : {};
+      const record = {
+        id: item.id,
+        role,
+        ms: item.ms,
+        attempt: item.attempt,
+        verdict: isJsonObject(result.report) ? result.verdict : undefined,
+        timedOut: result.timedOut === true,
+        quotaExhausted: result.quotaExhausted === true,
+        refusedModel: typeof result.refusedModel === "string" ? result.refusedModel : null,
+        noRoute: result.transient === "no-route",
+        safetyRefusal: result.refusal === "provider-safety",
+        contextLimit: result.errorKind === "context-limit",
+      };
+      results.push(record);
+      const ended = open.get(role);
+      if (ended) {
+        ended.result = record;
+        // A refused first turn refunds its step, and the result then records one step less.
+        ended.refunded = record.refusedModel !== null && event.stepsUsed < ended.step;
+        open.delete(role);
+      }
+    }
+    if (event.type !== "invocation" || !ROLE_KINDS.includes(role)) continue;
+    const key = `${item.attempt}:${event.stepsUsed}`;
+    if (role !== "orchestrator" && !charged.has(key)) charged.set(key, charged.size + 1);
+    const invocation = {
+      ...item,
+      role,
+      step: event.stepsUsed,
+      key,
+      turn: role === "orchestrator" ? charged.size : charged.get(key),
+      result: null,
+      refunded: false,
+    };
+    invocations.push(invocation);
+    open.set(role, invocation);
+  }
+  return { results, invocations, childTurns: charged.size };
+}
+
+// ---- Log facts ----------------------------------------------------------------------------
+
+/** The CLI that wrote a usage object, for an event file that names no CLI. Null when unsure. */
+function inferCli(usage) {
+  if (!isJsonObject(usage)) return null;
+  const main = isJsonObject(usage.mainLoop) ? usage.mainLoop : {};
+  const models = isJsonObject(usage.models) ? Object.values(usage.models) : [];
+  const found = [
+    [
+      "claude",
+      main.cache_read_input_tokens !== undefined ||
+        main.cache_creation_input_tokens !== undefined ||
+        models.some((entry) => entry?.inputTokens !== undefined),
+    ],
+    ["codex", main.cached_input_tokens !== undefined],
+    ["opencode", isJsonObject(main.cache)],
+    ["muse", Array.isArray(main.models) || main.kind === "run_usage"],
+    ["agy", main.thinking_tokens !== undefined && main.total_tokens !== undefined],
+    ["copilot", main.premiumRequests !== undefined],
+  ].find(([, matches]) => matches);
+  return found?.[0] ?? null;
+}
+
+/** Fills the CLI, model, and effort that no event records from the log. A recorded value wins. */
+function applyLog(loop, conflicts) {
+  const roles = loop.log?.roles ?? {};
+  const switches = [...(loop.log?.switches ?? [])].sort(
+    (a, b) => (a.atStep ?? 0) - (b.atStep ?? 0),
+  );
+  const conflict = (field) => conflicts.push({ run: loop.run, field });
+  for (const invocation of loop.invocations) {
+    const { role, event, view, result } = invocation;
+    // The step count of a JSONL run spans the run, and a refunded turn charged none.
+    const turn = loop.jsonl ? invocation.step - (invocation.refunded ? 1 : 0) : invocation.turn;
+    const switched = CHILD_ROLES.includes(role)
+      ? switches.findLast((item) => (item.role ?? "worker") === role && turn > item.atStep)
+      : undefined;
+    const note = roles[role] ?? {};
+    const said = {
+      cli: switched?.toCli ?? note.cli,
+      model: switched?.toModel ?? note.model,
+      effort: switched?.toEffort ?? note.effort,
+    };
+    const seen = view?.cli ?? inferCli(event.usage);
+    if (seen && said.cli && seen !== said.cli) conflict("cli");
+    const cli = seen ?? said.cli ?? null;
+    // A refused turn records the model that it ran.
+    const recorded = result?.refusedModel || (view?.model ?? null);
+    const used = isJsonObject(event.usage?.models) ? Object.keys(event.usage.models) : [];
+    const known = recorded ? [recorded] : cli === "claude" ? used : [];
+    const key = (model) => modelComparisonKey(cli, model);
+    if (said.model && known.length > 0 && !known.map(key).includes(key(said.model))) {
+      conflict("model");
+    }
+    const model = recorded ?? said.model ?? null;
+    Object.assign(invocation, {
+      cli,
+      model: typeof model === "string" ? key(model) : null,
+      effort: view?.effort ?? said.effort ?? null,
+      lost: view?.lost === true,
+      turn,
+      switched: switched ?? null,
+    });
+  }
+}
+
 // ---- Usage normalization ------------------------------------------------------------------
 
 const unknownTokens = () => Object.fromEntries(TOKEN_FIELDS.map((field) => [field, null]));
@@ -361,6 +925,7 @@ const entry = (model, tokens, complete = true, ambiguity = []) => ({
   complete,
   ambiguity,
 });
+const unknownEntry = (model) => ({ entries: [entry(model, unknownTokens(), false)] });
 
 /** Tokens of one Claude count set. A write with no recorded lifetime stays in its own bucket. */
 function claudeTokens({ input, cacheRead, write, w5, w1, output }) {
@@ -395,8 +960,43 @@ const claudeModel = (usage) => ({
 });
 
 /**
+ * The growth of the per-model running totals since `previous`, or null when it cannot be this
+ * session: a bucket decreased, or the growth does not cover the main loop of the turn.
+ */
+function claudeGrowth(current, previous, turn) {
+  const keeps = [...previous].every(
+    ([name, totals]) =>
+      current.has(name) &&
+      Object.entries(totals).every(([field, value]) => {
+        const now = current.get(name)[field];
+        return value === null || (now !== null && now >= value);
+      }),
+  );
+  if (!keeps) return null;
+  const growth = new Map(
+    [...current].map(([name, totals]) => [
+      name,
+      Object.fromEntries(
+        Object.entries(totals).map(([field, value]) => [
+          field,
+          minus(value, previous.has(name) ? previous.get(name)[field] : 0),
+        ]),
+      ),
+    ]),
+  );
+  const covers = Object.entries(turn).every(([field, value]) => {
+    if (value === null) return true;
+    const grown = [...growth.values()].map((item) => item[field]);
+    // A lifetime split that the totals do not record cannot be compared.
+    if (grown.includes(null)) return field === "w5" || field === "w1";
+    return sumOf(grown) >= value;
+  });
+  return covers ? growth : null;
+}
+
+/**
  * The per-model map of Claude holds running totals of the session, and `mainLoop` holds one turn.
- * A turn continues the session when no total falls and the total growth covers the turn.
+ * The turn takes the growth of the map, else the main loop as a partial lower bound.
  */
 function claudeEntries(usage, state, model) {
   const main = isJsonObject(usage.mainLoop) ? usage.mainLoop : null;
@@ -406,49 +1006,32 @@ function claudeEntries(usage, state, model) {
       ? ["speed-or-region"]
       : [];
   const turn = claudeMain(main);
-  const fromMain = (name) => ({
+  const current = isJsonObject(usage.models)
+    ? new Map(Object.entries(usage.models).map(([name, value]) => [name, claudeModel(value)]))
+    : null;
+  if (!current && !main) return null;
+  const names = current ? [...current.keys()] : [];
+  const name = names.includes(model) || names.length !== 1 ? model : names[0];
+  const lower = () => ({
     entries: [entry(name, main ? claudeTokens(turn) : unknownTokens(), false, ambiguity)],
+    turn,
+    lower: true,
   });
-  if (!isJsonObject(usage.models)) {
-    state.totals = null;
-    state.fresh = false;
-    return { ...fromMain(model), turn };
+  if (!current) {
+    // A later growth would hold this turn again, so the next turn has no baseline.
+    Object.assign(state, { totals: null, fresh: false });
+    return lower();
   }
-  const current = new Map(
-    Object.entries(usage.models).map(([name, value]) => [name, claudeModel(value)]),
-  );
-  const previous = state.totals;
-  const growth = (name, field) =>
-    minus(current.get(name)[field], previous?.get(name)?.[field] ?? 0);
-  const continues =
-    previous !== null &&
-    [...previous].every(
-      ([name, totals]) =>
-        current.has(name) &&
-        Object.entries(totals).every(
-          ([field, value]) => value === null || current.get(name)[field] >= value,
-        ),
-    ) &&
-    ["input", "cacheRead", "write", "output"].every(
-      (field) =>
-        turn[field] === null ||
-        sumOf([...current.keys()].map((name) => growth(name, field) ?? 0)) >= turn[field],
-    );
-  state.totals = current;
-  if (previous === null && !state.fresh) {
-    const name = current.has(model) ? model : ([...current.keys()][0] ?? model);
-    return { ...fromMain(name), turn, missingBaseline: true };
-  }
-  const entries = [];
-  for (const [name, totals] of current) {
-    const delta = continues
-      ? Object.fromEntries(Object.keys(totals).map((field) => [field, growth(name, field)]))
-      : totals;
-    if (continues && Object.values(delta).every((value) => !value)) continue;
-    entries.push(entry(name, claudeTokens(delta), true, ambiguity));
-  }
-  if (entries.length === 0) entries.push(entry(model, claudeTokens(turn), true, ambiguity));
-  return { entries, turn, broke: previous !== null && !continues };
+  const previous = state.totals ?? (state.fresh ? new Map() : null);
+  Object.assign(state, { totals: current, fresh: false });
+  if (previous === null) return { ...lower(), missingBaseline: true };
+  const growth = claudeGrowth(current, previous, turn);
+  if (growth === null) return { ...lower(), broke: true };
+  const entries = [...growth]
+    .filter(([, delta]) => Object.values(delta).some((value) => value !== 0))
+    .map(([id, delta]) => entry(id, claudeTokens(delta), true, ambiguity));
+  if (entries.length === 0) entries.push(entry(name, claudeTokens(turn), true, ambiguity));
+  return { entries, turn };
 }
 
 /** Codex counters are running totals of the thread, and input holds the cached and written input. */
@@ -460,22 +1043,19 @@ function codexEntries(usage, state, model) {
     write: count(main?.cache_write_input_tokens),
     output: count(main?.output_tokens),
   };
-  const previous = state.counters;
-  state.counters = current;
-  if (previous === null && !state.fresh) {
-    return { entries: [entry(model, unknownTokens(), false)], missingBaseline: true };
-  }
-  const reset =
-    previous !== null &&
-    Object.keys(current).some(
-      (key) => previous[key] !== null && current[key] !== null && current[key] < previous[key],
-    );
-  const delta =
-    previous === null || reset
-      ? current
-      : Object.fromEntries(
-          Object.keys(current).map((key) => [key, minus(current[key], previous[key])]),
-        );
+  if (Object.values(current).every((value) => value === null)) return null;
+  const zero = { input: 0, cached: 0, write: 0, output: 0 };
+  const previous = state.counters ?? (state.fresh ? zero : null);
+  Object.assign(state, { counters: current, fresh: false });
+  if (previous === null) return { ...unknownEntry(model), missingBaseline: true };
+  const reset = Object.keys(current).some(
+    (key) => previous[key] !== null && current[key] !== null && current[key] < previous[key],
+  );
+  const delta = reset
+    ? current
+    : Object.fromEntries(
+        Object.keys(current).map((key) => [key, minus(current[key], previous[key])]),
+      );
   const ordinary = minus(minus(delta.input, delta.cached), delta.write ?? 0);
   const tokens = {
     input: ordinary !== null && ordinary >= 0 ? ordinary : null,
@@ -496,14 +1076,15 @@ function codexEntries(usage, state, model) {
 /** OpenCode sums its completed steps, and a closing step can report no usage, so it is partial. */
 function opencodeEntries(usage, model) {
   const main = usage.mainLoop;
-  const output = count(main?.output);
-  const reasoning = count(main?.reasoning);
+  if (!isJsonObject(main)) return null;
+  const output = count(main.output);
+  const reasoning = count(main.reasoning);
   const tokens = {
-    input: count(main?.input),
-    cacheRead: count(main?.cache?.read),
+    input: count(main.input),
+    cacheRead: count(main.cache?.read),
     cacheWrite5m: 0,
     cacheWrite1h: 0,
-    cacheWriteUnknown: count(main?.cache?.write),
+    cacheWriteUnknown: count(main.cache?.write),
     output: output === null ? null : output + (reasoning ?? 0),
   };
   return {
@@ -512,396 +1093,275 @@ function opencodeEntries(usage, model) {
   };
 }
 
-/** The CLI that wrote a usage object, for an event file that names no CLI. */
-function inferCli(usage) {
-  const main = usage?.mainLoop;
-  if (main?.cached_input_tokens !== undefined) return "codex";
-  if (main?.cache_read_input_tokens !== undefined || isJsonObject(usage?.models)) {
-    return main?.cached_tokens === undefined ? "claude" : null;
-  }
-  return isJsonObject(main?.cache) ? "opencode" : null;
-}
-
 function normalize(cli, usage, state, model) {
+  let found = null;
   if (isJsonObject(usage)) {
-    if (cli === "claude") return claudeEntries(usage, state, model);
-    if (cli === "codex") return codexEntries(usage, state, model);
-    if (cli === "opencode" && isJsonObject(usage.mainLoop)) return opencodeEntries(usage, model);
+    if (cli === "claude") found = claudeEntries(usage, state, model);
+    else if (cli === "codex") found = codexEntries(usage, state, model);
+    else if (cli === "opencode") found = opencodeEntries(usage, model);
   }
-  return { entries: [entry(model, unknownTokens(), false)] };
-}
-
-// ---- One transcript file ------------------------------------------------------------------
-
-/** The value of a role field at `ms`, from the recorded changes and the final value. */
-function valueAt(changes, role, ms, final) {
-  const own = (Array.isArray(changes) ? changes : []).filter((change) => change?.role === role);
-  if (own.length === 0) return final ?? null;
-  const next = own.find((change) => ms !== null && timeOf(change) > ms);
-  return (next ? next.from : own.at(-1).to) ?? null;
-}
-
-/** False when a JSONL file does not start at the first step of its run. */
-function hasEveryStep(events) {
-  const steps = events
-    .filter((event) => event.type === "invocation" && event.role !== "orchestrator")
-    .map((event) => event.stepsUsed);
-  return steps.every(
-    (step, index) => step === (index === 0 ? 1 : steps[index - 1]) || step === steps[index - 1] + 1,
-  );
-}
-
-function splitAttempts(events) {
-  const segments = [[]];
-  for (const event of events) {
-    if (event.type === "continued" && segments.at(-1).length > 0) segments.push([]);
-    segments.at(-1).push(event);
+  // The next reading of a running total also holds a turn that left none.
+  if (found === null) {
+    state.unread += 1;
+    return unknownEntry(model);
   }
-  return segments;
+  const covers = found.lower || found.broke || found.missingBaseline ? 1 : state.unread + 1;
+  state.unread = 0;
+  return { ...found, covers: cli === "opencode" ? 1 : covers };
 }
 
-/** Whether the latest verdict before `end`, with no later worker turn, is accept. */
-function acceptedAt(events, end) {
-  for (let index = end - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (event.role === "worker" && ["invocation", "result"].includes(event.type)) return false;
-    if (event.type !== "result" || event.role !== "reviewer") continue;
-    if (isJsonObject(event.result?.report) && event.result.verdict) {
-      return event.result.verdict === "accept";
-    }
-  }
-  return false;
-}
+const newSession = (fresh) => ({ totals: null, counters: null, fresh, unread: 0 });
 
-function attemptOutcome(segment, { kind, data, next }) {
-  if (kind === "jsonl") return { outcome: "unknown", finishIndex: null };
-  const exit = next ? next.earlier?.exitCode : data.exitCode;
-  const finish = segment.findLastIndex(
-    (event) => event.type === "action" && event.action?.action === "finish",
-  );
-  const refused = segment.slice(finish + 1).some((event) => event.type === "refusal");
-  const finishIndex = finish >= 0 && !refused ? finish : null;
-  let outcome = "incomplete";
-  if (finishIndex !== null && exit === 0) outcome = "finished";
-  else if (exit === 4) outcome = "unresolved-compare";
-  else if (transcriptAbortFromData({ events: segment }, exit) !== null) outcome = "aborted";
-  else if (exit === 130) outcome = "interrupted";
-  else if (Number.isInteger(exit) && exit !== 0) {
-    // A run that ended no turn yet records exit 1 and no error.
-    if (next || transcriptExitFromData(data).proven) outcome = "failed";
-  }
-  return { outcome, finishIndex };
-}
-
-/** Turns one source into attempts, invocations, results, and changes with stable identities. */
-function analyzeSource(source) {
-  const { kind, data, meta } = source;
-  const events = (kind === "jsonl" ? data : (data?.events ?? [])).filter(isJsonObject);
-  const found = { source, meta, attempts: [], invocations: [], results: [], keys: [] };
-  if (meta) found.keys.push(`loop:${meta.batch}/${meta.key}`);
-  if (data === null || (kind === "jsonl" && events.length === 0)) return found;
-
-  const complete =
-    kind === "jsonl"
-      ? hasEveryStep(events)
-      : !data.options?.continueFrom || events.some((event) => event.type === "continued");
-  found.incomplete = !complete;
-  if (kind === "headless") {
-    for (const role of ROLE_KINDS) {
-      const id = data.roles?.[role]?.sessionId;
-      if (typeof id === "string" && id !== "") found.keys.push(`session:${id}`);
-    }
-  }
-  // A run with no event is told apart by its whole record.
-  const digest = sha256(canonical(events.length > 0 ? events : [data, meta]));
-  const identity = (event, index) =>
-    sha256(event.at === undefined ? `${digest}:${index}` : canonical(event));
-  const ids = events.map(identity);
-
+/** Reads each invocation once, in the order of the joined timeline. */
+function normalizeLoop(loop, timeline) {
   const roles = {};
-  const changedBetween = (role, from, to) =>
-    [data.modelChanges, data.cliChanges].some(
-      (changes) =>
-        Array.isArray(changes) &&
-        changes.some(
-          (change) => change?.role === role && timeOf(change) > from && timeOf(change) <= to,
-        ),
-    );
-  const segments = splitAttempts(events);
-  let offset = 0;
-  segments.forEach((segment, number) => {
-    const attemptId = segment.length > 0 ? ids[offset] : digest;
-    const { outcome, finishIndex } = attemptOutcome(segment, {
-      kind,
-      data,
-      next: segments[number + 1]?.[0],
-    });
-    const end = finishIndex === null ? events.length : offset + finishIndex;
-    found.attempts.push({
-      id: attemptId,
-      outcome,
-      size: segment.length,
-      startMs: timeOf(segment[0]),
-      finishMs: finishIndex === null ? null : timeOf(segment[finishIndex]),
-      accepted: acceptedAt(events, end),
-    });
-    segment.forEach((event, index) => {
-      const absolute = offset + index;
-      const role = event.role;
-      if (event.type === "result" && ROLE_KINDS.includes(role)) {
-        const result = isJsonObject(event.result) ? event.result : {};
-        if (result.errorKind === "context-limit" && roles[role]) roles[role].cleared = true;
-        found.results.push({
-          id: ids[absolute],
-          role,
-          ms: timeOf(event),
-          verdict: isJsonObject(result.report) ? result.verdict : undefined,
-          timedOut: result.timedOut === true,
-          quotaExhausted: result.quotaExhausted === true,
-        });
+  const holeRoles = new Set();
+  const switchedRoles = new Set();
+  let index = 0;
+  for (const item of timeline.events) {
+    if (timeline.holes.has(item.id)) ROLE_KINDS.forEach((role) => holeRoles.add(role));
+    const invocation = loop.invocations[index];
+    if (!invocation || invocation.id !== item.id) continue;
+    index += 1;
+    const { role, cli, ms, event } = invocation;
+    roles[role] ??= { ...newSession(timeline.started), session: null, ok: false };
+    const state = roles[role];
+    const changed =
+      timeline.changes.some(
+        (change) => change.role === role && change.ms > (state.ms ?? -Infinity) && change.ms <= ms,
+      ) ||
+      (state.cli && cli && state.cli !== cli) ||
+      (loop.jsonl && invocation.switched && !switchedRoles.has(invocation.switched));
+    if (invocation.switched) switchedRoles.add(invocation.switched);
+    let replaced = null;
+    if (holeRoles.delete(role)) {
+      // A recorded change starts a new session. Else the absent predecessor holds the baseline.
+      Object.assign(state, newSession(Boolean(changed)));
+    } else if (state.session !== null && changed) {
+      replaced = "modelOrCliChange";
+      // An interactive change before the first successful turn can keep the session.
+      if (!loop.jsonl || state.ok || (state.cli && cli && state.cli !== cli)) {
+        Object.assign(state, newSession(true));
       }
-      if (event.type !== "invocation" || !ROLE_KINDS.includes(role)) return;
-      const ms = timeOf(event);
-      const record = data.roles?.[role];
-      const cli =
-        kind === "headless"
-          ? valueAt(data.cliChanges, role, ms, record?.kind)
-          : inferCli(event.usage);
-      const roleModel =
-        kind === "headless"
-          ? valueAt(data.modelChanges, role, ms, record?.model ?? record?.resolvedModel)
-          : null;
-      roles[role] ??= { session: null, totals: null, counters: null, fresh: complete, ms: null };
-      const state = roles[role];
-      let replaced = null;
-      if (state.session !== null) {
-        if (changedBetween(role, state.ms, ms)) replaced = "modelOrCliChange";
-        else if (state.cleared) replaced = "contextLimit";
-        else if (kind === "jsonl" && event.stepsUsed < state.step) replaced = "newRun";
-      }
-      if (replaced !== null) Object.assign(state, { totals: null, counters: null, fresh: true });
-      state.cleared = false;
-      const model = typeof roleModel === "string" ? modelComparisonKey(cli, roleModel) : null;
-      const normalized = normalize(cli, event.usage, state, model);
-      if (normalized.broke) replaced ??= "counterBreak";
-      if (state.session === null || replaced !== null) state.session = ids[absolute];
-      state.ms = ms;
-      state.step = event.stepsUsed;
-      // A child turn starts at its dispatch action, and an orchestrator turn at the event before it.
-      let startMs = null;
-      if (kind === "headless") {
-        for (let back = absolute - 1; back >= 0; back -= 1) {
-          const earlier = events[back];
-          if (earlier.type === "invocation") break;
-          if (role !== "orchestrator" && earlier.type !== "action") continue;
-          startMs = timeOf(earlier);
-          break;
-        }
-      }
-      found.invocations.push({
-        id: ids[absolute],
-        role,
-        cli,
-        model,
-        effort: record?.effort ?? null,
-        step: event.stepsUsed,
-        attempt: attemptId,
-        session: state.session,
-        ms,
-        startMs,
-        replaced,
-        missingBaseline: normalized.missingBaseline === true,
-        reset: normalized.reset === true,
-        turn: normalized.turn ?? null,
-        entries: normalized.entries,
-        contextTokens: count(event.contextTokens),
-        compacted: event.conversationCompacted === true,
-        promptBytes: count(event.promptBytes) ?? 0,
-      });
-    });
-    offset += segment.length;
-  });
-  found.keys.push(...found.invocations.map((invocation) => `invocation:${invocation.id}`));
-  if (found.keys.length === 0) found.keys.push(`file:${digest}`);
-  return found;
-}
-
-// ---- Loop chains --------------------------------------------------------------------------
-
-/** Joins files that share a recorded identity: an event, a session id, or a batch loop record. */
-function joinSources(analyzed) {
-  const chains = [];
-  for (const found of analyzed) {
-    if (found.keys.length === 0) continue;
-    const linked = chains.filter((chain) => found.keys.some((key) => chain.keys.has(key)));
-    const chain = { keys: new Set(found.keys), files: [found] };
-    for (const other of linked) {
-      other.keys.forEach((key) => chain.keys.add(key));
-      chain.files.unshift(...other.files);
-      chains.splice(chains.indexOf(other), 1);
+    } else if (state.contextLimit) {
+      replaced = "contextLimit";
+      // The failed turn may have replaced the conversation, so its totals prove no baseline.
+      Object.assign(state, { totals: null, fresh: false });
+    } else if (loop.jsonl && state.step > invocation.step) {
+      replaced = "newRun";
+      Object.assign(state, newSession(false));
     }
-    chains.push(chain);
+    const normalized = normalize(cli, event.usage, state, invocation.model);
+    if (normalized.broke) replaced ??= "counterBreak";
+    if (state.session === null || replaced !== null) state.session = invocation.id;
+    state.ms = ms;
+    state.cli = cli ?? state.cli;
+    state.step = invocation.step;
+    state.ok ||= event.status === "ok";
+    state.contextLimit = invocation.result?.contextLimit === true;
+    // An interactive invocation with no recorded or logged model takes the one model of its usage.
+    const used = [...new Set(normalized.entries.map((item) => item.model))];
+    invocation.model ??= used.length === 1 ? used[0] : null;
+    Object.assign(invocation, {
+      session: state.session,
+      replaced,
+      missingBaseline: normalized.missingBaseline === true,
+      reset: normalized.reset === true,
+      covers: normalized.covers ?? 1,
+      reading: normalized.turn ?? null,
+      entries: normalized.entries,
+      contextTokens: count(event.contextTokens),
+      compacted: event.conversationCompacted === true,
+      promptBytes: count(event.promptBytes) ?? 0,
+    });
   }
-  return chains;
 }
 
-/** One record for each identity. `better` keeps the record that states more. */
-function unique(records, better = () => false) {
-  const kept = new Map();
-  for (const record of records) {
-    const held = kept.get(record.id);
-    if (held === undefined || better(record, held)) kept.set(record.id, record);
-  }
-  return [...kept.values()].sort((a, b) => (a.ms ?? a.startMs ?? 0) - (b.ms ?? b.startMs ?? 0));
-}
-
-const unknownCount = (invocation) =>
-  sumOf(
-    invocation.entries.map((item) =>
-      item.complete ? Object.values(item.tokens).filter((value) => value === null).length : 10,
-    ),
-  );
-
-function recordedChanges(files) {
-  const changes = new Map();
-  for (const { source } of files) {
-    for (const [field, key] of [
-      ["modelChanges", "toModel"],
-      ["cliChanges", "toCli"],
-    ]) {
-      for (const change of source.data?.[field] ?? []) {
-        if (change?.role !== "worker") continue;
-        const ms = timeOf(change);
-        const held = changes.get(ms) ?? { ms, toModel: null, toCli: null };
-        held[key] = change.to ?? null;
-        changes.set(ms, held);
-      }
-    }
-  }
-  return [...changes.values()].sort((a, b) => a.ms - b.ms);
-}
-
-/** Merges the recorded worker changes with the log switches. A recorded fact wins. */
-function switchesOf(loop, conflicts) {
-  const logged = loop.log?.switches ?? [];
-  const worker = loop.invocations.filter((invocation) => invocation.role === "worker");
-  const turns = turnKeys(
-    loop.invocations.filter((invocation) => invocation.role !== "orchestrator"),
-  );
-  const recorded = recordedChanges(loop.files).map((change, index) => {
-    const results = loop.results.filter(
-      (result) => result.role === "worker" && result.ms <= change.ms,
-    );
-    const derived = results.at(-1)?.quotaExhausted
-      ? "quota"
-      : results.length > 1 && results.slice(-2).every((result) => result.timedOut)
-        ? "worker-timeouts"
-        : "unknown";
-    const note = logged[index] ?? {};
-    const after = worker.find((invocation) => invocation.ms > change.ms);
-    const toCli = change.toCli ?? after?.cli ?? worker.at(-1)?.cli;
-    const toModel = change.toModel ?? after?.model;
-    for (const [field, held, said] of [
-      ["toCli", toCli, note.toCli],
-      ["toModel", toModel, note.toModel],
-      ["trigger", derived === "unknown" ? undefined : derived, note.trigger],
-    ]) {
-      if (held && said && held !== said) conflicts.push({ run: loop.run, field });
-    }
-    const before = turnKeys(
-      loop.invocations.filter(
-        (invocation) => invocation.role !== "orchestrator" && invocation.ms <= change.ms,
-      ),
-    ).size;
-    return {
-      cause: note.cause ?? "unknown",
-      trigger: derived === "unknown" ? (note.trigger ?? "unknown") : derived,
-      toCli: safeCli(toCli),
-      toModel: safeModel(toModel),
-      stepsBefore: before,
-      stepsAfter: turns.size - before,
-    };
-  });
-  const extra = logged.slice(recorded.length).map((note) => ({
-    cause: note.cause ?? "unknown",
-    trigger: note.trigger ?? "unknown",
-    toCli: safeCli(note.toCli),
-    toModel: safeModel(note.toModel),
-    stepsBefore: note.atStep ?? "unavailable",
-    stepsAfter: note.atStep === undefined ? "unavailable" : Math.max(0, turns.size - note.atStep),
-  }));
-  return [...recorded, ...extra];
-}
-
-const turnKeys = (invocations) =>
-  new Set(invocations.map((invocation) => `${invocation.attempt}:${invocation.step}`));
-
-/** Fills the CLI and model that no event records, from the log. A recorded value wins. */
-function applyLog(loop, conflicts) {
-  const roles = loop.log?.roles ?? {};
+/**
+ * The start of a headless turn is a proxy: the dispatch action of a child turn, and the event
+ * before an orchestrator turn. A JSONL file records none.
+ */
+function setStarts(loop, events) {
+  const position = new Map(events.map((item, index) => [item.id, index]));
   for (const invocation of loop.invocations) {
-    const note = roles[invocation.role] ?? {};
-    const switched =
-      invocation.role === "worker"
-        ? (loop.log?.switches ?? []).findLast((item) => invocation.step > item.atStep)
-        : undefined;
-    const said = {
-      cli: switched?.toCli ?? note.cli,
-      model: switched?.toModel ?? note.model,
-      effort: switched?.toEffort ?? note.effort,
-    };
-    const recorded = invocation.model ?? invocation.entries[0]?.model;
-    if (recorded && said.model && recorded !== said.model) {
-      conflicts.push({ run: loop.run, field: "model" });
+    invocation.startMs = null;
+    if (loop.jsonl) continue;
+    for (let back = position.get(invocation.id) - 1; back >= 0; back -= 1) {
+      const earlier = events[back];
+      if (earlier.event.type === "invocation" || earlier.attempt !== invocation.attempt) break;
+      if (invocation.role !== "orchestrator" && earlier.event.type !== "action") continue;
+      invocation.startMs = timeOf(earlier.event);
+      break;
     }
-    if (invocation.cli && said.cli && invocation.cli !== said.cli) {
-      conflicts.push({ run: loop.run, field: "cli" });
-    }
-    invocation.cli ??= said.cli ?? null;
-    invocation.effort ??= said.effort ?? null;
-    invocation.model ??= invocation.entries[0]?.model ?? said.model ?? null;
-    invocation.entries = invocation.entries.map((item) => ({
-      ...item,
-      model: item.model ?? said.model ?? null,
-    }));
   }
 }
 
-function buildLoop(chain, records, conflicts) {
-  const files = chain.files;
-  const attempts = unique(
-    files.flatMap((file) => file.attempts),
-    (a, b) => a.size > b.size || (a.size === b.size && b.outcome === "incomplete"),
+// ---- Acceptance and switches --------------------------------------------------------------
+
+/**
+ * Whether the gate transition of the runtime holds an accept at the event `finishId`, or at the
+ * end. A child invocation clears it until its result sets it, as `applyResult` does for a worker.
+ */
+function acceptedAt(events, finishId) {
+  let gate = {};
+  for (const { id, event } of events) {
+    if (id === finishId) break;
+    if (!CHILD_ROLES.includes(event.role)) continue;
+    if (event.type === "invocation") gate = { ...gate, acceptedSinceWorker: false };
+    else if (event.type === "result" && isJsonObject(event.result)) {
+      gate = applyResult(gate, event.role, event.result);
+    }
+  }
+  return gate.acceptedSinceWorker === true;
+}
+
+/** The cause and trigger that the results before a recorded change state. */
+function evidenceOf(change, loop) {
+  const before = loop.results.filter(
+    (result) => result.role === change.role && result.ms <= change.ms,
   );
+  const last = before.at(-1);
+  if (change.role === "reviewer") {
+    return last?.safetyRefusal ? ["availability", "provider-safety"] : ["unknown", "unknown"];
+  }
+  if (last?.quotaExhausted) return ["availability", "quota"];
+  if (last?.refusedModel) return ["availability", "refused-model"];
+  if (last?.noRoute) return ["availability", "no-route"];
+  // The runtime promotes inside the run whose last two worker turns timed out.
+  const promoted =
+    before.length > 1 &&
+    before.slice(-2).every((result) => result.timedOut && result.attempt === last.attempt);
+  return promoted ? ["timeout-promotion", "worker-timeouts"] : ["unknown", "unknown"];
+}
+
+/**
+ * The recorded changes of each child role, with the cause that the log or the results state. A log
+ * entry joins a change by role, step count, and target.
+ */
+function switchesOf(loop, conflicts) {
+  const conflict = (field) => conflicts.push({ run: loop.run, field });
+  const steps = (before) =>
+    loop.omitted > 0 || before === undefined
+      ? { stepsBefore: "unavailable", stepsAfter: "unavailable" }
+      : { stepsBefore: before, stepsAfter: Math.max(0, loop.childTurns - before) };
+  const turnsBefore = (ms) =>
+    new Set(
+      loop.invocations
+        .filter((item) => item.role !== "orchestrator" && item.ms <= ms)
+        .map((item) => item.key),
+    ).size;
+  const notes = [...(loop.log?.switches ?? [])].sort((a, b) =>
+    canonical(a).localeCompare(canonical(b)),
+  );
+  const same = (cli, said, held) =>
+    said === undefined ||
+    (held !== null && modelComparisonKey(cli, said) === modelComparisonKey(cli, held));
+  const recorded = loop.changes.map((change) => {
+    const after = loop.invocations.find((item) => item.role === change.role && item.ms > change.ms);
+    const toCli = change.toCli ?? after?.cli ?? null;
+    const toModel = change.toModel ?? after?.model ?? null;
+    const before = turnsBefore(change.ms);
+    const found = notes.findIndex(
+      (note) =>
+        (note.role ?? "worker") === change.role &&
+        note.atStep === before &&
+        (note.toCli === undefined || note.toCli === toCli) &&
+        same(toCli, note.toModel, toModel),
+    );
+    const note = found < 0 ? {} : notes.splice(found, 1)[0];
+    const [cause, trigger] = evidenceOf(change, loop);
+    for (const [field, held, said] of [
+      ["cause", cause, note.cause],
+      ["trigger", trigger, note.trigger],
+    ]) {
+      if (said && said !== "unknown" && held !== "unknown" && held !== said) conflict(field);
+    }
+    return {
+      role: change.role,
+      cause: cause === "unknown" ? (note.cause ?? "unknown") : cause,
+      trigger: trigger === "unknown" ? (note.trigger ?? "unknown") : trigger,
+      toCli,
+      toModel,
+      before,
+    };
+  });
+  const logOnly = notes.flatMap((note) => {
+    const role = note.role ?? "worker";
+    // A JSONL file records no change, so there is nothing for its entry to match.
+    if (!loop.jsonl) conflict("switch");
+    const covered = recorded.some(
+      (item) =>
+        item.role === role &&
+        (item.before === note.atStep ||
+          (note.toModel !== undefined && same(item.toCli, note.toModel, item.toModel))),
+    );
+    if (covered) return [];
+    return [
+      {
+        role,
+        cause: note.cause ?? "unknown",
+        trigger: note.trigger ?? "unknown",
+        toCli: note.toCli ?? null,
+        toModel: note.toModel ?? null,
+        before: note.atStep,
+      },
+    ];
+  });
+  const switches = [...recorded, ...logOnly]
+    .sort((a, b) => (a.before ?? Infinity) - (b.before ?? Infinity) || a.role.localeCompare(b.role))
+    .map(({ before, toCli, toModel, ...item }) => ({
+      ...item,
+      toCli: cliLabel(toCli),
+      toModel: modelLabel(toModel),
+      ...steps(before),
+    }));
+  return { switches, unmatched: notes.length };
+}
+
+// ---- One loop -----------------------------------------------------------------------------
+
+function buildLoop(files, records, conflicts) {
+  const timeline = timelineOf(files);
+  const { results, invocations, childTurns } = turnsOf(timeline);
   const meta = files.find((file) => file.meta)?.meta ?? null;
+  const { attempts } = timeline;
   const loop = {
-    files,
     meta,
     attempts,
-    invocations: unique(
-      files.flatMap((file) => file.invocations),
-      (a, b) => unknownCount(a) < unknownCount(b),
-    ),
-    results: unique(files.flatMap((file) => file.results)),
-    incomplete: files.every((file) => file.incomplete),
-    interactive: files.every((file) => file.source.kind === "jsonl"),
+    changes: timeline.changes,
+    results,
+    invocations,
+    childTurns,
+    jsonl: timeline.jsonl,
+    interactive: files.every((file) => file.kind === "jsonl"),
     missing: Math.max(0, (meta?.attempts ?? 0) - attempts.length),
+    bad: sumOf(files.map((file) => file.bad)),
   };
-  loop.run = `run-${short(attempts[0]?.id ?? [...chain.keys].sort()[0])}`;
-  const matches = records.filter(
-    (record) =>
-      record.run === loop.run ||
-      (meta !== null && record.batch === meta.batch && record.issue === meta.issue),
-  );
+  loop.missingHistory = timeline.missingHistory;
+  // Recorded usage that the inputs do not hold. Each makes the figures of the loop partial.
+  loop.omitted = loop.missing + loop.bad + timeline.absentSteps + timeline.missingHistory;
+  loop.incomplete = timeline.missingHistory > 0 || timeline.absentSteps > 0;
+  const cwd = files.map((file) => file.cwd).find((value) => value !== null) ?? null;
+  const origin = timeline.events[0]?.id ?? files.map((file) => file.key).sort()[0];
+  loop.run = `run-${short(canonical([meta?.repo ?? null, meta ? `${meta.batch}/${meta.key}` : null, cwd, origin]))}`;
+  const matches = records
+    .filter(
+      (record) =>
+        record.run === loop.run ||
+        (meta !== null && record.batch === meta.batch && record.issue === meta.issue),
+    )
+    .sort((a, b) => canonical(a).localeCompare(canonical(b)));
   if (matches.length > 1) conflicts.push({ run: loop.run, field: "run" });
-  matches.forEach((record) => (record.used = true));
+  matches.forEach((record) => records.used.add(record));
   loop.log = matches[0] ?? null;
-  if (loop.log?.issue !== undefined && meta?.issue !== null && meta !== null) {
+  if (loop.log?.issue !== undefined && meta !== null && meta.issue !== null) {
     if (loop.log.issue !== meta.issue) conflicts.push({ run: loop.run, field: "issue" });
   }
   loop.issue = meta?.issue ?? loop.log?.issue ?? null;
   loop.repo = meta?.repo ?? loop.log?.repo ?? null;
   applyLog(loop, conflicts);
+  normalizeLoop(loop, timeline);
+  setStarts(loop, timeline.events);
 
   const ended = attempts.findLast((attempt) =>
     ["finished", "unresolved-compare"].includes(attempt.outcome),
@@ -916,37 +1376,53 @@ function buildLoop(chain, records, conflicts) {
   loop.finish = ["finished", "unresolved-compare"].includes(loop.outcome)
     ? { ok: loop.outcome === "finished", ms: finishing?.finishMs ?? finishing?.startMs ?? 0 }
     : null;
-  loop.accepted = loop.outcome === "finished" && finishing?.accepted === true;
-  loop.switches = switchesOf(loop, conflicts);
+  // An absent event of an interactive file can be a later worker turn.
+  loop.accepted =
+    loop.outcome === "finished" && loop.interactive && loop.omitted > 0
+      ? "unknown"
+      : loop.outcome === "finished" && acceptedAt(timeline.events, finishing?.finishId ?? null);
+  const { switches, unmatched } = switchesOf(loop, conflicts);
+  Object.assign(loop, { switches, unmatchedSwitches: unmatched });
+  loop.entries = loop.invocations.flatMap((invocation) => invocation.entries);
   return loop;
 }
 
 // ---- Sums ---------------------------------------------------------------------------------
 
+/** The counts of a partial figure. `omitted` counts usage that the inputs do not hold. */
+const partialOf = (known, total, omitted) => ({
+  partial: true,
+  known,
+  total,
+  ...(omitted > 0 ? { omitted } : {}),
+});
+
 /** A sum with unknown parts is a partial known sum. It is never read as zero. */
-function sumField(parts) {
+function sumField(parts, omitted = 0) {
   const values = parts.filter((part) => part.value !== null);
-  if (parts.length === 0) return 0;
   if (values.length === 0) return "unavailable";
   const known = values.filter((part) => part.complete).length;
   const sum = round(sumOf(values.map((part) => part.value)));
-  return known === parts.length ? sum : { sum, partial: true, known, total: parts.length };
+  return known === parts.length && omitted === 0
+    ? sum
+    : { sum, ...partialOf(known, parts.length, omitted) };
 }
 
 /** As `sumField`, for a value with a lower and an upper bound. */
-function sumRange(parts, digits = 10) {
+function sumRange(parts, omitted = 0, digits = 10) {
   const values = parts.filter((part) => part !== null);
-  if (parts.length === 0) return 0;
+  if (parts.length === 0 && omitted === 0) return 0;
   if (values.length === 0) return "unavailable";
   const low = round(sumOf(values.map((part) => part.low)), digits);
   const high = round(sumOf(values.map((part) => part.high)), digits);
   const known = values.filter((part) => part.complete).length;
   const ambiguous = [...new Set(values.flatMap((part) => part.reasons))].sort();
-  if (known === parts.length && low === high && ambiguous.length === 0) return low;
+  const whole = known === parts.length && omitted === 0;
+  if (whole && low === high && ambiguous.length === 0) return low;
   return {
     low,
     high,
-    ...(known === parts.length ? {} : { partial: true, known, total: parts.length }),
+    ...(whole ? {} : partialOf(known, parts.length, omitted)),
     ...(ambiguous.length > 0 ? { ambiguous } : {}),
   };
 }
@@ -1017,59 +1493,86 @@ function ratio(numerator, denominator, partial = false) {
 }
 
 /** Cache reads or writes over normalized input, from summed tokens and never averaged ratios. */
-function cacheRatio(items, fields) {
+function cacheRatio(items, fields, omitted) {
   const inputFields = TOKEN_FIELDS.filter((field) => field !== "output");
   const usable = items.filter((item) => inputFields.every((field) => item.tokens[field] !== null));
   const total = (names) =>
     sumOf(usable.map((item) => sumOf(names.map((name) => item.tokens[name]))));
   const value = ratio(total(fields), total(inputFields));
   const known = usable.filter((item) => item.complete).length;
-  return value === "unavailable" || known === items.length
+  return value === "unavailable" || (known === items.length && omitted === 0)
     ? value
-    : { value, partial: true, known, total: items.length };
+    : { value, ...partialOf(known, items.length, omitted) };
 }
 
 /** The totals of entries of one model. */
-function modelTotals(items) {
+function modelTotals(items, omitted = 0) {
   const priced = items.map(price);
   return {
     tokens: {
       ...Object.fromEntries(
         TOKEN_FIELDS.map((field) => [
           field,
-          sumField(items.map((item) => ({ value: item.tokens[field], complete: item.complete }))),
+          sumField(
+            items.map((item) => ({ value: item.tokens[field], complete: item.complete })),
+            omitted,
+          ),
         ]),
       ),
       weightedInput: sumRange(
         priced.map((item) => item.weightedInput),
+        omitted,
         4,
       ),
       weightedOutput: sumRange(
         priced.map((item) => item.weightedOutput),
+        omitted,
         4,
       ),
     },
-    cacheReadRatio: cacheRatio(items, ["cacheRead"]),
-    cacheWriteRatio: cacheRatio(items, ["cacheWrite5m", "cacheWrite1h", "cacheWriteUnknown"]),
-    costUsd: sumRange(priced.map((item) => item.cost)),
+    cacheReadRatio: cacheRatio(items, ["cacheRead"], omitted),
+    cacheWriteRatio: cacheRatio(
+      items,
+      ["cacheWrite5m", "cacheWrite1h", "cacheWriteUnknown"],
+      omitted,
+    ),
+    costUsd: sumRange(
+      priced.map((item) => item.cost),
+      omitted,
+    ),
   };
 }
 
-const costOf = (items) => sumRange(items.map((item) => price(item).cost));
+const costOf = (items, omitted) =>
+  sumRange(
+    items.map((item) => price(item).cost),
+    omitted,
+  );
 
-/** Tokens of different models never add, so every token total sits under its model. */
-function consumption(items) {
+/**
+ * Tokens of different models never add, so every token total sits under its model. Usage of an
+ * unknown model can belong to any model, so it makes each model total partial.
+ */
+function consumption(items, omitted = 0) {
   const byModel = new Map();
   for (const item of items) {
-    const name = safeModel(item.model);
+    const name = modelLabel(item.model);
     if (!byModel.has(name)) byModel.set(name, []);
     byModel.get(name).push(item);
   }
+  const unattributed = byModel.get("unknown")?.length ?? 0;
   return {
     byModel: Object.fromEntries(
-      [...byModel.keys()].sort().map((name) => [name, modelTotals(byModel.get(name))]),
+      [...byModel.keys()]
+        .sort()
+        .map((name) => [
+          name,
+          modelTotals(byModel.get(name), omitted + (name === "unknown" ? 0 : unattributed)),
+        ]),
     ),
-    costUsd: costOf(items),
+    unattributedInvocations: unattributed,
+    omitted,
+    costUsd: costOf(items, omitted),
   };
 }
 
@@ -1094,7 +1597,10 @@ const maximum = (values) =>
 
 // ---- Report -------------------------------------------------------------------------------
 
-function contextByRole(invocations) {
+/** Marks a block of counts that omitted usage can lower. */
+const marked = (omitted) => (omitted > 0 ? { partial: true } : {});
+
+function contextByRole(invocations, omitted) {
   return Object.fromEntries(
     ROLE_KINDS.map((role) => {
       const own = invocations.filter((invocation) => invocation.role === role);
@@ -1109,6 +1615,7 @@ function contextByRole(invocations) {
           compactions: own.filter((item) => item.compacted).length,
           compactionObservable: own.filter((item) => COMPACTION_CLIS.has(item.cli)).length,
           promptBytes: sumOf(own.map((item) => item.promptBytes)),
+          ...marked(omitted),
         },
       ];
     }),
@@ -1116,7 +1623,7 @@ function contextByRole(invocations) {
 }
 
 /** Idle time, resumed turns, and zero cache reads for each role, over recorded sessions. */
-function idleByRole(loops) {
+function idleByRole(loops, omitted) {
   const roles = Object.fromEntries(
     ROLE_KINDS.map((role) => [
       role,
@@ -1135,11 +1642,12 @@ function idleByRole(loops) {
       }
       role.resumedTurns += 1;
       const { startMs } = invocation;
-      if (startMs === null || previous.ms === null || startMs < previous.ms) role.unavailable += 1;
+      if (startMs === null || startMs <= previous.ms) role.unavailable += 1;
       else role.gaps.push((startMs - previous.ms) / 1000);
-      if (invocation.turn?.cacheRead !== 0) continue;
+      // A reading that covers several invocations states nothing about one of them.
+      if (invocation.covers > 1 || invocation.reading?.cacheRead !== 0) continue;
       role.zero += 1;
-      if (invocation.turn.write > 0 && !invocation.compacted) role.suspected += 1;
+      if (invocation.reading.write > 0 && !invocation.compacted) role.suspected += 1;
     }
   }
   return Object.fromEntries(
@@ -1159,6 +1667,7 @@ function idleByRole(loops) {
           count: role.suspected,
           evidence: "zero cache read and a cache rewrite on a resumed turn with no compaction",
         },
+        ...marked(omitted),
       },
     ]),
   );
@@ -1179,21 +1688,29 @@ function issuesOf(loops) {
       .sort((a, b) => a.finish.ms - b.finish.ms)
       .at(-1);
     issue.completed = last?.finish.ok === true;
-    issue.accepted = issue.completed && last.accepted;
+    issue.accepted = issue.completed && last.accepted === true;
     const classes = new Set(
       issue.loops
         .map((loop) => loop.log?.complexity)
         .filter((value) => value && value !== "unknown"),
     );
     issue.complexity = classes.size === 1 ? [...classes][0] : "unknown";
-    issue.causes = issue.loops.flatMap((loop) => loop.switches.map((item) => item.cause));
-    // An interactive file records no switch, so only the log can state that none happened.
-    issue.unrecorded = issue.loops.some((loop) => loop.interactive && !loop.log?.switches);
+    // Only a worker switch states a change of the capability that did the work.
+    issue.causes = issue.loops.flatMap((loop) =>
+      loop.switches.filter((item) => item.role === "worker").map((item) => item.cause),
+    );
+    // An interactive file records no switch, and a rewrite or an absent history can drop one.
+    issue.unrecorded = issue.loops.some(
+      (loop) =>
+        (loop.interactive && !loop.log?.switches) ||
+        loop.omitted > 0 ||
+        loop.invocations.some((item) => item.role === "worker" && item.lost),
+    );
   }
   return [...issues.values()];
 }
 
-function routing(loops, issues) {
+function routing(loops, issues, omitted) {
   const completed = issues.filter((issue) => issue.completed);
   const simple = issues.filter((issue) => issue.complexity === "simple");
   const capability = (issue) =>
@@ -1208,21 +1725,26 @@ function routing(loops, issues) {
   const clean = simple.filter((issue) => issue.completed && !stalled(issue) && !open(issue)).length;
   const unsure = simple.filter((issue) => issue.completed && !stalled(issue) && open(issue)).length;
   const switches = loops.flatMap((loop) => loop.switches);
+  const byCause = (role) =>
+    Object.fromEntries(
+      CAUSES.map((cause) => [
+        cause,
+        switches.filter((item) => item.role === role && item.cause === cause).length,
+      ]),
+    );
   const reasons = {};
   for (const loop of loops) {
     const reason = loop.log?.complexityReason ?? "unknown";
     reasons[reason] = (reasons[reason] ?? 0) + 1;
   }
   return {
-    switchesByCause: Object.fromEntries(
-      CAUSES.map((cause) => [cause, switches.filter((item) => item.cause === cause).length]),
-    ),
+    switchesByCause: Object.fromEntries(CHILD_ROLES.map((role) => [role, byCause(role)])),
     simpleCompletedWithoutStallSwitch: clean,
     simpleCompletedWithUnknownSwitch: unsure,
     simpleAttempts,
-    simpleRate: ratio(clean, simpleAttempts, unsure > 0),
+    simpleRate: ratio(clean, simpleAttempts, unsure > 0 || omitted > 0),
     unclassifiedIssues: issues.filter((issue) => issue.complexity === "unknown").length,
-    complexityReasons: reasons,
+    complexityReasons: Object.fromEntries(Object.entries(reasons).sort()),
     completionsWithNoCapabilityChange: completed.filter(
       (issue) => !capability(issue) && !unknown(issue),
     ).length,
@@ -1231,8 +1753,16 @@ function routing(loops, issues) {
     ).length,
     completionsWithCapabilityChange: completed.filter(capability).length,
     completionsWithUnknownChange: completed.filter(unknown).length,
+    ...marked(omitted),
   };
 }
+
+/** A parent record measures a session when it holds input, cache reads, writes, and output. */
+const measured = (tokens) =>
+  [tokens.input, tokens.cacheRead, tokens.output].every((value) => value !== null) &&
+  [tokens.cacheWrite5m, tokens.cacheWrite1h, tokens.cacheWriteUnknown].some(
+    (value) => value !== null,
+  );
 
 /** The consumption that only the log holds: parent sessions, once each, and batch preparation. */
 function loggedConsumption(records, conflicts) {
@@ -1249,7 +1779,10 @@ function loggedConsumption(records, conflicts) {
   };
   const once = (type, keyOf) => {
     const kept = new Map();
-    for (const record of records.filter((item) => item.type === type)) {
+    const sorted = records
+      .filter((item) => item.type === type)
+      .sort((a, b) => canonical(a).localeCompare(canonical(b)));
+    for (const record of sorted) {
       const key = keyOf(record);
       const held = kept.get(key);
       if (held === undefined) kept.set(key, record);
@@ -1259,17 +1792,24 @@ function loggedConsumption(records, conflicts) {
   };
   const parents = once("parent", (record) => `${record.parentSession}\n${record.model}`);
   return {
-    sessions: new Set(parents.map((record) => record.parentSession)),
+    sessions: new Set(
+      parents
+        .filter((record) => measured(toEntry(record).tokens))
+        .map((record) => record.parentSession),
+    ),
     parent: parents.map(toEntry),
     prep: once("prep", (record) => `${record.batch}\n${record.model}`).map(toEntry),
-    allowance: once("allowance", canonical).map(({ cli, window, unit, before, after }) => ({
-      cli,
-      window: window ?? "unknown",
-      unit: unit ?? "unknown",
-      before,
-      after,
-      used: after >= before ? round(after - before) : "unavailable",
-    })),
+    allowance: once("allowance", canonical).map(
+      ({ cli, window, unit, reading, before, after }) => ({
+        cli,
+        window: window ?? "unknown",
+        unit: unit ?? "unknown",
+        reading,
+        before,
+        after,
+        change: round(after - before),
+      }),
+    ),
   };
 }
 
@@ -1277,9 +1817,12 @@ const repoLabel = (repo) => (repo === null ? "unknown" : `repo-${short(repo)}`);
 
 function loopRow(loop) {
   const own = (role) => loop.invocations.filter((invocation) => invocation.role === role);
+  const turns = (role) => new Set(own(role).map((invocation) => invocation.key)).size;
+  const label = (cli, model) => `${cliLabel(cli)}:${modelLabel(model)}`;
   const route = own("worker")
-    .map((item) => `${safeCli(item.cli)}:${safeModel(item.model)}`)
+    .map((item) => label(item.cli, item.model))
     .filter((value, index, all) => value !== all[index - 1]);
+  // The configured initial route, apart from the route that the invocations record.
   const note = loop.log?.roles?.worker;
   return {
     run: loop.run,
@@ -1291,77 +1834,79 @@ function loopRow(loop) {
     accepted: loop.accepted,
     complexity: loop.log?.complexity ?? "unknown",
     complexityReason: loop.log?.complexityReason ?? "unknown",
-    initialWorker: route[0] ?? (note ? `${safeCli(note.cli)}:${safeModel(note.model)}` : "unknown"),
+    configuredWorker: note ? label(note.cli, note.model) : "unknown",
+    initialWorker: route[0] ?? "unknown",
     route,
     switches: loop.switches,
-    workerTurns: turnKeys(own("worker")).size,
-    reviewerTurns: turnKeys(own("reviewer")).size,
+    workerTurns: turns("worker"),
+    reviewerTurns: turns("reviewer"),
     validRejects: loop.results.filter(
       (result) => result.role === "reviewer" && result.verdict === "reject",
     ).length,
     orchestratorTurns: own("orchestrator").length,
-    costUsd: costOf(loop.entries),
+    costUsd: costOf(loop.entries, loop.omitted),
+    ...marked(loop.omitted),
   };
 }
 
 function groupRows(loops) {
   const groups = new Map();
   for (const loop of loops) {
+    const unattributed = loop.entries.filter((item) => item.model === null).length;
     for (const invocation of loop.invocations) {
       for (const item of invocation.entries) {
         const row = {
           run: loop.run,
           issue: loop.issue ?? "unknown",
           role: invocation.role,
-          cli: safeCli(invocation.cli),
-          model: safeModel(item.model),
-          effort: safeEffort(invocation.effort),
-          session: `session-${short(invocation.session)}`,
+          cli: cliLabel(invocation.cli),
+          model: modelLabel(item.model),
+          effort: effortLabel(invocation.effort),
+          session: `session-${short(canonical([loop.run, invocation.role, invocation.session]))}`,
         };
         const key = canonical(row);
-        if (!groups.has(key)) groups.set(key, { row, items: [] });
-        groups.get(key).items.push(item);
+        const omitted = loop.omitted + (item.model === null ? 0 : unattributed);
+        if (!groups.has(key)) groups.set(key, { row, items: [], omitted, several: 0 });
+        const group = groups.get(key);
+        group.items.push(item);
+        if (invocation.covers > 1) group.several += 1;
       }
     }
   }
-  return [...groups.values()].map(({ row, items }) => ({
-    ...row,
-    invocations: items.length,
-    ...modelTotals(items),
-  }));
+  return [...groups.keys()].sort().map((key) => {
+    const { row, items, omitted, several } = groups.get(key);
+    return {
+      ...row,
+      invocations: items.length,
+      ...(several > 0 ? { coveringSeveralInvocations: several } : {}),
+      ...modelTotals(items, omitted),
+    };
+  });
 }
 
-/** Builds the aggregate report. The output holds numbers, fixed words, names, and opaque labels. */
+/** Builds the aggregate report. The output holds numbers, fixed words, and opaque labels. */
 export function buildReport({ sources, log, badLines = [] }) {
   const records = log.map((record) => ({ ...record }));
+  const runRecords = records.filter((record) => record.type === "run");
+  runRecords.used = new Set();
   const conflicts = [];
-  const loops = joinSources(sources.map(analyzeSource)).map((chain) =>
-    buildLoop(
-      chain,
-      records.filter((record) => record.type === "run"),
-      conflicts,
-    ),
-  );
+  const { chains, dropped } = joinSources(sources);
+  const loops = chains
+    .map((files) => buildLoop(files, runRecords, conflicts))
+    .sort((a, b) => a.run.localeCompare(b.run));
   const invocations = loops.flatMap((loop) => loop.invocations);
-  for (const loop of loops) {
-    loop.entries = loop.invocations.flatMap((invocation) => invocation.entries);
-    // A counted attempt with no transcript has unknown consumption.
-    for (let index = 0; index < loop.missing; index += 1) {
-      loop.entries.push(entry(null, unknownTokens(), false));
-    }
-  }
   const issues = issuesOf(loops);
   const logged = loggedConsumption(records, conflicts);
   const loopItems = loops.flatMap((loop) => loop.entries);
+  // A bad input that reaches no loop omits usage too: a file with no source, or with no event.
+  const orphaned =
+    badLines.length -
+    sumOf(sources.map((source) => source.bad ?? 0)) +
+    sumOf(dropped.map((source) => source.bad));
+  const omitted = sumOf(loops.map((loop) => loop.omitted)) + Math.max(0, orphaned);
   const interactive = loops.filter((loop) => loop.interactive);
   const unmeasured = interactive.filter((loop) => !logged.sessions.has(loop.log?.parentSession));
-  // An interactive loop with no parent total holds unknown parent consumption.
-  const allItems = [
-    ...loopItems,
-    ...logged.parent,
-    ...logged.prep,
-    ...unmeasured.map(() => entry(null, unknownTokens(), false)),
-  ];
+  const allItems = [...loopItems, ...logged.parent, ...logged.prep];
 
   const completed = issues.filter((issue) => issue.completed).length;
   const accepted = issues.filter((issue) => issue.accepted).length;
@@ -1371,24 +1916,31 @@ export function buildReport({ sources, log, badLines = [] }) {
   const results = loops.flatMap((loop) => loop.results).filter((item) => item.role === "reviewer");
   const verdicts = (value) => results.filter((result) => result.verdict === value).length;
   const reviewerTurns = sumOf(rows.map((row) => row.reviewerTurns));
-  const total = consumption(allItems);
-  const partialIssues = unknownIssueLoops > 0;
+  // An interactive loop with no measured parent total holds unknown parent consumption.
+  const total = consumption(allItems, omitted + unmeasured.length);
+  const partialIssues =
+    unknownIssueLoops > 0 || omitted > 0 || loops.some((loop) => loop.accepted === "unknown");
 
   const status = (invocation) => {
-    if (invocation.entries.every((item) => Object.values(item.tokens).every((v) => v === null))) {
-      return "unknown";
-    }
-    return unknownCount(invocation) === 0 ? "known" : "partial";
+    const values = invocation.entries.flatMap((item) => Object.values(item.tokens));
+    if (values.every((value) => value === null)) return "unknown";
+    const whole = invocation.entries.every((item) => item.complete);
+    return whole && !values.includes(null) ? "known" : "partial";
   };
   const statuses = invocations.map(status);
   const replaced = (reason) => invocations.filter((item) => item.replaced === reason).length;
+  const sorted = (items) =>
+    [...new Map(items.map((item) => [canonical(item), item])).entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, item]) => item);
 
   return {
     ratesDate: RATES_DATE,
     coverage: {
       inputs: new Set([...sources.map((s) => s.ordinal), ...badLines.map((line) => line.input)])
         .size,
-      badLines,
+      badLines: [...badLines].sort((a, b) => a.input - b.input || a.line - b.line),
+      omitted,
       incompleteHistory: loops.filter((loop) => loop.incomplete).length,
       unknownIssueLoops,
       attemptsWithoutTranscript: sumOf(loops.map((loop) => loop.missing)),
@@ -1400,11 +1952,13 @@ export function buildReport({ sources, log, badLines = [] }) {
         partial: statuses.filter((value) => value === "partial").length,
         unknown: statuses.filter((value) => value === "unknown").length,
       },
+      coveringSeveralInvocations: invocations.filter((item) => item.covers > 1).length,
       parentTotals:
         interactive.length === 0 ? "not-applicable" : unmeasured.length ? "partial" : "complete",
       prepTotals: logged.prep.length > 0 ? "recorded" : "unavailable",
-      logConflicts: [...new Map(conflicts.map((item) => [canonical(item), item])).values()],
-      unmatchedRunRecords: records.filter((item) => item.type === "run" && !item.used).length,
+      logConflicts: sorted(conflicts),
+      unmatchedRunRecords: runRecords.filter((record) => !runRecords.used.has(record)).length,
+      unmatchedSwitchRecords: sumOf(loops.map((loop) => loop.unmatchedSwitches)),
     },
     totals: {
       loops: loops.length,
@@ -1421,12 +1975,13 @@ export function buildReport({ sources, log, badLines = [] }) {
       validRejects: verdicts("reject"),
       reviewerTurnsWithoutVerdict: reviewerTurns - verdicts("accept") - verdicts("reject"),
       reviewerTurnsPerAcceptedIssue: ratio(reviewerTurns, accepted, partialIssues),
+      ...marked(omitted),
     },
     consumption: {
-      loops: consumption(loopItems),
+      loops: consumption(loopItems, omitted),
       parent:
         logged.parent.length > 0
-          ? consumption(logged.parent)
+          ? consumption(logged.parent, unmeasured.length)
           : interactive.length > 0
             ? "unavailable"
             : "not-applicable",
@@ -1452,21 +2007,24 @@ export function buildReport({ sources, log, badLines = [] }) {
               ]),
             ),
             costUsd: divide(total.costUsd, completed),
+            ...marked(omitted),
           },
-    unpricedModels: [...new Set(allItems.map((item) => safeModel(item.model)))]
-      .filter((name) => name !== "unknown" && !rateOf(name))
+    unpricedModels: [...new Set(allItems.map((item) => item.model))]
+      .filter((model) => model !== null && !rateOf(model))
+      .map(modelLabel)
       .sort(),
     rateSources: [...new Set(Object.values(RATES).map((item) => item.source))],
-    routing: routing(loops, issues),
+    routing: routing(loops, issues, omitted),
     context: {
-      roles: contextByRole(invocations),
+      roles: contextByRole(invocations, omitted),
       replacements: {
         counterBreak: replaced("counterBreak"),
         modelOrCliChange: replaced("modelOrCliChange"),
         contextLimit: replaced("contextLimit"),
+        ...marked(omitted),
       },
     },
-    idle: idleByRole(loops),
+    idle: idleByRole(loops, omitted),
     allowance: logged.allowance,
     loops: rows,
     groups: groupRows(loops),
