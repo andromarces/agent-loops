@@ -63,9 +63,11 @@ does.
 
 ## The runtime supplies the required-check status
 
-A run that names its PR with `--pr <pr>`, or gates it with `--require-ci <pr>`,
-knows the pull request before the first turn. The runtime reads the
-required-check status for that PR head and supplies it to every reviewer prompt.
+A run that names its PR with `--pr <pr>` at init, or a headless run gated with
+`--require-ci <pr>`, knows the pull request before the first turn. The runtime reads the
+required-check status for that PR head and supplies it to every reviewer prompt. The
+interactive path receives `--require-ci` only at `finish`, so only `--pr` at init or
+`role declare-pr` supplies the status there before a review ([Declaring a PR run](pr-declaration.md)).
 
 That status is advisory evidence, in place of the reviewer reading the checks:
 the reviewer reports it, keeps its own read as the fallback. It reads the checks

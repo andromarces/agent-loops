@@ -196,7 +196,7 @@ An OpenCode long rate-limit stop also sets `quotaResetAt` with the ISO reset tim
 
 A context-limit failure carries `"errorKind": "context-limit"` in a child error envelope and in its turn record. On that failure, the runtime clears the role session and reruns the turn once in a fresh session with the init task and a checkpoint. The checkpoint holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn.
 
-A reviewer envelope carries `reviewed`: `{ head, clean, exact, digest }` from the snapshot the runtime takes before the reviewer turn, so the child cannot misreport it. A reviewer turn in a run that named a PR also carries the advisory `prChecks` status that the runtime read for that PR head, and the state file keeps it in `lastResult`. The fields, the `unresolved` cases, and the rule that a run with no PR carries none are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md#the-runtime-supplies-the-required-check-status) (issues #320 and #350).
+A reviewer envelope carries `reviewed`: `{ head, clean, exact, digest }` from the snapshot the runtime takes before the reviewer turn, so the child cannot misreport it. A reviewer turn in a run that named a PR also carries the advisory `prChecks` status that the runtime read for that PR head, and the state file keeps it in `lastResult`. The fields and the rule that a run with no PR carries none are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md#the-runtime-supplies-the-required-check-status); the `unresolved` cases are in [Interactive child dispatch](#interactive-child-dispatch-agent-loop-role) (issues #320 and #350).
 
 `head` is the commit, `clean` is true when the work tree has no uncommitted entries, `exact` is true when every entry has a content hash or is a deletion, and `digest` identifies the uncommitted state. A symlink hashes its link target text with a tag, so two links with different targets have different digests, dangling included, and a link never collides with a regular file that holds the same bytes.
 
@@ -206,7 +206,7 @@ A status is unresolved for a ruleset source that cannot be read. It is unresolve
 
 The runtime reads the PR head and compares it with the local reviewed head. A read whose PR head differs from the local head, and a read with no local head to compare, are unresolved.
 
-The read follows the PR that the run names before its first turn: `--pr`, or `--require-ci <pr>` when the run declares no `--pr`. The interactive path receives `--require-ci` only at `finish`, so only `--pr` supplies the status there, declared at init or with `role declare-pr` (see [Declaring a PR run](../orchestrator/pr-declaration.md)).
+The read follows the PR that the run names before its first turn: `--pr`, or `--require-ci <pr>` when the run declares no `--pr`.
 
 Example reviewer envelope:
 

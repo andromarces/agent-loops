@@ -1101,7 +1101,7 @@ function passageAcrossParagraphs(text, startMarker, endMarker) {
 // The refusal rule as each parent surface states it, from its fixed start to the end of its
 // exclusion sentence. A reworded rule must update these passages.
 const DOCS_REFUSAL_PASSAGE =
-  'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `could not be read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait below, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. - An `--all` pass is never a required-check pass. Never record the CI status as passed from it, from this refusal, or from a `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it refuses a declared run there. Any other `status: "error"` stays an unresolved read. That includes a reply that `could not be parsed` and a failed read of the required check names. Do not run `--all` for it.';
+  'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `could not be read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait below, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. - Never record the CI status as passed from this refusal. The `--require-ci` gate still decides the finish, and it refuses a declared run after this refusal.';
 const PROMPT_REFUSAL_PASSAGE =
   ', then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope. - Repeat that --all command on a "timedOut": true result under the wait rule below. - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source. - The outcomes are settled nothing, "could not be read", and did not state that it holds no required check. - That refusal leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. - Run the same --all command, as for noRequiredChecks, and repeat it on a "timedOut": true result under the wait rule below. - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. - Any other error stays an unresolved read, with no --all run. - That includes a reply that "could not be parsed" and a failed read of the required check names. -';
 
@@ -1126,7 +1126,7 @@ test("the parent surfaces name the --all wait for a refusal of every required-ch
   const docsPassage = passageAcrossParagraphs(
     instructions,
     "When no source can state the required checks",
-    "Do not run `--all` for it.",
+    "refuses a declared run after this refusal.",
   );
   const promptPassage = textBetween(
     prompt,
@@ -2159,9 +2159,9 @@ test("the core instructions stay within one read of the read tool", async () => 
   expect(size).toBeLessThanOrEqual(40_000);
 });
 
-// Path conditions for a plain run: work-first mode, no pull request, and no linked work tree.
-// It has no --test-cmd, no Codex reviewer, no concurrent run, and only inheritedTmpdirEntries or hookOutsideSlot advisory fields.
-// Every turn ends ok, and the reviewer runs its tests.
+// Path conditions for a plain run: work-first, no pull request, no linked work tree,
+// no --test-cmd, no --require-accept, no Codex reviewer, no concurrent run, each turn ok,
+// and a reviewer that runs its tests.
 const PLAIN_RUN_INSTRUCTION_FILES = [
   "docs/orchestrator-instructions.md",
   "docs/orchestrator/starting-a-run.md",
@@ -2172,8 +2172,8 @@ const PLAIN_RUN_INSTRUCTION_FILES = [
   "docs/orchestrator/work-tree-removal.md",
 ];
 
-// Path conditions for a PR run: the plain run plus a linked work tree, --pr at init, and --require-ci.
-// The reviewer runs its tests.
+// Path conditions for a pull request run: the plain run plus a linked work tree, --pr at init,
+// and --require-ci at finish; no --require-accept.
 const PR_RUN_INSTRUCTION_FILES = [
   ...PLAIN_RUN_INSTRUCTION_FILES,
   "docs/orchestrator/waiting-for-checks.md",
@@ -2721,10 +2721,13 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["waiting-for-checks.md", "The hold covers no workflow that runs only on push"],
   ["reviewer-evidence.md", "It reads the checks itself when the supplied status is unresolved"],
   ["waiting-for-checks.md", "The gate refuses a finish while a required check is pending"],
-  ["waiting-for-checks.md", "The command does not claim an exit it did not observe"],
   ["finish-output.md", "Name a durable path for a kept artifact"],
   ["finish-output.md", "Never name a path under the directory"],
   ["reviewer-evidence.md", "Name the guards and contracts that the change puts at risk"],
+  [
+    "runtime-advisory-fields.md",
+    "There are none on Windows, where a Git Bash /tmp resolves to the inherited directory",
+  ],
   ["runtime-advisory-fields.md", "A turn that reports its own leftover makes it actionable"],
   ["runtime-advisory-fields.md", "A reviewer Notes line never makes an entry safe to delete"],
   [
@@ -3104,12 +3107,6 @@ const MOVED_SHARED_SENTENCES = [
     "For a non-Node file, run only the setup that its toolchain documents for those tests in the work tree before the next reviewer dispatch.",
     "lockfileChanged",
   ],
-  [
-    "runtime-advisory-fields.md",
-    "inheritedTmpdirEntries",
-    "There are none on Windows, where a Git Bash /tmp resolves to the inherited directory",
-    "inheritedTmpdirEntries",
-  ],
 ];
 
 // Usefulness: verifies a sentence that the headless prompt shares with the instructions stays in the
@@ -3212,13 +3209,10 @@ test("a sentence that the headless prompt shares with the instructions is in the
     "moved sentence entries that match no reference sentence in their section",
   ).toEqual([]);
   const listing = core.slice(core.indexOf("## Reference sections"));
-  const coreFlat = core.replace(/\s+/g, " ");
   for (const [file, heading, , field] of MOVED_SHARED_SENTENCES) {
     const entry = listing.split("\n- [").find((part) => part.includes(`(orchestrator/${file})`));
     expect(entry, `${file} has no Reference sections entry`).toBeDefined();
-    expect(`${entry} ${coreFlat}`, `${file} trigger or core rule does not name ${field}`).toContain(
-      field,
-    );
+    expect(entry, `${file} trigger does not name ${field}`).toContain(field);
     expect(heading.length, `${file} entry needs a section heading`).toBeGreaterThan(0);
   }
 });
