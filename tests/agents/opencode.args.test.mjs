@@ -136,10 +136,9 @@ test("opencode sends the no-shell agent entry on a worker turn and none without 
   });
 });
 
-// Usefulness: verifies a read-only worker turn of a --worker-no-shell run, such as the worker model
-// probe of a continued run, keeps the plan agent and adds the shell and delegation denies to its
-// entry, so no route of that turn reaches a shell (ADR 0247, ADR 0404). Not redundant: only this
-// case sends the read-only no-shell entry.
+// Usefulness: verifies the read-only entry of a no-shell worker probe (ADR 0247, ADR 0404). The
+// probe keeps the plan agent, and its entry holds the shell and delegation denies. Not redundant:
+// only this case asserts the whole read-only no-shell entry.
 test("opencode adds the shell and delegation denies to the read-only agent entry of a no-shell worker probe", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
