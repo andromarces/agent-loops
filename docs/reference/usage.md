@@ -141,7 +141,7 @@ Before init, the interactive parent tells the operator that the reviewer turn ke
 - A worker or reviewer turn can carry `"shellDenied": true` in the headless result prompt when the stream holds a refused shell call or when the turn text holds the denial text, which is a fallback (ADR 0303).
 - A worker result whose turn ended with `refusedModel` carries that field in the headless result prompt. It adds one line: do not send the turn again, and abort with the model refusal in the reason.
 - A worker result with `transient: "no-route"` and no `mainWorkTreeChanged` adds one line. It says to send the same turn again at most two times. It then says to abort and name the no-route failure in the reason.
-- A worker or reviewer result with `quotaExhausted` and no `mainWorkTreeChanged` adds one line. It says not to send the turn again, and to abort with the quota stop in the reason.
+- A worker or reviewer result with `quotaExhausted` and no `mainWorkTreeChanged` adds one line: do not send the turn again, and abort with the quota stop in the reason.
 - A worker result with any `transient` value, `workTree.clean: false`, and no `mainWorkTreeChanged` adds one line. It says to tell the worker, on the retry, to read `git status` and `git diff` first. The worker then keeps and finishes the uncommitted edits.
 - `testRun` also appears in the headless result prompt beside the reviewer response, and a reviewer turn that ends in an error carries it in the transcript.
 
