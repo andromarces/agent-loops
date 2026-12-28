@@ -28,6 +28,7 @@ import { sha256 } from "../lib/hash.mjs";
 import { HARNESS_ORDER } from "../lib/harnesses.mjs";
 import { buildTargets, opencodeRootRefusal } from "./targets.mjs";
 import { installRefusal } from "./package-root.mjs";
+import { sameTargetPath, targetPathKey } from "./path-identity.mjs";
 import { isVersionNamedPnpmStoreEntry } from "./stable-root.mjs";
 import {
   manifestLockFile,
@@ -269,10 +270,10 @@ function report(harness, plan) {
  */
 function keepPriorRecords(records, targets, priorRecords) {
   for (const target of targets) {
-    if (records.some((record) => record.path === target.path)) {
+    if (records.some((record) => sameTargetPath(record.path, target.path))) {
       continue;
     }
-    const prior = priorRecords?.find((record) => record.path === target.path);
+    const prior = priorRecords?.find((record) => sameTargetPath(record.path, target.path));
     if (prior) {
       records.push(prior);
     }
@@ -295,6 +296,7 @@ function withManifestLock(home, fn) {
  * @param {string} options.packageRoot Package root that the targets render against. Required.
  * @param {string} [options.home] Install home. Defaults to `resolveHome()`.
  * @param {string} [options.copilotHome] Copilot home. Defaults to `COPILOT_HOME`.
+ * @param {string} [options.xdgConfigHome] XDG config home used for Muse. Defaults to `XDG_CONFIG_HOME`.
  * @param {boolean} [options.dryRun] Plan and report with no lock and no write.
  * @param {NodeJS.Platform} [options.platform] Platform of the OpenCode root refusal only; the
  * targets render for the host. Defaults to the host.
@@ -319,8 +321,13 @@ export async function install(options = {}) {
 }
 
 /** Plans every file and settings write of one harness, with no write. */
-async function planHarness(harness, previous, { home, packageRoot, copilotHome }) {
-  const targets = await buildTargets(harness, { home, packageRoot, copilotHome });
+async function planHarness(harness, previous, { home, packageRoot, copilotHome, xdgConfigHome }) {
+  const targets = await buildTargets(harness, {
+    home,
+    packageRoot,
+    copilotHome,
+    xdgConfigHome,
+  });
   const entry = {
     harness,
     previous,
@@ -330,14 +337,25 @@ async function planHarness(harness, previous, { home, packageRoot, copilotHome }
     notes: targets.notes,
   };
   for (const file of targets.files) {
-    const prior = previous?.files?.find((record) => record.path === file.path) ?? null;
+    const prior = previous?.files?.find((record) => sameTargetPath(record.path, file.path)) ?? null;
     entry.files.push({ path: file.path, prior, plan: await planFileWrite(file, prior) });
   }
   for (const target of targets.settings) {
-    const prior = previous?.settings?.find((record) => record.path === target.path) ?? null;
+    const prior =
+      previous?.settings?.find((record) => sameTargetPath(record.path, target.path)) ?? null;
     const plan = await planSettingsWrite(target, prior);
     entry.settings.push({ path: target.path, prior, plan });
   }
+  // A previous target that this install does not include, for example after a changed
+  // XDG_CONFIG_HOME or COPILOT_HOME, stays recorded so uninstall still restores or removes it.
+  entry.carry = {
+    files: (previous?.files ?? []).filter(
+      (record) => !entry.files.some(({ path }) => sameTargetPath(path, record.path)),
+    ),
+    settings: (previous?.settings ?? []).filter(
+      (record) => !entry.settings.some(({ path }) => sameTargetPath(path, record.path)),
+    ),
+  };
 
   // No harness installs an entry point without its guard. When a settings
   // target cannot be merged (a conflicting key, or a recorded entry the user
@@ -389,6 +407,7 @@ async function runInstall({
   home,
   packageRoot,
   copilotHome = process.env.COPILOT_HOME,
+  xdgConfigHome = process.env.XDG_CONFIG_HOME,
   dryRun = false,
   write = writeTextAtomic,
 } = {}) {
@@ -403,6 +422,7 @@ async function runInstall({
       home,
       packageRoot,
       copilotHome,
+      xdgConfigHome,
     });
     for (const { plan } of entry.settings) {
       if (plan.action === "refuse" && !refusal) {
@@ -433,7 +453,11 @@ async function runInstall({
   try {
     for (const entry of plans) {
       active = entry;
-      const record = { files: [], settings: [], dirs: entry.previous?.dirs ?? [] };
+      const record = {
+        files: [...(entry.carry?.files ?? [])],
+        settings: [...(entry.carry?.settings ?? [])],
+        dirs: entry.previous?.dirs ?? [],
+      };
       // Record the harness before its first write. A failure mid-harness then
       // still leaves a manifest record that uninstall can act on.
       if (!dryRun) {
@@ -613,6 +637,7 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
   const selected = (harnesses ?? HARNESS_ORDER).filter((harness) => manifest.harnesses[harness]);
   const reports = [];
 
+  const selectedRecords = [];
   for (const harness of selected) {
     const record = manifest.harnesses[harness];
     for (const settings of record.settings ?? []) {
@@ -621,11 +646,40 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
     for (const file of record.files ?? []) {
       reports.push(await restoreFile({ ...file, harness }, dryRun));
     }
-    if (!dryRun) {
-      let pruned;
+    selectedRecords.push({ harness, record });
+  }
+
+  if (!dryRun) {
+    // Remove directories after every selected harness has deleted its files, in
+    // one deepest-first pass, so a parent directory created by the first harness
+    // can be removed once the directories and files of later harnesses under it
+    // are gone.
+    const ownerOf = new Map();
+    for (const { harness, record } of selectedRecords) {
+      for (const dir of record.dirs ?? []) {
+        const key = targetPathKey(dir);
+        if (!ownerOf.has(key)) ownerOf.set(key, { dir, harness });
+      }
+    }
+    const prunedByHarness = new Map(
+      selectedRecords.map(({ harness }) => [harness, { removed: [], notDirs: [] }]),
+    );
+    const failedByHarness = new Map();
+    const dirs = [...ownerOf.entries()].sort(([a], [b]) => b.length - a.length);
+    for (const [, { dir, harness }] of dirs) {
+      if (failedByHarness.has(harness)) continue;
       try {
-        pruned = await pruneEmptyDirs(record.dirs ?? []);
+        const pruned = await pruneEmptyDirs([dir]);
+        const into = prunedByHarness.get(harness);
+        into.removed.push(...pruned.removed);
+        into.notDirs.push(...pruned.notDirs);
       } catch (err) {
+        failedByHarness.set(harness, err);
+      }
+    }
+    for (const { harness, record } of selectedRecords) {
+      const failed = failedByHarness.get(harness);
+      if (failed) {
         // The file and settings targets above were already restored or
         // deleted, so keep only the directory list. Their stale records would
         // make the next install read a missing recorded entry and skip the
@@ -635,13 +689,14 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
           harness,
           kind: "dir",
           action: "failed",
-          path: err.path,
+          path: failed.path,
           detail:
-            `the directory could not be removed (${err.code}); ` +
+            `the directory could not be removed (${failed.code}); ` +
             "kept for a later uninstall to retry",
         });
         continue;
       }
+      const pruned = prunedByHarness.get(harness);
       for (const dir of pruned.notDirs) {
         reports.push({
           harness,
@@ -668,8 +723,12 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
           });
         }
       }
+      delete manifest.harnesses[harness];
     }
-    delete manifest.harnesses[harness];
+  } else {
+    for (const { harness } of selectedRecords) {
+      delete manifest.harnesses[harness];
+    }
   }
 
   if (!dryRun) {

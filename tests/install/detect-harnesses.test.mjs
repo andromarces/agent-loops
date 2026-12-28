@@ -76,6 +76,14 @@ test("detectHarnesses returns found harnesses in registry order", async () => {
   ]);
 });
 
+// Usefulness: verifies the Muse CLI is detected from a `muse` command on PATH.
+test("detectHarnesses finds the muse CLI", async () => {
+  const dir = await mkdtemp(join(root, "muse-detect-"));
+  await touch(dir, exe("muse"));
+
+  expect(await detectHarnesses({ path: dir })).toEqual(["muse"]);
+});
+
 // Usefulness: verifies a harness is detected through its second command when the first is absent.
 test("detectHarnesses tries the next command of a harness until one is found", async () => {
   await touch(dirs[3], exe("antigravity"));

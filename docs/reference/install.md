@@ -10,9 +10,9 @@
   `batch audit start`, `batch audit resume`, and `batch audit approve`) call it.
 - Installed and authenticated CLI agents (see [Harness CLI versions](#harness-cli-versions) for the version floors)
 
-The five `--harness` names are `claude`, `codex`, `opencode`, `copilot`, and `antigravity`.
-The Antigravity adapter kind is also accepted as `agy` in `--worker`, `--reviewer`, and
-`--orchestrator`, but `--harness agy` is refused.
+The six `--harness` names are `claude`, `codex`, `opencode`, `copilot`, `antigravity`, and
+`muse`. The Antigravity adapter kind is also accepted as `agy` in `--worker`, `--reviewer`,
+and `--orchestrator`, but `--harness agy` is refused.
 
 pnpm is required only for development in a clone, not for a registry install.
 
@@ -34,6 +34,7 @@ which a feature that the adapter uses became available.
 | Antigravity CLI (`agy`) | No known floor  | None stated.                                                                                                                                                                               | No code comment, ADR, or reference page states a minimum.                                                                   |
 | OpenCode                | No known floor  | None stated. The supported agent is OpenCode v2 (`@opencode/cli`), and the oldest recorded release is v2.0.0, but neither is stated as a minimum.                                          | [Architecture and supported agents](architecture.md#supported-agents); [Session resume](session-resume.md)                  |
 | GitHub Copilot CLI      | No known floor  | None stated. The adapter relies on the pre-assigned session id in the `result` event, which 1.0.95 repeats; older versions are not recorded.                                               | [ADR 0003](https://github.com/andromarces/agent-loops/blob/main/adr/0003-copilot-session-entrypoint-and-parent-guard.md)    |
+| Muse Code (`muse`)      | No known floor  | None stated.                                                                                                                                                                               | No code comment, ADR, or reference page states a minimum.                                                                   |
 
 ## Install
 
@@ -50,6 +51,14 @@ Set up the harness entry points and parent guards at user scope:
 ```bash
 agent-loop install
 ```
+
+For Muse Code, install writes the skill at
+`<config home>/muse/skills/agent-loop/SKILL.md` and the parent guard entry in
+`<config home>/muse/settings.json`, where the config home is `XDG_CONFIG_HOME`
+when it is a non-empty absolute path, else `~/.config`. Muse clears the hook
+environment and does not pass `AGENT_LOOP_RUNS_ROOT`, so the hook command
+embeds the runs root resolved at install time. Changing `AGENT_LOOP_RUNS_ROOT`
+after install requires running `agent-loop install --harness muse` again.
 
 The prompt lists every harness as a checkbox. Space toggles the highlighted
 harness, Up and Down move the highlight, and Enter confirms. Detected harnesses
@@ -73,9 +82,21 @@ first-open dialog on screen.
 entry point and guard for each selected harness. It is interactive; pass
 `--harness <list> --yes` for scripts, and `--dry-run` to print the planned
 writes without changing anything. A second run with the same package makes no
-change. `agent-loop uninstall` removes only the files and settings entries the
-install recorded, and restores a file that install changed when the file is
-otherwise unchanged.
+change. Install matches each new target to the manifest's recorded targets by
+canonical identity: the native real path of the nearest existing ancestor with
+the remaining segments appended as spelled. Native realpath returns the on-disk
+case of existing components, so a symlink, junction, or case-only spelling of
+the same existing directory matches its recorded target, keeps the original
+backup and user-edit protection, and replaces one settings entry instead of
+adding a second. Two distinct directories that differ only in case on a
+case-sensitive Windows directory stay distinct and are installed and removed
+separately; a path whose tail does not exist keeps that tail as spelled. Hard
+links, separate mounts of one volume under two names, and a link retargeted
+between two installs are outside that identity. A recorded target that a new install no longer
+includes, such as after a changed `XDG_CONFIG_HOME` or `COPILOT_HOME`, stays
+recorded for uninstall. `agent-loop uninstall` removes only the files and
+settings entries the install recorded, and restores a file that install changed
+when the file is otherwise unchanged.
 
 Probe record of the `PATH` detection, 2026-12-25: macOS 26.7.3 build 25G342 on
 GitHub Actions `macos-latest`, Node v26.15.1, commit `fb722f48`, 23 `PATH`
@@ -120,14 +141,18 @@ that bunx uses on Linux, under `<home>/.bun/install/cache` or
 `install` also refuses, before it writes any file, a package root that holds a
 character the generated files cannot encode: a double quote, a dollar sign, a
 backtick, a percent sign, or a control character. The guard
-command and the skill CLI line are shell double-quoted strings, and the OpenCode
+command and the skill CLI line are shell double-quoted strings; the Muse hook
+command single-quotes its runs root on POSIX and is quote-free on Windows, where
+a path that is not plain uses a base64 Node loader. The OpenCode
 plugin puts the instructions path in a JavaScript string literal, so such a root
 would either break the file or run a different path. Move the package to a path
 without these characters, then run `install` again. A backslash in a POSIX
-directory name is preserved: a run of two or more backslashes is doubled in the
-shell commands, and the plugin string escapes each backslash.
+directory name is preserved: a run of two or more backslashes is doubled in
+double-quoted shell words, single-quoted Muse runs-root words keep every byte,
+and the plugin string escapes each backslash.
 
-A backslash root runs the generated hook commands, the batch child, and the turn-directory
+A backslash root runs the generated hook commands, including the Muse hook
+command on POSIX, the batch child, and the turn-directory
 remover through a CommonJS bootstrap. On macOS
 the OpenCode plugin imports the package through a backslash-free root alias. On Linux and
 on each other platform with no alias form, which is every platform except macOS and
@@ -146,7 +171,7 @@ A package root with a POSIX backslash fails when a forwarding loader preloaded t
 `NODE_OPTIONS` resolves the entry first. Node reports
 `TypeError [ERR_INVALID_MODULE_SPECIFIER]: Invalid module "<path>" must not include encoded "/" or "\" characters imported from <parent>`.
 The CommonJS bootstrap cannot catch that error because Node runs the loader before the bootstrap.
-This limit affects `agent-loop install`, the generated Claude and Codex hooks, and the generated Copilot parent-guard hook.
+This limit affects `agent-loop install`, the generated Claude, Codex, and Muse hooks, and the generated Copilot parent-guard hook.
 The Antigravity shim and the OpenCode plugin are unaffected.
 Unset `NODE_OPTIONS`, then run the affected command again.
 
@@ -215,6 +240,10 @@ changed, so it is safe to run when unsure. It is required when:
   package wrote a path with no version, so this case does not apply to them.
 - A release adds or changes harness files, for example a new hook or a changed entry
   point. Those files reach a harness only through a new `install`.
+
+For Muse Code, run `agent-loop install --harness muse` again also when
+`AGENT_LOOP_RUNS_ROOT` changed, because the installed hook command embeds the
+runs root it had at install.
 
 When a hook command changes, Codex asks for a new trust step. Run `/hooks` in Codex
 to review and trust the changed hook.

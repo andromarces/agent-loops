@@ -35,7 +35,7 @@ afterEach(async () => {
 const SECRET_RULE =
   "Never read, print, or quote `.env`, `.dev.vars`, or another ignored secret file. Check a configuration value by name and presence only. Keep a content search to tracked files, for example `git grep`, or `rg` without `--no-ignore` and `-u`.";
 
-const ADAPTERS = ["claude", "codex", "agy", "opencode", "copilot"];
+const ADAPTERS = ["claude", "codex", "agy", "opencode", "copilot", "muse"];
 
 const squash = (text) => text.replace(/\s+/g, " ");
 

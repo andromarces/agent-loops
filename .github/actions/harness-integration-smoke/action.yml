@@ -14,8 +14,10 @@ runs:
       shell: bash
       run: |
         export AGENT_LOOP_HOME="$(mktemp -d)"
-        ${{ inputs.cli }} install --harness claude,codex,opencode,copilot,antigravity --yes
-        ${{ inputs.cli }} install --harness claude,codex,opencode,copilot,antigravity --yes
+        export XDG_CONFIG_HOME="$AGENT_LOOP_HOME/.config"
+        export COPILOT_HOME="$AGENT_LOOP_HOME/.copilot"
+        ${{ inputs.cli }} install --harness claude,codex,opencode,copilot,antigravity,muse --yes
+        ${{ inputs.cli }} install --harness claude,codex,opencode,copilot,antigravity,muse --yes
         ${{ inputs.cli }} uninstall --yes
         if [ -n "$(ls -A "$AGENT_LOOP_HOME")" ]; then
           echo "::error::install/uninstall left files behind"
