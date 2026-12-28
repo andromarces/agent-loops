@@ -27,7 +27,6 @@ The error said that no `session.error` existed and gave the byte counts, so the 
 The stderr detail uses the terminal cleanup that Claude and Antigravity use.
 That cleanup kept a color-formatted path, because the color code hid the start of the path.
 A known root with a space left a tail when it ended in a separator or used the Git Bash drive form.
-A home-relative path that names a user stayed whole.
 
 A live turn on macOS 27.4 with Copilot CLI 1.0.130-12 ran through the changed adapter on 2026-12-28, with model `gpt-6-luna` and effort `minimal`.
 That run came before the cleanup of decisions 5 to 7, and its stderr holds no path or escape sequence.
@@ -43,18 +42,19 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 2. **Report only the cause for every other end.** A timeout, cancel, signal, buffer overflow, stdout-handler stop, or spawn failure without an exit code gets no stderr detail.
 3. **Reuse the stderr detail of ADR 0384.** The adapter calls the helper that ADR 0384 decision 4 describes, with the Copilot path roots. The roots are the role cwd, the resolved `COPILOT_HOME` or `~/.copilot`, and the home directory.
 4. **Keep the source of every other message.** A turn with a `session.error` event keeps its event message and its marks. The shared cleanup of decisions 5 and 6 applies to that message too. No error holds event stream text.
-5. **Remove terminal sequences before path cleaning.** `cleanTerminalText` redacts secret-named values, removes escape sequences and control characters other than white space, and redacts again. The sequences cover color, cursor, hyperlink, and charset forms. For stderr and structured detail, the second redaction includes download tokens (ADR 0275), and it drops a token rest that an earlier redaction left. A removed text becomes a space when it is the only boundary in front of a path or a token host.
-6. **Replace each known root as literal text first.** The longest root goes first, before the quoted and plain path patterns. Either separator and any letter case match, a trailing separator of the root is not needed, and `C:` also matches `/c`. A match ends at a path boundary, so `/my work/app` does not match inside `/my work/app2`. The root also matches after a word, but a root with no space or quote does not match inside a web URL. A bare filesystem root, a bare drive, and a relative root with no space are skipped.
-7. **Mask a home-relative path that names a user.** The form `~name/` counts as a path start.
+5. **Remove terminal sequences before path cleaning.** `cleanTerminalText` redacts secret-named values, removes control characters other than white space and the color, cursor, hyperlink, and charset sequences, and redacts again. For stderr and structured detail, the second redaction includes download tokens (ADR 0275). A removed text can become a space when it is the only boundary in front of a path or a token host. In changed text, a rest that follows a token marker is also removed.
+6. **Replace only a known root with a space or a quote as literal text.** The longest root goes first, before the quoted and plain path patterns. Either separator and any letter case match, a trailing separator of the root is not needed, and `C:` also matches `/c`. A match starts where a path can start, also before a `file:` scheme or a Windows long-path prefix. A match ends at a name boundary, so `/my work/app` does not match inside `/my work/app2`.
+7. **Judge a dropped line before the terminal cleanup.** `stderrDetail` redacts secret-named values in the complete raw stderr, then drops lines, then runs the cleanup. An `AGY_ERROR` line that opens with a terminal sequence therefore stays, because the Antigravity parser does not accept it.
 
 ## Consequences
 
-- The error of a failed Copilot turn names the stderr cause, within 500 characters.
+- A failed Copilot turn that decision 1 covers names the stderr cause, within 500 characters.
 - Claude, Antigravity, and Copilot share the cleanup, so their failed-turn errors hold no terminal sequences.
 - No classification changes. Marks read the original output and the parsed events, not the error text.
 - A cause in the middle of a stderr longer than 500 characters does not reach the message, as ADR 0384 states.
 - Relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
-- A path outside the known roots can stay when only a removed color code separates it from a word.
+- A path that only a terminal sequence separates from a word can stay.
+- A literal root does not match directly after a word character, a separator, a dot, a tilde, or a hyphen. Words after its space can then stay.
 
 ## Alternatives
 
@@ -62,6 +62,7 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 2. **Add stderr to every failed Copilot error.** Not taken, because a `session.error` message already names the cause.
 3. **Use `util.stripVTControlCharacters`.** Not taken, because its Node.js 24.11.0 and 26.0.0 pattern keeps a hyperlink target that holds a space.
 4. **Mask the words after a root when a later word holds a separator.** Not taken, because it removes cause text such as a model name with a slash.
+5. **Replace every known root as literal text.** Not taken, because a short root matches inside ordinary text, such as `/app` in the model ID `vendor/app`.
 
 ## Authors
 

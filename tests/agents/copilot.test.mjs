@@ -2142,6 +2142,20 @@ test("copilot names the refused model and keeps the event stream out of the erro
   );
 });
 
+// Requirement: a model ID that repeats the working directory name stays whole (issue #2762).
+// Usefulness: covers the session.error path, where a root match corrupts the model ID in the message.
+test("copilot keeps a model ID that repeats a short root name", async () => {
+  const { error, bytes } = await failedTurn(
+    [errorEvent({ message: refusalText("vendor/app") })],
+    {},
+    { cwd: "/app" },
+  );
+  expect(error.refusedModel).toBe("vendor/app");
+  expect(error.message).toBe(
+    `copilot exited with code 1: ${refusalText("vendor/app")} (${bytes} stdout bytes, 0 stderr bytes)`,
+  );
+});
+
 // Requirement: only a whole terminal refusal message of an exit code 1 turn sets refusedModel (issue #2688).
 test("copilot sets no refusedModel from other text, an earlier event, or another exit code", async () => {
   const text = refusalText("example-model");

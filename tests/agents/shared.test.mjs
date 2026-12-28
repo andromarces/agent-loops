@@ -266,6 +266,10 @@ test("terminal cleanup redacts a secret and a token that sequences split", () =>
     expect(stderrDetail(stderr, [])).toBe(
       "a [redacted:AGENT_LOOP_TEST_SECRET] b [redacted:AGENT_LOOP_OTHER_SECRET] https://raw.githubusercontent.com/o/r?token=[redacted:token]",
     );
+    // The session.error path has no earlier redaction than the cleanup.
+    expect(cleanTerminalText("CONTROL\x07VALUE-0002", [])).toBe(
+      "[redacted:AGENT_LOOP_OTHER_SECRET]",
+    );
     expect(stderrDetail(`c SLASHED${ESC}[0m/VALUE-0003`, [])).toBe(
       "c [redacted:AGENT_LOOP_TEST_TOKEN]",
     );
@@ -307,7 +311,6 @@ test("terminal cleanup replaces a known root that holds a space", () => {
     [String.raw`open C:\Users\Jane Doe\a.json failed`, "open [path] failed"],
     ["open file:///C:/Users/Jane Doe/a.json failed", "open [path] failed"],
     ["open /c/Users/Jane Doe/a.json failed", "open [path] failed"],
-    ["at/home/jane doe/work app/a.json failed", "at[path] failed"],
     ["open '/home/jane doe/work app/a b/c.json' failed", "open '[path]' failed"],
     ["open '/home/o'brien dir/a.json' failed", "open '[path]' failed"],
     ["/home/jane doe/work app is not supported for model", "[path] is not supported for model"],
@@ -324,31 +327,57 @@ test("terminal cleanup does not match a known root inside a longer name", () => 
   );
 });
 
-// Requirement: a home-relative path that names a user becomes [path] (issue #2762).
-// Usefulness: covers `~name/`, which the `~/` form does not, and keeps a fraction after a tilde.
-test("terminal cleanup replaces a home-relative path that names a user", () => {
-  expect(stderrDetail("open ~jane/notes/a.txt failed after ~2/3 of it", [])).toBe(
-    "open [path] failed after ~2/3 of it",
-  );
+// Requirement: a known root with no space changes no ordinary text that holds its name (issue #2762).
+// Usefulness: covers a model name, an API route, and a media type, which a literal root match corrupts.
+test("terminal cleanup keeps ordinary slash text that repeats a short root", () => {
+  for (const [text, root] of [
+    ["vendor/app", "/app"],
+    ["api/v1/chat", "/v1"],
+    ["application/json", "/json"],
+  ]) {
+    expect(stderrDetail(text, [root]), text).toBe(text);
+    expect(structuredDetail(text, [root]), text).toBe(text);
+  }
 });
 
-// Requirement: a known root counts also when a removed color code glues it to a word (issue #2762).
-// Usefulness: covers an unspaced root, which the plain path pattern misses after a word.
-test("terminal cleanup replaces a known root that a color code glued to a word", () => {
-  const roots = ["/home/user", String.raw`C:\Users\user`];
-  expect(stderrDetail(`at${colored("/home/user/a.json")} failed`, roots)).toBe("at[path] failed");
-  expect(stderrDetail(`at${colored(String.raw`C:\Users\user\a.js`)} failed`, roots)).toBe(
-    "at[path] failed",
-  );
-  // A root with a space is never a URL part, so it also matches behind URL text.
-  expect(stderrDetail("at https://h/x/home/jane doe/a.json", ["/home/jane doe"])).toBe(
-    "at https://h/x[path]",
-  );
+// Requirement: a known spaced root matches only where a path can start (issue #2762).
+// Usefulness: covers the text in front of a root: a word, a separator, a `file:` URL, and a long-path prefix.
+test("terminal cleanup replaces a spaced root only where a path can start", () => {
+  const roots = ["/home/jane doe", String.raw`C:\Users\Jane Doe`];
+  for (const text of ["at/home/jane doe", "x//home/jane doe", String.raw`x\C:\Users\Jane Doe`]) {
+    expect(stderrDetail(text, roots), text).toBe(text);
+  }
+  for (const text of [
+    "(/home/jane doe/a.json",
+    "file:///home/jane doe/a.json",
+    "file://localhost/home/jane doe/a.json",
+    String.raw`\\?\C:\Users\Jane Doe\a.json`,
+  ]) {
+    expect(stderrDetail(text, roots), text).toMatch(/^\(?\[path\]$/);
+  }
 });
 
-// Requirement: a root in a web URL and a root that is no absolute directory change no text (issue #2762).
-// Usefulness: covers the text that a literal root replacement must keep.
-test("terminal cleanup keeps a web URL and ignores a bare or relative root", () => {
-  const text = "see https://example.com/home/user/docs for a.b / c at C: drive";
-  expect(stderrDetail(text, ["/home/user", "/", ".", "C:\\"])).toBe(text);
+// Requirement: text with no terminal sequence and no known spaced root stays as on main (issue #2762).
+// Usefulness: covers a marker rest, a home-relative user name, a relative root, and a root in a URL.
+test("terminal cleanup keeps plain text that holds no path", () => {
+  const text = "token=[redacted:token]x ~jane/a in the app https://example.com/home/user/docs";
+  expect(stderrDetail(text, ["/home/user", "app"])).toBe(text);
+});
+
+// Requirement: repeated unterminated terminal sequences do not slow the cleanup (issue #2762).
+// Usefulness: covers the one-byte hyperlink introducer, which a scan to the line end made quadratic.
+test("terminal cleanup removes repeated unterminated hyperlink introducers", () => {
+  expect(cleanTerminalText("\x9d".repeat(3) + "a \x9d8;;b\x07c", [])).toBe("a c");
+});
+
+// Requirement: a dropped line leaves no part of a secret that spans lines (issue #2762).
+// Usefulness: covers the redaction before the line filter, where a filter on raw text splits the value.
+test("terminal cleanup redacts a multi-line secret before it drops a line", () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "SYNTHETIC-HEAD-0004\nSYNTHETIC-TAIL-0004");
+  try {
+    const stderr = "DROP SYNTHETIC-HEAD-0004\nSYNTHETIC-TAIL-0004\nkept";
+    expect(stderrDetail(stderr, [], (line) => line.startsWith("DROP"))).toBe("kept");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

@@ -675,6 +675,14 @@ test("agy drops raw AGY_ERROR lines from the stderr detail", async () => {
   expect(caught.message).not.toContain('"other":1');
 });
 
+// Usefulness: verifies a color-formatted AGY_ERROR line, which the structured parser rejects, stays in the detail.
+test("agy keeps a color-formatted AGY_ERROR line that the parser rejects", async () => {
+  const stderr = '\x1b[31mAGY_ERROR: {"short_error":"COLORED-CAUSE-2762"}\x1b[0m\n';
+  const caught = await runFailedAgy(boundedAgyFailure({ stderr }));
+
+  expect(caught.message).toContain('AGY_ERROR: {"short_error":"COLORED-CAUSE-2762"}');
+});
+
 // Usefulness: verifies the detail stops at the 500-character limit with ellipsis, which smaller messages do not prove.
 test("agy cuts terminal error text longer than 500 characters", async () => {
   const stdout = agyLargeStdout({ error: "E".repeat(2000) });

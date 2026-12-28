@@ -377,23 +377,23 @@ function escapeRegExp(text) {
 }
 
 const PATH_START =
-  "(?:file:(?=\\S)|~(?:[A-Za-z_][\\w.-]*)?[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
+  "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
 // A root that holds white space or a quote.
 const SPACED_ROOT = /[\s"'`]/;
-// An absolute root with a name below the filesystem root or the drive.
-const ABSOLUTE_ROOT = /^(?:[\\/]+|[A-Za-z]:[\\/]+)[^\\/]/;
-// A root in a web URL is a part of the URL, not a local path.
-const NOT_IN_URL = "(?<!\\b(?:https?|wss?)://[^\\s\"'`]*)";
+// A path starts only where no word character, separator, dot, tilde, or hyphen is in front.
+const PATH_BOUNDARY = "(?<![\\w/\\\\.~-])";
+// A `file:` scheme or a Windows long-path prefix that can stand between that boundary and a root.
+const ROOT_PREFIX = "(?:file:[\\\\/]*(?:localhost)?|\\\\\\\\[?.]\\\\)?";
 // Stands for a matched root. Terminal cleanup removes every NUL, so no input holds one.
 const ROOT_MARK = "\0";
 const QUOTED_PATH = new RegExp("([\"'`])(?:\\0|" + PATH_START + ")(?:(?!\\1).)*\\1", "gi");
-const BARE_PATH = new RegExp("(?:\\0|(?<![\\w/\\\\.~-])" + PATH_START + ")[^\\s\"'`]*", "gi");
+const BARE_PATH = new RegExp("(?:\\0|" + PATH_BOUNDARY + PATH_START + ")[^\\s\"'`]*", "gi");
 // An OSC sequence, such as a hyperlink, then a CSI sequence, such as a color, then a charset or
 // one-character escape, then a control character that is not white space. The Node.js strip
 // function keeps an OSC link target that holds a space on Node.js 24.
 const TERMINAL_SEQUENCE =
   // oxlint-disable-next-line no-control-regex -- Matches terminal escape sequences and control characters.
-  /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b(?:[()*+#%][0-~]|[0-?])|[^\P{Cc}\t\n\v\f\r]/gu;
+  /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d\n]*(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b(?:[()*+#%][0-~]|[0-?])|[^\P{Cc}\t\n\v\f\r]/gu;
 // A token value rest that follows its marker. A redaction before this cleanup can stop at an escaped
 // sequence and leave that rest.
 const TOKEN_REST = /(token=\[redacted:token\])[^&#\s"'\\,;()[\]{}<>`]+/g;
@@ -412,32 +412,35 @@ function stripTerminalSequences(text) {
 }
 
 /**
- * Matches one root with either separator and any letter case. A drive also matches its Git Bash
- * form, such as `/c` for `C:`. An unspaced root does not match inside a web URL.
+ * Matches one root with either separator and any letter case, only where a path can start. A drive
+ * also matches its Git Bash form, such as `/c` for `C:`.
  */
 function rootPattern(root) {
   const parts = root.split(/[\\/]+/).map(escapeRegExp);
   const drive = /^([A-Za-z]):$/.exec(parts[0]);
   if (drive) parts[0] = `(?:${parts[0]}|[\\\\/]${drive[1]})`;
-  const before = SPACED_ROOT.test(root) ? "" : NOT_IN_URL;
-  return new RegExp(before + parts.join("[\\\\/]{1,2}") + "(?![\\w-])", "gi");
+  const body = parts.join("[\\\\/]{1,2}");
+  return new RegExp(PATH_BOUNDARY + ROOT_PREFIX + body + "(?![\\w-])", "gi");
 }
 
 // known-limit: relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
-// known-limit: a path outside the known roots can stay when only a removed color code separates it from a word.
+// known-limit: a path that only a terminal sequence separates from a word can stay.
 /**
  * Redacts terminal text, removes its terminal sequences and control characters, redacts it again,
  * then replaces local paths with `[path]`.
  * @param {string} text terminal error text
- * @param {string[]} roots local roots, replaced as literal text
+ * @param {string[]} roots local roots; one with a space or a quote is also replaced as literal text
  * @param {(text: string) => string} [redact] redaction of the plain text
  */
 export function cleanTerminalText(text, roots, redact = redactEnvSecrets) {
   // The first pass catches a value that holds a control character, and the second a split value.
-  let out = redact(stripTerminalSequences(redactEnvSecrets(text))).replace(TOKEN_REST, "$1");
+  const first = redactEnvSecrets(text);
+  const stripped = stripTerminalSequences(first);
+  let out = redact(stripped);
+  if (stripped !== first) out = out.replace(TOKEN_REST, "$1");
   const known = roots
     .map((root) => root.replace(/[\\/]+$/, ""))
-    .filter((root) => SPACED_ROOT.test(root) || ABSOLUTE_ROOT.test(root))
+    .filter((root) => SPACED_ROOT.test(root))
     .sort((a, b) => b.length - a.length);
   // Roots go first, so a quote or a space in a root cannot cut a generic match short.
   for (const root of known) {
@@ -464,18 +467,20 @@ export function structuredDetail(text, roots) {
 const DETAIL_GAP = " ... ";
 
 /**
- * Builds the stderr detail after terminal cleanup, secret and download-token redaction, and path
- * replacement. Cleans the complete raw stderr first, drops matching lines, and flattens to one line.
+ * Builds the stderr detail. Redacts secrets in the complete raw stderr, drops matching lines, then
+ * runs the terminal cleanup with download-token redaction and flattens to one line.
  * Long text keeps its start and end with a space, three dots, and a space within `DETAIL_LIMIT` characters.
  * @param {unknown} stderr raw stderr text
  * @param {string[]} roots local roots that can hold a space
- * @param {(line: string) => boolean} [dropLine] true for a line to drop
+ * @param {(line: string) => boolean} [dropLine] true for a line to drop, judged before the cleanup
  */
 export function stderrDetail(stderr, roots, dropLine = () => false) {
   const raw = typeof stderr === "string" ? stderr : "";
-  const cleaned = cleanTerminalText(raw, roots, redactDetailText);
-  const lines = cleaned.split(/\r?\n/).filter((line) => !dropLine(line));
-  const flat = oneLine(lines.join("\n"));
+  // A line is judged before the terminal cleanup, so a removed sequence cannot make it droppable.
+  const kept = redactEnvSecrets(raw)
+    .split("\n")
+    .filter((line) => !dropLine(line));
+  const flat = oneLine(cleanTerminalText(kept.join("\n"), roots, redactDetailText));
   if (flat.length <= DETAIL_LIMIT) {
     return flat;
   }
