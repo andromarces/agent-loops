@@ -211,15 +211,15 @@ A resumed reviewer turn without pending full rules sends a delta ([ADR 0256](htt
 
 The runtime records a baseline after a reviewer turn that completed on an exact state with a report ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)). The next resumed turn of that session lists the files that changed since the last review. The list follows the changes that Git reports, staged, unstaged, untracked, and committed. It names both paths of a rename, and it names a path deleted only when the disk holds no file there. An empty list states that no file changed. A clean filter or a sparse checkout can hide a change of a clean tracked file.
 
+A file is listed when its staged entry, its work tree content, or its mode differs from the reviewed one. A plain stage, an unstage, and a commit of content that was not staged at the review each list the file. A commit of content that was staged at the review lists nothing.
+
 The reviewer reads the listed files again, and each assessed file that its session no longer holds. It relies on no diff or test result from an earlier turn. A `--test-cmd` run replaces a second run of the same tests only when it passed, changed no file, and saw no later change. Each dirty file mode must also be equal before the run, after it, and at the review. No run is replaced while the required-check status has no readable source. Otherwise the reviewer runs the covering tests again, or names them as not run.
 
 ### The reviewed record
 
 The baseline sits in `<tmpdir>/agent-loops/session-records/reviewed-<key>.json`, one file for each CLI and session id. `AGENT_LOOP_SESSION_RECORDS_ROOT` moves that directory. The transcript and the run state hold only `reviewedMark`, which names the record by its digest. The runtime reads and writes no record inside the work tree or through a symbolic link. No age prunes the files.
 
-A turn with an empty list keeps the record, also after a plain stage or commit. Each other turn removes it before the CLI starts. A turn that records nothing removes it too. A failed removal empties the file. An older transcript can still match, when the session last reviewed the same content.
-
-One case is not listed. A plain stage or commit keeps the record, and an older transcript or a killed turn lacks the note of it. A later unstage of that file is then missed.
+A turn with an empty list keeps the record. Each other turn removes it before the CLI starts. A turn that records nothing removes it too. A failed removal empties the file. An older transcript can still match, when the session last reviewed the same content.
 
 ### The present re-read rule
 

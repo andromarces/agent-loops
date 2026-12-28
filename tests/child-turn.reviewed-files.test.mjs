@@ -291,18 +291,24 @@ test("a record inside the work tree is not read and not removed", async () => {
   expect(await readFile(record(), "utf8")).toBe(stored);
 });
 
-// Usefulness: requirement #2722 record writes: a plain stage and commit of reviewed content keep the record, which still lists a later edit.
-test("a stage and a commit of reviewed content write nothing, and a later edit is listed", async () => {
+// Usefulness: requirement #2722 staged entry: a stage and an unstage are listed, and a commit of staged content writes nothing.
+test("a stage and an unstage are listed, and a commit of staged content writes nothing", async () => {
   const repo = await committedRepo();
   const reviewer = reviewerOn(repo);
   await write(repo, "a.txt", "2");
   await reviewer.turn();
+
+  for (const args of [
+    ["add", "a.txt"],
+    ["reset", "-q", "a.txt"],
+    ["add", "a.txt"],
+  ]) {
+    await execa("git", args, { cwd: repo });
+    expect(await listedAfter(reviewer), args[0]).toContain('- "a.txt"');
+  }
   vi.mocked(writeReviewedRecord).mockClear();
   vi.mocked(removeReviewedRecord).mockClear();
-
-  await execa("git", ["add", "a.txt"], { cwd: repo });
-  expect(await listedAfter(reviewer)).toContain(NONE);
-  await execa("git", ["commit", "-qm", "reviewed"], { cwd: repo });
+  await execa("git", ["commit", "-qm", "staged"], { cwd: repo });
   expect(await listedAfter(reviewer)).toContain(NONE);
 
   expect([writes(), removes()]).toEqual([0, 0]);
@@ -310,28 +316,58 @@ test("a stage and a commit of reviewed content write nothing, and a later edit i
   expect(await listedAfter(reviewer)).toContain('- "a.txt"');
 });
 
-// Usefulness: requirement #2722 staged content: after a kept record, a staged version that the session did not hold is listed.
-test.each([
-  [
-    "replaced",
-    async (repo) => {
-      await write(repo, "a.txt", "9");
-      await execa("git", ["add", "a.txt"], { cwd: repo });
-      await write(repo, "a.txt", "2");
-    },
-  ],
-  ["unstaged", (repo) => execa("git", ["reset", "-q", "a.txt"], { cwd: repo })],
-])("a staged version that is %s after a kept record is listed", async (_name, change) => {
+// Usefulness: requirement #2722 staged entry: a commit of content that was not staged at the review is listed.
+test("a commit of content that was not staged at the review is listed", async () => {
   const repo = await committedRepo();
   const reviewer = reviewerOn(repo);
   await write(repo, "a.txt", "2");
   await reviewer.turn();
-  await execa("git", ["add", "a.txt"], { cwd: repo });
-  expect(await listedAfter(reviewer)).toContain(NONE);
-
-  await change(repo);
+  await execa("git", ["commit", "-qam", "unstaged"], { cwd: repo });
 
   expect(await listedAfter(reviewer)).toContain('- "a.txt"');
+});
+
+// Usefulness: requirement #2722 older transcripts: a mark from before a stage and an unstage never states that no file changed.
+test("an older mark after a stage and an unstage uses the present rule", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await write(repo, "a.txt", "2");
+  await reviewer.turn();
+  const older = structuredClone(reviewer.role);
+  await execa("git", ["add", "a.txt"], { cwd: repo });
+  expect(await listedAfter(reviewer)).toContain('- "a.txt"');
+  await execa("git", ["reset", "-q", "a.txt"], { cwd: repo });
+  const resumed = reviewerOn(repo);
+  Object.assign(resumed.role, older);
+
+  const prompt = await listedAfter(resumed);
+
+  expect(prompt).toContain(PRESENT);
+  expect(prompt).not.toContain(NONE);
+});
+
+// Usefulness: requirement #2722 killed turns: a turn after a stage leaves no usable record, so a later unstage is not missed.
+test("a turn that was killed after a stage does not state that no file changed", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await write(repo, "a.txt", "2");
+  await reviewer.turn();
+  const stored = structuredClone(reviewer.role);
+  await execa("git", ["add", "a.txt"], { cwd: repo });
+  let later;
+  reviewer.next = async () => {
+    await execa("git", ["reset", "-q", "a.txt"], { cwd: repo });
+    const next = reviewerOn(repo);
+    Object.assign(next.role, stored);
+    later = (await next.turn()).prompt;
+    return ACCEPT;
+  };
+
+  // The unstage inside the turn trips the read-only guard, which is one way for a turn to end with no result.
+  await reviewer.turn().catch(() => {});
+
+  expect(later).toContain(PRESENT);
+  expect(reviewer.prompts.at(-1)).toContain('- "a.txt"');
 });
 
 // Usefulness: requirement #2722 other versions: a turn that raised the prompt bytes without the record gives no list.

@@ -48,16 +48,10 @@ const isBaseline = (value, length) => {
         typeof file[0] === "string" &&
         matches(work, file[1]) &&
         matches(index, file[2]) &&
-        matches(RAW, file[3]) &&
-        typeof file[4] === "boolean",
+        matches(RAW, file[3]),
     )
   );
 };
-
-// The mark names moved entries by position in the record.
-const isMoved = (value, count) =>
-  value === undefined ||
-  (Array.isArray(value) && value.every((i) => Number.isInteger(i) && i >= 0 && i < count));
 
 const indexState = (records) => {
   if (records === undefined) return null;
@@ -98,39 +92,15 @@ async function statOrNull(path) {
   }
 }
 
-/**
- * `split` tells whether a path has a staged change and also differs from the index in the work tree.
- * `removed` holds the paths whose staged change is a deletion, the source of a rename included.
- */
-function statusPaths(entries) {
-  const staged = new Set();
-  const unstaged = new Set();
-  const removed = new Set();
-  for (const { path, status, from } of entries) {
-    const [index, work] = status;
-    if (index !== " " && index !== "?") staged.add(path);
-    if (work !== " ") unstaged.add(path);
-    if (index === "D") removed.add(path);
-    if (from && index === "R") {
-      staged.add(from);
-      removed.add(from);
-    }
-    if (from && work === "R") unstaged.add(from);
-  }
-  return { split: (path) => staged.has(path) && unstaged.has(path), removed };
-}
-
 const diskMode = (stats) =>
   stats.isSymbolicLink() ? "120000" : stats.mode & 0o100 ? "100755" : "100644";
 
 /**
- * The `[path, work, index, raw, split]` state of each dirty path of `snap`, both rename paths
- * included. `split` marks a staged version that differs from the work tree. It starts at most two
- * Git processes: one for the work tree modes, one for the blob ids.
+ * The `[path, work, index, raw]` state of each dirty path of `snap`, both rename paths included.
+ * It starts at most two Git processes: one for the work tree modes, one for the blob ids.
  */
 async function dirtyFiles(root, snap, git) {
   const { work: WORK } = formats(snap.head.length);
-  const { split } = statusPaths(snap.workTree);
   const raw = new Map(snap.workTree.map(({ path, hash }) => [path, hash]));
   const paths = [
     ...new Set(snap.workTree.flatMap(({ path, from }) => (from ? [path, from] : [path]))),
@@ -160,7 +130,7 @@ async function dirtyFiles(root, snap, git) {
         work = `120000 ${blobId(target, snap.head.length)}`;
       }
       if (!matches(WORK, work)) throw new Error(`no blob id for ${path}`);
-      return [path, work, index, raw.get(path) ?? null, split(path)];
+      return [path, work, index, raw.get(path) ?? null];
     }),
   );
 }
@@ -177,25 +147,18 @@ async function sameWork(root, path, [work, , raw], current, currentRaw) {
 }
 
 /**
- * Compares the reviewed states with the current ones. A changed staged entry is listed, except for
- * a stage or commit of the reviewed work tree content with no separate staged version. A new staged
- * deletion is always listed. A path is named deleted only when the disk does not hold it. `moved`
- * holds positions in `baseline.files` whose session holds the work tree content as staged content.
+ * Compares the reviewed states with the current ones. A path is listed when its staged entry, its
+ * work tree content, or its mode differs. It is named deleted only when the disk does not hold it.
  */
-async function changesSince(baseline, moved, current, snap, git) {
+async function changesSince(baseline, current, snap, git) {
   const states = (files) => new Map(files.map(([path, ...state]) => [path, state]));
-  const reviewed = states(
-    baseline.files.map((file, i) =>
-      moved.has(i) ? [file[0], file[1], file[1], file[3], file[4]] : file,
-    ),
-  );
+  const reviewed = states(baseline.files);
   const now = states(current.files);
-  const { removed } = statusPaths(snap.workTree);
   if (baseline.head !== current.head) {
     const args = ["diff-tree", "-r", "-z", "--no-renames", baseline.head, current.head];
     for (const { path, oldMode, oldId } of rawDiff(await git(args))) {
       const state = oldMode === "000000" ? null : `${oldMode} ${oldId}`;
-      if (!reviewed.has(path)) reviewed.set(path, [state, state, null, false]);
+      if (!reviewed.has(path)) reviewed.set(path, [state, state, null]);
     }
   }
   const changed = [];
@@ -212,9 +175,8 @@ async function changesSince(baseline, moved, current, snap, git) {
     const before = reviewed.get(path);
     const same =
       before !== undefined &&
-      (await sameWork(current.root, path, before, work, raw)) &&
-      (index === before[1] ||
-        (index === work && !before[3] && !(index === null && removed.has(path))));
+      index === before[1] &&
+      (await sameWork(current.root, path, before, work, raw));
     if (!same) (work === null ? deleted : changed).push(path);
   }
   return changed.length + deleted.length > MAX_CHANGED_FILES ? null : { changed, deleted };
@@ -227,18 +189,13 @@ const warn = (what, err) => logWarn(`reviewer: ${what}: ${redactAndClean(readabl
  * when the state is not exact or a read fails. `changes` is null when no list exists, so the present
  * re-read rule applies. A canceled read throws. `read` is the `gitRead`-shaped function to call.
  * `root` is the work tree root of `cwd`, where the caller read it.
- *
- * `moved` is the list that an earlier call returned for the same baseline. The returned `moved` holds
- * the positions in `baseline.files` whose staged entry differs from the recorded one now. It is absent
- * when no entry differs.
- * @param {{ cwd: string, root?: string, snap: object, baseline?: unknown, moved?: unknown, session: { kind: string, sessionId: string | null }, signal?: AbortSignal, read?: typeof gitRead }} input
- * @returns {Promise<{ current: { root: string, head: string, files: Array<[string, string | null, string | null, string | null, boolean]> } | null, changes: { changed: string[], deleted: string[] } | null, moved?: number[] }>}
+ * @param {{ cwd: string, root?: string, snap: object, baseline?: unknown, session: { kind: string, sessionId: string | null }, signal?: AbortSignal, read?: typeof gitRead }} input
+ * @returns {Promise<{ current: { root: string, head: string, files: Array<[string, string | null, string | null, string | null]> } | null, changes: { changed: string[], deleted: string[] } | null }>}
  */
 export async function compareReviewedState({
   cwd,
   snap,
   baseline,
-  moved,
   root: knownRoot,
   session,
   signal,
@@ -249,7 +206,6 @@ export async function compareReviewedState({
     (await read(root, args, { ...options, signal, allowExit: [0] })).stdout;
   let current = null;
   let changes = null;
-  let movedNow = [];
   try {
     const exact = snap.workTree.every((e) => e.hash !== null || e.status.includes("D"));
     if (exact && isFullSha(snap.head)) {
@@ -263,20 +219,16 @@ export async function compareReviewedState({
   const usable =
     current !== null &&
     isBaseline(baseline, current.head.length) &&
-    isMoved(moved, baseline.files.length) &&
     baseline.kind === session.kind &&
     baseline.sessionId === session.sessionId &&
     baseline.root === current.root;
   if (usable) {
     try {
-      changes = await changesSince(baseline, new Set(moved), current, snap, git);
-      movedNow = baseline.files.flatMap(([path, , index], i) =>
-        indexState(snap.index.get(path)) === index ? [] : [i],
-      );
+      changes = await changesSince(baseline, current, snap, git);
     } catch (err) {
       if (readProp(err, "isCanceled")) throw err;
       warn("the changed files are not listed", err);
     }
   }
-  return { current, changes, ...(movedNow.length > 0 ? { moved: movedNow } : {}) };
+  return { current, changes };
 }

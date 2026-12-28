@@ -82,17 +82,18 @@ test("the list survives separate reviewer dispatches, and an unchanged one write
   // The state holds a digest of the record, and no path of it.
   expect(JSON.stringify((await readRepoState(repo)).roles.reviewer)).not.toContain("a.txt");
 
-  // A plain stage and a plain commit of the reviewed content keep the record.
-  for (const args of [
-    ["add", "a.txt"],
-    ["commit", "-qm", "reviewed"],
-  ]) {
-    await execa("git", args, { cwd: repo });
-    const kept = await turn();
-    expect(kept.prompt).toContain(NONE);
-    expect([kept.recordWrites, kept.recordRemovals]).toEqual([0, 0]);
-    expect(kept.stateWrites).toBe(unchanged.stateWrites);
-  }
+  // A stage changes the staged entry, so it lists the path and replaces the record.
+  await execa("git", ["add", "a.txt"], { cwd: repo });
+  const staged = await turn();
+  expect(staged.prompt).toContain('- "a.txt"');
+  expect([staged.recordWrites, staged.recordRemovals]).toEqual([1, 1]);
+
+  // A commit of the staged content changes no staged entry and no byte.
+  await execa("git", ["commit", "-qm", "staged"], { cwd: repo });
+  const committed = await turn();
+  expect(committed.prompt).toContain(NONE);
+  expect([committed.recordWrites, committed.recordRemovals]).toEqual([0, 0]);
+  expect(committed.stateWrites).toBe(unchanged.stateWrites);
 });
 
 // Usefulness: requirement #2722 other versions: a state that main advanced keeps the unknown mark and uses the present rule.

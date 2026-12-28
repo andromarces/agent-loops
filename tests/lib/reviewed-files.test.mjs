@@ -73,20 +73,34 @@ test("lists an uncommitted edit on an earlier uncommitted state", async () => {
   expect(await changes(repo, baseline)).toEqual(listed(["a.txt", "new.txt"]));
 });
 
-// Usefulness: requirement #2722 decision 1: a commit of exactly the reviewed content lists nothing.
-test("lists nothing after a commit of the reviewed content", async () => {
+// Usefulness: requirement #2722 staged entry: a commit of content that was staged at the review lists nothing.
+test("lists nothing after a commit of content that was staged at the review", async () => {
   const repo = await repoWith({ "a.txt": "1", "gone.txt": "1", "old.txt": "rename me\n" });
   await write(repo, { "a.txt": "2", "new.txt": "n" });
-  await rm(join(repo, "gone.txt"));
+  await git(repo, "rm", "-q", "gone.txt");
   await git(repo, "mv", "old.txt", "moved.txt");
+  await git(repo, "add", "a.txt", "new.txt");
   const baseline = await review(repo);
-  expect(await changes(repo, baseline)).toEqual(listed());
-  await git(repo, "add", "-A");
-  // The deletion that this adds to the index is new staged content.
-  expect(await changes(repo, baseline)).toEqual(listed([], ["gone.txt"]));
   await git(repo, "commit", "-qm", "reviewed");
 
   expect(await changes(repo, baseline)).toEqual(listed());
+});
+
+// Usefulness: requirement #2722 staged entry: a stage, an unstage, and a commit of unstaged content are each listed.
+test("lists a stage, an unstage, and a commit of content that was not staged at the review", async () => {
+  const repo = await repoWith({ "a.txt": "1", "gone.txt": "1" });
+  await write(repo, { "a.txt": "2", "new.txt": "n" });
+  await rm(join(repo, "gone.txt"));
+  const unstaged = await review(repo);
+  const all = listed(["a.txt", "new.txt"], ["gone.txt"]);
+  await git(repo, "add", "-A");
+  expect(await changes(repo, unstaged)).toEqual(all);
+  const staged = await review(repo);
+  await git(repo, "reset", "-q");
+  expect(await changes(repo, staged)).toEqual(all);
+  await commitAll(repo);
+
+  expect(await changes(repo, unstaged)).toEqual(all);
 });
 
 // Usefulness: requirement #2722 decision 1: a revert is listed, and a return to the reviewed content is not.
@@ -153,17 +167,16 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-// Usefulness: requirement #2722 Windows checkouts: with `core.filemode=false`, a commit of an edited executable lists nothing.
+// Usefulness: requirement #2722 Windows checkouts: with `core.filemode=false`, a commit of a staged executable edit lists nothing.
 test("takes the file mode from Git when the file system mode does not count", async () => {
   const repo = await repoWith({ "x.sh": "1\n" });
   await git(repo, "update-index", "--chmod=+x", "x.sh");
   await git(repo, "commit", "-qm", "executable");
   await git(repo, "config", "core.filemode", "false");
   await write(repo, { "x.sh": "2\n", "staged.sh": "1\n" });
-  await git(repo, "add", "staged.sh");
+  await git(repo, "add", "x.sh", "staged.sh");
   await git(repo, "update-index", "--chmod=+x", "staged.sh");
   const baseline = await review(repo);
-  await git(repo, "add", "x.sh");
   await git(repo, "commit", "-qm", "reviewed");
 
   expect(await changes(repo, baseline)).toEqual(listed());
@@ -173,6 +186,7 @@ test("takes the file mode from Git when the file system mode does not count", as
 test("compares a symbolic link by its target", async (ctx) => {
   const repo = await repoWith({ "one.txt": "same", "two.txt": "same" });
   await symlinkOrSkip(ctx, "one.txt", join(repo, "link"));
+  await git(repo, "add", "link");
   const baseline = await review(repo);
   await commitAll(repo);
   expect(await changes(repo, baseline)).toEqual(listed());
@@ -191,6 +205,7 @@ test("applies line-ending and clean filters before the compare", async () => {
   await write(repo, { ".gitattributes": "*.dat filter=strip\n" });
   await commitAll(repo);
   await write(repo, { "a.txt": "2\r\n", "b.dat": "2noise\n" });
+  await git(repo, "add", "-A");
   const baseline = await review(repo);
   await commitAll(repo);
   await rm(join(repo, "a.txt"));
@@ -199,11 +214,12 @@ test("applies line-ending and clean filters before the compare", async () => {
   expect(await changes(repo, baseline)).toEqual(listed());
 });
 
-// Usefulness: requirement #2722 line endings: a file whose blob keeps CRLF under autocrlf, committed as reviewed, is not listed.
+// Usefulness: requirement #2722 line endings: a staged file whose blob keeps CRLF under autocrlf, committed as reviewed, is not listed.
 test("lists no file whose bytes did not change, when a filter changes only its blob id", async () => {
   const repo = await repoWith({ "a.txt": "1\r\n" });
   await git(repo, "config", "core.autocrlf", "true");
   await write(repo, { "a.txt": "2\r\n" });
+  await git(repo, "add", "a.txt");
   const baseline = await review(repo);
   await commitAll(repo);
 
@@ -221,6 +237,7 @@ test("keeps a path with unusual characters whole", async () => {
   await mkdir(join(repo, "sub dir"));
   names.push("sub dir/in.txt");
   await write(repo, Object.fromEntries(names.map((name) => [name, "1"])));
+  await git(repo, "add", "-A");
   const baseline = await review(repo);
   await commitAll(repo);
   expect(await changes(repo, baseline)).toEqual(listed());
@@ -258,8 +275,10 @@ test("lists a staged replacement and a new staged deletion", async () => {
   await git(repo, "add", "-A", "a.txt", "b.txt", "d.txt", "d2.txt");
   await git(repo, "rm", "--cached", "-q", "c.txt");
 
-  // The staged rename deletes `d.txt` from the index, which the review saw as unstaged only.
-  expect(await changes(repo, baseline)).toEqual(listed(["a.txt"], ["b.txt", "c.txt", "d.txt"]));
+  // The stage removes `d.txt` from the index and adds `d2.txt`, which the review saw as untracked.
+  expect(await changes(repo, baseline)).toEqual(
+    listed(["a.txt", "d2.txt"], ["b.txt", "c.txt", "d.txt"]),
+  );
 });
 
 // Usefulness: requirement #2722 deletions: a path that a new ignore rule hides stays on the disk, so it is never named deleted.
@@ -306,7 +325,7 @@ test("gives no list for an absent, malformed, or foreign baseline", async () => 
   await write(repo, { "a.txt": "2" });
   const baseline = await review(repo);
   const snap = await snapshot(repo);
-  const [path, work, index, raw, split] = baseline.files[0];
+  const [path, work, index, raw] = baseline.files[0];
   const variants = [
     undefined,
     null,
@@ -320,24 +339,17 @@ test("gives no list for an absent, malformed, or foreign baseline", async () => 
     { ...baseline, files: "a.txt" },
     { ...baseline, files: [[path, work, index]] },
     { ...baseline, head: "a".repeat(41) },
-    { ...baseline, files: [[path, "not a hash", index, raw, split]] },
-    { ...baseline, files: [[path, `100644 ${"a".repeat(41)}`, index, raw, split]] },
-    { ...baseline, files: [[path, work, `100644 ${"a".repeat(64)}`, raw, split]] },
-    { ...baseline, files: [[path, work, 1, raw, split]] },
-    { ...baseline, files: [[path, work, index, "a".repeat(65), split]] },
-    { ...baseline, files: [[path, work, index, raw, "no"]] },
+    { ...baseline, files: [[path, "not a hash", index, raw]] },
+    { ...baseline, files: [[path, `100644 ${"a".repeat(41)}`, index, raw]] },
+    { ...baseline, files: [[path, work, `100644 ${"a".repeat(64)}`, raw]] },
+    { ...baseline, files: [[path, work, 1, raw]] },
+    { ...baseline, files: [[path, work, index, "a".repeat(65)]] },
   ];
 
   for (const variant of variants) {
     const result = await compareReviewedState({ cwd: repo, snap, baseline: variant, session });
     expect(result.changes, JSON.stringify(variant)).toBeNull();
     expect(result.current).not.toBeNull();
-  }
-
-  // The mark names moved entries by position, so any other value makes the baseline unusable.
-  for (const moved of [5, "0", [1], [-1], ["0"]]) {
-    const result = await compareReviewedState({ cwd: repo, snap, baseline, moved, session });
-    expect(result.changes, JSON.stringify(moved)).toBeNull();
   }
 
   // A head of the other object format is malformed, so no Git read of it fails with a warning.

@@ -29,10 +29,10 @@ const warn = (action, err) =>
  * Tracks one reviewer turn of `role` in `cwd`. Call it before the turn sends a prompt. `compare`
  * runs before the CLI starts, `complete` runs after an ok turn, and `discard` after any other end.
  *
- * `role.reviewedMark` is `{ sessionId, digest, promptBytes, moved? }`, or
+ * `role.reviewedMark` is `{ sessionId, digest, promptBytes }`, or
  * `{ sessionId, nullReport: true }` after a turn with a null report. A record counts only with its
  * digest and while `promptBytes` equals the prompt byte sum of the role. A reviewer turn of any
- * version raises that sum. `moved` names the record entries whose staged entry moved after the record.
+ * version raises that sum.
  * @param {object} role role state that this turn updates
  * @param {string} cwd
  */
@@ -43,7 +43,6 @@ export function createReviewedTurn(role, cwd) {
   let current = null;
   // True after a compare that lists no file, so the record stays as it is.
   let kept = false;
-  let moved = [];
   let removed = false;
   let rootRead;
   // The work tree that a record must stay outside of. Outside a repository, `cwd` stands for it.
@@ -81,21 +80,19 @@ export function createReviewedTurn(role, cwd) {
         cwd,
         snap,
         baseline,
-        moved: mark?.moved,
         root: (await rootRead) ?? undefined,
         session,
         signal,
       });
       current = result.current;
-      moved = result.moved ?? [];
       kept = result.changes?.changed.length === 0 && result.changes.deleted.length === 0;
       if (!kept) await discard();
       return result.changes;
     },
 
     /**
-     * Records the state of an ok turn that reviewed it. After an empty list it writes no record, and
-     * the mark keeps the digest of the present one.
+     * Records the state of an ok turn that reviewed it. After an empty list on the same session id,
+     * it writes no record, and the mark keeps the digest of the present one.
      */
     async complete({ report, compacted, replaced }) {
       const id = role.sessionId;
@@ -106,9 +103,8 @@ export function createReviewedTurn(role, cwd) {
         if (report === null && id) role.reviewedMark = { sessionId: id, nullReport: true };
         return;
       }
-      // A record that stays keeps its digest, and the mark names what moved since it.
-      let held = kept && id === startId ? { digest: mark.digest, moved } : null;
-      if (held === null) {
+      let digest = kept && id === startId ? mark.digest : null;
+      if (digest === null) {
         const text = JSON.stringify({ kind, sessionId: id, ...current });
         try {
           await writeReviewedRecord(await root(), kind, id, text);
@@ -116,14 +112,9 @@ export function createReviewedTurn(role, cwd) {
           warn("write", err);
           return;
         }
-        held = { digest: sha256(text), moved: [] };
+        digest = sha256(text);
       }
-      role.reviewedMark = {
-        sessionId: id,
-        digest: held.digest,
-        promptBytes: role.sessionPromptBytes,
-        ...(held.moved.length > 0 ? { moved: held.moved } : {}),
-      };
+      role.reviewedMark = { sessionId: id, digest, promptBytes: role.sessionPromptBytes };
     },
   };
 }
