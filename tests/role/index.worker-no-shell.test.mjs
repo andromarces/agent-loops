@@ -172,8 +172,8 @@ test("the shim worker CLI writes its launch marker only when the denial is missi
 
 // Usefulness: verifies init refuses a worker CLI whose shell denial the runtime cannot prove, and
 // writes no state file, so a run never holds the flag while the shell stays available.
-test("init refuses --worker-no-shell with codex or agy and writes no state file", async () => {
-  for (const cli of ["codex", "agy"]) {
+test("init refuses --worker-no-shell with codex, agy, or muse and writes no state file", async () => {
+  for (const cli of ["codex", "agy", "muse"]) {
     const repo = await newCleanRunRepo(gitDouble);
     const deps = {
       agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },

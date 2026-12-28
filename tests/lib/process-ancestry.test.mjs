@@ -80,6 +80,48 @@ test("nearestHarness resolves the running harness and reports why no harness was
   });
 });
 
+// Usefulness: verifies a Muse session under a Codex shell resolves to Muse, and a Codex
+// session under a Muse shell resolves to Codex, so a nested harness registers its own parent.
+test("nearestHarness resolves Muse under Codex and Codex under Muse", async () => {
+  const museUnderCodex = [
+    { pid: 10, ppid: 1, name: "codex.exe" },
+    { pid: 20, ppid: 10, name: "powershell.exe" },
+    { pid: 30, ppid: 20, name: "muse-bin-1.5.5-R11585.1.exe" },
+    { pid: 40, ppid: 30, name: "powershell.exe" },
+  ];
+  expect(await nearestHarness({ startPid: 40, readProcesses: async () => museUnderCodex })).toEqual(
+    {
+      harness: "muse",
+      reason: null,
+    },
+  );
+  expect(await nearestHarness({ startPid: 20, readProcesses: async () => museUnderCodex })).toEqual(
+    {
+      harness: "codex",
+      reason: null,
+    },
+  );
+
+  const codexUnderMuse = [
+    { pid: 10, ppid: 1, name: "muse-bin-1.5.5-R11585.1.exe" },
+    { pid: 20, ppid: 10, name: "powershell.exe" },
+    { pid: 30, ppid: 20, name: "codex.exe" },
+    { pid: 40, ppid: 30, name: "bash" },
+  ];
+  expect(await nearestHarness({ startPid: 40, readProcesses: async () => codexUnderMuse })).toEqual(
+    {
+      harness: "codex",
+      reason: null,
+    },
+  );
+  expect(await nearestHarness({ startPid: 20, readProcesses: async () => codexUnderMuse })).toEqual(
+    {
+      harness: "muse",
+      reason: null,
+    },
+  );
+});
+
 // Usefulness: verifies a walk stopped by a parent pid absent from the table reports
 // missing-parent, separate from a walk that reaches the top of the process tree (parent
 // pid 0, 1, or none), so the check can name the broken chain only when one exists.
@@ -108,6 +150,14 @@ test("harnessForProcessName maps harness binaries and rejects others", () => {
   expect(harnessForProcessName("C:\\tools\\opencode.cmd")).toBe("opencode");
   expect(harnessForProcessName("agy")).toBe("antigravity");
   expect(harnessForProcessName("antigravity.exe")).toBe("antigravity");
+  expect(harnessForProcessName("muse")).toBe("muse");
+  expect(harnessForProcessName("muse.exe")).toBe("muse");
+  expect(harnessForProcessName("muse-bin-1.5.5-R11585.1.exe")).toBe("muse");
+  expect(harnessForProcessName("C:\\tools\\muse-bin-2.0.0")).toBe("muse");
+  expect(harnessForProcessName("muse-helper")).toBe(null);
+  expect(harnessForProcessName("musescore")).toBe(null);
+  expect(harnessForProcessName("muse-bin")).toBe(null);
+  expect(harnessForProcessName("muse-bin-")).toBe(null);
   expect(harnessForProcessName("bash")).toBe(null);
   expect(harnessForProcessName("")).toBe(null);
 });
