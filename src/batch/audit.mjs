@@ -60,10 +60,11 @@ class Pause extends Error {
 
 /** A stop that leaves the audit work tree as found for the owner (ADR 0019, ADR 0109). */
 class NeedsOwner extends Error {
-  constructor(reason, message) {
+  constructor(reason, message, errorPaths = null) {
     super(message);
     this.pauseReason = reason;
     this.needsOwner = true;
+    this.errorPaths = errorPaths;
   }
 }
 
@@ -632,7 +633,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         await writeState(runsRoot, state);
         if (err?.needsOwner) throw err;
         if (err?.name === "MutationError") {
-          throw new NeedsOwner("work-tree-changed", errorText(err));
+          throw new NeedsOwner("work-tree-changed", errorText(err), errorPaths);
         }
         if (isFatalTurnError(err)) {
           throw new Pause("snapshot-failed", errorText(err));
@@ -960,7 +961,9 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
       return { exitCode: 130, summary: auditSummary(interrupted) };
     }
     if (err?.usage) throw err;
-    const errorPaths = mutationPathsForRecord(err);
+    const errorPaths = Array.isArray(err?.errorPaths)
+      ? err.errorPaths
+      : mutationPathsForRecord(err);
     if (err?.needsOwner) {
       const owner = {
         ...discardSavedFindings(state),
