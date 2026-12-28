@@ -343,9 +343,9 @@ A `gate` event is the last event of a run that returned an exit code. It holds t
 
 An `invocation` event exists for every CLI call: orchestrator attempts, orchestrator repair turns, and child turns, with `status` `ok` or `error`. Every `invocation` event carries `promptBytes`, the UTF-8 byte length of the rendered prompt, and `contextTokens`, the current context use or null. The turn log line carries the same two fields. When the adapter exposes usage, the event carries a `usage` object. The Claude and Copilot adapters map it from the CLI result:
 
-- `models`: the per-model usage map keyed by model id. The Claude CLI exposes it; the Copilot CLI does not.
+- `models`: the per-model usage map keyed by model id. The Claude CLI exposes it, and the Copilot CLI does not. On a resumed turn, Claude Code 2.1.358 reports running totals of the session here.
 - `mainLoop`: the top-level `usage` field. Copilot exposes a session-cumulative `result.usage` object here, with no token counts and possible `codeChanges.filesModified` paths. Claude exposes its main-loop usage here.
-- `totalCostUsd`: `total_cost_usd`. The CLI must expose it for this key to exist; Copilot does not.
+- `totalCostUsd`: `total_cost_usd`. The CLI must expose it for this key to exist, and Copilot does not. For Claude, it is also a running total of the session.
 
 Do not sum Copilot `mainLoop` values across invocation events. Its usage is cumulative for the session, not per turn.
 
@@ -364,7 +364,7 @@ The Codex adapter maps `turn.completed.usage` to `mainLoop`. The map contains in
 
 The Muse adapter maps the last `run.usage` payload to `mainLoop` and its `models` array to `models`, a map keyed by model id whose values hold the reported token and call fields (`input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, `calls`). The resolved model comes from the model ids in `run.usage.models`, not from the model-list check. A failed turn keeps the usage its output reported.
 
-Every supported adapter maps its usage as above; an `invocation` event omits `usage` only when the CLI output carries no mapped usage. Per-model usage shows which models ran inside a turn. It cannot separate parent tokens from subagent tokens on the same model.
+Every supported adapter maps its usage as above. An `invocation` event omits `usage` only when the CLI output carries no mapped usage. Per-model usage shows which models ran, and for Claude it covers the session up to that turn. It cannot separate parent tokens from subagent tokens on the same model.
 
 `contextTokens` is a number only when the adapter exposes one request's current context use. Claude uses the final assistant message. OpenCode uses the final `step_finish` step. Codex and Copilot record null, because their usage is cumulative for the session. Antigravity records null, because its result usage aggregates the turn. Muse records null because its output reports no context size.
 

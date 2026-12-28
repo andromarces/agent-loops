@@ -42,6 +42,7 @@ version.
   - [Work tree and delivery](reference/usage.md#work-tree-and-delivery)
   - [Transcript](reference/usage.md#transcript)
   - [Exit codes](reference/usage.md#exit-codes)
+- [Transcript cost report](reference/transcript-cost.md)
 - [Test slot](reference/test-slot.md)
 - [Check wait internals](reference/check-waits.md)
 - [Body lock](reference/body-lock.md)
