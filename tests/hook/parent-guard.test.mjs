@@ -402,8 +402,8 @@ function runAntigravityHookScript(inputJson) {
 // Runs a registered hook `command` string through the platform shell, the way
 // both Claude Code and Copilot execute a shell-form command hook. `env` adds to
 // the inherited environment.
-function runShellHookCommand(command, env, inputJson) {
-  const childEnv = { ...process.env, ...env };
+function runShellHookCommand(command, env, inputJson, baseEnv = process.env) {
+  const childEnv = { ...baseEnv, ...env };
   return new Promise((resolveProcess) => {
     const child = spawn(command, { shell: true, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
@@ -488,6 +488,91 @@ test("installed Claude hook command runs the guard through a shell", async () =>
 
   // In process: the allow input decides no deny payload, so the command prints nothing.
   expect(await hookDecision({ session_id: "other", tool_name: "Write" }, claudeDeny)).toBeNull();
+});
+
+// Usefulness: verifies the Muse hook contract — the installed command denies
+// write_file and edit_file while the parent run is active even when Muse clears the
+// environment to its small allowlist, and allows both after the run ends.
+test("Muse hook denies the file tools with a cleared environment only while a run is active", async () => {
+  await setup();
+  const repo = await initRunForParent();
+  const { settings } = await buildTargets("muse", {
+    home: PACKAGE_ROOT,
+    packageRoot: PACKAGE_ROOT,
+    xdgConfigHome: join(runsRoot, "xdg"),
+  });
+  const entry = settings[0].entry;
+  expect(entry.matcher.split("|")).toEqual(["write_file", "edit_file"]);
+  const command = entry.hooks[0].command;
+  const allowlist = [
+    "COMSPEC",
+    "HOME",
+    "MUSE_SESSION_ID",
+    "MUSE_THREAD_ID",
+    "NO_PROXY",
+    "PATH",
+    "PATHEXT",
+    "PROMPT",
+    "SHELL",
+    "SYSTEMROOT",
+    "TEMP",
+    "TERM",
+    "TMP",
+    "TMPDIR",
+    "TRACEPARENT",
+    "WINDIR",
+  ];
+  const clearedEnv = Object.fromEntries(
+    allowlist
+      .map((name) => [name, process.env[name]])
+      .filter(([, value]) => typeof value === "string"),
+  );
+
+  for (const tool_name of ["write_file", "edit_file"]) {
+    const denied = await runShellHookCommand(
+      command,
+      {},
+      JSON.stringify({
+        hook_event_name: "PreToolUse",
+        session_id: "parent-sess-1",
+        tool_name,
+        tool_input: { path: "README.md", content: "x" },
+      }),
+      clearedEnv,
+    );
+    expect(denied.code, tool_name).toBe(0);
+    expect(JSON.parse(denied.stdout), tool_name).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: GUARD_DENY_REASON,
+      },
+    });
+  }
+
+  const other = await runShellHookCommand(
+    command,
+    {},
+    JSON.stringify({ session_id: "other-session", tool_name: "write_file" }),
+    clearedEnv,
+  );
+  expect(other.stdout).toBe("");
+
+  const finish = await executeRoleCommand(parseRoleArgs(["finish", "--cwd", repo]), {
+    agents: INIT_AGENTS,
+    stdin: async () => FINISH_SUMMARY,
+  });
+  expect(finish.exitCode).toBe(0);
+  for (const tool_name of ["write_file", "edit_file"]) {
+    const allowed = await runShellHookCommand(
+      command,
+      {},
+      JSON.stringify({ session_id: "parent-sess-1", tool_name }),
+      clearedEnv,
+    );
+    expect(allowed.code, tool_name).toBe(0);
+    expect(allowed.stdout, tool_name).toBe("");
+  }
 });
 
 // Usefulness: verifies the Copilot command-hook contract — the PascalCase

@@ -162,6 +162,7 @@ test("a headless --isolate-roles refuses an unverified named role CLI with no tu
       ["orchestrator", "codex"],
       ["worker", "codex"],
       ["reviewer", "agy"],
+      ["worker", "muse"],
     ];
     for (const [role, cli] of cases) {
       errorSpy.mockClear();

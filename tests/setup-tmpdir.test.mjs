@@ -56,6 +56,35 @@ test("inherited root pins are unset while a file runs, so default roots stay in 
   }
 });
 
+// Usefulness: verifies inherited XDG_CONFIG_HOME and COPILOT_HOME are isolated under the per-file
+// directory while a file runs, so tests never read or write real user CLI configuration, and restored after.
+test("inherited XDG_CONFIG_HOME and COPILOT_HOME are isolated while a file runs, then restored", async () => {
+  const names = ["XDG_CONFIG_HOME", "COPILOT_HOME"];
+  const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const inherited = Object.fromEntries(
+    names.map((name) => [name, join(tmpdir(), "real-cli-config", name)]),
+  );
+  const isolation = createTmpdirIsolation({ removeDir: async () => {} });
+  try {
+    Object.assign(process.env, inherited);
+    await isolation.enter();
+    for (const name of names) {
+      const value = process.env[name];
+      expect(value, name).not.toBe(inherited[name]);
+      if (value !== undefined) {
+        expect(value.startsWith(process.env.TMPDIR), name).toBe(true);
+      }
+    }
+    await isolation.exit();
+    expect(Object.fromEntries(names.map((name) => [name, process.env[name]]))).toEqual(inherited);
+  } finally {
+    for (const name of names) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  }
+});
+
 const ROOT_NAMES = [
   "AGENT_LOOP_RUNS_ROOT",
   "AGENT_LOOP_TEST_SLOTS_ROOT",

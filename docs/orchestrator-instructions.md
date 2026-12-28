@@ -493,7 +493,7 @@ Before the parent reports the runs complete, it cancels every wake-up and timer 
 
 Every run ends in exactly one terminal lifecycle: `finished`, `aborted`, or
 `halted`. The parent-edit guard (Claude Code, Codex CLI, Copilot CLI,
-OpenCode, and Antigravity CLI) releases on any of them. Every `agent-loop role`
+OpenCode, Antigravity CLI, and Muse Code) releases on any of them. Every `agent-loop role`
 init requires `--parent-session`.
 The unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
 

@@ -467,7 +467,7 @@ test("readContinuation returns the transcript", async () => {
 
 // One rule for every adapter: model and effort compare exactly, and an omitted
 // value matches only an omitted value.
-const ADAPTERS = ["claude", "codex", "agy", "opencode", "copilot"];
+const ADAPTERS = ["claude", "codex", "agy", "opencode", "copilot", "muse"];
 
 function pair(kind, before, now) {
   const earlier = transcript();

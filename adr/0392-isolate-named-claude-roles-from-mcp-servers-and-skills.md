@@ -39,6 +39,7 @@ The flag is opt-in because a project can need its MCP servers or skills.
    - `batch start` refuses a named reviewer when `--fallback-reviewer` names a CLI without a verified form.
    - `role set-model` refuses a CLI switch of a named worker or reviewer to a CLI without a verified form.
    - `--continue-from` rechecks every named role CLI before any probe turn.
+   - A named role on `muse` is refused, because [ADR 0400](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) records no verified isolation form for Muse Code.
 4. **Continuation and batch storage.** The transcript option `isolateRoles` and role state field `isolateRoles` hold the normalized list only when nonempty.
    - A transcript or state without the field reads as none. A malformed stored value is refused, never ignored.
    - An omitted flag keeps the stored list. A normalized equal list is accepted, and any other list is refused in both directions.
@@ -74,6 +75,7 @@ The flag is opt-in because a project can need its MCP servers or skills.
 - [ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md)
 - [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
 - [ADR 0244](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md)
+- [ADR 0400](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md)
 - Implementation: `src/lib/isolate-roles.mjs`, `src/agents/index.mjs`, `src/agents/claude.mjs`, `src/child-turn.mjs`, `src/runtime.mjs`, `src/cli.mjs`, `src/lib/continuation.mjs`, `src/lib/transcript.mjs`, `src/role/args.mjs`, `src/role/dispatch.mjs`, `src/role/index.mjs`, `src/batch/args.mjs`, `src/batch/cli.mjs`, `src/batch/supervisor.mjs`, `src/batch/worker.mjs`
 - Tests: `tests/lib/isolate-roles.test.mjs`, `tests/cli.isolate-roles.test.mjs`, `tests/role/index.isolate-roles.test.mjs`, `tests/agents/claude.test.mjs`, `tests/agents/index.test.mjs`, `tests/batch/args.test.mjs`, `tests/batch/worker.test.mjs`, `tests/batch/cli.test.mjs`, `tests/batch/supervisor.scheduling.test.mjs`
 - [ADR Index](README.md)

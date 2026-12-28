@@ -645,6 +645,13 @@ export function restoreSessions(roles, earlier, cwd) {
     } else {
       delete roles[role].timeoutWorkerNotePending;
     }
+    const listed = earlier.roles[role].museListedModels;
+    if (
+      Array.isArray(listed) &&
+      listed.every((value) => typeof value === "string" && value !== "")
+    ) {
+      roles[role].museListedModels = [...listed];
+    }
     // A model id or null (unresolved) carries over; an absent or malformed value is "not reported".
     const resolved = earlier.roles[role].resolvedModel;
     if (resolved === null || (typeof resolved === "string" && resolved)) {
@@ -727,7 +734,15 @@ export async function verifyResolvedModels(roles, { probe }) {
       }
       continue;
     }
-    const state = { kind, model, effort, sessionId: null };
+    const state = {
+      kind,
+      model,
+      effort,
+      sessionId: null,
+      ...(Array.isArray(roles[role].museListedModels)
+        ? { museListedModels: [...roles[role].museListedModels] }
+        : {}),
+    };
     logInfo(`--continue-from: probing the model that ${role} (${kind}) resolves now`);
     try {
       await probe(state, role);

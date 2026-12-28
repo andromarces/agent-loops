@@ -36,6 +36,13 @@ const CLEAN_OUTPUT = {
     JSON.stringify({ type: "result", sessionId: SESSION }),
   ].join("\n"),
   agy: JSON.stringify({ conversation_id: SESSION, response: "done" }),
+  muse: [
+    JSON.stringify({
+      stream: { kind: "session", id: SESSION },
+      payload_type: "run.terminal.completed",
+      payload: { kind: "run_terminal", terminal: "completed", text: "done", reason: null },
+    }),
+  ].join("\n"),
 };
 
 for (const [kind, stdout] of Object.entries(CLEAN_OUTPUT)) {
@@ -101,7 +108,7 @@ test("isolateAgents names the verified isolation CLI", () => {
 // Usefulness: verifies requirement "the other four adapters keep their arguments in every reviewer
 // sandbox mode" (ADR 0038): only the Codex adapter reads the reviewer `sandbox` input, so a changed
 // argv here would apply a mode to a CLI that has none. A resumed session avoids the random id.
-test.each(["claude", "agy", "copilot", "opencode"])(
+test.each(["claude", "agy", "copilot", "opencode", "muse"])(
   "%s passes identical arguments whatever the reviewer sandbox input",
   async (kind) => {
     const argvFor = async (sandbox) => {
@@ -113,7 +120,12 @@ test.each(["claude", "agy", "copilot", "opencode"])(
         .run(state, "p", { cwd: "/dir", readOnly: true, ...(sandbox ? { sandbox } : {}) })
         .catch(() => {});
       expect(vi.mocked(exec)).toHaveBeenCalled();
-      const [command, args, options] = vi.mocked(exec).mock.calls[0];
+      const [command, rawArgs, options] = vi.mocked(exec).mock.calls[0];
+      const promptIndex = rawArgs.indexOf("--prompt-file");
+      const args =
+        promptIndex === -1
+          ? rawArgs
+          : rawArgs.map((value, index) => (index === promptIndex + 1 ? "<prompt-file>" : value));
       return { command, args, env: options?.env };
     };
 
@@ -131,7 +143,7 @@ const OK_OUTPUT = {
 };
 
 // Usefulness: verifies every adapter passes the worker role to the central spawn, which sets the pnpm dependency check to warn (issue #1385). An adapter that drops the role leaves pnpm on install.
-test.each(["claude", "codex", "copilot", "agy", "opencode"])(
+test.each(["claude", "codex", "copilot", "agy", "opencode", "muse"])(
   "%s passes the worker role to its spawn",
   async (kind) => {
     vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_OUTPUT[kind], stderr: "" });
@@ -145,7 +157,7 @@ test.each(["claude", "codex", "copilot", "agy", "opencode"])(
 // temporary directory when creation succeeds, so a file that the CLI writes through `TMPDIR` never
 // lands in the inherited directory, and the runtime removes the private one on a clean turn and on
 // a failed one. Not redundant: the Codex tests cover only the Codex adapter.
-describe.each(["claude", "agy", "copilot", "opencode"])(
+describe.each(["claude", "agy", "copilot", "opencode", "muse"])(
   "%s private turn temporary directory",
   (kind) => {
     const inherited = () => resolve(tmpdir());

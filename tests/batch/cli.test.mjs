@@ -94,7 +94,7 @@ test("a start with an unproven --worker-no-shell worker CLI writes no state", as
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    for (const cli of ["codex", "agy"]) {
+    for (const cli of ["codex", "agy", "muse"]) {
       const { code, out, err } = await runQuiet([
         "start",
         "--repo",
@@ -135,7 +135,7 @@ test("a start with an unproven --worker-no-browser worker CLI writes no state", 
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    for (const cli of ["codex", "agy"]) {
+    for (const cli of ["codex", "agy", "muse"]) {
       const { code, out, err } = await runQuiet([
         "start",
         "--repo",
@@ -174,31 +174,34 @@ test("a start with an unverified --isolate-roles role CLI writes no state", asyn
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    const { code, out, err } = await runQuiet([
-      "start",
-      "--repo",
-      join(runsRoot, "repo"),
-      "--issue",
-      "1",
-      "--orchestrator",
-      "codex",
-      "--worker",
-      "claude",
-      "--reviewer",
-      "claude",
-      "--loops",
-      "1",
-      "--max-steps",
-      "1",
-      "--isolate-roles",
-      "orchestrator",
-    ]);
-    expect(code).toBe(2);
-    expect(out).toBe("");
-    const text = err.flat().join("\n");
-    expect(text).toContain("orchestrator");
-    expect(text).toContain("codex");
-    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+    // Usefulness: verifies batch start refuses a named orchestrator on muse before any state write.
+    for (const cli of ["codex", "muse"]) {
+      const { code, out, err } = await runQuiet([
+        "start",
+        "--repo",
+        join(runsRoot, "repo"),
+        "--issue",
+        "1",
+        "--orchestrator",
+        cli,
+        "--worker",
+        "claude",
+        "--reviewer",
+        "claude",
+        "--loops",
+        "1",
+        "--max-steps",
+        "1",
+        "--isolate-roles",
+        "orchestrator",
+      ]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      const text = err.flat().join("\n");
+      expect(text).toContain("orchestrator");
+      expect(text).toContain(cli);
+      await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+    }
   } finally {
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;
@@ -212,33 +215,36 @@ test("a start with an unverified isolated fallback reviewer writes no state", as
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    const { code, out, err } = await runQuiet([
-      "start",
-      "--repo",
-      join(runsRoot, "repo"),
-      "--issue",
-      "1",
-      "--orchestrator",
-      "claude",
-      "--worker",
-      "claude",
-      "--reviewer",
-      "claude",
-      "--fallback-reviewer",
-      "agy",
-      "--loops",
-      "1",
-      "--max-steps",
-      "1",
-      "--isolate-roles",
-      "reviewer",
-    ]);
-    expect(code).toBe(2);
-    expect(out).toBe("");
-    const text = err.flat().join("\n");
-    expect(text).toContain("fallback reviewer");
-    expect(text).toContain("agy");
-    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+    // Usefulness: verifies batch start refuses a muse fallback reviewer for a named reviewer.
+    for (const cli of ["agy", "muse"]) {
+      const { code, out, err } = await runQuiet([
+        "start",
+        "--repo",
+        join(runsRoot, "repo"),
+        "--issue",
+        "1",
+        "--orchestrator",
+        "claude",
+        "--worker",
+        "claude",
+        "--reviewer",
+        "claude",
+        "--fallback-reviewer",
+        cli,
+        "--loops",
+        "1",
+        "--max-steps",
+        "1",
+        "--isolate-roles",
+        "reviewer",
+      ]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      const text = err.flat().join("\n");
+      expect(text).toContain("fallback reviewer");
+      expect(text).toContain(cli);
+      await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+    }
   } finally {
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;

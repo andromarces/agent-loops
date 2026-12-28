@@ -173,10 +173,16 @@ test("role init refuses --isolate-roles for a named role with another CLI", asyn
   for (const [role, cli] of [
     ["worker", "codex"],
     ["reviewer", "agy"],
+    ["worker", "muse"],
   ]) {
     const repo = await newCleanRunRepo(gitDouble);
     const deps = {
-      agents: { claude: shimClaude(), codex: recordingAdapter([]), agy: recordingAdapter([]) },
+      agents: {
+        claude: shimClaude(),
+        codex: recordingAdapter([]),
+        agy: recordingAdapter([]),
+        muse: recordingAdapter([]),
+      },
       stdin: stdinPrompt,
     };
     const flags = [...INIT_FLAGS];
@@ -338,7 +344,7 @@ test("set-model refuses a named worker CLI switch to another CLI", async () => {
     },
   };
   const codex = recordingAdapter([]);
-  const agents = { claude: worker, fake2: recordingAdapter([]), codex };
+  const agents = { claude: worker, fake2: recordingAdapter([]), codex, muse: recordingAdapter([]) };
   const init = await executeRoleCommand(call(repo, [...INIT_FLAGS, "--isolate-roles", "worker"]), {
     agents,
     stdin: stdinPrompt,
@@ -355,6 +361,16 @@ test("set-model refuses a named worker CLI switch to another CLI", async () => {
   expect(refused.payload.error).toContain("--isolate-roles");
   expect(refused.payload.error).toContain("worker");
   expect(refused.payload.error).toContain("codex");
+  expect(await readRepoState(repo)).toEqual(before);
+  // Usefulness: verifies set-model refuses a named worker switch to muse, whose isolation form is unverified.
+  const refusedMuse = await executeRoleCommand(
+    setModelCall(repo, ["--worker", "muse", "--worker-model", "muse-ember-1.1"]),
+    { agents },
+  );
+  expect(refusedMuse.exitCode).toBe(1);
+  expect(refusedMuse.payload.error).toContain("--isolate-roles");
+  expect(refusedMuse.payload.error).toContain("worker");
+  expect(refusedMuse.payload.error).toContain("muse");
   expect(await readRepoState(repo)).toEqual(before);
 });
 

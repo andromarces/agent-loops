@@ -52,7 +52,7 @@ test("normalizeStoredIsolateRoles reads absent as none and refuses malformed val
 test("isolateCliRefusal names the role and CLI for an unverified CLI", () => {
   expect([...isolateAgents]).toEqual(["claude"]);
   expect(isolateCliRefusal("worker", "claude")).toBeNull();
-  for (const cli of ["codex", "agy", "copilot", "opencode"]) {
+  for (const cli of ["codex", "agy", "copilot", "opencode", "muse"]) {
     const refusal = isolateCliRefusal("reviewer", cli);
     expect(refusal).toContain("reviewer");
     expect(refusal).toContain(cli);

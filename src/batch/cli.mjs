@@ -122,7 +122,7 @@ the --<role>-model and
 an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
 --fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
 before any state write. --fallback-worker-model keeps the worker CLI and effort. It needs a worker CLI
-whose adapter reports refusedModel (codex, opencode, or copilot). It must differ
+whose adapter reports refusedModel (codex, opencode, copilot, or muse). It must differ
 from the worker model. Otherwise it is refused with exit 2 before any state
 write. A stored --reviewer-sandbox of read-only or
 workspace-write with a
@@ -169,20 +169,20 @@ CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
-opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
+opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
 
 --worker-no-browser denies the browser access of every worker turn of each item that runs a worker,
 through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
-opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
+opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
 
 --isolate-roles <list> denies MCP servers, skills, and slash commands on each named Claude role turn.
 A named orchestrator or reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also
 PowerShell. A named worker keeps every built-in tool, and CLAUDE.md files still load. The list names
-orchestrator, worker, and reviewer, and each named role must run the claude CLI. A named reviewer with
+orchestrator, worker, and reviewer, and each named role must run the claude CLI. A named role on muse is refused, because no isolation form for Muse Code is verified (ADR 0400). A named reviewer with
 an unverified --fallback-reviewer CLI is refused at start. The batch stores the list and passes it to
 every child in every mode, including resume.
 

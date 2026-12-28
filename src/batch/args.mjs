@@ -57,6 +57,7 @@ const EFFORTS = {
   codex: new Set(["minimal", "low", "medium", "high", "xhigh"]),
   copilot: new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]),
   agy: new Set(["low", "medium", "high", "xhigh", "max"]),
+  muse: new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]),
 };
 
 export const DEFAULT_TASK_TEMPLATE = [
