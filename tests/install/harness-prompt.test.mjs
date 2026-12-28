@@ -174,7 +174,7 @@ test("end of input cancels with the end reason and restores the terminal", async
 });
 
 // Usefulness: acceptance #2757 — on Windows, Ctrl+Z gives the Ctrl+D result, also when Enter
-// arrives in the same chunk. It is the only check of the Ctrl+D key.
+// arrives in the same chunk. No other prompt case presses the Ctrl+D key.
 test.each([
   ["Ctrl+D", "linux", "\x04"],
   ["Ctrl+D then Enter", "win32", "\x04\r"],

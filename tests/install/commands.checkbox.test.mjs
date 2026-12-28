@@ -349,7 +349,7 @@ test("uninstall with every item unchecked warns and writes nothing", async () =>
 });
 
 // Usefulness: acceptance #2757 — an end-of-input cancel on uninstall changes no file.
-// Ctrl+Z on Windows gives this result, and only install covered it.
+// Ctrl+Z on Windows gives this same result.
 test("uninstall end of input exits 1 and changes no file", async () => {
   const home = await makeHome();
   const originalPath = process.env.PATH;
