@@ -331,3 +331,24 @@ test("terminal cleanup replaces a home-relative path that names a user", () => {
     "open [path] failed after ~2/3 of it",
   );
 });
+
+// Requirement: a known root counts also when a removed color code glues it to a word (issue #2762).
+// Usefulness: covers an unspaced root, which the plain path pattern misses after a word.
+test("terminal cleanup replaces a known root that a color code glued to a word", () => {
+  const roots = ["/home/user", String.raw`C:\Users\user`];
+  expect(stderrDetail(`at${colored("/home/user/a.json")} failed`, roots)).toBe("at[path] failed");
+  expect(stderrDetail(`at${colored(String.raw`C:\Users\user\a.js`)} failed`, roots)).toBe(
+    "at[path] failed",
+  );
+  // A root with a space is never a URL part, so it also matches behind URL text.
+  expect(stderrDetail("at https://h/x/home/jane doe/a.json", ["/home/jane doe"])).toBe(
+    "at https://h/x[path]",
+  );
+});
+
+// Requirement: a root in a web URL and a root that is no absolute directory change no text (issue #2762).
+// Usefulness: covers the text that a literal root replacement must keep.
+test("terminal cleanup keeps a web URL and ignores a bare or relative root", () => {
+  const text = "see https://example.com/home/user/docs for a.b / c at C: drive";
+  expect(stderrDetail(text, ["/home/user", "/", ".", "C:\\"])).toBe(text);
+});

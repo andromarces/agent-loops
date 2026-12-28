@@ -378,6 +378,12 @@ function escapeRegExp(text) {
 
 const PATH_START =
   "(?:file:(?=\\S)|~(?:[A-Za-z_][\\w.-]*)?[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
+// A root that holds white space or a quote.
+const SPACED_ROOT = /[\s"'`]/;
+// An absolute root with a name below the filesystem root or the drive.
+const ABSOLUTE_ROOT = /^(?:[\\/]+|[A-Za-z]:[\\/]+)[^\\/]/;
+// A root in a web URL is a part of the URL, not a local path.
+const NOT_IN_URL = "(?<!\\b(?:https?|wss?)://[^\\s\"'`]*)";
 // Stands for a matched root. Terminal cleanup removes every NUL, so no input holds one.
 const ROOT_MARK = "\0";
 const QUOTED_PATH = new RegExp("([\"'`])(?:\\0|" + PATH_START + ")(?:(?!\\1).)*\\1", "gi");
@@ -407,32 +413,34 @@ function stripTerminalSequences(text) {
 
 /**
  * Matches one root with either separator and any letter case. A drive also matches its Git Bash
- * form, such as `/c` for `C:`.
+ * form, such as `/c` for `C:`. An unspaced root does not match inside a web URL.
  */
 function rootPattern(root) {
   const parts = root.split(/[\\/]+/).map(escapeRegExp);
   const drive = /^([A-Za-z]):$/.exec(parts[0]);
   if (drive) parts[0] = `(?:${parts[0]}|[\\\\/]${drive[1]})`;
-  return new RegExp(parts.join("[\\\\/]{1,2}") + "(?![\\w-])", "gi");
+  const before = SPACED_ROOT.test(root) ? "" : NOT_IN_URL;
+  return new RegExp(before + parts.join("[\\\\/]{1,2}") + "(?![\\w-])", "gi");
 }
 
 // known-limit: relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
+// known-limit: a path outside the known roots can stay when only a removed color code separates it from a word.
 /**
  * Redacts terminal text, removes its terminal sequences and control characters, redacts it again,
  * then replaces local paths with `[path]`.
  * @param {string} text terminal error text
- * @param {string[]} roots local roots that can hold a space
+ * @param {string[]} roots local roots, replaced as literal text
  * @param {(text: string) => string} [redact] redaction of the plain text
  */
 export function cleanTerminalText(text, roots, redact = redactEnvSecrets) {
   // The first pass catches a value that holds a control character, and the second a split value.
   let out = redact(stripTerminalSequences(redactEnvSecrets(text))).replace(TOKEN_REST, "$1");
-  const spaced = roots
+  const known = roots
     .map((root) => root.replace(/[\\/]+$/, ""))
-    .filter((root) => /[\s"'`]/.test(root))
+    .filter((root) => SPACED_ROOT.test(root) || ABSOLUTE_ROOT.test(root))
     .sort((a, b) => b.length - a.length);
   // Roots go first, so a quote or a space in a root cannot cut a generic match short.
-  for (const root of spaced) {
+  for (const root of known) {
     out = out.replace(rootPattern(root), ROOT_MARK);
   }
   return out.replace(QUOTED_PATH, "$1[path]$1").replace(BARE_PATH, "[path]");

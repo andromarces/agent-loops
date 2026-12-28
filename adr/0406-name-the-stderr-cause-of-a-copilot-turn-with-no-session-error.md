@@ -44,7 +44,7 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 3. **Reuse the stderr detail of ADR 0384.** The adapter calls the helper that ADR 0384 decision 4 describes, with the Copilot path roots. The roots are the role cwd, the resolved `COPILOT_HOME` or `~/.copilot`, and the home directory.
 4. **Keep the source of every other message.** A turn with a `session.error` event keeps its event message and its marks. The shared cleanup of decisions 5 and 6 applies to that message too. No error holds event stream text.
 5. **Remove terminal sequences before path cleaning.** `cleanTerminalText` redacts secret-named values, removes escape sequences and control characters other than white space, and redacts again. The sequences cover color, cursor, hyperlink, and charset forms. For stderr and structured detail, the second redaction includes download tokens (ADR 0275), and it drops a token rest that an earlier redaction left. A removed text becomes a space when it is the only boundary in front of a path or a token host.
-6. **Replace a known root that holds a space or a quote first.** The longest root goes first, before the quoted and plain path patterns. Either separator and any letter case match, a trailing separator of the root is not needed, and `C:` also matches `/c`. A match ends at a path boundary, so `/my work/app` does not match inside `/my work/app2`. The plain path pattern masks any other root in full.
+6. **Replace each known root as literal text first.** The longest root goes first, before the quoted and plain path patterns. Either separator and any letter case match, a trailing separator of the root is not needed, and `C:` also matches `/c`. A match ends at a path boundary, so `/my work/app` does not match inside `/my work/app2`. The root also matches after a word, but a root with no space or quote does not match inside a web URL. A bare filesystem root, a bare drive, and a relative root with no space are skipped.
 7. **Mask a home-relative path that names a user.** The form `~name/` counts as a path start.
 
 ## Consequences
@@ -54,6 +54,7 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 - No classification changes. Marks read the original output and the parsed events, not the error text.
 - A cause in the middle of a stderr longer than 500 characters does not reach the message, as ADR 0384 states.
 - Relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
+- A path outside the known roots can stay when only a removed color code separates it from a word.
 
 ## Alternatives
 
