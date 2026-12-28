@@ -309,8 +309,8 @@ async function writeThreeRuns(cwd) {
 }
 
 // Usefulness: each run of one --cwd can have another parent session. The removal must clean the
-// entry of every archived parent, not only of the current run.
-test("the entries of every archived parent session are removed", async () => {
+// owned entry of each archived parent, not only of the current run.
+test("the owned entries of archived parent sessions are removed", async () => {
   const cwd = await newRunsRoot();
   const { paths } = await writeThreeRuns(cwd);
 
@@ -321,7 +321,7 @@ test("the entries of every archived parent session are removed", async () => {
 });
 
 // Usefulness: an archived parent must pass the same entry checks as the current one. Otherwise the
-// cleanup takes an entry of another run, or follows a file that is not a state file.
+// cleanup takes an entry of another run, or reads a parent from a file that is not a state file.
 test("an archived parent session keeps the entries that the removed run does not own", async () => {
   const cwd = await newRunsRoot();
   const { paths, entries } = await writeThreeRuns(cwd);
@@ -387,8 +387,8 @@ test("an invalid parent session in an archive builds no entry path", async () =>
   expect(await exists(outside)).toBe(true);
 });
 
-// Usefulness: a retry must find an archived parent from the kept archives, because no marker names a
-// session that failed before its removal. One failure also must not skip the other parents.
+// Usefulness: a retry must find an archived parent from the kept archives. The marker can lack a
+// session that failed, for example at a busy lock. One failure also must not skip the others.
 test("a failed removal of one archived entry is retried from the kept archives", async () => {
   const cwd = await newRunsRoot();
   const { paths, entries } = await writeThreeRuns(cwd);
@@ -415,7 +415,7 @@ test("a failed removal of one archived entry is retried from the kept archives",
 
 // Usefulness: each parent can leave a pending empty directory, so the marker must keep all of them
 // and not only the last one.
-test("every pending session directory removal is retried", async () => {
+test("pending session directory removals of several parents are retried", async () => {
   const cwd = await newRunsRoot();
   const { paths } = await writeThreeRuns(cwd);
   const failingRmdir = async () => {
@@ -431,8 +431,8 @@ test("every pending session directory removal is retried", async () => {
   expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
 });
 
-// Usefulness: a tombstone of an earlier version holds a one-session marker. It must still finish its
-// directory removal, and still refuse a state that names another session.
+// Usefulness: a tombstone of an earlier version can hold a one-session marker. It must finish its
+// directory removal and refuse a state that names another session.
 test("a one-session pending marker is still read", async () => {
   for (const [marked, exitCode] of [
     ["p1", 0],
@@ -482,12 +482,12 @@ test("a list pending marker finishes a listed session and refuses a bad value", 
   }
 });
 
-/** The names in the runs root that belong to a moved state directory or to its claim. */
+/** The names of tombstones and claim files in the runs root. */
 const movedNames = async (root) =>
   (await readdir(root)).filter((name) => name.startsWith(".removing-"));
 
 // Usefulness: a retry must not take the tombstone of a removal that still runs. That removal would
-// then fail on a directory that is gone.
+// then can fail on a directory that is gone.
 test("a call during a removal leaves its tombstone alone and both exit 0", async () => {
   const cwd = await newRunsRoot();
   const { paths } = await writeThreeRuns(cwd);
@@ -509,9 +509,9 @@ test("a call during a removal leaves its tombstone alone and both exit 0", async
   expect(await movedNames(paths.root)).toEqual([]);
 });
 
-// Usefulness: two owners would overwrite each other's pending record. A later retry would then
-// leave one session directory behind.
-test("a call during a removal cannot drop a pending session directory", async () => {
+// Usefulness: two owners can overwrite each other's pending record. A later retry can then leave a
+// session directory behind.
+test("a call during a removal does not drop a pending session directory", async () => {
   const cwd = await newRunsRoot();
   const { paths, entries } = await writeThreeRuns(cwd);
   const [, second, current] = entries;
@@ -542,7 +542,7 @@ test("a call during a removal cannot drop a pending session directory", async ()
   expect(await movedNames(paths.root)).toEqual([]);
 });
 
-// Usefulness: a removal with no claim would expose a tombstone that any retry can take, so the
+// Usefulness: a removal with no claim would expose a tombstone that a retry can take, so the
 // state directory must stay.
 test("a removal that cannot take the tombstone claim keeps the state directory", async () => {
   const cwd = await newRunsRoot();
@@ -564,7 +564,7 @@ async function writeNewerRun(cwd, parentSession) {
   return writeSessionEntry(cwd, parentSession);
 }
 
-// Usefulness: two spellings of a session name are one entry on a case-insensitive file system. An
+// Usefulness: two spellings of a session name can be one entry on a case-insensitive file system. An
 // archived spelling must not remove the entry of the newer run.
 test("another spelling of an archived parent keeps the entry of a newer run", async () => {
   for (const phase of ["first removal", "retry"]) {
@@ -603,7 +603,8 @@ test("another spelling of an archived parent keeps the entry of a newer run", as
   }
 });
 
-// Usefulness: an owner that cannot be checked must keep the entry, or a newer run loses its guard.
+// Usefulness: an owner that cannot be checked must keep the entry, or a newer run can lose its
+// guard.
 test("an unreadable identity of the newer run's entry keeps the old entry", async () => {
   const cwd = await newRunsRoot();
   const paths = await writeRunState(cwd, "finished", { parentSession: "old-parent" });
@@ -705,8 +706,8 @@ const lockTemp = (file, pid) => `${file}.${pid}.${LOCK_TOKEN}.0.tmp`;
 const claimOf = (paths, hex) =>
   join(paths.root, `.removing-${basename(paths.stateDir)}-${hex}.claim`);
 
-// Usefulness: a claim name is used once, so no later acquisition cleans the files that an exit
-// leaves beside it.
+// Usefulness: a claim name serves one tombstone, so a later acquisition is not sure to clean the
+// files that an exit leaves beside it.
 test("a later call removes the claim files that a dead process left", async () => {
   const cwd = await newRunsRoot();
   const paths = await writeRunState(cwd, "finished");
@@ -724,8 +725,8 @@ test("a later call removes the claim files that a dead process left", async () =
   expect(await movedNames(paths.root)).toEqual([]);
 });
 
-// Usefulness: a live first call has no tombstone yet, so its claim files must stay, and so must a
-// name that no claim creates.
+// Usefulness: a live call can hold claim files before it has a tombstone, so they must stay.
+// Unrelated names must also stay.
 test("the claim files of a live process and unrelated names stay", async () => {
   const cwd = await newRunsRoot();
   const paths = statePaths({ cwd });
@@ -753,7 +754,7 @@ test("the claim files of a live process and unrelated names stay", async () => {
 
 // Usefulness: the current state file is no archive, so a failed second read of it must not report a
 // damaged archive.
-test("the current state file never causes the archive warning", async () => {
+test("the current state file causes no archive warning", async () => {
   const cwd = await newRunsRoot();
   const { paths } = await writeThreeRuns(cwd);
   const { warnings, restore } = captureWarnings();

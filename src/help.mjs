@@ -356,8 +356,8 @@ Role operations:
                                 command never creates the state directory. A failed
                                 delete names the leftover and a retry removes it. The
                                 delete follows no link or junction. The command also removes
-                                the session entry of each parent session that a state file
-                                names. It removes each empty session directory. A
+                                the session entries of this run under the parent sessions
+                                that its state files name, then each emptied directory. A
                                 per-session entry lock covers both. A failed cleanup
                                 leaves the retry tombstone.
 

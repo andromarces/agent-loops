@@ -426,11 +426,10 @@ async function hasLiveWriter(file) {
 }
 
 /**
- * Removes the temp files that a dead writer left beside `lockFile`, and at depth 0 the orphaned
- * stale-removal claims. An acquisition calls it for the lock that it took. `remove-state` calls it
- * for a claim name that no later acquisition is sure to visit. The caller need not hold the lock.
- * It never removes the file of a live writer, so it cannot break a racing acquisition. A failed
- * directory listing leaves every file.
+ * Removes the temp files with a token that a dead process left beside `lockFile`, and at depth 0 the
+ * orphaned stale-removal claims. An acquisition calls it for the lock that it took. `remove-state`
+ * also calls it for the claim names that its sweep finds. The caller need not hold the lock. A
+ * failed directory listing leaves every file.
  */
 export async function pruneLockDirectory(lockFile, label = "State", depth = 0) {
   let entries;
@@ -448,9 +447,9 @@ export async function pruneLockDirectory(lockFile, label = "State", depth = 0) {
 // Matches the name of a claim file beside the lock.
 const CLAIM_SUFFIX = /^\.reap\.[0-9a-f]{64}$/;
 
-// Removes the orphaned claims beside `lockFile`. A claim is orphaned when its parsed pid is dead,
-// or when it is unparseable and no running writer can own it. Each removal is the claimed removal of
-// a takeover, so one process acts on each claim, with or without the lock. A claim that is live,
+// Removes the orphaned claims beside `lockFile`. A claim is orphaned when its owner reads as dead,
+// or when it is unparseable and `ownerless`. Each removal is the claimed removal of a takeover, so
+// one process acts on each claim, with or without the lock. A claim that is live,
 // busy, or unreadable is kept. A failure leaves the claim for a later scan and never fails the
 // caller.
 async function pruneOrphanClaims(lockFile, label, entries) {
@@ -485,7 +484,7 @@ async function pruneOrphanClaims(lockFile, label, entries) {
       }
     }
   } catch {
-    // Cleanup is best-effort and never fails the caller. A failed scan leaves only claim files.
+    // Best-effort: a failure leaves claim files and never fails the caller.
   }
 }
 
@@ -550,7 +549,7 @@ async function pruneStaleLockTemps(lockFile, entries) {
       await rm(join(dir, entry), { force: true });
     }
   } catch {
-    // Cleanup is best-effort and never fails the caller. A failure here leaves only temp files.
+    // Best-effort: a failure leaves temp files and never fails the caller.
   }
 }
 

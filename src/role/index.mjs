@@ -670,10 +670,9 @@ async function overlap(args, { warn, signal } = {}) {
 
 /**
  * `remove-state`: removes the state directory of a `finished`, `aborted`, or `halted` run, and the
- * session entries that its state files name. It takes only `--cwd`, `--verbose`, and `--help`. The
- * work tree need not exist, and `--cwd` uses the spelling that init hashed. A `--cwd` with no state
- * directory exits 0. A kept directory exits 1, and the envelope names the reason. The keep and retry
- * rules are in `docs/reference/role.md`.
+ * session entries of that run. It takes only `--cwd`, `--verbose`, and `--help`. The work tree need
+ * not exist, and `--cwd` uses the spelling that init hashed. A kept directory exits 1, and the
+ * envelope names the reason. The keep and retry rules are in `docs/reference/role.md`.
  */
 async function removeState(args, deps) {
   rejectMisplacedFlags(args, "remove-state");

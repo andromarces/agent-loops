@@ -32,14 +32,14 @@ const TOMBSTONE_PREFIX = ".removing-";
 // The exact suffix that the rename generates: 8 random bytes as lowercase hex.
 const TOMBSTONE_SUFFIX = /^[0-9a-f]{16}$/;
 const TOMBSTONE_RANDOM_BYTES = 8;
-// The suffix of the claim lock that guards one tombstone of this key.
+// The suffix of the claim lock of one tombstone name.
 const CLAIM_SUFFIX = ".claim";
-// A temp file or stale-removal claim of one claim name. Group 1 is the claim part of the name.
+// A name that extends a claim name. Group 1 is the suffix of that claim name.
 const CLAIM_LEFTOVER = /^([0-9a-f]{16}\.claim)\./;
 // An archived state file. The current `state.json` does not match.
 const ARCHIVED_STATE_FILE = /^state\..+\.json$/;
-// A marker inside a tombstone that records a matched entry removal whose empty-directory removal
-// is still pending, so a later call can finish it after the entry is gone.
+// A marker inside a tombstone that lists each parent session whose entry matched. A later call uses
+// it to remove an empty session directory after the entry is gone.
 const PENDING_ENTRY_MARKER = "session-entry-removed.json";
 
 const keep = (reason, lifecycle, extra = {}) => ({
@@ -93,8 +93,8 @@ export async function removeState(args, deps = {}) {
     signal,
   } = deps;
 
-  // Every check that can refuse runs before the lock, because the lock creates its file in the
-  // state directory and would follow a link at that path.
+  // The path checks run before the lock, because the lock creates its file in the state directory
+  // and would follow a link at that path.
   const inspected = await inspectStateDir(paths, statPath);
   if (inspected.kind === "missing") {
     return removeAtAbsentKey(paths, {
@@ -186,7 +186,7 @@ export async function removeState(args, deps = {}) {
   }
 }
 
-// The lifecycle read and the delete run under the state lock that this call holds.
+// The caller holds the state lock.
 async function removeLocked(
   paths,
   {
@@ -282,12 +282,12 @@ async function removeLocked(
   }
 
   // Move the directory aside under the lock. A fresh init can then create its own directory and
-  // lock at the original path, and this call deletes only its tombstone.
+  // lock at the original path, and the delete below targets the tombstone.
   const tombstoneName = tombstoneNameFor(basename(paths.stateDir));
   const tombstone = join(paths.root, tombstoneName);
   let releaseClaim = null;
   try {
-    // The claim comes before the rename, so no retry ever finds this tombstone without an owner.
+    // Claim before the rename: no retry can take the tombstone while this call works on it.
     releaseClaim = await claimTombstone(paths.root, tombstoneName, tryClaim);
     if (releaseClaim === null) {
       throw Object.assign(new Error("The tombstone claim is held."), { code: "EEXIST" });
@@ -345,9 +345,9 @@ async function removeLocked(
   }
 }
 
-// Removes the entries of every parent session that the moved directory records: the current run,
-// the pending marker, and the archived state files. Every session is tried, and the first failure is
-// returned, so a retry repeats only what is left.
+// Runs the entry removal for each parent session that the moved directory records: the current run,
+// the pending marker, and the readable archived state files. Every session is tried, and the first
+// failure is returned.
 async function removeSessionEntries(paths, directory, currentParent, pending, deps) {
   let names;
   try {
@@ -384,10 +384,10 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
   return failure ?? { ok: true };
 }
 
-// Removes the entry of one parent session, then the entry directory when it is empty. The session
-// entry lock covers the check, the unlink, and the directory removal. Init takes the same lock for
-// its state write and entry publication, so the two never interleave. A missing entry or directory
-// writes nothing. Any other failure is named for the retry.
+// Removes the matching entry of one parent session, then the entry directory when it is empty. The
+// session entry lock covers the deciding check, the unlink, and the directory removal. Init takes
+// the same lock for its state write and entry publication, so the two never interleave. A failure
+// returns its reason for the retry.
 // @returns {Promise<{ ok: true, removed: boolean } | { ok: false, reason: string }>}
 async function removeSessionEntry(paths, parentSession, deps) {
   const { statPath, readText, pendingSessions } = deps;
@@ -398,7 +398,7 @@ async function removeSessionEntry(paths, parentSession, deps) {
   try {
     lockFile = sessionEntryLockFile(paths.root, parentSession);
   } catch {
-    // Init refuses an invalid session id before it writes an entry, so no entry names this run.
+    // Init refuses an invalid session id before it writes an entry, so this session has no entry.
     return { ok: true, removed: false };
   }
   const sessionDir = join(paths.root, "session-runs", parentSession);
@@ -437,7 +437,7 @@ async function removeSessionEntry(paths, parentSession, deps) {
   }
 }
 
-// The entry checks that run under the session entry lock.
+// Runs under the session entry lock.
 async function removeSessionEntryLocked(
   paths,
   { parentSession, sessionDir, entryFile },
@@ -460,8 +460,8 @@ async function removeSessionEntryLocked(
     return { ok: true, removed: false };
   }
 
-  // A newer run of the same parent publishes the same entry name. Init writes its entry before its
-  // state under the session entry lock, so a readable state here is complete and owns the entry.
+  // A newer run of the same parent publishes the same entry name. Init holds this lock across its
+  // entry write and first state save, so this read does not fall between them.
   let state;
   try {
     state = await readState(paths.stateFile);
@@ -482,8 +482,8 @@ async function removeSessionEntryLocked(
     return { ok: true, removed: false };
   }
 
-  // Only a matched entry records a pending directory removal. The marker stays in the tombstone
-  // if the unlink or the directory removal then fails, so a later call finishes the cleanup.
+  // Only a matched entry is recorded. The record comes before the unlink, so a later call can finish
+  // a failed cleanup.
   if (!pending) {
     pendingSessions.add(parentSession);
     try {
@@ -603,8 +603,8 @@ async function sameStatePath(left, right) {
   return samePath(leftRoot, rightRoot);
 }
 
-// Reads the tombstone marker of a pending entry-directory removal. A missing marker is clean; a
-// malformed or unreadable one is an error for the retry.
+// Reads the tombstone marker. A missing marker is clean, and a malformed or unreadable one is an
+// error for the retry.
 async function readPendingMarker(file, readText) {
   let text;
   try {
@@ -632,8 +632,7 @@ async function readPendingMarker(file, readText) {
   return { present: true, error: "does not name a parent session" };
 }
 
-// A --cwd whose state directory is gone can still leave a tombstone when an earlier delete failed.
-// The next call on the same key removes it.
+// With no state directory, a call still sweeps the leftovers of this key.
 async function removeAtAbsentKey(paths, deps) {
   const leftovers = await removeLeftovers(paths, deps);
   if (!leftovers.ok) {
@@ -657,11 +656,11 @@ async function removeAtAbsentKey(paths, deps) {
   };
 }
 
-// Deletes the tombstones of this key directly below the runs root. Only a real directory with the
-// exact generated name format is a tombstone. A sibling claim lock named <name>.claim makes one
-// contender delete each leftover, and a tombstone that is already gone is not reported. A failure
-// names the remaining leftover. A stale sibling claim whose tombstone is gone is removed
-// best-effort and is not reported. So are the files that a dead process left beside a claim name.
+// Deletes the tombstones of this key directly below the runs root, after their entry cleanup. Only a
+// real directory with the exact generated name format is a tombstone. The sweep skips a tombstone
+// whose claim <name>.claim is held, and does not list one that is already gone. A tombstone failure
+// returns a reason that names it. The sweep also removes, best-effort, a stale claim whose tombstone
+// is gone and files that a dead process left beside a claim name.
 async function removeLeftovers(paths, deps) {
   const { listDir, removePath, statPath } = deps;
   const prefix = `${TOMBSTONE_PREFIX}${basename(paths.stateDir)}-`;
@@ -686,8 +685,7 @@ async function removeLeftovers(paths, deps) {
     }
     const leftover = CLAIM_LEFTOVER.exec(suffix);
     if (leftover) {
-      // A claim name serves one tombstone, so no later acquisition is sure to visit it. The lock
-      // module removes only the files of a dead owner.
+      // A claim name serves one tombstone, so no later acquisition is sure to visit it.
       await pruneLockDirectory(join(paths.root, `${prefix}${leftover[1]}`));
     }
     if (suffix.endsWith(CLAIM_SUFFIX)) {
@@ -733,7 +731,6 @@ async function removeLeftovers(paths, deps) {
         removed,
       };
     }
-    // A live claim belongs to another call that works on this tombstone.
     if (claim === null) {
       continue;
     }
@@ -831,11 +828,9 @@ async function removeLeftovers(paths, deps) {
   return { ok: true, removed };
 }
 
-// Removes a stale claim whose tombstone is gone, so a crash between the tombstone delete and the
-// claim release leaves nothing behind. Only a regular file of the exact claim name is a claim: a
-// live owner keeps it, and a tombstone that exists in any form is left to the tombstone pass.
-// Best-effort: a failure before a claim is acquired keeps it for a later call, a failure after
-// acquisition releases this call's claim, and neither fails the sweep.
+// Removes a stale claim whose tombstone is gone, for example after a crash before the claim
+// release. Only a regular file counts as a claim. A live owner keeps it. A tombstone path that
+// exists in any form, or cannot be read, also keeps it. A failure does not fail the sweep.
 async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath }) {
   const source = join(paths.root, `${tombstoneName}${CLAIM_SUFFIX}`);
   const claimName = basename(source);
@@ -872,12 +867,10 @@ async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath })
     }
     return;
   }
-  // A live claim belongs to another retry that owns this key.
   if (release === null) {
     return;
   }
-  // One warning per call, decided after the release: a failed release leaves the claim, and a
-  // successful release removes the claim that this acquisition created in place of the orphan.
+  // At most one warning, decided after the release.
   let tombstonePresent = false;
   let lookupError;
   let releaseError;
@@ -905,8 +898,8 @@ async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath })
   }
 }
 
-// Reads the tombstone path without following a link. `exists` is true in any form and `error`
-// names a non-ENOENT failure code, so only an absent `error` proves the tombstone gone.
+// Reads the tombstone path without following a link. `exists` is true in any form, and `error`
+// names a non-ENOENT failure code. The tombstone is proven gone when both are unset.
 async function tombstoneLookup(path, statPath) {
   try {
     await statPath(path, { bigint: true });
@@ -918,8 +911,8 @@ async function tombstoneLookup(path, statPath) {
   }
 }
 
-// True when the tombstone path exists in any form, and when it cannot be read: only a proven
-// absence lets the orphan claim sweep act. A non-ENOENT lookup error keeps the claim and warns.
+// True when the tombstone path exists in any form or cannot be read. The orphan claim sweep then
+// does not take the claim. A non-ENOENT lookup error also warns.
 async function tombstoneExists(path, statPath, claimName) {
   const lookup = await tombstoneLookup(path, statPath);
   if (lookup.exists) {
