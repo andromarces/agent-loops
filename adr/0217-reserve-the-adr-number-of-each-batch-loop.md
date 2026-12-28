@@ -61,11 +61,14 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    replaced by [ADR 0294](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md):
    it advances to the next number above the highest and steps over each `--skip-adr` number, in
    launch order, one number for each such item. A pull request item and a `review-only` item get none, and for a batch with no such
-   item the reservation reads nothing. The fetch writes only `refs/remotes/origin/*`: it disables the
+   item the reservation reads nothing.
+
+   The fetch writes only `refs/remotes/origin/*`: it disables the
    configured refspec mappings, does not recurse into submodules, and leaves `FETCH_HEAD`
    unchanged. The existing batch base
    guard still refuses a repository with no `refs/remotes/origin/<base>`, so the reservation
    fetch always has an origin remote.
+
 3. **A base branch with no ADR file reserves nothing.** The batch then adds no task text and
    reads no other ref. A base branch with at least one ADR file is the switch that enables the
    reservation. The tree paths are read in raw form, so a non-ASCII file name counts.

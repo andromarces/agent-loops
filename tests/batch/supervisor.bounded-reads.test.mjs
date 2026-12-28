@@ -1152,7 +1152,7 @@ describe("push permission of a batch", () => {
     }
   });
 
-  // Usefulness: a configured Enterprise host is read, refused, and warned as github.com is. Not
+  // Usefulness: a confirmed Enterprise host is read, refused, and warned as github.com is. Not
   // redundant: `gh` confirms this host.
   test("a confirmed Enterprise host is read on that host", async () => {
     const gitRun = originGit("https://ghe.example.com/o/r.git");
@@ -1200,9 +1200,9 @@ describe("push permission of a batch", () => {
     }
   });
 
-  // Usefulness: a read that never returns ends at the batch bound and warns. Not redundant: the
-  // read never returns.
-  test("a read that never returns warns once at the bound", async () => {
+  // Usefulness: a read that waits until it is canceled ends at the batch bound and warns. Not
+  // redundant: the permission read waits for the cancel.
+  test("a read that waits until it is canceled warns once at the bound", async () => {
     const run = await preparedOf("work-first");
     const gh = permissionGh((options, args) => stalled(options.signal, printed(args, false)));
     const outcome = await command({ ...run, gh, deps: { ghTimeoutMs: 50 } });
@@ -1350,8 +1350,8 @@ describe("push permission of a batch", () => {
     expect(gh.reads).toEqual([]);
   });
 
-  // Usefulness: an owner answer can arrive during a loop cleanup and launch a child, so an
-  // unanswered decision needs the permission first. Not redundant: one loop holds cleanup work.
+  // Usefulness: an unanswered decision needs the permission before loop cleanup. Not redundant: one
+  // loop holds cleanup work.
   test("a resume with cleanup work and an unanswered decision is refused", async () => {
     const run = await interrupted("work-first", "work-first");
     await cleanupOnly(run, 1);
@@ -1407,8 +1407,8 @@ describe("push permission of a batch", () => {
     }
   });
 
-  // Usefulness: a recorded `resume` answer launches a child, so it needs the permission. Not
-  // redundant: the answer leads to a launch.
+  // Usefulness: a recorded `resume` answer can launch a child, so it needs the permission. Not
+  // redundant: the loop holds a `resume` answer.
   test("a resume of a loop with a resume answer is refused", async () => {
     const run = await interrupted("work-first");
     await answeredLoop(run, 1, "resume");
@@ -1450,7 +1450,7 @@ describe("push permission of a batch", () => {
     expect((await readManifest(run.runsRoot, run.prepared.id)).status).toBe("interrupted");
   });
 
-  // Usefulness: an interrupt before the check reaches the reservation, which handles it. Not
+  // Usefulness: a start interrupted before the check reaches the reservation and exits 130. Not
   // redundant: the signal aborts before the start.
   test("a start interrupted before the check still reaches the reservation", async () => {
     const run = await preparedOf("work-first");
@@ -1571,13 +1571,13 @@ describe("push permission of a batch", () => {
     expect(carried).toEqual([true, true]);
   });
 
-  // What another process holds or stores while the canceled resume checks.
+  // The state that each case sets up. The test stores the `completed` status during the read.
   const otherProcess = {
-    "another supervisor lease holds the running batch": async (run) => {
+    "a live lease holds a running batch": async (run) => {
       await stored(run, "running");
       await createSupervisorLease({ paths: batchPaths(run.runsRoot), batchId: run.prepared.id });
     },
-    "the batch is completed during the check": async () => {},
+    "a completed status is stored during the read": async () => {},
     "the control lock is held": (run) =>
       tryStateLock(batchPaths(run.runsRoot).controlsGate(run.prepared.id), {
         label: "Batch control",
@@ -1585,8 +1585,8 @@ describe("push permission of a batch", () => {
       }),
   };
 
-  // Usefulness: a canceled resume keeps what another process stored or holds. Not redundant:
-  // another process acts on the same batch.
+  // Usefulness: a canceled resume changes no stored file in these states. Not redundant: the batch
+  // has a live lease with a `running` status, a `completed` status, or a held control lock.
   test.for(Object.keys(otherProcess))("a canceled resume keeps files when %s", async (state) => {
     const run = await interrupted("work-first");
     const release = await otherProcess[state](run);
@@ -1594,7 +1594,7 @@ describe("push permission of a batch", () => {
       let before = await storedState(run.runsRoot);
       const controller = new AbortController();
       const gh = permissionGh(async () => {
-        if (state === "the batch is completed during the check") {
+        if (state === "a completed status is stored during the read") {
           await stored(run, "completed");
           before = await storedState(run.runsRoot);
         }
