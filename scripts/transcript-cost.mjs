@@ -896,6 +896,8 @@ function turnsOf(timeline) {
         ms: item.ms,
         attempt: item.attempt,
         verdict: isJsonObject(result.report) ? result.verdict : undefined,
+        // A writer of `verdict` sets it, also to null, on each reviewer turn that ended ok.
+        unread: result.status === "ok" && !("verdict" in result),
         timedOut: result.timedOut === true,
         quotaExhausted: result.quotaExhausted === true,
         refusedModel: typeof result.refusedModel === "string" ? result.refusedModel : null,
@@ -1653,6 +1655,14 @@ function price(item) {
 const tally = (values) =>
   values.length === 0 ? 0 : sumField(values.map((value) => ({ value, complete: true })));
 
+/** The reviewer results with one verdict. An older writer recorded none. */
+const verdictCount = (results, verdict) =>
+  tally(
+    results
+      .filter((result) => result.role === "reviewer")
+      .map((result) => (result.unread ? null : Number(result.verdict === verdict))),
+  );
+
 /** Marks a figure when its numerator or its denominator has a coverage gap. */
 function mark(figure, above = 0, below = 0) {
   if (above + below === 0 || figure === "unavailable") return figure;
@@ -2028,9 +2038,7 @@ function loopRow(loop) {
     switches: loop.switches,
     workerTurns: turns("worker"),
     reviewerTurns: turns("reviewer"),
-    validRejects: loop.results.filter(
-      (result) => result.role === "reviewer" && result.verdict === "reject",
-    ).length,
+    validRejects: verdictCount(loop.results, "reject"),
     orchestratorTurns: own("orchestrator").length,
     refundedCalls: loop.invocations.filter((invocation) => invocation.refunded).length,
     costUsd: costOf(loop.entries, loop.omitted),
@@ -2105,6 +2113,7 @@ export function buildReport({ sources, log, badLines = [] }) {
   const rows = loops.map(loopRow);
   const results = loops.flatMap((loop) => loop.results).filter((item) => item.role === "reviewer");
   const verdicts = (value) => results.filter((result) => result.verdict === value).length;
+  const unread = results.filter((result) => result.unread).length;
   const reviewerTurns = sumOf(rows.map((row) => row.reviewerTurns));
   const loopsWhere = (test) => loops.filter(test).length;
   // Usage gaps can hide a finish. Issue gaps make the completed issues uncertain.
@@ -2172,9 +2181,12 @@ export function buildReport({ sources, log, badLines = [] }) {
       workerTurns: sumOf(rows.map((row) => row.workerTurns)),
       reviewerTurns,
       orchestratorTurns: sumOf(rows.map((row) => row.orchestratorTurns)),
-      reviewerAccepts: verdicts("accept"),
-      validRejects: verdicts("reject"),
-      reviewerTurnsWithoutVerdict: reviewerTurns - verdicts("accept") - verdicts("reject"),
+      reviewerAccepts: verdictCount(results, "accept"),
+      validRejects: verdictCount(results, "reject"),
+      reviewerTurnsWithoutVerdict: mark(
+        reviewerTurns - verdicts("accept") - verdicts("reject") - unread,
+        unread,
+      ),
       reviewerTurnsPerAcceptedIssue: ratio(reviewerTurns, accepted, omitted, gaps.accepted),
       refundedCalls: sumOf(rows.map((row) => row.refundedCalls)),
       ...marked(gaps.accepted + gaps.attempts),

@@ -133,6 +133,7 @@ A loop with no issue identity is in no issue count.
 - An orchestrator turn is one orchestrator invocation.
 - A valid reject is a reviewer result with a parsed report and the verdict `reject`.
 - A null report is neither an accept nor a reject.
+- A reviewer turn that ended `ok` with no `verdict` field is unknown, so the accept and reject counts are partial.
 
 The script cannot judge the merit of a reject.
 `reviewerTurnsPerAcceptedIssue` divides all reviewer turns, failed attempts included, by accepted issues.
@@ -166,17 +167,18 @@ A sum, ratio, cost, or per-issue figure is `partial` when its numerator or its d
 
 ### Fields of older transcripts
 
-A later writer added each of these event fields. An absent field is unknown, never zero.
+A later writer added each of these event fields. A JSON report format wrote `verdict` from `dc060191`. An absent field is unknown, never zero.
 A figure is then `"unavailable"`, or a known subtotal with `partial`.
 
-| Field                   | First commit | Figures that need it                                        |
-| ----------------------- | ------------ | ----------------------------------------------------------- |
-| `usage`                 | `a6a9a75e`   | Tokens, costs, and the zero-read figures                    |
-| `acceptedSinceWorker`   | `f872b65f`   | The acceptance of a headless loop                           |
-| `promptBytes`           | `ff7b56a0`   | `promptBytes`                                               |
-| `contextTokens`         | `ff7b56a0`   | `contextKnown`, the peak, the median, and `contextLimit`    |
-| `quotaExhausted`        | `7503777d`   | The cause of a switch, else `unknown`                       |
-| `conversationCompacted` | `3a00debb`   | `compactions`, `compactionObservable`, and suspected expiry |
+| Field                   | First commit | Figures that need it                                         |
+| ----------------------- | ------------ | ------------------------------------------------------------ |
+| `usage`                 | `a6a9a75e`   | Tokens, costs, and the zero-read figures                     |
+| `acceptedSinceWorker`   | `f872b65f`   | The acceptance of a headless loop                            |
+| `promptBytes`           | `ff7b56a0`   | `promptBytes`                                                |
+| `contextTokens`         | `ff7b56a0`   | `contextKnown`, the peak, the median, and `contextLimit`     |
+| `quotaExhausted`        | `7503777d`   | The cause of a switch, else `unknown`                        |
+| `conversationCompacted` | `3a00debb`   | `compactions`, `compactionObservable`, and suspected expiry  |
+| `verdict` of a reviewer | `fbb9766b`   | `reviewerAccepts`, `validRejects`, and the turns without one |
 
 A usage of an unknown model can belong to any model. `unattributedInvocations` counts it, and each model total of that block is partial.
 

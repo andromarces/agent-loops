@@ -70,6 +70,8 @@ export const result = (role, step, seconds, fields = {}) => ({
     status: "ok",
     response: "r",
     report: { conclusion: "c", checks: "ran" },
+    // The writers set `verdict`, also to null, on each reviewer turn that ended ok.
+    ...(role === "reviewer" && (fields.status ?? "ok") === "ok" ? { verdict: null } : {}),
     ...fields,
   },
   at: at(seconds),

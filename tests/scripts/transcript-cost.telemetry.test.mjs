@@ -61,10 +61,11 @@ const without1 = (built, paths) => {
   const copy = structuredClone(built);
   for (const path of paths) {
     const keys = path.split(".");
-    delete at1(copy, keys.slice(0, -1).join("."))?.[keys.at(-1)];
+    delete keys.slice(0, -1).reduce((held, key) => held?.[key], copy)?.[keys.at(-1)];
   }
   return copy;
 };
+
 // A pseudonym is a hash of file content, so a removed field changes it and the order of the rows.
 const nameless = (value) => JSON.stringify(value).replaceAll(/(run|session)-[0-9a-f]+/g, "$1");
 const steady = (built) =>
@@ -114,6 +115,38 @@ describe("a field that the writer of a transcript did not record", () => {
       "conversationCompacted",
       ["conversationCompacted"],
       [...ROLE_PATHS("compactions"), ...ROLE_PATHS("compactionObservable")],
+    ],
+    [
+      "acceptedSinceWorker",
+      ["acceptedSinceWorker"],
+      [
+        "loops.0.accepted",
+        "totals.issuesAccepted",
+        "totals.reviewerTurnsPerAcceptedIssue",
+        "totals.partial",
+      ],
+    ],
+    [
+      "verdict",
+      ["verdict"],
+      [
+        "totals.reviewerAccepts",
+        "totals.validRejects",
+        "totals.reviewerTurnsWithoutVerdict",
+        "loops.0.validRejects",
+      ],
+    ],
+    [
+      "usage",
+      ["usage"],
+      [
+        "consumption",
+        "perCompletedIssue",
+        "loops.0.costUsd",
+        "groups",
+        "coverage.invocations",
+        "coverage.missingBaselines",
+      ],
     ],
     [
       "quotaExhausted",
@@ -175,6 +208,18 @@ describe("a field that the writer of a transcript did not record", () => {
     const { worker: idle } = build(data).idle;
     expect(unsure(idle.zeroReadResumed)).toBe(true);
     expect(unsure(idle.suspectedExpiry.count)).toBe(true);
+  });
+
+  // Requirement "a failed turn states no verdict, so its absent field is no gap".
+  // Writer: the error result of `src/runtime.mjs`.
+  test("keeps the verdict counts complete after a failed reviewer turn", () => {
+    const events = [
+      action("run_reviewer", 0, 1),
+      invocation("reviewer", 1, 2, codex(1, 0, 1), { status: "error" }),
+      result("reviewer", 1, 3, { status: "error", report: null }),
+    ];
+    const { totals } = build(headless(events, { exitCode: 1, error: "failed" }));
+    expect(totals).toMatchObject({ reviewerAccepts: 0, validRejects: 0 });
   });
 
   // Requirement "a suspected expiry needs a recorded compaction signal".
