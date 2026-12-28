@@ -127,6 +127,7 @@ test.skipIf(WINDOWS)("the other harnesses still install from a backslash root", 
     home,
     packageRoot: root,
     platform: "linux",
+    copilotHome: join(home, ".copilot"),
     xdgConfigHome: join(home, ".config"),
   });
   expect(existsSync(join(home, ".claude", "settings.json"))).toBe(true);
