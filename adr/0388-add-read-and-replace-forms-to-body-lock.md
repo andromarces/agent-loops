@@ -51,8 +51,8 @@ The CLI can perform the whole edit under the lock for existing body text, not on
    The append and command forms keep their present behavior.
 2. **Parser refusals.** An empty path, a missing second replace path, and a replace path that names a body-lock option exit 64.
    The replace form compares `stat` with `bigint: true` on `dev` and `ino`.
-   Two paths to one file with equal nonzero `dev` and `ino` exit 64 before the lock and before a `gh` call.
-   With an ino of 0, the replace form refuses nothing.
+   Two paths to one file with equal `dev` and `ino` exit 64 before the lock and before a `gh` call when both `ino` values are nonzero.
+   With either ino 0, the replace form refuses nothing.
    `--append --read` and `--append --replace` are refused by the option-name check.
 3. **Read form.** The read form takes the same lock and reads the body as JSON with the existing read.
    It writes the exact body text as UTF-8 to the file, with no added line break.
@@ -62,13 +62,13 @@ The CLI can perform the whole edit under the lock for existing body text, not on
 4. **Replace inputs.** Both input files are read before the lock and decoded as UTF-8, with a fatal decoder and a kept byte order mark.
    A missing or unreadable file and invalid UTF-8 are usage errors.
    An empty first file and an empty or whitespace-only edited file are usage errors.
-   Same-file identity uses `stat` with `bigint: true` on `dev` and `ino`, and zero ino refuses nothing.
+   Same-file identity uses `stat` with `bigint: true` on `dev` and `ino`, and either ino 0 refuses nothing.
    Each usage error exits 64 before the lock and before a `gh` call.
 5. **Replace order.** Under the lock, the command reads the live body as JSON.
    A failed read writes nothing and exits 1.
    When the live body differs from the first file, the command writes nothing and exits 1, also when it equals the edited file.
    Its message tells the worker to read the body again and apply the edit again.
-   When the live body equals the first file and the edited body equals it, the command writes nothing and exits 0.
+   When the live body and the edited body both equal the first file, the command writes nothing and exits 0.
 6. **Diff, write, and read-back.** The command prints changed lines on stdout in the exact `body-diff` format.
    The replace form and `body-diff` share one exported function in `src/lib/body-diff-cli.mjs`.
    A failed diff print writes nothing and exits 1, and the command writes with `--body-file` and reads back.

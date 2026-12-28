@@ -1647,6 +1647,8 @@ test("a zero-inode repeat path is not refused and writes nothing", async () => {
 
 // Usefulness: acceptance #2723 — two different files behind a directory link and dot-dot are distinct.
 test("a replace form accepts two different files behind a directory link and dot-dot", async () => {
+  // Windows resolves .. before opening a path, so both paths name one file here.
+  if (process.platform === "win32") return;
   const ctx = await setup();
   const dirA = join(ctx.cwd, "a");
   const dirB = join(ctx.cwd, "b");
@@ -1655,8 +1657,7 @@ test("a replace form accepts two different files behind a directory link and dot
   const first = join(dirA, "target.txt");
   await writeFile(first, "first\n", "utf8");
   await writeFile(join(ctx.cwd, "target.txt"), "edited\n", "utf8");
-  const linkType = process.platform === "win32" ? "junction" : "dir";
-  await symlink(dirB, join(dirA, "link"), linkType);
+  await symlink(dirB, join(dirA, "link"), "dir");
   const second = join(dirA, "link") + sep + ".." + sep + "target.txt";
   expect(resolve(second)).toBe(resolve(first));
   const { gh, body, editCalls } = fakeGh("first\n");
@@ -1855,8 +1856,7 @@ test("the real CLI exits 130 during a blocked diff print and starts no edit", as
   };
   try {
     await waitFor(() => existsSync(viewMarker));
-    await waitFor(() => child.stdout.readableLength > 0);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitFor(() => child.stdout.readableLength >= child.stdout.readableHighWaterMark);
     expect(child.exitCode).toBeNull();
     child.kill("SIGINT");
     const code = await waitClose(5000);

@@ -87,7 +87,7 @@ Subcommands:
                                 and re-reads using repeatable --append <line> or --append-file
                                 <path>, which is the safe input for a line with shell characters.
                                 Quoted argument runs in the shell, two or more after -- run
-                                without a shell, and exits are command code, 75, 64, 130, or 143.
+                                without a shell, and exits are command code, 75, 64, 1, 130, or 143.
   agent-loop body-diff          Compare two files as latin1 bytes with line endings included. It
                                 prints each changed line as a - or + JSON-quoted line, with \\r
                                 visible. It exits 0 only for equal files, 64 on a wrong argument

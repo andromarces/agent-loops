@@ -25,6 +25,7 @@ function lines(text) {
 async function print(lines, signal) {
   if (signal?.aborted) return false;
   let failed = false;
+  let aborted = false;
   let writeSettled = false;
   let removeScheduled = false;
   const onError = () => {
@@ -49,11 +50,10 @@ async function print(lines, signal) {
         resolve();
       };
       if (signal) {
-        onAbort = () => finish();
-        if (signal.aborted) {
-          onAbort();
-          return;
-        }
+        onAbort = () => {
+          aborted = true;
+          finish();
+        };
         signal.addEventListener("abort", onAbort, { once: true });
       }
       process.stdout.write(text, "latin1", (error) => {
@@ -64,7 +64,7 @@ async function print(lines, signal) {
       });
     });
     await new Promise((resolve) => setImmediate(resolve));
-    return !failed;
+    return !failed && !aborted;
   } finally {
     if (signal && onAbort) signal.removeEventListener("abort", onAbort);
     if (writeSettled) scheduleRemove();

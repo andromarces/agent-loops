@@ -2430,7 +2430,11 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /machine-wide exclusive lock/i, /repository and number/i);
   expectRule(section, /loops of a batch on this machine share the same lock/i);
   expectRule(section, /`--replace` refuses when the live body differs from the first file/i);
-  expectRule(section, /writes nothing with exit 0/i, /equal to both files/i);
+  expectRule(
+    section,
+    /exits 0 without writing/i,
+    /live body and edited file both equal the first file/i,
+  );
   expectRule(section, /refusal tells the worker to read the body again/i);
   expectRule(section, /first read file unchanged/i, /copy outside the repository/i);
   expectRule(section, /read form/i, /worker prompt/i);

@@ -40,7 +40,7 @@ writes it with --body-file, re-reads it, and verifies the result. When every
 non-empty row is already present it writes nothing. A failed, empty, or
 unparseable first read writes nothing. A failed or empty re-read restores nothing
 and writes nothing more. A valid re-read restores only the missing lines and
-reports each one. A cancel at any phase, including the body-file preparation, exits 130,
+reports each one. A cancel at any phase, including the body-file preparation, exits 130 or 143,
 starts no further call, and reports no success; the write that already ran can
 stay. The append form takes no command after --.
 
@@ -59,16 +59,16 @@ message. The read, replace, append, and command forms are mutually exclusive. Th
 read and replace forms are separate calls, and each takes the lock for itself.
 
 Use the replace form to write an edited body under the lock. Read both files before
-the lock, and refuse two paths to one file with a nonzero matching inode and device
-with exit 64. A bad path, invalid UTF-8, an empty first file, or a whitespace-only
-edited file exits 64. The command reads the live body and exits 1 without writing
-when it differs from <first file>. It writes nothing and exits 0 when the live body
-equals <first file> and <edited file>. It prints the changed lines in body-diff
+the lock, and refuse two paths to one file with equal device and inode when both
+inodes are nonzero. A bad path, invalid UTF-8, an empty first file, or an empty or
+whitespace-only edited file exits 64. The command reads the live body and exits 1 without writing
+when it differs from <first file>. It writes nothing and exits 0 only when the live body
+and <edited file> both equal <first file>. It prints the changed lines in body-diff
 format, writes with --body-file, and reads back.
 
-A failed diff print writes nothing and exits 1, and a failed, empty, or unparseable
-read-back exits 1 and restores nothing. A valid different read-back exits 1 and writes
-nothing when it equals the first body. It writes the first body back only when CRLF
+A failed diff print writes nothing and exits 1. A read-back equal to the edited body
+exits 0. A failed, empty, or unparseable read-back exits 1 and restores nothing. A valid
+different read-back exits 1 and writes nothing when it equals the first body. It writes the first body back only when CRLF
 and final line breaks normalize equal. That write is not read again, so read the body
 again. A failed restore write is reported and never claims a restore. Otherwise it
 restores nothing and tells you to read the body again.
@@ -113,7 +113,8 @@ Options:
                          Replace the live body with <edited file> under the lock. It
                          refuses when <first file> differs from the live body, and it
                          prints the changed lines in body-diff format. Two paths to
-                         one file with matching nonzero inode and device are refused.
+                         one file with equal device and inode are refused when both
+                         inodes are nonzero.
   --kind issue|pr        Body kind for the read, replace, append, and append-file
                          forms. Defaults to issue. A pull request uses gh pr view and
                          gh pr edit. The command form accepts the flag and does not
@@ -700,7 +701,7 @@ async function readReplaceInputFile(path) {
  * Reads both replace files before the lock.
  * The first body is the body that the worker read, and the edited body is the intended new body.
  * An empty first file and an empty or whitespace-only edited file are usage errors.
- * Same-file detection uses `stat` with `bigint: true` on `dev` and `ino`, with a path fallback.
+ * Same-file detection uses `stat` with `bigint: true` on `dev` and `ino`, refusing only when both `ino` values are nonzero and `dev` and `ino` match.
  * Throws an error with `usage: true`; a message names no body text.
  */
 export async function readReplaceInputs({ first, edited }) {
@@ -722,7 +723,7 @@ export async function readReplaceInputs({ first, edited }) {
   } catch {
     throw usageError(`--replace paths "${first}" and "${edited}" cannot be read.`);
   }
-  // A zero ino refuses nothing. With one file twice, the live body either equals it and nothing is written, or differs and replace refuses.
+  // Either ino 0 refuses nothing. With one file twice, the live body either equals it and nothing is written, or differs and replace refuses.
   const sameFile =
     firstStat.ino !== 0n &&
     editedStat.ino !== 0n &&
@@ -779,8 +780,9 @@ export async function readSharedBodyToFile({
 
 /**
  * Replaces a body under the lock by reading live, checking the first body, printing diff, writing, and reading back.
- * It writes nothing and exits 1 when the live body differs; it exits 0 when the edited body equals live.
- * A failed or unparseable read-back exits 1, restores nothing, and no log line holds body text.
+ * It writes nothing and exits 1 when the live body differs.
+ * It exits 0 only when the live body and edited body both equal the first body.
+ * A failed, empty, or unparseable read-back exits 1, restores nothing, and no log line holds body text.
  * A valid different read-back exits 1 and writes nothing when it equals the first body.
  * When CRLF and final line breaks normalize equal, it writes the first body back, and otherwise it restores nothing.
  * @returns {Promise<{ ok: boolean, restored?: boolean, canceled?: boolean }>}
