@@ -61,6 +61,12 @@ function setModelCall(repo, flags) {
   );
 }
 
+function abortCall(repo, flags = []) {
+  return executeRoleCommand(
+    withRepo(["abort", "--cwd", "<repo>", "--reason", "damaged state", ...flags], repo),
+  );
+}
+
 const noRouteFailure = () =>
   Object.assign(new Error("no route to the model"), { transient: "no-route" });
 const providerSafetyRefusal = () =>
@@ -251,6 +257,49 @@ test("a malformed stored isolateRoles field is refused on a later role call", as
   expect(result.exitCode).toBe(1);
   expect(result.payload.error).toContain("isolateRoles");
   expect(worker.recorded.length).toBe(before);
+});
+
+// Usefulness: verifies abort ends a run with a damaged isolateRoles field, while other calls refuse it.
+test("abort over a damaged isolateRoles field ends the run and other calls still refuse it", async () => {
+  for (const flags of [[], ["--isolate-roles", "worker"]]) {
+    const repo = await newCleanRunRepo(gitDouble);
+    const worker = shimClaude();
+    const deps = { agents: { claude: worker }, stdin: stdinPrompt };
+    const init = await executeRoleCommand(
+      call(repo, [...INIT_FLAGS, "--isolate-roles", "worker"]),
+      deps,
+    );
+    expect(init.exitCode).toBe(0);
+    const before = worker.recorded.length;
+    const state = await readRepoState(repo);
+    state.isolateRoles = "worker";
+    await writeState(statePaths({ cwd: repo }).stateFile, state);
+    const dispatch = await executeRoleCommand(call(repo), deps);
+    expect(dispatch.exitCode).toBe(1);
+    expect(dispatch.payload.error).toContain("isolateRoles");
+    expect(worker.recorded.length).toBe(before);
+    const result = await abortCall(repo, flags);
+    expect(result.exitCode).toBe(0);
+    expect(result.payload).toEqual({ status: "ok", lifecycle: "aborted" });
+    expect((await readRepoState(repo)).lifecycle).toBe("aborted");
+    expect(worker.recorded.length).toBe(before);
+  }
+});
+
+// Usefulness: verifies abort over a valid isolateRoles field still refuses a different list.
+test("abort over a valid isolateRoles field refuses a different list", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = shimClaude();
+  const deps = { agents: { claude: worker }, stdin: stdinPrompt };
+  const init = await executeRoleCommand(
+    call(repo, [...INIT_FLAGS, "--isolate-roles", "worker,reviewer"]),
+    deps,
+  );
+  expect(init.exitCode).toBe(0);
+  const refused = await abortCall(repo, ["--isolate-roles", "worker"]);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("--isolate-roles cannot be changed after init");
+  expect((await abortCall(repo, ["--isolate-roles", "reviewer,worker"])).exitCode).toBe(0);
 });
 
 // Usefulness: verifies set-model refuses a worker CLI switch when worker is named in --isolate-roles.

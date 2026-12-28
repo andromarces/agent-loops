@@ -33,7 +33,7 @@ The flag is opt-in because a project can need its MCP servers or skills.
    - A named orchestrator or reviewer also receives `--tools "Bash,Read,Grep,Glob"`. On Windows the list adds `PowerShell`.
    - A named worker keeps every built-in tool. `CLAUDE.md` files still load.
    - One adapter branch derives `--strict-mcp-config` and the optional `--tools` list together, so no path emits `--tools` without `--strict-mcp-config`.
-3. **Refusals at start.** Only `claude` has a verified isolation form (`isolateAgents` in `src/agents/index.mjs`).
+3. **Refusals at start.** Each named role must run the `claude` CLI, the only CLI with a verified isolation form (`isolateAgents` in `src/agents/index.mjs`).
    - A named role with another CLI is refused before any turn, with the role and CLI in the message.
    - `role` init refuses a named role without its CLI, such as `worker` in review-only without `--worker`.
    - `batch start` refuses a named reviewer when `--fallback-reviewer` names a CLI without a verified form.
@@ -53,7 +53,7 @@ The flag is opt-in because a project can need its MCP servers or skills.
 ## Consequences
 
 - A named Claude role runs without the operator MCP servers, skills, and slash commands.
-- A named orchestrator or reviewer keeps only the four built-in tools and `PowerShell` on Windows.
+- A named orchestrator or reviewer keeps only `Bash`, `Read`, `Grep`, and `Glob`, and on Windows also `PowerShell`.
 - A named worker keeps every built-in tool while losing MCP servers, skills, and slash commands.
 - Unflagged runs keep their present arguments, prompts, and stored fields.
 - An unverified CLI is refused before any turn, so a flag never silently does nothing.

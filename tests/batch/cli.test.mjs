@@ -266,6 +266,26 @@ test("a resume with a failed preparation starts no sleep helper", async () => {
   }
 });
 
+// Usefulness: verifies a resume refuses a malformed stored isolation list before any sleep helper or child.
+test("a resume with a malformed isolateRoles setting names the field", async () => {
+  const { id } = await makeBatchStore({
+    manifest: { settings: { loops: 1, maxSteps: 2, isolateRoles: "worker" } },
+  });
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = removeRunsRoot;
+  sleepHelpers.calls = 0;
+  try {
+    const { code, err } = await runQuiet(["resume", "--batch", id], { holdSleep: true });
+    expect(code).toBe(1);
+    expect(err.flat().join("\n")).toContain("isolateRoles");
+    expect(sleepHelpers.calls).toBe(0);
+    expect((await readManifest(removeRunsRoot, id)).settings.isolateRoles).toBe("worker");
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+  }
+});
+
 // Usefulness: both fallback reviewer refusals exit 2 before any state write, so no batch store is
 // created. Not redundant: no other test drives the fallback refusal through the command.
 test("a refused fallback reviewer exits 2 and writes no state", async () => {

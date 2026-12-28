@@ -181,7 +181,7 @@ async function abort(args) {
       logInfo(`run aborted: ${args.reason}`);
       return { exitCode: 0, payload: { status: "ok", lifecycle: "aborted" } };
     },
-    ["reviewerSandbox", "reportFormat"],
+    ["reviewerSandbox", "reportFormat", "isolateRoles"],
   );
 }
 

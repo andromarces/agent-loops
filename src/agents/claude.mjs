@@ -44,8 +44,8 @@ const missingSession = (id) => `No conversation found with session ID: ${id}`;
 export const CLAUDE_NO_BROWSER_DENY_TOOLS = ["WebFetch", "WebSearch"];
 
 /**
- * The built-in tools of an isolated orchestrator or reviewer turn (ADR 0392). Windows adds
- * `PowerShell`, which is the platform command tool.
+ * The built-in tools that an isolated orchestrator or reviewer turn keeps (ADR 0392). Windows also
+ * keeps `PowerShell`, the platform command tool.
  */
 export const CLAUDE_ISOLATED_TOOLS = ["Bash", "Read", "Grep", "Glob"];
 

@@ -13,38 +13,26 @@ function canonicalRoles(chosen) {
 
 /**
  * Parses a `--isolate-roles` value into a normalized role list: trimmed names, unique names, and the
- * fixed role order. An empty list, empty name, unknown role, or role outside `allowed` throws.
+ * fixed role order. An empty list, empty name, or unknown role throws.
  * @param {string} value
- * @param {{ allowed?: string[], flag?: string, error?: (message: string) => Error }} [options]
+ * @param {{ error?: (message: string) => Error }} [options]
  * @returns {string[]}
  */
-export function parseIsolateRoles(
-  value,
-  {
-    allowed = ISOLATE_ROLES,
-    flag = "--isolate-roles",
-    error = (message) => new Error(message),
-  } = {},
-) {
-  const accepted = roleList(allowed);
+export function parseIsolateRoles(value, { error = (message) => new Error(message) } = {}) {
+  const accepted = roleList(ISOLATE_ROLES);
   const names = String(value)
     .split(",")
     .map((name) => name.trim());
   if (value.trim() === "" || names.every((name) => name === "")) {
-    throw error(`${flag} needs at least one role: ${accepted}.`);
+    throw error(`--isolate-roles needs at least one role: ${accepted}.`);
   }
   const chosen = new Set();
   for (const name of names) {
     if (name === "") {
-      throw error(`${flag} has an empty role name. Accepted roles: ${accepted}.`);
+      throw error(`--isolate-roles has an empty role name. Accepted roles: ${accepted}.`);
     }
     if (!ISOLATE_ROLES.includes(name)) {
-      throw error(`${flag} has an unknown role: ${name}. Accepted roles: ${accepted}.`);
-    }
-    if (!allowed.includes(name)) {
-      throw error(
-        `${flag} does not accept ${name} for role dispatch: the interactive parent is not a child process. Accepted roles: ${accepted}.`,
-      );
+      throw error(`--isolate-roles has an unknown role: ${name}. Accepted roles: ${accepted}.`);
     }
     chosen.add(name);
   }

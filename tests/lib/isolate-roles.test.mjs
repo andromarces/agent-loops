@@ -25,18 +25,6 @@ test("parseIsolateRoles refuses an empty list, empty name, or unknown role", () 
   }
 });
 
-// Usefulness: verifies the role parser accepts only child roles and names the accepted role set.
-test("parseIsolateRoles refuses orchestrator for role dispatch", () => {
-  expect(() =>
-    parseIsolateRoles("worker,orchestrator", { allowed: ["worker", "reviewer"] }),
-  ).toThrow(/orchestrator/);
-  try {
-    parseIsolateRoles("orchestrator", { allowed: ["worker", "reviewer"] });
-  } catch (err) {
-    expect(err.message).toContain("worker, reviewer");
-  }
-});
-
 // Usefulness: verifies stored values are validated strictly, so malformed state is never ignored.
 test("normalizeStoredIsolateRoles reads absent as none and refuses malformed values", () => {
   expect(normalizeStoredIsolateRoles(undefined)).toEqual([]);

@@ -180,9 +180,9 @@ item runs no worker turn, so its child receives no flag. The batch settings stor
 batch resume keeps the stored value; a resume takes no settings flag.
 
 --isolate-roles <list> denies MCP servers, skills, and slash commands on each named Claude role turn.
-A named orchestrator or reviewer also denies every built-in tool outside Bash, Read, Grep, Glob, and
-PowerShell on Windows. A named worker keeps every built-in tool, and CLAUDE.md files still load.
-The list names orchestrator, worker, and reviewer, and only claude is accepted. A named reviewer with
+A named orchestrator or reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also
+PowerShell. A named worker keeps every built-in tool, and CLAUDE.md files still load. The list names
+orchestrator, worker, and reviewer, and each named role must run the claude CLI. A named reviewer with
 an unverified --fallback-reviewer CLI is refused at start. The batch stores the list and passes it to
 every child in every mode, including resume.
 

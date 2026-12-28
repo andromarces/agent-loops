@@ -265,9 +265,17 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
     );
   }
   // The isolation list is fixed at init. An omitted later flag keeps it; another list is refused.
-  const heldIsolate = heldIsolateRoles(state);
+  // A damaged field is refused here, except when `abort` passes `isolateRoles` in `allowed`, so
+  // abort remains the route to a terminal lifecycle. The flag compares only when the field is valid.
+  let heldIsolate;
+  try {
+    heldIsolate = heldIsolateRoles(state);
+  } catch (err) {
+    if (!allowed.includes("isolateRoles")) throw err;
+  }
   throwRoleOrchestratorIsolation(args.isolateRoles);
   if (
+    heldIsolate !== undefined &&
     args.isolateRoles.length > 0 &&
     JSON.stringify(args.isolateRoles) !== JSON.stringify(heldIsolate)
   ) {
