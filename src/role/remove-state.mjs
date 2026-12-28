@@ -16,7 +16,6 @@ import { logInfo, logWarn } from "../lib/log.mjs";
 import { ProcessReadError } from "../lib/process-ancestry.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import {
-  STATE_FILE_NAME,
   TERMINAL_LIFECYCLES,
   readClaudeSessions,
   readState,
@@ -24,7 +23,7 @@ import {
   statePaths,
   withSessionEntryLock,
 } from "../lib/runstate.mjs";
-import { tryStateLock } from "../lib/state-lock.mjs";
+import { pruneLockDirectory, tryStateLock } from "../lib/state-lock.mjs";
 
 const KEPT_EXIT = 1;
 // A temporary sibling of a state directory that is being removed. The leading dot and the name
@@ -35,6 +34,10 @@ const TOMBSTONE_SUFFIX = /^[0-9a-f]{16}$/;
 const TOMBSTONE_RANDOM_BYTES = 8;
 // The suffix of the claim lock that guards one tombstone of this key.
 const CLAIM_SUFFIX = ".claim";
+// A temp file or stale-removal claim of one claim name. Group 1 is the claim part of the name.
+const CLAIM_LEFTOVER = /^([0-9a-f]{16}\.claim)\./;
+// An archived state file. The current `state.json` does not match.
+const ARCHIVED_STATE_FILE = /^state\..+\.json$/;
 // A marker inside a tombstone that records a matched entry removal whose empty-directory removal
 // is still pending, so a later call can finish it after the entry is gone.
 const PENDING_ENTRY_MARKER = "session-entry-removed.json";
@@ -322,8 +325,8 @@ async function removeLocked(
     try {
       await removePath(tombstone, { recursive: true, force: true });
     } catch (err) {
-      // The lock moved into the tombstone with the directory. Drop it so a retry can claim the
-      // tombstone, including a retry in this process.
+      // The state lock moved into the tombstone with the directory, so this call drops it there.
+      // A retry takes the `.claim` file and not this lock.
       await removePath(join(tombstone, "state.lock"), { force: true }).catch(() => {});
       const reason = `the state directory was moved aside and left at ${tombstoneName} (${err?.code ?? "unknown error"}); a retry removes it`;
       logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
@@ -356,7 +359,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
     };
   }
   const parents = new Set([currentParent, ...pending]);
-  for (const name of names.filter((name) => STATE_FILE_NAME.test(name))) {
+  for (const name of names.filter((name) => ARCHIVED_STATE_FILE.test(name))) {
     const file = join(directory, name);
     // A listed file that is gone or dangling reads as null, like one that cannot be parsed.
     const state = await readState(file).catch(() => null);
@@ -658,7 +661,7 @@ async function removeAtAbsentKey(paths, deps) {
 // exact generated name format is a tombstone. A sibling claim lock named <name>.claim makes one
 // contender delete each leftover, and a tombstone that is already gone is not reported. A failure
 // names the remaining leftover. A stale sibling claim whose tombstone is gone is removed
-// best-effort and is not reported.
+// best-effort and is not reported. So are the files that a dead process left beside a claim name.
 async function removeLeftovers(paths, deps) {
   const { listDir, removePath, statPath } = deps;
   const prefix = `${TOMBSTONE_PREFIX}${basename(paths.stateDir)}-`;
@@ -680,6 +683,12 @@ async function removeLeftovers(paths, deps) {
     const suffix = name.startsWith(prefix) ? name.slice(prefix.length) : null;
     if (suffix === null) {
       continue;
+    }
+    const leftover = CLAIM_LEFTOVER.exec(suffix);
+    if (leftover) {
+      // A claim name serves one tombstone, so no later acquisition is sure to visit it. The lock
+      // module removes only the files of a dead owner.
+      await pruneLockDirectory(join(paths.root, `${prefix}${leftover[1]}`));
     }
     if (suffix.endsWith(CLAIM_SUFFIX)) {
       const tombstoneSuffix = suffix.slice(0, -CLAIM_SUFFIX.length);

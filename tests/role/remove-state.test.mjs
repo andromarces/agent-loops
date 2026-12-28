@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   lstat,
@@ -14,6 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cwdHash, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
@@ -567,7 +569,8 @@ async function writeNewerRun(cwd, parentSession) {
 test("another spelling of an archived parent keeps the entry of a newer run", async () => {
   for (const phase of ["first removal", "retry"]) {
     const cwd = await newRunsRoot();
-    const paths = await writeRunState(cwd, "finished", { parentSession: "parent-case" });
+    const paths = await writeRunState(cwd, "finished", { parentSession: "current-parent" });
+    await writeArchive(paths, 1, "parent-case");
     const old = await writeSessionEntry(cwd, "parent-case");
     // True only on a file system that resolves both spellings to one entry. A case-sensitive one
     // holds the old spelling as its own entry, which the command removes.
@@ -675,6 +678,97 @@ test("a dangling archived state file warns once and does not stop the removal", 
   const unreadable = warnings.filter((line) => line.includes("unreadable"));
   expect(unreadable).toHaveLength(1);
   expect(unreadable[0]).toContain(archiveName(3));
+});
+
+/** A script that runs `remove-state` and exits between the claim temporary write and its link. */
+const EXIT_BEFORE_CLAIM_LINK = `
+  import fs from "node:fs/promises";
+  import { syncBuiltinESMExports } from "node:module";
+  const [index, cwd] = process.argv.slice(1);
+  const link = fs.link;
+  fs.link = async (from, to) => (to.endsWith(".claim") ? process.exit(86) : link(from, to));
+  syncBuiltinESMExports();
+  const { executeRoleCommand, parseRoleArgs } = await import(index);
+  await executeRoleCommand(parseRoleArgs(["remove-state", "--cwd", cwd]));
+`;
+
+/** Runs that script for `cwd` and returns its exit code. */
+const exitBeforeClaimLink = (cwd) =>
+  new Promise((resolve) => {
+    const index = pathToFileURL(join(import.meta.dirname, "../../src/role/index.mjs")).href;
+    const args = ["--input-type=module", "-e", EXIT_BEFORE_CLAIM_LINK, index, cwd];
+    execFile(process.execPath, args, (error) => resolve(error?.code ?? 0));
+  });
+
+const LOCK_TOKEN = "0".repeat(32);
+const lockTemp = (file, pid) => `${file}.${pid}.${LOCK_TOKEN}.0.tmp`;
+const claimOf = (paths, hex) =>
+  join(paths.root, `.removing-${basename(paths.stateDir)}-${hex}.claim`);
+
+// Usefulness: a claim name is used once, so no later acquisition cleans the files that an exit
+// leaves beside it.
+test("a later call removes the claim files that a dead process left", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  expect(await exitBeforeClaimLink(cwd)).toBe(86);
+  const [temp] = await movedNames(paths.root);
+  expect(temp).toMatch(/\.claim\.\d+\.[0-9a-f]{32}\.\d+\.tmp$/);
+  const dead = await deadPid();
+  const reap = `${claimOf(paths, "1".repeat(16))}.reap.${"a".repeat(64)}`;
+  await writeClaim(reap, dead);
+  await writeFile(lockTemp(`${claimOf(paths, "2".repeat(16))}.reap.${"b".repeat(64)}`, dead), "");
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(await movedNames(paths.root)).toEqual([]);
+});
+
+// Usefulness: a live first call has no tombstone yet, so its claim files must stay, and so must a
+// name that no claim creates.
+test("the claim files of a live process and unrelated names stay", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const dead = await deadPid();
+  const claim = claimOf(paths, "1".repeat(16));
+  const reap = `${claim}.reap.${"a".repeat(64)}`;
+  await writeClaim(reap, process.ppid);
+  const kept = [
+    reap,
+    lockTemp(claim, process.ppid),
+    lockTemp(claimOf(paths, "notes"), dead),
+    lockTemp(join(paths.root, ".removing-000000000000-1111111111111111.claim"), dead),
+  ];
+  for (const file of kept.slice(1)) {
+    await writeFile(file, "");
+  }
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  for (const file of kept) {
+    expect(await exists(file), basename(file)).toBe(true);
+  }
+});
+
+// Usefulness: the current state file is no archive, so a failed second read of it must not report a
+// damaged archive.
+test("the current state file never causes the archive warning", async () => {
+  const cwd = await newRunsRoot();
+  const { paths } = await writeThreeRuns(cwd);
+  const { warnings, restore } = captureWarnings();
+
+  const result = await removeState(cwd, {
+    rename: async (from, to) => {
+      await rename(from, to);
+      await writeFile(join(to, "state.json"), "not json\n");
+    },
+  });
+  restore();
+
+  expect(result.exitCode).toBe(0);
+  expect(warnings.filter((line) => line.includes("unreadable"))).toEqual([]);
+  expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
 });
 
 // Usefulness: /var and /private/var name one runs root, so cleanup must match an entry written

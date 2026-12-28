@@ -425,12 +425,13 @@ async function hasLiveWriter(file) {
   });
 }
 
-// Cleans up beside a lock that was just taken, from one listing of its directory. A failed
-// listing skips both scans: the lock is held, and only stale files stay for the next acquisition.
-// Removes temp files left by a crash between the temp write and the link, and at depth 0
-// the orphaned claims. Runs while the lock is held and never touches a live contender's temp, so
-// it cannot break a racing acquisition.
-async function pruneLockDirectory(lockFile, label, depth) {
+/**
+ * Removes the temp files that a dead writer left beside `lockFile`, and at depth 0 the orphaned
+ * stale-removal claims. An acquisition calls it for the lock that it took. `remove-state` calls it
+ * for a claim name that it does not take again. It never removes the file of a live writer, so it
+ * cannot break a racing acquisition. A failed directory listing leaves every file.
+ */
+export async function pruneLockDirectory(lockFile, label = "State", depth = 0) {
   let entries;
   try {
     entries = await readdir(dirname(lockFile));
@@ -446,11 +447,11 @@ async function pruneLockDirectory(lockFile, label, depth) {
 // Matches the name of a claim file beside the lock.
 const CLAIM_SUFFIX = /^\.reap\.[0-9a-f]{64}$/;
 
-// Removes the orphaned claims beside `lockFile`: a claim whose parsed pid is dead,
-// or an unparseable one that no running writer can own. Runs while the lock is
-// held, through the same claimed removal as a takeover, so one process acts on
-// each claim. A claim that is live, busy, or unreadable is kept. Best-effort: a
-// failure leaves the claim for the next acquisition and never fails the holder.
+// Removes the orphaned claims beside `lockFile`. A claim is orphaned when its parsed pid is dead,
+// or when it is unparseable and no running writer can own it. Each removal is the claimed removal of
+// a takeover, so one process acts on each claim, with or without the lock. A claim that is live,
+// busy, or unreadable is kept. A failure leaves the claim for a later scan and never fails the
+// caller.
 async function pruneOrphanClaims(lockFile, label, entries) {
   try {
     const dir = dirname(lockFile);
