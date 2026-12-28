@@ -668,7 +668,7 @@ test("a long image name is cut and the fields before it stay whole", async () =>
 });
 
 // Usefulness: issue #2437 — a read table with no row for the recorded pid is a result, not a failed
-// read. Not redundant: the only case where the table is read and lacks the pid.
+// read. Not redundant: the only case with a found process and no row for the pid.
 test("a kept directory warns that the process table lists no recorded pid", async () => {
   const { lines, pid } = await keptLines((child) => [
     { pid: 4244, ppid: child, created: CHILD_SECOND + 61, name: "node.exe" },
@@ -747,7 +747,7 @@ test("a re-check of a record with an unreadable child warns and returns", async 
 });
 
 // Usefulness: issue #2437 — each path that holds no process table states why, and reads none. Not
-// redundant: the other new cases reach the table.
+// redundant: the only case that checks the row line of the live child and process group paths.
 test("a kept directory with no process table states why no row was read", async () => {
   await withRoot(async (root) => {
     const readTable = vi.fn(async () => []);

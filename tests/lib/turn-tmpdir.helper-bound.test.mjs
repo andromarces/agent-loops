@@ -236,7 +236,7 @@ test("a delete-by-hand turn directory warning reaches the run warning list", asy
 });
 
 // Usefulness: issue #2437 — a refused or failed removal after the dead-turn checks prints the
-// recorded-pid row in the log only. Not redundant: the only kept paths past every check.
+// recorded-pid row in the log only. Not redundant: the only case that also checks the run warnings.
 test("a refused or failed dead-turn removal states the recorded-pid row in the log only", async () => {
   const child = { pid: await deadPid() };
   const failed = { exitCode: 1, timedOut: true };

@@ -31,7 +31,7 @@ A warning that keeps the turn directory of a dead turn names the pid that the ch
 - A difference within 2 seconds, equal seconds included, does not settle it. The stamps hold whole seconds, and the identity check tolerates 2 seconds ([ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md)). The name and parent pid are then supporting evidence only.
 - A missing row shows only that the pid was absent at the table read.
 - A POSIX check reads no process table. The Windows warning for a live recorded child reads none. Those warnings cannot show pid reuse.
-- Each kept dead turn directory writes one more warning line.
+- Each warning that keeps a dead turn directory adds one warning line.
 
 ## Alternatives
 
