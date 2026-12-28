@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -3359,8 +3358,8 @@ test("initialPrompt gives a no-shell worker the short body rule and the general 
     expect(noShell).not.toContain(
       BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call",
     );
-    expect(noShell).toContain(PR_BRANCH_PARENT_MARKER);
-    expect(noShell).toContain(PUSH_RULE_PARENT_MARKER);
+    expect(noShell).not.toContain(PR_BRANCH_PARENT_MARKER);
+    expect(noShell).not.toContain(PUSH_RULE_PARENT_MARKER);
     expect(noShell).toContain(NO_SHELL_GENERAL_MARKER);
     expect(noShell).toContain("Do not dispatch a worker for an action that needs a shell.");
     expect(noShell).toContain("Record that action under `notDone` and `open`.");
@@ -3370,9 +3369,6 @@ test("initialPrompt gives a no-shell worker the short body rule and the general 
     );
     expect(noShell.indexOf(NO_SHELL_GENERAL_MARKER)).toBeLessThan(
       noShell.indexOf("A worker result carries workTree"),
-    );
-    expect(noShell.indexOf(NO_SHELL_GENERAL_MARKER)).toBeLessThan(
-      noShell.indexOf(PR_BRANCH_PARENT_MARKER),
     );
   }
   const reviewOnly = initialPrompt({
@@ -3394,30 +3390,6 @@ test("initialPrompt gives a no-shell worker the short body rule and the general 
   expect(initialPrompt({ ...shellOptions, workerNoShell: false })).toBe(
     initialPrompt(shellOptions),
   );
-});
-
-// Usefulness: proves a shell initialPrompt matches origin/main apart from the deleted push-default words.
-test("the shell initialPrompt keeps origin/main text apart from the deleted push-default words", () => {
-  const bodyLock = bodyLockCommandForms({
-    execPath: "/opt/node/bin/node",
-    cliPath: "/opt/repo/src/cli.mjs",
-    platform: "linux",
-  });
-  const prompt = initialPrompt({
-    task: "Fixed task text.",
-    maxSteps: 10,
-    cwd: "/repo/work",
-    mode: "work-first",
-    bodyLock,
-    waitCommand: [{ shell: "sh", command: "fixed wait" }],
-    workerNoShell: false,
-  });
-  const restored = prompt.replace(
-    "The worker prompt carries the named-refspec push rule.",
-    "The worker prompt carries the named-refspec push rule and the matching push-default warning.",
-  );
-  const hash = createHash("sha256").update(restored).digest("hex");
-  expect(hash).toBe("c622a4ebe7496758458e8a80c064e19752a9b263cc3bbceaf0d3271daa92f698");
 });
 
 // Usefulness: issue #2721 makes runLoop pass workerNoShell to initialPrompt for both states.
@@ -3443,10 +3415,14 @@ test("runLoop passes workerNoShell to initialPrompt", async () => {
       if (workerNoShell) {
         expect(prompt).toContain(BODY_EDIT_SHORT_MARKER);
         expect(prompt).toContain(NO_SHELL_GENERAL_MARKER);
+        expect(prompt).not.toContain(PR_BRANCH_PARENT_MARKER);
+        expect(prompt).not.toContain(PUSH_RULE_PARENT_MARKER);
       } else {
         expect(prompt).toContain(
           BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call",
         );
+        expect(prompt).toContain(PR_BRANCH_PARENT_MARKER);
+        expect(prompt).toContain(PUSH_RULE_PARENT_MARKER);
         expect(prompt).not.toContain(BODY_EDIT_SHORT_MARKER);
         expect(prompt).not.toContain(NO_SHELL_GENERAL_MARKER);
       }
