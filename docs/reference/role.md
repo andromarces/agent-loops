@@ -206,7 +206,7 @@ A status is unresolved for a ruleset source that cannot be read. It is unresolve
 
 The runtime reads the PR head and compares it with the local reviewed head. A read whose PR head differs from the local head, and a read with no local head to compare, are unresolved.
 
-The read follows the PR that the run names before its first turn: `--pr`, or `--require-ci <pr>` when the run declares no `--pr`.
+The read follows the PR that a headless run names before its first turn: `--pr`, or `--require-ci <pr>` when it declares no `--pr`. An interactive run names it only with `--pr` at init or `role declare-pr`, as the section on the supplied status in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md#the-runtime-supplies-the-required-check-status) states.
 
 Example reviewer envelope:
 

@@ -856,6 +856,12 @@ test("the parent surfaces state the action for a wait with no required check", a
       /never record the CI status as passed from the \x60?noRequiredChecks\x60? envelope/i,
     );
   }
+  expectRule(
+    waitDoc,
+    /An `--all` pass is never a required-check pass/i,
+    /CI status is never recorded as passed from it/i,
+    /either fallback path/i,
+  );
   const listing = core.slice(core.indexOf("## Reference sections"));
   const entry = listing
     .split("\n- [")
@@ -1101,7 +1107,7 @@ function passageAcrossParagraphs(text, startMarker, endMarker) {
 // The refusal rule as each parent surface states it, from its fixed start to the end of its
 // exclusion sentence. A reworded rule must update these passages.
 const DOCS_REFUSAL_PASSAGE =
-  'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `could not be read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait below, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. - Never record the CI status as passed from this refusal. The `--require-ci` gate still decides the finish, and it refuses a declared run after this refusal.';
+  'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `could not be read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait below, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. - An `--all` pass is never a required-check pass. Never record the CI status as passed from it, from this refusal, or from a `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it refuses a declared run there. Any other `status: "error"` stays an unresolved read. That includes a reply that `could not be parsed` and a failed read of the required check names. Do not run `--all` for it.';
 const PROMPT_REFUSAL_PASSAGE =
   ', then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope. - Repeat that --all command on a "timedOut": true result under the wait rule below. - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source. - The outcomes are settled nothing, "could not be read", and did not state that it holds no required check. - That refusal leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. - Run the same --all command, as for noRequiredChecks, and repeat it on a "timedOut": true result under the wait rule below. - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. - Any other error stays an unresolved read, with no --all run. - That includes a reply that "could not be parsed" and a failed read of the required check names. -';
 
@@ -1126,7 +1132,7 @@ test("the parent surfaces name the --all wait for a refusal of every required-ch
   const docsPassage = passageAcrossParagraphs(
     instructions,
     "When no source can state the required checks",
-    "refuses a declared run after this refusal.",
+    "Do not run `--all` for it.",
   );
   const promptPassage = textBetween(
     prompt,
@@ -1980,12 +1986,15 @@ test("the supplied-status rule states the same conditions in both surfaces", asy
   expect(instructions.indexOf("supplies it to every reviewer prompt")).toBeLessThan(
     instructions.indexOf("keeps its own read as the fallback"),
   );
-  // The commit binding is stated once, in the reference role file (issue #349).
+  // The commit binding is stated once across the interactive instructions and the role reference
+  // (issue #349).
   const roleReference = (await readFile(join(docsRoot, "docs/reference/role.md"), "utf8")).replace(
     /\s+/g,
     " ",
   );
-  const bound = roleReference.match(/check runs and commit statuses by SHA, every page of each/g);
+  const bound = `${instructions}\n${roleReference}`.match(
+    /check runs and commit statuses by SHA, every page of each/g,
+  );
   expect(bound).toHaveLength(1);
 });
 
@@ -2159,9 +2168,9 @@ test("the core instructions stay within one read of the read tool", async () => 
   expect(size).toBeLessThanOrEqual(40_000);
 });
 
-// Path conditions for a plain run: work-first, no pull request, no linked work tree,
-// no --test-cmd, no --require-accept, no Codex reviewer, no concurrent run, each turn ok,
-// and a reviewer that runs its tests.
+// Path conditions for a plain run: work-first, a single run with no pull request and no linked
+// work tree, and no read trigger of the core holds other than those of the listed files.
+// An envelope can hold inheritedTmpdirEntries or hookOutsideSlot, because neither triggers a read.
 const PLAIN_RUN_INSTRUCTION_FILES = [
   "docs/orchestrator-instructions.md",
   "docs/orchestrator/starting-a-run.md",
@@ -2172,8 +2181,8 @@ const PLAIN_RUN_INSTRUCTION_FILES = [
   "docs/orchestrator/work-tree-removal.md",
 ];
 
-// Path conditions for a pull request run: the plain run plus a linked work tree, --pr at init,
-// and --require-ci at finish; no --require-accept.
+// Path conditions for a pull request run: the plain run with a linked work tree, --pr at init,
+// and --require-ci at finish. Again no other read trigger holds.
 const PR_RUN_INSTRUCTION_FILES = [
   ...PLAIN_RUN_INSTRUCTION_FILES,
   "docs/orchestrator/waiting-for-checks.md",

@@ -51,7 +51,7 @@ once.
 
 ## Outcomes and actions
 
-- **Pass.** A pass needs a passing `gh pr checks` outcome and every state of `<sha>` passing. Only a pass records the required checks as passed. Never record a check you could not read as passed. An `--all` pass is never a required-check pass. Never record an `--all` pass as the required checks passed.
+- **Pass.** A pass needs a passing `gh pr checks` outcome and every state of `<sha>` passing. Only a pass records the required checks as passed. Never record a check you could not read as passed. An `--all` pass is never a required-check pass, and the CI status is never recorded as passed from it, on either fallback path.
 - **A failing check.** A failing check settles the wait and is never a pass. Stop the wait.
 - **`prFailures`.** A failure that `gh pr checks` lists settles the wait whatever `<sha>` shows. That evidence is PR-level and is not pinned to `<sha>`, so it never goes into `checks`. It is reported in `prFailures`, a field that appears only when `gh pr checks` listed a failure in the poll that ended the wait. `checks` holds only states read for `head`. Never record a pass from an envelope that carries `prFailures`. The failure can belong to a commit other than `head`, and the parent decides what it means.
 - **`timedOut: true`.** A wait that ends on the bound reports `timedOut: true` with the last check states it read. It is a completed read, not a read failure. An empty `checks` with `timedOut: true` means no check state was ever read, so it never reads as a pass. A wait that reaches the bound before `--head` reports `head: null`. A wait with unregistered `--expect` names reports them in `awaiting`. Neither is a pass.
@@ -77,8 +77,12 @@ once.
     `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
     head itself. A headless turn runs that `--all` wait only when its prompt gives that
     command, and repeats it on `timedOut: true` under the rule below.
-  - Never record the CI status as passed from this refusal. The `--require-ci` gate
-    still decides the finish, and it refuses a declared run after this refusal.
+  - An `--all` pass is never a required-check pass. Never record the CI status as
+    passed from it, from this refusal, or from a `noRequiredChecks` envelope. The
+    `--require-ci` gate still decides the finish, and it
+    refuses a declared run there. Any other `status: "error"` stays an unresolved read.
+    That includes a reply that `could not be parsed` and a failed read of the required check names.
+    Do not run `--all` for it.
 
 - **Any other `status: "error"`.** Any other `status: "error"` is an unresolved read and never a pass; do not run `--all` for it. Only a server error with HTTP status 500, 502, 503, or 504 or a known transport failure is retried inside the bound, and the status and reply conditions are in the reference file. Every other read failure, including a reply that `could not be parsed` and a failed read of the required check names, ends the wait with `status: "error"`. When the latest completed poll failed with a retryable error, the wait ends at the bound with `status: "error"`. At that bound it is never `timedOut: true` and never a pass, unless `prFailures` reports a failure with the bound. When a later poll completed, that poll replaces the error, and the wait can end with `timedOut: true`.
 - **`childExitUnconfirmed`.** `childExitUnconfirmed: true` appears only when those five seconds expired with the `gh` child still unaccounted for. The command does not claim an exit it did not observe, so a `gh` process from an earlier wait can still be running; a parent that sees it must settle the outstanding `gh` process before starting another wait. The field covers every `gh` child of the poll and rides on every envelope, settled, timed out, or error. It is never a pass.
