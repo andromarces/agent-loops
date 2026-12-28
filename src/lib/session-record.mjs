@@ -33,8 +33,9 @@ const FIELDS = [
   "version",
 ];
 const PENDING_FIELD = "pendingFullRules";
+const COMPACTED_FIELD = "compactedInstructionsPending";
 const BYTES_FIELD = "sessionPromptBytes";
-const OPTIONAL_FIELDS = [PENDING_FIELD, BYTES_FIELD];
+const OPTIONAL_FIELDS = [PENDING_FIELD, COMPACTED_FIELD, BYTES_FIELD];
 const MAX_BYTES = 4096;
 const isByteSum = (value) => Number.isSafeInteger(value) && value >= 0;
 // A test on a non-string value would coerce it, so an array that holds a UUID would pass.
@@ -95,7 +96,7 @@ function recordPath(key) {
  * loop wrote last. Together they bind the record to one run and one state of the file. A
  * `sessionPromptBytes` that is not a non-negative safe integer is left out.
  * @param {string} transcript
- * @param {{ cwd: string, runNonce: string, transcriptSha256: string, role: string, sessionId: string, pendingFullRules?: boolean, sessionPromptBytes?: number }} fields
+ * @param {{ cwd: string, runNonce: string, transcriptSha256: string, role: string, sessionId: string, pendingFullRules?: boolean, compactedInstructionsPending?: boolean, sessionPromptBytes?: number }} fields
  */
 export async function writeSessionRecord(
   transcript,
@@ -106,6 +107,7 @@ export async function writeSessionRecord(
     role,
     sessionId,
     pendingFullRules = false,
+    compactedInstructionsPending = false,
     sessionPromptBytes,
   },
 ) {
@@ -121,6 +123,7 @@ export async function writeSessionRecord(
     sessionId,
     sessionUnconfirmed: true,
     ...(pendingFullRules ? { [PENDING_FIELD]: true } : {}),
+    ...(compactedInstructionsPending ? { [COMPACTED_FIELD]: true } : {}),
     ...(isByteSum(sessionPromptBytes) ? { [BYTES_FIELD]: sessionPromptBytes } : {}),
   };
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
@@ -142,7 +145,7 @@ export async function removeSessionRecord(transcript) {
  * A record that fails any other test is refused with a warning.
  * @param {string} transcript
  * @param {{ digest: string, cwd: string, runNonce: unknown }} bound
- * @returns {Promise<{ role: string, sessionId: string, pendingFullRules?: true, sessionPromptBytes?: number } | null>}
+ * @returns {Promise<{ role: string, sessionId: string, pendingFullRules?: true, compactedInstructionsPending?: true, sessionPromptBytes?: number } | null>}
  */
 export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
   let file;
@@ -170,6 +173,7 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
     shaped =
       baseKeys.join() === FIELDS.join() &&
       (!Object.hasOwn(record, PENDING_FIELD) || typeof record[PENDING_FIELD] === "boolean") &&
+      (!Object.hasOwn(record, COMPACTED_FIELD) || typeof record[COMPACTED_FIELD] === "boolean") &&
       (!Object.hasOwn(record, BYTES_FIELD) || isByteSum(record[BYTES_FIELD])) &&
       record.version === 1 &&
       ROLES.includes(record.role) &&
@@ -191,6 +195,9 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
         role: record.role,
         sessionId: record.sessionId,
         ...(record.pendingFullRules === true ? { pendingFullRules: true } : {}),
+        ...(record.compactedInstructionsPending === true
+          ? { compactedInstructionsPending: true }
+          : {}),
         ...(Object.hasOwn(record, BYTES_FIELD) ? { [BYTES_FIELD]: record[BYTES_FIELD] } : {}),
       }
     : null;

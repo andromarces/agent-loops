@@ -688,3 +688,34 @@ test("skips opencode session export with a warning and keeps the turn result whe
   expect(vi.mocked(exec)).toHaveBeenCalledTimes(1);
   expect(vi.mocked(logWarn)).toHaveBeenCalledWith(expect.stringContaining("session export"));
 });
+// Usefulness: a compaction message that the export records for this turn sets the compaction signal.
+test("opencode detects a compaction message created in this turn", async () => {
+  const state = { kind: "opencode", sessionId: null, model: null };
+  await runResolvedTurn(
+    state,
+    ["msg-1"],
+    exportJson(assistantMessage("msg-1", MODEL_A), {
+      id: "msg-compact",
+      type: "compaction",
+      time: { created: Date.now() + 10000 },
+    }),
+  );
+
+  expect(state.conversationCompacted).toBe(true);
+});
+
+// Usefulness: an older compaction message of the resumed session does not count again.
+test("opencode ignores a compaction message from an earlier turn", async () => {
+  const state = { kind: "opencode", sessionId: "sess-oc", model: null };
+  await runResolvedTurn(
+    state,
+    ["msg-1"],
+    exportJson(assistantMessage("msg-1", MODEL_A), {
+      id: "msg-compact-old",
+      type: "compaction",
+      time: { created: 1 },
+    }),
+  );
+
+  expect(state.conversationCompacted).toBeUndefined();
+});

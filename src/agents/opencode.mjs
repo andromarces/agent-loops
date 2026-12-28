@@ -678,10 +678,11 @@ async function settleTurn(
   // The export reads only the session that every stream event confirms and the role keeps.
   const confirmedId = streamSession(events);
   const kept = confirmedId && (!requestedSessionId || confirmedId === requestedSessionId);
-  const models = kept
+  const exported = kept
     ? await exportedModels(confirmedId, events, execOptions, startedAt, checkStartupFiles)
-    : [];
-  recordResolvedModel(state, models, requestedSessionId, confirmedId);
+    : { models: [], compacted: false };
+  recordResolvedModel(state, exported.models, requestedSessionId, confirmedId);
+  if (exported.compacted) state.conversationCompacted = true;
 
   return reportText(text);
 }
@@ -702,7 +703,7 @@ function streamSession(events) {
 }
 
 /**
- * Lists the `provider/model` of each assistant message that the turn streamed, read from
+ * Reads the `provider/model` of each streamed assistant message from
  * `opencode session export <id>`, because no stream event names the model. The export holds the
  * whole session, so only the messages whose id the stream names count. A streamed message that the
  * export lacks, or whose model is malformed or holds a secret environment value (ADR 0017),
@@ -710,10 +711,10 @@ function streamSession(events) {
  * export, a spent timeout, or output that is not JSON also makes it unresolved. So does a stream
  * part with no valid message id, and an export with a message that has no valid id or a repeated
  * id, because neither side then proves which assistant message belongs to the turn.
- * The export runs under the cancel signal and the time that the invocation has left. No failure of
- * it reaches the caller, because the text of the failed call can hold session content, and only the
- * model field leaves this function. `runOpenCode` ends the turn as canceled when the signal is
- * aborted, whatever this function returned.
+ * It also returns `compacted`, true when the export holds a `compaction` message created in this
+ * turn (ADR 0383). No failure of the export reaches the caller, because its output can hold session
+ * content, and only the model values and the compaction flag leave this function. `runOpenCode`
+ * ends the turn as canceled when the signal is aborted, whatever this function returned.
  * known-limit: the export prints the whole session, so a long session enlarges the buffered output.
  * @param {number} startedAt `Date.now()` at the start of the invocation
  */
@@ -724,31 +725,32 @@ async function exportedModels(
   startedAt,
   checkStartupFiles,
 ) {
+  const none = { models: [], compacted: false };
   const ids = new Set();
   for (const { part } of events) {
     if (part === undefined) continue;
-    if (!isJsonObject(part) || !isNonEmptyString(part.messageID)) return [];
+    if (!isJsonObject(part) || !isNonEmptyString(part.messageID)) return none;
     ids.add(part.messageID);
   }
-  if (ids.size === 0) return [];
-  if (signal?.aborted) return [];
+  if (ids.size === 0) return none;
+  if (signal?.aborted) return none;
   if (typeof checkStartupFiles === "function") {
     try {
       const check = await checkStartupFiles();
       if (check?.refused) {
         logWarn(`opencode: skipping session export because startup files changed: ${check.error}`);
-        return [];
+        return none;
       }
     } catch (err) {
       logWarn(
         `opencode: skipping session export because the startup file check failed: ${err?.message ?? err}`,
       );
-      return [];
+      return none;
     }
   }
   const bounded = typeof timeout === "number" && timeout > 0;
   const remaining = bounded ? timeout - (Date.now() - startedAt) / 1000 : undefined;
-  if (bounded && remaining <= 0) return [];
+  if (bounded && remaining <= 0) return none;
   let messages;
   try {
     // `--standalone` keeps the export on a private server. Without it the export starts the shared
@@ -761,15 +763,28 @@ async function exportedModels(
     });
     messages = JSON.parse(stdout)?.messages;
   } catch {
-    return [];
+    return none;
   }
-  if (!Array.isArray(messages)) return [];
+  if (!Array.isArray(messages)) return none;
+  let compacted = false;
+  for (const message of messages) {
+    if (
+      isJsonObject(message) &&
+      message.type === "compaction" &&
+      typeof message.time?.created === "number" &&
+      message.time.created >= startedAt
+    ) {
+      compacted = true;
+    }
+  }
   const byId = new Map();
   for (const message of messages) {
-    if (!isJsonObject(message) || !isNonEmptyString(message.id) || byId.has(message.id)) return [];
+    if (!isJsonObject(message) || !isNonEmptyString(message.id) || byId.has(message.id)) {
+      return { models: [], compacted };
+    }
     byId.set(message.id, message);
   }
-  return [...ids].map((id) => {
+  const models = [...ids].map((id) => {
     const message = byId.get(id);
     const model = message?.type === "assistant" ? message.model : undefined;
     if (
@@ -782,6 +797,7 @@ async function exportedModels(
     const value = `${model.providerID}/${model.id}`;
     return redactEnvSecrets(value) === value ? value : undefined;
   });
+  return { models, compacted };
 }
 
 /**

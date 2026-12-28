@@ -1,11 +1,18 @@
+import { lstat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
+import { logWarn } from "../lib/log.mjs";
+import { recordRunWarning, runWarningRecorded } from "../lib/run-warnings.mjs";
 import { withTurnTmpdir } from "../lib/turn-tmpdir.mjs";
+import { findCodexRollout, rolloutCompactedThisTurn } from "./compaction.mjs";
 import {
   asSessionId,
   assertResumedSession,
   boundedDetail,
   byteLength,
+  childRan,
   closingText,
   DETAIL_LIMIT,
   failedForAnotherReason,
@@ -121,6 +128,40 @@ function failureMessage(err, events, timeout) {
   });
 }
 
+const codexHome = (env) => env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex");
+
+function warnRolloutReadFailure(latch) {
+  const message = "codex: the rollout file read failed, so compaction is not detected";
+  if (latch) {
+    if (latch.warned) return;
+    latch.warned = true;
+  } else if (runWarningRecorded(message)) {
+    return;
+  }
+  logWarn(message);
+  recordRunWarning(message);
+}
+
+async function detectCodexCompaction(state, { env, latch, threadId, turnStartedAt, startOffset }) {
+  if (!threadId) return;
+  let path = null;
+  try {
+    path = await findCodexRollout(codexHome(env), threadId);
+  } catch {
+    path = null;
+  }
+  if (path === null) {
+    warnRolloutReadFailure(latch);
+    return;
+  }
+  try {
+    const compacted = await rolloutCompactedThisTurn({ path, turnStartedAt, startOffset });
+    if (compacted) state.conversationCompacted = true;
+  } catch {
+    warnRolloutReadFailure(latch);
+  }
+}
+
 /**
  * Runs one Codex turn in a private temporary directory when creation succeeds. A failed creation
  * warns and the turn uses the inherited temporary directory. The runtime removes the private
@@ -130,6 +171,19 @@ function failureMessage(err, events, timeout) {
  */
 export async function runCodex(state, prompt, options = {}) {
   const { readOnly, sandbox, onTurnTmpdir } = options;
+  const turnStartedAt = Date.now();
+  let preOffset = 0;
+  if (state.sessionId) {
+    try {
+      const path = await findCodexRollout(codexHome(options.env), state.sessionId);
+      if (path !== null) {
+        const info = await lstat(path);
+        if (info.isFile()) preOffset = info.size;
+      }
+    } catch {
+      preOffset = 0;
+    }
+  }
   const configArgs = [];
 
   // `sandbox` is the reviewer-only mode input (ADR 0038): `none`, `read-only`, or `workspace-write`.
@@ -184,18 +238,31 @@ export async function runCodex(state, prompt, options = {}) {
       { onCreated: onTurnTmpdir, onTurnEvidence: options.onTurnEvidence },
     ));
   } catch (err) {
+    if (!(err instanceof Error)) {
+      throw err;
+    }
     // A failed first turn still emits `thread.started` before the failure. Keep that id, then rethrow.
     const failedEvents = parseJsonLines(err?.stdout ?? "");
     const started = failedEvents.find((event) => event?.type === "thread.started");
     keepFailedSessionId(state, started?.thread_id);
-    if (!(err instanceof Error)) {
-      throw err;
+    flagMissingSession(err, requestedSessionId, missingSession);
+    const cliRan =
+      err.name === "ExecError"
+        ? childRan(err)
+        : typeof err.stdout === "string" || typeof err.stderr === "string";
+    if (cliRan && err.sessionMissing !== true) {
+      await detectCodexCompaction(state, {
+        env: options.env,
+        latch: options.runWarningLatch,
+        threadId: asSessionId(started?.thread_id) ?? asSessionId(state.sessionId),
+        turnStartedAt,
+        startOffset: preOffset,
+      });
     }
     flagCapacityFailure(err, failedEvents);
     flagSafetyRefusal(err, failedEvents);
     flagModelRefusal(err, failedEvents);
     flagContextLimit(err, failedEvents);
-    flagMissingSession(err, requestedSessionId, missingSession);
     // Only an `exec` failure carries the message that this adapter bounds. Any other error, such
     // as a failed turn-directory callback, reaches the caller unchanged.
     if (err.name === "ExecError") {
@@ -216,6 +283,13 @@ export async function runCodex(state, prompt, options = {}) {
 
   state.sessionId = returnedId;
   setMainLoopUsage(state, events.find((event) => event.type === "turn.completed")?.usage);
+  await detectCodexCompaction(state, {
+    env: options.env,
+    latch: options.runWarningLatch,
+    threadId: returnedId,
+    turnStartedAt,
+    startOffset: preOffset,
+  });
 
   const messages = events
     .filter((event) => event.type === "item.completed" && event.item?.type === "agent_message")

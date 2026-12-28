@@ -7,6 +7,7 @@ conversation shows the task under its own `Init task:` label, before `Instructio
 
 - The role state records `taskSentTo`, the session id of the conversation that last carried the task. A turn
   shows the task when that id differs from the session id it runs in, or when the role has no session id.
+- A compaction clears `taskSentTo`, so the next turn of that conversation shows the task again.
 - A role with no session id starts a new conversation. That happens on the first turn and after a first turn
   that failed before its CLI reported a session. It also happens on a rerun after a missing session ([Failed first turn and missing session](#failed-first-turn-and-missing-session)).
 - A turn that carries the task records the session id that its CLI returns. That id can name a replacement

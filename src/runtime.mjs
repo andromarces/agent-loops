@@ -204,6 +204,8 @@ export async function runLoop(options) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
+  // One run-level latch shared by every Codex role, the orchestrator included.
+  const runWarningLatch = { warned: false };
   const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
   if (continued && guardPolicyActive && !startupFileGuard) {
     throw new Error(
@@ -428,6 +430,7 @@ export async function runLoop(options) {
     buildInstructions,
     assignedHook,
     startupGuard,
+    runWarningLatch,
     onEvent,
     getStepsUsed: () => stepsUsed,
     getCheckpoint: () => readOrchestratorCheckpoint(latestChildReport),
@@ -596,6 +599,7 @@ export async function runLoop(options) {
         workerNoShell,
         workerNoBrowser,
         startupGuard,
+        runWarningLatch,
         localFilesCopied: copiedLocalFiles,
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
@@ -771,6 +775,7 @@ function createOrchestratorAdapter({
   buildInstructions,
   assignedHook,
   startupGuard = null,
+  runWarningLatch,
   onEvent,
   getStepsUsed,
   getCheckpoint,
@@ -792,8 +797,11 @@ function createOrchestratorAdapter({
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
+      let lastCallCompacted = false;
       const call = (text, onReturn) => {
         const resumedUnconfirmed = state.sessionId !== null && state.sessionUnconfirmed === true;
+        let compacted = false;
+        lastCallCompacted = false;
         return withMutationCheck(
           cwd,
           "orchestrator",
@@ -802,6 +810,7 @@ function createOrchestratorAdapter({
               const invokeOpts = assignedHook
                 ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
                 : { ...opts };
+              invokeOpts.runWarningLatch = runWarningLatch;
               if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,
@@ -812,6 +821,9 @@ function createOrchestratorAdapter({
                 onEvent,
                 stepsUsed: getStepsUsed(),
                 onReturn,
+                onCompacted: (value) => {
+                  compacted = value;
+                },
               });
             } catch (err) {
               // A refused ownership check clears the mark, and the orchestrator has no first-turn
@@ -830,18 +842,25 @@ function createOrchestratorAdapter({
             }
           },
           { signal: opts.signal },
-        ).finally(() => settleSessionPromptBytes(state));
+        ).finally(() => {
+          lastCallCompacted = compacted;
+          if (compacted) state.compactedInstructionsPending = true;
+          settleSessionPromptBytes(state);
+        });
       };
       // A mark from an earlier run names a conversation that never received its replacement text.
       // It is read before the call, because an adapter clears it at the start of a turn.
       const carriedReplaced = state.conversationReplaced === true;
       delete state.conversationReplaced;
+      // A compaction mark names a conversation that needs the instructions again.
+      const carriedCompacted = state.compactedInstructionsPending === true;
       // For a conversation known to be new, the first prompt is the replacement text.
       const knownNew = p === instructions && (carriedReplaced || !state.sessionId);
       // True while a replaced conversation has not received its replacement text.
       let pending = carriedReplaced || (knownNew && hasWorkerReport());
       // True when the last call landed in another conversation.
       let landed = false;
+      const includesInstructions = (text) => text === instructions || text.startsWith(instructions);
       // The one place that reads the outcome of a call for the mark. `invoke()` settles the byte sum.
       const send = async (text) => {
         let returned = false;
@@ -854,6 +873,9 @@ function createOrchestratorAdapter({
           delete state.conversationReplaced;
           if (returned) pending = landed && text === p && !knownNew;
           else pending ||= landed;
+          if (returned && includesInstructions(text) && !lastCallCompacted) {
+            delete state.compactedInstructionsPending;
+          }
         }
       };
       const firstPrompt = (checkpoint, trigger) =>
@@ -884,10 +906,18 @@ function createOrchestratorAdapter({
         }
       };
       try {
-        const direct = knownNew ? await workerCheckpoint() : null;
-        let response = await sendWithRecovery(
-          direct === null ? p : firstPrompt(direct, "conversation-replaced"),
-        );
+        let initial;
+        if (knownNew) {
+          const direct = await workerCheckpoint();
+          initial = direct === null ? p : firstPrompt(direct, "conversation-replaced");
+        } else if (carriedReplaced && carriedCompacted) {
+          initial = replacedConversationPrompt(instructions, p);
+        } else if (carriedCompacted) {
+          initial = compactedConversationPrompt(instructions, p);
+        } else {
+          initial = p;
+        }
+        let response = await sendWithRecovery(initial);
         // A cancel can land in the post-turn snapshot, after the adapter returned.
         throwIfCanceled(opts.signal, "orchestrator");
         if (landed && !contextLimitRetryUsed && !knownNew) {
@@ -919,6 +949,12 @@ function createOrchestratorAdapter({
 function replacedConversationPrompt(instructions, p, checkpoint = null, trigger = null) {
   const suffix = checkpoint === null ? "" : `\n\n${checkpointBlock(checkpoint, trigger).trim()}`;
   return `${instructions}\n\nThe conversation restarted and earlier turns are lost. Ignore the request above to choose a first action. Answer the prompt below.${suffix}\n\n${p}`;
+}
+
+/** Builds the prompt of an orchestrator conversation that a CLI compacted. */
+function compactedConversationPrompt(instructions, p) {
+  if (p === instructions) return `${instructions}\n\nThe conversation was compacted.`;
+  return `${instructions}\n\nThe conversation was compacted. Ignore the request above to choose a first action. Answer the prompt below.\n\n${p}`;
 }
 
 /**

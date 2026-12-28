@@ -581,6 +581,7 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;
         delete role.pendingFullRules;
+        delete role.compactedInstructionsPending;
         delete role.bodyEditRulesPending;
         delete role.taskSentTo;
         delete role.timeoutWorkerNotePending;

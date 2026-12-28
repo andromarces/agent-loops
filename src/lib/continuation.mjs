@@ -61,6 +61,8 @@ export async function readContinuation(path) {
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
       (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
+      (earlier.compactedInstructionsPending !== undefined &&
+        typeof earlier.compactedInstructionsPending !== "boolean") ||
       (earlier.bodyEditRulesPending !== undefined &&
         typeof earlier.bodyEditRulesPending !== "boolean") ||
       (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
@@ -468,6 +470,9 @@ async function applySessionRecord(path, bytes, transcript) {
       sessionId: record.sessionId,
       sessionUnconfirmed: true,
       ...(record.pendingFullRules === true ? { pendingFullRules: true } : {}),
+      ...(record.compactedInstructionsPending === true
+        ? { compactedInstructionsPending: true }
+        : {}),
       ...(record.sessionPromptBytes === undefined
         ? {}
         : { sessionPromptBytes: record.sessionPromptBytes }),
@@ -485,6 +490,7 @@ export function clearChangedRoleSession(role) {
   delete role.sessionUnconfirmed;
   delete role.conversationReplaced;
   delete role.pendingFullRules;
+  delete role.compactedInstructionsPending;
   delete role.bodyEditRulesPending;
   delete role.timeoutWorkerNotePending;
   delete role.taskSentTo;
@@ -578,13 +584,19 @@ export function restoreSessions(roles, earlier, cwd) {
       if (earlier.roles[role].conversationReplaced === true && roles[role].sessionId !== null) {
         roles[role].conversationReplaced = true;
       }
-    } else if (
-      (earlier.roles[role].conversationReplaced === true ||
-        earlier.roles[role].pendingFullRules === true) &&
-      roles[role].sessionId !== null
-    ) {
-      roles[role].conversationReplaced = true;
-      roles[role].pendingFullRules = true;
+      if (
+        earlier.roles[role].compactedInstructionsPending === true &&
+        roles[role].sessionId !== null
+      ) {
+        roles[role].compactedInstructionsPending = true;
+      }
+    } else if (roles[role].sessionId !== null) {
+      if (earlier.roles[role].conversationReplaced === true) {
+        roles[role].conversationReplaced = true;
+      }
+      if (earlier.roles[role].pendingFullRules === true) {
+        roles[role].pendingFullRules = true;
+      }
     }
     // The worker body-edit mark belongs to the session it names, so it carries over only with
     // that session id. The reviewer and orchestrator never carry it.

@@ -19,6 +19,8 @@ export { normalizeAgent };
  *
  * Other fields an adapter sets on `state`, which the runtime reads:
  * - `conversationReplaced`: a resume ran the turn in a new conversation.
+ * - `conversationCompacted`: the turn compacted the role's own conversation. The runtime reads
+ *   and clears it, and records it on the `invocation` event.
  * - `failedTurnSavedPrompt`: a failed full turn saved the prompt in the kept session.
  * - `sessionUnconfirmed`: the session id is not yet confirmed by CLI output.
  * - `shellDenied`: the turn reported a refused shell call or the denial text.

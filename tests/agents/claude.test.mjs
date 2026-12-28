@@ -1679,3 +1679,95 @@ test("claude leaves contextTokens unset when no assistant message names usage", 
 
   expect(state.contextTokens).toBeUndefined();
 });
+
+// Usefulness: a compact_boundary event of the role session sets the compaction signal for the turn.
+test("claude sets conversationCompacted for a matching compact_boundary event", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify([
+      { type: "system", subtype: "init", session_id: "s1", model: "haiku" },
+      { type: "system", subtype: "compact_boundary", session_id: "s1" },
+      { type: "result", session_id: "s1", result: "ok" },
+    ]),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path" });
+
+  expect(state.conversationCompacted).toBe(true);
+});
+
+// Usefulness: another session id, a parent tool use, and a sidechain mark each exclude a compaction event.
+test.each([
+  ["another session id", { session_id: "other" }],
+  ["a parent tool use", { session_id: "s1", parent_tool_use_id: "tool-1" }],
+  ["a sidechain mark", { session_id: "s1", isSidechain: true }],
+])("claude ignores a compact_boundary event with %s", async (_name, extra) => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify([
+      { type: "result", session_id: "s1", result: "ok" },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        ...extra,
+      },
+    ]),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path" });
+
+  expect(state.conversationCompacted).toBeUndefined();
+});
+
+// Usefulness: a timed-out turn with empty stdout reads the saved role session file for a new compaction boundary.
+test("claude detects a compaction from the saved session file after a timeout with no stdout", async () => {
+  vi.mocked(exec).mockImplementationOnce(async (_cmd, args) => {
+    const id = args[args.indexOf("--session-id") + 1];
+    const projects = join(process.env.CLAUDE_CONFIG_DIR, "projects", "-p");
+    await mkdir(projects, { recursive: true });
+    await writeFile(
+      join(projects, `${id}.jsonl`),
+      JSON.stringify({
+        type: "system",
+        subtype: "compact_boundary",
+        isSidechain: false,
+        sessionId: id,
+        timestamp: new Date().toISOString(),
+      }),
+    );
+    throw Object.assign(new Error("timed out"), { stdout: "", stderr: "", timedOut: true });
+  });
+
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+  await expect(runClaude(state, "p", { cwd: "/path" })).rejects.toThrow("timed out");
+
+  expect(state.sessionId).toBeTruthy();
+  expect(state.conversationCompacted).toBe(true);
+});
+
+// Usefulness: a session file boundary older than the turn does not count as a new compaction.
+test("claude ignores a saved session file boundary from an earlier turn", async () => {
+  vi.mocked(exec).mockImplementationOnce(async (_cmd, args) => {
+    const id = args[args.indexOf("--session-id") + 1];
+    const projects = join(process.env.CLAUDE_CONFIG_DIR, "projects", "-p");
+    await mkdir(projects, { recursive: true });
+    await writeFile(
+      join(projects, `${id}.jsonl`),
+      JSON.stringify({
+        type: "system",
+        subtype: "compact_boundary",
+        isSidechain: false,
+        sessionId: id,
+        timestamp: "2000-01-01T00:00:00.000Z",
+      }),
+    );
+    throw Object.assign(new Error("timed out"), { stdout: "", stderr: "", timedOut: true });
+  });
+
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+  await expect(runClaude(state, "p", { cwd: "/path" })).rejects.toThrow("timed out");
+
+  expect(state.conversationCompacted).toBeUndefined();
+});

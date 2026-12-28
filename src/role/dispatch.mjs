@@ -423,6 +423,15 @@ async function dispatchLocked(
   rememberSavedBudget(savedBudget, state);
 
   const role = { ...state.roles[roleName] };
+  // One run-level Codex rollout warning, stored on the run state across dispatch processes.
+  const runWarningLatch = {
+    get warned() {
+      return state.codexRolloutWarning === true;
+    },
+    set warned(value) {
+      if (value) state.codexRolloutWarning = true;
+    },
+  };
   const bytesBeforeTurn = role.sessionPromptBytes;
   const declaredPr = state.pr ?? null;
   const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
@@ -456,6 +465,7 @@ async function dispatchLocked(
       workerNoShell: state.workerNoShell === true,
       workerNoBrowser: state.workerNoBrowser === true,
       startupGuard,
+      runWarningLatch,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       lastReport: role.lastReport ?? null,
@@ -472,6 +482,7 @@ async function dispatchLocked(
           ...pickUnconfirmed(role, id),
           pendingFullRules: role.pendingFullRules === true,
           bodyEditRulesPending: role.bodyEditRulesPending === true,
+          taskSentTo: state.roles[roleName].taskSentTo,
         });
         await writeState(paths.stateFile, state);
       },
@@ -1011,12 +1022,10 @@ function recordRoleSession(target, source) {
   } else {
     delete target.conversationReplaced;
   }
-  if (typeof source.pendingFullRules === "boolean") {
-    if (source.pendingFullRules) {
-      target.pendingFullRules = true;
-    } else {
-      delete target.pendingFullRules;
-    }
+  if (source.pendingFullRules === true) {
+    target.pendingFullRules = true;
+  } else {
+    delete target.pendingFullRules;
   }
   // The hook passes the mark as a boolean and a cleared mark leaves the role copy unset, so
   // anything but true removes it from the state.
@@ -1025,9 +1034,11 @@ function recordRoleSession(target, source) {
   } else {
     delete target.bodyEditRulesPending;
   }
-  // Absent in the id-only copy that the session hook passes, so only a present value is recorded.
+  // A compaction clears the task mark, so a non-string source value clears the stored mark.
   if (typeof source.taskSentTo === "string") {
     target.taskSentTo = source.taskSentTo;
+  } else {
+    delete target.taskSentTo;
   }
   // Saved Muse model-list confirmations belong to the role's run and carry across dispatch processes.
   if (
