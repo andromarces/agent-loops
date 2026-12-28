@@ -45,7 +45,7 @@ All checks ran on 2026-12-28 on macOS 27.4 in disposable repositories with this 
 - One first turn without the sentence returned `abort`: "Plan mode prohibits modifying files or asking a subagent to modify them". The same reason also named the step budget.
 - One first turn with the sentence returned `abort` for the step budget only. Its reason and its reasoning did not name plan mode. No worker dispatch was observed.
 
-One or two clean turns do not prove that the fault never occurs.
+One or two clean turns do not prove that the fault never occurs. No live audit reviewer turn and no `opencode` reviewer turn ran. Issue #710 holds those checks and an OpenCode orchestrator dispatch check.
 
 ## Consequences
 
@@ -67,6 +67,7 @@ Andro Marces
 ## Links
 
 - [Issue #2758: Tell a Claude reviewer that plan mode is only a write guard](https://github.com/andromarces/agent-loops/issues/2758)
+- [Pull request #2766](https://github.com/andromarces/agent-loops/pull/2766)
 - Implementation: [src/prompts/reviewer.mjs](../src/prompts/reviewer.mjs) and [src/prompts/orchestrator.mjs](../src/prompts/orchestrator.mjs)
 - Tests: [tests/prompts/reviewer.test.mjs](../tests/prompts/reviewer.test.mjs), [tests/child-turn.reviewer-plan-mode.test.mjs](../tests/child-turn.reviewer-plan-mode.test.mjs), and [tests/prompts/orchestrator.test.mjs](../tests/prompts/orchestrator.test.mjs)
 - [ADR Index](README.md)
