@@ -2244,7 +2244,7 @@ test.each(["a resumed", "a new"])(
 
 // Requirement: a resumed turn that fails keeps the stopped result for the next continuation, and
 // the answered stop never stops a later run (issue #2761).
-// Usefulness: not redundant, because only this case continues twice before an orchestrator action.
+// Usefulness: not redundant, because only this case continues one transcript twice before an action.
 test("a failed resumed turn keeps the stopped result for the next continuation", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const run = (turns, replies, resume) =>
@@ -2263,7 +2263,7 @@ test("a failed resumed turn keeps the stopped result for the next continuation",
 
 // Requirement: a continuation that records to another transcript carries the undelivered stopped
 // result, and records it as answered (issue #2761).
-// Usefulness: not redundant, because only a new transcript holds no earlier event.
+// Usefulness: not redundant, because only this case carries a stopped result to another transcript.
 test("a continuation to another transcript carries the stopped result", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const run = (path, turns, replies, resume, from) =>
@@ -2283,7 +2283,7 @@ test("a continuation to another transcript carries the stopped result", async ()
 
 // Requirement: a fatal worker turn and a record of an earlier version continue as before, with no
 // warning and no delivered result (issue #2761).
-// Usefulness: not redundant, because these records hold the field and no stop mark.
+// Usefulness: not redundant, because these records hold the changed paths and no stop mark.
 test("a record with no stop mark continues with no delivered result", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const stopped = await runMainTreeChange({
