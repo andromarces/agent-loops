@@ -1,10 +1,12 @@
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
+import { execa } from "execa";
 import { afterEach, expect, test } from "vite-plus/test";
 import { HARNESS_ORDER } from "../../src/lib/harnesses.mjs";
 import { buildTargets } from "../../src/install/targets.mjs";
 import { parentInstructionParts } from "../../src/lib/parent-instructions.mjs";
+import { rootPath } from "../../src/lib/root-pins.mjs";
 import { statePaths } from "../../src/lib/runstate.mjs";
 import {
   PACKAGE_ROOT,
@@ -16,6 +18,11 @@ import {
 } from "./install-helpers.mjs";
 
 afterEach(cleanupHomes);
+
+const hasSh = await execa("sh", ["-c", "exit 0"], { reject: false }).then(
+  (result) => result.exitCode === 0,
+  () => false,
+);
 
 // Returns the decoded Node loader source when Muse uses the quote-free base64 form,
 // or null when the command carries plain paths.
@@ -442,6 +449,53 @@ test("Muse Windows hook commands avoid double quotes for plain and spaced paths"
   expect(plainCommand).not.toContain('"');
   expect(plainCommand).toMatch(/^node /);
 });
+
+// Usefulness: verifies the Muse POSIX hook command passes every special runs-root spelling to the
+// guard as one exact argument, through a real sh parse of all paths in one process.
+test.skipIf(!hasSh)(
+  "Muse POSIX hook command shell-quotes every special runs root path",
+  async () => {
+    const home = await makeHome();
+    const templateDir = join(PACKAGE_ROOT, "src/install/templates");
+    const special = [
+      "$HOME/muse-runs",
+      "`echo injected`/runs",
+      'quote"runs',
+      "trailing\\",
+      "single'quote/runs",
+      "space runs",
+    ];
+    const saved = process.env.AGENT_LOOP_RUNS_ROOT;
+    const commands = [];
+    const expected = [];
+    try {
+      for (const runsRoot of special) {
+        process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+        expected.push(rootPath("runs"));
+        const targets = await buildTargets("muse", {
+          home,
+          packageRoot: PACKAGE_ROOT,
+          xdgConfigHome: join(home, "xdg"),
+          platform: "linux",
+          templateDir,
+        });
+        commands.push(targets.settings[0].entry.hooks[0].command);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+      else process.env.AGENT_LOOP_RUNS_ROOT = saved;
+    }
+    const script = ["node() { printf 'ARG:<%s>\\n' \"$@\"; }", ...commands].join("\n");
+    const result = await execa("sh", ["-c", script], { reject: false, all: true });
+    expect(result.exitCode, result.all).toBe(0);
+    const args = result.stdout
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("ARG:<"))
+      .map((line) => line.slice("ARG:<".length, -1));
+    const actualRoots = args.filter((_, index) => index % 2 === 1);
+    expect(actualRoots).toEqual(expected);
+  },
+);
 
 // Usefulness: verifies a default Muse install with AGENT_LOOP_RUNS_ROOT unset embeds the same
 // default runs root that the CLI resolves at run time.

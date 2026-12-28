@@ -14,6 +14,8 @@ runs:
       shell: bash
       run: |
         export AGENT_LOOP_HOME="$(mktemp -d)"
+        export XDG_CONFIG_HOME="$AGENT_LOOP_HOME/.config"
+        export COPILOT_HOME="$AGENT_LOOP_HOME/.copilot"
         ${{ inputs.cli }} install --harness claude,codex,opencode,copilot,antigravity,muse --yes
         ${{ inputs.cli }} install --harness claude,codex,opencode,copilot,antigravity,muse --yes
         ${{ inputs.cli }} uninstall --yes

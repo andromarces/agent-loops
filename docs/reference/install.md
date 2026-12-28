@@ -129,16 +129,18 @@ that bunx uses on Linux, under `<home>/.bun/install/cache` or
 `install` also refuses, before it writes any file, a package root that holds a
 character the generated files cannot encode: a double quote, a dollar sign, a
 backtick, a percent sign, or a control character. The guard
-command and the skill CLI line are shell double-quoted strings (the Muse hook
-command on Windows is quote-free and uses a base64 Node loader when a path is
-not plain), and the OpenCode
+command and the skill CLI line are shell double-quoted strings; the Muse hook
+command single-quotes its runs root on POSIX and is quote-free on Windows, where
+a path that is not plain uses a base64 Node loader. The OpenCode
 plugin puts the instructions path in a JavaScript string literal, so such a root
 would either break the file or run a different path. Move the package to a path
 without these characters, then run `install` again. A backslash in a POSIX
-directory name is preserved: a run of two or more backslashes is doubled in the
-shell commands, and the plugin string escapes each backslash.
+directory name is preserved: a run of two or more backslashes is doubled in
+double-quoted shell words, single-quoted Muse runs-root words keep every byte,
+and the plugin string escapes each backslash.
 
-A backslash root runs the generated hook commands, the batch child, and the turn-directory
+A backslash root runs the generated hook commands, including the Muse hook
+command on POSIX, the batch child, and the turn-directory
 remover through a CommonJS bootstrap. On macOS
 the OpenCode plugin imports the package through a backslash-free root alias. On Linux and
 on each other platform with no alias form, which is every platform except macOS and
@@ -157,7 +159,7 @@ A package root with a POSIX backslash fails when a forwarding loader preloaded t
 `NODE_OPTIONS` resolves the entry first. Node reports
 `TypeError [ERR_INVALID_MODULE_SPECIFIER]: Invalid module "<path>" must not include encoded "/" or "\" characters imported from <parent>`.
 The CommonJS bootstrap cannot catch that error because Node runs the loader before the bootstrap.
-This limit affects `agent-loop install`, the generated Claude and Codex hooks, and the generated Copilot parent-guard hook.
+This limit affects `agent-loop install`, the generated Claude, Codex, and Muse hooks, and the generated Copilot parent-guard hook.
 The Antigravity shim and the OpenCode plugin are unaffected.
 Unset `NODE_OPTIONS`, then run the affected command again.
 

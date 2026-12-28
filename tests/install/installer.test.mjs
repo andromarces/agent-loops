@@ -71,6 +71,7 @@ test("install then uninstall restores pre-existing bytes and deletes created fil
     harnesses: HARNESS_ORDER,
     home,
     packageRoot: PACKAGE_ROOT,
+    copilotHome: join(home, ".copilot"),
     xdgConfigHome: join(home, ".config"),
   });
   for (const path of created) {
@@ -99,6 +100,7 @@ test("a second install is a no-op", async () => {
     harnesses: HARNESS_ORDER,
     home,
     packageRoot: PACKAGE_ROOT,
+    copilotHome: join(home, ".copilot"),
     xdgConfigHome: join(home, ".config"),
   });
   const paths = [
@@ -120,6 +122,7 @@ test("a second install is a no-op", async () => {
     harnesses: HARNESS_ORDER,
     home,
     packageRoot: PACKAGE_ROOT,
+    copilotHome: join(home, ".copilot"),
     xdgConfigHome: join(home, ".config"),
   });
   const writes = reports.filter((entry) => !["noop", "note"].includes(entry.action));

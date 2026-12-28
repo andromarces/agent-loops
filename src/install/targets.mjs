@@ -60,6 +60,13 @@ function nodeCommand(path, platform, args = []) {
   return `node ${words.join(" ")}`;
 }
 
+// A POSIX shell single-quoted word: every byte is literal, and an embedded single quote closes
+// the word, adds an escaped quote, and reopens it. A trailing backslash, dollar sign, backtick,
+// or double quote therefore stays part of the argument.
+function posixShellWord(value) {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /** The contents of a JavaScript string literal, escapes included but without its quotes. */
 const javascriptStringContents = (value) => JSON.stringify(value).slice(1, -1);
 
@@ -114,7 +121,7 @@ const SIMPLE_WINDOWS_ARGUMENT = new RegExp("^[A-Za-z0-9_.:\\\\/-]+$");
 
 function museGuardCommand(guardPath, platform, runsRoot) {
   if (platform !== "win32") {
-    return nodeCommand(guardPath, platform, [runsRoot]);
+    return `${nodeCommand(guardPath, platform)} ${posixShellWord(runsRoot)}`;
   }
   if (SIMPLE_WINDOWS_ARGUMENT.test(guardPath) && SIMPLE_WINDOWS_ARGUMENT.test(runsRoot)) {
     return `node ${guardPath} ${runsRoot}`;

@@ -5,9 +5,10 @@ import { afterAll, beforeAll } from "vite-plus/test";
 import { removePath } from "./fs-helpers.mjs";
 
 const TMP_VARS = ["TMPDIR", "TEMP", "TMP"];
-// XDG_CONFIG_HOME points at a real user configuration directory on many hosts, so it is pointed
-// at the per-file directory too and the installer tests never read or write the user's config.
-const CONFIG_HOME_VARS = ["XDG_CONFIG_HOME"];
+// XDG_CONFIG_HOME and COPILOT_HOME point at real user configuration directories on many hosts,
+// so they are pointed at the per-file directory too and the installer tests never read or write
+// the user's config.
+const CONFIG_HOME_VARS = ["XDG_CONFIG_HOME", "COPILOT_HOME"];
 // Roots that an agent-loop turn pins in its children (issues #955, #970, #1022). A pin inherited
 // by a suite would send its writes to the real machine-wide root, so each is unset for the file.
 const ROOT_VARS = [

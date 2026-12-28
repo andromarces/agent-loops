@@ -1029,7 +1029,7 @@ function recordRoleSession(target, source) {
   if (typeof source.taskSentTo === "string") {
     target.taskSentTo = source.taskSentTo;
   }
-  // The Muse model-list confirmations belong to the role's run and carry across dispatch processes.
+  // Saved Muse model-list confirmations belong to the role's run and carry across dispatch processes.
   if (
     Array.isArray(source.museListedModels) &&
     source.museListedModels.every((value) => typeof value === "string" && value !== "")

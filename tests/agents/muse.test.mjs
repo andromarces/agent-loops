@@ -1,6 +1,7 @@
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { runMuse } from "../../src/agents/muse.mjs";
 import { exec } from "../../src/lib/exec.mjs";
@@ -168,6 +169,120 @@ test("muse sends the prompt through a prompt file with the unrestricted worker p
   expect(args).not.toContain("--session-id");
   await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+// Usefulness: verifies a prompt file outside the work tree when the turn temporary directory is
+// inside the work tree, written under the runs root, and removed on every exit path.
+const INSIDE_OUTCOMES = [
+  ["ok", null],
+  ["failed", () => execError({ stdout: failedOutput({ reason: "permission denied" }) })],
+  ["timeout", () => execError({ message: "muse timed out after 5 seconds.", timedOut: true })],
+  ["cancel", () => execError({ message: "muse was canceled.", isCanceled: true })],
+];
+test.each(INSIDE_OUTCOMES)(
+  "muse writes the prompt outside an in-work-tree temp directory and removes it on a %s turn",
+  async (label, makeError) => {
+    const dir = await promptDir();
+    const repo = join(dir, "repo");
+    const turnDir = join(repo, "tmp");
+    const runsRoot = join(dir, "runs");
+    await mkdir(turnDir, { recursive: true });
+    await mkdir(runsRoot, { recursive: true });
+    vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+    let promptFile = null;
+    let promptDirPath = null;
+    vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+      promptFile = lastPromptFile(args);
+      promptDirPath = dirname(promptFile);
+      expect(promptFile, label).not.toBeNull();
+      expect(promptFile.startsWith(turnDir), label).toBe(false);
+      expect(promptDirPath.startsWith(runsRoot), label).toBe(true);
+      expect(await readFile(promptFile, "utf8"), label).toBe("p");
+      if (makeError) throw makeError();
+      return { stdout: completedOutput({ text: "ok" }), stderr: "" };
+    });
+    const state = { kind: "muse", sessionId: null, model: null, effort: null };
+    const result = await runMuse(state, "p", {
+      cwd: repo,
+      env: { TMPDIR: turnDir, TEMP: turnDir, TMP: turnDir },
+      role: "worker",
+    }).catch((err) => err);
+    if (makeError) expect(result, label).toBeInstanceOf(Error);
+    else expect(result, label).toBe("ok");
+    await expect(access(promptFile), label).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(promptDirPath), label).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+// Usefulness: verifies a link spelling of a turn directory inside the work tree resolves to the
+// work tree and moves the prompt file outside it.
+test("muse resolves a linked temp directory inside the work tree before choosing the prompt location", async () => {
+  const dir = await promptDir();
+  const repo = join(dir, "repo");
+  const turnDir = join(repo, "tmp");
+  const link = join(dir, "repo-link");
+  const runsRoot = join(dir, "runs");
+  await mkdir(turnDir, { recursive: true });
+  await mkdir(runsRoot, { recursive: true });
+  await symlink(repo, link, process.platform === "win32" ? "junction" : "dir");
+  vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+  let promptFile = null;
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+    promptFile = lastPromptFile(args);
+    return { stdout: completedOutput({ text: "ok" }), stderr: "" };
+  });
+  const linkedTurn = join(link, "tmp");
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  await runMuse(state, "p", {
+    cwd: link,
+    env: { TMPDIR: linkedTurn, TEMP: linkedTurn, TMP: linkedTurn },
+    role: "worker",
+  });
+  expect(promptFile.startsWith(runsRoot)).toBe(true);
+  expect(promptFile.startsWith(link)).toBe(false);
+  expect(promptFile.startsWith(repo)).toBe(false);
+  await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: verifies an 8.3 short spelling of the work tree matches its long canonical path.
+function shortSpelling(path) {
+  if (process.platform !== "win32") return null;
+  const out = execFileSync("cmd.exe", ["/d", "/s", "/c", `for %I in ("${path}") do @echo %~sI`], {
+    windowsVerbatimArguments: true,
+  })
+    .toString()
+    .trim();
+  return out.toLowerCase() === path.toLowerCase() ? null : out;
+}
+
+test.skipIf(process.platform !== "win32")(
+  "muse resolves an 8.3 short work-tree spelling before choosing the prompt location",
+  async () => {
+    const dir = await promptDir();
+    const repo = join(dir, "longnamedrepository");
+    const turnDir = join(repo, "tmp");
+    const runsRoot = join(dir, "runs");
+    await mkdir(turnDir, { recursive: true });
+    await mkdir(runsRoot, { recursive: true });
+    const shortRepo = shortSpelling(repo);
+    if (shortRepo === null) return;
+    vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+    let promptFile = null;
+    vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+      promptFile = lastPromptFile(args);
+      return { stdout: completedOutput({ text: "ok" }), stderr: "" };
+    });
+    const state = { kind: "muse", sessionId: null, model: null, effort: null };
+    await runMuse(state, "p", {
+      cwd: shortRepo,
+      env: { TMPDIR: turnDir, TEMP: turnDir, TMP: turnDir },
+      role: "worker",
+    });
+    expect(promptFile.startsWith(runsRoot)).toBe(true);
+    expect(promptFile.startsWith(shortRepo)).toBe(false);
+    expect(promptFile.startsWith(repo)).toBe(false);
+    await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
 
 // Usefulness: verifies a read-only Muse turn adds --disable-write, resumes with --session-id, and
 // passes the requested model and reasoning effort.

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { exec } from "../lib/exec.mjs";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { readProp, redactedText } from "../lib/error-message.mjs";
+import { rootPath } from "../lib/root-pins.mjs";
 import {
   assertResumedSession,
   boundedDetail,
@@ -117,10 +119,11 @@ function parseModelList(stdout) {
 }
 
 /**
- * Checks one requested Muse model against muse exec --list-models before its first turn in this
- * run per role. A model already in state.museListedModels is not checked again. A missing model
- * throws a refusedModel error naming the listed models; an unreadable list throws without
- * refusedModel and carries the bounded, redacted Muse reason.
+ * Checks one requested Muse model against muse exec --list-models before a turn that uses it.
+ * A model already in state.museListedModels from a saved result is not checked again; a crash or
+ * interruption before the result is saved can check it again. A missing model throws a refusedModel
+ * error naming the listed models; an unreadable list throws without refusedModel and carries the
+ * bounded, redacted Muse reason.
  */
 async function ensureModelListed(state, options) {
   const model = state.model;
@@ -151,18 +154,96 @@ async function ensureModelListed(state, options) {
   state.museListedModels = [...new Set([...listed, model])];
 }
 
-async function writePromptFile(prompt, options) {
-  const dir = options.env?.TMPDIR ?? tmpdir();
-  const path = join(dir, `${PROMPT_PREFIX}${randomUUID()}.txt`);
-  await writeFile(path, String(prompt), { encoding: "utf8", mode: 0o600, flag: "wx" });
-  return path;
+/**
+ * Canonical path with every existing ancestor resolved by the native realpath, so symlinks and
+ * Windows 8.3 short names match their on-disk spelling. A missing tail stays joined to the resolved
+ * existing ancestor.
+ */
+function canonicalPath(path) {
+  const normalized = resolve(path);
+  let current = normalized;
+  const tail = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(current), ...tail.reverse());
+    } catch (err) {
+      if (err?.code !== "ENOENT" && err?.code !== "ENOTDIR") return normalized;
+    }
+    const parent = dirname(current);
+    if (parent === current) return normalized;
+    tail.push(basename(current));
+    current = parent;
+  }
 }
 
-async function removePromptFile(path) {
+// True when the canonical child is the canonical parent or lies below it; Windows compares
+// without case.
+function isInsideCanonical(parent, child) {
+  const fold = (value) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const rel = relative(fold(canonicalPath(parent)), fold(canonicalPath(child)));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function promptRunsRoot(options) {
+  const override = options.env?.AGENT_LOOP_RUNS_ROOT || process.env.AGENT_LOOP_RUNS_ROOT;
+  return override ? resolve(override) : rootPath("runs");
+}
+
+async function createPromptFile(prompt, options) {
+  const turnDir = options.env?.TMPDIR ?? tmpdir();
+  const workTree = options.cwd;
+  if (!workTree || !isInsideCanonical(workTree, turnDir)) {
+    const path = join(turnDir, `${PROMPT_PREFIX}${randomUUID()}.txt`);
+    await writeFile(path, String(prompt), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    return { path, tempDir: null };
+  }
+
+  const bases = [
+    { path: promptRunsRoot(options), prefix: `${PROMPT_PREFIX}dir-`, create: true },
+    { path: homedir(), prefix: ".agent-loops-muse-", create: false },
+  ];
+  let privateDir = null;
+  let lastError = null;
+  for (const candidate of bases) {
+    if (isInsideCanonical(workTree, candidate.path)) continue;
+    try {
+      if (candidate.create) await mkdir(candidate.path, { recursive: true, mode: 0o700 });
+      privateDir = await mkdtemp(join(candidate.path, candidate.prefix));
+      break;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (privateDir === null) {
+    const reason = lastError === null ? "" : `: ${lastError.message ?? lastError}`;
+    throw new Error(`Muse prompt directory outside the work tree could not be created${reason}`);
+  }
+  const path = join(privateDir, `${PROMPT_PREFIX}${randomUUID()}.txt`);
   try {
-    await rm(path, { force: true });
+    await writeFile(path, String(prompt), { encoding: "utf8", mode: 0o600, flag: "wx" });
   } catch (err) {
-    logWarn(`Muse prompt file not removed: ${path}: ${err?.message ?? err}`);
+    await rm(privateDir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
+  return { path, tempDir: privateDir };
+}
+
+async function removePromptFile(promptFile) {
+  let failure = null;
+  try {
+    await rm(promptFile.path, { force: true });
+  } catch (err) {
+    failure = err;
+  }
+  if (promptFile.tempDir !== null) {
+    try {
+      await rm(promptFile.tempDir, { recursive: true, force: true });
+    } catch (err) {
+      failure ??= err;
+    }
+  }
+  if (failure !== null) {
+    logWarn(`Muse prompt file not removed: ${promptFile.path}: ${failure?.message ?? failure}`);
   }
 }
 
@@ -189,10 +270,11 @@ function failureMessage(err, events, timeout) {
 
 /**
  * Runs one Muse turn. The prompt goes through --prompt-file in the private turn temporary
- * directory and that file is removed on every outcome. Every turn sets the unrestricted permission
- * profile, and a read-only turn adds --disable-write. The requested model is checked against Muse's
- * model list before the first turn of each role, and a passing check is stored on the role state
- * so a later turn or a resumed process skips the check.
+ * directory, or in a private directory under the runs root when the turn directory resolves inside
+ * the work tree, and that file and private directory are removed on every outcome. Every turn sets
+ * the unrestricted permission profile, and a read-only turn adds --disable-write. The requested
+ * model is checked against Muse's model list before a turn, and a passing check is stored on the
+ * role state so a later saved result skips the check.
  */
 export async function runMuse(state, prompt, options = {}) {
   const { readOnly } = options;
@@ -207,8 +289,8 @@ export async function runMuse(state, prompt, options = {}) {
 
   let promptFile = null;
   try {
-    promptFile = await writePromptFile(prompt, options);
-    args.push("--prompt-file", promptFile);
+    promptFile = await createPromptFile(prompt, options);
+    args.push("--prompt-file", promptFile.path);
     const execOptions = { ...turnExecOptions(options, prompt), turnEnd: true };
     delete execOptions.input;
 

@@ -267,12 +267,16 @@ function report(harness, plan) {
  * install leaves the bytes those targets held before, so uninstall must keep
  * owning them.
  */
+function sameInstallPath(left, right) {
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
 function keepPriorRecords(records, targets, priorRecords) {
   for (const target of targets) {
-    if (records.some((record) => record.path === target.path)) {
+    if (records.some((record) => sameInstallPath(record.path, target.path))) {
       continue;
     }
-    const prior = priorRecords?.find((record) => record.path === target.path);
+    const prior = priorRecords?.find((record) => sameInstallPath(record.path, target.path));
     if (prior) {
       records.push(prior);
     }
@@ -336,14 +340,26 @@ async function planHarness(harness, previous, { home, packageRoot, copilotHome, 
     notes: targets.notes,
   };
   for (const file of targets.files) {
-    const prior = previous?.files?.find((record) => record.path === file.path) ?? null;
+    const prior =
+      previous?.files?.find((record) => sameInstallPath(record.path, file.path)) ?? null;
     entry.files.push({ path: file.path, prior, plan: await planFileWrite(file, prior) });
   }
   for (const target of targets.settings) {
-    const prior = previous?.settings?.find((record) => record.path === target.path) ?? null;
+    const prior =
+      previous?.settings?.find((record) => sameInstallPath(record.path, target.path)) ?? null;
     const plan = await planSettingsWrite(target, prior);
     entry.settings.push({ path: target.path, prior, plan });
   }
+  // A previous target that this install does not include, for example after a changed
+  // XDG_CONFIG_HOME or COPILOT_HOME, stays recorded so uninstall still restores or removes it.
+  entry.carry = {
+    files: (previous?.files ?? []).filter(
+      (record) => !entry.files.some(({ path }) => sameInstallPath(path, record.path)),
+    ),
+    settings: (previous?.settings ?? []).filter(
+      (record) => !entry.settings.some(({ path }) => sameInstallPath(path, record.path)),
+    ),
+  };
 
   // No harness installs an entry point without its guard. When a settings
   // target cannot be merged (a conflicting key, or a recorded entry the user
@@ -441,7 +457,11 @@ async function runInstall({
   try {
     for (const entry of plans) {
       active = entry;
-      const record = { files: [], settings: [], dirs: entry.previous?.dirs ?? [] };
+      const record = {
+        files: [...(entry.carry?.files ?? [])],
+        settings: [...(entry.carry?.settings ?? [])],
+        dirs: entry.previous?.dirs ?? [],
+      };
       // Record the harness before its first write. A failure mid-harness then
       // still leaves a manifest record that uninstall can act on.
       if (!dryRun) {
