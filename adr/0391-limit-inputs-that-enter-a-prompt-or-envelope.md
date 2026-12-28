@@ -34,7 +34,7 @@ Several inputs reached a prompt or an envelope with no size limit. An operator c
 
 ## Decision
 
-1. **Operator inputs stop at 65,536 UTF-8 bytes at intake.** Refused fields are `--task`, `--task-file`, `--worker-note`, batch item `task` and `text`, `--task-template`, `batch set-task`, `--focus`, `--focus-file`, and a rendered batch task. The refusal names the field, its byte size, and the limit, and quotes no text. Stored tasks and focus still resume.
+1. **Operator inputs stop at 65,536 UTF-8 bytes at intake.** Refused fields are `--task`, `--task-file`, `--worker-note`, batch item `task` and `text`, `--task-template`, `batch set-task`, `--focus`, `--focus-file`, and a rendered batch task. The refusal names the field, its byte size, and the limit, and quotes no text. A stored role task or audit focus still resumes without a new check. A batch task is rendered and checked again at each launch.
 2. **A rendered batch task over the limit skips only its loop.** The skip runs before any work tree, setup command, or child. The launch releases its claim on the usual skipped path.
 3. **Child text stops at 16,384 UTF-8 bytes at the payload boundary.** The covered payloads are `report` by its JSON, `raw`, and checkpoint `lastReport` by its JSON. Transcript events, `state.lastResult`, role `lastReport`, gate input, and `role finish` keep the full text. Prompt builders stay pure where they were pure, and callers perform file writes.
 4. **The order is fixed.** A payload under the limit stays byte-identical with no new key. Otherwise the full text is redacted by string field before serialization. If the redacted text fits, it is sent whole with no file. Otherwise the full redacted text is written to a file and the excerpt is cut from it.

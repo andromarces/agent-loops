@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -815,5 +815,77 @@ test("a headless result prompt caps an oversized report and raw with excerpt fil
   } finally {
     vi.unstubAllEnvs();
     await removePath(dir);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a context-limit retry grant covers a checkpoint written in that turn.
+test("a context-limit retry carries the excerpt grant for a checkpoint written in that turn", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "runtime-grant-"));
+  const transcript = join(dir, "transcript.json");
+  const report = {
+    conclusion: "big",
+    why: "ok",
+    blockers: "b".repeat(20_000),
+    deferred: "later",
+  };
+  try {
+    const { calls, prompts } = await run({
+      roles: resumedRoles(),
+      continued: true,
+      replies: [fails({ errorKind: "context-limit" }), FINISH],
+      earlierChildReport: report,
+      transcript,
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0].opts).not.toHaveProperty("excerptDir");
+    expect(calls[1].opts.excerptDir).toBe(`${transcript}.excerpts`);
+    expect(prompts[1]).toContain("lastReportExcerpt");
+    const filePath = prompts[1].match(/"path":"([^"]+)"/)?.[1];
+    expect(filePath).toContain(`${transcript}.excerpts`);
+    expect(await readFile(filePath, "utf8")).toContain("b".repeat(20_000));
+  } finally {
+    await removePath(dir);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — private excerpt directories are removed on finish, error, and cancel.
+test("private excerpt directories are removed at the end of every run outcome", async () => {
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  const runsRoot = await mkdtemp(join(tmpdir(), "runtime-excerpts-"));
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  const big = report("big", { blockers: "z".repeat(20_000) });
+  const exists = async () => {
+    try {
+      await stat(join(runsRoot, "excerpts"));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    const finished = await run({ replies: [RUN_WORKER, FINISH], worker: [big] });
+    expect(finished.outcome.exitCode).toBe(0);
+    expect(await exists()).toBe(false);
+    const errored = await run({ replies: [RUN_WORKER, fails({})], worker: [big] });
+    expect(errored.outcome.error).toBeTruthy();
+    expect(await exists()).toBe(false);
+    const controller = new AbortController();
+    const canceled = await run({
+      replies: [
+        RUN_WORKER,
+        () => {
+          controller.abort();
+          return fails({ isCanceled: true })();
+        },
+      ],
+      worker: [big],
+      signal: controller.signal,
+    });
+    expect(canceled.outcome.error).toBeTruthy();
+    expect(await exists()).toBe(false);
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
   }
 });

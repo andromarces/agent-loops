@@ -2272,3 +2272,24 @@ test("copilot redacts a secret that crosses the length cut", async () => {
     vi.unstubAllEnvs();
   }
 });
+
+// Usefulness: acceptance (ADR 0391) — Copilot grants the excerpt directory with --add-dir on read-only turns.
+test("copilot adds the excerpt directory on a read-only turn only", async () => {
+  const reply = [
+    '{"type":"assistant.message","data":{"content":"ok"}}',
+    '{"type":"result","sessionId":"copilot-sess-1","exitCode":0}',
+  ].join("\n");
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: reply, stderr: "" });
+  const readState = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  await runCopilot(readState, "p", { cwd: "/dir", readOnly: true, excerptDir: "/x/y" });
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(args.slice(args.indexOf("--add-dir"), args.indexOf("--add-dir") + 2)).toEqual([
+    "--add-dir",
+    "/x/y",
+  ]);
+
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: reply, stderr: "" });
+  const workerState = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  await runCopilot(workerState, "p", { cwd: "/dir", readOnly: false, excerptDir: "/x/y" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).not.toContain("--add-dir");
+});

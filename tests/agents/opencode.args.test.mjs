@@ -354,3 +354,27 @@ test("opencode rejects an effort without a model and names the model flag", asyn
   ).rejects.toThrow("requires --worker-model");
   expect(exec).not.toHaveBeenCalled();
 });
+
+// Usefulness: acceptance (ADR 0391) — OpenCode grant adds only an external_directory allow rule.
+test("opencode adds an external_directory grant beside the runtime denies", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("ok"), stderr: "" });
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "p", {
+    cwd: "/dir",
+    readOnly: true,
+    noShell: true,
+    excerptDir: "/x/y",
+  });
+  const options = vi.mocked(exec).mock.calls.at(-1)[2];
+  const config = JSON.parse(options.env.OPENCODE_CONFIG_CONTENT);
+  expect(config.agent.plan.permission.bash).toBe("deny");
+  expect(config.agent.plan.permission.edit).toBe("deny");
+  expect(config.agent.plan.permission.external_directory).toEqual({
+    "/x/y/**": "allow",
+  });
+
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("ok"), stderr: "" });
+  const plain = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(plain, "p", { cwd: "/dir" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[2].env).toEqual({ PWD: "/dir" });
+});

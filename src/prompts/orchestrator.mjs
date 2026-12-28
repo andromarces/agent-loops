@@ -13,12 +13,7 @@ import {
   privateRepoFileRule,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
-import {
-  capSharedGitField,
-  excerptDescriptor,
-  planChildRaw,
-  planChildReport,
-} from "../lib/limits.mjs";
+import { capSharedGitField } from "../lib/limits.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
 import { DEFAULT_TIMEOUT } from "../lib/args.mjs";
@@ -1055,7 +1050,7 @@ export function resultPrompt({
   waitCommand = waitChecksCommand({ cwd }),
   workerModelSwitched = false,
   taskIssueChanged = null,
-  excerpts = null,
+  excerpts = {},
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
@@ -1065,22 +1060,10 @@ export function resultPrompt({
   if (carriesField(taskIssueChanged)) fieldRules.push(TASK_ISSUE_CHANGED_RULE);
   const hasReport = result.status === "ok" && "report" in result;
   const hasRaw = result.status === "ok" && (!result.report || result.reportOutsideBlockException);
-  let reportValue = result.report;
-  let rawValue = result.response;
-  let reportExcerpt = excerpts?.report ?? null;
-  let rawExcerpt = excerpts?.raw ?? null;
-  if (excerpts === null && result.status === "ok") {
-    if (hasReport) {
-      const plan = planChildReport({ report: result.report });
-      reportValue = plan.report;
-      if (plan.excerptNeeded) reportExcerpt = excerptDescriptor(plan.fullBytes, null);
-    }
-    if (hasRaw) {
-      const plan = planChildRaw({ text: result.response });
-      rawValue = plan.text;
-      if (plan.excerptNeeded) rawExcerpt = excerptDescriptor(plan.fullBytes, null);
-    }
-  }
+  const reportValue = result.report;
+  const rawValue = result.response;
+  const reportExcerpt = excerpts.report ?? null;
+  const rawExcerpt = excerpts.raw ?? null;
   const payload = capSharedGitField({
     role: result.role,
     status: result.status,

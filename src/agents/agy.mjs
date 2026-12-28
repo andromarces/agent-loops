@@ -59,7 +59,8 @@ export async function runAgy(state, prompt, options = {}) {
     args.push("--mode", "plan");
   }
   if (excerptDir) {
-    // The CLI exposes only a workspace directory grant, limited to the excerpt directory.
+    // The CLI exposes only a workspace directory grant. In plan mode the turn stays read-only.
+    // On a worker turn this grants workspace access to the excerpt directory only.
     args.push("--add-dir", excerptDir);
   }
 

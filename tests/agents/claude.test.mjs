@@ -1679,3 +1679,30 @@ test("claude leaves contextTokens unset when no assistant message names usage", 
 
   expect(state.contextTokens).toBeUndefined();
 });
+
+// Usefulness: acceptance (ADR 0391) — excerpt grant uses Claude's double-slash absolute path.
+test("claude adds a read allow rule for the excerpt directory only", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path", readOnly: false, excerptDir: "/x/y" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//x/y/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const win = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(win, "p", { cwd: "C:\\w", readOnly: false, excerptDir: "C:\\x\\y" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//C:/x/y/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const plain = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(plain, "p", { cwd: "/path", readOnly: false });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).not.toContain("--allowedTools");
+});

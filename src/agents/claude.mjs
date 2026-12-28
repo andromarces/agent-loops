@@ -207,8 +207,9 @@ export async function runClaude(state, prompt, options = {}) {
     args.push("--disallowedTools", deniedTools.join(","));
   }
   if (excerptDir) {
-    // A read-only allow rule for the excerpt directory only; no settings or skills load from it.
-    args.push("--allowedTools", `Read(${excerptDir}/**)`);
+    // Claude Code absolute paths use a double leading slash, including Windows drive paths.
+    const rulePath = excerptDir.replaceAll("\\", "/").replace(/^\/+/, "");
+    args.push("--allowedTools", `Read(//${rulePath}/**)`);
   }
   if (noBrowser) {
     // Claude in Chrome is a dynamic MCP server the CLI loads only with `--chrome`; the live probe

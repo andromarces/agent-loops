@@ -34,9 +34,10 @@ export async function decide({
   holdsPromptReport = false,
   options = {},
 }) {
-  const { cwd, timeout, signal, mode = null, excerptDir = null } = options;
+  const { cwd, timeout, signal, mode = null, getExcerptDir = () => null } = options;
 
   async function executeTurn(turnPrompt, holdsResult, holdsReport) {
+    const excerptDir = getExcerptDir();
     return agent.run(state, turnPrompt, {
       cwd,
       readOnly: true,

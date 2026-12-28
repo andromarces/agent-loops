@@ -1,6 +1,6 @@
 // Input-size limits at the prompt, envelope, and file-payload boundaries (ADR 0391).
 import { mkdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.mjs";
 import { MAX_ENTRIES } from "./evidence/entry-report.mjs";
 import { sha256 } from "./hash.mjs";
@@ -12,7 +12,6 @@ export const MAX_CHILD_BYTES = 16_384;
 export const MAX_LIST_ENTRIES = MAX_ENTRIES;
 
 export const EXCERPT_CUT_MARK = "\n\u2026[excerpt cut]";
-export const NO_EXCERPT_FILE_MESSAGE = "No file holds the full text.";
 
 const REDACTION_MARKER = /\[redacted:[^\]]*\]|\[\*\]/g;
 
@@ -78,44 +77,98 @@ function reportFits(report) {
   return utf8Bytes(JSON.stringify(report));
 }
 
-// Shortens the longest string fields first, keeping blockers and deferred whole while other fields can shrink.
-function excerptReportObject(redacted, limit) {
-  const excerpt = { ...redacted };
-  const keys = Object.keys(excerpt).filter((key) => typeof excerpt[key] === "string");
-  const late = new Set(["blockers", "deferred"]);
-  const stripMark = (value) =>
-    value.endsWith(EXCERPT_CUT_MARK) ? value.slice(0, -EXCERPT_CUT_MARK.length) : value;
-  const minimal = (key) => excerpt[key] === EXCERPT_CUT_MARK;
-  for (let guard = 0; utf8Bytes(JSON.stringify(excerpt)) > limit && guard < 10_000; guard += 1) {
-    const excess = utf8Bytes(JSON.stringify(excerpt)) - limit;
-    let candidates = keys.filter((key) => !late.has(key) && !minimal(key));
-    if (candidates.length === 0) candidates = keys.filter((key) => !minimal(key));
-    if (candidates.length === 0) break;
-    let chosen = candidates[0];
-    for (const key of candidates) {
-      if (utf8Bytes(excerpt[key]) > utf8Bytes(excerpt[chosen])) chosen = key;
-    }
-    const value = stripMark(excerpt[chosen]);
-    const markBytes = utf8Bytes(EXCERPT_CUT_MARK);
-    const currentBytes = utf8Bytes(excerpt[chosen]);
-    const keep = Math.max(0, currentBytes - excess - markBytes);
-    const next =
-      keep === 0
-        ? EXCERPT_CUT_MARK
-        : `${safePrefix(value, Math.min(keep, utf8Bytes(value)))}${EXCERPT_CUT_MARK}`;
-    if (utf8Bytes(next) >= currentBytes) {
-      const shorter = safePrefix(value, Math.max(0, utf8Bytes(value) - 1));
-      excerpt[chosen] = shorter === "" ? EXCERPT_CUT_MARK : `${shorter}${EXCERPT_CUT_MARK}`;
-    } else {
-      excerpt[chosen] = next;
+function jsonEscapedBytes(text) {
+  return Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+}
+
+function prefixByEscapedBytes(text, maxBytes) {
+  if (maxBytes <= 0) return "";
+  const markers = [...text.matchAll(REDACTION_MARKER)].map((match) => [
+    match.index,
+    match.index + match[0].length,
+  ]);
+  let bytes = 0;
+  let end = 0;
+  for (const char of text) {
+    const size = jsonEscapedBytes(char);
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    end += char.length;
+  }
+  for (const [start, finish] of markers) {
+    if (end > start && end < finish) {
+      end = start;
+      break;
     }
   }
-  return excerpt;
+  return text.slice(0, end);
+}
+
+function cutToEscapedCap(value, cap, markBytes) {
+  if (jsonEscapedBytes(value) <= cap) return value;
+  if (cap <= markBytes) return EXCERPT_CUT_MARK;
+  return `${prefixByEscapedBytes(value, cap - markBytes)}${EXCERPT_CUT_MARK}`;
+}
+
+function cappedReport(redacted, keys, cap) {
+  const markBytes = jsonEscapedBytes(EXCERPT_CUT_MARK);
+  const candidate = { ...redacted };
+  for (const key of keys) {
+    if (typeof candidate[key] === "string") {
+      candidate[key] = cutToEscapedCap(redacted[key], cap, markBytes);
+    }
+  }
+  return candidate;
+}
+
+// The largest JSON-escaped per-field cap at which the report fits, or null when none fits.
+function bestEscapedCap(redacted, keys, limit) {
+  if (keys.length === 0) return null;
+  const markBytes = jsonEscapedBytes(EXCERPT_CUT_MARK);
+  const maxCap = Math.max(markBytes, ...keys.map((key) => jsonEscapedBytes(redacted[key])));
+  const atMin = cappedReport(redacted, keys, markBytes);
+  if (utf8Bytes(JSON.stringify(atMin)) > limit) return null;
+  let low = markBytes;
+  let high = maxCap;
+  let best = atMin;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = cappedReport(redacted, keys, mid);
+    if (utf8Bytes(JSON.stringify(candidate)) <= limit) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best;
+}
+
+// Every early field gets one shared JSON-escaped cap. Blockers and deferred join only when no cap
+// of the other fields fits.
+function excerptReportObject(redacted, limit) {
+  const keys = Object.keys(redacted).filter((key) => typeof redacted[key] === "string");
+  const early = keys.filter((key) => key !== "blockers" && key !== "deferred");
+  if (early.length > 0) {
+    const first = bestEscapedCap(redacted, early, limit);
+    if (first !== null) return first;
+  }
+  const all = bestEscapedCap(redacted, keys, limit);
+  if (all !== null) return all;
+  const fallback = { ...redacted };
+  for (const key of keys) fallback[key] = EXCERPT_CUT_MARK;
+  return fallback;
 }
 
 /** Builds the conditional excerpt descriptor beside a payload text. */
-export function excerptDescriptor(bytes, path) {
-  return path === null ? { bytes, path: null, message: NO_EXCERPT_FILE_MESSAGE } : { bytes, path };
+export function excerptDescriptor(bytes, path, kind = "text") {
+  return path === null
+    ? { bytes, path: null, note: `${kind} is an excerpt. No file holds the full redacted text.` }
+    : {
+        bytes,
+        path,
+        note: `${kind} is an excerpt. The file at path holds the full redacted text.`,
+      };
 }
 
 /** Pure report limiter. Returns the full redacted JSON text only when an excerpt is needed. */
@@ -177,7 +230,7 @@ export async function limitChildReport({
   const written = writeExcerpt ? await writeExcerpt(kind, plan.fullText) : null;
   return {
     report: plan.report,
-    excerpt: excerptDescriptor(plan.fullBytes, written?.path ?? null),
+    excerpt: excerptDescriptor(plan.fullBytes, written?.path ?? null, kind),
   };
 }
 
@@ -197,7 +250,7 @@ export async function limitChildRaw({
   const written = writeExcerpt ? await writeExcerpt(kind, plan.fullText) : null;
   return {
     text: plan.text,
-    excerpt: excerptDescriptor(plan.fullBytes, written?.path ?? null),
+    excerpt: excerptDescriptor(plan.fullBytes, written?.path ?? null, kind),
   };
 }
 
@@ -295,7 +348,8 @@ export async function directoryHasEntries(dir) {
  * A failed write warns and returns null without failing the run.
  */
 export async function writeExcerptFile({ dir, role, kind, text }) {
-  const file = join(dir, `${role}-${kind}-${sha256(text)}.txt`);
+  const absDir = resolve(dir);
+  const file = join(absDir, `${role}-${kind}-${sha256(text).slice(0, 16)}.txt`);
   try {
     let existing = null;
     try {
@@ -304,7 +358,7 @@ export async function writeExcerptFile({ dir, role, kind, text }) {
       existing = null;
     }
     if (existing === text) return { path: file };
-    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await mkdir(absDir, { recursive: true, mode: 0o700 });
     await writeFileAtomic(file, text, { mode: 0o600 });
     return { path: file };
   } catch (err) {

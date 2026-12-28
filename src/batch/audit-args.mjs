@@ -181,7 +181,7 @@ export function parseAuditArgs(argv) {
  * Throws a usage error for a read failure or a blank focus, before any state write.
  * @param {{ focus?: string|null, focusFile?: string|null }} options parsed options
  */
-export async function resolveFocus(options) {
+async function resolveFocus(options) {
   if ((options.focus ?? null) !== null && (options.focusFile ?? null) !== null) {
     throw usage("--focus and --focus-file cannot be combined.");
   }

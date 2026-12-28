@@ -1089,8 +1089,7 @@ async function differingLocalFiles(state, cwd, signal) {
 }
 
 /**
- * Redacts and sorts the side-aware entries. `cap` limits the count like the other path fields;
- * null keeps every entry, for the init where an `unknown` entry appears once only.
+ * Redacts and sorts the side-aware entries, then caps them with `unknown` entries first.
  */
 function reportedLocalFileChanges(changes) {
   const reported = changes

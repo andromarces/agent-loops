@@ -401,7 +401,7 @@ export function checkpointBlock(checkpoint, trigger = null) {
   if (checkpoint === null || checkpoint === undefined) return "";
   const cause = CHECKPOINT_CAUSES[trigger] ?? "The previous session reached its context limit.";
   const contents =
-    checkpoint !== null && typeof checkpoint === "object" && "lastReport" in checkpoint
+    typeof checkpoint === "object" && "lastReport" in checkpoint
       ? "Its last report, step counts, and work tree state are below."
       : "Its step counts and work tree state are below.";
   return `Context checkpoint, supplied by the runtime:

@@ -507,3 +507,18 @@ test("agy leaves contextTokens unset from result usage", async () => {
 
   expect(state.contextTokens).toBeUndefined();
 });
+
+// Usefulness: acceptance (ADR 0391) — agy grants the excerpt directory with --add-dir.
+test("agy adds the excerpt directory to its workspace", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ conversation_id: "conv-1", response: "ok" }),
+    stderr: "",
+  });
+  const state = { kind: "agy", sessionId: null, model: null, effort: null };
+  await runAgy(state, "p", { cwd: "/dir", readOnly: false, excerptDir: "/x/y" });
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(args.slice(args.indexOf("--add-dir"), args.indexOf("--add-dir") + 2)).toEqual([
+    "--add-dir",
+    "/x/y",
+  ]);
+});

@@ -408,7 +408,7 @@ export function createLoopLauncher({
       await skipLoop(issue, {
         skipReason: "task-too-large",
         reason: `The rendered batch task is ${taskBytes} UTF-8 bytes, over the ${MAX_OPERATOR_BYTES}-byte limit.`,
-        extra: { workTree: null, remainingSteps: loop.remainingSteps },
+        extra: { remainingSteps: loop.remainingSteps },
       });
       return null;
     }

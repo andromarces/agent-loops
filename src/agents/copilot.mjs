@@ -276,9 +276,10 @@ export async function runCopilot(state, prompt, options = {}) {
   if (excludedTools.length > 0) {
     args.push("--excluded-tools", ...excludedTools);
   }
-  if (excerptDir) {
-    // Allow reads under the excerpt directory only; deny rules still win.
-    args.push("--allow-tool", `read(${excerptDir}/**)`);
+  if (excerptDir && readOnly) {
+    // Copilot read(<path>) does not pass file path verification outside the work tree.
+    // --add-dir grants the private excerpt directory only; a worker turn already has --allow-all.
+    args.push("--add-dir", excerptDir);
   }
 
   if (state.model) {

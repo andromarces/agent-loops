@@ -269,3 +269,69 @@ test("sharedGitChanged payload cap keeps priority keys and count only when cut",
   expect(capped.sharedGitChanged.slice(0, 2)).toEqual(["core.worktree", "user.name"]);
   expect(capped.sharedGitChangedCount).toBe(22);
 });
+
+// Usefulness: acceptance (ADR 0391) — quote-heavy report keeps a useful head at a shared cap.
+test("report excerpt keeps a useful head for quote-heavy fields", async () => {
+  const dir = await tempDir();
+  const report = {
+    conclusion: "done",
+    why: `"`.repeat(17_000),
+    blockers: "none",
+    checks: "ran",
+    notes: "n",
+    deferred: "later",
+  };
+  const result = await limitChildReport({
+    report,
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
+  });
+  expect(Buffer.byteLength(JSON.stringify(result.report), "utf8")).toBeLessThanOrEqual(
+    MAX_CHILD_BYTES,
+  );
+  expect(result.report.why.endsWith(EXCERPT_CUT_MARK)).toBe(true);
+  expect(result.report.why.length).toBeGreaterThan(1000);
+  expect(result.report.why).toContain('"');
+});
+
+// Usefulness: acceptance (ADR 0391) — the shared cap cuts both long fields and keeps heads.
+test("report excerpt shrinks the longest fields together and keeps both heads", async () => {
+  const dir = await tempDir();
+  const conclusion = "c".repeat(20_000);
+  const checks = "k".repeat(19_000);
+  const report = {
+    conclusion,
+    why: "ok",
+    blockers: "none",
+    checks,
+    notes: "n",
+    deferred: "later",
+  };
+  const result = await limitChildReport({
+    report,
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
+  });
+  expect(Buffer.byteLength(JSON.stringify(result.report), "utf8")).toBeLessThanOrEqual(
+    MAX_CHILD_BYTES,
+  );
+  expect(result.report.conclusion).toContain("c".repeat(1000));
+  expect(result.report.conclusion.endsWith(EXCERPT_CUT_MARK)).toBe(true);
+  expect(result.report.checks).toContain("k".repeat(1000));
+  expect(result.report.checks.endsWith(EXCERPT_CUT_MARK)).toBe(true);
+  expect(result.report.blockers).toBe("none");
+});
+
+// Usefulness: acceptance (ADR 0391) — the excerpt descriptor states the text is an excerpt.
+test("excerpt descriptors state the excerpt and the file state", async () => {
+  const text = "x".repeat(MAX_CHILD_BYTES + 100);
+  const withFile = await limitChildRaw({ text, writeExcerpt: null });
+  expect(withFile.excerpt.note).toBe("raw is an excerpt. No file holds the full redacted text.");
+  const dir = await tempDir();
+  const saved = await limitChildRaw({
+    text,
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
+  });
+  expect(saved.excerpt.note).toBe(
+    "raw is an excerpt. The file at path holds the full redacted text.",
+  );
+  expect(saved.excerpt.path.split(/[\\/]/).at(-1)).toMatch(/^worker-raw-[0-9a-f]{16}\.txt$/);
+});
