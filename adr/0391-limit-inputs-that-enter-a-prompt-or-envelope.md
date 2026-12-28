@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0262: Send one copy of each child report in the headless result prompt](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md). Decision 3 keeps `raw` whole with no bound. Over 16,384 bytes, `raw` is redacted, excerpted, and written to a file, with a `rawExcerpt` field beside it. Every other decision stays in force.
+This ADR partially supersedes [ADR 0262: Send one copy of each child report in the headless result prompt](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md). Decision 3 keeps `raw` whole with no bound. Over 16,384 bytes, `raw` is redacted. A redacted text over 16,384 bytes is cut and written to a file, with a `rawExcerpt` field beside it. Every other decision stays in force.
 
 This ADR partially supersedes [ADR 0261: Bound audit consolidation prompts and trim audit reviewer rules](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md). Decision 8 keeps the full focus in the audit reviewer prompt and accepts a 66,000-byte focus file. Operator input now stops at 65,536 UTF-8 bytes before any turn. The limit applies to the trimmed focus that enters the prompt. Every other decision stays in force.
 
@@ -16,7 +16,7 @@ This ADR partially supersedes [ADR 0018: Copy untracked local files into a linke
 
 This ADR partially supersedes [ADR 0074: Report the side that changed in localFilesDiffer](0074-report-the-side-that-changed-in-local-files-differ.md). Decision 4 caps later dispatches at 20 entries with no count. Every dispatch now caps the list and adds `localFilesDifferCount` when cut. Every other decision stays in force.
 
-This ADR partially supersedes [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). Decision 10 puts the whole response in the result prompt and each envelope. Over 16,384 bytes, a report or `raw` is excerpted and filed, with an excerpt field beside it. The state and transcript keep the full text. Every other decision stays in force.
+This ADR partially supersedes [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). Decision 10 puts the whole response in the result prompt and each envelope. Over 16,384 bytes, a report or `raw` is redacted. A redacted payload over 16,384 bytes is excerpted and filed, with an excerpt field beside it. The state and transcript keep the full text. Every other decision stays in force.
 
 This ADR partially supersedes [ADR 0202: Report file overlap between concurrent interactive role runs](0202-report-file-overlap-between-concurrent-interactive-role-runs.md). Decision 6 reports each group as `{cwds, paths}` with no cap. A group now carries at most 20 paths and `pathsCount` when cut. The batch overlap report stays unchanged. Every other decision stays in force.
 
@@ -40,7 +40,7 @@ Saved runs stayed small. This change prevents a fault that has not occurred yet.
 2. **A rendered batch task over the limit fails only its loop.** The check runs in `launchStart`, before the attempt record and the child. The failed loop keeps its recorded work tree and remaining steps. It records a no-attempt report with the reason, and it releases its claim. The batch exits nonzero for that failed loop. A batch task over 8,192 bytes uses a private task file and `--task-file`, while shorter tasks keep `--task`.
 3. **Refused operators keep exact boundaries.** A batch item `task` or `text` at 65,537 bytes refuses at intake. A batch item `task` at 65,536 bytes starts through a real start path. A batch item `text` at 65,536 bytes is accepted at intake. The largest item text that renders a 65,536-byte task starts, and delivery text counts toward that size. A rendered task at 65,536 bytes starts, one at 65,537 bytes fails its loop, and the appended ADR rule counts toward the size.
 4. **Child payload measures.** A `report` and checkpoint `lastReport` use escaped rendered JSON bytes. The escape replaces U+0085, U+2028, and U+2029 with six ASCII bytes. The checkpoint block sends raw JSON, which is never larger than the escaped measure. A `raw` text uses its UTF-8 text bytes. A payload at or under 16,384 bytes stays byte-identical with no new key.
-5. **The order is fixed.** Otherwise the full text is redacted by string field before serialization. If the redacted text fits, it is sent whole with no file. Otherwise the full redacted text is written to a file and the excerpt is cut from it.
+5. **The order is fixed.** Otherwise the full text is redacted by string field before serialization. If the redacted text fits, it is sent whole with no file. Otherwise the excerpt is cut from the redacted text and the full redacted text is written to a file.
 6. **Cuts are safe.** A cut never splits a redaction marker, a UTF-8 character, or a surrogate pair. The escaped measure replaces one code point with six ASCII bytes, so a cut stays on a character and marker boundary. The excerpt plus its cut mark fits 16,384 bytes. A report excerpt keeps every key and stays valid per field. `verdict` is never changed.
 7. **Report shortening uses one shared cap.** A JSON-escaped per-field cap applies to the longest fields first. `blockers` and `deferred` stay whole while other fields can fit. The same cap applies to `blockers` and `deferred` only when the other fields cannot free enough space.
 8. **One conditional field states the excerpt.** `reportExcerpt`, `rawExcerpt`, or `lastReportExcerpt` sits beside the text. Its note states that the text is an excerpt. It holds the full redacted byte size and the file path. A failed write warns, sets the path to null, and states that no file holds the full text.
@@ -73,6 +73,7 @@ Saved runs stayed small. This change prevents a fault that has not occurred yet.
 - Recovery sends a pending report once instead of twice.
 - Each capped list reports its total when entries are cut.
 - A short mutation path list leaves records byte-identical.
+- A stop or set-task control file written after the last control read is not honored.
 
 ## Alternatives
 

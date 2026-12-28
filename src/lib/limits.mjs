@@ -222,8 +222,8 @@ export function planChildRaw({ text, limit = MAX_CHILD_BYTES }) {
 
 /**
  * Limits a report object at the payload boundary. A report under the limit is returned unchanged.
- * Over the limit it is redacted by string field, then sent whole when that fits. Otherwise the full
- * redacted JSON goes to the excerpt writer and the report becomes a valid excerpt object.
+ * Over the limit it is redacted by string field, then sent whole when that fits. Otherwise the
+ * report becomes a valid excerpt object, then the full redacted JSON goes to the excerpt writer.
  * @param {{ report: object | null, limit?: number, writeExcerpt?: (kind: string, text: string) => Promise<{ path: string } | null>, kind?: string }} options
  */
 export async function limitChildReport({
@@ -243,8 +243,8 @@ export async function limitChildReport({
 
 /**
  * Limits raw child text at the payload boundary. Text under the limit is returned unchanged.
- * Over the limit it is redacted, sent whole when that fits, else cut after the full redacted text
- * goes to the excerpt writer.
+ * Over the limit it is redacted, sent whole when that fits, else cut from the redacted text.
+ * Then the full redacted text goes to the excerpt writer.
  */
 export async function limitChildRaw({
   text,

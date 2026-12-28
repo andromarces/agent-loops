@@ -1300,7 +1300,8 @@ async function addWorkTreePr(result, { cwd, gh, signal }) {
 }
 
 // Builds the envelope for one dispatched turn. When the closing block does not
-// parse, `raw` carries the whole response. A bounded tail can drop the head of a
+// parse, `raw` carries the response. When redaction still leaves it over the limit, `raw` carries
+// an excerpt and `rawExcerpt` holds the file path and size. A bounded tail can drop the head of a
 // long block, and with it the text the report was meant to preserve.
 async function dispatchPayload(roleName, result, { writeExcerpt = null, capLists = true } = {}) {
   if (result.status !== "ok") {
@@ -1341,11 +1342,11 @@ async function dispatchPayload(roleName, result, { writeExcerpt = null, capLists
     report,
     ...(limitedReport.excerpt === null ? {} : { reportExcerpt: limitedReport.excerpt }),
     // The required labels that a null report lacks. It names the labels only, never the response
-    // text, which stays in `raw`.
+    // text, which stays in `raw` as text or excerpt.
     ...(result.reportMissingLabels?.length > 0
       ? { reportMissingLabels: result.reportMissingLabels }
       : {}),
-    // The unknown keys that refused a null report, by key name only; the response stays in `raw`.
+    // The unknown keys that refused a null report, by key name only; the response stays in `raw` as text or excerpt.
     ...(result.reportUnknownKeys?.length > 0
       ? { reportUnknownKeys: result.reportUnknownKeys }
       : {}),

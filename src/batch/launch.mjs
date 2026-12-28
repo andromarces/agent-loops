@@ -563,6 +563,8 @@ export function createLoopLauncher({
     const currentLoop = loops.get(issue) ?? loop;
     const taskBytes = typeof currentLoop.task === "string" ? utf8Bytes(currentLoop.task) : 0;
     if (taskBytes > MAX_OPERATOR_BYTES) {
+      // known-limit: a stop or set-task control file arriving after the last processControlRequests is not honored.
+      if (isStopped()) return;
       const reason = `The rendered batch task is ${taskBytes} UTF-8 bytes, over the ${MAX_OPERATOR_BYTES}-byte limit.`;
       await changeLoop(
         issue,
@@ -806,7 +808,7 @@ export function createLoopLauncher({
         { skipReport: true, preserveStopped: patch.status !== "stopped" },
       );
     // Write a long task before the last cancel and control checks and held-session handling.
-    // A failed write waits for those checks before it records the outcome.
+    // A failed write waits for them before it records the outcome.
     let taskFile = null;
     let taskFileError = null;
     if (typeof loop.task === "string" && utf8Bytes(loop.task) > TASK_ARGUMENT_FILE_BYTES) {
@@ -829,6 +831,7 @@ export function createLoopLauncher({
       return false;
     }
     if (taskFileError !== null) {
+      if (isStopped()) return false;
       await writeFormer({ status: "failed", reason: `task-file-failed: ${taskFileError}` });
       if (loops.get(issue)?.status === "stopped") return false;
       logError(`issue ${issue}: failed (task-file-failed: ${taskFileError})`);

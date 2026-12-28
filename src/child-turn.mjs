@@ -1086,7 +1086,7 @@ export async function runChild(options) {
       ...(report === null ? { reportRepairOutcome: "not-run" } : {}),
       // The field holds label names only, never response text.
       ...(outsideBlockLabels.length > 0 ? { reportOutsideBlockLabels: outsideBlockLabels } : {}),
-      // The worker outside-block exception sends the full response as `raw`.
+      // The worker outside-block exception sends the response as `raw`, or an excerpt when still over the limit.
       ...(outsideBlock.exception ? { reportOutsideBlockException: true } : {}),
       // The field holds label names only, never task or response text.
       ...(copiedTaskLabels.length > 0 ? { reportCopiedTaskLabels: copiedTaskLabels } : {}),

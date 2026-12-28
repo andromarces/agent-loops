@@ -1068,11 +1068,11 @@ export function resultPrompt({
     role: result.role,
     status: result.status,
     ...(result.status === "ok" ? {} : { error: result.error }),
-    // Both envelopes carry the parsed report. The headless parent keys the closing-block-only
-    // turn on `report: null` instead of the response text (issue #2156).
+    // Both envelopes carry the report, or its excerpt over the limit. The headless parent keys
+    // the closing-block-only turn on `report: null` instead of the response text (issue #2156).
     ...(hasReport ? { report: reportValue } : {}),
     ...(reportExcerpt === null ? {} : { reportExcerpt }),
-    // A null report or worker outside-block exception sends the response once as `raw` (issue #2332).
+    // A null report or worker outside-block exception sends the response once as `raw`, or an excerpt when still over the limit (issue #2332).
     ...(hasRaw ? { raw: rawValue } : {}),
     ...(rawExcerpt === null ? {} : { rawExcerpt }),
     // A reviewer result carries the verdict from the validated record or the response line.

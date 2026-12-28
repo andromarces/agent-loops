@@ -31,6 +31,20 @@ import {
   waitPrepared,
 } from "./supervisor-helpers.mjs";
 
+// Lets one case cancel during the final readLoop of flushControl.
+const flushReadHook = vi.hoisted(() => ({ current: null }));
+vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    readLoop: async (...args) => {
+      const result = await actual.readLoop(...args);
+      await flushReadHook.current?.(...args);
+      return result;
+    },
+  };
+});
+
 /** The complete arguments of a fresh default launch of an issue loop with these stored paths. */
 function defaultArgs(loop, task) {
   return [
@@ -1293,6 +1307,130 @@ test("a set-task during a failed task-file write starts the new short task", asy
     expect(await childTask(child.calls[0])).toBe(newTask);
     expect(child.calls[0].args).not.toContain("--task-file");
   } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a cancel during the task-too-large check leaves the loop resumable.
+test("a cancel during the control read leaves an oversized task resumable", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    taskTemplate: `${"x".repeat(65_528)}{branch}`,
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const controller = new AbortController();
+  let armed = false;
+  flushReadHook.current = async () => {
+    if (!armed) return;
+    armed = false;
+    flushReadHook.current = null;
+    controller.abort();
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-oversized`);
+          await mkdir(path, { recursive: true });
+          armed = true;
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    flushReadHook.current = null;
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("queued");
+    expect(stored.reason ?? "").not.toContain("task-too-large");
+
+    const resumed = childDouble();
+    const { summary: resumedSummary } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(resumed.calls).toHaveLength(0);
+    expect(resumedSummary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "task-too-large",
+    });
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("task-too-large");
+  } finally {
+    flushReadHook.current = null;
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a cancel during the control read leaves a failed write resumable.
+test("a cancel during the control read leaves a failed task-file write resumable", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "t".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const controller = new AbortController();
+  let armed = false;
+  flushReadHook.current = async () => {
+    if (!armed) return;
+    armed = false;
+    flushReadHook.current = null;
+    controller.abort();
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        writeTaskFile: async () => {
+          armed = true;
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-failed-write`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    flushReadHook.current = null;
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("queued");
+    expect(stored.reason ?? "").not.toContain("task-file-failed");
+
+    const resumed = childDouble();
+    const { exitCode: resumedExit } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(resumedExit).toBe(0);
+    expect(resumed.calls).toHaveLength(1);
+    expect(resumed.calls[0].args).toContain("--task-file");
+  } finally {
+    flushReadHook.current = null;
     await cleanupRepo(repo);
   }
 });
