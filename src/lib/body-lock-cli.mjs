@@ -781,14 +781,12 @@ export async function readSharedBodyToFile({
 }
 
 /**
- * Replaces a body under the lock by reading live, checking the first body, printing diff, writing, and reading back.
- * It writes nothing and exits 1 when the live body differs.
- * It exits 0 after a write whose read-back equals the edited body.
- * It exits 0 without writing when the live body and edited body both equal the first body.
- *
- * A failed, empty, or unparseable read-back exits 1, restores nothing, and no log line holds body text.
- * A valid different read-back exits 1 and writes nothing when it equals the first body.
- * When CRLF and final line breaks normalize equal, it writes the first body back, and otherwise it restores nothing.
+ * Replaces one issue or pull request body with `edited` under the caller's body lock.
+ * Writes `edited` only when the live body equals `first`, and prints the changed lines before that write.
+ * `ok` is true when the read-back equals `edited`, or with no write when all three bodies are equal.
+ * A failed, empty, or unparseable read-back restores nothing.
+ * A read-back that equals `edited` apart from CRLF and final line breaks attempts to send `first` back unless it already equals `first` or is canceled.
+ * Every other read-back that differs restores nothing.
  * @returns {Promise<{ ok: boolean, restored?: boolean, canceled?: boolean }>}
  */
 export async function replaceSharedBody({
