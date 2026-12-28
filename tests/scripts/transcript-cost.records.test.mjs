@@ -597,6 +597,8 @@ describe("a change that a rewrite dropped", () => {
     const built = report([file(third(), "b")]);
     expect(knownInput(built.consumption.loops.byModel)).toBe(15);
     expect(built.coverage.missingBaselines).toBe(1);
+    // Nothing proves whether that turn replaced the session.
+    expect(built.context.replacements.modelOrCliChange).toMatchObject({ partial: true });
   });
 
   // Requirement "a new recorded session identity still gives the boundary", and an equal one

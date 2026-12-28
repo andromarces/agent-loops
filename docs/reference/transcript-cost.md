@@ -296,6 +296,7 @@ A turn that wrote the cache in a run with no recorded compaction is unknown in `
 A rewrite drops the change records of earlier runs. After a possible change with no record, the script compares session ids.
 A file names one id for each role: that of the last call of its last run.
 A new id starts a new session, an equal id continues it, and without both ids the baseline is unknown.
+The count of model or CLI replacements is then partial.
 
 ## Experiment log
 

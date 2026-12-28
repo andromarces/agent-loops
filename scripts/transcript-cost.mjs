@@ -1244,6 +1244,8 @@ function normalizeLoop(loop, timeline) {
     );
     const known = Boolean(state.identity && invocation.identity);
     let replaced = null;
+    // True when nothing proves whether this call replaced the session.
+    let unproven = false;
     if (holeRoles.delete(role)) {
       // A recorded change starts a new session. Else the absent predecessor holds the baseline.
       Object.assign(state, newSession(Boolean(changed)));
@@ -1253,6 +1255,7 @@ function normalizeLoop(loop, timeline) {
     } else if (doubted && !changed && !(known && state.identity === invocation.identity)) {
       // A new session id proves the change. Without one, nothing proves the baseline.
       if (known) replaced = "modelOrCliChange";
+      unproven = !known;
       Object.assign(state, known ? newSession(true) : NO_BASELINE);
     } else if (state.contextLimit) {
       replaced = "contextLimit";
@@ -1278,6 +1281,7 @@ function normalizeLoop(loop, timeline) {
     Object.assign(invocation, {
       session: state.session,
       replaced,
+      unproven,
       missingBaseline: normalized.missingBaseline === true,
       reset: normalized.reset === true,
       covers: normalized.covers ?? 1,
@@ -2217,7 +2221,11 @@ export function buildReport({ sources, log, badLines = [] }) {
       roles: contextByRole(invocations, omitted),
       replacements: {
         counterBreak: replaced("counterBreak"),
-        modelOrCliChange: replaced("modelOrCliChange"),
+        modelOrCliChange: tally(
+          invocations.map((item) =>
+            item.unproven ? null : Number(item.replaced === "modelOrCliChange"),
+          ),
+        ),
         contextLimit: tally(
           invocations.map((item) =>
             item.limitSignal ? Number(item.replaced === "contextLimit") : null,
