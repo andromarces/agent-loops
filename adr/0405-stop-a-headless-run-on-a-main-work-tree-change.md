@@ -10,9 +10,7 @@ This ADR partially supersedes [ADR 0246: Resume a batch loop that a main work tr
 
 - Decision 1's definition of an aborted attempt. A runtime stop counts too, whatever exit followed its record.
 - Decision 3's `failed` result for an interrupted loop with a pending stop.
-- Decision 7. The headless prompt holds no stop rule, and the interactive parent keeps its own.
-
-This ADR partially supersedes [ADR 0257: Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md). The replaced part is the `mainWorkTreeChanged` entry in the field list of decision 1. The rest stays in force.
+- Decision 7. The headless prompt holds no stop rule, and the interactive parent keeps its own. Its rule to leave the change to the user stays.
 
 ## Date
 
@@ -60,7 +58,6 @@ Andro Marces
 - [Issue #2761: Enforce the main work tree stop in the runtime of a batch loop](https://github.com/andromarces/agent-loops/issues/2761)
 - [PR #2768: Enforce the main work tree stop in the headless runtime](https://github.com/andromarces/agent-loops/pull/2768)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
-- [ADR 0257: Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md)
 - [ADR 0282: Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md)
 - Code:
   - Stop and record: `runLoop` in `src/runtime.mjs`

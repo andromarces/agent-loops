@@ -2215,7 +2215,8 @@ test.each(["a resumed", "a new"])(
       expect(resumed.prompt).toContain('"conclusion":"worker ok"');
       expect(resumed.prompt).toContain('"mainWorkTreeChanged":["a.txt"]');
       expect(resumed.prompt).toContain('"stepsRemaining":3');
-      expect(resumed.prompt).not.toContain("leave the main work tree change to the user");
+      expect(resumed.prompt).toContain("leave the main work tree change to the user.");
+      expect(resumed.prompt).not.toContain("For mainWorkTreeChanged, stop the run");
       expect(second.seen.claude).toHaveLength(1);
       expect(second.exitCode).toBe(1);
       expect(mainWorkTreeChangedFromData(second.data, 1)).toEqual(["b.txt"]);

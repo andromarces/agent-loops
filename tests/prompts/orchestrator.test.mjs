@@ -3744,6 +3744,11 @@ test("conditional field rules render only in a result prompt that carries the fi
       /A worker envelope carries sharedGitChanged for shared Git state changed outside the work tree/,
     ],
     [
+      "mainWorkTreeChanged",
+      ["file.txt"],
+      /For mainWorkTreeChanged, leave the main work tree change to the user/,
+    ],
+    [
       "mainWorkTreeFastForward",
       { before: "aaa", after: "bbb" },
       /report mainWorkTreeFastForward under open in the finish summary with no stop/,

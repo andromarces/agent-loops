@@ -113,17 +113,8 @@ function expectNoNamedBranchTarget(text) {
   }
 }
 
-// The main work tree rules that only the interactive parent acts on, because the headless runtime
-// ends the run itself (ADR 0405).
+// The stop rule of the interactive parent. The headless runtime ends the run itself (ADR 0405).
 const INTERACTIVE_PARENT_RULES = [
-  // Issue #1448: the field reports a main work tree change by path. It states its read limits, and
-  // the parent stops the run and leaves the change to the user.
-  (text) => expectRule(text, /mainWorkTreeChanged/, /linked run/i),
-  (text) =>
-    expectRule(text, /mainWorkTreeChanged/, /dirty/i, /untracked/i, /committed/i, /content/i),
-  (text) => expectRule(text, /mainWorkTreeChanged/, /failed or canceled/i),
-  (text) => expectRule(text, /mainWorkTreeChanged/, /deadline/i, /proves nothing/i),
-  (text) => expectRule(text, /mainWorkTreeChanged/, /change observed between two reads/i),
   (text) => expectRule(text, /mainWorkTreeChanged/, /stop the run/i, /user/i),
 ];
 
@@ -159,6 +150,15 @@ const SHARED_PARENT_RULES = [
       /dispatch (?:a|the) worker/i,
       /not (?:a|the) reviewer/i,
     ),
+  // Issue #1448: the field reports a main work tree change by path. It states its read limits, and
+  // the parent leaves the change to the user.
+  (text) => expectRule(text, /mainWorkTreeChanged/, /linked run/i),
+  (text) =>
+    expectRule(text, /mainWorkTreeChanged/, /dirty/i, /untracked/i, /committed/i, /content/i),
+  (text) => expectRule(text, /mainWorkTreeChanged/, /failed or canceled/i),
+  (text) => expectRule(text, /mainWorkTreeChanged/, /deadline/i, /proves nothing/i),
+  (text) => expectRule(text, /mainWorkTreeChanged/, /change observed between two reads/i),
+  (text) => expectRule(text, /mainWorkTreeChanged/, /leave/i, /user/i),
   // Issue #1556: an edit that the turn restores is reported by path under open, and an absent field
   // from a failed watch proves nothing.
   (text) => expectRule(text, /mainWorkTreeChangedInTurn/, /restores? before it ends/i),
@@ -2889,6 +2889,12 @@ const MOVED_SHARED_SENTENCES = [
   ],
   [
     "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A worker envelope carries mainWorkTreeChanged only when the turn changed the main work tree of a linked run",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
     "mainWorkTreeChangedInTurn",
     "An edit that the turn restores before it ends appears as mainWorkTreeChangedInTurn",
     "mainWorkTreeChangedInTurn",
@@ -2998,6 +3004,18 @@ const MOVED_SHARED_SENTENCES = [
   [
     "runtime-advisory-fields.md",
     "mainWorkTreeChanged",
+    "The mainWorkTreeChanged field names dirty, untracked, unignored, and committed paths relative to that work tree, at most 20, and never content.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A failed or canceled worker turn carries mainWorkTreeChanged too, and a turn that changed none carries no field.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
     "An absent path does not prove that no in-window edit happened.",
     "mainWorkTreeChanged",
   ],
@@ -3005,6 +3023,12 @@ const MOVED_SHARED_SENTENCES = [
     "runtime-advisory-fields.md",
     "mainWorkTreeChanged",
     "A file created and removed before an in-window read sees it stays unseen.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "The mainWorkTreeChanged field reports a change observed between two reads, and the user or another process can cause it.",
     "mainWorkTreeChanged",
   ],
   [
