@@ -88,7 +88,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0107 — [Report a restored main work tree edit that preserves the modification time](0107-report-a-restored-main-work-tree-edit-that-preserves-the-modification-time.md) — partially-superseded by 0116
 - 0108 — [Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md) — partially-superseded by 0175, 0225, 0389
 - 0109 — [Coordinate reviewer audits and consolidated issue creation](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) — partially-superseded by 0118, 0119, 0120, 0261
-- 0110 — [Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md) — partially-superseded by 0117, 0127, 0161, 0178, 0246, 0288, 0370
+- 0110 — [Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md) — partially-superseded by 0117, 0127, 0161, 0178, 0246, 0288, 0370, 0410
 - 0114 — [Report an exit 4 batch loop as needs-owner](0114-report-an-exit-4-loop-as-needs-owner.md) — partially-superseded by 0131
 - 0115 — [Report each loop's final report in the batch summary](0115-batch-loop-final-report.md) — partially-superseded by 0125, 0126, 0201, 0251
 - 0116 — [Start the main work tree watch window from the system clock](0116-start-the-main-work-tree-window-from-the-system-clock.md) — partially-superseded by 0130
@@ -296,3 +296,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0393 — [Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md) — accepted
 - 0394 — [Keep the stated bound of a finding class inside the task](0394-keep-the-stated-bound-inside-the-task.md) — accepted
 - 0400 — [Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) — accepted
+- 0410 — [Keep the claim and work tree of a resumed batch loop that waits](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md) — accepted
