@@ -269,8 +269,13 @@ export async function removeReviewedRecord(root, kind, sessionId) {
   } catch (err) {
     // Only a regular file is emptied, and `O_NOFOLLOW` refuses a link that replaced it.
     if (!record.info?.isFile()) throw err;
-    const flags = constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
-    await (await open(record.file, flags)).close();
+    // Windows refuses `O_TRUNC` without `O_CREAT`, so the handle truncates the existing file.
+    const handle = await open(record.file, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      await handle.truncate(0);
+    } finally {
+      await handle.close();
+    }
     return err;
   }
 }
