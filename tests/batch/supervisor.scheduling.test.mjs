@@ -1434,3 +1434,57 @@ test("a cancel during the control read leaves a failed task-file write resumable
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: verifies the batch isolation list is stored and passed to children on start and resume.
+test("a batch start and resume pass the stored isolation list to every child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    orchestrator: "claude",
+    worker: "claude",
+    reviewer: "claude",
+    isolateRoles: ["worker", "reviewer"],
+    items: [
+      { key: 1, kind: "issue", number: 1, mode: "review-only", task: null },
+      { key: 2, kind: "issue", number: 2, mode: "work-first", task: null },
+    ],
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    await run;
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.settings.isolateRoles).toEqual(["worker", "reviewer"]);
+    for (const call of first.calls) {
+      expect(call.args[call.args.indexOf("--isolate-roles") + 1]).toBe("worker,reviewer");
+    }
+    const resumed = childDouble();
+    const { exitCode } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    expect(resumed.calls.length).toBeGreaterThan(0);
+    for (const call of resumed.calls) {
+      expect(call.args[call.args.indexOf("--isolate-roles") + 1]).toBe("worker,reviewer");
+    }
+  } finally {
+    await cleanupRepo();
+  }
+});

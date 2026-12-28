@@ -152,6 +152,10 @@ export function childArguments({
   if (mode !== "review-only" && prepared.workerNoBrowser === true) {
     args.push("--worker-no-browser");
   }
+  // Every mode receives the isolation list, because the child names all three role CLIs (ADR 0392).
+  if (prepared.isolateRoles?.length > 0) {
+    args.push("--isolate-roles", prepared.isolateRoles.join(","));
+  }
   // The local file copy is on by default in every mode, so review-only gets the flag too (ADR 0332).
   if (prepared.noCopyLocalFiles === true) args.push("--no-copy-local-files");
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);

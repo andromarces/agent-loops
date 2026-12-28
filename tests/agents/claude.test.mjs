@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { runClaude } from "../../src/agents/claude.mjs";
+import { claudeIsolationArgs, runClaude } from "../../src/agents/claude.mjs";
 import { exec, ExecError } from "../../src/lib/exec.mjs";
 import { redactJsonReplacer } from "../../src/lib/redact.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
@@ -2529,4 +2529,129 @@ test("claude escapes glob characters in the excerpt rule and keeps spaces and pa
     excerptDir: "/Program Files (x86)/sub",
   });
   expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//Program Files (x86)/sub/**)");
+});
+
+const ISOLATED_TOOLS = ["Bash", "Read", "Grep", "Glob"];
+
+// Usefulness: verifies a turn without isolate keeps the exact arguments for worker and reviewer roles.
+test("claude keeps its exact arguments without isolate on first and resumed turns", async () => {
+  for (const role of ["worker", "reviewer"]) {
+    for (const sessionId of [null, "sess-resumed"]) {
+      vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+        const first = argv.indexOf("--session-id");
+        return {
+          stdout: JSON.stringify({
+            session_id: first === -1 ? "sess-resumed" : argv[first + 1],
+            result: "ok",
+          }),
+          stderr: "",
+        };
+      });
+      const state = { kind: "claude", sessionId, model: null, effort: null };
+      await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, role });
+      const args = vi.mocked(exec).mock.calls.at(-1)[1];
+      if (sessionId === null) {
+        expect(args[1]).toBe("--session-id");
+        expect(args[3]).toBe("--output-format");
+        expect([args[0], args[1], args[3], args[4], args[5]]).toEqual([
+          "-p",
+          "--session-id",
+          "--output-format",
+          "json",
+          "--verbose",
+        ]);
+        expect(args).toHaveLength(6);
+      } else {
+        expect(args).toEqual([
+          "-p",
+          "--resume",
+          "sess-resumed",
+          "--output-format",
+          "json",
+          "--verbose",
+        ]);
+      }
+    }
+  }
+});
+
+// Usefulness: verifies isolated Claude roles receive the shared flags on first and resumed turns.
+test("claude passes isolation flags for every role on first and resumed turns", async () => {
+  const expectedTools =
+    process.platform === "win32" ? [...ISOLATED_TOOLS, "PowerShell"] : ISOLATED_TOOLS;
+  for (const role of ["orchestrator", "worker", "reviewer"]) {
+    for (const sessionId of [null, "sess-resumed"]) {
+      vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+        const first = argv.indexOf("--session-id");
+        return {
+          stdout: JSON.stringify({
+            session_id: first === -1 ? "sess-resumed" : argv[first + 1],
+            result: "ok",
+          }),
+          stderr: "",
+        };
+      });
+      const state = { kind: "claude", sessionId, model: null, effort: null };
+      await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, role, isolate: true });
+      const args = vi.mocked(exec).mock.calls.at(-1)[1];
+      expect(args).toContain("--strict-mcp-config");
+      expect(args).toContain("--disable-slash-commands");
+      if (role === "worker") {
+        expect(args).not.toContain("--tools");
+      } else {
+        const index = args.indexOf("--tools");
+        expect(index).toBeGreaterThan(-1);
+        expect(args[index + 1].split(",")).toEqual(expectedTools);
+      }
+      if (args.includes("--tools")) expect(args).toContain("--strict-mcp-config");
+    }
+  }
+});
+
+// Usefulness: verifies the tools value includes PowerShell only on Windows and never without strict config.
+test("claude builds the isolated tool list for each platform", () => {
+  expect(claudeIsolationArgs({ role: "reviewer", platform: "win32" })).toEqual([
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--tools",
+    "Bash,Read,Grep,Glob,PowerShell",
+  ]);
+  expect(claudeIsolationArgs({ role: "orchestrator", platform: "linux" })).toEqual([
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--tools",
+    "Bash,Read,Grep,Glob",
+  ]);
+  expect(claudeIsolationArgs({ role: "worker", platform: "win32" })).toEqual([
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+  ]);
+  for (const role of ["orchestrator", "worker", "reviewer"]) {
+    const args = claudeIsolationArgs({ role, platform: "win32" });
+    if (args.includes("--tools")) expect(args).toContain("--strict-mcp-config");
+  }
+});
+
+// Usefulness: verifies isolation combines with the shell and browser denials without losing a denied tool.
+test("claude combines isolation with the shell and browser denials", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "test prompt", {
+    cwd: "/path",
+    readOnly: false,
+    role: "worker",
+    isolate: true,
+    noShell: true,
+    noBrowser: true,
+  });
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  const deny = args[args.indexOf("--disallowedTools") + 1];
+  expect(deny.split(",")).toEqual([...DENIED_TOOLS, ...BROWSER_DENIED_TOOLS]);
+  expect(args).toContain("--no-chrome");
+  expect(args).toContain("--strict-mcp-config");
+  expect(args).toContain("--disable-slash-commands");
+  expect(args).not.toContain("--tools");
 });

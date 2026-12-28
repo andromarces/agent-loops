@@ -51,6 +51,29 @@ const missingSession = (id) => `No conversation found with session ID: ${id}`;
 export const CLAUDE_NO_BROWSER_DENY_TOOLS = ["WebFetch", "WebSearch"];
 
 /**
+ * The built-in tools that an isolated orchestrator or reviewer turn keeps (ADR 0392). Windows also
+ * keeps `PowerShell`, the platform command tool.
+ */
+export const CLAUDE_ISOLATED_TOOLS = ["Bash", "Read", "Grep", "Glob"];
+
+/**
+ * The isolation flags of a named Claude role turn (ADR 0392). One branch derives
+ * `--strict-mcp-config` together with `--disable-slash-commands` and the optional `--tools` list,
+ * so no path emits `--tools` without `--strict-mcp-config`. The worker keeps every built-in tool.
+ * @param {{ role?: string, platform?: string }} options
+ * @returns {string[]}
+ */
+export function claudeIsolationArgs({ role, platform = process.platform } = {}) {
+  const args = ["--strict-mcp-config", "--disable-slash-commands"];
+  if (role === "orchestrator" || role === "reviewer") {
+    const tools =
+      platform === "win32" ? [...CLAUDE_ISOLATED_TOOLS, "PowerShell"] : CLAUDE_ISOLATED_TOOLS;
+    args.push("--tools", tools.join(","));
+  }
+  return args;
+}
+
+/**
  * The built-in tools of the installed Claude Code that start a local process, directly or through
  * a helper, and that a worker turn of a `--worker-no-shell` run denies (ADR 0243). The list is
  * every process-launch name of the tool list that the CLI reported for version 2.1.346:
@@ -269,6 +292,7 @@ export async function runClaude(state, prompt, options = {}) {
     noShell,
     noBrowser,
     excerptDir,
+    isolate,
   } = options;
   const turnStartedAt = Date.now();
   const args = ["-p"];
@@ -319,6 +343,9 @@ export async function runClaude(state, prompt, options = {}) {
     // Claude in Chrome is a dynamic MCP server the CLI loads only with `--chrome`; the live probe
     // recorded its 20 browser tools with that flag and none without it (ADR 0244).
     args.push("--no-chrome");
+  }
+  if (isolate) {
+    args.push(...claudeIsolationArgs({ role }));
   }
 
   if (state.model) {

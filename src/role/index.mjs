@@ -31,12 +31,14 @@ import { withTimeBound } from "../lib/time-bound.mjs";
 import { cancelOnSigInt } from "../lib/sigint.mjs";
 import { recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
 import {
+  heldIsolateRoles,
   heldReviewerSandbox,
   parseRoleArgsWithOperations,
   rejectInitFlagChanges,
   rejectMisplacedFlags,
   storedReviewerSandbox,
 } from "./args.mjs";
+import { isolateCliRefusal } from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
@@ -179,7 +181,7 @@ async function abort(args) {
       logInfo(`run aborted: ${args.reason}`);
       return { exitCode: 0, payload: { status: "ok", lifecycle: "aborted" } };
     },
-    ["reviewerSandbox", "reportFormat"],
+    ["reviewerSandbox", "reportFormat", "isolateRoles"],
   );
 }
 
@@ -524,6 +526,13 @@ async function setModel(args, { agents = {} } = {}) {
           const refusal = workerNoBrowserRefusal(args.worker);
           if (refusal) throw new RoleError(refusal);
         }
+      }
+      if (cliChanged && heldIsolateRoles(state).includes(roleName)) {
+        const refusal = isolateCliRefusal(
+          roleName,
+          cliChangedReviewer ? args.reviewer : args.worker,
+        );
+        if (refusal) throw new RoleError(refusal);
       }
       // Apply the same model and effort rule that init applies for the next CLI. A model or effort
       // that init only passes through stays accepted on a CLI switch.

@@ -2,7 +2,12 @@ import { readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { defaultAgents, noBrowserAgents, runAgent } from "../../src/agents/index.mjs";
+import {
+  defaultAgents,
+  isolateAgents,
+  noBrowserAgents,
+  runAgent,
+} from "../../src/agents/index.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 
 // `exec` is replaced by the cases. The turn directory removal is answered in this process, so no
@@ -93,6 +98,11 @@ test("a cancel after agy replaced the conversation keeps the reported id and the
 // CLI, not the exact supported list.
 test("noBrowserAgents names the verified browser-denying worker CLIs", () => {
   expect([...noBrowserAgents]).toEqual(["claude", "copilot", "opencode"]);
+});
+
+// Usefulness: verifies the isolation policy names exactly the CLI with a verified isolation form.
+test("isolateAgents names the verified isolation CLI", () => {
+  expect([...isolateAgents]).toEqual(["claude"]);
 });
 
 // Usefulness: verifies requirement "the other four adapters keep their arguments in every reviewer

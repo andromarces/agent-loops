@@ -76,6 +76,12 @@ export const noShellAgents = new Set(["claude", "copilot", "opencode"]);
  */
 export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
 
+/**
+ * The CLIs whose adapter has a verified form of the per-role isolation flags of a `--isolate-roles`
+ * run (ADR 0392). A named role on any other CLI is refused before any turn.
+ */
+export const isolateAgents = new Set(["claude"]);
+
 /** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onStart` runs right before the adapter, after every check of this function. `onReturn` runs when the adapter has returned, before the cancel check. */
 export async function runAgent(
   state,

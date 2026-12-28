@@ -849,6 +849,52 @@ test("--worker-no-browser is refused for codex, agy, and muse", () => {
   }
 });
 
+const ALL_CLAUDE = BASE.map((value) => (value === "codex" || value === "agy" ? "claude" : value));
+
+// Usefulness: verifies batch start normalizes and stores the isolation list for claude roles.
+test("--isolate-roles is accepted for claude roles and normalized", () => {
+  expect(parseBatchArgs(BASE).isolateRoles).toEqual([]);
+  expect(
+    parseBatchArgs([...ALL_CLAUDE, "--isolate-roles", "reviewer, worker, worker"]).isolateRoles,
+  ).toEqual(["worker", "reviewer"]);
+  expect(
+    parseBatchArgs([...ALL_CLAUDE, "--isolate-roles", "reviewer,orchestrator,worker"]).isolateRoles,
+  ).toEqual(["orchestrator", "worker", "reviewer"]);
+});
+
+// Usefulness: verifies batch start refuses each named role CLI without a verified isolation form.
+test("--isolate-roles refuses an unverified CLI for each named role", () => {
+  const cases = [
+    [BASE, "orchestrator", "codex"],
+    [BASE.map((value) => (value === "claude" ? "codex" : value)), "worker", "codex"],
+    [BASE, "reviewer", "agy"],
+  ];
+  for (const [flags, role, cli] of cases) {
+    expect(() => parseBatchArgs([...flags, "--isolate-roles", role])).toThrow(
+      new RegExp(`${role}.*${cli}`),
+    );
+  }
+});
+
+// Usefulness: verifies batch start refuses a named reviewer fallback with no verified isolation form.
+test("--isolate-roles refuses an unverified fallback reviewer when reviewer is named", () => {
+  expect(() =>
+    parseBatchArgs([...ALL_CLAUDE, "--isolate-roles", "reviewer", "--fallback-reviewer", "agy"]),
+  ).toThrow(/fallback reviewer.*agy/);
+  expect(() =>
+    parseBatchArgs([...ALL_CLAUDE, "--isolate-roles", "worker", "--fallback-reviewer", "agy"]),
+  ).not.toThrow();
+});
+
+// Usefulness: verifies batch start refuses an empty list, empty name, or unknown role with accepted names.
+test("--isolate-roles refuses an empty list, empty name, or unknown role in batch", () => {
+  for (const value of ["", "worker,", "bogus"]) {
+    expect(() => parseBatchArgs([...ALL_CLAUDE, "--isolate-roles", value])).toThrow(
+      /orchestrator, worker, reviewer/,
+    );
+  }
+});
+
 const OLD_GIT =
   "git worktree list -z needs Git 2.36.0 or later, and the installed version is 2.25.1";
 

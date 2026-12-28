@@ -66,6 +66,7 @@ import {
 import {
   normalizedLocalPaths,
   rejectInitFlagChanges,
+  heldIsolateRoles,
   rejectMisplacedFlags,
   storedReportFormat,
   storedReviewerSandbox,
@@ -113,6 +114,8 @@ function initialState(args) {
     // An operator opt-in that denies the browser access of every worker turn from the CLI's own
     // enforcement (ADR 0244). A run without the flag carries no field.
     ...(args.workerNoBrowser ? { workerNoBrowser: true } : {}),
+    // The normalized roles that receive the isolation flags of ADR 0392. An unflagged run carries no field.
+    ...(args.isolateRoles.length > 0 ? { isolateRoles: args.isolateRoles } : {}),
     // Operator paths that join the copy, kept so the run records what it asked for.
     ...(args.copyLocalPaths.length > 0 ? { copyLocalPaths: normalizedLocalPaths(args) } : {}),
     // The mode of a Codex reviewer, `none` by default. A reviewer that is not Codex has none, so its
@@ -482,6 +485,7 @@ async function dispatchLocked(
       // only `init` writes it.
       workerNoShell: state.workerNoShell === true,
       workerNoBrowser: state.workerNoBrowser === true,
+      isolateRoles: heldIsolateRoles(state),
       startupGuard,
       runWarningLatch,
       // The copied local paths that the turn window hashes. An absent list reads no source.

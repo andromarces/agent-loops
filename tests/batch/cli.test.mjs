@@ -168,6 +168,90 @@ test("a start with an unproven --worker-no-browser worker CLI writes no state", 
   }
 });
 
+// Usefulness: batch start refuses --isolate-roles for an unverified named role CLI before any state.
+test("a start with an unverified --isolate-roles role CLI writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-isolate-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    // Usefulness: verifies batch start refuses a named orchestrator on muse before any state write.
+    for (const cli of ["codex", "muse"]) {
+      const { code, out, err } = await runQuiet([
+        "start",
+        "--repo",
+        join(runsRoot, "repo"),
+        "--issue",
+        "1",
+        "--orchestrator",
+        cli,
+        "--worker",
+        "claude",
+        "--reviewer",
+        "claude",
+        "--loops",
+        "1",
+        "--max-steps",
+        "1",
+        "--isolate-roles",
+        "orchestrator",
+      ]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      const text = err.flat().join("\n");
+      expect(text).toContain("orchestrator");
+      expect(text).toContain(cli);
+      await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: batch start refuses a named reviewer fallback with no verified isolation form.
+test("a start with an unverified isolated fallback reviewer writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-isolate-fallback-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    // Usefulness: verifies batch start refuses a muse fallback reviewer for a named reviewer.
+    for (const cli of ["agy", "muse"]) {
+      const { code, out, err } = await runQuiet([
+        "start",
+        "--repo",
+        join(runsRoot, "repo"),
+        "--issue",
+        "1",
+        "--orchestrator",
+        "claude",
+        "--worker",
+        "claude",
+        "--reviewer",
+        "claude",
+        "--fallback-reviewer",
+        cli,
+        "--loops",
+        "1",
+        "--max-steps",
+        "1",
+        "--isolate-roles",
+        "reviewer",
+      ]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      const text = err.flat().join("\n");
+      expect(text).toContain("fallback reviewer");
+      expect(text).toContain(cli);
+      await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: verifies a resume whose preparation fails refuses before the sleep helper and any
 // child, so a saved batch with a missing repository starts no process and writes no launch state
 // (ADR 0247).
@@ -182,6 +266,37 @@ test("a resume with a failed preparation starts no sleep helper", async () => {
     expect(err.flat().join("\n")).toContain("--repo is not a Git work tree");
     expect(sleepHelpers.calls).toBe(0);
     expect((await readManifest(removeRunsRoot, id)).status).toBe("completed");
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+  }
+});
+
+// Usefulness: verifies a resume refuses each malformed stored isolation list before any sleep helper or child.
+test("a resume with a malformed isolateRoles setting names the field", async () => {
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = removeRunsRoot;
+  sleepHelpers.calls = 0;
+  try {
+    for (const bad of [
+      "worker",
+      null,
+      [],
+      ["bogus"],
+      ["worker", "worker"],
+      ["reviewer", "worker"],
+      [1],
+      { role: "worker" },
+    ]) {
+      const { id } = await makeBatchStore({
+        manifest: { settings: { loops: 1, maxSteps: 2, isolateRoles: bad } },
+      });
+      const { code, err } = await runQuiet(["resume", "--batch", id], { holdSleep: true });
+      expect(code).toBe(1);
+      expect(err.flat().join("\n")).toContain("isolateRoles");
+      expect(sleepHelpers.calls).toBe(0);
+      expect((await readManifest(removeRunsRoot, id)).settings.isolateRoles).toEqual(bad);
+    }
   } finally {
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;
@@ -1694,6 +1809,51 @@ test("a resume keeps the stored worker browser policy and takes no --worker-no-b
   const { code, err } = await runQuiet(["resume", "--batch", "known", "--worker-no-browser"]);
   expect(code).toBe(2);
   expect(err.flat().join("\n")).toContain("Unknown argument: --worker-no-browser");
+});
+
+// Usefulness: verifies resume rebuilds the stored isolation list and passes it to child arguments.
+test("a resume keeps the stored isolation list and takes no --isolate-roles", async () => {
+  const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
+  const roles = {
+    orchestrator: { kind: "claude", model: null, effort: null },
+    worker: { kind: "claude", model: null, effort: null },
+    reviewer: { kind: "claude", model: null, effort: null },
+  };
+  const manifest = {
+    id: "b1",
+    repo: "/repo",
+    issues: [1],
+    base: "main",
+    workTreeRoot: "/root",
+    settings: { loops: 1, maxSteps: 5, isolateRoles: ["worker", "reviewer"], roles },
+  };
+  expect(storedBatchSettings(manifest).isolateRoles).toEqual(["worker", "reviewer"]);
+  const legacy = { ...manifest, settings: { loops: 1, maxSteps: 5, roles } };
+  expect(storedBatchSettings(legacy).isolateRoles).toEqual([]);
+  const malformed = { ...manifest, settings: { ...manifest.settings, isolateRoles: "worker" } };
+  expect(() => storedBatchSettings(malformed)).toThrow(/isolateRoles/);
+  const loop = { kind: "issue", mode: "work-first", task: "work", attempts: 0, remainingSteps: 10 };
+  for (const [settings, expected] of [
+    [manifest.settings, ["--isolate-roles", "worker,reviewer"]],
+    [legacy.settings, []],
+  ]) {
+    const prepared = { ...storedBatchSettings({ settings }), roles };
+    for (const continueFrom of [null, "run.json"]) {
+      const args = childArguments({
+        prepared,
+        loop,
+        workTree: "C:/work",
+        transcript: "run.json",
+        maxSteps: prepared.maxSteps,
+        resume: { continueFrom, pr: null },
+      });
+      for (const item of expected) expect(args).toContain(item);
+      if (expected.length === 0) expect(args).not.toContain("--isolate-roles");
+    }
+  }
+  const { code, err } = await runQuiet(["resume", "--batch", "known", "--isolate-roles", "worker"]);
+  expect(code).toBe(2);
+  expect(err.flat().join("\n")).toContain("Unknown argument: --isolate-roles");
 });
 
 // usage refusal that touches no store (ADR 0205).

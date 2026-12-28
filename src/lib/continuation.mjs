@@ -18,6 +18,7 @@ import {
   reviewerSandboxError,
 } from "./args.mjs";
 import { sha256 } from "./hash.mjs";
+import { normalizeStoredIsolateRoles } from "./isolate-roles.mjs";
 import { validateStartupFileGuard } from "./startup-file-guard.mjs";
 import { readSessionRecord } from "./session-record.mjs";
 
@@ -369,6 +370,41 @@ export function resolveWorkerNoBrowser(held, requested) {
     );
   }
   return held || requested;
+}
+
+/**
+ * The isolation list that the earlier run recorded in the transcript `options`. A transcript from
+ * before the option reads as none; a malformed stored value throws (ADR 0392).
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {string[]}
+ */
+export function earlierIsolateRoles(transcript, path) {
+  const held = transcript.options?.isolateRoles;
+  if (held === undefined) return [];
+  try {
+    return normalizeStoredIsolateRoles(held);
+  } catch {
+    throw new Error(
+      `--continue-from ${path} has an invalid isolateRoles option: ${JSON.stringify(held)}.`,
+    );
+  }
+}
+
+/**
+ * The isolation list of a continued run. An omitted flag keeps the stored list, an equal normalized
+ * list is accepted, and any other list is refused in both directions (ADR 0392).
+ * @param {string[]} held the normalized list that the earlier run recorded
+ * @param {string[]} requested the normalized list that the new call named, empty when omitted
+ * @returns {string[]}
+ */
+export function resolveIsolateRoles(held, requested) {
+  if (requested.length > 0 && JSON.stringify(requested) !== JSON.stringify(held)) {
+    throw new Error(
+      `--isolate-roles cannot be changed by --continue-from (the earlier run held: ${JSON.stringify(held)}).`,
+    );
+  }
+  return held;
 }
 
 /**

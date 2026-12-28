@@ -16,6 +16,11 @@ import {
 import { isFullSha } from "../lib/git-sha.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { normalizeLocalPath } from "../lib/local-files.mjs";
+import {
+  isolateRolesRefusal,
+  normalizeStoredIsolateRoles,
+  parseIsolateRoles,
+} from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { RoleError } from "./envelope.mjs";
@@ -94,6 +99,32 @@ export function heldReviewerSandbox(state) {
   return mode;
 }
 
+function throwRoleOrchestratorIsolation(isolateRoles) {
+  if (!isolateRoles.includes("orchestrator")) return;
+  throw new RoleError(
+    "--isolate-roles does not accept orchestrator for role dispatch: the interactive parent is not a child process. Accepted roles: worker, reviewer.",
+  );
+}
+
+/**
+ * The normalized isolation list that a state file records. An absent field reads as none; a
+ * malformed stored value is refused (ADR 0392).
+ * @throws {RoleError} when the stored value is not a normalized role list
+ */
+export function heldIsolateRoles(state) {
+  try {
+    const isolateRoles = normalizeStoredIsolateRoles(state.isolateRoles);
+    if (isolateRoles.includes("orchestrator")) {
+      throw new Error("role state does not accept orchestrator");
+    }
+    return isolateRoles;
+  } catch {
+    throw new RoleError(
+      `State file field isolateRoles is invalid: ${JSON.stringify(state.isolateRoles)}.`,
+    );
+  }
+}
+
 /**
  * The `--copy-local-path` values of `args` as sorted, unique, root-relative paths.
  * @throws {RoleError} for a path that `normalizeLocalPath` refuses
@@ -143,6 +174,14 @@ export function validateInitFlags(args, agents = {}) {
   if (args.workerNoBrowser) {
     const noBrowserRefusal = workerNoBrowserRefusal(args.worker);
     if (noBrowserRefusal) throw new RoleError(noBrowserRefusal);
+  }
+  if (args.isolateRoles.length > 0) {
+    throwRoleOrchestratorIsolation(args.isolateRoles);
+    const isolateRefusal = isolateRolesRefusal(args.isolateRoles, {
+      worker: args.worker,
+      reviewer: args.reviewer,
+    });
+    if (isolateRefusal) throw new RoleError(isolateRefusal);
   }
 }
 
@@ -227,6 +266,25 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
   if (args.workerNoBrowser && state.workerNoBrowser !== true) {
     throw new RoleError(
       `--worker-no-browser cannot be changed after init (state holds: ${JSON.stringify(state.workerNoBrowser ?? null)}).`,
+    );
+  }
+  // The isolation list is fixed at init. An omitted later flag keeps it; another list is refused.
+  // A damaged field is refused here, except when `abort` passes `isolateRoles` in `allowed`, so
+  // abort remains the route to a terminal lifecycle. The flag compares only when the field is valid.
+  let heldIsolate;
+  try {
+    heldIsolate = heldIsolateRoles(state);
+  } catch (err) {
+    if (!allowed.includes("isolateRoles")) throw err;
+  }
+  throwRoleOrchestratorIsolation(args.isolateRoles);
+  if (
+    heldIsolate !== undefined &&
+    args.isolateRoles.length > 0 &&
+    JSON.stringify(args.isolateRoles) !== JSON.stringify(heldIsolate)
+  ) {
+    throw new RoleError(
+      `--isolate-roles cannot be changed after init (state holds: ${JSON.stringify(heldIsolate)}).`,
     );
   }
   // The copy runs once at init, so a later call cannot turn it off. A state file
@@ -385,6 +443,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     sessionPromptBytes: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    isolateRoles: [],
     userApproved: false,
     verbose: false,
     timeoutProvided: false,
@@ -453,6 +512,12 @@ export function parseRoleArgsWithOperations(argv, operations) {
 
         case "--worker-no-browser":
           args.workerNoBrowser = true;
+          return true;
+
+        case "--isolate-roles":
+          args.isolateRoles = parseIsolateRoles(readInline(arg, false, true), {
+            error: (message) => new RoleError(message),
+          });
           return true;
 
         case "--user-approved":
