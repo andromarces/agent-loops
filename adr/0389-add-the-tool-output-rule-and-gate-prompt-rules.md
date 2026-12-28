@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0402](0402-state-which-github-credential-a-child-can-use.md) in part: decision 4's keep clause for the GitHub credential rule. A `--worker-no-shell` worker prompt omits that rule. Every other decision stays in force.
 
 ## Supersedes
 

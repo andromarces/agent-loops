@@ -212,7 +212,7 @@ Every other rule in this section applies to the files under the path, and its fi
 - Each full shell worker, full reviewer, and audit reviewer prompt states one GitHub credential rule (ADR 0402).
   The first headless orchestrator prompt states it too.
   A `--worker-no-shell` worker prompt and a resumed delta omit it.
-  The child uses the default `gh` and `git` credential, or one that the task names.
+  `gh` and `git` each keep their own default GitHub credential, unless the task names another.
   The rule is advisory, and the runtime does not see which credential a command uses.
 - Each full shell worker, full reviewer, and audit reviewer prompt tells the child to read a private-repository file with local Git first.
   The command is `git show <ref>:<path>`.

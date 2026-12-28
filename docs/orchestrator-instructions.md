@@ -64,7 +64,7 @@ printf '%s' "<prompt>" | agent-loop role dispatch --role reviewer --cwd "<work t
 
 For a file of a private repository, tell the child to read it with local Git (`git show <ref>:<path>`) first, and for the API to use `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter that leaves out `download_url`.
 
-A child with a shell follows this GitHub credential rule. Use only the GitHub credential that `gh` and `git` use by default in the run, or one that the task names. After a refused write, stop that write and report the refusal. Do not change to another token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command. Never ask a child to work around a refusal.
+A child with a shell follows this GitHub credential rule. Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. After a refused write, report it and do not retry it with either tool. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command. Never ask a child to work around a refusal.
 
 Read the JSON envelope on stdout (one JSON line, with no indent), and select the
 last line that starts with `{`, parsing only that line. Never search for a multi-line block.

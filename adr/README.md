@@ -289,7 +289,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0384 — [Bound the error text of a failed Claude or Antigravity turn](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md) — accepted
 - 0386 — [Plan audit consolidation calls by bytes and cap clips and merge groups](0386-plan-audit-consolidation-calls-by-bytes-and-cap-clips-and-merge-groups.md) — accepted
 - 0388 — [Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) — accepted
-- 0389 — [Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) — accepted
+- 0389 — [Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) — partially-superseded by 0402
 - 0390 — [Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md) — accepted
 - 0391 — [Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md) — accepted
 - 0392 — [Isolate named Claude roles from MCP servers and skills](0392-isolate-named-claude-roles-from-mcp-servers-and-skills.md) — accepted

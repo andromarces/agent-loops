@@ -76,7 +76,7 @@ read the PR head. A base branch whose required-check sources each state that it
 holds no required check can use the gate.
 
 With `--compare-head`, the runtime reads the PR head and
-state and refuses the finish unless the PR is open, its head equals `reviewed.head`, and the
+state. It refuses the finish unless the PR is open, its head equals `reviewed.head`, and the
 reviewed tree is clean. A closed or merged PR refuses even when its head is unchanged.
 
 The command and the `headCompare` record are in
