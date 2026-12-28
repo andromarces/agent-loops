@@ -121,7 +121,7 @@ Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template
 an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
 --fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
 before any state write. --fallback-worker-model keeps the worker CLI and effort. It needs a worker CLI
-whose adapter reports refusedModel (codex, opencode, or copilot). It must differ
+whose adapter reports refusedModel (codex, opencode, copilot, or muse). It must differ
 from the worker model. Otherwise it is refused with exit 2 before any state
 write. A stored --reviewer-sandbox of read-only or
 workspace-write with a
@@ -168,13 +168,13 @@ CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
-opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
+opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
 
 --worker-no-browser denies the browser access of every worker turn of each item that runs a worker,
 through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
-opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
+opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
 

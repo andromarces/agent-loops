@@ -124,3 +124,129 @@ test("a full uninstall removes the install home directory", async () => {
   await uninstall({ home });
   expect(existsSync(installRoot(home))).toBe(false);
 });
+
+// Usefulness: verifies a second Muse install under another XDG_CONFIG_HOME keeps the
+// earlier manifest records, so uninstall removes the files under both roots.
+test("a second Muse install under another XDG_CONFIG_HOME still uninstalls the first", async () => {
+  const home = await makeHome();
+  const xdgA = join(home, "xdg-a");
+  const xdgB = join(home, "xdg-b");
+  const settingsA = join(xdgA, "muse", "settings.json");
+  const skillA = join(xdgA, "muse", "skills", "agent-loop", "SKILL.md");
+  const settingsB = join(xdgB, "muse", "settings.json");
+  const skillB = join(xdgB, "muse", "skills", "agent-loop", "SKILL.md");
+  await install({ harnesses: ["muse"], home, packageRoot: PACKAGE_ROOT, xdgConfigHome: xdgA });
+  await install({ harnesses: ["muse"], home, packageRoot: PACKAGE_ROOT, xdgConfigHome: xdgB });
+  expect(existsSync(settingsA)).toBe(true);
+  expect(existsSync(skillA)).toBe(true);
+  expect(existsSync(settingsB)).toBe(true);
+  expect(existsSync(skillB)).toBe(true);
+
+  await uninstall({ home });
+  expect(existsSync(settingsA)).toBe(false);
+  expect(existsSync(skillA)).toBe(false);
+  expect(existsSync(settingsB)).toBe(false);
+  expect(existsSync(skillB)).toBe(false);
+  expect(existsSync(manifestPath(home))).toBe(false);
+});
+
+// Usefulness: verifies a second Copilot install under another COPILOT_HOME keeps the
+// earlier manifest record, so uninstall removes the hook files under both homes.
+test("a second Copilot install under another COPILOT_HOME still uninstalls the first", async () => {
+  const home = await makeHome();
+  const copilotA = join(home, "copilot-a");
+  const copilotB = join(home, "copilot-b");
+  const hookA = join(copilotA, "hooks", "parent-guard.json");
+  const hookB = join(copilotB, "hooks", "parent-guard.json");
+  await install({ harnesses: ["copilot"], home, packageRoot: PACKAGE_ROOT, copilotHome: copilotA });
+  await install({ harnesses: ["copilot"], home, packageRoot: PACKAGE_ROOT, copilotHome: copilotB });
+  expect(existsSync(hookA)).toBe(true);
+  expect(existsSync(hookB)).toBe(true);
+
+  await uninstall({ home });
+  expect(existsSync(hookA)).toBe(false);
+  expect(existsSync(hookB)).toBe(false);
+  expect(existsSync(manifestPath(home))).toBe(false);
+});
+
+// Usefulness: verifies a Windows case change of the same Muse settings path keeps the
+// manifest settings record, so uninstall still removes the file and its skill.
+test.skipIf(process.platform !== "win32")(
+  "a Windows case change of the same Muse path keeps its settings record",
+  async () => {
+    const home = await makeHome();
+    const xdgA = join(home, "xdg-case");
+    const xdgUpper = join(home, "XDG-CASE");
+    const settingsPath = join(xdgA, "muse", "settings.json");
+    const skillPath = join(xdgA, "muse", "skills", "agent-loop", "SKILL.md");
+    await install({ harnesses: ["muse"], home, packageRoot: PACKAGE_ROOT, xdgConfigHome: xdgA });
+    await install({
+      harnesses: ["muse"],
+      home,
+      packageRoot: PACKAGE_ROOT,
+      xdgConfigHome: xdgUpper,
+    });
+    expect(existsSync(settingsPath)).toBe(true);
+
+    const reports = await uninstall({ home });
+    expect(
+      reports.find((entry) => entry.kind === "settings" && entry.harness === "muse"),
+    ).toBeDefined();
+    expect(existsSync(settingsPath)).toBe(false);
+    expect(existsSync(skillPath)).toBe(false);
+    expect(existsSync(manifestPath(home))).toBe(false);
+  },
+);
+
+// Usefulness: verifies uninstall removes a shared parent directory created by one
+// harness even when another installed harness under it removes its files afterward.
+test("uninstall removes a shared config parent created by another harness", async () => {
+  const home = await makeHome();
+  await install({
+    harnesses: ["opencode", "muse"],
+    home,
+    packageRoot: PACKAGE_ROOT,
+    xdgConfigHome: "",
+  });
+  const configDir = join(home, ".config");
+  expect(existsSync(configDir)).toBe(true);
+
+  await uninstall({ home });
+  expect(existsSync(configDir)).toBe(false);
+  expect(existsSync(manifestPath(home))).toBe(false);
+});
+
+// Usefulness: verifies Muse uninstall uses the paths recorded in the manifest, so a
+// different XDG_CONFIG_HOME at uninstall still removes the installed files.
+test("Muse uninstall under another XDG_CONFIG_HOME removes the recorded files", async () => {
+  const home = await makeHome();
+  const xdgA = join(home, "xdg-a");
+  const xdgB = join(home, "xdg-b");
+  const settingsPath = join(xdgA, "muse", "settings.json");
+  const skillPath = join(xdgA, "muse", "skills", "agent-loop", "SKILL.md");
+  await install({
+    harnesses: ["muse"],
+    home,
+    packageRoot: PACKAGE_ROOT,
+    xdgConfigHome: xdgA,
+  });
+  expect(existsSync(settingsPath)).toBe(true);
+  expect(existsSync(skillPath)).toBe(true);
+
+  const saved = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = xdgB;
+  let reports;
+  try {
+    reports = await uninstall({ home });
+  } finally {
+    if (saved === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = saved;
+    }
+  }
+  expect(reports.find((entry) => entry.path === settingsPath).action).toBe("delete");
+  expect(existsSync(settingsPath)).toBe(false);
+  expect(existsSync(skillPath)).toBe(false);
+  expect(existsSync(manifestPath(home))).toBe(false);
+});

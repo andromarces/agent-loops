@@ -202,7 +202,7 @@ test("initialPrompt states the reviewer-prompt guard and contract rule", () => {
 test("every orchestrator kind states the reviewer label order", () => {
   const rule =
     "When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` last.";
-  for (const orchestratorKind of ["claude", "codex", "agy", "opencode", "copilot", null]) {
+  for (const orchestratorKind of ["claude", "codex", "agy", "opencode", "copilot", "muse", null]) {
     const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, orchestratorKind });
     expect(prompt, String(orchestratorKind)).toContain(rule);
     expect(prompt.indexOf(`conclusion`), String(orchestratorKind)).toBeLessThan(
@@ -227,7 +227,7 @@ test("a Claude orchestrator prompt states the plan-mode guard", () => {
   );
   expectRule(prompt, /do not write a plan file/i);
 
-  for (const orchestratorKind of ["codex", "agy", "opencode", "copilot", null]) {
+  for (const orchestratorKind of ["codex", "agy", "opencode", "copilot", "muse", null]) {
     const other = initialPrompt({
       task: "Implement feature X",
       maxSteps: 10,
@@ -1632,6 +1632,8 @@ test("requiredCheckWait reports the rule per orchestrator and reviewer CLI", () 
   expect(rule("copilot", "copilot")).toBe("reviewer");
   expect(rule("copilot", "codex")).toBe("gate");
   expect(rule("claude", "copilot")).toBe("wait");
+  expect(rule("muse", "codex")).toBe("wait");
+  expect(rule("codex", "muse")).toBe("reviewer");
   expect(rule("codex", "copilot")).toBe("reviewer");
   // An unnamed CLI on either role cannot read the checks.
   expect(rule("codex", null)).toBe("gate");
@@ -1647,7 +1649,7 @@ test("requiredCheckWait reports the rule per orchestrator and reviewer CLI", () 
 // rules the parent can act on separately, for every orchestrator CLI whose
 // read-only turn can read the checks (issue #319).
 test("initialPrompt states the required-check wait at the reviewer and at finish", () => {
-  for (const kind of ["claude", "agy", "opencode"]) {
+  for (const kind of ["claude", "agy", "opencode", "muse"]) {
     const lines = gatedPrompt(kind).split("\n");
     const beforeReviewer = lines.find(
       (line) => /dispatch the reviewer/i.test(line) && /wait/i.test(line),
@@ -1743,7 +1745,7 @@ test("a copilot orchestrator in reviewer mode states no supplied read", () => {
 // the finish summary, because the --require-ci gate refuses a finish while a
 // required check is pending, so the run must wait, re-review, or abort (issue #319).
 test("the pending-check wait point does not put a pending check in a finish summary", () => {
-  for (const kind of ["claude", "agy", "opencode"]) {
+  for (const kind of ["claude", "agy", "opencode", "muse"]) {
     const line = gatedPrompt(kind)
       .split("\n")
       .find((entry) => /finish/i.test(entry) && /pending/i.test(entry) && /wait/i.test(entry));
