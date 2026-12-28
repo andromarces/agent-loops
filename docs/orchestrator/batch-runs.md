@@ -12,16 +12,33 @@ A complete `batch start` command with the usual flags:
 agent-loop batch start --repo . \
   --issue 123 --issue 124 \
   --orchestrator claude --worker claude --reviewer codex \
-  --worker-model sonnet --worker-effort high \
-  --reviewer-model gpt-5-codex --reviewer-effort high \
+  --worker-model <model> --worker-effort high \
+  --reviewer-model <model> --reviewer-effort high \
   --loops 2 --max-steps 40 \
   --base main --work-tree-root ../worktrees \
-  --task-template "Work on issue {issue} of {repo} on {branch}." \
+  --task-template "Work on issue {issue} of {repoSlug} in {repo} on branch {branch}." \
   --setup-cmd "pnpm install --frozen-lockfile" \
-  --test-cmd "pnpm test" --test-cmd-timeout 900 --timeout 3600 \
-  --reviewer-sandbox read-only --no-copy-local-files \
-  --fallback-reviewer codex --fallback-reviewer-model gpt-4.1 --fallback-reviewer-effort high
+  --test-cmd "pnpm test" --test-cmd-timeout 900 --timeout 3600
 ```
+
+Other `batch start` flags, with value forms:
+
+- `--items-file <path>` replaces `--issue` with a JSON list.
+- `--from-audit <audit id>` replaces `--issue` with a finished audit's issue set.
+- `--skip-adr <n>` is repeatable and skips listed reserved ADR numbers.
+- `--require-specification` takes no value.
+- `--trial-merge` takes no value and trial-merges overlap groups.
+- `--trial-merge-all` takes no value and trial-merges every pull request.
+- `--setup-timeout <seconds>` bounds the setup command.
+- `--orchestrator-model <model>` and `--orchestrator-effort <level>` set the orchestrator.
+- `--reviewer-sandbox <read-only|workspace-write>` sets the Codex reviewer sandbox.
+- `--reviewer-workspace-write` takes no value and is the workspace-write shorthand.
+- `--worker-no-shell` and `--worker-no-browser` take no value and turn off worker access.
+- `--no-copy-local-files` takes no value and turns off the local file copy.
+- `--fallback-worker-model <model>` sets the worker timeout fallback model for codex, opencode, or copilot workers.
+- `--fallback-reviewer <cli>`, `--fallback-reviewer-model <model>`, and `--fallback-reviewer-effort <level>` set the reviewer fallback.
+- `--report-format json` sets the only report format.
+- `--help` or `-h` prints this help.
 
 A batch item is a GitHub issue, a GitHub pull request, or a free-text task. The selection is explicit `--issue <n>` entries in launch order. It is also one `--from-audit <audit id>` for the frozen issue set of a finished audit, or one `--items-file <path>` JSON list. The runtime adds no selector such as "all open pull requests". The skill lists the pull requests itself and turns each one into a `pr` item. Each item carries `work-first`, `review-first`, or `review-only`.
 

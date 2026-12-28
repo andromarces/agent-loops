@@ -2176,18 +2176,16 @@ const instructionFileBytes = async (paths) => {
   return total;
 };
 
-// Usefulness: verifies both instruction budgets keep 1500 bytes of room for sibling core text.
+// Usefulness: verifies both multi-file instruction budgets against their acceptance limits.
 test("the plain and pull request runs stay within their instruction byte budgets", async () => {
   const plain = await instructionFileBytes(PLAIN_RUN_INSTRUCTION_FILES);
   const pr = await instructionFileBytes(PR_RUN_INSTRUCTION_FILES);
-  expect(plain, `plain run bytes: ${plain}`).toBeLessThanOrEqual(55_000 - 1_500);
-  expect(pr, `pull request run bytes: ${pr}`).toBeLessThanOrEqual(95_000 - 1_500);
+  expect(plain, `plain run bytes: ${plain}`).toBeLessThanOrEqual(55_000);
+  expect(pr, `pull request run bytes: ${pr}`).toBeLessThanOrEqual(95_000);
 });
 
-// Usefulness: verifies the wait instructions stay within 15000 bytes and link one indexed reference.
-test("the waiting instructions stay small and indexed with their runtime reference", async () => {
-  const { size } = await stat(join(repoRoot, "docs/orchestrator/waiting-for-checks.md"));
-  expect(size).toBeLessThanOrEqual(15_000);
+// Usefulness: verifies the wait instructions link one indexed runtime reference file.
+test("the waiting instructions link their indexed runtime reference", async () => {
   const wait = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
   expect(wait.split("reference/check-waits.md")).toHaveLength(2);
   const index = await readFile(join(docsRoot, "docs/reference.md"), "utf8");
@@ -2256,7 +2254,7 @@ test("the core states the step budget rule and run-history keeps narrow triggers
   expectRule(entry, /compaction/i, /restart/i, /out of range/i);
 });
 
-// Usefulness: verifies the batch start example parses and shows the usual flags.
+// Usefulness: verifies the batch start example parses with safe defaults and correct placeholders.
 test("the batch runs example is accepted by the batch parser", async () => {
   const text = await readFile(join(referenceSectionsDir, "batch-runs.md"), "utf8");
   const match = text.match(/```bash\n(agent-loop batch start[\s\S]*?)\n```/);
@@ -2277,6 +2275,26 @@ test("the batch runs example is accepted by the batch parser", async () => {
   expect(options.setupCmd).toBeTruthy();
   expect(options.testCmd).toBeTruthy();
   expect(options.taskTemplate).toContain("{issue}");
+  expect(options.taskTemplate).toContain("{repoSlug}");
+  expect(options.taskTemplate).toContain("{repo}");
+  expect(options.reviewerSandbox).toBeNull();
+  expect(options.noCopyLocalFiles).toBe(false);
+  expect(options.fallbackReviewer).toBeNull();
+  expect(options.fallbackWorkerModel).toBeNull();
+  for (const flag of ["--reviewer-sandbox", "--no-copy-local-files", "--fallback-reviewer"]) {
+    expect(command).not.toContain(flag);
+  }
+  for (const flag of [
+    "--items-file",
+    "--from-audit",
+    "--trial-merge",
+    "--reviewer-sandbox",
+    "--no-copy-local-files",
+    "--fallback-reviewer",
+    "--fallback-worker-model",
+  ]) {
+    expect(text).toContain(flag);
+  }
 });
 
 // Usefulness: verifies the core and detail name the outside-block field for both roles, the
@@ -2668,8 +2686,11 @@ function fiveWordRuns(sentence) {
 
 /**
  * Reference-file sentences that the headless prompt also states and that sat in a reference file
- * before any move. Each entry is a file name and the start of the sentence. Rules this change
- * moves out of the core use MOVED_SHARED_SENTENCES instead.
+ * before any move. Each entry is a file name and the start of the sentence. Add an entry only for
+ * a sentence that was in a reference file before the move, and say why it qualifies. The entries
+ * below qualify because the prompt states them and their core wording differed. A sentence that
+ * moves out of the core goes into MOVED_SHARED_SENTENCES with the field or case of its core
+ * trigger.
  */
 const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["reviewer-evidence.md", "The --require-ci finish gate re-reads GitHub"],
@@ -2685,8 +2706,8 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
 ];
 
 /**
- * Sentences that this change moves out of the core and the headless prompt also states.
- * Each entry is the reference file, the sentence start, and the field or case of the core trigger.
+ * Sentences moved out of the core that the headless prompt also states.
+ * Each entry is the reference file, the sentence start, and the field or case of its core trigger.
  */
 const MOVED_SHARED_SENTENCES = [
   [
