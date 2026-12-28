@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -7,7 +7,13 @@ import { expect, test as baseTest, vi } from "vite-plus/test";
 import { readableErrorText } from "../../src/lib/error-message.mjs";
 import { logInfo } from "../../src/lib/log.mjs";
 import { redactAndClean } from "../../src/lib/redact.mjs";
-import { TAIL_CHARS, runTestCmd } from "../../src/lib/test-cmd.mjs";
+import { snapshot } from "../../src/lib/snapshot.mjs";
+import {
+  TAIL_CHARS,
+  reportLateChangedPaths,
+  runTestCmd,
+  testRunCoversState,
+} from "../../src/lib/test-cmd.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import {
@@ -555,3 +561,28 @@ test("the tail does not rebuild a value after control characters are removed", a
     delete process.env.TEST_CMD_PROBE_TOKEN;
   }
 });
+
+// Usefulness: requirement #2722 mode guard: the mode of a dirty file must be equal before the command, after it, and at the review.
+test.skipIf(process.platform === "win32")(
+  "a passing run replaces no run when a dirty file mode differs at one of the three points",
+  async () => {
+    const cwd = await repo();
+    const file = join(cwd, "a.txt");
+    await writeFile(file, "dirty");
+    // Runs `command`, applies `after`, then reviews the tree.
+    const covers = async (command, after = async () => {}) => {
+      const run = await runTestCmd({ command, cwd });
+      expect(run.status).toBe("pass");
+      await after();
+      reportLateChangedPaths(run, await snapshot(cwd));
+      const covered = testRunCoversState(run);
+      await chmod(file, 0o644);
+      return covered;
+    };
+    const setMode = node("require('fs').chmodSync('a.txt', 0o755)");
+
+    expect(await covers(node("0"))).toBe(true);
+    expect(await covers(setMode, () => chmod(file, 0o644))).toBe(false);
+    expect(await covers(node("0"), () => chmod(file, 0o755))).toBe(false);
+  },
+);

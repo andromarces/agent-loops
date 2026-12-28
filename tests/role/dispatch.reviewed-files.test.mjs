@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { statePaths, writeState } from "../../src/lib/runstate.mjs";
-import { writeReviewedRecord } from "../../src/lib/session-record.mjs";
+import { removeReviewedRecord, writeReviewedRecord } from "../../src/lib/session-record.mjs";
 import {
   cleanup,
   INIT_OVERRIDES,
@@ -20,7 +20,11 @@ vi.mock("../../src/lib/runstate.mjs", async (importOriginal) => {
 });
 vi.mock("../../src/lib/session-record.mjs", async (importOriginal) => {
   const real = await importOriginal();
-  return { ...real, writeReviewedRecord: vi.fn(real.writeReviewedRecord) };
+  return {
+    ...real,
+    removeReviewedRecord: vi.fn(real.removeReviewedRecord),
+    writeReviewedRecord: vi.fn(real.writeReviewedRecord),
+  };
 });
 
 const test = createBarrierTest();
@@ -48,11 +52,13 @@ async function reviewedRun() {
     };
     vi.mocked(writeState).mockClear();
     vi.mocked(writeReviewedRecord).mockClear();
+    vi.mocked(removeReviewedRecord).mockClear();
     await reviewerTurn(repo, agents, init);
     return {
       prompt: reviewer.recorded.at(-1).prompt,
       stateWrites: vi.mocked(writeState).mock.calls.length,
       recordWrites: vi.mocked(writeReviewedRecord).mock.calls.length,
+      recordRemovals: vi.mocked(removeReviewedRecord).mock.calls.length,
     };
   };
   await turn(ACCEPT, INIT_OVERRIDES);
@@ -75,6 +81,18 @@ test("the list survives separate reviewer dispatches, and an unchanged one write
   expect(unchanged.stateWrites).toBe(changed.stateWrites);
   // The state holds a digest of the record, and no path of it.
   expect(JSON.stringify((await readRepoState(repo)).roles.reviewer)).not.toContain("a.txt");
+
+  // A plain stage and a plain commit of the reviewed content keep the record.
+  for (const args of [
+    ["add", "a.txt"],
+    ["commit", "-qm", "reviewed"],
+  ]) {
+    await execa("git", args, { cwd: repo });
+    const kept = await turn();
+    expect(kept.prompt).toContain(NONE);
+    expect([kept.recordWrites, kept.recordRemovals]).toEqual([0, 0]);
+    expect(kept.stateWrites).toBe(unchanged.stateWrites);
+  }
 });
 
 // Usefulness: requirement #2722 other versions: a state that main advanced keeps the unknown mark and uses the present rule.

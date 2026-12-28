@@ -466,7 +466,7 @@ export async function runChild(options) {
   const readOnly = !isWorker;
   const bodyEditPr = knownPr ?? pr;
   // Created before any prompt, so it reads the prompt byte sum of the last turn (ADR 0416).
-  const reviewedTurn = isReviewer ? createReviewedTurn(role) : null;
+  const reviewedTurn = isReviewer ? createReviewedTurn(role, cwd) : null;
   // Whether a call of this turn compacted the role conversation.
   let sessionCompacted = false;
   // The body-edit gate for every turn of this call: the known PR and the init task never change
@@ -1010,7 +1010,7 @@ export async function runChild(options) {
               reviewed = reviewedState(before);
               if (testRun) reportLateChangedPaths(testRun, before);
               prChecks = await readStatus(reviewed);
-              const changedFiles = await reviewedTurn?.compare({ cwd, snap: before, signal });
+              const changedFiles = await reviewedTurn?.compare({ snap: before, signal });
               // Only a turn with a stored session id carries the re-read text (ADR 0193, ADR 0416).
               return runFn(
                 (first, turnTask, checkpoint = null, checkpointTrigger = null) =>

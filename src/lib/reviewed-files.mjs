@@ -54,6 +54,11 @@ const isBaseline = (value, length) => {
   );
 };
 
+// The mark names moved entries by position in the record.
+const isMoved = (value, count) =>
+  value === undefined ||
+  (Array.isArray(value) && value.every((i) => Number.isInteger(i) && i >= 0 && i < count));
+
 const indexState = (records) => {
   if (records === undefined) return null;
   if (records.length === 1 && records[0].endsWith(" 0")) return records[0].slice(0, -2);
@@ -174,11 +179,16 @@ async function sameWork(root, path, [work, , raw], current, currentRaw) {
 /**
  * Compares the reviewed states with the current ones. A changed staged entry is listed, except for
  * a stage or commit of the reviewed work tree content with no separate staged version. A new staged
- * deletion is always listed. A path is named deleted only when the disk does not hold it.
+ * deletion is always listed. A path is named deleted only when the disk does not hold it. `moved`
+ * holds positions in `baseline.files` whose session holds the work tree content as staged content.
  */
-async function changesSince(baseline, current, snap, git) {
+async function changesSince(baseline, moved, current, snap, git) {
   const states = (files) => new Map(files.map(([path, ...state]) => [path, state]));
-  const reviewed = states(baseline.files);
+  const reviewed = states(
+    baseline.files.map((file, i) =>
+      moved.has(i) ? [file[0], file[1], file[1], file[3], file[4]] : file,
+    ),
+  );
   const now = states(current.files);
   const { removed } = statusPaths(snap.workTree);
   if (baseline.head !== current.head) {
@@ -216,13 +226,20 @@ const warn = (what, err) => logWarn(`reviewer: ${what}: ${redactAndClean(readabl
  * Reads the state that a reviewer turn reviews, and compares it with `baseline`. `current` is null
  * when the state is not exact or a read fails. `changes` is null when no list exists, so the present
  * re-read rule applies. A canceled read throws. `read` is the `gitRead`-shaped function to call.
- * @param {{ cwd: string, snap: object, baseline?: unknown, session: { kind: string, sessionId: string | null }, signal?: AbortSignal, read?: typeof gitRead }} input
- * @returns {Promise<{ current: { root: string, head: string, files: Array<[string, string | null, string | null, string | null, boolean]> } | null, changes: { changed: string[], deleted: string[] } | null }>}
+ * `root` is the work tree root of `cwd`, where the caller read it.
+ *
+ * `moved` is the list that an earlier call returned for the same baseline. The returned `moved` holds
+ * the positions in `baseline.files` whose staged entry differs from the recorded one now. It is absent
+ * when no entry differs.
+ * @param {{ cwd: string, root?: string, snap: object, baseline?: unknown, moved?: unknown, session: { kind: string, sessionId: string | null }, signal?: AbortSignal, read?: typeof gitRead }} input
+ * @returns {Promise<{ current: { root: string, head: string, files: Array<[string, string | null, string | null, string | null, boolean]> } | null, changes: { changed: string[], deleted: string[] } | null, moved?: number[] }>}
  */
 export async function compareReviewedState({
   cwd,
   snap,
   baseline,
+  moved,
+  root: knownRoot,
   session,
   signal,
   read = gitRead,
@@ -232,10 +249,11 @@ export async function compareReviewedState({
     (await read(root, args, { ...options, signal, allowExit: [0] })).stdout;
   let current = null;
   let changes = null;
+  let movedNow = [];
   try {
     const exact = snap.workTree.every((e) => e.hash !== null || e.status.includes("D"));
     if (exact && isFullSha(snap.head)) {
-      root = await workTreeRoot(cwd, { signal });
+      root = knownRoot ?? (await workTreeRoot(cwd, { signal }));
       current = { root, head: snap.head, files: await dirtyFiles(root, snap, git) };
     }
   } catch (err) {
@@ -245,16 +263,20 @@ export async function compareReviewedState({
   const usable =
     current !== null &&
     isBaseline(baseline, current.head.length) &&
+    isMoved(moved, baseline.files.length) &&
     baseline.kind === session.kind &&
     baseline.sessionId === session.sessionId &&
     baseline.root === current.root;
   if (usable) {
     try {
-      changes = await changesSince(baseline, current, snap, git);
+      changes = await changesSince(baseline, new Set(moved), current, snap, git);
+      movedNow = baseline.files.flatMap(([path, , index], i) =>
+        indexState(snap.index.get(path)) === index ? [] : [i],
+      );
     } catch (err) {
       if (readProp(err, "isCanceled")) throw err;
       warn("the changed files are not listed", err);
     }
   }
-  return { current, changes };
+  return { current, changes, ...(movedNow.length > 0 ? { moved: movedNow } : {}) };
 }

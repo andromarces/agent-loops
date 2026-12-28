@@ -32,7 +32,7 @@ export function testRunForModel(testRun) {
   return rest;
 }
 
-// Results whose reviewer baseline holds another file mode than the tree before the command. The
+// Results with a file mode that is not equal before the command, after it, and at the review. The
 // reviewed digest and the changed paths hold no mode of a dirty file.
 const modeChanged = new WeakSet();
 
@@ -83,7 +83,7 @@ export function reportLateChangedPaths(testRun, baseline) {
     testRun.lateChangedCount = null;
     return;
   }
-  if (!sameModes(before, baseline)) modeChanged.add(testRun);
+  if (!sameModes(before, final) || !sameModes(final, baseline)) modeChanged.add(testRun);
   const changed = diffSnapshots(final, baseline);
   testRun.lateChangedPaths = boundedPaths(changed);
   testRun.lateChangedCount = changed.length;

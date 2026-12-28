@@ -211,18 +211,18 @@ test("a session record carries the orchestrator compaction mark and refuses a no
 
 // Usefulness: requirement #2722 record reads: only a private regular file in the size bound is used.
 test("a reviewed record is private, and a symlink or an oversized file is ignored", async (ctx) => {
-  await writeReviewedRecord("fake", ID, "text");
+  await writeReviewedRecord(dir, "fake", ID, "text");
   const file = reviewedRecordPath("fake", ID);
-  expect(await readReviewedRecord("fake", ID)).toBe("text");
+  expect(await readReviewedRecord(dir, "fake", ID)).toBe("text");
   if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
 
   await writeFile(file, "x".repeat(16 * 1024 * 1024 + 1));
-  expect(await readReviewedRecord("fake", ID)).toBeNull();
+  expect(await readReviewedRecord(dir, "fake", ID)).toBeNull();
 
-  await removeReviewedRecord("fake", ID);
-  expect(await readReviewedRecord("fake", ID)).toBeNull();
+  await removeReviewedRecord(dir, "fake", ID);
+  expect(await readReviewedRecord(dir, "fake", ID)).toBeNull();
   await writeFile(join(dir, "other"), "text");
   await symlinkOrSkip(ctx, join(dir, "other"), file);
-  expect(await readReviewedRecord("fake", ID)).toBeNull();
-  await removeReviewedRecord("fake", ID);
+  expect(await readReviewedRecord(dir, "fake", ID)).toBeNull();
+  await removeReviewedRecord(dir, "fake", ID);
 });

@@ -1,4 +1,5 @@
-import { lstat, mkdir, readFile, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { canonicalPath, fileIdentity } from "./canonical-path.mjs";
 import { sha256 } from "./hash.mjs";
@@ -204,39 +205,75 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
 }
 
 // A reviewed record holds the baseline of one reviewer session (ADR 0416). It shares the directory
-// of the session records. A turn that records no baseline removes it, and no age prunes it.
+// of the session records. A turn that records no baseline removes or empties it, and no age prunes it.
 const MAX_REVIEWED_BYTES = 16 * 1024 * 1024;
 
 /** The path of the reviewed record of one session. */
 export const reviewedRecordPath = (kind, sessionId) =>
   join(sessionRecordsRoot(), `reviewed-${sha256(`${kind}\0${sessionId}`).slice(0, 32)}.json`);
 
-/** The text of the reviewed record of one session, or null when none is readable. */
-export async function readReviewedRecord(kind, sessionId) {
+// The one guard before each read, removal, emptying, and write of a reviewed record. It gives null
+// when the record is inside the work tree `root`. `info` is the stat of the path itself, so it names
+// a symbolic link as a link. It is null for no file.
+async function guardReviewedRecord(root, kind, sessionId) {
   const file = reviewedRecordPath(kind, sessionId);
+  if (await isInsideByIdentity(root, file)) return null;
   try {
-    const info = await lstat(file);
+    return { file, info: await lstat(file) };
+  } catch (err) {
+    if (err?.code === "ENOENT") return { file, info: null };
+    throw err;
+  }
+}
+
+/** The text of the reviewed record of one session, or null when none is readable. */
+export async function readReviewedRecord(root, kind, sessionId) {
+  try {
+    const record = await guardReviewedRecord(root, kind, sessionId);
+    if (!record?.info) return null;
+    const { file, info } = record;
     if (!info.isFile() || info.size > MAX_REVIEWED_BYTES) {
       return refuse(file, "not a regular file in the size bound");
     }
     if (process.getuid && info.uid !== process.getuid())
       return refuse(file, "not owned by the user");
     return await readFile(file, "utf8");
-  } catch (err) {
-    return err?.code === "ENOENT" ? null : refuse(file, "unreadable");
+  } catch {
+    return refuse(reviewedRecordPath(kind, sessionId), "unreadable");
   }
 }
 
-/** Replaces the reviewed record of one session. */
-export async function writeReviewedRecord(kind, sessionId, text) {
-  const file = reviewedRecordPath(kind, sessionId);
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await writeFileAtomic(file, text, { mode: 0o600 });
+/**
+ * Replaces the reviewed record of one session, where the guard allows one. It throws for a symbolic
+ * link at the record path, so no write follows the link.
+ */
+export async function writeReviewedRecord(root, kind, sessionId, text) {
+  const record = await guardReviewedRecord(root, kind, sessionId);
+  if (!record) return;
+  if (record.info?.isSymbolicLink()) throw new Error("the record path is a symbolic link");
+  await mkdir(dirname(record.file), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(record.file, text, { mode: 0o600 });
 }
 
-/** Removes the reviewed record of one session. A missing record is no failure. */
-export const removeReviewedRecord = (kind, sessionId) =>
-  rm(reviewedRecordPath(kind, sessionId), { force: true });
+/**
+ * Removes the reviewed record of one session, or empties the file where the removal fails. An empty
+ * record is malformed. It returns the removal error after an emptying, and throws when the emptying
+ * fails too. A missing record is no failure.
+ */
+export async function removeReviewedRecord(root, kind, sessionId) {
+  const record = await guardReviewedRecord(root, kind, sessionId);
+  if (!record) return null;
+  try {
+    await rm(record.file, { force: true });
+    return null;
+  } catch (err) {
+    // Only a regular file is emptied, and `O_NOFOLLOW` refuses a link that replaced it.
+    if (!record.info?.isFile()) throw err;
+    const flags = constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
+    await (await open(record.file, flags)).close();
+    return err;
+  }
+}
 
 function refuse(file, reason) {
   logWarn(`The session record ${file} is ignored: it is ${reason}.`);

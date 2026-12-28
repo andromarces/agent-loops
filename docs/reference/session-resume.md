@@ -209,25 +209,29 @@ A resumed reviewer turn without pending full rules sends a delta ([ADR 0256](htt
 
 ### Changed files
 
-The runtime records a baseline after a reviewer turn that completed on an exact state with a report ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)). The next resumed turn of that session lists the files that changed since then. The list follows the changes that Git reports, staged, unstaged, untracked, and committed. It names both paths of a rename, and it names a path deleted only when the disk holds no file there. An empty list states that no file changed. A clean filter or a sparse checkout can hide a change of a clean tracked file.
+The runtime records a baseline after a reviewer turn that completed on an exact state with a report ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)). The next resumed turn of that session lists the files that changed since the last review. The list follows the changes that Git reports, staged, unstaged, untracked, and committed. It names both paths of a rename, and it names a path deleted only when the disk holds no file there. An empty list states that no file changed. A clean filter or a sparse checkout can hide a change of a clean tracked file.
 
-The reviewer reads the listed files again, and each assessed file that its session no longer holds. It relies on no diff or test result from an earlier turn. A `--test-cmd` run replaces a second run of the same tests only when it passed, changed no file or mode, and saw no later change. No run is replaced while the required-check status has no readable source. Otherwise the reviewer runs the covering tests again, or names them as not run.
+The reviewer reads the listed files again, and each assessed file that its session no longer holds. It relies on no diff or test result from an earlier turn. A `--test-cmd` run replaces a second run of the same tests only when it passed, changed no file, and saw no later change. Each dirty file mode must also be equal before the run, after it, and at the review. No run is replaced while the required-check status has no readable source. Otherwise the reviewer runs the covering tests again, or names them as not run.
 
 ### The reviewed record
 
-The baseline sits in `<tmpdir>/agent-loops/session-records/reviewed-<key>.json`, one file for each CLI and session id. `AGENT_LOOP_SESSION_RECORDS_ROOT` moves that directory. The transcript and the run state hold only `reviewedMark`, the digest of the record and the prompt byte sum of the session. The runtime uses a record only when both match. It removes the record before a turn on another state, and after a turn that records none. No age prunes the files.
+The baseline sits in `<tmpdir>/agent-loops/session-records/reviewed-<key>.json`, one file for each CLI and session id. `AGENT_LOOP_SESSION_RECORDS_ROOT` moves that directory. The transcript and the run state hold only `reviewedMark`, which names the record by its digest. The runtime reads and writes no record inside the work tree or through a symbolic link. No age prunes the files.
+
+A turn with an empty list keeps the record, also after a plain stage or commit. Each other turn removes it before the CLI starts. A turn that records nothing removes it too. A failed removal empties the file. An older transcript can still match, when the session last reviewed the same content.
+
+One case is not listed. A plain stage or commit keeps the record, and an older transcript or a killed turn lacks the note of it. A later unstage of that file is then missed.
 
 ### The present re-read rule
 
 The present rule applies when the runtime has no list. It tells the reviewer to read each assessed file from disk again, and to run the covering tests again ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The runtime has no list in these cases:
 
 - The record is absent, unreadable, or malformed, or it belongs to another session, CLI, or work tree.
-- The mark does not match, because the transcript is older or another version advanced the session.
+- The mark does not match the record, because a later turn replaced it or another version advanced the session.
 - The previous reviewer turn failed, timed out, was canceled, or ended on a state that is not exact.
 - The previous reviewer turn detected a compaction or ran in a replaced conversation.
 - One of the two previous reviewer turns returned no report.
 - A Git read failed, or the repository has no commit.
 - The list holds more than 100 files.
-- The record directory sits inside the work tree.
+- The record path is a symbolic link, or the record sits inside the work tree.
 
 The delta also carries the finding-class rule. When a blocker is one instance of a class, the reviewer checks other instances in the reviewed scope. It reports all of them in one blocker ([ADR 0302](https://github.com/andromarces/agent-loops/blob/main/adr/0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md)). The runtime sets the rule on every turn that resumes a stored session. A replaced conversation gets the full rule set on its next review turn.

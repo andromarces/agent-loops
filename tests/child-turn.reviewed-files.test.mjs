@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, mkdir, open, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { runChild } from "../src/child-turn.mjs";
@@ -10,7 +10,7 @@ import {
   writeReviewedRecord,
 } from "../src/lib/session-record.mjs";
 import { createBarrierTest } from "./barrier-helpers.mjs";
-import { removePath } from "./fs-helpers.mjs";
+import { removePath, symlinkOrSkip } from "./fs-helpers.mjs";
 import { createTempRepo } from "./git-helpers.mjs";
 
 vi.mock("../src/lib/session-record.mjs", async (importOriginal) => {
@@ -22,12 +22,21 @@ vi.mock("../src/lib/session-record.mjs", async (importOriginal) => {
   };
 });
 
+// `rm` and `open` can be made to fail for one path, as a directory that denies the change does.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, rm: vi.fn(real.rm), open: vi.fn(real.open) };
+});
+
+const realFs = await vi.importActual("node:fs/promises");
 const test = createBarrierTest();
 const dirs = [];
 const recordsRoot = process.env.AGENT_LOOP_SESSION_RECORDS_ROOT;
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.mocked(rm).mockImplementation(realFs.rm);
+  vi.mocked(open).mockImplementation(realFs.open);
   if (recordsRoot === undefined) delete process.env.AGENT_LOOP_SESSION_RECORDS_ROOT;
   // The record of one test must not reach the next one, which reuses the session id.
   await rm(reviewedRecordPath("fake", "sess-1"), { force: true, recursive: true });
@@ -84,6 +93,23 @@ const held = () => existsSync(reviewedRecordPath("fake", "sess-1"));
 const writes = () => vi.mocked(writeReviewedRecord).mock.calls.length;
 const removes = () => vi.mocked(removeReviewedRecord).mock.calls.length;
 
+const record = () => reviewedRecordPath("fake", "sess-1");
+
+// Makes each call of `call` on the record fail, and each other call run.
+function deny(call, real) {
+  vi.mocked(call).mockImplementation((path, ...rest) =>
+    path === record()
+      ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }))
+      : real(path, ...rest),
+  );
+}
+
+function errorLines() {
+  const lines = [];
+  vi.spyOn(console, "error").mockImplementation((line) => lines.push(String(line)));
+  return lines;
+}
+
 // Usefulness: acceptance #2722: the prompt names the file that changed and not the unchanged one.
 test("a resumed turn names a changed file and not an unchanged one", async () => {
   const repo = await committedRepo();
@@ -135,17 +161,21 @@ test("an unchanged state causes no record write, and a changed one drops the rec
   expect(JSON.stringify(reviewer.role)).not.toContain("a.txt");
 });
 
-// Usefulness: requirement #2722 killed turns: what a turn on a changed state leaves on disk at a kill gives no list.
-test("a turn that is killed on a changed state leaves no usable baseline", async () => {
+// Usefulness: requirement #2722 killed turns: a turn with a list, or with none to build, leaves no usable record.
+test.each([
+  ["a changed file", ["a.txt"]],
+  ["more changes than a list holds", Array.from({ length: 101 }, (_, i) => `new-${i}`)],
+])("a turn that is killed on %s leaves no usable baseline", async (_name, paths) => {
   const repo = await committedRepo();
   const reviewer = reviewerOn(repo);
   await reviewer.turn();
   // The role as a transcript written before the next turn holds it.
   const stored = structuredClone(reviewer.role);
-  await write(repo, "a.txt", "2");
+  await Promise.all(paths.map((path) => write(repo, path, "2")));
   let later;
   reviewer.next = async () => {
-    await write(repo, "a.txt", "1");
+    await execa("git", ["checkout", "-q", "--", "."], { cwd: repo });
+    await execa("git", ["clean", "-qfd", "-e", ".agent-loop"], { cwd: repo });
     const next = reviewerOn(repo);
     Object.assign(next.role, stored);
     later = (await next.turn()).prompt;
@@ -155,6 +185,153 @@ test("a turn that is killed on a changed state leaves no usable baseline", async
   await reviewer.turn().catch(() => {});
 
   expect(later).toContain(PRESENT);
+});
+
+// Usefulness: requirement #2722 session ids: a turn with an empty list that takes a new id keeps a list for that id.
+test("a resume that takes a new session id keeps the list", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  reviewer.next = (state) => {
+    state.sessionId = "sess-2";
+    return ACCEPT;
+  };
+  await reviewer.turn();
+  await write(repo, "a.txt", "2");
+
+  expect(await listedAfter(reviewer)).toContain('- "a.txt"');
+  await rm(reviewedRecordPath("fake", "sess-2"), { force: true });
+});
+
+// Usefulness: requirement #2722 failed removal: the emptied record gives no list, also after a kill.
+test("a record that cannot be removed is emptied, so a killed turn leaves no usable one", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  const stored = structuredClone(reviewer.role);
+  await write(repo, "a.txt", "2");
+  deny(rm, realFs.rm);
+  const lines = errorLines();
+  let duringTurn;
+  let later;
+  reviewer.next = async () => {
+    duringTurn = await readFile(record(), "utf8");
+    await write(repo, "a.txt", "1");
+    const next = reviewerOn(repo);
+    Object.assign(next.role, stored);
+    later = (await next.turn()).prompt;
+    return ACCEPT;
+  };
+
+  await reviewer.turn().catch(() => {});
+
+  expect(duringTurn).toBe("");
+  expect(later).toContain(PRESENT);
+  expect(lines.some((line) => line.includes("reviewed record delete failed"))).toBe(true);
+});
+
+// Usefulness: requirement #2722 failed removal: when the record can be neither removed nor emptied, the turn runs with one warning.
+test("a record that can be neither removed nor emptied warns once and keeps the turn", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  await write(repo, "a.txt", "2");
+  deny(rm, realFs.rm);
+  deny(open, realFs.open);
+  const lines = errorLines();
+  reviewer.next = () => "no record";
+
+  expect((await reviewer.turn()).result.status).toBe("ok");
+
+  expect(lines.filter((line) => line.includes("reviewed record"))).toHaveLength(1);
+});
+
+// Usefulness: requirement #2722 record links: no read, write, or emptying follows a symbolic link at the record path.
+test("a symbolic link at the record path is never read, written, or emptied through", async (ctx) => {
+  const repo = await committedRepo();
+  const target = `${record()}.target`;
+  const reviewer = reviewerOn(repo);
+  await mkdir(dirname(record()), { recursive: true });
+  await writeFile(target, "kept");
+  await symlinkOrSkip(ctx, target, record());
+  const lines = errorLines();
+
+  // A first turn has no record to remove, so its write meets the link.
+  await reviewer.turn();
+
+  expect(await readFile(target, "utf8")).toBe("kept");
+  expect(lines.some((line) => line.includes("reviewed record write failed"))).toBe(true);
+  await rm(record(), { force: true });
+
+  const second = reviewerOn(repo);
+  await second.turn();
+  await rename(record(), target);
+  const stored = await readFile(target, "utf8");
+  await symlink(target, record());
+  await write(repo, "a.txt", "2");
+  deny(rm, realFs.rm);
+
+  expect(await listedAfter(second)).toContain(PRESENT);
+  expect(await readFile(target, "utf8")).toBe(stored);
+});
+
+// Usefulness: requirement #2722 record location: a record inside the work tree is neither read nor removed.
+test("a record inside the work tree is not read and not removed", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  const stored = await readFile(record(), "utf8");
+  await writeFile(join(repo, ".git", "info", "exclude"), "records/\n");
+  process.env.AGENT_LOOP_SESSION_RECORDS_ROOT = join(repo, "records");
+  await mkdir(dirname(record()), { recursive: true });
+  await writeFile(record(), stored);
+  await write(repo, "a.txt", "2");
+
+  expect(await listedAfter(reviewer)).toContain(PRESENT);
+  expect(await readFile(record(), "utf8")).toBe(stored);
+});
+
+// Usefulness: requirement #2722 record writes: a plain stage and commit of reviewed content keep the record, which still lists a later edit.
+test("a stage and a commit of reviewed content write nothing, and a later edit is listed", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await write(repo, "a.txt", "2");
+  await reviewer.turn();
+  vi.mocked(writeReviewedRecord).mockClear();
+  vi.mocked(removeReviewedRecord).mockClear();
+
+  await execa("git", ["add", "a.txt"], { cwd: repo });
+  expect(await listedAfter(reviewer)).toContain(NONE);
+  await execa("git", ["commit", "-qm", "reviewed"], { cwd: repo });
+  expect(await listedAfter(reviewer)).toContain(NONE);
+
+  expect([writes(), removes()]).toEqual([0, 0]);
+  await write(repo, "a.txt", "3");
+  expect(await listedAfter(reviewer)).toContain('- "a.txt"');
+});
+
+// Usefulness: requirement #2722 staged content: after a kept record, a staged version that the session did not hold is listed.
+test.each([
+  [
+    "replaced",
+    async (repo) => {
+      await write(repo, "a.txt", "9");
+      await execa("git", ["add", "a.txt"], { cwd: repo });
+      await write(repo, "a.txt", "2");
+    },
+  ],
+  ["unstaged", (repo) => execa("git", ["reset", "-q", "a.txt"], { cwd: repo })],
+])("a staged version that is %s after a kept record is listed", async (_name, change) => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await write(repo, "a.txt", "2");
+  await reviewer.turn();
+  await execa("git", ["add", "a.txt"], { cwd: repo });
+  expect(await listedAfter(reviewer)).toContain(NONE);
+
+  await change(repo);
+
+  expect(await listedAfter(reviewer)).toContain('- "a.txt"');
 });
 
 // Usefulness: requirement #2722 other versions: a turn that raised the prompt bytes without the record gives no list.

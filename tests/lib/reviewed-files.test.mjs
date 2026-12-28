@@ -334,6 +334,12 @@ test("gives no list for an absent, malformed, or foreign baseline", async () => 
     expect(result.current).not.toBeNull();
   }
 
+  // The mark names moved entries by position, so any other value makes the baseline unusable.
+  for (const moved of [5, "0", [1], [-1], ["0"]]) {
+    const result = await compareReviewedState({ cwd: repo, snap, baseline, moved, session });
+    expect(result.changes, JSON.stringify(moved)).toBeNull();
+  }
+
   // A head of the other object format is malformed, so no Git read of it fails with a warning.
   const warned = vi.spyOn(console, "error");
   await compare(repo, { ...baseline, head: "a".repeat(64), files: [] });
