@@ -40,6 +40,7 @@ Andro Marces
 ## Links
 
 - [Issue #2712: Keep the stated bound of a finding class no wider than the task](https://github.com/andromarces/agent-loops/issues/2712)
+- [Pull request #2746: Add a ceiling to the finding-class bound](https://github.com/andromarces/agent-loops/pull/2746)
 - [Issue #710: Live evidence for the finding-class rule](https://github.com/andromarces/agent-loops/issues/710)
 - [ADR 0315](0315-close-a-finding-class-at-the-first-valid-reject.md)
 - [ADR 0323](0323-state-the-bound-of-an-open-ended-finding-class.md)
