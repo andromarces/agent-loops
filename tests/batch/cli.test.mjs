@@ -803,74 +803,58 @@ test("printed start and resume summaries omit task text", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-summary-compact-"));
   const marker = `SUMMARY_TASK_MARKER_${"z".repeat(80)}`;
   const source = { kind: "inline", time: "2026-01-01T00:00:00.000Z" };
-  const overlapGroups = [
-    {
-      pulls: [1, 2],
-      paths: Array.from({ length: 21 }, (_, index) => `p${index}.mjs`),
-    },
+  const loopStatuses = [
+    "queued",
+    "running",
+    "waiting",
+    "succeeded",
+    "skipped",
+    "failed",
+    "stopped",
+    "needs-owner",
+    "interrupted",
   ];
-  const trialMergeGroups = [
-    {
-      pulls: [1, 2],
-      paths: Array.from({ length: 21 }, (_, index) => `t${index}.mjs`),
-      trialMerge: {
-        merges: [
-          {
-            pr: 1,
-            head: "h1",
-            conflicts: Array.from({ length: 21 }, (_, index) => `c${index}.mjs`),
-          },
-        ],
-        tests: "failed",
-      },
-    },
-  ];
-  const buildSummary = (status, loopStatuses) => ({
+  const summaryTemplate = {
     batchId: "b-summary",
-    status,
-    overlapGroups,
-    trialMergeGroups,
-    loops: loopStatuses.map((loopStatus, index) => {
-      const issue = index + 1;
-      return {
-        ...statusLoop(issue),
-        status: loopStatus,
-        ...(loopStatus === "failed"
-          ? { reason: "worker-failed" }
-          : loopStatus === "interrupted"
-            ? { reason: "interrupted" }
-            : loopStatus === "needs-owner"
-              ? { reason: "pr-head-unresolved" }
-              : {}),
-        ...(loopStatus === "skipped" ? { skipReason: "closed" } : {}),
-        ...(loopStatus === "waiting" ? { blockingIssues: [99] } : {}),
-        task: `${marker}-task-${issue}-${loopStatus}`,
-        taskText: `${marker}-taskText-${issue}-${loopStatus}`,
-        taskOverride: `${marker}-taskOverride-${issue}-${loopStatus}`,
-        text: `${marker}-text-${issue}-${loopStatus}`,
-        taskSource: source,
-        decision: {
-          id: `d${issue}`,
-          state: "pending",
-          step: "Run resume now.",
-          recommended: "resume",
+    status: "completed",
+    overlapGroups: [
+      {
+        pulls: [1, 2],
+        paths: Array.from({ length: 21 }, (_, index) => `p${index}.mjs`),
+      },
+    ],
+    trialMergeGroups: [
+      {
+        pulls: [1, 2],
+        paths: Array.from({ length: 21 }, (_, index) => `t${index}.mjs`),
+        trialMerge: {
+          merges: [
+            {
+              pr: 1,
+              head: "h1",
+              conflicts: Array.from({ length: 21 }, (_, index) => `c${index}.mjs`),
+            },
+          ],
+          tests: "failed",
         },
-        report: {
-          state: "read",
-          summary: { deferred: "", notDone: "", open: "", notes: `keep note ${issue}` },
-        },
-      };
-    }),
-  });
-  const caseMatrix = [
-    { status: "completed", exitCode: 0, loopStatuses: ["succeeded", "skipped", "succeeded"] },
-    { status: "running", exitCode: 0, loopStatuses: ["queued", "running", "succeeded"] },
-    { status: "running", exitCode: 1, loopStatuses: ["failed", "succeeded", "queued"] },
-    { status: "failed", exitCode: 1, loopStatuses: ["failed", "succeeded", "skipped"] },
-    { status: "waiting", exitCode: 1, loopStatuses: ["waiting", "succeeded", "needs-owner"] },
-    { status: "paused", exitCode: 1, loopStatuses: ["queued", "succeeded", "queued"] },
-    { status: "interrupted", exitCode: 130, loopStatuses: ["interrupted", "succeeded", "queued"] },
-  ];
+      },
+    ],
+    loops: loopStatuses.map((loopStatus, index) => ({
+      ...statusLoop(index + 1),
+      status: loopStatus,
+      task: `${marker}-task-${loopStatus}`,
+      taskText: `${marker}-taskText-${loopStatus}`,
+      taskOverride: `${marker}-taskOverride-${loopStatus}`,
+      text: `${marker}-text-${loopStatus}`,
+      taskSource: source,
+    })),
+  };
+  const statuses = ["running", "completed", "failed", "waiting", "paused", "interrupted"];
+  const exitCodes = [0, 1, 130];
+  const commands = ["start", "resume"];
+  const cases = statuses.flatMap((status) =>
+    exitCodes.flatMap((exitCode) => commands.map((command) => ({ status, exitCode, command }))),
+  );
   const resumeManifest = statusManifest("b-resume", {
     issues: [1, 2, 3],
     items: [1, 2, 3].map((issue) => ({
@@ -920,26 +904,22 @@ test("printed start and resume summaries omit task text", async () => {
       manifest: resumeManifest,
       loops: [statusLoop(1), statusLoop(2), statusLoop(3)],
     });
-    for (const entry of caseMatrix) {
-      for (const form of ["start", "resume"]) {
-        const summary = buildSummary(entry.status, entry.loopStatuses);
-        const expectedSummary = {
-          ...summary,
-          loops: summary.loops.map(withoutTaskText),
-        };
-        batchRun.fake = async () => ({ exitCode: entry.exitCode, summary });
-        const result =
-          form === "start"
-            ? await runWithRoot(runsRoot, startArgs)
-            : await runWithRoot(runsRoot, ["resume", "--batch", "b-resume"]);
-        expect(result.code).toBe(entry.exitCode);
-        expect(result.out).not.toContain(marker);
-        expect(result.out).toContain('\n  "batchId"');
-        const parsed = JSON.parse(result.out);
-        expect(parsed).toEqual(expectedSummary);
-        expect(parsed.status).toBe(entry.status);
-        expect(parsed.loops).toHaveLength(3);
-      }
+    for (const entry of cases) {
+      const summary = JSON.parse(JSON.stringify({ ...summaryTemplate, status: entry.status }));
+      const expectedSummary = {
+        ...summary,
+        loops: summary.loops.map(withoutTaskText),
+      };
+      batchRun.fake = async () => ({ exitCode: entry.exitCode, summary });
+      const result =
+        entry.command === "start"
+          ? await runWithRoot(runsRoot, startArgs)
+          : await runWithRoot(runsRoot, ["resume", "--batch", "b-resume"]);
+      const label = `${entry.command} status=${entry.status} exitCode=${entry.exitCode}`;
+      expect(result.code, label).toBe(entry.exitCode);
+      expect(result.out, label).not.toContain(marker);
+      expect(result.out, label).toContain('\n  "batchId"');
+      expect(JSON.parse(result.out), label).toEqual(expectedSummary);
     }
   } finally {
     batchRun.fake = null;
