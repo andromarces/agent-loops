@@ -241,11 +241,11 @@ An unknown batch id or a missing store exits 2 and removes nothing. An invalid b
 
 ## Waiting for a blocker merge
 
-An issue with an open blocking issue becomes `waiting` instead of a final skip. The checkpoint records `skipReason: "blocked"` and `blockingIssues`. The `waiting` write releases no claim and removes no work tree.
+An open blocking issue can make a loop `waiting` instead of a final skip. A `waiting` checkpoint records `skipReason: "blocked"` and `blockingIssues`.
 
-A loop that never launched holds no claim, work tree, or slot while it waits. A resumed loop keeps the claim and the work tree that it already has, for example after an interrupted setup. No `waiting` loop holds a slot.
+A loop that never launched holds no claim, work tree, or slot while it waits. A resumed loop that waits keeps the claim and the work tree that it already has.
 
-`batch stop --release-claim` releases a kept claim. `batch stop` without that flag keeps the claim, and a later `batch stop --release-claim` releases it. The close of the issue also releases the claim, when a live `batch start` or `batch resume` polls the waiting loop. With no live batch, the close alone releases nothing. Neither release path removes the work tree.
+`batch stop --release-claim` releases the claim of a waiting loop ([stop rules](#stopping-one-loop-or-replacing-its-task)). The close of the issue can also release it. For a loop that still waits, a running or resumed batch releases its own claim after it reads that the issue is closed.
 
 The batch re-checks a waiting issue every 15 seconds on a monotonic clock. A closed issue is reported as `skipped` with reason `closed` and launches nothing. A failed poll read logs a warning and retries on the next poll. When every blocker closes, the issue returns to the queue and launches in the next free slot, with no new start command.
 
