@@ -1457,7 +1457,7 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
   expect(resumed).not.toContain("The temporary directory that");
 });
 
-// Usefulness: acceptance of #2754: a full shell worker turn states the credential, the action after a refused write, and the print ban.
+// Usefulness: acceptance of #2754: a full shell worker turn states the credential, the stop on a permission denial, and the print ban.
 test("a full shell worker turn carries the GitHub credential rule", () => {
   for (const platform of ["linux", "win32"]) {
     expect(workerPrompt("do the task", true, null, { platform }), platform).toContain(
@@ -1466,7 +1466,7 @@ test("a full shell worker turn carries the GitHub credential rule", () => {
   }
 });
 
-// Usefulness: acceptance of #2754: a no-shell turn omits the rule, and a resumed delta keeps the first-turn copy.
+// Usefulness: acceptance of #2754: a no-shell turn omits the rule, and a resumed delta sends no copy.
 test("a no-shell worker turn and a resumed delta omit the GitHub credential rule", () => {
   const noShell = workerPrompt("do the task", true, null, {}, null, { workerNoShell: true });
   const resumed = workerPrompt("fix it", false);

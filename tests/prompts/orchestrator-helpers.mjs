@@ -204,7 +204,7 @@ export function commitTargets(text) {
 
 /** The GitHub credential rule as observable prompt text (issue #2754). */
 export const CREDENTIAL_RULE =
-  "Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. After a refused write, report it and do not retry it with either tool. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
+  "Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. If GitHub denies permission, report it and stop that write. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
 
 /** The lines that a parent adds around the credential rule (issue #2754). */
-export const PARENT_CREDENTIAL_RULE = `A child with a shell follows this GitHub credential rule. ${CREDENTIAL_RULE} Never ask a child to work around a refusal.`;
+export const PARENT_CREDENTIAL_RULE = `A child with a shell follows this GitHub credential rule. ${CREDENTIAL_RULE} Never ask a child to bypass that stop.`;

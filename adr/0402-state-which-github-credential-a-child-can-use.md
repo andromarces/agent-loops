@@ -30,25 +30,30 @@ A command that prints a stored token, such as `gh auth token`, was also not name
 
 1. **One shared rule.** `githubCredentialRule` in `src/prompts/rules.mjs` states these facts:
    - `gh` and `git` each keep their own default GitHub credential, unless the task names another.
-   - After a refused write, the child reports it and does not retry it with either tool.
+   - If GitHub denies permission, the child reports it and stops that write.
    - It changes to no unnamed credential, token variable, account, SSH identity, keychain entry, secret file, or browser session.
    - It never prints a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.
 2. **Child placement.** The rule renders beside `secretFileRule` on the full shell worker turn, the full reviewer turn, and the audit reviewer turn.
 3. **No-shell and resumed turns.** A `--worker-no-shell` worker turn omits the rule, which is the exception that Supersedes names. A resumed delta also omits it, as it omits `secretFileRule`.
-4. **Parent placement.** The first headless orchestrator turn and the core interactive instructions carry the same rule. Each adds who follows it and bars a request to a child to work around a refusal.
+4. **Parent placement.** The first headless orchestrator turn and the core interactive instructions carry the same rule. Each adds who follows it and bars a request to a child to bypass that stop.
 5. **Interactive budget.** A sentence that the headless prompt shares with the instructions stays in the core file. Duplicated text in the finish-output and loop-policy references is removed, so a plain run stays within its byte budget.
 6. **No runtime check.** The change adds no detector and no flag.
+7. **What the stop covers.** The stop follows a permission denial only.
+   - A permission denial is, for example, an HTTP 403, a denied SSH push, or a not-found reply for a repository that the credential cannot write.
+   - The stop covers the same write through `gh`, `git`, and a connector, with the same or another credential.
+   - A rejection for another cause stays open to a corrected retry with the same default credential. Examples are a non-fast-forward push, a failed hook, and a stale `body-lock` replace.
+   - After a 5xx reply, the child checks whether the write landed before a retry.
 
 ## Consequences
 
 - The rule is advisory. The runtime does not see which credential a child command uses.
 - A command that prints no credential stays allowed, such as `gh auth status` without a token flag.
-- A silent command that changes the credential or the account after a refused write, such as `gh auth switch`, stays barred.
+- A silent command that changes the credential or the account after a denied write, such as `gh auth switch`, stays barred.
 - `git push` and `gh` can still use their default credential helper, because that use prints no credential.
-- A connector can use the same credential as `gh`. The rule bars a connector that uses another credential, unless the task names it.
+- A connector can use the same credential as `gh`. The rule bars a connector that uses another credential, unless the task names it. A connector with the same credential cannot repeat a denied write.
 - A child can use an unnamed default. The task must name an alternate token variable that the child selects by hand.
 - Residual risk: a `--worker-no-shell` worker gets no rule, although it can have a file tool. Operator MCP tools can also remain available to it, as [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md) records for Copilot.
-- Known limit: `agy` can replace a child conversation without a prior signal. That turn first receives a resumed delta without the rule. The rule arrives only with the later full prompt, and an action before it is not covered.
+- Known limit: If `agy` replaces a conversation during a resumed delta, that turn runs without the rule. A later full prompt carries it.
 - Full shell worker, full reviewer, and audit reviewer prompts each grow by one rule of about 0.4 KB.
 - The effect on a live child is not verified. Issue #710 holds the checklist item.
 

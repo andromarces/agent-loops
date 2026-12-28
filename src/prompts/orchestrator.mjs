@@ -954,7 +954,7 @@ Your role is to direct the workflow to complete the user task.
 You must NOT edit files, and you must NOT run agent CLIs or background processes directly.${reviewOnly ? "" : " The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it."}${planModeBlock(orchestratorKind)}
 ${remoteWriteRule(mode)}
 
-A child with a shell follows this GitHub credential rule. ${githubCredentialRule} Never ask a child to work around a refusal.
+A child with a shell follows this GitHub credential rule. ${githubCredentialRule} Never ask a child to bypass that stop.
 
 ${READ_LIMIT_BLOCK}${noShellWorkerRule}
 

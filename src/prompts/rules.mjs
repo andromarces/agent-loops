@@ -52,7 +52,7 @@ export const secretFileRule =
  * worker omit it. The rule is advisory, and the runtime does not see which credential a command uses.
  */
 export const githubCredentialRule =
-  "Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. After a refused write, report it and do not retry it with either tool. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
+  "Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. If GitHub denies permission, report it and stop that write. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
 
 const OUTPUT_FILE_SENTENCE =
   "Send long command output to a temporary or scratch file, and print only the lines that you need.";
