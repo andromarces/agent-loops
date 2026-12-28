@@ -170,7 +170,7 @@ async function detectCodexCompaction(state, { env, latch, threadId, turnStartedA
  * failure event. Any other error reaches the caller unchanged.
  */
 export async function runCodex(state, prompt, options = {}) {
-  const { readOnly, sandbox, onTurnTmpdir } = options;
+  const { readOnly, sandbox, onTurnTmpdir, contextLimit } = options;
   const turnStartedAt = Date.now();
   let preOffset = 0;
   if (state.sessionId) {
@@ -202,6 +202,9 @@ export async function runCodex(state, prompt, options = {}) {
     );
   } else if (readOnly) {
     configArgs.push("-c", 'sandbox_mode="read-only"');
+  }
+  if (contextLimit) {
+    configArgs.push("-c", `model_auto_compact_token_limit=${contextLimit.tokens}`);
   }
 
   const modelArgs = [];

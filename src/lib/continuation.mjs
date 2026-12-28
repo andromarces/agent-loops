@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isContextLimit } from "./context-limit.mjs";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
 import {
@@ -433,6 +434,24 @@ export function earlierSessionPromptBytes(transcript, path) {
   if (!Number.isSafeInteger(held) || held < 1) {
     throw new Error(
       `--continue-from ${path} has an invalid sessionPromptBytes option: ${JSON.stringify(held)}.`,
+    );
+  }
+  return held;
+}
+
+/**
+ * The context limit that the earlier run recorded in its transcript options, or null for a
+ * transcript from before the flag, which takes the default (ADR 0414).
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {{ tokens: number | "off", named: boolean } | null}
+ */
+export function earlierContextLimit(transcript, path) {
+  const held = transcript.options?.contextLimit;
+  if (held === undefined) return null;
+  if (!isContextLimit(held)) {
+    throw new Error(
+      `--continue-from ${path} has an invalid contextLimit option: ${JSON.stringify(held)}.`,
     );
   }
   return held;

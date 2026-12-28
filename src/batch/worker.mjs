@@ -7,6 +7,7 @@ import { execa } from "execa";
 import { normalizeAgent, sameModel } from "../lib/agent-kinds.mjs";
 import { appendAdrRule } from "./adr-numbers.mjs";
 import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./args.mjs";
+import { CONTEXT_LIMIT_FLAG } from "../lib/context-limit.mjs";
 import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { execBounded } from "../lib/exec.mjs";
@@ -158,6 +159,11 @@ export function childArguments({
   }
   // The local file copy is on by default in every mode, so review-only gets the flag too (ADR 0332).
   if (prepared.noCopyLocalFiles === true) args.push("--no-copy-local-files");
+  // Only a named value reaches a loop. A default passed as a flag would override an operator
+  // variable (ADR 0414).
+  if (prepared.contextLimitTokens != null) {
+    args.push(CONTEXT_LIMIT_FLAG, String(prepared.contextLimitTokens));
+  }
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
   if (
     mode !== "review-only" &&

@@ -12,6 +12,7 @@ import { cancelOnSigInt } from "../lib/sigint.mjs";
 import { assertOperatorSize } from "../lib/limits.mjs";
 import { normalizeStoredIsolateRoles } from "../lib/isolate-roles.mjs";
 import { parseBatchArgs, prepareBatch, refuseRootInGitWorkTree, usage } from "./args.mjs";
+import { readContextLimit } from "../lib/context-limit.mjs";
 import { parseAuditArgs, prepareAudit } from "./audit-args.mjs";
 import {
   listAuditStatus,
@@ -121,7 +122,7 @@ Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format json (default json),
 --worker-no-shell, --worker-no-browser, --isolate-roles <list>, --no-copy-local-files,
-the --<role>-model and
+--context-limit-tokens <n|off>, the --<role>-model and
 --<role>-effort flags,
 --fallback-worker-model <model>, and
 --fallback-reviewer <cli> with
@@ -195,6 +196,11 @@ every child in every mode, including resume.
 --no-copy-local-files turns off the copy of untracked local files into the work tree of each item,
 in every mode. The batch settings store the value, and batch resume keeps it; a state without the
 setting reads as copy on.
+
+--context-limit-tokens <n|off> sets the context limit of every role of every loop: 100000 or more,
+or off. Each loop defaults to 200000. A named value reaches each loop, and batch resume keeps it.
+It works through the compaction setting of each CLI. Copilot CLI, Antigravity, and Muse Code are
+not covered, and the start warns once.
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree.
 --trial-merge-all instead trial-merges every succeeded loop pull request head as one group in
@@ -721,7 +727,14 @@ export function storedBatchSettings(manifest) {
     isolateRoles: normalizeStoredIsolateRoles(settings.isolateRoles),
     noCopyLocalFiles: settings.noCopyLocalFiles === true,
     fallbackWorkerModel: settings.fallbackWorkerModel ?? null,
+    contextLimitTokens: storedContextLimitTokens(settings.contextLimitTokens),
   };
+}
+
+// Absent means that the start named no flag. A damaged value stops the resume before any loop.
+function storedContextLimitTokens(value) {
+  if (value === undefined) return null;
+  return value === "off" ? value : readContextLimit(String(value), usage);
 }
 
 /**

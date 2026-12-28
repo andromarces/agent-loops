@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { readableErrorText, readProp } from "./error-message.mjs";
 import { normalizeAgent, sameModel } from "./agent-kinds.mjs";
+import { CONTEXT_LIMIT_FLAG, readContextLimit } from "./context-limit.mjs";
 import { REVIEW_ONLY_PR_REFUSAL } from "./gate-refusal.mjs";
 
 const defaultError = (message) => new Error(message);
@@ -515,6 +516,9 @@ function applyCommonFlag(args, arg, readInline) {
       break;
     case "--session-prompt-bytes":
       args.sessionPromptBytes = readPositiveInt(arg, readInline(arg));
+      break;
+    case CONTEXT_LIMIT_FLAG:
+      args.contextLimitTokens = readContextLimit(readInline(arg));
       break;
     case "--reviewer-sandbox": {
       const value = readInline(arg);

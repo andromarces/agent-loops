@@ -11,6 +11,7 @@ import {
 } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
+import { envSpellings } from "../lib/program-lookup.mjs";
 import { claudeSessionCompactedSince } from "./compaction.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { isUuid } from "../lib/session-record.mjs";
@@ -108,6 +109,17 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
   "DesignSync",
   "RemoteTrigger",
 ];
+
+const WINDOW_VARIABLE = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+// True when the operator set the compaction window, in the process or the child environment.
+function operatorSetsWindow(env, platform) {
+  return [env ?? {}, process.env].some((source) =>
+    platform === "win32"
+      ? envSpellings(source, WINDOW_VARIABLE).length > 0
+      : source[WINDOW_VARIABLE] !== undefined,
+  );
+}
 
 /** Returns every complete `result` event of a failed turn's stdout, in order. */
 function resultEvents(stdout) {
@@ -293,6 +305,8 @@ export async function runClaude(state, prompt, options = {}) {
     noBrowser,
     excerptDir,
     isolate,
+    contextLimit,
+    platform = process.platform,
   } = options;
   const turnStartedAt = Date.now();
   const args = ["-p"];
@@ -318,6 +332,12 @@ export async function runClaude(state, prompt, options = {}) {
     // delegates research to the built-in Explore and Plan subagents, which inherit the role
     // model (Explore capped at Opus on the Claude API). Requires Claude Code v2.1.198+.
     execOptions.env = { ...env, CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1" };
+  }
+
+  // The environment variable reaches a CLI version that ignores `--autocompact`. An operator value
+  // stays unless the run names the flag (ADR 0414).
+  if (contextLimit && (contextLimit.named || !operatorSetsWindow(env, platform))) {
+    execOptions.env = { ...execOptions.env, [WINDOW_VARIABLE]: String(contextLimit.tokens) };
   }
 
   // A worker turn of an opt-in run denies the built-in tools of that policy by name (ADR 0243,

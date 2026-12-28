@@ -36,10 +36,12 @@ import {
   parseRoleArgsWithOperations,
   rejectInitFlagChanges,
   rejectMisplacedFlags,
+  storedContextLimit,
   storedReviewerSandbox,
 } from "./args.mjs";
 import { isolateCliRefusal } from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
+import { warnUncoveredContextLimit } from "../lib/context-limit.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
 import { RoleError, printEnvelope, errorResult, writeAllSync } from "./envelope.mjs";
@@ -597,6 +599,8 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.resolvedModel;
         delete role.resolvedModelSource;
       }
+      // Read before the write, so a damaged field refuses the change.
+      const contextLimit = cliChanged ? storedContextLimit(state) : null;
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
       role.model = model;
@@ -607,6 +611,7 @@ async function setModel(args, { agents = {} } = {}) {
           ? `${roleName} CLI replaced (${previousKind} -> ${nextKind}) (${state.stepsUsed} steps used)`
           : `${roleName} model replaced (${state.stepsUsed} steps used)`,
       );
+      warnUncoveredContextLimit(contextLimit, [[roleName, nextKind]]);
       return {
         exitCode: 0,
         payload: {

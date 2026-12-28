@@ -5,6 +5,7 @@ import { access, constants, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { supportedAgents } from "../agents/index.mjs";
 import { agentHas, normalizeAgent } from "../lib/agent-kinds.mjs";
+import { CONTEXT_LIMIT_FLAG, readContextLimit } from "../lib/context-limit.mjs";
 import {
   isolateCliRefusal,
   isolateRolesRefusal,
@@ -285,6 +286,7 @@ export function parseBatchArgs(argv) {
     workerNoBrowser: false,
     isolateRoles: [],
     noCopyLocalFiles: false,
+    contextLimitTokens: null,
   };
   for (const role of ROLE_KINDS) {
     options[role] = null;
@@ -385,6 +387,9 @@ export function parseBatchArgs(argv) {
           break;
         case "--no-copy-local-files":
           options.noCopyLocalFiles = true;
+          break;
+        case CONTEXT_LIMIT_FLAG:
+          options.contextLimitTokens = readContextLimit(read(flag), usage);
           break;
         default:
           return false;

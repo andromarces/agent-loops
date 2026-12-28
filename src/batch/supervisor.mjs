@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sameModel } from "../lib/agent-kinds.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
+import { resolveContextLimit, warnUncoveredContextLimit } from "../lib/context-limit.mjs";
 import { refuseHeldSessions } from "../lib/command-line.mjs";
 import { workTreeReadFailure } from "../lib/git-read.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
@@ -476,6 +477,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const workerKind = prepared.roles?.worker?.kind ?? null;
   const batchFallbackWorkerModel =
     typeof prepared.fallbackWorkerModel === "string" ? prepared.fallbackWorkerModel : null;
+  // One warning at the start of the batch, also for a CLI that only the fallback reviewer uses
+  // (ADR 0414).
+  warnUncoveredContextLimit(resolveContextLimit(prepared.contextLimitTokens ?? null), [
+    ...["orchestrator", "worker", "reviewer"].map((role) => [role, prepared.roles?.[role]?.kind]),
+    ["fallback reviewer", prepared.fallbackReviewer?.kind],
+  ]);
   const refusedWorkerModels = () =>
     Array.isArray(manifest?.refusedWorkerModels) ? manifest.refusedWorkerModels : [];
   const isWorkerModelRefused = (model) =>
@@ -1289,6 +1296,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         workerNoBrowser: prepared.workerNoBrowser === true,
         ...(prepared.isolateRoles?.length > 0 ? { isolateRoles: prepared.isolateRoles } : {}),
         noCopyLocalFiles: prepared.noCopyLocalFiles === true,
+        // Stored only when the operator named the flag (ADR 0414).
+        ...(prepared.contextLimitTokens == null
+          ? {}
+          : { contextLimitTokens: prepared.contextLimitTokens }),
         roles: prepared.roles,
         ...(prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined
           ? {}

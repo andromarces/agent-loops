@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
+import { resolveContextLimit } from "./lib/context-limit.mjs";
 import { resolve } from "node:path";
 import { defaultAgents, supportedAgents } from "./agents/index.mjs";
 import {
@@ -70,6 +71,7 @@ export function parseArgs(argv) {
     workerNoBrowser: false,
     isolateRoles: [],
     sessionPromptBytes: null,
+    contextLimitTokens: null,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -279,6 +281,7 @@ async function loadContinuation({
       earlierReportFormat,
       earlierIsolateRoles,
       earlierSessionPromptBytes,
+      earlierContextLimit,
       earlierWorkerNoBrowser,
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
@@ -362,6 +365,10 @@ async function loadContinuation({
     options.sessionPromptBytes = resolveSessionPromptBytes(
       earlierSessionPromptBytes(earlier, options.continueFrom),
       options.sessionPromptBytes,
+    );
+    options.contextLimit = resolveContextLimit(
+      options.contextLimitTokens,
+      earlierContextLimit(earlier, options.continueFrom),
     );
     const policyActive = options.workerNoShell || options.workerNoBrowser;
     const loadedStartupFileGuard = earlierStartupFileGuard(earlier, options.continueFrom);
@@ -671,6 +678,7 @@ export async function main(
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
     options.reportFormat ??= "json";
+    options.contextLimit ??= resolveContextLimit(options.contextLimitTokens);
     const transcript = createTranscriptWriter({
       options,
       roles,
@@ -767,6 +775,7 @@ export async function main(
             if (options.transcript) await writeTranscript({ strict: true });
           },
           sessionPromptBytes: options.sessionPromptBytes,
+          contextLimit: options.contextLimit,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

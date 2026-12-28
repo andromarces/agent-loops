@@ -11,6 +11,11 @@ import { readableErrorMessage, redactedText, readProp } from "../lib/error-messa
 import { sha256 } from "../lib/hash.mjs";
 import { checkpointReport } from "../lib/checkpoint.mjs";
 import {
+  resolveContextLimit,
+  turnContextLimit,
+  warnUncoveredContextLimit,
+} from "../lib/context-limit.mjs";
+import {
   adoptExistingLocalFiles,
   findLocalFileChanges,
   hashCopiedLocalFiles,
@@ -68,6 +73,7 @@ import {
   rejectInitFlagChanges,
   heldIsolateRoles,
   rejectMisplacedFlags,
+  storedContextLimit,
   storedReportFormat,
   storedReviewerSandbox,
   validateInitFlags,
@@ -101,6 +107,8 @@ function initialState(args) {
     // The report format of every child turn.
     reportFormat: args.reportFormat ?? "json",
     sessionPromptBytes: args.sessionPromptBytes ?? null,
+    // The value and whether the operator named the flag (ADR 0414).
+    contextLimit: resolveContextLimit(args.contextLimitTokens),
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
@@ -308,6 +316,7 @@ async function dispatchLocked(
   // A stored markdown format, a state with no stored format, and any other invalid value are
   // refused before any turn.
   storedReportFormat(state);
+  const contextLimit = storedContextLimit(state);
   const roleName = args.role;
   const excerptDir = join(paths.stateDir, "excerpts");
   const writeExcerpt = excerptWriter({ dir: excerptDir, role: roleName });
@@ -429,6 +438,13 @@ async function dispatchLocked(
       };
     }
   }
+  // One warning at the start of the run. The orchestrator of a role run is the parent harness.
+  if (init) {
+    warnUncoveredContextLimit(contextLimit, [
+      ["worker", state.mode === "review-only" ? null : state.roles.worker?.kind],
+      ["reviewer", state.roles.reviewer?.kind],
+    ]);
+  }
   // Read after the init side effects, before the first child turn, and never change the setting.
   const sparseCheckout = init ? await readSparseCheckout(args.cwd) : null;
 
@@ -494,6 +510,7 @@ async function dispatchLocked(
       lastReport: role.lastReport ?? null,
       maxSteps: state.maxSteps,
       sessionPromptBytes: state.sessionPromptBytes ?? null,
+      contextLimit: turnContextLimit(contextLimit),
       // A pre-assigned session id is written before the CLI starts. A crash during the turn
       // still leaves the id for the resume after `--resume-interrupted`. The
       // result write below replaces it, with null when the turn kept no id.

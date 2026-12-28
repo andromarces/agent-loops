@@ -422,6 +422,8 @@ export async function runChild(options) {
     maxSteps = null,
     // The configured session prompt-byte bound (ADR 0255). Null disables it.
     sessionPromptBytes = null,
+    // The context limit `{ tokens, named }` that each adapter call receives (ADR 0414).
+    contextLimit = null,
     // Awaited by the Claude adapter, which pre-assigns a session id, before its CLI starts, and
     // with `null` when the CLI rejected that id. Other adapters never call it. A dispatcher uses it
     // to persist the id ahead of a crash.
@@ -586,6 +588,7 @@ export async function runChild(options) {
           ...(onTurnChild ? { onTurnChild } : {}),
           ...(onTurnEvidence ? { onTurnEvidence } : {}),
           ...(runWarningLatch ? { runWarningLatch } : {}),
+          ...(contextLimit ? { contextLimit } : {}),
           ...(keepsTurnEndPids
             ? { onTurnEndSurvivors: (survivors) => addKeptPids(role, survivors, { roleName }) }
             : {}),

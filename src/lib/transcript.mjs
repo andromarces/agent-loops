@@ -46,6 +46,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
       ...(options.sessionPromptBytes === null
         ? {}
         : { sessionPromptBytes: options.sessionPromptBytes }),
+      ...(options.contextLimit ? { contextLimit: options.contextLimit } : {}),
       ...(options.continueFrom ? { continueFrom: options.continueFrom } : {}),
       ...(options.copyLocalFiles ? {} : { copyLocalFiles: false }),
     },

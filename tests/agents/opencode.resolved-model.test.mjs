@@ -423,11 +423,13 @@ const canceledExport = () =>
 /**
  * Queues the two opencode calls of one turn: the stream, then the export. `landing` says where the
  * cancel lands: "export" cancels while the export runs, "before" cancels right after the turn child
- * exits, so the export finds the signal already aborted.
+ * exits, so the export finds the signal already aborted. `modelList` queues the model list run that
+ * a turn under a context limit makes first (ADR 0414).
  */
 
-function queueCancel(controller, landing) {
+function queueCancel(controller, landing, { modelList = false } = {}) {
   vi.mocked(exec).mockReset();
+  if (modelList) vi.mocked(exec).mockImplementationOnce(async () => ({ stdout: "", stderr: "" }));
   vi.mocked(exec).mockImplementationOnce(async () => {
     if (landing === "before") controller.abort();
     return { stdout: textEvent("reply", "msg-1"), stderr: "" };
@@ -472,7 +474,7 @@ test.each([["export"], ["before"]])(
     );
 
     const controller = new AbortController();
-    queueCancel(controller, landing);
+    queueCancel(controller, landing, { modelList: true });
     const result = await executeRoleCommand(
       parseRoleArgs(["dispatch", "--role", "worker", "--cwd", repo]),
       { agents, stdin, signal: controller.signal },

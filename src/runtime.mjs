@@ -9,6 +9,7 @@ import { clearRoleSession, settleSessionPromptBytes, throwIfCanceled } from "./a
 import { checkpointReport, readCheckpoint } from "./lib/checkpoint.mjs";
 import { checkpointBlock } from "./prompts/rules.mjs";
 import { DEFAULT_MAX_STEPS } from "./lib/args.mjs";
+import { turnContextLimit, warnUncoveredContextLimit } from "./lib/context-limit.mjs";
 import {
   COMPARE_HEAD_INPUT_REFUSAL,
   readableCompareRefusal,
@@ -203,6 +204,8 @@ async function runLoopBody(options, excerptState) {
     onStartupFileGuardInit = null,
     // The configured session prompt-byte bound (ADR 0255). Null disables it.
     sessionPromptBytes = null,
+    // The context limit of the run as `{ tokens, named }` (ADR 0414). Null passes no setting.
+    contextLimit = null,
     mode = null,
     continued = false,
     earlierGate = null,
@@ -230,6 +233,12 @@ async function runLoopBody(options, excerptState) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
+  // One warning at the start of the run for each role whose CLI takes no limit (ADR 0414).
+  warnUncoveredContextLimit(contextLimit, [
+    ["orchestrator", orchestrator.kind],
+    ["worker", mode === "review-only" ? null : worker?.kind],
+    ["reviewer", reviewer?.kind],
+  ]);
   // One run-level latch shared by every Codex role, the orchestrator included.
   const runWarningLatch = { warned: false };
   const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
@@ -495,6 +504,7 @@ async function runLoopBody(options, excerptState) {
     startupGuard,
     runWarningLatch,
     isolate: isolateRoles.includes("orchestrator"),
+    contextLimit: turnContextLimit(contextLimit),
     onEvent,
     getStepsUsed: () => stepsUsed,
     getCheckpoint: (options = {}) => readOrchestratorCheckpoint(latestChildReport, options),
@@ -676,6 +686,7 @@ async function runLoopBody(options, excerptState) {
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
         sessionPromptBytes,
+        contextLimit: turnContextLimit(contextLimit),
         requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
         ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),
         gh,
@@ -879,6 +890,7 @@ function createOrchestratorAdapter({
   startupGuard = null,
   runWarningLatch,
   isolate = false,
+  contextLimit = null,
   onEvent,
   getStepsUsed,
   getCheckpoint,
@@ -919,6 +931,7 @@ function createOrchestratorAdapter({
               const grantDir = getExcerptDir();
               if (grantDir) invokeOpts.excerptDir = grantDir;
               if (isolate) invokeOpts.isolate = true;
+              if (contextLimit) invokeOpts.contextLimit = contextLimit;
               if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,

@@ -23,6 +23,7 @@ import {
 } from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
+import { isContextLimit, resolveContextLimit } from "../lib/context-limit.mjs";
 import { RoleError } from "./envelope.mjs";
 
 const INIT_FIELDS = [
@@ -59,6 +60,21 @@ export function storedReportFormat(state) {
     );
   }
   return format;
+}
+
+/**
+ * The context limit that a state file holds. A state from before the flag has no field and takes
+ * the default, which no flag named (ADR 0414).
+ * @throws {RoleError} when the field is present and is not a limit record
+ */
+export function storedContextLimit(state) {
+  if (state.contextLimit === undefined) return resolveContextLimit();
+  if (!isContextLimit(state.contextLimit)) {
+    throw new RoleError(
+      `State file field contextLimit is invalid: ${JSON.stringify(state.contextLimit)}.`,
+    );
+  }
+  return state.contextLimit;
 }
 
 /**
@@ -243,6 +259,15 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
     throw new RoleError(
       `--task-file cannot be changed after init (state holds: ${JSON.stringify(state.task ?? null)}).`,
     );
+  }
+  // The limit is fixed at init. `abort` runs no turn, so it reads the field only for a named flag.
+  if (args.contextLimitTokens !== null) {
+    const held = storedContextLimit(state).tokens;
+    if (args.contextLimitTokens !== held) {
+      throw new RoleError(
+        `--context-limit-tokens cannot be changed after init (state holds: ${JSON.stringify(held)}).`,
+      );
+    }
   }
   const provided = [];
   for (const flag of INIT_FIELDS) {
@@ -441,6 +466,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     reviewerSandbox: null,
     reportFormat: null,
     sessionPromptBytes: null,
+    contextLimitTokens: null,
     workerNoShell: false,
     workerNoBrowser: false,
     isolateRoles: [],

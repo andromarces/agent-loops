@@ -1,6 +1,8 @@
 import { isJsonObject, parseJsonLines, tryParseJson } from "../lib/json.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { exec } from "../lib/exec.mjs";
+import { StartupFileGuardError } from "../lib/startup-file-guard.mjs";
+import { limitOpenCodeConfig, warnUnknownWindow } from "./opencode-context-limit.mjs";
 import { logDebug, logInfo, logWarn } from "../lib/log.mjs";
 import {
   asSessionId,
@@ -252,9 +254,11 @@ const NO_SHELL_NO_BROWSER_CONFIG =
  * stream part, at least one such id, no abort, and time left on a bounded timeout (`exportedModels`).
  * Otherwise the model stays unresolved. Throws for a missing session id, an error event, or no
  * response text. Throws the cancel error when `options.signal` aborts.
+ * With `options.contextLimit`, a `models` process runs first, and the config of the turn then sets
+ * `limit.input` (ADR 0414).
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, noShell, noBrowser, timeout, signal, role, excerptDir } = options;
+  const { readOnly, noShell, noBrowser, timeout, signal, role, excerptDir, contextLimit } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -332,13 +336,27 @@ export async function runOpenCode(state, prompt, options = {}) {
       }
     }
   }
-  if (configText !== null) {
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };
-  }
-
   // Argument validation rejects an effort without a model; this guards a direct adapter call.
   if (state.effort && !state.model) {
     throw new Error(`opencode effort requires ${role ? `--${role}-model` : "an explicit model"}.`);
+  }
+
+  let unknownWindows = new Set();
+  if (contextLimit) {
+    ({ configText, unknown: unknownWindows } = await limitOpenCodeConfig({
+      configText,
+      tokens: contextLimit.tokens,
+      model: state.model,
+      execOptions,
+    }));
+    // The model list is one more CLI start, so the startup files are compared again (ADR 0317).
+    const check = await options.checkStartupFiles?.();
+    if (check?.refused) {
+      throw new StartupFileGuardError(check.error);
+    }
+  }
+  if (configText !== null) {
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };
   }
 
   // state holds the requested model and effort, so null means the caller named nothing.
@@ -420,6 +438,8 @@ export async function runOpenCode(state, prompt, options = {}) {
       separateMessages: options.separateMessages === true,
       checkStartupFiles: options.checkStartupFiles,
     });
+    // A turn with no `--model` learns its model only now.
+    if (unknownWindows.has(state.resolvedModel)) warnUnknownWindow(state.resolvedModel);
     if (!signal?.aborted) return text;
   } catch (err) {
     if (!signal?.aborted) throw err;
