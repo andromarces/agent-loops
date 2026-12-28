@@ -364,7 +364,7 @@ The Codex adapter maps `turn.completed.usage` to `mainLoop`. The map contains in
 
 The Muse adapter maps the last `run.usage` payload to `mainLoop` and its `models` array to `models`, a map keyed by model id whose values hold the reported token and call fields (`input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, `calls`). The resolved model comes from the model ids in `run.usage.models`, not from the model-list check. A failed turn keeps the usage its output reported.
 
-Every supported adapter maps its usage as above. An `invocation` event omits `usage` only when the CLI output carries no mapped usage. Per-model usage shows which models ran. On resumed turns, Claude Code 2.1.358 reported it for the session up to that turn, not for one turn. It cannot separate parent tokens from subagent tokens on the same model.
+Every supported adapter maps its usage as above. An `invocation` event omits `usage` only when the CLI output carries no mapped usage. Per-model usage shows which models ran. On resumed turns, Claude Code 2.1.358 reported it for the session up to that turn, not for one turn. The map cannot separate parent tokens from subagent tokens on the same model.
 
 `contextTokens` is a number only when the adapter exposes one request's current context use. Claude uses the final assistant message. OpenCode uses the final `step_finish` step. Codex and Copilot record null, because their usage is cumulative for the session. Antigravity records null, because its result usage aggregates the turn. Muse records null because its output reports no context size.
 

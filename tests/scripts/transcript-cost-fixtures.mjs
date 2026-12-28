@@ -1,5 +1,6 @@
 // Synthetic transcript builders that the transcript-cost test files share.
 import { buildReport, parseLog } from "../../scripts/transcript-cost.mjs";
+import { applyResult, freshGate, resetGate } from "../../src/lib/gate.mjs";
 import { sha256 } from "../../src/lib/hash.mjs";
 
 export const at = (seconds) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000).toISOString();
@@ -74,7 +75,27 @@ export const result = (role, step, seconds, fields = {}) => ({
   at: at(seconds),
 });
 
-export const gate = (seconds) => ({ type: "gate", at: at(seconds) });
+/** A gate event. `headless` fills its state from the earlier results, as the runtime records it. */
+export const gate = (seconds, fields = {}) => ({ type: "gate", at: at(seconds), ...fields });
+
+/** The state that the runtime holds after `events`, through its own gate transition. */
+function recordedGate(events) {
+  const start = events.findLastIndex((event) => event.type === "continued");
+  return events
+    .slice(start + 1)
+    .filter((event) => event.type === "result")
+    .reduce(
+      (state, event) => applyResult(state, event.role, event.result),
+      start < 0 ? freshGate() : resetGate(),
+    );
+}
+
+const withGates = (events) =>
+  events.map((event, index) =>
+    event.type !== "gate" || "acceptedSinceWorker" in event
+      ? event
+      : { ...recordedGate(events.slice(0, index)), ...event },
+  );
 
 export const ROLES = {
   orchestrator: { kind: "claude", model: "claude-opus-5-6", effort: "high", sessionId: null },
@@ -87,7 +108,7 @@ export const headless = (events, extra = {}) => ({
   cwd: "/c",
   options: {},
   roles: structuredClone(ROLES),
-  events,
+  events: withGates(events),
   exitCode: 0,
   error: null,
   ...extra,

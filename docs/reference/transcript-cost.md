@@ -36,11 +36,15 @@ A model id prints as written only when the script lists it.
 The list holds the rate table, the aliases `auto`, `fable`, `opus`, `sonnet`, and `haiku`, and the public ids that the repository docs name.
 A listed id also prints with the suffix `[1m]`, or the prefix `anthropic/`, `openai/`, or `deepseek/`.
 Every other model prints as `model-<8 hex>`, a hash of its id.
+A repository prints as `repo-<8 hex>`, a hash of its name.
 A CLI or effort outside the known values prints as `other`.
+
+A hashed label is a pseudonym, not a secret.
+A person who guesses a model id or a repository name can hash it and confirm the guess.
 
 | Field               | Content                                                                      |
 | ------------------- | ---------------------------------------------------------------------------- |
-| `coverage`          | Bad lines, omitted usage, baselines, log conflicts, and invocation counts    |
+| `coverage`          | Bad lines, omitted usage, open runs, conflicts, and invocation counts        |
 | `totals`            | Attempts, completions, accepted issues, turns, and rejects                   |
 | `consumption`       | Tokens by model and cost: `loops`, `parent`, `prep`, and `total`             |
 | `perCompletedIssue` | `total` divided by completed issues                                          |
@@ -69,10 +73,19 @@ Files form one loop by any of these, in this order:
 - Files of two issues never join. An event of several files of one loop counts once.
 - A file that no rule joins stays a separate loop.
 - An attempt is one run of a loop. A `continued` event starts the next attempt.
+- A copy of an attempt that holds all events of the other copies replaces them.
+- An empty file is a copy, not an attempt, when another file of the loop holds events.
+- When no copy holds all events, each event counts once, and the loop is conflicting.
+- The outcome of conflicting copies comes from the log or another attempt, else it is `unknown`.
+- A batch record states the attempt count of a conflicting loop. Without one, `attempts` is `"unknown"`.
+- Batch records of one loop can differ. The highest attempt count holds.
 - A batch attempt with no transcript counts as an attempt with unknown consumption.
 - A run in progress counts as an attempt with the outcome `incomplete`.
+- A headless run with no recorded exit code is an open run.
+- So is a run with a child dispatch that left no invocation and no refusal.
 
-The start of a loop is proven by a headless file that continues no run, by a batch loop record, or by a JSONL file with no absent child step.
+A headless file that continues no run proves the start of a loop.
+So does a batch loop record, or a JSONL file with no absent child step.
 An earlier-run event, such as a restored pull request, removes the proof of a headless start.
 With no proven start, the first turn of each role has no baseline.
 `coverage.incompleteHistory` counts a loop with an absent predecessor, an absent earlier run, or an absent child step.
@@ -81,18 +94,21 @@ With no proven start, the first turn of each role has no baseline.
 
 - A completed issue is a distinct repository and issue number whose latest recorded finish has no unresolved compare.
 - An accepted issue is a completed issue whose gate holds an accept at that finish.
-- The script applies the gate transition of the runtime, `applyResult`: an accept needs the verdict `accept` and non-empty `checks`.
-- A later worker or reviewer invocation clears the accept until a result sets it again.
+- A headless loop takes `accepted` from the gate event of the finishing run. Without that event, or with conflicting copies of that run, it is `"unknown"`.
+- An interactive file records no gate, so the script replays its results.
+- The replay mirrors `applyResult` of the runtime: an accept needs the verdict `accept` and non-empty `checks`.
+- In the replay, a later worker or reviewer invocation clears the accept until a result sets it again.
 - An interactive loop with omitted usage has `accepted` `"unknown"`.
 
 The consumption numerator holds every attempt, also the failed and aborted ones.
 `completionPerAttempt` divides completed issues by attempts. `completionPerIssue` divides them by attempted issues.
 A loop with no issue identity is in no issue count.
-It, omitted usage, or an unknown acceptance marks the ratios partial.
 
 ### Turns and rejects
 
 - A worker or reviewer turn is one charged step of one attempt, so a repeated call in one step counts once.
+- A refused first turn refunds its step. It keeps its usage and its place in the route, and counts as no turn.
+- `refundedCalls` counts those calls. Switch positions and `reviewerTurnsPerAcceptedIssue` omit them.
 - An orchestrator turn is one orchestrator invocation.
 - A valid reject is a reviewer result with a parsed report and the verdict `reject`.
 - A null report is neither an accept nor a reject.
@@ -111,9 +127,21 @@ The script never reads an unknown value as zero.
 - A cost with a missing part is a lower bound with `"partial": true`.
 - A cost range is `{ "low", "high", "ambiguous": [reasons] }`.
 
-Omitted usage is recorded usage that the inputs do not hold: an attempt with no transcript, a bad line, an absent child step, or an absent history.
-`coverage.omitted` counts it. It marks the dependent sums, ratios, costs, and blocks `"partial": true`.
-A bad line that reaches no loop marks the totals only.
+Omitted usage is usage that the inputs do not hold.
+Its sources are an attempt with no transcript, a bad line, an absent child step, an absent history, and an open run.
+`coverage.omitted` counts it. A bad line that reaches no loop marks the totals only.
+
+A sum, ratio, cost, or per-issue figure is `partial` when its numerator or its denominator has a gap.
+
+| Gap                           | Figures that it can mark                                     |
+| ----------------------------- | ------------------------------------------------------------ |
+| Omitted usage                 | Every dependent figure of the loop and of the report         |
+| A loop with no issue identity | The ratios of `totals`, the per-issue figures, and `routing` |
+| A conflicting loop            | Its row, and the figures that need its unknown values        |
+| An unknown acceptance         | `totals` and `reviewerTurnsPerAcceptedIssue`                 |
+| An unknown attempt count      | `totals`, `completionPerAttempt`, and `routing`              |
+| Incomplete parent usage       | `parent` and `total` consumption, and `perCompletedIssue`    |
+
 A usage of an unknown model can belong to any model. `unattributedInvocations` counts it, and each model total of that block is partial.
 
 ### Tokens and cache ratios
@@ -141,7 +169,7 @@ Claude:
 
 - `mainLoop` holds one turn.
 - On resumed turns of saved Claude Code 2.1.358 runs, `models` held running totals of the session. The script reads it that way.
-- A turn takes the growth of `models` since the previous turn of its session, when no bucket decreases and the growth covers `mainLoop` in each bucket.
+- A turn takes the growth of `models` since the previous turn of its session. That needs no bucket to decrease, and growth that covers `mainLoop` in each bucket.
 - The first turn of a proven new session takes the whole map.
 - Otherwise the turn takes `mainLoop` only, as a partial lower bound. So does a turn with no baseline, no `models`, or a preceding context-limit failure.
 - A turn with no `models` also leaves the next turn with no baseline.
@@ -174,12 +202,13 @@ For an earlier carried attempt, the script takes a value only when those records
 - A worker model before a possible timeout promotion is unknown.
 - A carried copy of the file that still holds a change record supplies it.
 
-A JSONL file records no CLI, model, or effort.
+A JSONL file records no role configuration, so it states no configured CLI, model, or effort.
+Its usage and its refusal results can still name a model.
 The script reads the CLI from the usage payload when its shape names one CLI, else from the log, else it is unknown.
 The model comes from a refused result, else the log, else the single model of the usage.
 Claude usage names its models, so its tokens go under those names.
+
 `configuredWorker` is the worker of the log. `initialWorker` is the first worker route that the invocations state.
-A refused first turn refunds its step, so it counts as no charged step.
 
 ### Rates
 
@@ -208,6 +237,10 @@ A fast OpenAI tier costs more than the high end of the range.
 - Claude, Codex, and OpenCode can report a compaction. `compactionObservable` counts their invocations.
 - A replacement is a counter break, a model or CLI change, or a context-limit failure.
 - A session is a role conversation between two replacements. A JSONL step count that falls also starts one. The first turn of a session is a first turn.
+- A recorded or logged switch starts a new session.
+- An interactive role keeps its session at a switch before its first successful turn, with the same CLI.
+- Even then, a worker session ends after quota exhaustion or no route.
+- A reviewer session ends after a provider-safety refusal, also before a success.
 
 Idle time runs from the end of the preceding invocation of a session to the start of the next one.
 The start is a proxy from the preceding event: the dispatch `action` of a child turn, and the event before an orchestrator turn.
@@ -237,8 +270,9 @@ Where a transcript and the log differ, the transcript wins, and `coverage.logCon
 - `complexityReason` is `simple-criteria-met`, `uncertainty`, `cross-module`, `concurrency`, `migration`, `security`, `data-loss`, or `other`.
 - `roles` holds `orchestrator`, `worker`, and `reviewer`, each with `cli`, `model`, and `effort`. `worker` is the initial worker.
 - `outcome` is `finished`, `unresolved-compare`, `aborted`, or `failed`.
-- `switches` holds objects with `role`, `atStep`, `cause`, `trigger`, `toCli`, `toModel`, and `toEffort`.
+- `switches` holds objects with `role`, `atStep`, `attempt`, `cause`, `trigger`, `toCli`, `toModel`, and `toEffort`.
 - `role` is `worker` (the default) or `reviewer`. `atStep` is the count of charged child turns before the switch.
+- `attempt` is optional. It is the position of the attempt in the loop, from 1.
 - `cause` is `availability`, `timeout-promotion`, `stall`, or `unknown`.
 - `trigger` is `quota`, `worker-timeouts`, `no-change-turns`, `confirmed-blocker`, `provider-safety`, `refused-model`, `no-route`, or `unknown`.
 - `window` is `5-hour`, `weekly`, or `monthly`, and `unit` is `percent` or `requests`.
@@ -266,10 +300,13 @@ The script derives the cause of a recorded change from the results before it:
 
 Any other recorded change is `unknown` until the log states its cause.
 
-- A log entry joins a recorded change by `role`, `atStep`, and the target that it names.
-- `coverage.unmatchedSwitchRecords` counts entries with no recorded change. Each entry of an interactive loop is one.
-- An unmatched entry of a headless loop is also a `switch` conflict.
-- An unmatched entry is listed as a switch when no recorded change of its role has that step or target model.
+- A log entry joins a recorded change by `role`, `atStep`, and each of `attempt`, `toCli`, and `toModel` that it names.
+- The entry that names the most of these joins first.
+- Every other entry is listed as its own switch.
+- In a headless loop, such an entry is also a `switch` conflict, and `coverage.unmatchedSwitchRecords` counts it.
+- In an interactive loop, the log is the normal source of switches, so such an entry is neither.
+- A repeated entry counts once.
+- Entries that agree on role, `atStep`, `attempt`, and target, and differ elsewhere, are a `switch` conflict.
 - `stepsBefore` and `stepsAfter` count child turns of the joined loop. Omitted usage makes them `"unavailable"`.
 - `switchesByCause` counts each role apart. The issue figures use worker switches only.
 

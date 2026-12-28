@@ -34,8 +34,8 @@ afterAll(async () => {
 describe("model, effort, and CLI names", () => {
   const private_ = ["team/private-repo-model", "src/secret/path.mjs", "openrouter/client-marker"];
 
-  // Requirement "print only public names": a private name of a transcript or of the log has the
-  // shape of a model id, and it never reaches the output. Two names keep two labels.
+  // Requirement "print only public names": no private name reaches the output. A private name can
+  // have the shape of a model id. Two names keep two labels.
   // Writer: the Claude adapter, `src/agents/claude.mjs`, and the operator, in the experiment log.
   test("prints an opaque label for a name that is not public", () => {
     const [first, second, third] = private_;
@@ -73,8 +73,8 @@ describe("model, effort, and CLI names", () => {
 });
 
 describe("Claude running totals", () => {
-  // Requirement "use growth only when it covers the main loop": totals that grew less than the turn
-  // used are another session, so only the turn counts, as a lower bound.
+  // Requirement "use growth only when it covers the main loop". Totals that grew less than the turn
+  // used are another session. So only the turn counts, as a lower bound.
   // Writer: the Claude adapter, `src/agents/claude.mjs`.
   test("counts the main loop when the growth does not cover the turn", () => {
     const events = [
@@ -88,7 +88,7 @@ describe("Claude running totals", () => {
     });
   });
 
-  // Requirement "a growth over a turn with no usage counts once and is marked": the reading holds
+  // Requirement "a growth over a turn with no usage counts once and is marked". The reading holds
   // two turns, so it states nothing about the cache reads of one.
   // Writer: the Claude adapter, `src/agents/claude.mjs`.
   test("marks a growth that covers more than one invocation", () => {

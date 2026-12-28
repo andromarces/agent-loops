@@ -42,8 +42,8 @@ const rolesWith = (changes = {}) =>
   );
 
 /**
- * A `--continue-from` run of `earlier`, built as the CLI builds it: `restoreSessions` copies the
- * session ids and records an allowed change, and a rewrite of the same file carries the events.
+ * A `--continue-from` run of `earlier`, built as the CLI builds it. `restoreSessions` copies the
+ * session ids and records an allowed change. A rewrite of the same file carries the events.
  */
 function continued(earlier, events, { roles = {}, sameFile = true, from, ...extra } = {}) {
   const next = rolesWith(roles);
@@ -115,8 +115,8 @@ describe("continuation into a separate file", () => {
       { sameFile: false, from },
     );
 
-  // Requirement "join on recorded predecessor links": the successor file holds no earlier event, so
-  // only the link and the session ids give its counters a baseline. No other test has two files.
+  // Requirement "join on recorded predecessor links": the successor file holds no earlier event.
+  // Only the link and the session ids give its counters a baseline. No other test has two files.
   // Writer: a `--continue-from` run of `src/cli.mjs` into a second transcript file.
   test("takes the baseline of a successor file from its predecessor", async () => {
     const built = await reportFiles({
@@ -220,8 +220,8 @@ describe("identity of events and inputs", () => {
 });
 
 describe("metadata of a carried run", () => {
-  // Requirement "take each segment's metadata from that segment, else unknown": a second rewrite
-  // drops the reviewer change record, and the first run still ran Codex on an unrecorded model.
+  // Requirement "take each segment's metadata from that segment, else unknown". A second rewrite
+  // drops the reviewer change record. The first run still ran Codex on an unrecorded model.
   // Writer: `restoreSessions` and the carried events of `src/cli.mjs`.
   test("shows an unrecorded earlier owner as unknown and never as the final owner", () => {
     const first = aborted(
@@ -393,6 +393,7 @@ describe("owner switches", () => {
     expect(built.loops[0].switches.map((item) => [item.cause, item.stepsBefore])).toEqual([
       ["unknown", 1],
       ["stall", 2],
+      ["availability", 9],
     ]);
     expect(built.coverage.unmatchedSwitchRecords).toBe(1);
     expect(built.coverage.logConflicts).toContainEqual({

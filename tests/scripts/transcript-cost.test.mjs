@@ -420,7 +420,10 @@ describe("turns, rejects, and acceptance", () => {
       0,
       action("run_worker", 5, 15.5),
       invocation("worker", 6, 15.7, claude({ input: 1 }, { input: 3 })),
+      result("worker", 6, 15.8),
     );
+    // The runtime records the gate after the worker turn.
+    run.events = headless([...run.events.slice(0, -1), gate(17)]).events;
     const built = report([source(run, meta(7))]);
     expect(built.totals).toMatchObject({ issuesCompleted: 1, issuesAccepted: 0 });
   });
