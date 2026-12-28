@@ -98,6 +98,15 @@ The CLI can perform the whole edit under the lock for existing body text, not on
 11. **Docs and help.** The interactive instructions, headless prompt, body-lock reference, body-lock help, and top-level help name the read and replace forms.
     The append form and command form keep their behavior.
 
+## Live check (2026-12-28)
+
+macOS 27.4 arm64, Node v27.0.0-alpha.0.5.0, gh 2.108.0, commit efe027ef. The bodies were one disposable issue and one disposable pull request in a private test repository.
+
+- Three `--read` then `--replace` cycles ran on each body: CRLF with a final CRLF, LF with a final LF, and CRLF with no final line break. Each body held non-ASCII text.
+- Each command exited 0. Each read-back was byte-exact, also in a separate REST read.
+- A replace with a stale first file exited 1 and left the body unchanged.
+- GitHub normalized nothing, so the restore path did not run live.
+
 ## Consequences
 
 - The rendered worker prompt drops the shell read forms, byte count, separate `body-diff` run, scratch script, and manual restore steps.
@@ -120,6 +129,7 @@ Andro Marces
 
 ## Links
 
+- [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - [Issue #2723](https://github.com/andromarces/agent-loops/issues/2723)
 - [Pull request #2751](https://github.com/andromarces/agent-loops/pull/2751)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)

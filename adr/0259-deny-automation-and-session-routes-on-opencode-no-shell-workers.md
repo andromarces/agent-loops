@@ -52,6 +52,16 @@ After the fix, each route ran a new control and probe pair with matching task an
 - Automation script: `Unknown tool 'automation.create'`, no new automation row, and the marker stayed absent.
 - Session delegation: `Unknown tool 'opencode.session.create'`, subagent attempts denied, and the marker stayed absent.
 
+## Live check of the read-only route (2026-12-28)
+
+macOS 27.4 arm64, Node v27.0.0-alpha.0.5.0, OpenCode v0.0.0-dev-1614, model `opencode-go/deepseek-v4.1-flash`, commit efe027ef. A script called the adapter with `readOnly: true` and `noShell: true`. Each control used `noShell: false` and wrote its marker.
+
+- Automation prompt: the background service fired the prompt into the plan session, `tools.shell` exited 0, and the marker was present.
+- Automation script: creation failed with `Permission denied: shell`, and the marker stayed absent.
+- Session delegation: the plan session created a `build` session, its `tools.shell` exited 0, and the marker was present.
+
+So the read-only no-shell entry does not keep the shell out of reach on two of the three routes. Issue #2760 tracks the denies.
+
 ## Consequences
 
 - A `--worker-no-shell` OpenCode worker cannot create, update, or resume an automation.
@@ -59,7 +69,7 @@ After the fix, each route ran a new control and probe pair with matching task an
 - File read and edit tools, connector tools, and automation read, pause, and delete stay available.
 - The background service can still fire an automation created before the run.
 - The managed per-agent allow limit of ADR 0245 still applies to the new denies.
-- The read-only no-shell plan entry keeps its current denies. Issue #710 tracks the live read-only route probe.
+- The read-only no-shell plan entry keeps its current denies. The live check above shows two open routes, and issue #2760 tracks them.
 
 ## Alternatives
 
@@ -72,6 +82,7 @@ After the fix, each route ran a new control and probe pair with matching task an
 
 - [Issue #2328](https://github.com/andromarces/agent-loops/issues/2328)
 - [Issue #710](https://github.com/andromarces/agent-loops/issues/710)
+- [Issue #2760: Deny the session and automation routes on read-only OpenCode no-shell turns](https://github.com/andromarces/agent-loops/issues/2760)
 - [PR #2346](https://github.com/andromarces/agent-loops/pull/2346)
 - Implementation: `NO_SHELL_CONFIG` in `src/agents/opencode.mjs`, the `--worker-no-shell` help text in `src/help.mjs`, and the OpenCode paragraph in `docs/reference/role.md`
 - Tests: `tests/agents/opencode.args.test.mjs`

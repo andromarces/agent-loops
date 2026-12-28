@@ -18,7 +18,7 @@ Partially supersedes [ADR 0038: Run the Codex reviewer with no sandbox by defaul
 
 Muse Code is the `muse` CLI from Meta. On Windows 11, Muse Code 1.5.5 (1.5.5-R11585.1) installs as `muse.cmd`, a batch shim that starts a PowerShell launcher, which starts `muse-bin-1.5.5-R11585.1.exe`. The process name carries the version, so the exact-name harness lookup cannot match it. Muse discovers a skill in `<config home>/muse/skills` and in the shared `~/.agents/skills`; the skill in the Muse directory wins over the shared copy. It reads a `PreToolUse` hook from the `hooks` member of `<config home>/muse/settings.json`. The config home is `XDG_CONFIG_HOME` when it is usable, else `~/.config`.
 
-The parent harness and adapter probes in issue #2713 are the observed facts for Muse Code 1.5.5 on Windows, except where this ADR records a later probe. macOS and Linux were not probed. The live probes in the implementation turn added these results:
+The parent harness and adapter probes in issue #2713 are the observed facts for Muse Code 1.5.5 on Windows, except where this ADR records a later probe. Linux was not probed, and "Live check on macOS" holds the macOS result. The live probes in the implementation turn added these results:
 
 - `muse exec --list-models` exited 0 with one model id per line on stdout (`muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0`, `muse-spark-1.3`, `muse-spark-1.2`) and empty stderr. With an empty isolated config home it exited 1 with empty stdout and one stderr line naming missing Meta credentials and the isolated `auth.json` path.
 - A resume with an unknown `--session-id` exited 0 and completed the turn in a session with that id. No missing-session error was observed.
@@ -50,6 +50,18 @@ The parent harness and adapter probes in issue #2713 are the observed facts for 
 12. **Failure classes.** Capacity, connection, quota, missing session, and context-limit Muse outputs were not observed on Muse Code 1.5.5. The adapter therefore adds no `transient`, `quotaExhausted`, `errorKind`, `refusal`, or `sessionMissing` guess for a failed turn; only the model-list refusal sets `refusedModel`. The unknown-session probe exited 0 and created a session under the given id, so no missing-session fallback is claimed.
 13. **Launcher and process end.** The adapter starts `muse` through the existing `exec` helper (execa), which resolves and starts the Windows `muse.cmd` shim. The turn passes `windowsTurnEnd` and `turnEnd` so a timeout or cancel ends the launcher tree. The live probe observed the cmd/launcher, PowerShell, and `muse-bin` processes during the turn and none after a timeout or cancel; the turn ended with `ExecError` `timedOut` or `isCanceled` set.
 
+## Live check on macOS (2026-12-28)
+
+macOS 27.4 arm64, Muse Code 1.5.5 (1.5.5-R11585.1), model `muse-spark-1.2`, Node v27.0.0-alpha.0.5.0, commit efe027ef.
+
+- **Process and variables.** The process name was `muse-bin-1.5.5-R11585.1`, and `harness-check muse` exited 0 from a Muse shell. `MUSE_SESSION_ID` and `MUSE_THREAD_ID` were set and equal to the session id.
+- **Skill path.** Muse loaded the skill from `~/.config/muse`, and from `$XDG_CONFIG_HOME/muse` when that variable was set. The Muse copy won over the shared copy.
+- **Guard.** With the hook of the real `settings.json` and an active run, `write_file` and `edit_file` were denied with the orchestrator reason, and no file changed. Both succeeded after `finish`.
+- **Reviewer turn.** The read-only turn listed no file-write tool, ran `git diff` and a Node assertion, and returned a verdict.
+- **Prompt file.** `muse-prompt-<uuid>.txt` was in the turn temporary directory during the turn, and none remained after it.
+- **Timeout and cancel.** The process tree was the dispatcher, `muse-bin`, and the `node` child of the shell. No process remained 2 s after a 35 s timeout or a SIGINT. The exit codes were 1 and 130.
+- **Not observed.** A hook loaded from a `settings.json` under `$XDG_CONFIG_HOME`, and a typed interactive `/agent-loop`.
+
 ## Consequences
 
 - Muse Code works as an interactive parent harness, a worker, and a reviewer on Windows 11 with Muse Code 1.5.5. It installs its own skill and parent guard under the Muse config directory, detects its versioned process name, and reuses the shared parent-guard decision and deny shape.
@@ -61,9 +73,9 @@ The parent harness and adapter probes in issue #2713 are the observed facts for 
 
 ## Limits and unverified
 
-- macOS and Linux were not probed: process names, sandbox and permission behavior, shell variables, and path handling there are unverified.
+- Linux was not probed: process names, sandbox and permission behavior, shell variables, and path handling there are unverified.
 - An interactive `/agent-loop` typed in Muse with the installed skill at the Muse path was not probed; a headless `/agent-loop` prompt did not load the skill.
-- The hook entry loaded from the real `settings.json` was not probed; live guard probes passed the rendered entry with `-c hooks=...`. Installing into the real user config is covered by installer tests with an isolated home and `XDG_CONFIG_HOME`.
+- On Windows, the hook entry loaded from the real `settings.json` was not probed; live guard probes passed the rendered entry with `-c hooks=...`. Installing into the real user config is covered by installer tests with an isolated home and `XDG_CONFIG_HOME`.
 - Capacity, connection, quota, missing-session, and context-limit Muse failure outputs were not observed, so the adapter adds no class for them.
 - The first and resumed Muse reviewer turns at the tested pull request head, including the full test suite, the commands each turn ran, and the available tool names each turn listed, are recorded in issue #710; this ADR states no result for them.
 
@@ -82,6 +94,7 @@ Andro Marces
 ## Links
 
 - [Pull request #2735](https://github.com/andromarces/agent-loops/pull/2735)
+- [Issue #708: Verification checklist: macOS](https://github.com/andromarces/agent-loops/issues/708)
 - [Issue #2713: Support Muse Code (muse CLI) as a parent harness, worker, and reviewer](https://github.com/andromarces/agent-loops/issues/2713)
 - [ADR 0002: Harness-neutral orchestrator instructions with thin entry points](0002-harness-neutral-orchestrator-instructions.md) (partially superseded)
 - [ADR 0005: User-scope harness integrations only](0005-user-scope-integrations.md) (partially superseded)
