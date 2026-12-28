@@ -1,6 +1,6 @@
-// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335). It parses one repository and number,
-// waits for the machine-wide lock of that body, and either runs one command while it holds the
-// lock or appends the given lines to the body itself.
+// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335, ADR 0388).
+// It parses one repository and number and takes the machine-wide body lock.
+// It runs a command, appends lines, reads the body, or replaces the body itself.
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";

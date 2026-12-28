@@ -71,11 +71,11 @@ last line that starts with `{`, parsing only that line. Never search for a multi
   record, or a missing verdict, yields no accept and counts as not accepted. Process success
   never implies acceptance.
 
-- A null record takes no repair turn, leaves `report` null and `raw` with the response, and
-  the report is not accepted. A null record carries `reportRepairOutcome: "not-run"`.
-  Missing required keys add `reportMissingLabels`. Unknown keys add `reportUnknownKeys`.
-  Both fields hold key names only. A missing or non-string adapter response ends `status: "error"`, not
-  `ok` with `report: null`.
+- A null record takes no repair turn and is not accepted. It leaves `report` null, `raw` with
+  the response or its excerpt over the limit, and `reportRepairOutcome: "not-run"`.
+  Missing required keys add `reportMissingLabels`, and unknown keys add `reportUnknownKeys`.
+  Both fields hold key names only. A missing or non-string adapter response ends `status: "error"`.
+  It never ends `ok` with `report: null`.
   - A `report: null` envelope gets a `role dispatch` turn of the same role
     for the report record and keys in order, and no new work. Never use
     `raw` as the report, and never read a verdict from it. Key the rule on
@@ -327,8 +327,8 @@ excludes issues with open pull requests or issues that a pull request closes.
 
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
-- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers. `--replace` refuses when the live body differs from the first file. The worker uses the read form, the replace form, or the append form of that rule.
-- When the worker prompt cannot render the body-lock command for its paths, the worker runs the read-write-read path with the restore. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
+- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each shell worker prompt. Keep the restore and cover only same-machine writers. `--replace` refuses when the live body differs from the first file. The shell worker uses the read form, the replace form, or the append form of that rule.
+- When a shell worker prompt cannot render the body-lock command for its paths, the worker runs the read-write-read path with the restore. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
 - Only a shell worker prompt carries it. A no-shell worker takes no body lock.
 
 ## Loop policy

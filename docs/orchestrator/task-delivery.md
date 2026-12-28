@@ -2,12 +2,11 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a turn reports replacement conversation, missing session, cancel, task-only turn, or failed first turn.
 
-The init task (`--task` or `--task-file`, which refuses an empty file) reaches each child conversation on its first turn and again after a detected compaction. The first turn of a
-conversation shows the task under its own `Init task:` label, before `Instructions:`.
+The init task reaches each new child conversation, and it reaches a conversation again after a detected compaction. The flags `--task` and `--task-file` supply the task, and an empty file is refused. A prompt that carries the task shows it under its own `Init task:` label, before `Instructions:`.
 
 - The role state records `taskSentTo`, the session id of the conversation that last carried the task. A turn
   shows the task when that id differs from the session id it runs in, or when the role has no session id.
-- A compaction clears `taskSentTo`, so the next turn of that conversation shows the task again.
+- A detected compaction clears `taskSentTo`, so the next turn of that conversation shows the task again.
 - A role with no session id starts a new conversation. That happens on the first turn and after a first turn
   that failed before its CLI reported a session. It also happens on a rerun after a missing session ([Failed first turn and missing session](#failed-first-turn-and-missing-session)).
 - A turn that carries the task records the session id that its CLI returns. That id can name a replacement

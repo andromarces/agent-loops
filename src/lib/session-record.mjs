@@ -7,12 +7,12 @@ import { isJsonObject } from "./json.mjs";
 import { logWarn } from "./log.mjs";
 import { resolveWriteTarget, writeFileAtomic } from "./atomic-write.mjs";
 
-// A session record keeps the pre-assigned session id of a Claude first turn outside the work tree,
-// for a headless run whose `--transcript` is inside it (ADR 0027). The mutation check of an
-// orchestrator or reviewer turn covers every file of the work tree, so the loop cannot write the
-// transcript there during such a turn. The record is untrusted input. It holds only the id, the
-// unconfirmed mark, the pending-rules mark, the prompt byte sum of the session, and the fields that
-// bind it to one transcript state.
+// A session record keeps the pre-assigned session id of a Claude first turn outside the work tree.
+// It serves a headless run whose transcript sits inside the tree (ADR 0027). The mutation check
+// covers every work tree file on an orchestrator or reviewer turn, so the loop cannot write the
+// transcript there. The record is untrusted input. It holds the id, unconfirmed mark, pending-rules
+// mark, and compacted instructions mark. It also holds the prompt byte sum and fields that bind it
+// to one transcript state.
 
 const identity = (path) =>
   stat(path, { bigint: true }).then(

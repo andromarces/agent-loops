@@ -494,11 +494,7 @@ export async function runChild(options) {
   let taskPromptReachedAdapter = false;
   // Whether the latest adapter call compacted the role conversation.
   let lastCallCompacted = false;
-  // The init task goes to each conversation on its first turn and again after a detected
-  // compaction. A plain failure that saved the prompt without a signal, such as a Codex failure,
-  // is the other case where recovery resends the task. `taskSentTo` names only a conversation that
-  // a task-carrying prompt ran in. One comparison with the current session id covers a first turn,
-  // a rerun, a resume, a compaction, and a replacement.
+  // `taskNeeded` compares the session id that last carried the task with the current session id.
   const taskNeeded = () =>
     task !== null && (role.sessionId === null || role.taskSentTo !== role.sessionId);
   // The worker task rides in the first-turn preamble. The reviewer prompt carries it on any turn.
@@ -516,7 +512,7 @@ export async function runChild(options) {
     if (failedTurn === null) return;
     const { turnTask, savedPrompt, sessionId, reachedAdapter, compacted } = failedTurn;
     delete role.failedTurnSavedPrompt;
-    // A compaction wins over the saved-prompt clear and over task delivery.
+    // A detected compaction wins over the saved-prompt clear and over task delivery.
     if (compacted) {
       role.pendingFullRules = true;
       delete role.taskSentTo;
@@ -611,7 +607,7 @@ export async function runChild(options) {
     } finally {
       if (!recorded) turnDirUnknown = true;
       lastCallCompacted = compacted;
-      // A compaction keeps the full rules and init task pending for the same conversation.
+      // A detected compaction keeps the full rules and init task pending for the same conversation.
       if (compacted) {
         role.pendingFullRules = true;
         delete role.taskSentTo;
@@ -1120,7 +1116,7 @@ export async function runChild(options) {
     if (role.pendingFullRules !== true) {
       delete role.conversationReplaced;
     } else if (lastCallCompacted && replacementSeen === 0) {
-      // A compaction keeps the full rules pending without marking a replacement.
+      // A detected compaction keeps the full rules pending without marking a replacement.
       delete role.conversationReplaced;
     } else if (fullRulesCarried && replacementSeen === 0) {
       role.pendingFullRules = false;

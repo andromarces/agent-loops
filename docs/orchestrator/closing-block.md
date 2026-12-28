@@ -14,7 +14,7 @@ A report that parses but lacks a reviewer `checks` value or a `verdict` of `acce
 
 ## Report text outside the record
 
-A parsed worker or reviewer report can hold a value that points at response text outside the report record. One example is a `why` value that refers to text above. The runtime adds `reportOutsideBlockLabels`, which names each such label and holds no response text, for example `["Why"]`. A turn with no match carries no field. The report stays in the envelope unchanged, and the step stays charged.
+A parsed worker or reviewer report can hold a value that points at response text outside the report record. One example is a `why` value that refers to text above. The runtime adds `reportOutsideBlockLabels`, which names each such label and holds no response text, for example `["Why"]`. A turn with no match carries no field. The report stays in the envelope, or becomes its excerpt over the limit, and the step stays charged.
 
 Nothing outside the record exists, so a response with empty or whitespace-only text before the tagged opening line carries no field.
 
@@ -24,7 +24,7 @@ The parent dispatches no restatement turn when the pointer names the content of 
 
 The detection is a heuristic over a small pattern list, anchored to a pointer to earlier response text. It reads a noun phrase whose `above` ends it, a verb before `above`, or a reference to the closing block. A word after `above`, such as `above target` or `above the limit`, reads as a comparison and stays out. A value that names a report label or `Verdict` stays inside the report. A pointer that the list misses stays undetected.
 
-One documented worker exception returns no label. Exactly one label points outside the record, and the response text before the tagged opening line holds quoted text or at least two paragraphs. Quoted text is a blockquote line or a fenced code block. This exception sends the full response once as `raw` in both envelopes. A reviewer turn has no exception, because its prompt bars every reference to text outside the record.
+One documented worker exception returns no label. Exactly one label points outside the record, and the response text before the tagged opening line holds quoted text or at least two paragraphs. Quoted text is a blockquote line or a fenced code block. This exception sends the response or its excerpt over the limit once as `raw` in both envelopes. A reviewer turn has no exception, because its prompt bars every reference to text outside the record.
 
 ## Report values copied from the init task
 

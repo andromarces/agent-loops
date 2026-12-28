@@ -35,7 +35,7 @@ Other `batch start` flags, with value forms:
 - `--reviewer-workspace-write` takes no value and is the workspace-write shorthand.
 - `--worker-no-shell` and `--worker-no-browser` take no value and turn off worker access.
 - `--no-copy-local-files` takes no value and turns off the local file copy.
-- `--fallback-worker-model <model>` sets the worker timeout fallback model for codex, opencode, or copilot workers.
+- `--fallback-worker-model <model>` sets the worker timeout fallback model for codex, opencode, copilot, or muse workers.
 - `--fallback-reviewer <cli>`, `--fallback-reviewer-model <model>`, and `--fallback-reviewer-effort <level>` set the reviewer fallback.
 - `--report-format json` sets the only report format.
 - `--help` or `-h` prints the usage and starts no batch.

@@ -30,9 +30,10 @@ export const jsonReportKeys = Object.freeze(
 );
 
 /**
- * Process rule for every worker and reviewer turn. The dispatcher and the CLI of the
- * run carry the work tree path in their command lines. A kill by name or by match can end the
- * run itself.
+ * Process rule for each full worker turn with a shell, each full reviewer turn, and each audit
+ * reviewer turn (ADR 0037, ADR 0389). The dispatcher and the CLI of the run carry the work tree
+ * path in their command lines. A kill by name or by match can end the run itself. A resumed delta
+ * and a no-shell worker omit it.
  */
 export const processRule =
   "Never stop, kill, or signal a process that your own commands did not start, and never select processes by name or by a command-line match. End only the exact PIDs your own commands started.";
@@ -62,8 +63,9 @@ export function outputRule({ canWriteFile = true, lineRangeOnly = false } = {}) 
 }
 
 /**
- * Private-repository file rule for every full worker, reviewer, and headless orchestrator turn
- * (issue #2403, ADR 0275). A resumed delta turn does not repeat it.
+ * Private-repository file rule for each full worker turn with a shell, each full reviewer turn,
+ * and each audit reviewer turn (ADR 0275, ADR 0389). The headless orchestrator prompt and a
+ * no-shell worker omit it (ADR 0390). A resumed delta turn does not repeat it.
  */
 export const privateRepoFileRule =
   'For a file of a private repository, read it with local Git (`git show <ref>:<path>`) first. If the API is necessary, use `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter that leaves out `download_url`.';
@@ -94,10 +96,10 @@ export function unnamedHostRule({ namesHost = false } = {}) {
 }
 
 /**
- * Local-browser rule for the worker first turn, the full reviewer prompt, and the audit reviewer
- * prompt (issue #2676). The `--worker-no-browser` run denies the browser tools of the worker CLI,
- * so the prompt omits it. An operator browser connector and a shell start stay the known limits of
- * ADR 0244. The resumed delta sends no copy. The runtime does not see or control a browser that a
+ * Local-browser rule for the full reviewer prompt, the audit reviewer prompt, and the full worker
+ * prompt (issue #2676, ADR 0389). The worker prompt carries it only with a shell and without
+ * `--worker-no-browser`. A resumed delta sends no copy. An operator browser connector and a shell
+ * start stay the known limits of ADR 0244. The runtime does not see or control a browser that a
  * shell command starts.
  */
 export const localBrowserRule =
@@ -222,13 +224,12 @@ const slotCommandForms = (options) =>
 // the Windows executable limit. The one-string form stays, and the rule names the platform shell
 // that runs it.
 /**
- * The test-run rule for every worker and reviewer turn (ADR 0040).
- * It runs a targeted test file through the `test-slot` wrapper with `--if-held`, directly while
- * all slots are free. While any slot is held, the wrapper waits for a slot. Any broader run is a
- * full suite and runs only through the plain wrapper, or the required CI checks stand in for it.
- * A path that cannot be quoted leaves a direct targeted run, and a broader run relies on the CI
- * checks. It also runs one test command at a time, with no concurrent copy and no background test
- * run.
+ * The test-run rule for full shell worker turns, full reviewer turns, and audit reviewer turns.
+ * A resumed delta omits it (ADR 0040, ADR 0389). A targeted test file runs through the
+ * `test-slot` wrapper with `--if-held`, directly when all slots are free. A held slot waits within
+ * the wrapper, and an unquotable path leaves a direct targeted run. Any broader run is a full suite
+ * and uses the plain wrapper, or the required CI checks stand in. It also runs one test command at
+ * a time, with no concurrent copy and no background test run.
  */
 export function testSlotRule(options = {}) {
   const forms = slotCommandForms(options);
@@ -264,8 +265,8 @@ ${windowsBullets}  - One argument after -- keeps the shell-string form.
   - ${NO_LOAD_GENERATORS}`;
 }
 
-// The three body-lock command forms. The worker prompt renders them through
-// `bodyLockCommandForms`, so each names the Node binary and CLI script of the run.
+// The three body-lock command forms. A shell worker prompt renders them through
+// `bodyLockCommandForms` when its body-edit gate is open. Each names the Node binary and CLI script of the run.
 export const BODY_LOCK_READ_COMMAND = () =>
   "body-lock --repo <owner>/<repo> --number <n> --read <file> [--kind issue|pr]";
 export const BODY_LOCK_REPLACE_COMMAND = () =>
@@ -276,9 +277,8 @@ export const BODY_LOCK_APPEND_COMMAND = () =>
 /**
  * The body-lock command forms of one run: the read, replace, and append forms, each a list per
  * shell form. A list is null when a path cannot be quoted the same way in every shell
- * (`cliCommandForms`). The worker prompt renders its body-lock commands from here. The headless
- * parent prompt points to the worker prompt without carrying a command.
- * @returns {{ read: Array<{ shell: string, command: string }> | null, replace: Array<{ shell: string, command: string }> | null, append: Array<{ shell: string, command: string }> | null }}
+ * (`cliCommandForms`). A shell worker prompt renders its body-lock commands from here when its
+ * body-edit gate is open. The headless parent prompt points to the worker prompt without carrying a command.
  */
 export function bodyLockCommandForms(options) {
   return {
@@ -292,8 +292,8 @@ export const BODY_DIFF_COMMAND = () => "body-diff <first file> <edited file>";
 
 /**
  * The body-diff command forms of one run, each a list per shell form. A list is null when a path
- * cannot be quoted the same way in every shell (`cliCommandForms`). The worker prompt names the
- * Node binary and CLI script through these forms, with the body-lock path options.
+ * cannot be quoted the same way in every shell (`cliCommandForms`). A shell worker prompt whose paths
+ * render these forms names the Node binary and CLI script, with the body-lock path options. A no-shell worker omits the body-diff rule.
  * @returns {Array<{ shell: string, command: string }> | null}
  */
 export function bodyDiffCommandForms(options) {
@@ -337,10 +337,10 @@ export function bodyLockRule(options) {
 // The targeted-run restatement sits beside the task text, where a task names its own test command
 // (ADR 0223).
 /**
- * The targeted-run restatement of the worker prompt (ADR 0223). It names the `--if-held` wrapper
- * form for a targeted test file, a single test, and a test command that the task names. A path that
- * cannot be quoted renders no wrapper, so the line keeps the direct targeted run and its 10-file
- * bound.
+ * The targeted-run restatement of a full shell worker prompt (ADR 0223, ADR 0389). It names the
+ * `--if-held` wrapper form for a targeted test file, a single test, and a test command that the task names.
+ * A path that cannot be quoted renders no wrapper, so the line keeps the direct targeted run and its 10-file bound.
+ * A resumed delta and a no-shell worker omit it.
  */
 export function targetedRunRule(options) {
   if (slotCommandForms(options) === null) {
@@ -352,9 +352,10 @@ export function targetedRunRule(options) {
 // The line sits beside the task text, where a task, a repository doc, or a script names its own test
 // command (ADR 0166).
 /**
- * The full-suite restatement of the worker prompt (ADR 0166). It names the test slot wrapper as the
+ * The full-suite restatement of a full shell worker prompt (ADR 0166, ADR 0389). It names the test slot wrapper as the
  * only form of a full suite when this run can render it. A path that cannot be quoted renders no
  * wrapper, so the line bars a full suite in this turn and names the required CI checks.
+ * A resumed delta and a no-shell worker omit it.
  */
 export function fullSuiteRule(options) {
   if (slotCommandForms(options) === null) {
@@ -367,12 +368,12 @@ export function fullSuiteRule(options) {
 // turn, and a run that did not start reaches `Checks` (ADR 0096).
 
 /**
- * The TDD red-run rule of the worker first turn (ADR 0096). A red run of one or a few
- * test files is a targeted run under ADR 0044, so a held slot makes it wait. The rule bounds that
- * wait below the shell tool bound, reports a red run that did not start as not run with the reason,
- * and bars implementing the fix first with the old source restored to stand in for the red run.
- * When the wrapper command cannot be quoted, the red run follows the same direct fallback as
- * `testSlotRule`: it runs directly, keeps the 10-file bound, and reports the same way.
+ * The TDD red-run rule of a full shell worker turn covers one or a few test files (ADR 0096, ADR 0389).
+ * That targeted run under ADR 0044 waits within the shell tool bound when a slot is held.
+ * A red run that did not start is reported as not run, with its reason.
+ * Never implement the fix first or restore the old source to stand in for it.
+ * An unquotable wrapper command leaves a direct run with the 10-file bound.
+ * A resumed delta and a no-shell worker omit it.
  */
 export function redRunRule(options) {
   const noWrapper = slotCommandForms(options) === null;
@@ -388,10 +389,11 @@ export function redRunRule(options) {
 const HOOK_TEST_COMMAND = () => 'test-slot -- "<git command>"';
 
 /**
- * The push and commit rule of a worker turn. A `pre-push` or `pre-commit` hook under
- * `core.hooksPath` or `.git/hooks` that starts a test command runs outside the test slot. The push
- * or commit goes through the plain wrapper of this process. The wrapper names the Node binary and
- * the CLI script of this process.
+ * The push and commit rule of a full worker turn with a shell (ADR 0389). A `pre-push` or
+ * `pre-commit` hook under `core.hooksPath` or `.git/hooks` that starts a test command runs
+ * outside the test slot. The push or commit goes through the plain wrapper of this process. The
+ * wrapper names the Node binary and the CLI script of this process. A resumed delta and a
+ * no-shell worker omit it.
  */
 export function hookTestSlotRule(options) {
   const forms = cliCommandForms(HOOK_TEST_COMMAND, options);
@@ -439,10 +441,10 @@ ${JSON.stringify(checkpoint)}
 }
 
 /**
- * The discarded-output and probe-placement sentences of the temporary-path rule. The first-turn
- * worker prompt and the reviewer prompt carry them through `tempPathRule`. The worker resumed
- * delta carries them on its own (ADR 0068, ADR 0108). The `platform` option selects the Windows
- * shell names and defaults to `process.platform`.
+ * The discarded-output and probe-placement sentences of the temporary-path rule.
+ * The full shell worker prompt, full reviewer prompt, and audit reviewer prompt carry them through
+ * `tempPathRule` (ADR 0068, ADR 0108, ADR 0389). The `platform` option selects the Windows shell
+ * names and defaults to `process.platform`.
  */
 export function nullDeviceAndProbePlacementRule({ platform = process.platform } = {}) {
   const nullDevices =

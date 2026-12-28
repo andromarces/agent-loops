@@ -369,7 +369,8 @@ Every supported adapter maps its usage as above; an `invocation` event omits `us
 `contextTokens` is a number only when the adapter exposes one request's current context use. Claude uses the final assistant message. OpenCode uses the final `step_finish` step. Codex and Copilot record null, because their usage is cumulative for the session. Antigravity records null, because its result usage aggregates the turn. Muse records null because its output reports no context size.
 
 An `invocation` event also carries `conversationCompacted: true` when its turn compacted the role conversation.
-Claude Code, Codex, and OpenCode report this signal.
+Claude Code and Codex report this signal.
+OpenCode reports it only under the conditions below.
 Copilot, Antigravity, and Muse report no signal, so the runtime detects no compaction for them (ADR 0383).
 A failed Codex rollout read logs one warning for the run and counts as no compaction.
 Claude Code reads the saved session file after any failed call with empty stdout and a held session id.
@@ -381,7 +382,7 @@ It reports no signal when the startup-file check refuses or fails, or the export
 
 An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, Antigravity, and Muse stay unclassified (ADR 0255).
 
-On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with the same checkpoint.
+On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with a checkpoint of the same form. An orchestrator checkpoint omits its report when the prompt already holds that report.
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 

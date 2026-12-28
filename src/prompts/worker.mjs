@@ -113,10 +113,12 @@ const namedPushRule =
 const hookOutputRule =
   "Write the output of `git commit` or `git push` into a file, then print the exit code and the failing and summary lines. Do not pipe `git commit` or `git push` through a filter that cuts the hook output or hides its exit code. Report the hook result in Checks.";
 
-// The body-edit rules render only for a run with a PR or an issue task. The body lock and diff
-// rules render the CLI command, so they take the same path options as the test slot rule.
+// The body-edit rules render only for a run with a PR or an issue task.
+// The shell worker body-lock and diff rules render the CLI command.
+// They take the same path options as the test slot rule.
 // The owner can edit the task issue during the run, so a worker edit that replaces text it does
 // not own loses the new requirement. A fresh read before a non-append edit catches the difference.
+// A no-shell worker omits the body-lock and diff rules.
 const taskIssueProtectionRule =
   "Before an edit that is not append-only of the issue that the task addresses, read the issue again and compare it with the issue text that you worked from. When lines that your edit does not own differ, write nothing and report the difference in `blockers`.";
 
@@ -205,8 +207,9 @@ const longSuiteRule =
 const ciWaitRule =
   "Never wait for CI with an unbounded command, such as `gh pr checks --watch`. The run waits for the required checks outside the worker turn with `role wait-checks`, where the run permits it. A worker that must read CI, for example for a flaky check, uses a bounded read.";
 
-// A resumed delta turn gets no preamble, so it never learns which temporary directory is current. Creation can fail and leave the inherited directory, so the directory can
-// change between turns, and a reused temporary path can name one that is already gone.
+// A resumed delta turn gets no preamble, so it never learns which temporary directory is current.
+// Creation can fail and leave the inherited directory, so the directory can change between turns.
+// A reused temporary path can name one that is already gone.
 const laterTurnTmpdirRule =
   "The temporary directory that `TMPDIR`, `TEMP`, or `TMP` names can change between turns, so read it again on each turn, and never reuse a temporary path from an earlier turn.";
 
@@ -216,9 +219,9 @@ const laterTurnTmpdirRule =
 const turnArtifactRule =
   "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the report record.";
 
-// A resumed delta turn restates the keys and their order in one sentence before the record, because
-// a child can drop `conclusion` and `why` even when the long block follows (issue #2156). The
-// order comes from the first-turn template, so the sentence adds no second copy of the rule.
+// A resumed delta turn restates the report keys and order in one sentence before the record.
+// A child can drop `conclusion` and `why` even when the full block follows (issue #2156).
+// The order comes from the first-turn template, so the sentence adds no second copy of the rule.
 const listWithAnd = (items) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 
@@ -230,15 +233,12 @@ const resumedReportLead = () => {
 };
 
 /**
- * `firstTurn` adds the full preamble and rule set. A later turn with `firstTurn` false gets a
- * delta with the report record restatement and one line that the first-turn rules still hold.
- * `task` adds the init task block, and `slotOptions` overrides the Node and CLI paths as
- * `testSlotRule` accepts. `run` holds the run `pr`, the init `task`, the `bodyEditRulesPending`
- * mark, `workerNoBrowser`, and `workerNoShell`. The body-edit rules render for a PR run or for an
- * init task that names an issue as `#<digits>` or a GitHub issue URL. A resumed delta turn renders
- * them only when the mark is set and that gate is open. A resumed delta turn with that gate open
- * also renders the short whole-change rule for the PR body and title. A `workerNoShell` run omits every shell rule
- * and keeps the file, content, and report rules.
+ * `firstTurn` adds the full preamble and rules, and a delta restates the report and first-turn rules line.
+ * `task` adds the init task block on a full turn, and `slotOptions` sets the `testSlotRule` Node and CLI paths.
+ * `run` holds `pr`, `task`, `bodyEditRulesPending`, `workerNoBrowser`, and `workerNoShell`.
+ * Body-edit rules need a PR or issue task and render on a full turn or a delta with pending mark and open gate.
+ * That delta with the pending mark and open gate also renders the short PR body rule and, with a shell, closing issues.
+ * A `workerNoShell` run omits shell rules and keeps the file, content, and report rules.
  */
 export function workerPrompt(
   prompt,
@@ -260,8 +260,8 @@ export function workerPrompt(
   if (!firstTurn) {
     // A resumed delta conversation holds the first-turn rules. The delta restates the report record
     // because a worker drifts from it as the conversation grows. The lead also names the
-    // record keys in order (issue #2156). A resumed delta turn that carries the pending mark with
-    // the gate open also carries the body-edit rules, from the same builder as a full turn, and the
+    // record keys in order (issue #2156). A resumed delta turn with the pending mark and open gate
+    // carries the body-edit rules from the full-turn builder. A shell turn also carries the
     // closing-issues rule.
     const pendingBodyEditRules =
       bodyEdit && run?.bodyEditRulesPending === true

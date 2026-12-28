@@ -1069,7 +1069,7 @@ function recordRoleSession(target, source) {
   } else {
     delete target.bodyEditRulesPending;
   }
-  // A compaction clears the task mark, so a non-string source value clears the stored mark.
+  // A detected compaction clears the task mark, so a non-string source value clears the stored mark.
   if (typeof source.taskSentTo === "string") {
     target.taskSentTo = source.taskSentTo;
   } else {

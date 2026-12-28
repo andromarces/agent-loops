@@ -29,23 +29,23 @@ The issue records the session counts and the probes that found a signal per CLI.
 
 ## Decision
 
-1. **Expose one compaction signal per turn.** Each adapter sets `conversationCompacted` on the role state when its turn compacted that role's conversation.
+1. **Expose one compaction signal per turn.** An adapter sets `conversationCompacted` when it detects compaction of its turn.
    `invoke` reads and clears the signal, then records `conversationCompacted: true` on the `invocation` event.
    No caller parses CLI output for a compaction.
-2. **Refill worker and reviewer turns.** A compaction sets `pendingFullRules` and clears the init task mark for that conversation.
+2. **Refill worker and reviewer turns.** A detected compaction sets `pendingFullRules` and clears the init task mark for that conversation.
    The role keeps its session id and sets no replacement mark.
    It starts no preamble-only turn, no task-only turn, and no rerun, and it voids no verdict.
-   A later successful full turn with no compaction clears the mark and sends a delta after that.
-3. **Let compaction win in one turn.** A compaction wins over the success clear, the saved-prompt clear, and task delivery of the same call.
-   A compaction in a failed, timed-out, or canceled turn counts.
-   A compaction inside a turn that carried the full rules sets them pending again.
+   A later successful full turn with no detected compaction clears the mark and sends a delta after that.
+3. **Let compaction win in one turn.** A detected compaction wins over the success clear, the saved-prompt clear, and task delivery of the same call.
+   A detected compaction in a failed, timed-out, or canceled turn counts.
+   A detected compaction inside a turn that carried the full rules sets them pending again.
 4. **Drop the mark with the conversation.** A mark of a conversation that the runtime drops does not reach the new conversation.
    Dropped conversations include a context-limit rerun, a missing session, a byte bound, a model or CLI change, and a replaced conversation.
    When [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) restores the earlier session fields, the mark comes back with them.
 5. **Refresh the headless orchestrator.** The orchestrator state keeps a persistent `compactedInstructionsPending` mark, distinct from `conversationReplaced`.
    The next delivered prompt of any kind, while the mark is pending, carries the instructions, `The conversation was compacted.`, and the prompt.
    That text names no lost earlier turns, and it covers a child result, finish refusal, plan-mode retry, and repair turn.
-   The mark clears only when that text was delivered with no new compaction, and normal prompts resume.
+   The mark clears only when that text was delivered with no new detected compaction, and normal prompts resume.
    A continuation whose first prompt already holds the instructions adds no second copy, and replacement wins when both marks exist.
 6. **Persist the marks with validation.** The marks survive a separate `role dispatch` process, the transcript, and `--continue-from`.
    The session record carries `compactedInstructionsPending` where it applies.
@@ -61,9 +61,9 @@ The issue records the session counts and the probes that found a signal per CLI.
 
 ## Consequences
 
-- A compacted worker or reviewer conversation gets the full rules and init task on its next turn.
+- A worker or reviewer conversation with a detected compaction gets the full rules and init task on its next turn.
 - The turn after that sends the ADR 0256 delta again.
-- A compacted headless orchestrator gets its instructions and task again with one short sentence.
+- A headless orchestrator with a detected compaction gets its instructions and task again with one short sentence.
 - A compaction keeps the session, so edits and review history stay.
 - Copilot, Antigravity, and Muse compactions stay unseen, so their next turns send a delta.
 

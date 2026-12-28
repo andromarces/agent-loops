@@ -307,21 +307,12 @@ const REVIEWER_READ_ONLY_RULE =
   "Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.";
 
 /**
- * Builds a reviewer turn prompt from one options object with `pr`, `prChecks`, `testRun`,
- * `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`,
- * and `requiredCheckSourceUnreadable` options.
- * `pr` names the run's PR and adds the PR body accuracy check when set.
- * `prChecks` adds the runtime-read status, `testRun` adds the operator test-command result, and
- * `requiredCheckSourceUnreadable` states that no source is readable.
- * `full` sends the full rule set. `resumed` adds the re-read rule; with `full` false it sends the short delta.
- * The default is a full turn without `resumed`. A call with `resumed` true and full omitted sends the short delta.
- * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part.
- * `sandboxMode` adds its mode note on a full turn and one mode line on a delta turn. `task`
- * adds the init task block, and `scratchDir` names the turn scratch folder.
- * `taskNamesIssue` states whether the init task names an issue and defaults to the test on
- * `task`. A resumed turn passes the value computed from the init task.
- * `platform` selects the shell command forms and defaults to `process.platform` when omitted.
- * An omitted `execPath` or `cliPath` uses the default.
+ * Builds a reviewer prompt from `pr`, `prChecks`, `testRun`, `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, and `requiredCheckSourceUnreadable`.
+ * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, and `requiredCheckSourceUnreadable` the no-source text.
+ * `full` sends the full rule set, and `resumed` adds the re-read rule and sends the short delta when `full` is false.
+ * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part, and `sandboxMode` adds a full note or one delta mode line.
+ * `task` adds the init block, `scratchDir` names the scratch folder, and `taskNamesIssue` overrides the init-task test.
+ * `platform` selects shell command forms, and an omitted `execPath` or `cliPath` uses the default.
  */
 export function reviewerPrompt({
   prompt,

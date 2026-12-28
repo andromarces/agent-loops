@@ -94,7 +94,7 @@ The CLI can perform the whole edit under the lock for existing body text, not on
     `--replace` refuses when the live body differs from the first file, and the rendered path keeps the first read unchanged.
     The worker edits a copy outside the repository, changes only target lines, and treats a nonzero exit as an unconfirmed edit.
     The worker checks printed lines after the command, and reads the body again with a new replace call on an unexpected line.
-    A path that cannot render the command keeps every shell fallback step, and task-issue protection stays in both paths.
+    A shell path that cannot render the command keeps every shell fallback step, and task-issue protection stays in both paths.
 11. **Docs and help.** The interactive instructions, headless prompt, body-lock reference, body-lock help, and top-level help name the read and replace forms.
     The append form and command form keep their behavior.
 
