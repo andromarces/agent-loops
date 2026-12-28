@@ -97,9 +97,10 @@ test("an orchestrator context-limit error restarts the conversation once with a 
   expect(orchestrator.recorded[2].sessionId).toBeNull();
   const rerunPrompt = orchestrator.recorded[2].prompt;
   expect(rerunPrompt).toContain("The conversation restarted and earlier turns are lost.");
-  expect(rerunPrompt).toContain(
-    '"lastReport":{"conclusion":"worker prev","blockers":"block one","deferred":"defer one"}',
-  );
+  expect(rerunPrompt).not.toContain('"lastReport"');
+  expect(rerunPrompt).toContain("Its step counts and work tree state are below.");
+  expect(rerunPrompt).not.toContain("Its last report");
+  expect(rerunPrompt.split('"conclusion":"worker prev"')).toHaveLength(2);
   expect(rerunPrompt).toContain('"stepsUsed":1');
   expect(rerunPrompt).toContain('"maxSteps":5');
   expect(rerunPrompt).toContain(`"workTree":{"head":"${CLEAN_REPO_HEAD}","clean":true}`);

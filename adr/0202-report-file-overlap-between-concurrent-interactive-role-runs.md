@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). Decision 6's group paths are capped at 20 with `pathsCount` when cut. The batch overlap report stays unchanged. Every other decision stays in force.
 

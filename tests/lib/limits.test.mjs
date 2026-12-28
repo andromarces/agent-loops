@@ -218,7 +218,7 @@ test("oversized report keeps keys, fits the limit, and writes redacted full text
 test("report excerpt shortens blockers only after other fields cannot free enough space", async () => {
   const dir = await tempDir();
   const big = "x".repeat(20_000);
-  const blockers = "b".repeat(5000);
+  const blockers = "b".repeat(15_000);
   const report = {
     conclusion: "c".repeat(100),
     why: big,
