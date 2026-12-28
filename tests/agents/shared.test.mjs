@@ -67,6 +67,16 @@ test("boundedDetail never exceeds a limit shorter than the ellipsis", () => {
   }
 });
 
+// Usefulness: verifies boundedDetail replaces a surrogate pair split at its cut, which plain text cases cannot show.
+test("boundedDetail keeps the limit and replaces a surrogate pair split at the cut", () => {
+  const split = boundedDetail(`${"a".repeat(6)}😀bbb`, 10);
+  expect(split.isWellFormed()).toBe(true);
+  expect(split).toHaveLength(10);
+  expect(split.endsWith("...")).toBe(true);
+  const intact = boundedDetail(`${"a".repeat(5)}😀bbbb`, 10);
+  expect(intact).toBe(`${"a".repeat(5)}😀...`);
+});
+
 // Usefulness: verifies an internal stdout end counts as a turn that ran and not as a spawn failure.
 // Not redundant: no other shared case covers the exit code absent on the internal stop identity.
 test("childRan treats an internal stdout end as a turn that ran", () => {

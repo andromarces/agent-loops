@@ -13,11 +13,18 @@ It is also partially superseded by
 [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
 The replaced part is decision 2's worker model equality rule. For manual `--continue-from`, when the transcript's latest worker invocation has a result with `refusedModel`, the worker model may change, with the same worker CLI and effort, and starts a new worker session; a later worker invocation without a result, or a result without `refusedModel`, closes this rule. This manual rule has no final-abort condition; only the batch selection requires the final attempt to have aborted. [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md) also partially supersedes this ADR: a latest worker result with `transient: "no-route"` allows the same worker model change, with the same CLI and effort, and a later result with neither class closes the exception. Every other part of decision 2, and every other decision, consequence, and alternative, stays in force.
 
+It is also partially superseded by
+[ADR 0384: Bound the error text of a failed Claude or Antigravity turn](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md).
+The replaced part is the statement in the accepted gap that no adapter bound covers the error text of a failed Claude turn.
+Every other part stays in force, including the buffered stdout growth and `maxBuffer` facts.
+
 ## Superseded by
 
 [adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced part is decision 2's rule that a role kind, model, or effort that differs from the earlier run is always refused. For the reviewer only, after a provider-safety refusal, a changed CLI or model, with its effort, is allowed and starts a new session. An effort-only change remains refused, and the orchestrator, worker, and cwd checks stay exact. Every other decision, consequence, and alternative stays in force.
 
 [adr/0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) also partially supersedes this ADR. The replaced part is decision 2's worker model equality rule. For manual `--continue-from`, the latest worker invocation decides with no final-abort condition: a result with `refusedModel` allows the worker model to change, with the same CLI and effort, and starts a new worker session, while a later worker invocation without a result, or a result without `refusedModel`, closes the exception. Only the batch selection requires a final aborted attempt.
+
+[adr/0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md) also partially supersedes this ADR. The replaced part is the statement in the accepted gap that no adapter bound covers the error text of a failed Claude turn. Every other part stays in force, including the buffered stdout growth and `maxBuffer` facts.
 
 ## Supersedes
 

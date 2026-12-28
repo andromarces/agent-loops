@@ -3,6 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { execFailureCause } from "../lib/exec.mjs";
 import { oneLine } from "../lib/error-message.mjs";
+import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import { hasExactReportRecordAttempt, hasReportRecordAttempt } from "../lib/report-record.mjs";
 
 // A model id has no whitespace or control character, so a sentence or a blank is not one.
@@ -371,9 +372,78 @@ export function singleSessionId(values) {
   return [...ids][0] || undefined;
 }
 
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const PATH_START =
+  "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
+const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
+const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
+
+// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
+/**
+ * Redacts secret-named environment values in terminal text, then replaces local paths with `[path]`.
+ * @param {string} text terminal error text
+ * @param {string[]} roots local roots that can hold a space
+ */
+export function cleanTerminalText(text, roots) {
+  let out = redactEnvSecrets(text);
+  out = out.replace(QUOTED_PATH, "$1[path]$1");
+  const spaced = roots.filter((root) => /[\s"'`]/.test(root)).sort((a, b) => b.length - a.length);
+  for (const root of spaced) {
+    const body = root
+      .split(/[\\/]+/)
+      .map(escapeRegExp)
+      .join("[\\\\/]{1,2}");
+    out = out.replace(new RegExp(body + "(?![\\w-])[^\\s\"'`]*", "gi"), () => "[path]");
+  }
+  return out.replace(BARE_PATH, "[path]");
+}
+
+/** Redacts secret-named environment values, then download tokens, in order. */
+export function redactDetailText(text) {
+  return redactTokenUrls(redactEnvSecrets(text));
+}
+
+/**
+ * Redacts decoded structured field text again with secrets and download tokens, then replaces
+ * paths and cuts.
+ * @param {string} text decoded structured field text
+ * @param {string[]} roots local roots that can hold a space
+ */
+export function structuredDetail(text, roots) {
+  return boundedDetail(cleanTerminalText(redactDetailText(text), roots), DETAIL_LIMIT);
+}
+
+const DETAIL_GAP = " ... ";
+
+/**
+ * Builds the stderr detail after secret and download-token redaction, then path replacement.
+ * Cleans the complete raw stderr first, drops matching lines, and flattens to one line.
+ * Long text keeps its start and end with a space, three dots, and a space within `DETAIL_LIMIT` characters.
+ * @param {unknown} stderr raw stderr text
+ * @param {string[]} roots local roots that can hold a space
+ * @param {(line: string) => boolean} [dropLine] true for a line to drop
+ */
+export function stderrDetail(stderr, roots, dropLine = () => false) {
+  const raw = typeof stderr === "string" ? stderr : "";
+  const cleaned = cleanTerminalText(redactDetailText(raw), roots);
+  const lines = cleaned.split(/\r?\n/).filter((line) => !dropLine(line));
+  const flat = oneLine(lines.join("\n"));
+  if (flat.length <= DETAIL_LIMIT) {
+    return flat;
+  }
+  const room = DETAIL_LIMIT - DETAIL_GAP.length;
+  const head = Math.ceil(room / 2);
+  const tail = room - head;
+  return `${flat.slice(0, head).toWellFormed()}${DETAIL_GAP}${flat.slice(-tail).toWellFormed()}`;
+}
+
 /**
  * Flattens `text` to one line and keeps at most `limit` characters, the ellipsis included, so the
  * result never exceeds the limit. A limit below the ellipsis length keeps a prefix of the ellipsis.
+ * Each cut slice is converted with `toWellFormed`, so no lone surrogate remains.
  */
 export function boundedDetail(text, limit) {
   const flat = oneLine(text);
@@ -386,13 +456,13 @@ export function boundedDetail(text, limit) {
   if (limit < 3) {
     return "...".slice(0, limit);
   }
-  return `${flat.slice(0, limit - 3)}...`;
+  return `${flat.slice(0, limit - 3).toWellFormed()}...`;
 }
 
 /**
- * Builds the message for an ordinary failed turn: the exit cause when the process was killed,
- * timed out, or did not start, else the exit code and `detail`. `detail` falls back to `noDetail`
- * when empty, and `note` follows the detail unbounded.
+ * Builds the message for a failed turn: the cause that `execFailureCause` names, else the exit
+ * code and `detail`. `detail` falls back to `noDetail` when empty, and `note` follows the detail
+ * unbounded.
  * @param {object} failure
  * @param {string} failure.agent display name of the adapter, for example `codex`
  * @param {unknown} failure.err the error `exec` threw

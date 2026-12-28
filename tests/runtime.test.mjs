@@ -17,7 +17,14 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
-import { ExecError } from "../src/lib/exec.mjs";
+vi.mock("../src/lib/exec.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, exec: vi.fn(actual.exec) };
+});
+
+import { ExecError, exec } from "../src/lib/exec.mjs";
+import { runClaude } from "../src/agents/claude.mjs";
+import { runAgy } from "../src/agents/agy.mjs";
 import { MutationError, reviewedState, snapshot } from "../src/lib/snapshot.mjs";
 import { runChild } from "../src/child-turn.mjs";
 import { runLoop } from "../src/runtime.mjs";
@@ -2454,3 +2461,95 @@ test("mutation by the reviewer is logged exactly once", () =>
 // reports one line per detection.
 test("mutation by the orchestrator is logged exactly once", () =>
   expectMutationLoggedOnce("run_worker"));
+
+const SURFACE_FILLER = "BOUNDED-SURFACE-FILLER-2714";
+const SURFACE_BYTES = 300 * 1024;
+
+const surfaceClaudeStdout = () =>
+  JSON.stringify([
+    { type: "system", subtype: "init", session_id: "s-surface" },
+    {
+      type: "assistant",
+      session_id: "s-surface",
+      message: { content: SURFACE_FILLER + "x".repeat(SURFACE_BYTES) },
+    },
+    {
+      type: "result",
+      is_error: true,
+      session_id: "s-surface",
+      result: "API Error: 401 authentication failed",
+    },
+  ]);
+
+const surfaceAgyStdout = () =>
+  JSON.stringify({
+    conversation_id: "conv-surface",
+    status: "ERROR",
+    response: SURFACE_FILLER + "x".repeat(SURFACE_BYTES),
+    error: "backend request failed",
+  });
+
+async function headlessResultPrompt(kind, adapter, failure) {
+  const repo = await cleanRepo();
+  try {
+    vi.mocked(exec).mockRejectedValueOnce(failure);
+    const orchAdapter = scripted([
+      JSON.stringify({ action: "run_worker", prompt: "run the worker" }),
+      JSON.stringify({ action: "abort", reason: "stop" }),
+    ]);
+    const result = await runLoop({
+      task: "Task bounded",
+      cwd: repo,
+      maxSteps: 5,
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: { kind, sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      agents: { orch: orchAdapter, [kind]: { run: adapter }, rev: scripted([]) },
+    });
+    return { result, prompt: orchAdapter.recorded[1].prompt };
+  } finally {
+    await removePath(repo);
+  }
+}
+
+// Usefulness: verifies the headless result prompt bounds a failed Claude turn, which the adapter test alone cannot prove.
+test("headless result prompt bounds a failed Claude turn with 300 KB of stdout", async () => {
+  const stdout = surfaceClaudeStdout();
+  const failure = new ExecError(`claude exited with code 1.\n\n${stdout}`, {
+    command: "claude",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+  });
+
+  const { result, prompt } = await headlessResultPrompt("claude", runClaude, failure);
+
+  expect(result.exitCode).toBe(1);
+  expect(prompt).toContain('"status":"error"');
+  expect(prompt).toContain("claude exited with code 1:");
+  expect(prompt).toContain("API Error: 401 authentication failed");
+  expect(prompt).not.toContain(SURFACE_FILLER);
+  expect(Buffer.byteLength(prompt)).toBeLessThan(50_000);
+});
+
+// Usefulness: verifies the headless result prompt bounds a failed Antigravity turn, which the adapter test alone cannot prove.
+test("headless result prompt bounds a failed Antigravity turn with 300 KB of stdout", async () => {
+  const stdout = surfaceAgyStdout();
+  const failure = new ExecError(`agy exited with code 1.\n\n${stdout}`, {
+    command: "agy",
+    exitCode: 1,
+    stdout,
+    stderr: "",
+  });
+
+  const { result, prompt } = await headlessResultPrompt("agy", runAgy, failure);
+
+  expect(result.exitCode).toBe(1);
+  expect(prompt).toContain('"status":"error"');
+  expect(prompt).toContain("agy exited with code 1:");
+  expect(prompt).toContain("backend request failed");
+  expect(prompt).not.toContain(SURFACE_FILLER);
+  expect(Buffer.byteLength(prompt)).toBeLessThan(50_000);
+});
