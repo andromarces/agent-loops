@@ -16,9 +16,9 @@ Run the selection and your decisions on Opus High.
 Repository: <REPOSITORY_PATH>
 Transcript directory: <TRANSCRIPT_DIR> (an absolute path outside every Git work tree)
 
-Follow the `agent-loop` skill for everything except the worker changes and the step budget below.
-That covers reports, report repair, review results, scope decisions, completion, failed starts, and all stops.
-On those two points this prompt wins, but every owner stop and safety stop, such as `mainWorkTreeChanged`, comes first.
+Follow the `agent-loop` skill for everything except three things: the worker changes, the step budget, and the stops below.
+This prompt wins on those three, but an owner stop and every safety stop of the skill come first.
+Run each `agent-loop` command below the way the skill runs it.
 
 Approval
 - This prompt approves only the worker changes that it names.
@@ -58,15 +58,18 @@ Worker changes, and no others. Make one only with a step left.
 
 Exceptions to the skill
 - After a first worker timeout with a step left, dispatch the same worker again.
-- A worker quota stop with a listed change does not end the loop. Make the change.
-- Where the skill would change the worker for another cause, such as `no-route` or a model refusal, stop that loop.
+- A worker quota stop with a listed change to make does not end the loop.
 
-Added stops
-- A worker quota stop with no listed change left.
-- A stall with no promotion left.
-- A promotion condition with fewer than eight steps left.
-- Two consecutive worker timeouts with no change left.
-End that loop as the skill directs and record the reason. Keep its work tree, and continue the other loops.
+Stop the loop
+To stop the loop, ask the user nothing, and dispatch no turn only to clean up.
+Run `agent-loop role abort --cwd "<WORK_TREE>" --reason "<REASON>"`.
+Record the reason, and continue with the next issue.
+Keep that work tree while it holds uncommitted or unpushed work.
+
+Stop the loop only while its run is active, and only in these cases:
+- A worker quota stop, a stall, or two consecutive worker timeouts leaves no listed change to make.
+- The skill would change the worker, or ask the user for a worker or model change, and no listed change applies.
+A refused start, a `halted` run, a provider-safety stop, an owner stop, and `mainWorkTreeChanged` stay with the skill.
 
 Stall
 - Two consecutive successful worker turns with no change, although edits were required.
@@ -74,9 +77,9 @@ Stall
 - Judge it only after the report repair of the skill, and after you resolve each scope dispute.
 - A report-only turn, or another turn that required no edit, never counts.
 - New findings, blockers ruled out of scope, and external failures do not count.
-- Confirm a stall yourself before any correction or promotion that follows from it.
+- Confirm a stall yourself before you promote or stop for it.
 
-Change the worker with this command, which only you run, the way the skill runs `agent-loop`:
+Change the worker with this command:
 `agent-loop role set-model --cwd "<WORK_TREE>" --parent-session "<SESSION_ID>" --user-approved <CHANGE_FLAGS>`
 - To Go: `--worker-model "opencode-go/deepseek-v4.1-flash#high"`
 - To Antigravity: `--worker agy --worker-model gemini-4-neon-high`
