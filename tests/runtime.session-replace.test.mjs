@@ -2303,26 +2303,46 @@ const WORKER_RECORD = `\`\`\`agent-loop-report\n${JSON.stringify({ conclusion: "
 
 // Runs one loop whose first child turn returns `firstReply`. `orchReplies` follow that dispatch.
 async function followUpRun({ repo, role = "worker", firstReply = "no record", ...rest }) {
-  const { orchReplies, childReplies, ...options } = rest;
+  const { orchReplies, childReplies, otherReplies, ...options } = rest;
   const orch = scripted([role === "worker" ? DISPATCH_WORK : DISPATCH_REVIEW, ...orchReplies]);
   const followUp = role === "worker" ? WORKER_RECORD : REVIEW_ACCEPT;
-  const child = () => scripted(childReplies ?? [firstReply, followUp, followUp]);
+  const own = childReplies ?? [firstReply, followUp, followUp];
+  const child = (name) => scripted(name === role ? own : (otherReplies ?? own));
   await runLoop({
     task: "Task 2720",
     cwd: repo,
     maxSteps: 5,
     roles: heldRoles(),
-    agents: { claude: orch, work: child(), rev: child() },
+    agents: { claude: orch, work: child("worker"), rev: child("reviewer") },
     requireAccept: true,
     ...options,
   });
   return orch.recorded.map((call) => call.prompt);
 }
 
-const PENDING_NOTE = (role) => `A ${role} turn returned \`report: null\`.`;
+const PENDING_NOTE = (role) => `An earlier ${role} turn returned \`report: null\`.`;
+const CONDITION = {
+  worker:
+    "- If the next run_worker turn after it asks only for that report record, the restatement rule of `report: null` applies. A turn that asks for new work stands on its own report.",
+  reviewer:
+    "- If the next run_reviewer turn after it asks only for that report record, the restatement and exact-snapshot rules of `report: null` apply. A turn that asks for new work stands on its own report.",
+};
+const OTHER_SESSION = {
+  worker:
+    "- The next worker turn after it ran in another child session. If that turn restated the earlier report, do not rely on that restatement.",
+  reviewer:
+    "- The next reviewer turn after it ran in another child session. If that turn restated the earlier report, treat the restated verdict as void.",
+};
+const OTHER_ROLE = { worker: "reviewer", reviewer: "worker" };
+const DISPATCH = { worker: DISPATCH_WORK, reviewer: DISPATCH_REVIEW };
+const RECORD = { worker: WORKER_RECORD, reviewer: REVIEW_ACCEPT };
+const inSession = (sessionId, reply) => (state) => {
+  state.sessionId = sessionId;
+  return reply;
+};
 
-// Usefulness: verifies #2720: a null report stays an obligation until the runtime accepts an action
-// on its follow-up result. Every later prompt of that wait carries the rule, a standalone one included.
+// Usefulness: verifies #2720: a null report record stays until an accepted action drops it. Each
+// later prompt of that wait carries the rule, a standalone one included.
 test.each([
   ["an action repair", [NOT_AN_ACTION, ABORT_REPLY], 2],
   ["a finish refusal", [ORCHESTRATOR_FINISH, ABORT_REPLY], 2],
@@ -2351,7 +2371,6 @@ test.each([
     ],
     3,
   ],
-  ["a repair after another role", [DISPATCH_REVIEW, NOT_AN_ACTION, ABORT_REPLY], 3],
 ])("a pending report follow-up reaches %s", async (_name, orchReplies, index) => {
   await inCleanRepo(async (repo) => {
     const prompts = await followUpRun({ repo, orchReplies });
@@ -2375,7 +2394,7 @@ test("a pending reviewer follow-up carries the earlier reviewed state", async ()
   });
 });
 
-// Usefulness: verifies #2720: a handled follow-up ends the obligation.
+// Usefulness: verifies #2720: an accepted action after the follow-up result drops the record.
 test("a handled report follow-up leaves later prompts without the rule", async () => {
   await inCleanRepo(async (repo) => {
     const prompts = await followUpRun({
@@ -2451,7 +2470,7 @@ test("the result event already holds the follow-up state", async () => {
 });
 
 // Usefulness: verifies #2720: after a compaction or an unread check, the prompt that carries the
-// follow-up result also carries the reviewed state of the null report.
+// follow-up result carries the reviewed state of the null report.
 test.each([
   ["a compaction before the follow-up result", [compactedReply(DISPATCH_REVIEW), ABORT_REPLY], 2],
   [
@@ -2475,12 +2494,12 @@ test.each([
 
 // Usefulness: verifies #2720: the result of the null report states its own reviewed state, so its
 // prompt takes no note.
-test("a null reviewer result takes no follow-up note", async () => {
+test.each(["worker", "reviewer"])("a null %s result takes no follow-up note", async (role) => {
   await inCleanRepo(async (repo) => {
-    const prompts = await followUpRun({ repo, role: "reviewer", orchReplies: [ABORT_REPLY] });
+    const prompts = await followUpRun({ repo, role, orchReplies: [ABORT_REPLY] });
 
-    expect(prompts[1]).toContain(followUpRule("reviewer"));
-    expect(prompts[1]).not.toContain(PENDING_NOTE("reviewer"));
+    expect(prompts[1]).toContain(followUpRule(role));
+    expect(prompts[1]).not.toContain(PENDING_NOTE(role));
   });
 });
 
@@ -2533,10 +2552,8 @@ test("a follow-up after a child context-limit restart says that it ran in anothe
     });
 
     expect(prompts[1]).not.toContain("another child session");
-    expect(prompts[2]).toContain(
-      "The latest reviewer result came from another child session than the null-report turn.",
-    );
-    expect(prompts[2]).toContain("Treat a restated verdict as void.");
+    expect(prompts[2]).toContain(OTHER_SESSION.reviewer);
+    expect(prompts[2]).toContain(CONDITION.reviewer);
     expect(prompts[2]).toMatch(REVIEWED_STATE);
   });
 });
@@ -2550,7 +2567,8 @@ test("a follow-up that returns a null report replaces the record", async () => {
       repo,
       role: "reviewer",
       roles,
-      orchReplies: [DISPATCH_REVIEW, ABORT_REPLY],
+      maxSteps: 2,
+      orchReplies: [DISPATCH_REVIEW, DISPATCH_REVIEW],
       childReplies: [
         "no record",
         (state) => {
@@ -2599,18 +2617,119 @@ test.each([
   });
 });
 
-// Usefulness: verifies #2720: an accepted finish or dispatch settles an answered follow-up, as an
-// accepted abort does in the cases above.
+// Usefulness: verifies #2720: an accepted finish, abort, or later dispatch ends the record, also
+// when no follow-up result answered it.
 test.each([
-  ["finish", [DISPATCH_WORK, ORCHESTRATOR_FINISH]],
-  ["dispatch", [DISPATCH_WORK, DISPATCH_REVIEW, NOT_AN_ACTION, ABORT_REPLY]],
-])("an accepted %s settles the follow-up", async (name, orchReplies) => {
+  ["finish after the follow-up", [DISPATCH_WORK, ORCHESTRATOR_FINISH]],
+  ["dispatch after the follow-up", [DISPATCH_WORK, DISPATCH_REVIEW, NOT_AN_ACTION, ABORT_REPLY]],
+  ["finish with no follow-up", [ORCHESTRATOR_FINISH]],
+  ["abort with no follow-up", [ABORT_REPLY]],
+])("an accepted %s drops the record", async (_name, orchReplies) => {
   await inCleanRepo(async (repo) => {
     const roles = heldRoles();
     const prompts = await followUpRun({ repo, roles, orchReplies, requireAccept: false });
 
     expect(roles.worker.followUp).toBeNull();
-    if (name === "dispatch") expect(prompts[4]).not.toContain(PENDING_NOTE("worker"));
+    for (const prompt of prompts.slice(4)) expect(prompt).not.toContain(PENDING_NOTE("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: an errored turn is the next result of its role, so the next accepted
+// action drops the record.
+test("a dispatch after an errored next turn drops the record", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const prompts = await followUpRun({
+      repo,
+      roles,
+      orchReplies: [DISPATCH_WORK, DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY],
+      childReplies: ["no record", quotaStop, WORKER_RECORD],
+    });
+
+    expect(prompts[4]).not.toContain(PENDING_NOTE("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: an accepted dispatch of the other role drops the record. A later turn
+// of the first role is then new work, in the same child session or a new one.
+test.each([
+  ["reviewer", "the same", "rev-sess"],
+  ["reviewer", "a new", "other-session"],
+  ["worker", "the same", "work-sess"],
+  ["worker", "a new", "other-session"],
+])("a fresh %s turn in %s session after the other role takes no note", async (role, _n, id) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const prompts = await followUpRun({
+      repo,
+      role,
+      roles,
+      orchReplies: [
+        DISPATCH[OTHER_ROLE[role]],
+        NOT_AN_ACTION,
+        compactedReply(DISPATCH[role]),
+        NOT_AN_ACTION,
+        ABORT_REPLY,
+      ],
+      childReplies: ["no record", inSession(id, RECORD[role])],
+      otherReplies: [RECORD[OTHER_ROLE[role]]],
+    });
+
+    expect(prompts[4]).toContain("Role execution result:");
+    for (const prompt of prompts.slice(2)) {
+      expect(prompt).not.toContain("`report: null`");
+      expect(prompt).not.toContain("verdict as void");
+    }
+    expect(roles[role].followUp).toBeNull();
+  });
+});
+
+// Usefulness: verifies #2720: the runtime cannot know what a same-role turn asked for. So the note
+// states facts and conditions only, also for another child session.
+test.each([
+  ["worker", "the same", "work-sess"],
+  ["reviewer", "the same", "rev-sess"],
+  ["worker", "another", "other-session"],
+  ["reviewer", "another", "other-session"],
+])("the note on a %s turn in %s session is conditional", async (role, which, id) => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      role,
+      orchReplies: [compactedReply(DISPATCH[role]), ABORT_REPLY],
+      childReplies: ["no record", inSession(id, RECORD[role])],
+    });
+
+    expect(prompts[2]).toContain(PENDING_NOTE(role));
+    expect(prompts[2]).toContain(CONDITION[role]);
+    expect(prompts[2].includes(OTHER_SESSION[role])).toBe(which === "another");
+    expect(prompts[2]).not.toContain("does not answer");
+  });
+});
+
+// Usefulness: verifies #2720: the transcript carries the drop, so a continuation states no note.
+test.each(["worker", "reviewer"])("a continuation sees the dropped %s record", async (role) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    // The step limit refuses the third dispatch, so no accepted ending drops the record.
+    await followUpRun({
+      repo,
+      role,
+      roles,
+      maxSteps: 2,
+      orchReplies: [DISPATCH[OTHER_ROLE[role]], DISPATCH[role]],
+      otherReplies: [RECORD[OTHER_ROLE[role]]],
+    });
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      orchReplies: [ABORT_REPLY],
+    });
+
+    expect(prompts[0]).not.toContain(PENDING_NOTE(role));
+    expect(roles[role].followUp).toBeNull();
   });
 });
 
@@ -2658,24 +2777,6 @@ test.each([
     expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
     expect(prompts[0]).toContain(sentence);
     expect(prompts[0].includes("same role sessions")).toBe(sessions.reviewer !== null);
-  });
-});
-
-// Usefulness: verifies #2720: a result prompt of the other role adds no note for a follow-up whose
-// rule the conversation holds.
-test("a held follow-up rule is not restated on the result of the other role", async () => {
-  await inCleanRepo(async (repo) => {
-    const prompts = await followUpRun({
-      repo,
-      orchReplies: [DISPATCH_REVIEW, ABORT_REPLY],
-      requireAccept: false,
-    });
-
-    expect(prompts[1]).toContain(followUpRule("worker"));
-    // The result itself holds the facts of its own null report.
-    expect(prompts[1]).not.toContain(PENDING_NOTE("worker"));
-    expect(prompts[2]).toContain("Role execution result:");
-    expect(prompts[2]).not.toContain(PENDING_NOTE("worker"));
   });
 });
 

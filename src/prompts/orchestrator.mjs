@@ -289,10 +289,10 @@ function reportCopiedTaskLabelsRule(mode) {
 const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
 
 /**
- * The text that carries a pending report follow-up into a prompt. It holds the `rule` that the
- * prompt does not state, and the reviewed state of a reviewer follow-up. It also names a follow-up
- * that another child session ran. Empty when none applies. Each line stays true before and after
- * the follow-up result.
+ * The text that carries the record of a `report: null` turn into a prompt. It holds the `rule` that
+ * the prompt does not state, and the reviewed state of a reviewer turn. The runtime cannot know
+ * what the next turn of that role asked for. So each line states a fact or a condition, and stays
+ * true before and after that turn.
  * @param {"worker" | "reviewer"} role
  * @param {{ reviewed?: object | null, otherSession?: true }} followUp
  * @param {string | null} rule
@@ -304,14 +304,22 @@ export function followUpNote(role, followUp, rule) {
       `- The null-report reviewer turn returned this reviewed state: ${JSON.stringify(followUp.reviewed)}.`,
     );
   }
+  const reviewer = role === "reviewer";
+  const rules = reviewer
+    ? "the restatement and exact-snapshot rules of `report: null` apply"
+    : "the restatement rule of `report: null` applies";
+  lines.push(
+    `- If the next run_${role} turn after it asks only for that report record, ${rules}. A turn that asks for new work stands on its own report.`,
+  );
   if (followUp.otherSession) {
-    const verdict = role === "reviewer" ? " Treat a restated verdict as void." : "";
+    const effect = reviewer
+      ? "treat the restated verdict as void"
+      : "do not rely on that restatement";
     lines.push(
-      `- The latest ${role} result came from another child session than the null-report turn. It does not answer that report.${verdict}`,
+      `- The next ${role} turn after it ran in another child session. If that turn restated the earlier report, ${effect}.`,
     );
   }
-  if (lines.length === 0) return "";
-  const header = `A ${role} turn returned \`report: null\`. No action on its follow-up result is accepted yet.`;
+  const header = `An earlier ${role} turn returned \`report: null\`.`;
   return escapeLineSeparators([header, ...lines].join("\n"));
 }
 

@@ -20,6 +20,7 @@ import {
 } from "../../src/lib/continuation.mjs";
 import { runProbeTurn } from "../../src/child-turn.mjs";
 import { workerRateLimitedResetAtFromData } from "../../src/lib/refusal.mjs";
+import { sha256 } from "../../src/lib/hash.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 
@@ -1667,4 +1668,35 @@ test("followUpsFromTranscript keeps a recorded null follow-up", () => {
     events: [nullReport],
   };
   expect(followUpsFromTranscript(transcript)).toEqual({ worker: null });
+});
+
+const resultEvent = (role, report) => ({
+  type: "result",
+  role,
+  result: { status: "ok", report },
+});
+const actionEvent = (action) => ({ type: "action", action: { action } });
+
+// Usefulness: verifies #2720: a transcript with no recorded follow-up follows the drop rule of the
+// runtime. A turn of the other role or an accepted ending drops it, and a refused action does not.
+test.each([
+  ["a turn of the other role", [resultEvent("reviewer", {})], false],
+  ["an accepted finish", [actionEvent("finish")], false],
+  ["an abort", [actionEvent("abort")], false],
+  ["a refused finish", [actionEvent("finish"), { type: "refusal" }], true],
+  [
+    "a retried abort and a refused dispatch",
+    [actionEvent("abort"), actionEvent("run_worker")],
+    true,
+  ],
+])("followUpsFromTranscript reads %s after a null report", (_name, later, kept) => {
+  const transcript = {
+    task: "Task",
+    roles: { worker: { sessionId: "w-1" } },
+    events: [resultEvent("worker", null), ...later],
+  };
+
+  expect(followUpsFromTranscript(transcript)).toEqual(
+    kept ? { worker: { task: sha256("Task"), sessionId: "w-1" } } : {},
+  );
 });

@@ -23,10 +23,9 @@ This ADR partially supersedes six ADRs. Every part that this list does not name 
 
 The headless orchestrator keeps one conversation, so each rule that it received stays in that conversation.
 The runtime still sent the full rule of a field with every result that carried the field.
-In 25 saved batch loops, 227 of 266 child results carried `inheritedTmpdirEntries`, with a rule of about 3 KB.
+In 25 saved batch loops, 227 of 266 child results carried `inheritedTmpdirEntries`. For one name, its rule added 3,086 bytes to a headless result prompt.
 A continued run also sent the full first prompt again.
 The first prompt held rules for cases that had not occurred.
-Issue #2720 records the change.
 
 ## Decision
 
@@ -46,12 +45,14 @@ Issue #2720 records the change.
    - A run of a version without claims in between.
    - Session use outside `agent-loop`.
 8. **Send a short continuation prompt.** A continued run sends it when the record names the same session and the same instructions. The instructions digest leaves out the task, the step budget, and the continued-run facts. The short prompt states those itself, and names each child role that starts a new session. Any other case sends the full first prompt. A short prompt that the resume replaces is rerun with the full first prompt, with or without a checkpoint.
-9. **Keep the null report follow-up until an action settles it.** Main kept only that follow-up rule in the first prompt. The label rules already traveled with their results.
-   - The role record holds it from a result with `report: null`. The runtime clears it when it accepts the orchestrator action that follows the follow-up result. A refused action keeps it. One transcript write holds each change.
-   - A follow-up that returns `report: null` replaces it. A follow-up from another child session does not answer the null report, and its note says so.
-   - A continuation with another task drops it. So does one with a new child session before the follow-up result.
-   - A prompt takes a note with the role, the rule that its text lacks, and for a reviewer the reviewed state.
-   - A result prompt takes no note for the null report that it states, or for a proven rule. A follow-up from another child session is the exception. A transcript with no record derives it from its latest null report.
+9. **Keep the null report record until an action drops it.** Main kept only that follow-up rule in the first prompt. The label rules already traveled with their results.
+   - The role record holds it from a result with `report: null`. An accepted action drops it when it dispatches the other role or ends the run.
+   - An accepted dispatch of the same role keeps it until that role returns a result. The next accepted action then drops it. A refused action drops nothing.
+   - A new `report: null` replaces it. A continuation drops it for another task, or for a new child session before the next result.
+   - The runtime cannot know what a dispatched turn asked for, and it reads no dispatch prompt. So the note states facts and conditions only.
+   - A prompt takes the note with the role, the rule that its text lacks, and for a reviewer the reviewed state.
+   - A result prompt takes no note for the null report that it states, or for a proven rule. A next result from another child session is the exception.
+   - A transcript with no record derives it from the latest results. A later result of the other role, or an accepted finish or abort, drops it.
 10. **Move the check-wait outcome rules into the wait envelope.** The prompt passes `--outcome-rules <gate|compare>:<waits>:<all|none>` to `role wait-checks`. The envelope then holds `outcomeRules` for its own outcome. The command marks an error that a required-check source caused, so only that error gets the refusal rules.
 11. **Keep shared wait rules in the first prompt.** It holds the wait points, the commands, the head that a result describes, the moved-head stop, and the pending-check choices. Nearly every outcome needs them.
 12. **Shorten the inherited temporary directory rule.** It keeps the `notes` item, the own leftover, the expected OpenCode folder, and the ban on a delete. The runtime does not filter the entries.
@@ -68,12 +69,14 @@ A short continuation prompt relies on the copy that the conversation holds.
 ## Consequences
 
 - A repeated field costs one short line instead of its rule.
-- A continued run of a held conversation sends about 1 KB in place of the first prompt.
+- A held conversation gets a continuation prompt in place of the first prompt. It measured 1,117 bytes with an unchanged task, a restored gate, 10 steps, and kept child sessions.
 - A second continuation from one record sends the full first prompt, and so does a cleared temporary directory.
 - A limit of decision 7 can leave a short line or prompt that points to a rule that the conversation lost.
 - The first prompt is smaller, most for a run with a pull request and required checks.
 - A passing wait result adds 18 bytes for the empty rule list.
-- A measured result that needs an action adds up to 2,494 bytes of rules, most for an `--all` timeout. An unconfirmed child adds 316 bytes more.
+- The next figures are for a gate run with 5 waits, a 300-second bound, and an `--all` command in the prompt.
+- A required-wait timeout adds 1,080 bytes, an `--all` timeout 2,494, and a pull request failure at the deadline 1,552.
+- With an 11-wait limit, both timeout figures are 1 byte more. An unconfirmed child adds 316 bytes to a timeout result.
 - The command writes no run state, so repeated waits repeat their rules.
 - A Copilot, Antigravity, or Muse orchestrator saves only the shorter texts.
 - A transcript with no delivery record continues with the full first prompt.

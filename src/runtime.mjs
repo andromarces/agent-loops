@@ -387,9 +387,9 @@ async function runLoopBody(options, excerptState, delivery) {
     earlierChildReport ?? (continued ? (reviewer?.lastReport ?? worker?.lastReport ?? null) : null);
   // Held apart from the role record, which a worker model switch clears (ADR 0325).
   let latestWorkerReport = earlierWorkerReport;
-  // A null report leaves its role a pending follow-up (issue #2720). The role record holds it, so
-  // the transcript carries it to a later run. That run drops it for another task. It also drops one
-  // with no follow-up result when the child session is new.
+  // A null report leaves its role a record (issue #2720). The role record holds it, so the
+  // transcript carries it to a later run. That run drops it for another task. It also drops one
+  // with no next result when the child session is new.
   const taskDigest = sha256(task);
   for (const role of [worker, reviewer]) {
     const followUp = role.followUp;
@@ -401,9 +401,12 @@ async function runLoopBody(options, excerptState, delivery) {
       role.followUp = null;
     }
   }
-  // An accepted action settles each follow-up whose result the orchestrator has received.
-  const settleFollowUps = () => {
-    for (const role of [worker, reviewer]) if (role.followUp?.answered) role.followUp = null;
+  // An accepted action drops each record. A dispatch keeps the record of its own role until that
+  // role returns a result (`answered`), so the next accepted action drops it.
+  const settleFollowUps = (dispatched = null) => {
+    for (const role of [worker, reviewer]) {
+      if (role.followUp && (role !== dispatched || role.followUp.answered)) role.followUp = null;
+    }
   };
   // Completion gate state. Without `mode`, a worker turn marks work mode,
   // and work mode needs a later reviewer accept. A run with no worker turn maps
@@ -692,7 +695,7 @@ async function runLoopBody(options, excerptState, delivery) {
       }
     }
     stepsUsed += 1;
-    settleFollowUps();
+    settleFollowUps(targetRole);
     const sendWorkerNote =
       isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
     const pendingWorkerNotes = [];
@@ -779,7 +782,7 @@ async function runLoopBody(options, excerptState, delivery) {
       canceledAfterRead = Boolean(signal?.aborted);
       taskIssueChanged = canceledAfterRead ? null : issueTracker.field();
     }
-    // Set before the event, so one transcript write holds the result and the follow-up it sets or
+    // Set before the event, so one transcript write holds the result and the record it sets or
     // answers.
     const pendingFollowUp = targetRole.followUp;
     const followsNullReport = Boolean(pendingFollowUp);
@@ -791,7 +794,7 @@ async function runLoopBody(options, excerptState, delivery) {
         sessionId: targetRole.sessionId,
         ...(isWorkerDispatch ? {} : { reviewed: result.reviewed ?? null }),
       };
-    } else if (reported && pendingFollowUp) {
+    } else if (pendingFollowUp) {
       targetRole.followUp = {
         ...pendingFollowUp,
         answered: true,
@@ -965,9 +968,9 @@ async function runLoopBody(options, excerptState, delivery) {
  * that completed and found none. Any other outcome clears the record. The first prompt of a run
  * whose conversation holds the same instructions is `buildContinuation(taskChanged)`.
  *
- * `getFollowUps` returns the pending report follow-ups. A prompt takes the note of each one, with
- * the rule that its text lacks. A result prompt takes none for the null report that it states, or
- * for a proven rule, unless another child session ran the follow-up.
+ * `getFollowUps` returns the record of each `report: null` turn. A prompt takes the note of each
+ * one, with the rule that its text lacks. A result prompt takes none for the null report that it
+ * states, or for a proven rule, unless another child session ran the next turn.
  * @param {object} options
  */
 function createOrchestratorAdapter({
@@ -1088,7 +1091,7 @@ function createOrchestratorAdapter({
         if (typeof p !== "function") return { text: p, rules };
         return { text: p(rendering), rules, result: true, nullReportRole: p.nullReportRole };
       };
-      // Appends each pending follow-up to a prompt that does not state it.
+      // Appends the note of each record to a prompt that does not state it.
       const withFollowUps = ({ text, rules = [], result = false, nullReportRole = null }) => {
         const carried = [...rules];
         const notes = [];
@@ -1098,9 +1101,7 @@ function createOrchestratorAdapter({
           const missing = !text.includes(rule);
           const stated = role === nullReportRole || delivery.holds(rule);
           if (result && stated && !followUp.otherSession) continue;
-          const note = followUpNote(role, followUp, missing ? rule : null);
-          if (note === "") continue;
-          notes.push(note);
+          notes.push(followUpNote(role, followUp, missing ? rule : null));
           if (missing) carried.push(rule);
         }
         return { text: [text, ...notes].join("\n\n"), rules: carried };

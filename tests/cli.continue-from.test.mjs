@@ -307,7 +307,7 @@ test("a transcript with no recorded follow-up restores it from the latest null r
     const work = JSON.stringify({ action: "run_worker", prompt: "w" });
     const abort = JSON.stringify({ action: "abort", reason: "stop" });
     const base = [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "1"];
-    const noRecord = sessionAgents([work, abort], { codex: [], claude: [], agy: [] });
+    const noRecord = sessionAgents([work, work], { codex: [], claude: [], agy: [] });
     noRecord.claude = { run: async (state) => ((state.sessionId ??= "claude-session"), "none") };
     await main([...base, "--transcript", transcriptPath], noRecord);
     const older = JSON.parse(await readFile(transcriptPath, "utf8"));
@@ -322,26 +322,47 @@ test("a transcript with no recorded follow-up restores it from the latest null r
   });
 });
 
-// Usefulness: verifies #2720: a pending report follow-up stays through a run that takes no child
-// turn. That run writes a new transcript, which holds no earlier result event.
-test("a pending report follow-up survives a continuation with no child turn", async () => {
+// Usefulness: verifies #2720: a pending report follow-up stays through a run that accepts no
+// action. That run writes a new transcript, which holds no earlier result event.
+test("a pending report follow-up survives a continuation with no accepted action", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const work = JSON.stringify({ action: "run_worker", prompt: "w" });
     const abort = JSON.stringify({ action: "abort", reason: "stop" });
     const base = [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "1"];
-    const noRecord = sessionAgents([work, abort], { codex: [], claude: [], agy: [] });
+    const noRecord = sessionAgents([work, work], { codex: [], claude: [], agy: [] });
     noRecord.claude = { run: async (state) => ((state.sessionId ??= "claude-session"), "none") };
     await main([...base, "--transcript", transcriptPath], noRecord);
 
     const middle = join(dirname(transcriptPath), "middle.json");
     await main(
       [...base, "--continue-from", transcriptPath, "--transcript", middle],
-      sessionAgents([abort], { codex: [], claude: [], agy: [] }),
+      sessionAgents(["none", "none"], { codex: [], claude: [], agy: [] }),
     );
     const last = { codex: [], claude: [], agy: [] };
     await main([...base, "--continue-from", middle], sessionAgents([abort], last));
 
     expect(last.codex[0].prompt).toContain("gets one run_worker turn of the same role");
+  });
+});
+
+// Usefulness: verifies #2720: a dispatch of the other role drops the record in the written
+// transcript, so the continued run states no follow-up.
+test("a transcript drops the follow-up after a dispatch of the other role", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const review = JSON.stringify({ action: "run_reviewer", prompt: "r" });
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const base = [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "2"];
+    const noRecord = sessionAgents([work, review, work], { codex: [], claude: [], agy: [] });
+    noRecord.claude = { run: async (state) => ((state.sessionId ??= "claude-session"), "none") };
+    await main([...base, "--transcript", transcriptPath], noRecord);
+    const written = JSON.parse(await readFile(transcriptPath, "utf8"));
+
+    const seen = { codex: [], claude: [], agy: [] };
+    await main([...base, "--continue-from", transcriptPath], sessionAgents([abort], seen));
+
+    expect(written.roles.worker.followUp).toBeNull();
+    expect(seen.codex[0].prompt).not.toContain("turn returned `report: null`");
   });
 });
 

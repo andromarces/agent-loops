@@ -130,18 +130,27 @@ function childReportsFromEvents(events) {
 }
 
 /**
- * The pending report follow-up of each child role (issue #2720). The role record holds it, also
- * after runs with no turn of that role. A transcript with no such record yields one for a role
- * whose latest completed turn returned a null report.
+ * The record of a `report: null` turn of each child role (issue #2720). The role record holds it,
+ * also after runs with no turn of that role. A transcript with no such record yields one for a role
+ * whose latest completed turn returned a null report. A later turn of the other role drops it, and
+ * so does an accepted finish or abort.
  * @param {{ task?: string, roles?: object, events?: object[] }} transcript
  * @returns {{ worker?: object | null, reviewer?: object | null }}
  */
 export function followUpsFromTranscript(transcript) {
   const latest = new Map();
+  // Whether the latest action ends the run, and no refusal follows it.
+  let ended = false;
   for (const event of Array.isArray(transcript?.events) ? transcript.events : []) {
-    if (event?.type !== "result" || event.result?.status !== "ok") continue;
-    if ("report" in event.result) latest.set(event.role, event.result);
+    if (event?.type === "action") ended = ["finish", "abort"].includes(event.action?.action);
+    if (event?.type === "refusal") ended = false;
+    if (event?.type !== "result") continue;
+    latest.delete(event.role === "worker" ? "reviewer" : "worker");
+    if (event.result?.status === "ok" && "report" in event.result) {
+      latest.set(event.role, event.result);
+    }
   }
+  if (ended) latest.clear();
   const followUps = {};
   for (const role of ["worker", "reviewer"]) {
     const record = transcript?.roles?.[role];
