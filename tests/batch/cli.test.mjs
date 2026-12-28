@@ -864,6 +864,8 @@ test("printed start and resume summaries omit task text", async () => {
   });
   const caseMatrix = [
     { status: "completed", exitCode: 0, loopStatuses: ["succeeded", "skipped", "succeeded"] },
+    { status: "running", exitCode: 0, loopStatuses: ["queued", "running", "succeeded"] },
+    { status: "running", exitCode: 1, loopStatuses: ["failed", "succeeded", "queued"] },
     { status: "failed", exitCode: 1, loopStatuses: ["failed", "succeeded", "skipped"] },
     { status: "waiting", exitCode: 1, loopStatuses: ["waiting", "succeeded", "needs-owner"] },
     { status: "paused", exitCode: 1, loopStatuses: ["queued", "succeeded", "queued"] },
