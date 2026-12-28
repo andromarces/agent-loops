@@ -5,8 +5,14 @@
 partially-superseded
 
 Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced parts, only for `batch stop --release-claim` on a loop that the first checkpoint read already shows as `stopped`, are decision 1's sentence on the loop states that the command accepts, `It works on a running, queued, waiting, or paused loop.`, and decision 4's request-creation rules: "A control command writes one request file per item under `<runs root>/batches/<batch id>/controls/<segment>.json`.", "An existing pending request refuses the second command with exit 2 and writes nothing.", and "A repeated command then creates a new request.". Decision 4's queued-item fallback rule "uses the queued-item fallback when no checkpoint exists yet" is also replaced for that release-only command, which uses no queued-item fallback. These rules stay in force for each command that creates a request. Decision 4's fail-closed rule for a malformed file and its in-gate refusal of a loop that became terminal while the command waited stay in force; a first stop that loses the race still gets that refusal, and the owner repeats the command. Every other decision stays in force.
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). Decision 6's sentence that the new task text reaches the child through the existing `--task` argument is replaced for a task over 8,192 bytes. Such a task reaches the child through `--task-file` and a private batch-store file. Every other decision stays in force.
 
 ## Superseded by
+
+[adr/0391-limit-inputs-that-enter-a-prompt-or-envelope.md](0391-limit-inputs-that-enter-a-prompt-or-envelope.md)
+partially supersedes this ADR. Decision 6's sentence that the new task text reaches the child
+through the existing `--task` argument is replaced for a task over 8,192 bytes. Such a task
+reaches the child through `--task-file` and a private batch-store file.
 
 [adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
 partially supersedes this ADR. The replaced parts, only for `batch stop --release-claim` on a loop

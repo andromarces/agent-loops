@@ -12,7 +12,7 @@ import { logError, logInfo, logWarn } from "../lib/log.mjs";
 import { formatProcessEnd, readProcessEnds } from "../lib/process-end-log.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { recordSystemState } from "../lib/system-state-record.mjs";
-import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
+import { isFatalTurnError, mutationPathsForRecord, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { auditReviewerPrompt } from "../prompts/reviewer.mjs";
 import { usage } from "./args.mjs";
@@ -621,9 +621,11 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         );
       } catch (err) {
         if (err?.isCanceled || signal?.aborted) throw err;
+        const errorPaths = mutationPathsForRecord(err);
         state = withReviewer(state, reviewer.index, {
           status: "failed",
           error: errorText(err),
+          ...(errorPaths === null ? {} : { errorPaths }),
           auditedRevision: null,
           clean: null,
         });
@@ -917,15 +919,18 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
       } catch (err) {
         if (err?.isCanceled || signal?.aborted) throw err;
         const reason = err?.pauseReason ?? "consolidation-failed";
+        const errorPaths = mutationPathsForRecord(err);
         state = {
           ...state,
           status: "paused",
           pauseReason: reason,
           reason: errorText(err),
+          ...(errorPaths === null ? {} : { errorPaths }),
           consolidation: {
             ...state.consolidation,
             status: "failed",
             error: errorText(err),
+            ...(errorPaths === null ? {} : { errorPaths }),
           },
         };
         await writeState(runsRoot, state);
@@ -955,12 +960,14 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
       return { exitCode: 130, summary: auditSummary(interrupted) };
     }
     if (err?.usage) throw err;
+    const errorPaths = mutationPathsForRecord(err);
     if (err?.needsOwner) {
       const owner = {
         ...discardSavedFindings(state),
         status: "needs-owner",
         pauseReason: err.pauseReason ?? "work-tree-changed",
         reason: errorText(err),
+        ...(errorPaths === null ? {} : { errorPaths }),
       };
       await writeState(runsRoot, owner);
       return { exitCode: 1, summary: auditSummary(owner) };
@@ -970,6 +977,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
       status: "paused",
       pauseReason: err?.pauseReason ?? "audit-failed",
       reason: errorText(err),
+      ...(errorPaths === null ? {} : { errorPaths }),
     };
     await writeState(runsRoot, paused);
     return { exitCode: 1, summary: auditSummary(paused) };

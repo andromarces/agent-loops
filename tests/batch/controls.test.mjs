@@ -4418,6 +4418,14 @@ test("batch set-task refuses 65,537 bytes and accepts 65,536 bytes", async () =>
     await waitForLaunch(child, 2);
     child.pending[2].resolve({ exitCode: 0 });
     await run;
+    const taskTextOf = async (call) => {
+      const fileIndex = call.args.indexOf("--task-file");
+      return fileIndex === -1
+        ? call.args[call.args.indexOf("--task") + 1]
+        : readFile(call.args[fileIndex + 1], "utf8");
+    };
+    expect(await taskTextOf(child.calls[1])).toBe("b".repeat(65_536));
+    expect(await taskTextOf(child.calls[2])).toBe("d".repeat(65_536));
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);

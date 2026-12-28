@@ -1,7 +1,7 @@
 // The headless worker side of a batch: the child argv, the setup command, and the child process.
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, win32 } from "node:path";
+import { dirname, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
 import { normalizeAgent, sameModel } from "../lib/agent-kinds.mjs";
@@ -60,6 +60,9 @@ export async function compareHeadFallback({ pr, mode, cwd, gh }) {
   return pr;
 }
 
+/** Task text up to this many UTF-8 bytes travels as one --task argument. */
+export const TASK_ARGUMENT_FILE_BYTES = 8_192;
+
 /** The argv of one headless run. No shell shim, and the child receives only explicit flags. */
 export function childArguments({
   prepared,
@@ -73,6 +76,7 @@ export function childArguments({
   reviewerSelection = null,
   fallbackWorkerModelRefused = false,
   fallbackWorkerModelUsable = undefined,
+  taskFile = null,
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
@@ -87,6 +91,16 @@ export function childArguments({
     reviewerSelection !== null || resume.reviewer !== undefined || loop.fallbackUsed === true;
   const effectiveWorkerModel =
     workerModel === undefined ? prepared.roles.worker.model : workerModel;
+  let taskArgs = ["--task", loop.task];
+  if (
+    typeof loop.task === "string" &&
+    Buffer.byteLength(loop.task, "utf8") > TASK_ARGUMENT_FILE_BYTES
+  ) {
+    if (taskFile === null) {
+      throw new Error("A task longer than 8,192 bytes requires a task file path.");
+    }
+    taskArgs = ["--task-file", resolve(taskFile)];
+  }
   const args = [
     "--orchestrator",
     prepared.roles.orchestrator.kind,
@@ -96,8 +110,7 @@ export function childArguments({
     reviewer.kind,
     "--cwd",
     workTree,
-    "--task",
-    loop.task,
+    ...taskArgs,
     "--max-steps",
     String(maxSteps),
     "--transcript",

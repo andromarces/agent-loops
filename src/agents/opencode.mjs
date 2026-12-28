@@ -307,6 +307,7 @@ export async function runOpenCode(state, prompt, options = {}) {
       mergeGrant(config, readOnly ? "plan" : "build", pattern);
       configText = JSON.stringify(config);
     } else {
+      // known-limit: a custom default agent keeps its own policy, which can deny the excerpt read.
       const operatorText =
         options.env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT;
       if (operatorText === undefined) {

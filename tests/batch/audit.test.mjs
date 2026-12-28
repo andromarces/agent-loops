@@ -15,6 +15,7 @@ import { git, pathIdentity } from "../../src/batch/git.mjs";
 import { PROCESS_END_LOG_ENV, recordProcessEnd } from "../../src/lib/process-end-log.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { unnamedHostRule } from "../../src/prompts/rules.mjs";
+import { MutationError } from "../../src/lib/snapshot.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -3286,4 +3287,101 @@ test("a phase-2b reply over the 100-finding cap pauses", async () => {
   expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
   expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: acceptance (ADR 0391) — audit reviewer mutation records keep full redacted paths.
+test("audit reviewer mutation records keep full redacted paths when cut", async () => {
+  const secret = "A".repeat(40);
+  process.env.AGENT_LOOP_AUDIT_SECRET_VALUE = secret;
+  try {
+    const paths = Array.from({ length: 20 }, (_, index) => `m${index}.txt`);
+    paths.push(`m20-${secret}.txt`);
+    const prepared = await preparedAudit();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const result = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: fakeGh().gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        runTurn: async (request) => {
+          if (request.roleName === "reviewer") throw new MutationError("reviewer", paths);
+          return fenced({ findings: [] });
+        },
+      },
+    });
+    expect(result.summary.pauseReason).toBe("work-tree-changed");
+    const state = await readAudit(runsRoot, prepared.id);
+    expect(state.reviewers[0].error).toContain("21 paths total");
+    expect(state.reviewers[0].errorPaths).toHaveLength(21);
+    expect(state.reviewers[0].errorPaths.at(-1)).toBe(
+      "m20-[redacted:AGENT_LOOP_AUDIT_SECRET_VALUE].txt",
+    );
+    expect(state.errorPaths).toHaveLength(21);
+    expect(state.errorPaths.at(-1)).toBe("m20-[redacted:AGENT_LOOP_AUDIT_SECRET_VALUE].txt");
+    expect(JSON.stringify(state)).not.toContain(secret);
+  } finally {
+    delete process.env.AGENT_LOOP_AUDIT_SECRET_VALUE;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — audit consolidation mutation records keep full redacted paths.
+test("audit consolidation mutation records keep full redacted paths when cut", async () => {
+  const secret = "C".repeat(40);
+  process.env.AGENT_LOOP_AUDIT_SECRET_VALUE = secret;
+  try {
+    const paths = Array.from({ length: 20 }, (_, index) => `c${index}.txt`);
+    paths.push(`c20-${secret}.txt`);
+    const prepared = await preparedAudit();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const result = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: fakeGh().gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        runTurn: async (request) => {
+          if (request.kind === "claude") {
+            return fenced({ findings: [{ title: "Finding", body: "Body", evidence: "e" }] });
+          }
+          if (request.roleName === "reviewer") return fenced({ findings: [] });
+          throw new MutationError("worker", paths);
+        },
+      },
+    });
+    expect(result.summary.status).toBe("paused");
+    const state = await readAudit(runsRoot, prepared.id);
+    expect(state.consolidation.error).toContain("21 paths total");
+    expect(state.consolidation.errorPaths).toHaveLength(21);
+    expect(state.consolidation.errorPaths.at(-1)).toBe(
+      "c20-[redacted:AGENT_LOOP_AUDIT_SECRET_VALUE].txt",
+    );
+    expect(state.errorPaths).toHaveLength(21);
+    expect(JSON.stringify(state)).not.toContain(secret);
+  } finally {
+    delete process.env.AGENT_LOOP_AUDIT_SECRET_VALUE;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — short audit mutation records add no errorPaths field.
+test("short audit mutation records add no errorPaths", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: fakeGh().gh,
+    deps: {
+      ...depsWith(prepared.workTree),
+      runTurn: async (request) => {
+        if (request.roleName === "reviewer") {
+          throw new MutationError("reviewer", ["one.txt"]);
+        }
+        return fenced({ findings: [] });
+      },
+    },
+  });
+  const state = await readAudit(runsRoot, prepared.id);
+  expect(state.reviewers[0].errorPaths).toBeUndefined();
+  expect(state.errorPaths).toBeUndefined();
 });

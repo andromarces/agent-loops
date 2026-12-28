@@ -6,6 +6,7 @@ import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
 import { parseBatchArgs, prepareBatch } from "../../src/batch/args.mjs";
 import { newBatchId } from "../../src/batch/loop-records.mjs";
+import { utf8Bytes } from "../../src/lib/limits.mjs";
 import { resumeBatch } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
@@ -632,6 +633,12 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
   }
 });
 
+async function childTask(call) {
+  const fileIndex = call.args.indexOf("--task-file");
+  if (fileIndex !== -1) return await readFile(call.args[fileIndex + 1], "utf8");
+  return call.args[call.args.indexOf("--task") + 1];
+}
+
 async function preparedFromItems(repo, items, id = newBatchId()) {
   const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
   const file = join(dir, "items.json");
@@ -695,10 +702,20 @@ test("a rendered task over the limit fails the loop and keeps its work tree", as
 test("batch item task and text at 65,536 bytes start a child through a real start", async () => {
   const repo = await batchRepo();
   const taskText = "a".repeat(65_536);
-  const prepared = await preparedFromItems(repo, [
-    { kind: "issue", number: 1, task: taskText },
-    { kind: "task", id: "t1", text: "b".repeat(65_536), task: "Short override." },
-  ]);
+  const id = newBatchId();
+  const branch = `batch/${id}/task-t1`;
+  const delivery = `Commit the change on branch ${branch}, push it with \`git push -u origin ${branch}\`, and open one pull request against the base branch whose body states the task and holds no closing keyword.`;
+  const itemText = "b".repeat(65_536 - utf8Bytes(`\n\n${delivery}`));
+  const expectedTextTask = `${itemText}\n\n${delivery}`;
+  expect(Buffer.byteLength(expectedTextTask, "utf8")).toBe(65_536);
+  const prepared = await preparedFromItems(
+    repo,
+    [
+      { kind: "issue", number: 1, task: taskText },
+      { kind: "task", id: "t1", text: itemText },
+    ],
+    id,
+  );
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const child = childDouble();
   try {
@@ -720,15 +737,43 @@ test("batch item task and text at 65,536 bytes start a child through a real star
     });
     expect(exitCode).toBe(0);
     expect(child.calls).toHaveLength(2);
-    expect(
-      child.calls.some((call) => call.args[call.args.indexOf("--task") + 1] === taskText),
-    ).toBe(true);
-    expect(
-      child.calls.some((call) => call.args[call.args.indexOf("--task") + 1] === "Short override."),
-    ).toBe(true);
+    const tasks = await Promise.all(child.calls.map(childTask));
+    expect(tasks).toContain(taskText);
+    expect(tasks).toContain(expectedTextTask);
+    for (const call of child.calls) {
+      const filePath = call.args[call.args.indexOf("--task-file") + 1];
+      expect(filePath.startsWith(join(runsRoot, "batches", id, "tasks"))).toBe(true);
+    }
   } finally {
     await cleanupRepo(repo);
   }
+});
+
+// Usefulness: acceptance (ADR 0391) — batch item text at 65,536 bytes parses at intake.
+test("batch item text at 65,536 bytes parses at intake", async () => {
+  const repo = await batchRepo();
+  const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
+  const file = join(dir, "items.json");
+  await writeFile(file, JSON.stringify([{ kind: "task", id: "t1", text: "b".repeat(65_536) }]));
+  const options = parseBatchArgs([
+    "--repo",
+    repo.main,
+    "--base",
+    repo.base,
+    "--items-file",
+    file,
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "1",
+    "--max-steps",
+    "10",
+  ]);
+  expect(options.items[0].text).toHaveLength(65_536);
 });
 
 // Usefulness: acceptance (ADR 0391) — batch item task and text over the limit refuse at intake.
@@ -791,7 +836,9 @@ test("rendered task limit boundary accepts 65,536 bytes and refuses 65,537 bytes
     });
     expect(exitCode).toBe(0);
     expect(child.calls).toHaveLength(1);
-    expect(child.calls[0].args[child.calls[0].args.indexOf("--task") + 1]).toHaveLength(65_536);
+    const task = await childTask(child.calls[0]);
+    expect(task).toHaveLength(65_536);
+    expect(child.calls[0].args).toContain("--task-file");
   } finally {
     await cleanupRepo(repo);
   }
@@ -816,6 +863,49 @@ test("rendered task limit boundary accepts 65,536 bytes and refuses 65,537 bytes
     expect(exitCode).toBe(1);
     expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "task-too-large" });
     expect(childOver.calls).toHaveLength(0);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a failed task file write fails only that loop.
+test("a failed task file write fails the loop through the launch failure path", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "t".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async ({ branch }) => {
+          const tasksDir = join(runsRoot, "batches", prepared.id, "tasks");
+          await mkdir(join(runsRoot, "batches", prepared.id), { recursive: true });
+          await writeFile(tasksDir, "blocker");
+          const path = join(prepared.workTreeRoot, `${prepared.id}-blocked`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(1);
+    expect(summary.loops[0].status).toBe("failed");
+    expect(summary.loops[0].reason).toContain("task-file-failed");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("failed");
+    expect(stored.reason).toContain("task-file-failed");
+    expect(stored.workTree).not.toBeNull();
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await cleanupRepo(repo);
   }

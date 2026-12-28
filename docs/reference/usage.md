@@ -290,7 +290,7 @@ When `--transcript <file>` is specified, a JSON transcript is written upon proce
 
 The transcript records each validated orchestrator action, each child result, and one `invocation` event per CLI call, all with timestamps, plus the final exit code and error. It does not record raw orchestrator responses. Its `exitCode` is the process exit code, so a reader that treats `0` as success must also accept `4` for a recorded finish (#279). A transcript inside the Git work tree is also written once before the first turn.
 
-- A standalone `--transcript` has no removal command. Its excerpt files sit in the sibling `.excerpts` directory, which the user deletes with it.
+- A `--transcript` outside the work tree has no removal command. Its excerpt files sit in a sibling `.excerpts` directory, which the user deletes with it. A transcript inside the work tree uses a private directory under `stateRoot()`, which the run removes.
 
 A headless run also writes a transcript outside the work tree before and after each worker turn (ADR 0370). It writes again after a pull request declaration of that turn. A failed write only warns.
 

@@ -28,6 +28,7 @@ async function runHeadless(flags, { stdin } = {}) {
   created.push(transcriptDir);
   const transcript = join(transcriptDir, "transcript.json");
   const errors = [];
+  const prompts = [];
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation((message) => errors.push(String(message)));
   const origExitCode = process.exitCode;
@@ -37,8 +38,9 @@ async function runHeadless(flags, { stdin } = {}) {
       [...BASE, ...flags, "--cwd", repo, "--transcript", transcript],
       {
         codex: {
-          async run() {
+          async run(_state, prompt) {
             calls += 1;
+            prompts.push(prompt);
             return JSON.stringify({ action: "abort", reason: "done" });
           },
         },
@@ -52,7 +54,7 @@ async function runHeadless(flags, { stdin } = {}) {
       (text) => JSON.parse(text).task,
       () => null,
     );
-    return { task: recorded, calls, errors: errors.join("\n"), exitCode };
+    return { task: recorded, calls, errors: errors.join("\n"), exitCode, prompts };
   } finally {
     process.exitCode = origExitCode;
   }
@@ -175,6 +177,7 @@ test("--task at the limit starts normally", async () => {
   const run = await runHeadless(["--task", task]);
   expect(run.calls).toBeGreaterThan(0);
   expect(run.task).toBe(task);
+  expect(run.prompts[0]).toContain(task);
 });
 
 // Usefulness: acceptance (ADR 0391) — task-file and stdin inputs refuse over the limit and pass at it.
@@ -186,6 +189,7 @@ test("--task-file and stdin refuse 65,537 bytes and start at 65,536 bytes", asyn
   const atFile = await runHeadless(["--task-file", await taskFile("c".repeat(65_536))]);
   expect(atFile.calls).toBeGreaterThan(0);
   expect(atFile.task).toBe("c".repeat(65_536));
+  expect(atFile.prompts[0]).toContain("c".repeat(65_536));
   const overStdin = await runHeadless(["--task-file", "-"], {
     stdin: async () => "d".repeat(65_537),
   });
@@ -196,6 +200,7 @@ test("--task-file and stdin refuse 65,537 bytes and start at 65,536 bytes", asyn
   });
   expect(atStdin.calls).toBeGreaterThan(0);
   expect(atStdin.task).toBe("e".repeat(65_536));
+  expect(atStdin.prompts[0]).toContain("e".repeat(65_536));
 });
 
 async function runWithWorkerNote(note) {
@@ -209,20 +214,29 @@ async function runWithWorkerNote(note) {
   vi.spyOn(console, "error").mockImplementation((message) => errors.push(String(message)));
   const origExitCode = process.exitCode;
   let calls = 0;
+  const workerPrompts = [];
   const agents = {
     codex: {
       async run() {
         calls += 1;
-        return JSON.stringify({ action: "abort", reason: "done" });
+        return calls === 1
+          ? JSON.stringify({ action: "run_worker", prompt: "work" })
+          : JSON.stringify({ action: "abort", reason: "done" });
       },
     },
-    claude: { run: async () => "worker" },
+    claude: {
+      async run(_state, prompt) {
+        workerPrompts.push(prompt);
+        return "worker";
+      },
+    },
     agy: { run: async () => "reviewer" },
   };
   try {
     await main([...BASE, "--task", "t", "--cwd", repo, "--transcript", transcript], agents);
     calls = 0;
     errors.length = 0;
+    workerPrompts.length = 0;
     await main(
       [
         ...BASE,
@@ -239,7 +253,7 @@ async function runWithWorkerNote(note) {
       ],
       agents,
     );
-    return { calls, errors: errors.join("\n"), exitCode: process.exitCode };
+    return { calls, errors: errors.join("\n"), exitCode: process.exitCode, workerPrompts };
   } finally {
     process.exitCode = origExitCode;
   }
@@ -251,6 +265,9 @@ test("--worker-note refuses over the limit and continues at the limit", async ()
   expect(over.calls).toBe(0);
   expect(over.errors).toContain("--worker-note");
   expect(over.errors).toContain("65537");
-  const at = await runWithWorkerNote("m".repeat(65_536));
+  const note = "m".repeat(65_536);
+  const at = await runWithWorkerNote(note);
   expect(at.calls).toBeGreaterThan(0);
+  expect(at.workerPrompts).toHaveLength(1);
+  expect(at.workerPrompts[0]).toContain(note);
 });

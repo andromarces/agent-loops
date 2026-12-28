@@ -1288,36 +1288,44 @@ test("a fatal run without a test command prints no test report", async () => {
 
 // Usefulness: acceptance (ADR 0391) — a cut mutation message keeps full paths in the transcript.
 test("a mutation over 20 paths keeps full paths in the headless transcript", async () => {
-  await withContinueRepo(async (repo, transcriptPath) => {
-    gitDouble.answer = untrackedFilesGit;
-    const agents = {
-      codex: {
-        async run() {
-          return JSON.stringify({ action: "run_reviewer", prompt: "review" });
+  const secret = "T".repeat(40);
+  process.env.AGENT_LOOP_TEST_SECRET_VALUE = secret;
+  try {
+    await withContinueRepo(async (repo, transcriptPath) => {
+      gitDouble.answer = untrackedFilesGit;
+      const agents = {
+        codex: {
+          async run() {
+            return JSON.stringify({ action: "run_reviewer", prompt: "review" });
+          },
         },
-      },
-      claude: {
-        async run() {
-          return "worker ok";
+        claude: {
+          async run() {
+            return "worker ok";
+          },
         },
-      },
-      agy: {
-        async run(_state, _prompt, options) {
-          for (let index = 0; index < 21; index += 1) {
-            await writeFile(join(options.cwd, `m${String(index).padStart(2, "0")}.txt`), "x\n");
-          }
-          return "reviewer ok";
+        agy: {
+          async run(_state, _prompt, options) {
+            for (let index = 0; index < 20; index += 1) {
+              await writeFile(join(options.cwd, `m${String(index).padStart(2, "0")}.txt`), "x\n");
+            }
+            await writeFile(join(options.cwd, `m20-${secret}.txt`), "x\n");
+            return "reviewer ok";
+          },
         },
-      },
-    };
-    await main([...BASE, "--cwd", repo, "--transcript", transcriptPath], agents);
-    expect(process.exitCode).toBe(1);
-    const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
-    expect(transcript.error).toContain("21 paths total");
-    expect(transcript.error).not.toContain("m20.txt");
-    expect(transcript.errorPaths).toHaveLength(21);
-    expect(transcript.errorPaths).toContain("m20.txt");
-  });
+      };
+      await main([...BASE, "--cwd", repo, "--transcript", transcriptPath], agents);
+      expect(process.exitCode).toBe(1);
+      const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
+      expect(transcript.error).toContain("21 paths total");
+      expect(transcript.error).not.toContain("m20-");
+      expect(transcript.errorPaths).toHaveLength(21);
+      expect(transcript.errorPaths.at(-1)).toBe("m20-[redacted:AGENT_LOOP_TEST_SECRET_VALUE].txt");
+      expect(JSON.stringify(transcript)).not.toContain(secret);
+    });
+  } finally {
+    delete process.env.AGENT_LOOP_TEST_SECRET_VALUE;
+  }
 });
 
 // Usefulness: acceptance (ADR 0391) — a short mutation list leaves the transcript without errorPaths.

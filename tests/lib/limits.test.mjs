@@ -7,6 +7,7 @@ import {
   capLocalFileChanges,
   capLocalFiles,
   isPrioritySharedGitItem,
+  limitCheckpointReport,
   limitChildRaw,
   limitChildReport,
   operatorSizeRefusal,
@@ -18,7 +19,7 @@ import {
 } from "../../src/lib/limits.mjs";
 import { escapeLineSeparators } from "../../src/prompts/escape.mjs";
 import { checkpointBlock } from "../../src/prompts/rules.mjs";
-import { MutationError } from "../../src/lib/snapshot.mjs";
+import { MutationError, mutationPathsForRecord } from "../../src/lib/snapshot.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 const roots = [];
@@ -367,20 +368,37 @@ test("rendered report and checkpoint count escaped line separators at the limit"
   expect(JSON.parse(fileText).why.endsWith("\u2028")).toBe(true);
   expect(saved.excerpt.bytes).toBe(utf8Bytes(fileText));
 
-  const checkpoint = {
-    conclusion: "c",
-    blockers: `${"b".repeat(3000)}\u2028`,
-    deferred: "d",
-  };
-  checkpointBlock({ lastReport: checkpoint, stepsUsed: 1, maxSteps: 5, workTree: null });
-  const renderedBlock = checkpointBlock({
-    lastReport: checkpoint,
+  const smallCheckpoint = {
+    lastReport: { conclusion: "c", blockers: "b\u2028", deferred: null },
     stepsUsed: 1,
     maxSteps: 5,
     workTree: null,
+  };
+  const renderedBlock = checkpointBlock(smallCheckpoint);
+  expect(renderedBlock).toBe(`Context checkpoint, supplied by the runtime:
+The previous session reached its context limit.
+Its last report, step counts, and work tree state are below.
+Continue the task in this new session.
+{"lastReport":{"conclusion":"c","blockers":"b\u2028","deferred":null},"stepsUsed":1,"maxSteps":5,"workTree":null}
+
+`);
+
+  const checkpointBase = { conclusion: "c", blockers: "", deferred: null };
+  const checkpointOverhead = utf8Bytes(JSON.stringify(checkpointBase));
+  const checkpointPad = "b".repeat(MAX_CHILD_BYTES - checkpointOverhead - utf8Bytes("\u2028"));
+  const checkpointReport = { ...checkpointBase, blockers: `${checkpointPad}\u2028` };
+  expect(utf8Bytes(JSON.stringify(checkpointReport))).toBe(MAX_CHILD_BYTES);
+  expect(utf8Bytes(escapeLineSeparators(JSON.stringify(checkpointReport)))).toBeGreaterThan(
+    MAX_CHILD_BYTES,
+  );
+  const limitedCheckpoint = await limitCheckpointReport({
+    report: checkpointReport,
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
   });
-  expect(renderedBlock).toContain("\\u2028");
-  expect(renderedBlock).not.toContain("\u2028");
+  expect(limitedCheckpoint.excerpt.path).toBeTruthy();
+  expect(
+    utf8Bytes(escapeLineSeparators(JSON.stringify(limitedCheckpoint.report))),
+  ).toBeLessThanOrEqual(MAX_CHILD_BYTES);
 });
 
 // Usefulness: acceptance (ADR 0391) — a text full of separators is excerpted safely.
@@ -448,4 +466,20 @@ test("excerpt file refuses a link or non-directory excerpt directory", async () 
     text: "b",
   });
   expect(linkResult).toBeNull();
+});
+
+// Usefulness: acceptance (ADR 0391) — mutation paths are redacted and never deduplicated.
+test("mutation path records redact each path and keep one entry per raw path", () => {
+  const paths = [
+    ...Array.from({ length: 20 }, (_, index) => `f${index}.txt`),
+    "https://raw.githubusercontent.com/a/b?token=one",
+    "https://raw.githubusercontent.com/a/b?token=two",
+  ];
+  const redacted = mutationPathsForRecord(new MutationError("reviewer", paths));
+  expect(redacted).toHaveLength(22);
+  expect(redacted.slice(-2)).toEqual([
+    "https://raw.githubusercontent.com/a/b?token=[redacted:token]",
+    "https://raw.githubusercontent.com/a/b?token=[redacted:token]",
+  ]);
+  expect(mutationPathsForRecord(new MutationError("reviewer", ["a.txt"]))).toBeNull();
 });

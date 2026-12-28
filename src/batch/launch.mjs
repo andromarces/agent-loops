@@ -24,8 +24,16 @@ import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-ti
 import { loopReportFromRead, setupFailureReport } from "./report.mjs";
 import { readTranscript, transcriptAbortFromData, transcriptExitFromData } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
-import { acquireClaim, batchPaths, readClaim, readLoop, releaseOwnClaim } from "./store.mjs";
 import {
+  acquireClaim,
+  batchPaths,
+  readClaim,
+  readLoop,
+  releaseOwnClaim,
+  writeBatchTaskFile,
+} from "./store.mjs";
+import {
+  TASK_ARGUMENT_FILE_BYTES,
   childArguments,
   childPr,
   compareHeadFallback,
@@ -1063,6 +1071,19 @@ export function createLoopLauncher({
     const fallbackReviewerUsed = resume.reviewer !== undefined || loop.fallbackUsed === true;
     const fallbackWorker = loop.fallbackWorkerUsed === true || isFallbackWorkerModel(workerModel);
     const fallbackUsable = usableWorkerFallback() !== null;
+    let taskFile = null;
+    if (typeof loop.task === "string" && utf8Bytes(loop.task) > TASK_ARGUMENT_FILE_BYTES) {
+      taskFile = paths.taskFile(batchId, issue);
+      try {
+        await writeBatchTaskFile(taskFile, loop.task);
+      } catch (err) {
+        const text = err?.message ?? String(err);
+        await writeFormer({ status: "failed", reason: `task-file-failed: ${text}` });
+        if (loops.get(issue)?.status === "stopped") return false;
+        logError(`issue ${issue}: failed (task-file-failed: ${text})`);
+        return false;
+      }
+    }
     const args = childArguments({
       prepared,
       loop,
@@ -1074,6 +1095,7 @@ export function createLoopLauncher({
       workerModel,
       reviewerSelection: selectedReviewer,
       fallbackWorkerModelUsable: fallbackUsable,
+      taskFile,
     });
     let reportOpen = true;
     const onChildMessage = (message) => {

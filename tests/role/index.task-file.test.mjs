@@ -202,15 +202,54 @@ test("role --task and --task-file refuse over 65,536 bytes and init at it", asyn
   );
   expect(multibyte.exitCode).toBe(1);
   expect(multibyte.payload.error).toContain("65538");
+  const inlineWorker = recordingAdapter([]);
   const atInline = await executeRoleCommand(
     withRepo(dispatchArgv([...INIT_WITHOUT_TASK, "--task", "b".repeat(65_536)]), repo),
     {
-      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      agents: { fake1: inlineWorker, fake2: recordingAdapter([]) },
       stdin: async () => "continue working",
     },
   );
   expect(atInline.exitCode).toBe(0);
-  expect((await readRepoState(repo)).task).toBe("b".repeat(65_536));
+  const inlineState = await readRepoState(repo);
+  expect(inlineState.task).toBe("b".repeat(65_536));
+  expect(inlineWorker.recorded[0].prompt).toContain("b".repeat(65_536));
+
+  const fileRepo = await newRunRepo();
+  const fileText = "f".repeat(65_536);
+  const fileWorker = recordingAdapter([]);
+  const atFile = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", await roleTaskFile(fileText)]),
+      fileRepo,
+    ),
+    {
+      agents: { fake1: fileWorker, fake2: recordingAdapter([]) },
+      stdin: async () => "continue working",
+    },
+  );
+  expect(atFile.exitCode).toBe(0);
+  expect((await readRepoState(fileRepo)).task).toBe(fileText);
+  expect(fileWorker.recorded[0].prompt).toContain(fileText);
+
+  const stdinRepo = await newRunRepo();
+  const stdinText = "s".repeat(65_536);
+  const promptPath = join(await createInputDir(), "role-stdin-prompt.md");
+  await writeFile(promptPath, "Do the work.");
+  const stdinWorker = recordingAdapter([]);
+  const atStdin = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", "-", "--prompt-file", promptPath]),
+      stdinRepo,
+    ),
+    {
+      agents: { fake1: stdinWorker, fake2: recordingAdapter([]) },
+      stdin: async () => stdinText,
+    },
+  );
+  expect(atStdin.exitCode).toBe(0);
+  expect((await readRepoState(stdinRepo)).task).toBe(stdinText);
+  expect(stdinWorker.recorded[0].prompt).toContain(stdinText);
 });
 
 async function roleTaskFile(content) {
