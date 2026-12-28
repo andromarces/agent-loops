@@ -79,15 +79,15 @@ Subcommands:
                                 lock of one issue or pull request body, and see agent-loop
                                 body-lock --help. Requires --repo <owner>/<repo>,
                                 case-insensitive, and --number <n>, with --wait <seconds> (env
-                                AGENT_LOOP_BODY_LOCK_WAIT, default 300), and no attempt starts at
-                                or after the bound. The command never runs after a timeout.
-                                The read form --read <file> writes the body, and the replace
-                                form --replace <first file> <edited file> checks, prints,
-                                writes, and reads back. Append mode reads, appends, writes,
-                                and re-reads using repeatable --append <line> or --append-file
-                                <path>, which is the safe input for a line with shell characters.
-                                Quoted argument runs in the shell, two or more after -- run
-                                without a shell, and exits are command code, 75, 64, 1, 130, or 143.
+                                AGENT_LOOP_BODY_LOCK_WAIT, default 300), and no attempt starts
+                                at or after the bound. The command never runs after a timeout,
+                                and exits are command code, 75, 64, 1, 130, or 143. The read form
+                                --read <file> writes the body, and the replace form --replace
+                                <first file> <edited file> checks, prints, writes, and reads
+                                back. Append mode reads, appends, writes, and re-reads using
+                                repeatable --append <line> or --append-file <path>, which is the
+                                safe input for a line with shell characters. A quoted argument
+                                runs in the shell, and two or more after -- run without a shell.
   agent-loop body-diff          Compare two files as latin1 bytes with line endings included. It
                                 prints each changed line as a - or + JSON-quoted line, with \\r
                                 visible. It exits 0 only for equal files, 64 on a wrong argument

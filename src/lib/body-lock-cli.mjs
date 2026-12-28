@@ -40,7 +40,7 @@ writes it with --body-file, re-reads it, and verifies the result. When every
 non-empty row is already present it writes nothing. A failed, empty, or
 unparseable first read writes nothing. A failed or empty re-read restores nothing
 and writes nothing more. A valid re-read restores only the missing lines and
-reports each one. A cancel at any phase, including the body-file preparation, exits 130 or 143,
+reports each one. A cancel at any phase, including the body-file preparation, exits 130,
 starts no further call, and reports no success; the write that already ran can
 stay. The append form takes no command after --.
 
@@ -62,16 +62,18 @@ Use the replace form to write an edited body under the lock. Read both files bef
 the lock, and refuse two paths to one file with equal device and inode when both
 inodes are nonzero. A bad path, invalid UTF-8, an empty first file, or an empty or
 whitespace-only edited file exits 64. The command reads the live body and exits 1 without writing
-when it differs from <first file>. It writes nothing and exits 0 only when the live body
+when it differs from <first file>. It writes nothing and exits 0 when the live body
 and <edited file> both equal <first file>. It prints the changed lines in body-diff
 format, writes with --body-file, and reads back.
 
 A failed diff print writes nothing and exits 1. A read-back equal to the edited body
-exits 0. A failed, empty, or unparseable read-back exits 1 and restores nothing. A valid
-different read-back exits 1 and writes nothing when it equals the first body. It writes the first body back only when CRLF
-and final line breaks normalize equal. That write is not read again, so read the body
-again. A failed restore write is reported and never claims a restore. Otherwise it
-restores nothing and tells you to read the body again.
+exits 0. A failed, empty, or unparseable read-back exits 1 and restores nothing.
+
+A valid different read-back exits 1 and writes nothing when it equals the first body. It
+writes the first body back only when CRLF and final line breaks normalize equal. That
+write is not read again, so read the body again. A failed restore write is reported and
+never claims a restore. Otherwise it restores nothing and tells you to read the body
+again.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -781,7 +783,9 @@ export async function readSharedBodyToFile({
 /**
  * Replaces a body under the lock by reading live, checking the first body, printing diff, writing, and reading back.
  * It writes nothing and exits 1 when the live body differs.
- * It exits 0 only when the live body and edited body both equal the first body.
+ * It exits 0 after a write whose read-back equals the edited body.
+ * It exits 0 without writing when the live body and edited body both equal the first body.
+ *
  * A failed, empty, or unparseable read-back exits 1, restores nothing, and no log line holds body text.
  * A valid different read-back exits 1 and writes nothing when it equals the first body.
  * When CRLF and final line breaks normalize equal, it writes the first body back, and otherwise it restores nothing.

@@ -51,7 +51,8 @@ The CLI can perform the whole edit under the lock for existing body text, not on
    The append and command forms keep their present behavior.
 2. **Parser refusals.** An empty path, a missing second replace path, and a replace path that names a body-lock option exit 64.
    The replace form compares `stat` with `bigint: true` on `dev` and `ino`.
-   Two paths to one file with equal `dev` and `ino` exit 64 before the lock and before a `gh` call when both `ino` values are nonzero.
+   Two paths to one file with equal `dev` and `ino` exit 64 before the lock and before a `gh` call.
+   That refusal applies when both `ino` values are nonzero.
    With either ino 0, the replace form refuses nothing.
    `--append --read` and `--append --replace` are refused by the option-name check.
 3. **Read form.** The read form takes the same lock and reads the body as JSON with the existing read.

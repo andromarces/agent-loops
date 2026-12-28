@@ -305,7 +305,7 @@ export function bodyLockRule(options) {
     "  - The read form writes the live body to <file>. Keep the first read file unchanged, and edit a copy outside the repository.",
     ...commandLines("Read", forms.read),
     "  - Change only the target lines in the edited file.",
-    "  - The replace form checks the live body against the first read, prints changed lines, writes, and reads back. `--replace` refuses when the live body differs from the first file. It exits 1 without writing. It exits 0 without writing only when the live body and the edited file both equal the first file.",
+    "  - The replace form checks the live body against the first read, prints changed lines, writes, and reads back. `--replace` refuses when the live body differs from the first file. It exits 1 without writing. It exits 0 without writing when the live body and the edited file both equal the first file. A read-back equal to the edited body exits 0.",
     ...commandLines("Replace", forms.replace),
     "  - Check the printed lines after the command. When a line outside the target changed, read the body again and correct it with a new replace call.",
     "  - A nonzero exit leaves the edit unconfirmed.",
