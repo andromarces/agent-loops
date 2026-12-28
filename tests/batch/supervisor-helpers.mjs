@@ -47,7 +47,7 @@ export function fakeGh({
   repositoryIdentity = { nameWithOwner: "o/r", defaultBranch: "main" },
 } = {}) {
   return async (args) => {
-    if (args[0] === "api" && args.includes(".permissions.push")) {
+    if (args[0] === "api" && args.some((arg) => arg.startsWith(".permissions.push"))) {
       return { status: 0, stdout: "true\n", stderr: "" };
     }
     if (

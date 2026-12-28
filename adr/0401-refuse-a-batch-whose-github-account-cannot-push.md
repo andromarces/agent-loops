@@ -14,14 +14,16 @@ accepted
 
 ## Decision
 
-1. **One read per command.** `batch start` and `batch resume` read `permissions.push` once, with `gh api repos/<owner>/<name> --jq .permissions.push`. The host and the name come from the `origin` remote, and the read goes to that host.
-2. **Before any write.** On start, the read runs before the ADR reservation fetch, a claim, a work tree, and a child. On resume, it runs before the supervisor lease.
+1. **One read per command.** `batch start` and `batch resume` read `permissions.push` at most once, with `gh api repos/<owner>/<name> --jq '.permissions.push | tojson'`. The host and the name come from the `origin` remote, and the read goes to that host. `tojson` keeps the type, so the string `"false"` does not print as the Boolean.
+2. **Before any write.** On start, the check runs before the ADR reservation fetch, a claim, a work tree, and a child. On resume, it runs before the supervisor lease and any cleanup.
 3. **Only `false` refuses.** The command exits 2 and names the repository and the missing push permission. A refused resume leaves the stored batch unchanged.
 4. **A failed read continues.** A spawn error, a nonzero exit, a timeout, empty output, and a non-boolean value each log one warning. Neither message repeats `gh` output, because that output can hold a token or an account name.
-5. **A review-only item needs no check.** It runs no worker turn, so it pushes nothing and edits no issue. A command skips the read when every item that it can check is `review-only`.
-6. **A resume checks only open work.** A resume with no loop to launch reads nothing. A succeeded loop with pending cleanup launches no child. Otherwise, each other open loop counts, because the loop that launches is not always known at the check.
-7. **No GitHub origin, no read.** A missing origin, or a URL that names no `host/owner/name`, reads nothing and logs no warning.
-8. **A cancel stays a cancel.** A canceled read ends the command with exit 130 and writes nothing.
+5. **A review-only item needs no check.** It runs no worker turn, so it pushes nothing and edits no issue. A command skips the check when every item that it can check is `review-only`.
+6. **A resume checks each loop that can still launch.** A succeeded loop launches no child. A loop with a recorded `abandon` or `skip` answer ends with no child. Each other open loop counts, including a loop with an unanswered decision, a held resume lock, or a pending stop.
+7. **GitHub hosts.** `github.com` and `*.ghe.com` are GitHub. Any other host is read only when `gh auth status --hostname <host> --no-refresh` reports an account for it. The command reads a Boolean only, never a token or an account name. An unconfirmed host gets no permission read and no warning.
+8. **No repository, no read.** A missing origin, or a URL that names no `host/owner/name`, reads nothing and logs no warning. A failed or timed-out origin lookup keeps that result.
+9. **One time limit.** The batch read limit covers the origin lookup, `ssh -G` included, and every `gh` call of the check. A timed-out `ssh -G` keeps the literal host, as before. A permission read with no time left counts as a failed read.
+10. **A cancel stays a cancel.** A cancel during the check ends the command with exit 130. A start writes nothing. A resume stores `interrupted`, as an interrupt before the check does, by [ADR 0106](0106-foreground-batch-scheduling.md) decision 9.
 
 ## Acceptance checks
 
@@ -31,11 +33,13 @@ accepted
 4. A resume applies the same rule before it launches a child.
 5. An origin with no GitHub repository behaves as before.
 6. A command with only `review-only` items reads nothing.
+7. A canceled resume stores `interrupted`, and a canceled start writes nothing.
 
 ## Consequences
 
 - A start or resume with a read-only account fails before any child turn costs time.
-- Each command with a work item adds one GitHub read.
+- Each command with a work item on a GitHub origin adds one GitHub read. A host other than `github.com` or `*.ghe.com` adds one `gh auth status` call.
+- An Enterprise host that `gh auth status` does not list for this user is not checked. The same is true with `gh` older than 2.103.0, which rejects `--no-refresh`.
 - A permission can change after the read, so a later push can still fail.
 - `gh api` reports the permission of the account, not the scope of its token. A token with less access still passes.
 - A resume can be refused while its only open work loop waits for an owner or a merge.
@@ -45,10 +49,14 @@ accepted
 - **Check `review-only` items too.** Rejected, because a read-only account can review.
 - **Refuse on a failed read.** Rejected, because an offline or rate-limited read would block a batch that can push.
 - **Check again before each child.** Rejected, because one read covers the observed failure.
+- **Read every parsed host.** Rejected, because a GitLab origin would receive a GitHub permission request.
+- **Ask `gh auth status` without `--no-refresh`.** Rejected, because a canceled token refresh can lose the credential.
+- **Skip a loop with a pending stop.** Rejected, because a stop that fails to apply leaves the loop to launch.
 
 ## Links
 
 - Issue: [#2753](https://github.com/andromarces/agent-loops/issues/2753)
 - Pull request: [#2765](https://github.com/andromarces/agent-loops/pull/2765)
 - Code: [`src/batch/supervisor.mjs`](../src/batch/supervisor.mjs), [`src/batch/adr-numbers.mjs`](../src/batch/adr-numbers.mjs)
+- [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - Reference: [`docs/reference/batch.md`](../docs/reference/batch.md)

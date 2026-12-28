@@ -60,8 +60,8 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    from a fork is fetched through `refs/pull/<n>/head` and counted too. Its assignment rule is
    replaced by [ADR 0294](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md):
    it advances to the next number above the highest and steps over each `--skip-adr` number, in
-   launch order, one number for each such item. A pull request item and a `review-only` item get none, and a batch with no such
-   item reads nothing. The fetch writes only `refs/remotes/origin/*`: it disables the
+   launch order, one number for each such item. A pull request item and a `review-only` item get none, and for a batch with no such
+   item the reservation reads nothing. The fetch writes only `refs/remotes/origin/*`: it disables the
    configured refspec mappings, does not recurse into submodules, and leaves `FETCH_HEAD`
    unchanged. The existing batch base
    guard still refuses a repository with no `refs/remotes/origin/<base>`, so the reservation

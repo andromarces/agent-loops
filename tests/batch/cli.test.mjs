@@ -77,7 +77,7 @@ vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
     runGh: async (args, cwd, options) => {
       ghApi.calls.push(args);
       if (ghApi.fail) return { status: 1, stdout: "", stderr: "gh blocked in test" };
-      if (pushRead.denied && args.includes(".permissions.push")) {
+      if (pushRead.denied && args.some((arg) => arg.startsWith(".permissions.push"))) {
         return { status: 0, stdout: "false\n", stderr: "" };
       }
       if (slugRead.fail && args[0] === "repo" && args[1] === "view") {
