@@ -68,6 +68,20 @@ class NeedsOwner extends Error {
   }
 }
 
+/** The error and errorPaths fields for an error, or null values for none. */
+function errorFields(err = null) {
+  const paths =
+    err === null
+      ? null
+      : Array.isArray(err.errorPaths)
+        ? err.errorPaths
+        : mutationPathsForRecord(err);
+  return {
+    error: err === null ? null : errorText(err),
+    errorPaths: paths ?? undefined,
+  };
+}
+
 function initialState(prepared) {
   return {
     id: prepared.id,
@@ -100,13 +114,13 @@ function initialState(prepared) {
       model: reviewer.model,
       effort: reviewer.effort,
       status: "pending",
-      error: null,
+      ...errorFields(),
       findings: [],
       auditedRevision: null,
       clean: null,
     })),
     existingIssues: null,
-    consolidation: { status: "pending", error: null, findings: [] },
+    consolidation: { status: "pending", ...errorFields(), findings: [] },
     pendingCreate: null,
     created: [],
     issues: null,
@@ -125,6 +139,7 @@ function withoutSources(entry) {
 function discardSavedFindings(state) {
   return {
     ...state,
+    errorPaths: errorFields().errorPaths,
     approvedPartial: false,
     approvedRevision: null,
     approvedFailed: [],
@@ -134,7 +149,7 @@ function discardSavedFindings(state) {
         ? {
             ...reviewer,
             status: "pending",
-            error: null,
+            ...errorFields(),
             findings: [],
             auditedRevision: null,
             clean: null,
@@ -147,7 +162,7 @@ function discardSavedFindings(state) {
       state.pendingCreate === null || state.pendingCreate === undefined
         ? state.pendingCreate
         : withoutSources(state.pendingCreate),
-    consolidation: { status: "pending", error: null, findings: [] },
+    consolidation: { status: "pending", ...errorFields(), findings: [] },
   };
 }
 
@@ -442,6 +457,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
       status: "paused",
       pauseReason: "audit-locked",
       reason: "another command owns the audit",
+      errorPaths: errorFields().errorPaths,
     };
     return { exitCode: 1, summary: auditSummary(paused) };
   }
@@ -567,11 +583,13 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
       if (reviewer.status === "succeeded") continue;
       if (approvalMatches(state) && reviewer.status === "failed") continue;
       if (signal?.aborted) throw Object.assign(new Error("interrupted"), { isCanceled: true });
+      const cleared = errorFields();
       state = {
-        ...withReviewer(state, reviewer.index, { status: "running", error: null }),
+        ...withReviewer(state, reviewer.index, { status: "running", ...cleared }),
         status: "running",
         pauseReason: null,
         reason: null,
+        errorPaths: cleared.errorPaths,
       };
       await writeState(runsRoot, state);
       const sandboxMode = reviewerSandboxMode(reviewer.kind, state.settings.reviewerSandbox);
@@ -612,7 +630,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         }
         state = withReviewer(state, reviewer.index, {
           status: "succeeded",
-          error: null,
+          ...errorFields(),
           findings,
           auditedRevision: state.revision,
           clean: true,
@@ -622,18 +640,17 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         );
       } catch (err) {
         if (err?.isCanceled || signal?.aborted) throw err;
-        const errorPaths = mutationPathsForRecord(err);
+        const fields = errorFields(err);
         state = withReviewer(state, reviewer.index, {
           status: "failed",
-          error: errorText(err),
-          ...(errorPaths === null ? {} : { errorPaths }),
+          ...fields,
           auditedRevision: null,
           clean: null,
         });
         await writeState(runsRoot, state);
         if (err?.needsOwner) throw err;
         if (err?.name === "MutationError") {
-          throw new NeedsOwner("work-tree-changed", errorText(err), errorPaths);
+          throw new NeedsOwner("work-tree-changed", fields.error, fields.errorPaths ?? null);
         }
         if (isFatalTurnError(err)) {
           throw new Pause("snapshot-failed", errorText(err));
@@ -658,6 +675,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         status: "paused",
         pauseReason: "audit-failed",
         reason: `the audit did not succeed for: ${names}`,
+        errorPaths: errorFields().errorPaths,
       };
       await writeState(runsRoot, state);
       progress(`audit ${state.id}: paused (${state.pauseReason})`);
@@ -676,12 +694,14 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     }
 
     if (state.consolidation.status !== "succeeded") {
+      const cleared = errorFields();
       const running = {
         ...state,
         status: "running",
         pauseReason: null,
         reason: null,
-        consolidation: { ...state.consolidation, status: "running", error: null },
+        errorPaths: cleared.errorPaths,
+        consolidation: { ...state.consolidation, status: "running", ...cleared },
       };
       const runningChanged =
         state.status !== running.status ||
@@ -913,25 +933,26 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             existingIssue: mergedFinding.existingIssue,
           });
         }
+        const cleared = errorFields();
         state = {
           ...state,
-          consolidation: { status: "succeeded", error: null, findings: consolidated },
+          errorPaths: cleared.errorPaths,
+          consolidation: { status: "succeeded", ...cleared, findings: consolidated },
         };
       } catch (err) {
         if (err?.isCanceled || signal?.aborted) throw err;
         const reason = err?.pauseReason ?? "consolidation-failed";
-        const errorPaths = mutationPathsForRecord(err);
+        const fields = errorFields(err);
         state = {
           ...state,
           status: "paused",
           pauseReason: reason,
           reason: errorText(err),
-          ...(errorPaths === null ? {} : { errorPaths }),
+          errorPaths: fields.errorPaths,
           consolidation: {
             ...state.consolidation,
             status: "failed",
-            error: errorText(err),
-            ...(errorPaths === null ? {} : { errorPaths }),
+            ...fields,
           },
         };
         await writeState(runsRoot, state);
@@ -956,21 +977,20 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         reason: err?.leftover
           ? redactEnvSecrets(`interrupted by SIGINT: ${err.leftover}`)
           : "interrupted by SIGINT",
+        errorPaths: errorFields().errorPaths,
       };
       await writeState(runsRoot, interrupted);
       return { exitCode: 130, summary: auditSummary(interrupted) };
     }
     if (err?.usage) throw err;
-    const errorPaths = Array.isArray(err?.errorPaths)
-      ? err.errorPaths
-      : mutationPathsForRecord(err);
+    const fields = errorFields(err);
     if (err?.needsOwner) {
       const owner = {
         ...discardSavedFindings(state),
         status: "needs-owner",
         pauseReason: err.pauseReason ?? "work-tree-changed",
         reason: errorText(err),
-        ...(errorPaths === null ? {} : { errorPaths }),
+        errorPaths: fields.errorPaths,
       };
       await writeState(runsRoot, owner);
       return { exitCode: 1, summary: auditSummary(owner) };
@@ -980,7 +1000,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
       status: "paused",
       pauseReason: err?.pauseReason ?? "audit-failed",
       reason: errorText(err),
-      ...(errorPaths === null ? {} : { errorPaths }),
+      errorPaths: fields.errorPaths,
     };
     await writeState(runsRoot, paused);
     return { exitCode: 1, summary: auditSummary(paused) };

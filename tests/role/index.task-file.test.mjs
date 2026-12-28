@@ -232,6 +232,23 @@ test("role --task and --task-file refuse over 65,536 bytes and init at it", asyn
   expect((await readRepoState(fileRepo)).task).toBe(fileText);
   expect(fileWorker.recorded[0].prompt).toContain(fileText);
 
+  const stdinOverRepo = await newRunRepo();
+  const stdinOverPrompt = join(await createInputDir(), "role-stdin-over-prompt.md");
+  await writeFile(stdinOverPrompt, "Do the work.");
+  const overStdin = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", "-", "--prompt-file", stdinOverPrompt]),
+      stdinOverRepo,
+    ),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "o".repeat(65_537),
+    },
+  );
+  expect(overStdin.exitCode).toBe(1);
+  expect(overStdin.payload.error).toContain("--task-file");
+  expect(overStdin.payload.error).toContain("65537");
+
   const stdinRepo = await newRunRepo();
   const stdinText = "s".repeat(65_536);
   const promptPath = join(await createInputDir(), "role-stdin-prompt.md");

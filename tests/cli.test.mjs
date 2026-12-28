@@ -1357,3 +1357,64 @@ test("a short mutation list adds no errorPaths to the transcript", async () => {
     expect(transcript.error).toContain("short.txt");
   });
 });
+
+// Usefulness: acceptance (ADR 0391) — a continuation on the same transcript clears earlier errorPaths.
+test("a continuation with the same transcript does not keep earlier errorPaths", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    gitDouble.answer = untrackedFilesGit;
+    const mutating = {
+      codex: {
+        async run() {
+          return JSON.stringify({ action: "run_reviewer", prompt: "review" });
+        },
+      },
+      claude: {
+        async run() {
+          return "worker ok";
+        },
+      },
+      agy: {
+        async run(_state, _prompt, options) {
+          for (let index = 0; index < 20; index += 1) {
+            await writeFile(join(options.cwd, `p${String(index).padStart(2, "0")}.txt`), "x\n");
+          }
+          await writeFile(join(options.cwd, "p20.txt"), "x\n");
+          return "reviewer ok";
+        },
+      },
+    };
+    await main([...BASE, "--cwd", repo, "--transcript", transcriptPath], mutating);
+    expect(process.exitCode).toBe(1);
+    const first = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(first.errorPaths).toHaveLength(21);
+
+    const finishing = {
+      codex: {
+        async run() {
+          return JSON.stringify({
+            action: "finish",
+            summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+          });
+        },
+      },
+      claude: {
+        async run() {
+          return "worker ok";
+        },
+      },
+      agy: {
+        async run() {
+          return "reviewer ok";
+        },
+      },
+    };
+    await main(
+      [...BASE, "--cwd", repo, "--continue-from", transcriptPath, "--transcript", transcriptPath],
+      finishing,
+    );
+    expect(process.exitCode).toBe(0);
+    const second = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(second).not.toHaveProperty("errorPaths");
+    expect(second.error).toBeNull();
+  });
+});

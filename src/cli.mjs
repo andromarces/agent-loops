@@ -669,6 +669,7 @@ export async function main(
       transcriptData.error = errorText;
       const mutationPaths = failed ? mutationPathsForRecord(error) : null;
       if (mutationPaths !== null) transcriptData.errorPaths = mutationPaths;
+      else delete transcriptData.errorPaths;
       await writeTranscript();
       if (failed) {
         console.error(`\n${errorText}`);

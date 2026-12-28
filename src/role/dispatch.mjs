@@ -755,6 +755,7 @@ async function recordResult(
   // task issue field is the same value that the printed envelope carries.
   const storedResult = { ...result, at };
   delete storedResult.timedOut;
+  if (!Object.hasOwn(result, "errorPaths")) delete storedResult.errorPaths;
   if (taskIssueChanged) storedResult.taskIssueChanged = taskIssueChanged;
   state.lastResult = storedResult;
   recordTurn(state, roleName, result, at);
@@ -770,7 +771,9 @@ async function recordResult(
   }
   await writeState(stateFile, state);
   rememberSavedBudget(savedBudget, state);
-  onEvent({ type: "result", role: roleName, result, stepsUsed: state.stepsUsed });
+  const eventResult = { ...result };
+  if (!Object.hasOwn(result, "errorPaths")) delete eventResult.errorPaths;
+  onEvent({ type: "result", role: roleName, result: eventResult, stepsUsed: state.stepsUsed });
 }
 
 /**

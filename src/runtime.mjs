@@ -499,7 +499,7 @@ async function runLoopBody(options, excerptState) {
   let prompt = instructions;
   // True when `prompt` carries the result of a worker turn (ADR 0325).
   let promptHoldsWorkerResult = false;
-  // True when `prompt` holds the same report that the context checkpoint would repeat (ADR 0391).
+  // True when `prompt` holds the same report that the context checkpoint repeats (ADR 0391).
   let promptHoldsReport = false;
 
   while (true) {

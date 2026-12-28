@@ -816,6 +816,21 @@ export function createLoopLauncher({
         { ...former, ...patch },
         { skipReport: true, preserveStopped: patch.status !== "stopped" },
       );
+    // Write a long task before the attempt record, so a failed write charges no attempt.
+    // This stays before the last admission checks and adds no wait before the spawn.
+    let taskFile = null;
+    if (typeof loop.task === "string" && utf8Bytes(loop.task) > TASK_ARGUMENT_FILE_BYTES) {
+      taskFile = paths.taskFile(batchId, issue);
+      try {
+        await (deps.writeTaskFile ?? writeBatchTaskFile)(taskFile, loop.task);
+      } catch (err) {
+        const text = err?.message ?? String(err);
+        await writeFormer({ status: "failed", reason: `task-file-failed: ${text}` });
+        if (loops.get(issue)?.status === "stopped") return false;
+        logError(`issue ${issue}: failed (task-file-failed: ${text})`);
+        return false;
+      }
+    }
     await changeLoop(issue, { attempts: attempt }, { preserveStopped: true });
     if (loops.get(issue)?.status === "stopped") return false;
     // A stop here restores the whole former checkpoint before any child starts.
@@ -1071,19 +1086,6 @@ export function createLoopLauncher({
     const fallbackReviewerUsed = resume.reviewer !== undefined || loop.fallbackUsed === true;
     const fallbackWorker = loop.fallbackWorkerUsed === true || isFallbackWorkerModel(workerModel);
     const fallbackUsable = usableWorkerFallback() !== null;
-    let taskFile = null;
-    if (typeof loop.task === "string" && utf8Bytes(loop.task) > TASK_ARGUMENT_FILE_BYTES) {
-      taskFile = paths.taskFile(batchId, issue);
-      try {
-        await writeBatchTaskFile(taskFile, loop.task);
-      } catch (err) {
-        const text = err?.message ?? String(err);
-        await writeFormer({ status: "failed", reason: `task-file-failed: ${text}` });
-        if (loops.get(issue)?.status === "stopped") return false;
-        logError(`issue ${issue}: failed (task-file-failed: ${text})`);
-        return false;
-      }
-    }
     const args = childArguments({
       prepared,
       loop,
