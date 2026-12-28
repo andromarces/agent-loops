@@ -92,7 +92,6 @@ export async function readTranscript(file, readText = (path) => readFile(path, "
       ok: false,
       missing: err?.code === "ENOENT",
       reason: err?.code === "ENOENT" ? "the transcript is missing" : "the transcript is unreadable",
-      ...(err?.code === undefined ? {} : { code: err.code }),
     };
   }
   try {

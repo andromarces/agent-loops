@@ -9397,38 +9397,6 @@ test("a resume after a lost supervisor keeps the old stop answered", async () =>
   }
 });
 
-/**
- * A batch whose stopped loop takes a live task replacement, with a transcript read that fails
- * `failures` times from the launch of the replacement on.
- */
-async function replaceWithFailedReads(failures) {
-  let left = 0;
-  const batch = await stopBatch({
-    deps: {
-      afterTaskReplacementQueued: () => {
-        left = failures;
-      },
-      readTranscript: async (file) => {
-        if (left > 0) {
-          left -= 1;
-          throw Object.assign(new Error("synthetic read failure"), { code: "EIO" });
-        }
-        return readFile(file, "utf8");
-      },
-    },
-  });
-  const child = stoppedChild({ hold: true });
-  const run = async () => {
-    const running = batch.run(child, false);
-    await waitForRunningChild(batch.runsRoot, batch.prepared.id, 1);
-    const call = await waitForLaunch(child);
-    await call.written;
-    await requestControl(batch.prepared, batch.runsRoot, replacement());
-    await running;
-  };
-  return { ...batch, child, replace: run };
-}
-
 /** A transcript reader that fails with `code` while `failed.left` is above zero. */
 const failingReads = (failed, code = "EACCES") => ({
   readTranscript: async (file) => {
@@ -9440,125 +9408,15 @@ const failingReads = (failed, code = "EACCES") => ({
   },
 });
 
-const expectStopDecision = async (batch) => {
-  const loop = await batch.loop();
-  expect(loop).toMatchObject({ status: "needs-owner", reason: "main-work-tree-changed" });
-  const { decision } = await readDecision(batch.runsRoot, batch.prepared.id, loop.decision);
-  expect(decision.options.map((entry) => entry.key)).toEqual(["resume", "abandon"]);
-};
-
-// Requirement: one failed transcript read never lets a replacement skip the pending stop, and it
-// starts no child.
-// Usefulness: not redundant, because only here the read before the launch fails once.
-test.each([
-  ["an open pull request", false],
-  ["a merged pull request", true],
-])("one failed read keeps the pending stop with %s", async (_name, merged) => {
-  const batch = await replaceWithFailedReads(1);
-  try {
-    batch.state.merged = merged;
-    await batch.replace();
-    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
-    expect((await batch.loop()).reason).toContain("EIO");
-    const next = childDouble({ steps: 1 });
-    await batch.run(next);
-    expect([batch.child.calls.length, next.calls.length]).toEqual([1, 0]);
-    await expectStopDecision(batch);
-  } finally {
-    await cleanupRepo();
-  }
-});
-
-// Requirement: an unreadable transcript of a previous attempt starts no child and records no
-// success.
-// Usefulness: not redundant, because only here every read before the launch fails.
-test("an unreadable transcript of a stopped attempt starts no replacement", async () => {
-  const batch = await replaceWithFailedReads(Infinity);
-  try {
-    batch.state.merged = true;
-    await batch.replace();
-    expect(batch.child.calls).toHaveLength(1);
-    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
-  } finally {
-    await cleanupRepo();
-  }
-});
-
-// Requirement: a denied read keeps a stop resumable, and the decision follows when the read works
-// (issue #2761, ADR 0405).
-// Usefulness: not redundant, because each case fails the read of another route.
-test.each([
-  ["the finish of the attempt", {}, 1],
-  ["a resume of the held loop", {}, 2],
-  ["a resume after an interrupted run", { exitCode: 130 }, 2],
-])("a denied read at %s keeps the stop for a resume", async (_name, ending, failures) => {
-  const failed = { left: failures };
-  const batch = await stopBatch({ deps: failingReads(failed) });
-  try {
-    const next = childDouble({ steps: 1 });
-    await batch.run(stoppedChild(ending), false);
-    for (let resume = 1; resume < failures; resume += 1) await batch.run(next);
-    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
-    await batch.run(next);
-    expect(next.calls).toHaveLength(0);
-    await expectStopDecision(batch);
-  } finally {
-    await cleanupRepo();
-  }
-});
-
-// Requirement: a denied read after the owner answer keeps the answered stop resumable.
-// Usefulness: not redundant, because only this record reads queued with no reason.
-test("a denied read after the owner answer keeps the answered stop resumable", async () => {
-  const failed = { left: 0 };
-  const batch = await stopBatch({ deps: failingReads(failed) });
-  try {
-    await batch.run(stoppedChild(), false);
-    await batch.answer("resume");
-    failed.left = 1;
-    const next = childDouble({ steps: 1 });
-    await batch.run(next);
-    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
-    await batch.run(next);
-    expect(next.calls).toHaveLength(1);
-    expect((await batch.loop()).status).toBe("succeeded");
-  } finally {
-    await cleanupRepo();
-  }
-});
-
-// Requirement: a replacement request that waits at the settlement of a stopped attempt never turns
-// the stop into an unverified budget.
-// Usefulness: not redundant, because only here the child ends by itself beside a pending request.
-test("a denied read beside a pending replacement keeps the stop", async () => {
-  const batch = await stopBatch({ deps: failingReads({ left: 1 }) });
-  const child = stoppedChild();
-  const spawn = async (options) => {
-    const spawned = await child.spawn(options);
-    const done = spawned.done.then(async (result) => {
-      await requestControl(batch.prepared, batch.runsRoot, replacement());
-      return result;
-    });
-    return { ...spawned, done };
-  };
-  try {
-    await batch.run({ spawn }, false);
-    expect(child.calls).toHaveLength(1);
-    await expectStopDecision(batch);
-  } finally {
-    await cleanupRepo();
-  }
-});
-
-// Requirement: with no stop, each exit keeps its origin/main result, but an unreadable transcript
-// holds exit 1 and an unknown exit (issue #2761, ADR 0405).
+// Requirement: with no stop, each exit keeps its origin/main result with a readable, denied, or
+// missing transcript (issue #2761, ADR 0405).
 // Usefulness: not redundant, because every other case here ends a stopped attempt.
 test.each([
   [0, "readable", "succeeded", null],
   [0, "denied", "succeeded", null],
   [0, "missing", "succeeded", null],
   [1, "readable", "failed", "exit-1"],
-  [1, "denied", "interrupted", "EACCES"],
+  [1, "denied", "failed", "exit-1"],
   [1, "missing", "failed", "exit-1"],
   [2, "readable", "failed", "exit-2"],
   [2, "denied", "failed", "exit-2"],
@@ -9570,7 +9428,7 @@ test.each([
   [130, "denied", "interrupted", "interrupted"],
   [130, "missing", "interrupted", "interrupted"],
   [null, "readable", "failed", "exit-unknown"],
-  [null, "denied", "interrupted", "EACCES"],
+  [null, "denied", "failed", "exit-unknown"],
   [null, "missing", "failed", "exit-unknown"],
 ])("an ordinary exit %s with a %s transcript is %s", async (exitCode, kind, status, reason) => {
   const code = { denied: "EACCES", missing: "ENOENT" }[kind];
@@ -9588,39 +9446,131 @@ test.each([
   }
 });
 
-// Requirement: an ordinary exit 1 that was held for a denied read gets its terminal reason when the
-// read works.
-// Usefulness: not redundant, because only here a loop with no stop resumes from the hold.
-test("a held ordinary exit 1 ends with its reason after the read works", async () => {
-  const failed = { left: 1 };
-  const batch = await stopBatch({ deps: failingReads(failed) });
+// Requirement: a failed settlement read beside a waiting replacement starts no replacement, as on
+// main (issue #2761).
+// Usefulness: not redundant, because only here the child ends by itself beside a pending request.
+test.each([
+  ["an ordinary exit", () => childDouble({ exitCode: 1, steps: 10 })],
+  ["a runtime stop", () => stoppedChild({ steps: 10 })],
+])("a failed read beside a pending replacement after %s starts nothing", async (_name, ended) => {
+  const batch = await stopBatch({ deps: failingReads({ left: 1 }) });
+  const child = ended();
+  const spawn = async (options) => {
+    const spawned = await child.spawn(options);
+    const done = spawned.done.then(async (result) => {
+      await requestControl(batch.prepared, batch.runsRoot, replacement());
+      return result;
+    });
+    return { ...spawned, done };
+  };
   try {
-    await batch.run(childDouble({ exitCode: 1, steps: 1 }), false);
-    const next = childDouble({ steps: 1 });
-    await batch.run(next);
-    expect(next.calls).toHaveLength(0);
-    expect(await batch.loop()).toMatchObject({ status: "failed", reason: "exit-1" });
+    await batch.run({ spawn }, false);
+    expect(child.calls).toHaveLength(1);
+    expect(await batch.loop()).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+    });
   } finally {
     await cleanupRepo();
   }
 });
 
-// Requirement: a resume after a denied read selects the reviewer fallback that the settlement
-// would have selected (issue #2761, ADR 0381).
-// Usefulness: not redundant, because only here the settlement of a reviewer refusal fails its read.
-test("a held reviewer refusal continues with the fallback reviewer", async () => {
-  const batch = await stopBatch({
-    prepared: { fallbackReviewer: { kind: "claude", model: null, effort: null } },
-    deps: failingReads({ left: 1 }),
-  });
+// Requirement: a lost process with a provisional exit 1 and a failed read ends `exit-unknown`, and
+// a resume starts no attempt, as on main (issue #2761).
+// Usefulness: not redundant, because only here a resume follows the failed read of a lost process.
+test("a failed read after a lost process starts no further attempt", async () => {
+  const batch = await stopBatch({ deps: failingReads({ left: 1 }) });
   try {
-    const refused = { exitCode: 1, reviewerRefusal: true, abort: "refused" };
-    await batch.run(childDouble(refused), false);
+    await batch.run(childDouble({ exitCode: 1, childExit: null, noGate: true }), false);
     const next = childDouble({ steps: 1 });
     await batch.run(next);
-    expect(valueAfter(next.calls[0].args, "--reviewer")).toBe("claude");
-    expect((await batch.loop()).status).toBe("succeeded");
+    expect(next.calls).toHaveLength(0);
+    expect(await batch.loop()).toMatchObject({ status: "failed", reason: "exit-unknown" });
   } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: after a runtime stop, a failed transcript read on a `batch resume` route starts no
+// child and records no success (issue #2761, ADR 0405).
+// Usefulness: not redundant, because each row takes another route to a merged pull request.
+test.each([
+  ["an interrupted run", "interrupted"],
+  ["a replacement with no recorded child", "replaced"],
+  ["a replacement of a recorded child", "unsettled"],
+  ["an answered decision", "answered"],
+])("a failed read in a resume of %s is safe", async (_name, route) => {
+  const failed = { left: route === "interrupted" ? Infinity : 0 };
+  const batch = await stopBatch({ deps: failingReads(failed) });
+  try {
+    await batch.run(stoppedChild(route === "interrupted" ? { exitCode: 130 } : {}), false);
+    if (route === "answered") await batch.answer("resume");
+    if (route === "replaced" || route === "unsettled") {
+      const child = route === "unsettled" ? { pid: deadPid(), startTime: "gone" } : {};
+      await updateLoop(batch.runsRoot, batch.prepared.id, 1, (current) => ({
+        ...current,
+        ...child,
+        status: "running",
+        decision: null,
+      }));
+      await requestControl(batch.prepared, batch.runsRoot, replacement());
+    }
+    failed.left = Infinity;
+    batch.state.merged = true;
+    const next = childDouble({ steps: 1 });
+    await batch.run(next);
+    expect(next.calls).toHaveLength(0);
+    expect(await batch.loop()).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: an answered resume in a `batch start` run reads the clean-and-pushed result one
+// time, and a failed transcript read starts no child (issue #2761, ADR 0405).
+// Usefulness: not redundant, because only this route hands the gate read to the continuation.
+test.each([
+  ["a later tree change", 0, 1, "succeeded", null],
+  ["a denied transcript", Infinity, 0, "needs-owner", "unverified-steps"],
+])("a live answered resume with %s", async (_name, failures, launches, status, reason) => {
+  const failed = { left: 0 };
+  // The first read of the watched work tree proves it clean, and each later one does not.
+  let watched = null;
+  let reads = 0;
+  const batch = await stopBatch({
+    prepared: { issues: [1, 2], loops: 1 },
+    deps: {
+      ...failingReads(failed),
+      pollIntervalMs: 20,
+      workTreeCleanAndPushed: async (workTree) => workTree?.path !== watched || ++reads === 1,
+    },
+  });
+  const holding = childDouble({ hold: true });
+  const next = childDouble({ steps: 1 });
+  const children = [stoppedChild(), holding, next];
+  let spawned = 0;
+  const release = () => {
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+  };
+  const run = batch.run({ spawn: (options) => children[spawned++].spawn(options) }, false);
+  try {
+    await waitForStatus(batch.runsRoot, batch.prepared.id, 1, "needs-owner");
+    await waitForLaunch(holding);
+    watched = (await batch.loop()).workTree.path;
+    await batch.answer("resume");
+    failed.left = failures;
+    release();
+    await run;
+    expect(next.calls).toHaveLength(launches);
+    const loop = await batch.loop();
+    expect(loop.status).toBe(status);
+    expect(loop.reason ?? null).toBe(reason);
+  } finally {
+    release();
+    await run.catch(() => {});
     await cleanupRepo();
   }
 });

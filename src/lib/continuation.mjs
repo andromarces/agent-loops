@@ -35,8 +35,7 @@ import { readSessionRecord } from "./session-record.mjs";
 export async function readContinuation(path) {
   let bytes;
   try {
-    // Read twice: a failure here precedes the first write of the run, so no batch hold covers it.
-    bytes = await readFile(path).catch(() => readFile(path));
+    bytes = await readFile(path);
   } catch (err) {
     throw new Error(`--continue-from cannot read ${path}: ${readableErrorText(err)}`);
   }

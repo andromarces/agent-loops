@@ -139,6 +139,7 @@ export function createLoopLauncher({
   finishFailure,
   continueLoop,
   mainWorkTreeStopGate,
+  settledReads,
   settleChild,
   flushControl,
   setPausedReason,
@@ -397,7 +398,7 @@ export function createLoopLauncher({
 
   // The work tree step builds the task, creates or verifies the work tree, and marks the loop
   // queued. It returns the updated loop and the continuation facts.
-  const launchWorkTree = async (issue, { item, loop, itemTitle, retrySetup }) => {
+  const launchWorkTree = async (issue, { item, loop, itemTitle, retrySetup, launchRead }) => {
     let title = item.kind === "issue" ? `issue ${item.number}` : `pull request ${item.number}`;
     if (item.kind === "pr" && typeof loop.prTitle === "string" && loop.prTitle.trim() !== "") {
       title = loop.prTitle;
@@ -456,7 +457,13 @@ export function createLoopLauncher({
     }
     loop = { ...loop, task, workTree };
     let continuation = loop.decisionAnswer != null;
-    let transcriptRead = null;
+    // The read that this launch already made serves as the first read of the route.
+    let spare = launchRead;
+    const nextRead = async () => {
+      const read = spare ?? (await readTranscript(loop.transcript, deps.readTranscript));
+      spare = null;
+      return read;
+    };
     let freshRecovery = { continueFrom: null, pr: null };
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
@@ -476,14 +483,14 @@ export function createLoopLauncher({
         return null;
       }
       if (!continuation && loop.attempts > 0 && taskWasReplaced(loop)) {
-        transcriptRead = await readTranscript(loop.transcript, deps.readTranscript);
-        if (transcriptRead.ok && transcriptRead.data !== null) {
-          const exit = transcriptExitFromData(transcriptRead.data);
+        const read = await nextRead();
+        if (read.ok && read.data !== null) {
+          const exit = transcriptExitFromData(read.data);
           if (
             exit.ok &&
             exit.proven &&
             exit.exitCode === 1 &&
-            transcriptAbortFromData(transcriptRead.data, 1) !== null
+            transcriptAbortFromData(read.data, 1) !== null
           ) {
             continuation = true;
           }
@@ -521,7 +528,7 @@ export function createLoopLauncher({
         let transcriptSelection = {};
         let transcriptRoles;
         if (continueFrom !== null) {
-          const read = await readTranscript(continueFrom, deps.readTranscript);
+          const read = await nextRead();
           if (read.ok && read.data !== null) {
             transcriptSelection = selectionFromTranscriptData(read.data, prepared);
             transcriptRoles = read.data.roles ?? {};
@@ -552,13 +559,15 @@ export function createLoopLauncher({
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") return null;
-    return { loop, continuation, freshRecovery };
+    // Only an answered decision leads from here to a continuation whose first read is the gate's.
+    const checked = loop.decisionAnswer != null ? launchRead : null;
+    return { loop, continuation, checked, freshRecovery };
   };
 
   // The start step continues a transcript, runs the setup, or spawns the child.
   const launchStart = async (
     issue,
-    { loop, continuation, freshRecovery, recovery, retrySetup = false },
+    { loop, continuation, checked, freshRecovery, recovery, retrySetup = false },
   ) => {
     if (await flushControl(issue)) return;
     const currentLoop = loops.get(issue) ?? loop;
@@ -588,7 +597,7 @@ export function createLoopLauncher({
       return startChild(issue, loop, { resume: recovery });
     }
     if (continuation) {
-      await continueLoop(issue, loop);
+      await continueLoop(issue, loop, { checked });
       return;
     }
     if (isStopped()) return;
@@ -683,8 +692,16 @@ export function createLoopLauncher({
   const runLaunch = async (issue, { recovery = null, retrySetup = false } = {}) => {
     let loop = loops.get(issue);
     // The main work tree stop gate runs before the eligibility read, the reconciliation, and any
-    // attempt (ADR 0405). A recovery passed it in `continueLoop`.
-    if (recovery === null && loop.attempts > 0 && (await mainWorkTreeStopGate(issue, loop))) return;
+    // attempt (ADR 0405). A recovery passed it in `continueLoop`. A task replacement hands over the
+    // read of its settlement. A read made here stands in for the first later read of the route.
+    let launchRead = null;
+    if (recovery === null && loop.attempts > 0) {
+      const settled = settledReads.get(issue) ?? null;
+      settledReads.delete(issue);
+      if (settled === null) launchRead = await readTranscript(loop.transcript, deps.readTranscript);
+      const transcript = settled ?? launchRead;
+      if (await mainWorkTreeStopGate(issue, loop, { transcript })) return;
+    }
     const item = {
       kind: loop.kind ?? "issue",
       key: loop.issue,
@@ -725,12 +742,14 @@ export function createLoopLauncher({
         loop,
         itemTitle: eligibility.itemTitle,
         retrySetup,
+        launchRead,
       });
       if (launched === null) return;
       loop = launched.loop;
       await launchStart(issue, {
         loop,
         continuation: launched.continuation,
+        checked: launched.checked,
         freshRecovery: launched.freshRecovery,
         recovery: null,
         retrySetup,

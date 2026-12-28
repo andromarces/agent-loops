@@ -29,11 +29,7 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
-Partially superseded by [ADR 0405: Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md). The replaced part is decision 10's `unverified-steps` result for a failed read that ADR 0405 holds. Every other part stays in force.
-
 ## Superseded by
-
-[adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md](0405-stop-a-headless-run-on-a-main-work-tree-change.md) partially supersedes this ADR. A failed transcript read can now keep a loop `interrupted` in place of `needs-owner` with reason `unverified-steps`.
 
 [adr/0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) partially supersedes this ADR. The replaced parts are decision 16's entry that reviewer audit coordination and consolidated issue creation are deferred to milestone 2, and the Context sentence that lists reviewer audit coordination as out of scope. Decisions 1 to 15 stay in force, and milestone 1 stays standalone.
 

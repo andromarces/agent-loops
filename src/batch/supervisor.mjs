@@ -600,6 +600,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const controlApplied = new Set();
   // The interrupted loops that the stop gate holds in this run (ADR 0405).
   const heldStops = new Set();
+  // The transcript read of each task replacement settlement, for the stop gate of its relaunch.
+  const settledReads = new Map();
   // The launches that still owe the claim decision of their end.
   const launchEnds = new Map();
   const releaseEndedClaims = async (reads = null, reportHeld = false) => {
@@ -1966,16 +1968,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const holdMainWorkTreeStop = async (
     issue,
     loop,
-    {
-      reason,
-      stepsUsed,
-      remainingSteps,
-      changed,
-      transcript,
-      pr,
-      prUndeclared,
-      preserveStopped = false,
-    },
+    { reason, stepsUsed, remainingSteps, changed, transcript, pr, prUndeclared, preserveStopped },
   ) => {
     await changeLoop(
       issue,
@@ -1993,12 +1986,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     );
     if (loops.get(issue)?.status === "stopped") return;
     heldStops.add(issue);
-    const paths = changed === undefined ? "" : `; changed: ${changed.join(", ")}`;
-    progress(`issue ${issue}: interrupted: ${reason}${paths}`);
+    progress(`issue ${issue}: interrupted: ${reason}; changed: ${changed.join(", ")}`);
   };
-
-  // A failed read says nothing about the transcript, unlike a missing or invalid one.
-  const readFailed = (read) => !read.ok && !read.missing && !read.invalid;
 
   // The stored continuation acts only for the task that it was stored for (ADR 0371, ADR 0381).
   // A record without an attempt keeps the main task digest rule. A record with one matches its attempt.
@@ -2023,8 +2012,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   /**
    * The one gate of a loop with a previous attempt, before a route settles, reconciles, or starts a
-   * child (ADR 0405). It returns true when it recorded the loop state, so the route ends. A failed
-   * read holds the loop.
+   * child (ADR 0405). It returns true when it recorded the loop state, so the route ends.
    * `live` marks the exit 1 of a child that this supervisor settled, whose stop keeps the ADR 0246
    * result. `ended` marks a failed child, whose undelivered result stays resumable. `recorded`
    * marks a caller that recorded the refused or rate-limited worker model.
@@ -2032,25 +2020,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const mainWorkTreeStopGate = async (
     issue,
     loop,
-    { transcript = null, live = false, ended = false, recorded = false } = {},
+    { transcript: read, live = false, ended = false, recorded = false },
   ) => {
-    if (!(loop.attempts > 0)) return false;
-    const read = transcript ?? (await readLoopTranscript(loop.transcript));
-    if (readFailed(read)) {
-      await holdMainWorkTreeStop(issue, loop, {
-        reason: `stop check held: the transcript is unreadable (${read.code ?? "read error"})`,
-        stepsUsed: loop.stepsUsed,
-        remainingSteps: Math.max(0, prepared.maxSteps - loop.stepsUsed),
-        transcript: read,
-        preserveStopped: true,
-      });
-      return true;
-    }
     const data = read.ok ? read.data : null;
     const pending = mainWorkTreeStopEvent(data) !== null;
     // The stopped result that no orchestrator action followed.
     const due = mainWorkTreeStopEvent(data, "action");
-    // A missing or invalid transcript holds no mark, so its route keeps its result.
+    // A transcript with no readable data holds no mark, so its route keeps its result.
     if (!pending && !(ended && due !== null)) return false;
     const steps = stepsFromRead(read, {
       checkpointSteps: loop.stepsUsed,
@@ -2131,16 +2107,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const { declaredPr, prUndeclared } = declared;
     const common = { stepsUsed, remainingSteps, pid: null, startTime: null, prUndeclared };
 
-    // Only exit 1, exit 130, or no proven exit can end a run with a pending stop (ADR 0405). An
-    // interrupted run with an unreadable transcript keeps the interrupted path.
-    const ended = !wasInterrupted && exitCode !== 130;
+    // Only exit 1, exit 130, or no proven exit can end a run with a pending stop (ADR 0405).
     if (
       [1, 130, null].includes(exitCode) &&
-      (ended || transcript.ok) &&
       (await mainWorkTreeStopGate(issue, loop, {
         transcript,
         live: !wasInterrupted && exitCode === 1,
-        ended,
+        ended: !wasInterrupted && exitCode !== 130,
         recorded: true,
       }))
     ) {
@@ -2312,8 +2285,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     children.delete(issue);
     try {
       let intent = controlIntent.get(issue) ?? null;
-      // A child that this supervisor signaled for a control request did not end by itself.
-      const signaled = intent !== null;
       controlIntent.delete(issue);
       if (intent === null) {
         const read = await readControlRequest({ paths, batchId: id, item: issue });
@@ -2339,9 +2310,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           const patch = { stepsUsed, remainingSteps, ...ended };
           if (intent.kind === "stop") {
             await applyStopRequest(issue, intent, patch, transcript === null ? {} : { transcript });
-          } else if (!steps.ok && (signaled || loop === null || !readFailed(transcript))) {
-            // A failed read after a child that ended by itself relaunches the loop instead. Its
-            // stop then reaches the launch gate (ADR 0405).
+          } else if (!steps.ok) {
             await applyTaskRequest(issue, intent, { relaunch: false, patch: ended });
             const report =
               loop === null || transcript === null
@@ -2373,6 +2342,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
             });
           } else {
+            settledReads.set(issue, transcript);
             await applyTaskRequest(issue, intent, { relaunch: true, patch });
             await deps.afterTaskReplacementQueued?.(issue);
           }
@@ -2605,7 +2575,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * applies the exhaustion check, reconciles GitHub, and launches with --continue-from and the
    * recorded pull request.
    */
-  const continueLoop = async (issue, initial, { fallbackReviewer = null, live = false } = {}) => {
+  const continueLoop = async (
+    issue,
+    initial,
+    { fallbackReviewer = null, live = false, checked = null } = {},
+  ) => {
     let loop = initial;
     const storedForTask = storedContinuationOf(initial);
     const replaced = taskWasReplaced(initial);
@@ -2617,25 +2591,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     fallbackReviewer =
       fallbackReviewer ??
       (storedContinuation?.reviewerFallback === true ? (prepared.fallbackReviewer ?? null) : null);
-    const transcript = await readLoopTranscript(loop.transcript);
+    // A launch hands over the read that already passed its stop gate (ADR 0405).
+    const transcript = checked ?? (await readLoopTranscript(loop.transcript));
     const transcriptData = transcript.ok ? transcript.data : null;
     const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
-    // A hold for a failed read selected no reviewer fallback, so the resume selects it (ADR 0405).
-    if (loop.reason?.startsWith("stop check held")) {
-      fallbackReviewer ??= refusalFallbackFor(issue, loop, transcript);
-    }
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
-      // A failed read keeps a loop that can hold a stop: a held loop, an unread attempt, or an
-      // answered stop (ADR 0405).
-      if (
-        readFailed(transcript) &&
-        (loop.reason?.includes("held: ") ||
-          loop.report?.state === "unread" ||
-          (await answeredMainWorkTreeChange(loop)))
-      ) {
-        await mainWorkTreeStopGate(issue, loop, { transcript });
-        return;
-      }
       const extra = { prUndeclared: loop.prUndeclared ?? null };
       // Only a running checkpoint ends an attempt here. Any other checkpoint keeps its stored
       // report, so an interrupted loop keeps the report of the attempt that ended.
@@ -2675,7 +2635,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     loop = { ...loop, ...ended };
 
     // The gate comes before the budget check, the reconciliation, and any attempt (ADR 0405).
-    if (await mainWorkTreeStopGate(issue, loop, { transcript, live })) return;
+    if (checked === null && (await mainWorkTreeStopGate(issue, loop, { transcript, live }))) return;
     // A resumed turn that failed before an orchestrator action still owes its stopped result.
     const delivering =
       mainWorkTreeStopEvent(transcriptData) === null &&
@@ -3235,6 +3195,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     finishFailure,
     continueLoop,
     mainWorkTreeStopGate,
+    settledReads,
     settleChild,
     flushControl,
     setPausedReason: (reason) => {

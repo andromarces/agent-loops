@@ -63,7 +63,7 @@ When reconcile does not return `resume`, or no steps remain, the loop keeps that
 
 An abort recorded by a replaced task does not fail the loop (ADR 0381). The new task keeps its remaining steps, transcript, work tree, branch, and pull request. It never uses a reviewer fallback that was only reserved for the former task. A fallback reviewer that already ran for the former task stays selected. Its own refusal selects no other fallback. A former main work tree change still runs its owner stop first.
 
-A recorded exit 1 with no abort action keeps its failure on resume and normal child finish. So does a recorded exit 2. A main work tree stop, pending or undelivered, is an exception to both. A failed transcript read after exit 1 is another.
+A recorded exit 1 with no abort action keeps its failure on resume and normal child finish. So does a recorded exit 2. A main work tree stop, pending or undelivered, is an exception to both.
 
 A pending live `set-task` keeps its ordinary relaunch path for those exits. A pending live settlement at zero budget records an accounted refusal and reports `step-budget-exhausted`. On the continuation path, an unavailable model or an abort failure reports before `step-budget-exhausted`. A missing replacement proof keeps the present result.
 
@@ -426,7 +426,7 @@ The batch never force-pushes, resets, merges, reopens, or deletes a branch to ma
 
 A loop that ends on headless exit 1 or 2 is `failed` with its reason. A task replaced after a proven abort continues instead (ADR 0381). A pending live `set-task` keeps its ordinary relaunch path for exits without a proven abort. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. A failed setup records its exit code, or its timeout or cancel.
 
-It records the redacted, bounded stderr tail as `report.error`. A failure stops neither another loop nor the queue. It releases the claim and keeps the work tree, branch, transcript, and log. A recorded exit 1 with no abort action keeps its failure on resume and normal child finish. So does a recorded exit 2. A main work tree stop is an exception to both, and a failed read after exit 1 is another.
+It records the redacted, bounded stderr tail as `report.error`. A failure stops neither another loop nor the queue. It releases the claim and keeps the work tree, branch, transcript, and log. A recorded exit 1 with no abort action keeps its failure on resume and normal child finish. So does a recorded exit 2. A main work tree stop is an exception to both.
 
 A `batch resume` retries a `setup-failed` loop that has no attempt. It acquires the claim again through the normal path. It accepts the kept work tree and a remote branch absence that a successful remote read confirms. It reruns the setup command there and launches the loop. [Interruption and resume](#interruption-and-resume) states the refusals of that retry.
 
@@ -440,15 +440,13 @@ A loop stops as `needs-owner` with reason `main-work-tree-changed` after a main 
 
 A runtime stop is pending until the next attempt starts. One gate checks a pending stop before a route settles, reconciles, or starts an attempt. So a pending stop comes before `step-budget-exhausted` and before a merged pull request ends the loop. A child that the first SIGINT signaled can then read `needs-owner`. A canceled or fatal worker turn records no stop.
 
-A failed transcript read holds a loop that has an earlier attempt. At settlement and at launch, the loop stays `interrupted`, and no attempt starts. The output names the read error code. After access returns, `batch resume` classifies the stop and the recorded exit. An exit 1 with no stop gets its terminal reason then. A reviewer refusal can still continue with the fallback reviewer.
+A failed transcript read hides a runtime stop, so the route keeps the result of a loop with no stop. A finished child then reads `failed` or `interrupted`, and a resume or a pending `set-task` reads `unverified-steps`.
 
-At settlement, exits 0, 2, and 4 keep their result, and so does an interrupted run. An unknown exit with a failed read is held too, not `failed`. On a resume, the hold covers a held loop, an unread attempt, and an answered stop. Every other attempted loop keeps `unverified-steps` with the evidence `the transcript is missing`.
+A later attempt that wrote no run segment after the stop takes `unverified-steps`.
 
-A later attempt that wrote no run segment after the stop takes `unverified-steps`. So does a task replacement that signals the child, when the read at that settlement fails.
+The stop is offered only for a clean and pushed loop work tree. The batch reads `git status --porcelain --untracked-files=all` and the remote branch head that `ls-remote` reports. A dirty or untracked work tree, an unpushed or absent branch, and an unreadable read refuse the stop. The stop gate checks clean and pushed state once for an answered stop. Reconciliation still checks the work tree and can refuse the launch.
 
-The stop is offered only for a clean and pushed loop work tree. The batch reads `git status --porcelain --untracked-files=all` and the remote branch head that `ls-remote` reports. A dirty or untracked work tree, an unpushed or absent branch, and an unreadable read refuse the stop. A resume of an answered stop makes these reads one time, before the attempt starts.
-
-A child that exits 1, and that the same supervisor settles, keeps `failed` with reason `aborted` after a refusal. On every other route, a refused pending stop stays `interrupted`, and the batch reads `paused`. That `paused` status, and the one of a read hold, ranks after `waiting` and before `failed`. The loop keeps its claim and work tree, and no attempt starts. The output names the reason and the changed paths. Fix the work tree, push the branch, then run `batch resume` to reach the decision.
+A child that exits 1, and that the same supervisor settles, keeps `failed` with reason `aborted` after a refusal. On every other route, a refused pending stop stays `interrupted`, and the batch reads `paused`. That `paused` status ranks after `waiting` and before `failed`. The loop keeps its claim and work tree, and no attempt starts. The output names the reason and the changed paths. Fix the work tree, push the branch, then run `batch resume` to reach the decision.
 
 The stop records the report of the finished attempt and the pull request that the transcript declares. It does this the same way as the `pr-head-unresolved` stop. A declaration clears the stored undeclared pull request. A transcript that records no other pull request keeps it. A later `abandon` leaves that report in the failed checkpoint.
 

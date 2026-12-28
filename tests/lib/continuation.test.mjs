@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -458,14 +458,6 @@ test("readContinuation rejects an unreadable or malformed transcript", async () 
   const bad = transcript();
   bad.roles.worker.sessionId = 7;
   await expect(readJson(bad)).rejects.toThrow("worker");
-});
-
-// Requirement: one failed transcript read does not end a continuation before its first write.
-// Usefulness: not redundant, because every other read failure here is permanent.
-test("readContinuation retries one failed read", async () => {
-  const value = transcript();
-  vi.mocked(readFile).mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }));
-  expect(await readJson(value)).toEqual(value);
 });
 
 // Usefulness: a valid transcript is returned as written.
