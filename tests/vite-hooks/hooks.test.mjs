@@ -170,4 +170,4 @@ test("the pre-commit hook writes no stash entry and three refused commits change
     "stash: On main: owner-entry",
     "stash writes: 0",
   ]);
-}, 60_000);
+});
