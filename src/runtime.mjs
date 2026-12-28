@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { defaultAgents } from "./agents/index.mjs";
 import { sameModel } from "./lib/agent-kinds.mjs";
 import { clearChangedRoleSession } from "./lib/continuation.mjs";
@@ -26,7 +29,10 @@ import {
   refuseDeclaredPrConflict,
   resetGate,
 } from "./lib/gate.mjs";
-import { withMutationCheck } from "./lib/snapshot.mjs";
+import { limitChildRaw, limitChildReport, writeExcerptFile } from "./lib/limits.mjs";
+import { stateRoot } from "./lib/runstate.mjs";
+import { isInsideByIdentity } from "./lib/session-record.mjs";
+import { withMutationCheck, workTreeRoot } from "./lib/snapshot.mjs";
 import { readTopLevel } from "./lib/git-read.mjs";
 import {
   captureStartupBaseline,
@@ -196,6 +202,7 @@ export async function runLoop(options) {
     // Awaited before each worker CLI starts, after each worker result, and after a pull request
     // declaration of that turn, so the caller can record the boundary (ADR 0370).
     onWorkerBoundary = null,
+    transcript = null,
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
     // A test replaces the bounded OS read on a timed-out orchestrator turn.
@@ -419,8 +426,43 @@ export async function runLoop(options) {
     });
   const instructions = buildInstructions();
 
-  const readOrchestratorCheckpoint = (report) =>
-    readCheckpoint({ cwd, signal, report, stepsUsed, maxSteps, roleName: "orchestrator" });
+  let excerptDir = null;
+  let privateExcerptDir = null;
+  if (transcript !== null && transcript !== undefined) {
+    let inside = true;
+    try {
+      const root = await workTreeRoot(cwd, { signal });
+      inside = await isInsideByIdentity(root, transcript);
+    } catch (err) {
+      if (readProp(err, "isCanceled")) throw err;
+      inside = true;
+    }
+    if (!inside) {
+      excerptDir = join(dirname(transcript), `${basename(transcript)}.excerpts`);
+    }
+  }
+  if (excerptDir === null) {
+    privateExcerptDir = join(stateRoot(), "excerpts", randomUUID());
+    excerptDir = privateExcerptDir;
+  }
+  let excerptWritten = false;
+  const writeExcerptFor = async (role, kind, text) => {
+    const written = await writeExcerptFile({ dir: excerptDir, role, kind, text });
+    if (written !== null) excerptWritten = true;
+    return written;
+  };
+
+  const readOrchestratorCheckpoint = (report, { omitReport = false } = {}) =>
+    readCheckpoint({
+      cwd,
+      signal,
+      report,
+      stepsUsed,
+      maxSteps,
+      roleName: "orchestrator",
+      writeExcerpt: (kind, text) => writeExcerptFor("orchestrator", kind, text),
+      omitReport,
+    });
 
   const orchAdapter = createOrchestratorAdapter({
     agents,
@@ -430,7 +472,7 @@ export async function runLoop(options) {
     startupGuard,
     onEvent,
     getStepsUsed: () => stepsUsed,
-    getCheckpoint: () => readOrchestratorCheckpoint(latestChildReport),
+    getCheckpoint: (options = {}) => readOrchestratorCheckpoint(latestChildReport, options),
     hasWorkerReport: () => latestWorkerReport !== null,
     getWorkerCheckpoint: () =>
       latestWorkerReport === null ? null : readOrchestratorCheckpoint(latestWorkerReport),
@@ -439,301 +481,353 @@ export async function runLoop(options) {
   let prompt = instructions;
   // True when `prompt` carries the result of a worker turn (ADR 0325).
   let promptHoldsWorkerResult = false;
+  // True when `prompt` holds the same report that the context checkpoint would repeat (ADR 0391).
+  let promptHoldsReport = false;
 
-  while (true) {
-    let action;
-    try {
-      action = await decide({
-        agent: orchAdapter,
-        state: orchestrator,
-        prompt,
-        holdsWorkerResult: promptHoldsWorkerResult,
-        options: { cwd, timeout, signal, mode },
-      });
-    } catch (err) {
-      if (readProp(err, "name") !== "MutationError") {
-        // A MutationError is already logged at the detection site in withMutationCheck.
-        logError(`orchestrator turn failed: ${errorLine(err)}`);
-        if (readProp(err, "timedOut")) {
-          await logTimedOutTurnAsleep(err, { readAsleep, signal });
-        }
-      }
-      throw err;
-    }
-
-    orchestratorTurns += 1;
-    onEvent({ type: "action", action, stepsUsed });
-
-    if (action.action === "finish") {
-      const outcome = await evaluateFinish({
-        action,
-        mode,
-        requireAccept,
-        pr: declaredPr,
-        requireCi: gatedPr,
-        compareHead: compareHead ?? undeclaredPr,
-        compareFlag: compareHead !== null,
-        gate,
-        finishRefused,
-        stepsUsed,
-        maxSteps,
-        cwd,
-        gh,
-        signal,
-        onEvent,
-        stopLoop,
-      });
-      if (outcome.stop) return outcome.stop;
-      finishRefused = true;
-      prompt = outcome.prompt;
-      promptHoldsWorkerResult = false;
-      continue;
-    }
-
-    if (action.action === "abort") {
-      if (
-        isRetryablePlanModeAbort(action, {
-          orchestratorTurns,
-          orchestratorKind: orchestrator?.kind ?? null,
-        })
-      ) {
-        logWarn(
-          `retrying the first orchestrator turn after a plan-mode abort: ${errorLine(action.reason)}`,
-        );
-        prompt = planModeRetryPrompt(action.reason, mode);
-        promptHoldsWorkerResult = false;
-        continue;
-      }
-      return stopLoop(1, { reason: action.reason });
-    }
-
-    // review-only dispatches no worker, the same hard guard the interactive path
-    // applies to `--role worker`. The run ends rather than retrying the action,
-    // because a corrective turn would cost a step to reach the state the run
-    // started in.
-    if (mode === "review-only" && action.action === "run_worker") {
-      onEvent({ type: "refusal", reason: REVIEW_ONLY_WORKER_REFUSAL, stepsUsed });
-      return stopLoop(1, { reason: REVIEW_ONLY_WORKER_REFUSAL });
-    }
-
-    if (stepsUsed >= maxSteps) {
-      return stopLoop(2, { reason: "Step limit reached with work remaining." });
-    }
-
-    const isWorkerDispatch = action.action === "run_worker";
-    const targetRole = isWorkerDispatch ? worker : reviewer;
-    const roleName = isWorkerDispatch ? "worker" : "reviewer";
-    // The pre-turn read runs before the step is charged. A cancel during it starts no child and
-    // uses no step.
-    let taskIssueChanged = null;
-    let childPrompt = action.prompt;
-    if (issueTracker) {
-      const changedBefore = await issueTracker.read(readIssue);
-      throwIfCanceled(signal, roleName);
-      if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
-      taskIssueChanged = issueTracker.field();
-    }
-    // Compare startup files against the immutable baseline before charging a step or spawning (ADR 0317).
-    if (startupGuard) {
-      let startupCheck;
+  try {
+    while (true) {
+      let action;
       try {
-        startupCheck = await checkStartupFilesAgainstBaseline({
-          baseline: startupGuard.baseline,
-          cwd: startupGuard.cwd,
-          root: startupGuard.root,
-          roleName,
-          copilotSessionIds: startupGuard.getCopilotSessionIds(),
+        action = await decide({
+          agent: orchAdapter,
+          state: orchestrator,
+          prompt,
+          holdsWorkerResult: promptHoldsWorkerResult,
+          holdsPromptReport: promptHoldsReport,
+          options: {
+            cwd,
+            timeout,
+            signal,
+            mode,
+            excerptDir: excerptWritten ? excerptDir : null,
+          },
         });
       } catch (err) {
-        const reason = errorLine(err);
-        onEvent({ type: "refusal", reason, stepsUsed });
-        return stopLoop(1, { reason });
+        if (readProp(err, "name") !== "MutationError") {
+          // A MutationError is already logged at the detection site in withMutationCheck.
+          logError(`orchestrator turn failed: ${errorLine(err)}`);
+          if (readProp(err, "timedOut")) {
+            await logTimedOutTurnAsleep(err, { readAsleep, signal });
+          }
+        }
+        throw err;
       }
-      if (startupCheck.refused) {
-        onEvent({ type: "refusal", reason: startupCheck.error, stepsUsed });
-        return stopLoop(1, { reason: startupCheck.error });
-      }
-    }
-    stepsUsed += 1;
-    const sendWorkerNote =
-      isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
-    const pendingWorkerNotes = [];
-    if (workerNotePending && typeof workerNote === "string" && workerNote.trim() !== "") {
-      pendingWorkerNotes.push(workerNote);
-    }
-    if (worker.timeoutWorkerNotePending === true) pendingWorkerNotes.push(WORKER_TIMEOUT_NOTE);
-    let workerModelSwitched = false;
 
-    if (isWorkerDispatch) await onWorkerBoundary?.();
-    let result;
-    try {
-      result = await runChild({
-        agents,
-        role: targetRole,
-        roleName,
-        prompt: childPrompt,
-        task,
-        workerNote: sendWorkerNote ? pendingWorkerNotes.join("\n\n") : null,
-        cwd,
-        timeout,
-        signal,
-        stepsUsed,
-        // The declared PR, or the gated PR when none is declared, is known before
-        // the turn and supplies the reviewer with the required-check status. A run with neither
-        // reads nothing, and the reviewer keeps its own
-        // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
-        pr: declaredPr ?? requireCi,
-        // Every PR the run knows reaches the worker body-edit gate through one input.
-        knownPr: knownRunPr({ declaredPr, requireCi, compareHead, undeclaredPr }),
-        // A known PR that the run does not declare reaches the reviewer prompt as PR work. The
-        // title and body check then renders (ADR 0185). A `--compare-head` PR is known at start,
-        // and a refused worker PR names another. The status read and the finish gates use their
-        // own inputs.
-        reviewerPr: reviewerPromptPr ?? compareHead,
-        // The command text comes from the `--test-cmd` run input only (ADR 0017).
-        testCmd: testCmdInput(testCmdText, testCmdTimeout),
-        reviewerSandbox: sandboxMode,
-        workerNoShell,
-        workerNoBrowser,
-        startupGuard,
-        localFilesCopied: copiedLocalFiles,
-        lastReport: targetRole.lastReport ?? null,
-        maxSteps,
-        sessionPromptBytes,
-        requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
-        ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),
-        gh,
-        readTimeoutMs,
-        onEvent,
-      });
-    } catch (err) {
-      // A fatal error ends the run with no result event, so the command result and the
-      // work tree compare the runtime already read are emitted here, and the transcript
-      // keeps them (ADR 0017).
-      const evidence = pickTurnEvidence(failedTurnEvidence(err));
-      for (const { field, type, key } of TURN_EVIDENCE_EVENTS) {
-        if (evidence[field]) {
-          onEvent({ type, role: roleName, [key]: evidence[field], fatal: true, stepsUsed });
+      orchestratorTurns += 1;
+      onEvent({ type: "action", action, stepsUsed });
+
+      if (action.action === "finish") {
+        const outcome = await evaluateFinish({
+          action,
+          mode,
+          requireAccept,
+          pr: declaredPr,
+          requireCi: gatedPr,
+          compareHead: compareHead ?? undeclaredPr,
+          compareFlag: compareHead !== null,
+          gate,
+          finishRefused,
+          stepsUsed,
+          maxSteps,
+          cwd,
+          gh,
+          signal,
+          onEvent,
+          stopLoop,
+        });
+        if (outcome.stop) return outcome.stop;
+        finishRefused = true;
+        prompt = outcome.prompt;
+        promptHoldsWorkerResult = false;
+        promptHoldsReport = false;
+        continue;
+      }
+
+      if (action.action === "abort") {
+        if (
+          isRetryablePlanModeAbort(action, {
+            orchestratorTurns,
+            orchestratorKind: orchestrator?.kind ?? null,
+          })
+        ) {
+          logWarn(
+            `retrying the first orchestrator turn after a plan-mode abort: ${errorLine(action.reason)}`,
+          );
+          prompt = planModeRetryPrompt(action.reason, mode);
+          promptHoldsWorkerResult = false;
+          promptHoldsReport = false;
+          continue;
+        }
+        return stopLoop(1, { reason: action.reason });
+      }
+
+      // review-only dispatches no worker, the same hard guard the interactive path
+      // applies to `--role worker`. The run ends rather than retrying the action,
+      // because a corrective turn would cost a step to reach the state the run
+      // started in.
+      if (mode === "review-only" && action.action === "run_worker") {
+        onEvent({ type: "refusal", reason: REVIEW_ONLY_WORKER_REFUSAL, stepsUsed });
+        return stopLoop(1, { reason: REVIEW_ONLY_WORKER_REFUSAL });
+      }
+
+      if (stepsUsed >= maxSteps) {
+        return stopLoop(2, { reason: "Step limit reached with work remaining." });
+      }
+
+      const isWorkerDispatch = action.action === "run_worker";
+      const targetRole = isWorkerDispatch ? worker : reviewer;
+      const roleName = isWorkerDispatch ? "worker" : "reviewer";
+      // The pre-turn read runs before the step is charged. A cancel during it starts no child and
+      // uses no step.
+      let taskIssueChanged = null;
+      let childPrompt = action.prompt;
+      if (issueTracker) {
+        const changedBefore = await issueTracker.read(readIssue);
+        throwIfCanceled(signal, roleName);
+        if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
+        taskIssueChanged = issueTracker.field();
+      }
+      // Compare startup files against the immutable baseline before charging a step or spawning (ADR 0317).
+      if (startupGuard) {
+        let startupCheck;
+        try {
+          startupCheck = await checkStartupFilesAgainstBaseline({
+            baseline: startupGuard.baseline,
+            cwd: startupGuard.cwd,
+            root: startupGuard.root,
+            roleName,
+            copilotSessionIds: startupGuard.getCopilotSessionIds(),
+          });
+        } catch (err) {
+          const reason = errorLine(err);
+          onEvent({ type: "refusal", reason, stepsUsed });
+          return stopLoop(1, { reason });
+        }
+        if (startupCheck.refused) {
+          onEvent({ type: "refusal", reason: startupCheck.error, stepsUsed });
+          return stopLoop(1, { reason: startupCheck.error });
         }
       }
-      throw err;
-    }
-    if (sendWorkerNote) {
-      workerNotePending = false;
-      delete worker.timeoutWorkerNotePending;
-    }
-    if (result.status === "ok" && result.report) {
-      targetRole.lastReport = checkpointReport(result.report);
-      targetRole.lastReportAt = new Date().toISOString();
-      latestChildReport = result.report;
-      if (isWorkerDispatch) latestWorkerReport = result.report;
-    }
-    // The post-turn read runs before the result event, so the event, the result prompt, and the
-    // field agree. A cancel during it writes the event as a plain result and ends the run. A cancel
-    // during the later pull request lookup keeps the event as written, but the parent sees no
-    // result prompt.
-    let canceledAfterRead = false;
-    if (issueTracker && isWorkerDispatch) {
-      await issueTracker.read(readIssue);
-      canceledAfterRead = Boolean(signal?.aborted);
-      taskIssueChanged = canceledAfterRead ? null : issueTracker.field();
-    }
-    onEvent({
-      type: "result",
-      role: roleName,
-      result,
-      stepsUsed,
-      ...(taskIssueChanged ? { taskIssueChanged } : {}),
-    });
-    // Before the pull request lookup, so a kill during the lookup leaves the worker turn ended.
-    if (isWorkerDispatch) await onWorkerBoundary?.();
-    if (canceledAfterRead) throwIfCanceled(signal, roleName);
-    if (isWorkerDispatch) {
-      if (result.timedOut === true) {
-        workerTimeoutStreak += 1;
-        const count = workerTimeoutStreak;
-        const mainWorkTreeChanged = Array.isArray(result.mainWorkTreeChanged)
-          ? result.mainWorkTreeChanged.length > 0
-          : Boolean(result.mainWorkTreeChanged);
-        const fallback =
-          typeof fallbackWorkerModel === "string" && fallbackWorkerModel !== ""
-            ? fallbackWorkerModel
-            : null;
-        let switched = null;
-        if (
-          count >= WORKER_TIMEOUT_LIMIT &&
-          fallback !== null &&
-          !sameModel(worker.kind, worker.model ?? null, fallback) &&
-          !mainWorkTreeChanged &&
-          stepsUsed < maxSteps
-        ) {
-          const from = worker.model ?? null;
-          const at = new Date().toISOString();
-          worker.model = fallback;
-          clearChangedRoleSession(worker);
-          settleSessionPromptBytes(worker, 0);
-          worker.timeoutWorkerNotePending = true;
-          await onModelChange?.("worker", from, fallback, at);
-          workerModelSwitched = true;
-          switched = fallback;
+      stepsUsed += 1;
+      const sendWorkerNote =
+        isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
+      const pendingWorkerNotes = [];
+      if (workerNotePending && typeof workerNote === "string" && workerNote.trim() !== "") {
+        pendingWorkerNotes.push(workerNote);
+      }
+      if (worker.timeoutWorkerNotePending === true) pendingWorkerNotes.push(WORKER_TIMEOUT_NOTE);
+      let workerModelSwitched = false;
+
+      if (isWorkerDispatch) await onWorkerBoundary?.();
+      let result;
+      try {
+        result = await runChild({
+          agents,
+          role: targetRole,
+          roleName,
+          prompt: childPrompt,
+          task,
+          workerNote: sendWorkerNote ? pendingWorkerNotes.join("\n\n") : null,
+          cwd,
+          timeout,
+          signal,
+          stepsUsed,
+          // The declared PR, or the gated PR when none is declared, is known before
+          // the turn and supplies the reviewer with the required-check status. A run with neither
+          // reads nothing, and the reviewer keeps its own
+          // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
+          pr: declaredPr ?? requireCi,
+          // Every PR the run knows reaches the worker body-edit gate through one input.
+          knownPr: knownRunPr({ declaredPr, requireCi, compareHead, undeclaredPr }),
+          // A known PR that the run does not declare reaches the reviewer prompt as PR work. The
+          // title and body check then renders (ADR 0185). A `--compare-head` PR is known at start,
+          // and a refused worker PR names another. The status read and the finish gates use their
+          // own inputs.
+          reviewerPr: reviewerPromptPr ?? compareHead,
+          // The command text comes from the `--test-cmd` run input only (ADR 0017).
+          testCmd: testCmdInput(testCmdText, testCmdTimeout),
+          reviewerSandbox: sandboxMode,
+          workerNoShell,
+          workerNoBrowser,
+          startupGuard,
+          localFilesCopied: copiedLocalFiles,
+          excerptDir,
+          lastReport: targetRole.lastReport ?? null,
+          maxSteps,
+          sessionPromptBytes,
+          requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
+          ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),
+          gh,
+          readTimeoutMs,
+          onEvent,
+        });
+      } catch (err) {
+        // A fatal error ends the run with no result event, so the command result and the
+        // work tree compare the runtime already read are emitted here, and the transcript
+        // keeps them (ADR 0017).
+        const evidence = pickTurnEvidence(failedTurnEvidence(err));
+        for (const { field, type, key } of TURN_EVIDENCE_EVENTS) {
+          if (evidence[field]) {
+            onEvent({ type, role: roleName, [key]: evidence[field], fatal: true, stepsUsed });
+          }
+        }
+        throw err;
+      }
+      if (sendWorkerNote) {
+        workerNotePending = false;
+        delete worker.timeoutWorkerNotePending;
+      }
+      if (result.status === "ok" && result.report) {
+        targetRole.lastReport = checkpointReport(result.report);
+        targetRole.lastReportAt = new Date().toISOString();
+        latestChildReport = result.report;
+        if (isWorkerDispatch) latestWorkerReport = result.report;
+      }
+      // The post-turn read runs before the result event, so the event, the result prompt, and the
+      // field agree. A cancel during it writes the event as a plain result and ends the run. A cancel
+      // during the later pull request lookup keeps the event as written, but the parent sees no
+      // result prompt.
+      let canceledAfterRead = false;
+      if (issueTracker && isWorkerDispatch) {
+        await issueTracker.read(readIssue);
+        canceledAfterRead = Boolean(signal?.aborted);
+        taskIssueChanged = canceledAfterRead ? null : issueTracker.field();
+      }
+      onEvent({
+        type: "result",
+        role: roleName,
+        result,
+        stepsUsed,
+        ...(taskIssueChanged ? { taskIssueChanged } : {}),
+      });
+      // Before the pull request lookup, so a kill during the lookup leaves the worker turn ended.
+      if (isWorkerDispatch) await onWorkerBoundary?.();
+      if (canceledAfterRead) throwIfCanceled(signal, roleName);
+      if (isWorkerDispatch) {
+        if (result.timedOut === true) {
+          workerTimeoutStreak += 1;
+          const count = workerTimeoutStreak;
+          const mainWorkTreeChanged = Array.isArray(result.mainWorkTreeChanged)
+            ? result.mainWorkTreeChanged.length > 0
+            : Boolean(result.mainWorkTreeChanged);
+          const fallback =
+            typeof fallbackWorkerModel === "string" && fallbackWorkerModel !== ""
+              ? fallbackWorkerModel
+              : null;
+          let switched = null;
+          if (
+            count >= WORKER_TIMEOUT_LIMIT &&
+            fallback !== null &&
+            !sameModel(worker.kind, worker.model ?? null, fallback) &&
+            !mainWorkTreeChanged &&
+            stepsUsed < maxSteps
+          ) {
+            const from = worker.model ?? null;
+            const at = new Date().toISOString();
+            worker.model = fallback;
+            clearChangedRoleSession(worker);
+            settleSessionPromptBytes(worker, 0);
+            worker.timeoutWorkerNotePending = true;
+            await onModelChange?.("worker", from, fallback, at);
+            workerModelSwitched = true;
+            switched = fallback;
+            workerTimeoutStreak = 0;
+          }
+          if (count >= WORKER_TIMEOUT_LIMIT) {
+            onWorkerTimeouts?.({ count, fallbackWorkerModel: switched });
+          }
+        } else {
           workerTimeoutStreak = 0;
         }
-        if (count >= WORKER_TIMEOUT_LIMIT) {
-          onWorkerTimeouts?.({ count, fallbackWorkerModel: switched });
+      }
+
+      // Set whatever the turn returned: a reviewer turn that ended in a handled error
+      // is still the report a `review-only` finish records. The replay of a
+      // continued run applies the same transition.
+      gate = applyResult(gate, roleName, result);
+      finishRefused = false;
+
+      let newlyDeclared = null;
+      let newlyUndeclared = null;
+      if (isWorkerDispatch && declaredPr === null && requireCi === null && compareHead === null) {
+        const resolved = await declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs });
+        newlyDeclared = resolved.pr;
+        if (newlyDeclared !== null) {
+          declaredPr = newlyDeclared;
+          gatedPr = newlyDeclared;
+          undeclaredPr = null;
+          reviewerPromptPr = null;
+          onEvent({ type: "pr-declared", pr: declaredPr, stepsUsed });
+        } else if (resolved.undeclaredPr !== null) {
+          // A later worker turn can refuse another PR, and the latest one is the PR to compare.
+          // An earlier undeclared PR stays the compare target when a later turn names none. The
+          // compare reads the PR state, so a PR that is closed or merged refuses the finish.
+          undeclaredPr = newlyUndeclared = resolved.undeclaredPr;
+          reviewerPromptPr = { number: resolved.undeclaredPr, repo: resolved.repo };
+          onEvent({ type: "pr-undeclared", pr: undeclaredPr, stepsUsed });
+        } else if (result.status === "ok") {
+          // A worker turn that reads no PR, or whose read fails, leaves a run with no prompt PR.
+          reviewerPromptPr = null;
         }
-      } else {
-        workerTimeoutStreak = 0;
       }
-    }
 
-    // Set whatever the turn returned: a reviewer turn that ended in a handled error
-    // is still the report a `review-only` finish records. The replay of a
-    // continued run applies the same transition.
-    gate = applyResult(gate, roleName, result);
-    finishRefused = false;
-
-    let newlyDeclared = null;
-    let newlyUndeclared = null;
-    if (isWorkerDispatch && declaredPr === null && requireCi === null && compareHead === null) {
-      const resolved = await declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs });
-      newlyDeclared = resolved.pr;
-      if (newlyDeclared !== null) {
-        declaredPr = newlyDeclared;
-        gatedPr = newlyDeclared;
-        undeclaredPr = null;
-        reviewerPromptPr = null;
-        onEvent({ type: "pr-declared", pr: declaredPr, stepsUsed });
-      } else if (resolved.undeclaredPr !== null) {
-        // A later worker turn can refuse another PR, and the latest one is the PR to compare.
-        // An earlier undeclared PR stays the compare target when a later turn names none. The
-        // compare reads the PR state, so a PR that is closed or merged refuses the finish.
-        undeclaredPr = newlyUndeclared = resolved.undeclaredPr;
-        reviewerPromptPr = { number: resolved.undeclaredPr, repo: resolved.repo };
-        onEvent({ type: "pr-undeclared", pr: undeclaredPr, stepsUsed });
-      } else if (result.status === "ok") {
-        // A worker turn that reads no PR, or whose read fails, leaves a run with no prompt PR.
-        reviewerPromptPr = null;
+      // The disk keeps the pull request number that the lookup added.
+      if (newlyDeclared !== null || newlyUndeclared !== null) await onWorkerBoundary?.();
+      let preparedResult = result;
+      let excerpts = {};
+      if (result.status === "ok") {
+        const limitedReport =
+          "report" in result
+            ? await limitChildReport({
+                report: result.report,
+                writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+              })
+            : { report: result.report, excerpt: null };
+        const needsRaw = !result.report || result.reportOutsideBlockException;
+        const limitedRaw = needsRaw
+          ? await limitChildRaw({
+              text: result.response,
+              writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+            })
+          : null;
+        preparedResult = {
+          ...result,
+          ...("report" in result ? { report: limitedReport.report } : {}),
+          ...(limitedRaw === null ? {} : { response: limitedRaw.text }),
+        };
+        excerpts = {
+          ...(limitedReport.excerpt === null ? {} : { report: limitedReport.excerpt }),
+          ...(limitedRaw?.excerpt ? { raw: limitedRaw.excerpt } : {}),
+        };
       }
+      prompt = resultPrompt({
+        result: preparedResult,
+        excerpts,
+        stepsUsed,
+        maxSteps,
+        workerModelSwitched,
+        declaredPr: newlyDeclared,
+        undeclaredPr: newlyUndeclared,
+        taskIssueChanged,
+        mode,
+        orchestratorKind: orchestrator?.kind ?? null,
+        timeout,
+        cwd,
+      });
+      promptHoldsWorkerResult = isWorkerDispatch;
+      promptHoldsReport =
+        result.status === "ok" && result.report !== null && result.report !== undefined;
+      // The hash moves only after the result prompt carried the field or the unchanged read.
+      issueTracker?.commit();
     }
-
-    // The disk keeps the pull request number that the lookup added.
-    if (newlyDeclared !== null || newlyUndeclared !== null) await onWorkerBoundary?.();
-    prompt = resultPrompt({
-      result,
-      stepsUsed,
-      maxSteps,
-      workerModelSwitched,
-      declaredPr: newlyDeclared,
-      undeclaredPr: newlyUndeclared,
-      taskIssueChanged,
-      mode,
-      orchestratorKind: orchestrator?.kind ?? null,
-      timeout,
-      cwd,
-    });
-    promptHoldsWorkerResult = isWorkerDispatch;
-    // The hash moves only after the result prompt carried the field or the unchanged read.
-    issueTracker?.commit();
+  } finally {
+    if (privateExcerptDir !== null) {
+      await rm(privateExcerptDir, { recursive: true, force: true }).catch((err) => {
+        logWarn(
+          `orchestrator: the private excerpt directory could not be removed (${err?.code ?? "error"})`,
+        );
+      });
+    }
   }
 }
 
@@ -788,7 +882,7 @@ function createOrchestratorAdapter({
     }
   };
   return {
-    async run(state, p, { holdsWorkerResult = false, ...opts }) {
+    async run(state, p, { holdsWorkerResult = false, holdsPromptReport = false, ...opts }) {
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
@@ -867,7 +961,7 @@ function createOrchestratorAdapter({
         logWarn("orchestrator: context limit reached. Starting a fresh conversation.");
         clearRoleSession(state);
         pending = true;
-        const checkpoint = await getCheckpoint?.();
+        const checkpoint = await getCheckpoint?.({ omitReport: holdsPromptReport });
         return send(
           p === instructions
             ? firstPrompt(checkpoint, "context-limit")

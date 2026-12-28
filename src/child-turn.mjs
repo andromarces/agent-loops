@@ -7,6 +7,7 @@ import {
   throwIfCanceled,
 } from "./agents/shared.mjs";
 import { readCheckpoint } from "./lib/checkpoint.mjs";
+import { directoryHasEntries, writeExcerptFile } from "./lib/limits.mjs";
 import { settleInOrder } from "./lib/map-in-batches.mjs";
 import { errorLine, firstErrorLine, readableErrorText, readProp } from "./lib/error-message.mjs";
 import { readRequiredChecks } from "./lib/checks/ci-gate.mjs";
@@ -402,6 +403,7 @@ export async function runChild(options) {
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
     localFilesCopied = [],
+    excerptDir = null,
     // The role's last parsed report, for a fresh-session checkpoint.
     lastReport = null,
     // The run's step budget, for the same checkpoint.
@@ -516,9 +518,13 @@ export async function runChild(options) {
   // store read. One call with no usable record makes the set unknown.
   const turnDirs = [];
   let turnDirUnknown = false;
+  let grantExcerptDir = null;
 
   const invokeRole = async (finalPrompt) => {
     let recorded = false;
+    if (grantExcerptDir === null && excerptDir !== null) {
+      grantExcerptDir = (await directoryHasEntries(excerptDir)) ? excerptDir : "";
+    }
     const tmpdirCallback = isReviewer
       ? async (record) => {
           // The directory is gone by the time of the read, so its path comes from the record.
@@ -538,6 +544,7 @@ export async function runChild(options) {
         opts: {
           cwd,
           readOnly,
+          ...(grantExcerptDir ? { excerptDir: grantExcerptDir } : {}),
           ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
           ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
           ...(startupGuard ? { startupGuard } : {}),
@@ -626,8 +633,22 @@ export async function runChild(options) {
     }
   };
 
-  const freshCheckpoint = () =>
-    readCheckpoint({ cwd, signal, report: lastReport, stepsUsed, maxSteps, roleName });
+  const freshCheckpoint = async () => {
+    const checkpoint = await readCheckpoint({
+      cwd,
+      signal,
+      report: lastReport,
+      stepsUsed,
+      maxSteps,
+      roleName,
+      writeExcerpt:
+        excerptDir === null
+          ? null
+          : (kind, text) => writeExcerptFile({ dir: excerptDir, role: roleName, kind, text }),
+    });
+    if (checkpoint.lastReportExcerpt?.path) grantExcerptDir = excerptDir;
+    return checkpoint;
+  };
 
   const assertReviewerUnchanged = async (before) => {
     if (!isReviewer || before === null) {

@@ -153,3 +153,104 @@ test.each([
   expect(run.calls).toBe(0);
   expect(run.exitCode).toBe(1);
 });
+
+// Usefulness: acceptance (ADR 0391) — operator task inputs over 65,536 bytes refuse before any turn.
+test("--task over the limit refuses before any turn, including a multi-byte text", async () => {
+  const over = await runHeadless(["--task", "a".repeat(65_537)]);
+  expect(over.calls).toBe(0);
+  expect(over.exitCode).toBe(1);
+  expect(over.errors).toContain("--task");
+  expect(over.errors).toContain("65537");
+  expect(over.errors).toContain("65536");
+  expect(over.errors).not.toContain("aaaa");
+  const multibyte = await runHeadless(["--task", "é".repeat(32_769)]);
+  expect(multibyte.calls).toBe(0);
+  expect(multibyte.errors).toContain("65538");
+  expect(multibyte.errors).not.toContain("é");
+});
+
+// Usefulness: acceptance (ADR 0391) — a task at exactly 65,536 bytes starts normally.
+test("--task at the limit starts normally", async () => {
+  const task = "b".repeat(65_536);
+  const run = await runHeadless(["--task", task]);
+  expect(run.calls).toBeGreaterThan(0);
+  expect(run.task).toBe(task);
+});
+
+// Usefulness: acceptance (ADR 0391) — task-file and stdin inputs refuse over the limit and pass at it.
+test("--task-file and stdin refuse 65,537 bytes and start at 65,536 bytes", async () => {
+  const overFile = await runHeadless(["--task-file", await taskFile("a".repeat(65_537))]);
+  expect(overFile.calls).toBe(0);
+  expect(overFile.errors).toContain("--task-file");
+  expect(overFile.errors).toContain("65537");
+  const atFile = await runHeadless(["--task-file", await taskFile("c".repeat(65_536))]);
+  expect(atFile.calls).toBeGreaterThan(0);
+  expect(atFile.task).toBe("c".repeat(65_536));
+  const overStdin = await runHeadless(["--task-file", "-"], {
+    stdin: async () => "d".repeat(65_537),
+  });
+  expect(overStdin.calls).toBe(0);
+  expect(overStdin.errors).toContain("65537");
+  const atStdin = await runHeadless(["--task-file", "-"], {
+    stdin: async () => "e".repeat(65_536),
+  });
+  expect(atStdin.calls).toBeGreaterThan(0);
+  expect(atStdin.task).toBe("e".repeat(65_536));
+});
+
+async function runWithWorkerNote(note) {
+  const repo = await createTempRepo();
+  created.push(repo);
+  const transcriptDir = await mkdtemp(join(tmpdir(), "transcript-"));
+  created.push(transcriptDir);
+  const transcript = join(transcriptDir, "transcript.json");
+  const errors = [];
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation((message) => errors.push(String(message)));
+  const origExitCode = process.exitCode;
+  let calls = 0;
+  const agents = {
+    codex: {
+      async run() {
+        calls += 1;
+        return JSON.stringify({ action: "abort", reason: "done" });
+      },
+    },
+    claude: { run: async () => "worker" },
+    agy: { run: async () => "reviewer" },
+  };
+  try {
+    await main([...BASE, "--task", "t", "--cwd", repo, "--transcript", transcript], agents);
+    calls = 0;
+    errors.length = 0;
+    await main(
+      [
+        ...BASE,
+        "--cwd",
+        repo,
+        "--transcript",
+        transcript,
+        "--continue-from",
+        transcript,
+        "--task",
+        "t",
+        "--worker-note",
+        note,
+      ],
+      agents,
+    );
+    return { calls, errors: errors.join("\n"), exitCode: process.exitCode };
+  } finally {
+    process.exitCode = origExitCode;
+  }
+}
+
+// Usefulness: acceptance (ADR 0391) — worker-note refuses 65,537 bytes and starts at 65,536 bytes.
+test("--worker-note refuses over the limit and continues at the limit", async () => {
+  const over = await runWithWorkerNote("n".repeat(65_537));
+  expect(over.calls).toBe(0);
+  expect(over.errors).toContain("--worker-note");
+  expect(over.errors).toContain("65537");
+  const at = await runWithWorkerNote("m".repeat(65_536));
+  expect(at.calls).toBeGreaterThan(0);
+});

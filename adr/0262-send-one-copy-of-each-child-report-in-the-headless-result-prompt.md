@@ -4,6 +4,8 @@
 
 partially-superseded
 
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). The replaced part is decision 3, which keeps `raw` whole with no bound. Over 16,384 bytes, `raw` is redacted, excerpted, and written to a file with `rawExcerpt` beside it. Every other decision stays in force.
+
 Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 8’s markdown sentence ("A `markdown` run reads `parseVerdict(result.response)`.") and its both-envelopes-share-one-helper sentence, and the Consequences bullet "A reviewer result carries its verdict in both report formats." A reviewer result now reads its stored verdict only. Every other decision stays in force.
 
 ## Supersedes

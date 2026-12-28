@@ -10,6 +10,8 @@ Partially superseded by [ADR 0277: Adopt an existing local copy into the compari
 
 Partially superseded by [ADR 0318: Require Git 2.36.0 and name it when the work tree list refuses -z](0318-require-git-2-36-and-name-it-when-worktree-list-refuses-z.md). ADR 0318 replaces the paragraph "Minimum Git version" of decision 10. In force: decision 15, so the failed command fails the init, no fallback to the plain format, and every part that ADR 0050 and ADR 0277 do not replace.
 
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). The replaced part is decision 13's uncapped `localFiles` lists. Each list carries at most 20 entries and a count only when cut. Every other part of decisions 4 and 13 stays in force.
+
 ## Date
 
 2026-10-04

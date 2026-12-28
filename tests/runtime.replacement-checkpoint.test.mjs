@@ -1,3 +1,6 @@
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
 
 // Answers `git` from memory, so each snapshot read runs no Git process.
@@ -706,4 +709,111 @@ test.each(ROWS)("turn exit: %s", async (_name, start, calls, expected) => {
     id: expected.id === undefined ? "orch-1" : expected.id,
     sum,
   });
+});
+
+// Usefulness: acceptance (ADR 0391) — a pending worker result is checkpointed once after a context limit.
+test("a context-limit retry after a worker result omits the repeated checkpoint report", async () => {
+  const { prompts } = await run({
+    replies: [RUN_WORKER, fails({ errorKind: "context-limit" }), FINISH],
+    worker: [report("worker done")],
+  });
+  expect(prompts).toHaveLength(3);
+  expect(prompts[2]).toContain("Its step counts and work tree state are below.");
+  expect(prompts[2]).not.toContain('"lastReport"');
+  expect(prompts[2].split('"conclusion":"worker done"')).toHaveLength(2);
+});
+
+// Usefulness: acceptance (ADR 0391) — a pending reviewer report is likewise sent only once.
+test("a context-limit retry after a reviewer result omits the repeated checkpoint report", async () => {
+  const { prompts } = await run({
+    replies: [RUN_WORKER, RUN_REVIEWER, fails({ errorKind: "context-limit" }), FINISH],
+    worker: [report("worker done")],
+    reviewer: [report("reviewer done", { verdict: "accept" })],
+  });
+  expect(prompts).toHaveLength(4);
+  expect(prompts[3]).not.toContain('"lastReport"');
+  expect(prompts[3].split('"conclusion":"reviewer done"')).toHaveLength(2);
+});
+
+// Usefulness: acceptance (ADR 0391) — an error result keeps the checkpoint report.
+test("a context-limit retry after an error result keeps the latest checkpoint report", async () => {
+  const { prompts } = await run({
+    replies: [RUN_WORKER, RUN_WORKER, fails({ errorKind: "context-limit" }), FINISH],
+    worker: [
+      report("first report"),
+      () => {
+        throw new Error("worker failed");
+      },
+    ],
+  });
+  expect(prompts).toHaveLength(4);
+  expect(prompts[3]).toContain('"lastReport"');
+  expect(prompts[3]).toContain('"conclusion":"first report"');
+  expect(prompts[3]).toContain("Its last report, step counts, and work tree state are below.");
+});
+
+// Usefulness: acceptance (ADR 0391) — a repair prompt keeps the checkpoint report.
+test("a context-limit retry of a repair prompt keeps the checkpoint report", async () => {
+  const { prompts } = await run({
+    replies: [RUN_WORKER, INVALID, fails({ errorKind: "context-limit" }), FINISH],
+    worker: [report("worker done")],
+  });
+  expect(prompts).toHaveLength(4);
+  expect(prompts[3]).toContain('"lastReport"');
+  expect(prompts[3]).toContain('"conclusion":"worker done"');
+});
+
+// Usefulness: acceptance (ADR 0391) — a headless result prompt holds the excerpt, path, and full redacted file.
+test("a headless result prompt caps an oversized report and raw with excerpt files", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "runtime-limit-"));
+  const transcript = join(dir, "transcript.json");
+  const secret = "H".repeat(40);
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET_VALUE", secret);
+  try {
+    const bigReport =
+      "```agent-loop-report\n" +
+      JSON.stringify({
+        conclusion: "done",
+        why: `${"w".repeat(20_000)}${secret}`,
+        blockers: "none",
+        checks: "ran",
+        notes: "n",
+        deferred: "later",
+      }) +
+      "\n```";
+    const reportRun = await run({
+      replies: [RUN_WORKER, FINISH],
+      worker: [bigReport],
+      transcript,
+    });
+    expect(reportRun.prompts).toHaveLength(2);
+    const reportPrompt = reportRun.prompts[1];
+    expect(reportPrompt).toContain("reportExcerpt");
+    const reportPath = reportPrompt.match(/"path":"([^"]+)"/)?.[1];
+    expect(reportPath).toBeTruthy();
+    const reportFull = await readFile(reportPath, "utf8");
+    expect(reportFull).toContain("[redacted:AGENT_LOOP_TEST_SECRET_VALUE]");
+    expect(reportFull).not.toContain(secret);
+    const reportLine = reportPrompt.split("\n").find((line) => line.startsWith('{"role"'));
+    const reportPayload = JSON.parse(reportLine);
+    expect(Buffer.byteLength(JSON.stringify(reportPayload.report), "utf8")).toBeLessThanOrEqual(
+      16_384,
+    );
+
+    const rawTranscript = join(dir, "raw.json");
+    const rawRun = await run({
+      replies: [RUN_WORKER, FINISH],
+      worker: [`${"r".repeat(20_000)}${secret}`],
+      transcript: rawTranscript,
+    });
+    expect(rawRun.prompts[1]).toContain("rawExcerpt");
+    const rawPath = rawRun.prompts[1].match(/"path":"([^"]+)"/)?.[1];
+    expect(rawPath).toBeTruthy();
+    const rawFull = await readFile(rawPath, "utf8");
+    expect(rawFull).toContain("[redacted:AGENT_LOOP_TEST_SECRET_VALUE]");
+    expect(rawFull).not.toContain(secret);
+  } finally {
+    vi.unstubAllEnvs();
+    await removePath(dir);
+  }
 });

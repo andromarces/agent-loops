@@ -16,6 +16,8 @@ Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-
 
 Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decision 6's list of the places that hold the sum, as far as it names only the role state and the transcript role record. The session record can hold it too. The rest of decision 6 and every other decision stay in force.
 
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). The checkpoint report is capped at 16,384 bytes with an excerpt file, and a context-limit retry omits it when the pending prompt holds that report. Every other rule stays in force.
+
 ## Date
 
 2026-12-15

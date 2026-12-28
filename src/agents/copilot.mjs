@@ -236,7 +236,7 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  * A turn that is not read-only passes `--allow-all` (ADR 0316).
  */
 export async function runCopilot(state, prompt, options = {}) {
-  const { cwd, readOnly, noShell, noBrowser } = options;
+  const { cwd, readOnly, noShell, noBrowser, excerptDir } = options;
   delete state.failedTurnSavedPrompt;
   const requestedSessionId = state.sessionId;
   // A missing saved turn raises `sessionMissing` before any CLI starts, so the turn reruns as a
@@ -275,6 +275,10 @@ export async function runCopilot(state, prompt, options = {}) {
   }
   if (excludedTools.length > 0) {
     args.push("--excluded-tools", ...excludedTools);
+  }
+  if (excerptDir) {
+    // Allow reads under the excerpt directory only; deny rules still win.
+    args.push("--allow-tool", `read(${excerptDir}/**)`);
   }
 
   if (state.model) {

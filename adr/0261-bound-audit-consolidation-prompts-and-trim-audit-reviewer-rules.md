@@ -4,6 +4,8 @@
 
 accepted
 
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). Decision 8 accepts a 66,000-byte focus file and keeps the full focus in the audit reviewer prompt. Operator focus input now stops at 65,536 UTF-8 bytes before any turn, and a 66,000-byte focus is refused. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0109: Coordinate reviewer audits and consolidated issue creation](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md). These parts are replaced:

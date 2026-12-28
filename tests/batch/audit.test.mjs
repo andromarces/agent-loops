@@ -3071,9 +3071,9 @@ test("an 8 KB finding beside many linked rows runs unclipped", async () => {
   ).toBe(true);
 });
 
-// Usefulness: a 66,000-byte focus with no issues consolidates within the prompt bound.
-test("a 66,000-byte focus with an empty issue list consolidates", async () => {
-  const focus = "f".repeat(66_000);
+// Usefulness: a focus at the 65,536-byte limit with no issues consolidates within the prompt bound.
+test("a 65,536-byte focus with an empty issue list consolidates", async () => {
+  const focus = "f".repeat(65_536);
   const prepared = await preparedAudit({ focus });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const gh = fakeGh();

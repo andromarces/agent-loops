@@ -51,12 +51,16 @@ function flagTerminalFailure(err) {
  * conversation id sets it, because that conversation never received the role preamble.
  */
 export async function runAgy(state, prompt, options = {}) {
-  const { readOnly } = options;
+  const { readOnly, excerptDir } = options;
   // --input-format text reads the prompt from stdin; -p is omitted because it consumes the next arg as the prompt value.
   const args = ["--input-format", "text", "--output-format", "json"];
 
   if (readOnly) {
     args.push("--mode", "plan");
+  }
+  if (excerptDir) {
+    // The CLI exposes only a workspace directory grant, limited to the excerpt directory.
+    args.push("--add-dir", excerptDir);
   }
 
   if (state.model) {

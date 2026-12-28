@@ -26,20 +26,29 @@ function parseAndValidate(rawResponse) {
  * first turn, and the repair turn passes false.
  * @param {{ agent: { run: Function }, state: object, prompt: string, holdsWorkerResult?: boolean, options?: { cwd?: string, timeout?: number | null, signal?: AbortSignal, mode?: string | null } }} params
  */
-export async function decide({ agent, state, prompt, holdsWorkerResult = false, options = {} }) {
-  const { cwd, timeout, signal, mode = null } = options;
+export async function decide({
+  agent,
+  state,
+  prompt,
+  holdsWorkerResult = false,
+  holdsPromptReport = false,
+  options = {},
+}) {
+  const { cwd, timeout, signal, mode = null, excerptDir = null } = options;
 
-  async function executeTurn(turnPrompt, holdsResult) {
+  async function executeTurn(turnPrompt, holdsResult, holdsReport) {
     return agent.run(state, turnPrompt, {
       cwd,
       readOnly: true,
       timeout,
       signal,
       holdsWorkerResult: holdsResult,
+      holdsPromptReport: holdsReport,
+      ...(excerptDir === null ? {} : { excerptDir }),
     });
   }
 
-  const firstResponse = await executeTurn(prompt, holdsWorkerResult);
+  const firstResponse = await executeTurn(prompt, holdsWorkerResult, holdsPromptReport);
   const firstValidation = parseAndValidate(firstResponse);
 
   if (firstValidation.ok) {
@@ -48,7 +57,7 @@ export async function decide({ agent, state, prompt, holdsWorkerResult = false, 
 
   logWarn(`orchestrator action invalid; taking repair turn: ${firstValidation.error}`);
   const repair = repairPrompt(firstValidation.error, mode);
-  const repairResponse = await executeTurn(repair, false);
+  const repairResponse = await executeTurn(repair, false, false);
   const repairValidation = parseAndValidate(repairResponse);
 
   if (repairValidation.ok) {

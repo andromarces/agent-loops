@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
 import { supervisorStartTime } from "../lib/process-identity.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
+import { MAX_OPERATOR_BYTES, utf8Bytes } from "../lib/limits.mjs";
 import { readControlRequest } from "./controls.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
@@ -402,6 +403,15 @@ export function createLoopLauncher({
       title,
       branch: loop.branch,
     });
+    const taskBytes = utf8Bytes(task);
+    if (taskBytes > MAX_OPERATOR_BYTES) {
+      await skipLoop(issue, {
+        skipReason: "task-too-large",
+        reason: `The rendered batch task is ${taskBytes} UTF-8 bytes, over the ${MAX_OPERATOR_BYTES}-byte limit.`,
+        extra: { workTree: null, remainingSteps: loop.remainingSteps },
+      });
+      return null;
+    }
     const workTreePath = join(prepared.workTreeRoot, loopSegment(issue));
     const recordedWorkTree = loop.workTree;
     let workTree = recordedWorkTree;

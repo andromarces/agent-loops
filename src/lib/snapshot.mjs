@@ -14,13 +14,16 @@ import {
 } from "./git-read.mjs";
 import { sha256 } from "./hash.mjs";
 import { logDebug, logError } from "./log.mjs";
+import { MAX_LIST_ENTRIES } from "./limits.mjs";
 import { beginEvidenceRead, forceCancelSignal } from "./sigint.mjs";
 
 export { SnapshotError };
 
 export class MutationError extends Error {
   constructor(role, paths) {
-    super(`Mutation detected during ${role} turn: ${paths.join(", ")}`);
+    const shown = paths.slice(0, MAX_LIST_ENTRIES);
+    const suffix = paths.length > MAX_LIST_ENTRIES ? ` (${paths.length} paths total)` : "";
+    super(`Mutation detected during ${role} turn: ${shown.join(", ")}${suffix}`);
     this.name = "MutationError";
     this.role = role;
     this.paths = paths;

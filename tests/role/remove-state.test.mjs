@@ -1032,3 +1032,16 @@ test("a missing cwd keeps the init key for RUNNER~1 and /var path forms", async 
     expect(await exists(paths.stateDir), cwd).toBe(false);
   }
 });
+
+// Usefulness: acceptance (ADR 0391) — remove-state deletes the excerpt subdirectory with the state.
+test("remove-state removes an excerpt file beside the run state", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "halted");
+  const excerptDir = join(paths.stateDir, "excerpts");
+  await mkdir(excerptDir, { recursive: true });
+  await writeFile(join(excerptDir, "worker-report-abc.txt"), "full text");
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(await exists(paths.stateDir)).toBe(false);
+  expect(await exists(excerptDir)).toBe(false);
+});

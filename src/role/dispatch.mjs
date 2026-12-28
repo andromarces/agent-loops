@@ -6,7 +6,7 @@ import { normalizeAgent } from "../agents/index.mjs";
 import { throwIfCanceled } from "../agents/shared.mjs";
 import { DEFAULT_MAX_STEPS, DEFAULT_TIMEOUT, readTaskFile, roleState } from "../lib/args.mjs";
 import { refuseHeldIds, refuseHeldSessions } from "../lib/command-line.mjs";
-import { MAX_ENTRIES, reportedPathNames } from "../lib/evidence/entry-report.mjs";
+import { reportedPathNames } from "../lib/evidence/entry-report.mjs";
 import { readableErrorMessage, redactedText, readProp } from "../lib/error-message.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { checkpointReport } from "../lib/checkpoint.mjs";
@@ -20,6 +20,15 @@ import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { recordedStartTime } from "../lib/process-identity.mjs";
 import { redactAndClean, redactJsonReplacer } from "../lib/redact.mjs";
+import {
+  capLocalFileChanges,
+  capLocalFiles,
+  capSharedGitField,
+  excerptWriter,
+  limitChildRaw,
+  limitChildReport,
+  operatorSizeRefusal,
+} from "../lib/limits.mjs";
 
 import {
   TERMINAL_LIFECYCLES,
@@ -216,6 +225,13 @@ export async function dispatch(
     }
     args.task = await readTaskFile(args.taskFile, () => stdin());
   }
+  if (args.task !== null) {
+    const refusal = operatorSizeRefusal(
+      args.taskFile !== null ? "--task-file" : "--task",
+      args.task,
+    );
+    if (refusal !== null) throw new RoleError(refusal);
+  }
 
   await assertGitWorkTree(args.cwd, { signal });
   const paths = statePaths({ cwd: args.cwd, parentSession: args.parentSession || undefined });
@@ -290,6 +306,8 @@ async function dispatchLocked(
   // refused before any turn.
   storedReportFormat(state);
   const roleName = args.role;
+  const excerptDir = join(paths.stateDir, "excerpts");
+  const writeExcerpt = excerptWriter({ dir: excerptDir, role: roleName });
 
   // The flag is the only source of the command, on every dispatch, a resume
   // included. A reviewer dispatch of a run that set one must pass it again.
@@ -458,6 +476,7 @@ async function dispatchLocked(
       startupGuard,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
+      excerptDir,
       lastReport: role.lastReport ?? null,
       maxSteps: state.maxSteps,
       sessionPromptBytes: state.sessionPromptBytes ?? null,
@@ -585,14 +604,21 @@ async function dispatchLocked(
     // worker turn (ADR 0122). A reviewer turn keeps the outcome of the error that ended it, so a
     // detected reviewer mutation with a cancel still halts the run.
     if (roleName === "worker") canceled = canceled || Boolean(signal?.aborted);
-    const payload = withTaskIssue(dispatchPayload(roleName, evidence), taskIssueChanged);
+    const fullPayload = withTaskIssue(
+      await dispatchPayload(roleName, evidence, { capLists: false }),
+      taskIssueChanged,
+    );
+    const payload = withTaskIssue(
+      await dispatchPayload(roleName, evidence, { writeExcerpt }),
+      taskIssueChanged,
+    );
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
     }
     // A cancel or a fatal guard error can end the turn after the CLI reported its session.
     // Keep the id for the resume that follows. A null id records a session the fallback cleared.
     settleTaskIssue(issueTracker, state, taskIssueChanged);
-    await recordResult(state, roleName, role, payload, {
+    await recordResult(state, roleName, role, fullPayload, {
       lifecycle: canceled ? "interrupted" : "halted",
       stateFile: paths.stateFile,
       onEvent,
@@ -606,10 +632,7 @@ async function dispatchLocked(
     return {
       exitCode: canceled ? 130 : 1,
       payload: withBudget(
-        withSparseCheckout(
-          withLocalFiles(payload, localFiles, localFilesDiffer, init ? null : MAX_ENTRIES),
-          sparseCheckout,
-        ),
+        withSparseCheckout(withLocalFiles(payload, localFiles, localFilesDiffer), sparseCheckout),
         state,
       ),
     };
@@ -641,10 +664,12 @@ async function dispatchLocked(
     payload: withBudget(
       withSparseCheckout(
         withLocalFiles(
-          withTaskIssue(dispatchPayload(roleName, result), taskIssueChanged),
+          withTaskIssue(
+            await dispatchPayload(roleName, result, { writeExcerpt }),
+            taskIssueChanged,
+          ),
           localFiles,
           localFilesDiffer,
-          init ? null : MAX_ENTRIES,
         ),
         sparseCheckout,
       ),
@@ -1067,24 +1092,24 @@ async function differingLocalFiles(state, cwd, signal) {
  * Redacts and sorts the side-aware entries. `cap` limits the count like the other path fields;
  * null keeps every entry, for the init where an `unknown` entry appears once only.
  */
-function reportedLocalFileChanges(changes, cap = MAX_ENTRIES) {
+function reportedLocalFileChanges(changes) {
   const reported = changes
     .map((entry) => ({ path: redactAndClean(String(entry.path)), changed: entry.changed }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return cap === null ? reported : reported.slice(0, cap);
+  return capLocalFileChanges(reported);
 }
 
 /**
  * Adds the copied, existing, and skipped path names of the init copy to the envelope. On a later
  * dispatch it adds the names and sides of copies that differ from the stored hash.
  */
-function withLocalFiles(payload, localFiles, localFilesDiffer, differCap = MAX_ENTRIES) {
+function withLocalFiles(payload, localFiles, localFilesDiffer) {
+  const differ = reportedLocalFileChanges(localFilesDiffer);
   return {
     ...payload,
-    ...(localFiles ? { localFiles } : {}),
-    ...(localFilesDiffer.length > 0
-      ? { localFilesDiffer: reportedLocalFileChanges(localFilesDiffer, differCap) }
-      : {}),
+    ...(localFiles ? { localFiles: capLocalFiles(localFiles) } : {}),
+    ...(differ.values.length > 0 ? { localFilesDiffer: differ.values } : {}),
+    ...(differ.count === null ? {} : { localFilesDifferCount: differ.count }),
   };
 }
 
@@ -1272,9 +1297,9 @@ async function addWorkTreePr(result, { cwd, gh, signal }) {
 // Builds the envelope for one dispatched turn. When the closing block does not
 // parse, `raw` carries the whole response. A bounded tail can drop the head of a
 // long block, and with it the text the report was meant to preserve.
-function dispatchPayload(roleName, result) {
+async function dispatchPayload(roleName, result, { writeExcerpt = null, capLists = true } = {}) {
   if (result.status !== "ok") {
-    return {
+    const errorPayload = {
       role: roleName,
       status: "error",
       error: result.error,
@@ -1288,8 +1313,18 @@ function dispatchPayload(roleName, result) {
         ...TURN_EVIDENCE_FIELDS,
       ]),
     };
+    return capLists ? capSharedGitField(errorPayload) : errorPayload;
   }
-  const report = result.report;
+  const limitedReport = await limitChildReport({
+    report: result.report ?? null,
+    writeExcerpt,
+    kind: "report",
+  });
+  const report = limitedReport.report;
+  const limitedRaw =
+    !result.report || result.reportOutsideBlockException
+      ? await limitChildRaw({ text: result.response, writeExcerpt, kind: "raw" })
+      : null;
   // The fields the dispatch envelope shares with the result prompt. `workTree` is the worker state
   // the runtime read after the turn, not the reviewer `reviewed` field. A reviewer
   // `prChecks` is the status the runtime read for a declared PR. The state file keeps it
@@ -1299,6 +1334,7 @@ function dispatchPayload(roleName, result) {
     role: roleName,
     status: "ok",
     report,
+    ...(limitedReport.excerpt === null ? {} : { reportExcerpt: limitedReport.excerpt }),
     // The required labels that a null report lacks. It names the labels only, never the response
     // text, which stays in `raw`.
     ...(result.reportMissingLabels?.length > 0
@@ -1329,8 +1365,9 @@ function dispatchPayload(roleName, result) {
 
     Object.assign(payload, turnResultFields(result, ["reviewed", "prChecks"]));
   }
-  if (!report || result.reportOutsideBlockException) {
-    payload.raw = result.response;
+  if (limitedRaw !== null) {
+    payload.raw = limitedRaw.text;
+    if (limitedRaw.excerpt !== null) payload.rawExcerpt = limitedRaw.excerpt;
   }
-  return payload;
+  return capLists ? capSharedGitField(payload) : payload;
 }

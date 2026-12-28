@@ -18,6 +18,7 @@ import {
   TASK_SOURCE_CONFLICT,
 } from "./lib/args.mjs";
 import { checkpointReport } from "./lib/checkpoint.mjs";
+import { assertOperatorSize } from "./lib/limits.mjs";
 import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
@@ -557,6 +558,8 @@ export async function main(
   let options;
   try {
     options = parseArgs(argv);
+    if (options.task !== null) assertOperatorSize("--task", options.task);
+    if (options.workerNote !== null) assertOperatorSize("--worker-note", options.workerNote);
     // A continuation whose explicit review-only mode already refuses a flag settles that
     // refusal before the task read, so a stdin producer cannot mask it. Every other
     // continuation reads the task first, then the transcript once in `loadContinuation`.
@@ -565,6 +568,7 @@ export async function main(
     }
     if (options.taskFile !== null) {
       options.task = await readTaskFile(options.taskFile, stdin);
+      assertOperatorSize("--task-file", options.task);
       assertTask(options.task);
     }
   } catch (err) {
@@ -740,6 +744,7 @@ export async function main(
             ? { onSessionAssigned, onWorkerBoundary: writeAtWorkerBoundary }
             : {}),
           signal: controller.signal,
+          transcript: options.transcript ?? null,
           roles: transcriptData.roles,
           agents,
           onEvent,

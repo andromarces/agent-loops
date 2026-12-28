@@ -194,7 +194,7 @@ const NO_SHELL_NO_BROWSER_CONFIG =
  * response text. Throws the cancel error when `options.signal` aborts.
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, noShell, noBrowser, timeout, signal, role } = options;
+  const { readOnly, noShell, noBrowser, timeout, signal, role, excerptDir } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -213,9 +213,10 @@ export async function runOpenCode(state, prompt, options = {}) {
     args.push("--session", state.sessionId);
   }
 
+  let configText = null;
   if (readOnly) {
     args.push("--agent", "plan");
-    const config =
+    configText =
       noShell && noBrowser
         ? READONLY_NO_SHELL_NO_BROWSER_CONFIG
         : noShell
@@ -223,18 +224,32 @@ export async function runOpenCode(state, prompt, options = {}) {
           : noBrowser
             ? READONLY_NO_BROWSER_CONFIG
             : READONLY_CONFIG;
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
   } else if (noShell || noBrowser) {
     // A reviewer turn receives no denial (ADR 0243); each worker-only flag reaches a worker turn
     // only, and the two policies merge into one runtime agent entry (ADR 0244, ADR 0250).
     args.push("--agent", "build");
-    const config =
+    configText =
       noShell && noBrowser
         ? NO_SHELL_NO_BROWSER_CONFIG
         : noShell
           ? NO_SHELL_CONFIG
           : NO_BROWSER_CONFIG;
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
+  }
+  if (excerptDir) {
+    const config = configText === null ? { agent: {} } : JSON.parse(configText);
+    const agentName = readOnly ? "plan" : "build";
+    config.agent ??= {};
+    config.agent[agentName] ??= {};
+    config.agent[agentName].permission ??= {};
+    const pattern = `${String(excerptDir).replaceAll("\\", "/")}/**`;
+    config.agent[agentName].permission.external_directory = {
+      ...config.agent[agentName].permission.external_directory,
+      [pattern]: "allow",
+    };
+    configText = JSON.stringify(config);
+  }
+  if (configText !== null) {
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };
   }
 
   // Argument validation rejects an effort without a model; this guards a direct adapter call.

@@ -11,6 +11,7 @@ import {
   walkFlags,
 } from "../lib/args.mjs";
 import { normalizeAgent } from "../lib/agent-kinds.mjs";
+import { operatorSizeRefusal } from "../lib/limits.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import {
   applyBatchFlag,
@@ -180,7 +181,7 @@ export function parseAuditArgs(argv) {
  * Throws a usage error for a read failure or a blank focus, before any state write.
  * @param {{ focus?: string|null, focusFile?: string|null }} options parsed options
  */
-async function resolveFocus(options) {
+export async function resolveFocus(options) {
   if ((options.focus ?? null) !== null && (options.focusFile ?? null) !== null) {
     throw usage("--focus and --focus-file cannot be combined.");
   }
@@ -198,6 +199,8 @@ async function resolveFocus(options) {
   if (focus === null) return null;
   const text = focus.trim();
   if (text === "") throw usage(`${fromFile ? "--focus-file" : "--focus"} must not be empty.`);
+  const refusal = operatorSizeRefusal(fromFile ? "--focus-file" : "--focus", text);
+  if (refusal !== null) throw usage(refusal);
   return text;
 }
 

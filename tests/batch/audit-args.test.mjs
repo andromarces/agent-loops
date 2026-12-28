@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
 import { afterAll, expect, test, vi } from "vite-plus/test";
-import { parseAuditArgs, prepareAudit } from "../../src/batch/audit-args.mjs";
+import { parseAuditArgs, prepareAudit, resolveFocus } from "../../src/batch/audit-args.mjs";
 import { parseBatchArgs } from "../../src/batch/args.mjs";
 import { git } from "../../src/batch/git.mjs";
 import { canonicalPath } from "../../src/lib/canonical-path.mjs";
@@ -412,4 +412,12 @@ test("a canceled work tree top read does not refuse the audit root", async () =>
       { gitRun },
     ),
   ).resolves.toMatchObject({ base: "trunk" });
+});
+
+// Usefulness: acceptance (ADR 0391) — focus inputs refuse over 65,536 bytes and trim at it.
+test("audit focus refuses 65,537 bytes and accepts 65,536 bytes trimmed", async () => {
+  await expect(resolveFocus({ focus: "f".repeat(65_537) })).rejects.toThrow(/--focus.*65537/);
+  await expect(resolveFocus({ focus: "é".repeat(32_769) })).rejects.toThrow(/65538/);
+  const atLimit = await resolveFocus({ focus: `  ${"f".repeat(65_536)}  ` });
+  expect(atLimit).toBe("f".repeat(65_536));
 });

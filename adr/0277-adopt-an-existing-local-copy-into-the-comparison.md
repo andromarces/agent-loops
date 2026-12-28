@@ -4,6 +4,8 @@
 
 accepted
 
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). The replaced part is decision 4's uncapped init envelope. Each list caps at 20 entries with a count when cut, and `unknown` entries come first. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0018: Copy untracked local files into a linked run work tree](0018-copy-local-files-into-a-linked-run-work-tree.md). The replaced parts are decision 4's rule that a file which already exists in `--cwd` is reported as skipped, and decision 13's report shape `localFiles: { copied, skipped }`. Decision 5, no overwrite, stays in force: the init never replaces, deletes, or changes the mode of an existing file. Every other decision of ADR 0018 stays in force.

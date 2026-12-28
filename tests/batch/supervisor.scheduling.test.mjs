@@ -628,3 +628,39 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
     await cleanupRepo();
   }
 });
+
+// Usefulness: acceptance (ADR 0391) — a rendered task over the limit skips only that loop.
+test("a rendered task over the limit skips the loop before work tree or child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    taskTemplate: `${"x".repeat(65_528)}{branch}`,
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async () => {
+          throw new Error("no work tree may be created for an oversized rendered task");
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(summary.loops[0]).toMatchObject({
+      status: "skipped",
+      skipReason: "task-too-large",
+    });
+    expect(summary.loops[0].reason).toContain("65536");
+    expect(child.calls).toHaveLength(0);
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});

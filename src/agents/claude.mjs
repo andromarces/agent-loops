@@ -159,7 +159,17 @@ async function ownsSession(id, cwd, role) {
  * `sessionMissing` error before any CLI starts, so the runtime reruns the turn as a first turn.
  */
 export async function runClaude(state, prompt, options = {}) {
-  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell, noBrowser } = options;
+  const {
+    cwd,
+    readOnly,
+    role,
+    onSessionAssigned,
+    onInitModel,
+    env,
+    noShell,
+    noBrowser,
+    excerptDir,
+  } = options;
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
   const requestedSessionId = state.sessionId;
@@ -195,6 +205,10 @@ export async function runClaude(state, prompt, options = {}) {
   ];
   if (deniedTools.length > 0) {
     args.push("--disallowedTools", deniedTools.join(","));
+  }
+  if (excerptDir) {
+    // A read-only allow rule for the excerpt directory only; no settings or skills load from it.
+    args.push("--allowedTools", `Read(${excerptDir}/**)`);
   }
   if (noBrowser) {
     // Claude in Chrome is a dynamic MCP server the CLI loads only with `--chrome`; the live probe

@@ -4362,3 +4362,41 @@ test("an unparseable claim refuses a stopped release as unparseable", async () =
     await removePath(root);
   }
 });
+
+// Usefulness: acceptance (ADR 0391) — set-task refuses over the limit before a control request.
+test("batch set-task refuses 65,537 bytes and accepts 65,536 bytes", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const over = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "2", "--task", "a".repeat(65_537)]),
+    );
+    expect(over.code).toBe(2);
+    expect(over.err).toContain("--task");
+    expect(over.err).toContain("65537");
+    const control = await withRunsRoot(runsRoot, () =>
+      readControlRequest({ paths: batchPaths(runsRoot), batchId: prepared.id, item: 2 }),
+    );
+    expect(control).toBeNull();
+    const atLimit = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "2", "--task", "b".repeat(65_536)]),
+    );
+    expect(atLimit.code).toBe(0);
+    child.pending[0].resolve({ exitCode: 0 });
+    await waitForLaunch(child, 1);
+    child.pending[1].resolve({ exitCode: 0 });
+    await run;
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});

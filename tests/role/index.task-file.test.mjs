@@ -166,3 +166,55 @@ test("--task-file after init is refused wherever --task is refused", async () =>
   expect(state.reason).toBeUndefined();
   expect(state.maxSteps).not.toBe(9);
 });
+
+// Usefulness: acceptance (ADR 0391) — role task inputs refuse over the limit before a turn.
+test("role --task and --task-file refuse over 65,536 bytes and init at it", async () => {
+  const repo = await newRunRepo();
+  const over = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_WITHOUT_TASK, "--task", "a".repeat(65_537)]), repo),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "p",
+    },
+  );
+  expect(over.exitCode).toBe(1);
+  expect(over.payload.error).toContain("--task");
+  expect(over.payload.error).toContain("65537");
+  const overFile = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", await roleTaskFile("a".repeat(65_537))]),
+      repo,
+    ),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "p",
+    },
+  );
+  expect(overFile.exitCode).toBe(1);
+  expect(overFile.payload.error).toContain("--task-file");
+  expect(overFile.payload.error).toContain("65537");
+  const multibyte = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_WITHOUT_TASK, "--task", "é".repeat(32_769)]), repo),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "p",
+    },
+  );
+  expect(multibyte.exitCode).toBe(1);
+  expect(multibyte.payload.error).toContain("65538");
+  const atInline = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_WITHOUT_TASK, "--task", "b".repeat(65_536)]), repo),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "continue working",
+    },
+  );
+  expect(atInline.exitCode).toBe(0);
+  expect((await readRepoState(repo)).task).toBe("b".repeat(65_536));
+});
+
+async function roleTaskFile(content) {
+  const path = join(await createInputDir(), "role-task-limit.md");
+  await writeFile(path, content);
+  return path;
+}
