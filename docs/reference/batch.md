@@ -255,10 +255,10 @@ A loop is `queued`, `running`, `waiting`, `succeeded`, `skipped`, `failed`, `sto
 
 `batch status --batch <id>` prints compact one-line JSON by default. It omits `items`, `task`,
 `taskText`, `taskOverride`, `text`, and `settings.taskTemplate`, and keeps `taskSource`. `--full`
-prints the present indented JSON for both status forms. With no id, `batch status` prints one
-compact entry per batch, newest first, with `id`, `status`, `createdAt`, and loop status counts.
-The no-id form makes no GitHub read. An unreadable checkpoint keeps its entry and names the error
-in `error`.
+prints the full indented JSON, with `items`, task text, and whole path lists, for both status
+forms. With no id, `batch status` prints one compact entry per batch, newest first, with `id`,
+`status`, `createdAt`, and loop status counts. The no-id form makes no GitHub read. An unreadable
+checkpoint keeps its entry and names the error in `error`.
 
 The compact form bounds each path list to its first 20 entries and adds a total sibling. The total
 fields are `pathsTotal` for `overlapGroups[].paths` and `trialMergeGroups[].paths`, `conflictsTotal`

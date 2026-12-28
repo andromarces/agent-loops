@@ -9,7 +9,7 @@ Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop 
 Partially superseded by [ADR 0393: Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md).
 The replaced part is decision 3's sentence that `batch status` shows `task`, `taskText`, and `taskSource`.
 Default `batch status` omits task text and keeps `taskSource`.
-`--full` prints the present output.
+`--full` prints the full indented JSON, with task text and whole path lists.
 Every other part stays in force.
 
 ## Superseded by
@@ -30,7 +30,7 @@ while the command waited stay in force.
 [adr/0393-print-a-compact-batch-status-by-default.md](0393-print-a-compact-batch-status-by-default.md)
 partially supersedes this ADR. The replaced part is decision 3's sentence that `batch status`
 shows `task`, `taskText`, and `taskSource`. Default `batch status` omits task text and keeps
-`taskSource`. `--full` prints the present output. Every other decision, consequence, and
+`taskSource`. `--full` prints the full indented JSON, with task text and whole path lists. Every other decision, consequence, and
 acceptance check stays in force.
 
 ## Supersedes
@@ -115,7 +115,7 @@ running.
 The checkpoint records `taskSource`: the source kind (`inline` or `file`), the file's base name
 for a file source, and the source time. `batch status` shows `task`, `taskText`, and `taskSource`,
 so the owner sees both the replaced text and where it came from.
-Superseded in part by [ADR 0393](0393-print-a-compact-batch-status-by-default.md): default `batch status` omits `task` and `taskText` and keeps `taskSource`; `--full` prints the present output.
+Superseded in part by [ADR 0393](0393-print-a-compact-batch-status-by-default.md): default `batch status` omits task text and keeps `taskSource`. `--full` prints the full indented JSON, with task text and whole path lists.
 
 ### 4. One exclusive control file per item
 

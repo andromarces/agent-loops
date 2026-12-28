@@ -476,8 +476,8 @@ test("compact --batch output omits long task text and keeps taskSource", async (
   }
 });
 
-// Usefulness: --full prints the present indented JSON for both the batch and list forms (issue 2725).
-test("--full prints the present indented output for both status forms", async () => {
+// Usefulness: --full prints the full indented JSON with items, task text, and whole path lists (issue 2725).
+test("--full prints the full indented JSON with items, task text, and whole path lists", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-full-"));
   const manifest = statusManifest("b-full");
   const loops = [statusLoop(1, { pr: null })];

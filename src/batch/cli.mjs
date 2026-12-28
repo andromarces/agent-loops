@@ -196,10 +196,12 @@ summary holds trialMergeNotRun with the reason, and batch status shows it for a 
 
 \`batch status\` prints one-line JSON without task text by default. It omits \`items\`, \`task\`,
 \`taskText\`, \`taskOverride\`, \`text\`, and \`settings.taskTemplate\`, and keeps \`taskSource\`.
---full prints the present indented JSON for both status forms. With no id, \`batch status\` prints
-one entry per batch with \`id\`, \`status\`, \`createdAt\`, and loop status counts. A compact path
-list keeps its first 20 entries and adds \`pathsTotal\`, \`conflictsTotal\`, or
-\`overlappingPathsTotal\`. The final \`batch start\` and \`batch resume\` summaries use the compact loop entry and omit task text.
+--full prints the full indented JSON, with \`items\`, task text, and whole path lists, for both
+status forms. With no id, \`batch status\` prints one entry per batch with \`id\`, \`status\`,
+\`createdAt\`, and loop status counts. A compact path list keeps its first 20 entries and adds
+\`pathsTotal\`, \`conflictsTotal\`, or
+\`overlappingPathsTotal\`. The final \`batch start\` and \`batch resume\` summaries use the
+compact loop entry and omit task text.
 
 \`batch stop\` stops one item of a running batch, leaves every other loop running, and keeps the
 stopped loop's work tree, branch, and pull request. --item is the identity that \`batch status\`

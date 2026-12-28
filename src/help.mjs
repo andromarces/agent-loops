@@ -185,13 +185,13 @@ Subcommands:
                                 or a work-tree root inside a Git work tree is refused with
                                 exit 2 before any claim, work tree, checkpoint, or child exists.
   agent-loop batch status       Read a batch and write nothing. --batch <id> prints compact
-                                one-line JSON without task text or items. --full prints the
-                                present indented JSON. With no id it lists one compact entry
-                                per batch, newest first, with loop status counts. The compact
-                                form bounds path lists to 20 entries with a total field, and
-                                start and resume summaries use the compact loop entry.
-                                A loop entry names a pending decision, its options, its
-                                recommendation, and a required merge.
+                                one-line JSON without task text or items. --full prints the full
+                                indented JSON, with items, task text, and whole path lists. With
+                                no id it lists one compact entry per batch, newest first, with
+                                loop status counts. The compact form bounds path lists to 20
+                                entries with a total field, and start and resume summaries use
+                                the compact loop entry. A loop entry names a pending decision,
+                                its options, its recommendation, and a required merge.
   agent-loop batch resume       Continue an interrupted batch with the remaining step
                                 budget. Requires --batch <id>. A live owner is never
                                 restarted. A pending decision stays pending until answered.

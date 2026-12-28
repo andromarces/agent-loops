@@ -10,19 +10,19 @@ This ADR partially supersedes
 [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md).
 The replaced part is decision 3's sentence that `batch status` shows `task`, `taskText`, and `taskSource`.
 Default `batch status` omits task text and keeps `taskSource`.
-`--full` prints the present output.
+`--full` prints the full indented JSON with task text and whole path lists that both status forms printed before this ADR.
 
 This ADR partially supersedes
 [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md).
 The replaced part is decision 6's sentence that `batch status` prints the stored overlap fields.
 Default `batch status` bounds `overlapGroups[].paths` to 20 entries and adds `pathsTotal`.
-`--full` prints the stored list.
+`--full` prints the full indented JSON, with whole stored path lists, as both status forms printed before this ADR.
 
 This ADR partially supersedes
 [ADR 0195: Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md).
 The replaced part is decision 4's sentence on `overlappingPaths` output.
 Default `batch status` bounds `baseAdvanced.overlappingPaths` to 20 entries and adds `overlappingPathsTotal`.
-`--full` prints the stored list.
+`--full` prints the full indented JSON, with whole stored path lists, as both status forms printed before this ADR.
 
 ## Date
 
@@ -55,7 +55,7 @@ The interactive `agent-loop status` view and JSON must not change.
    The counts use the same loop rule as `--batch`, so a dead owner counts as `stale` and skipped and queued items count too.
    The command reuses `readBatchStatus` with no `gh`, so it makes no GitHub read.
    An unreadable checkpoint keeps its entry and names the read error in `error`.
-5. **`--full` option.** `--full` prints the present output and indent for both status forms.
+5. **`--full` option.** `--full` prints the full indented JSON, with `items`, task text, and whole path lists, for both status forms.
    Only `status` accepts it; `resume`, `remove`, and `batch audit` refuse it as an unknown argument.
    `--full=<value>` is refused, and `--help` keeps its behavior.
 6. **Compact final summary.** The printed final summary of `batch start` and `batch resume` uses the compact loop entry on every exit path.
