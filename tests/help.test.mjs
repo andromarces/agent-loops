@@ -165,6 +165,35 @@ test("the batch help names item kinds and the mixed-request path", () => {
   expect(help).toContain("--reviewer-workspace-write");
 });
 
+// Usefulness: help and batch docs state the compact status default, --full, bounds, and summary (issue 2725).
+test("the batch help and docs state the compact status default", async () => {
+  const batchHelp = (await renderBatchStartHelp()).replace(/\s+/g, " ");
+  const topHelp = render(printHelp).replace(/\s+/g, " ");
+  const reference = (
+    await readFile(new URL("../docs/reference/batch.md", import.meta.url), "utf8")
+  ).replace(/\s+/g, " ");
+  const runs = (
+    await readFile(new URL("../docs/orchestrator/batch-runs.md", import.meta.url), "utf8")
+  ).replace(/\s+/g, " ");
+  for (const text of [batchHelp, topHelp]) {
+    expect(text).toContain("--full");
+    expect(text).toContain("20 entries");
+    expect(text).toContain("compact loop entry");
+    expect(text).toContain("one-line JSON without task text");
+    expect(text).toContain("full indented JSON");
+    expect(text).toContain("loop status counts");
+  }
+  expect(batchHelp).toContain("batch status [--batch <id>] [--full]");
+  for (const text of [batchHelp, reference, runs]) {
+    expect(text).toContain("pathsTotal");
+    expect(text).toContain("conflictsTotal");
+    expect(text).toContain("overlappingPathsTotal");
+    expect(text).toContain("--full");
+  }
+  expect(runs).toContain("20 entries");
+  expect(reference).toContain("compact loop entry");
+});
+
 // Usefulness: the batch and top-level help state the fallback and manual continuation rules with
 // the same facts as the docs and the runtime decision.
 test("the batch and top-level help state the fallback and continuation facts", async () => {

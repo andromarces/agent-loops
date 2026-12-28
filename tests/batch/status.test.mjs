@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { createBatchStore } from "../../src/batch/store.mjs";
 import { createDecision, newDecisionId } from "../../src/batch/decisions.mjs";
-import { readBatchStatus } from "../../src/batch/status.mjs";
+import { compactBatchStatus, readBatchStatus } from "../../src/batch/status.mjs";
 import { pageStdout } from "../gh-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -447,3 +447,252 @@ test.each([
     }
   },
 );
+
+// Usefulness: compact status omits every task-text source but keeps taskSource and all other fields (issue 2725).
+test("compact status equals the full view except the named removals and bounded lists", () => {
+  const paths = (prefix) => Array.from({ length: 21 }, (_, index) => `${prefix}${index}.mjs`);
+  const source = { kind: "inline", time: "2026-01-01T00:00:00.000Z" };
+  const full = {
+    id: "b1",
+    status: "completed",
+    completion: { status: "completed", complete: false },
+    items: [{ key: 1, kind: "issue", number: 1, task: "long per-item task" }],
+    settings: { loops: 1, maxSteps: 10, taskTemplate: "long template task" },
+    skipped: [
+      {
+        issue: 2,
+        key: 2,
+        kind: "issue",
+        status: "skipped",
+        task: "skipped task",
+        taskText: "skipped taskText",
+        taskOverride: "skipped override",
+        text: "skipped text",
+        taskSource: source,
+      },
+      {
+        issue: 4,
+        key: 4,
+        kind: "issue",
+        status: "skipped",
+        task: "second skipped task",
+        taskText: "second skipped taskText",
+        taskOverride: "second skipped override",
+        text: "second skipped text",
+        taskSource: { kind: "file", name: "second.md" },
+      },
+    ],
+    overlapGroups: [
+      { pulls: [11, 12], paths: paths("group-a-") },
+      { pulls: [13, 14], paths: paths("group-b-") },
+    ],
+    overlapIncomplete: [13, 15],
+    trialMergeNotRun: "no overlap group",
+    trialMergeSkippedGroups: [
+      { pulls: [14, 15], reason: "fewer than two succeeded loop pull requests" },
+    ],
+    trialMergeGroups: [
+      {
+        pulls: [11, 12],
+        paths: paths("trial-a-"),
+        allPulls: true,
+        cleanupError: "leftover work tree",
+        trialMerge: {
+          merges: [
+            { pr: 11, head: "h1", conflicts: paths("conflict-a1-") },
+            { pr: 12, head: "h2", conflicts: paths("conflict-a2-") },
+          ],
+          tests: "failed",
+        },
+      },
+      {
+        pulls: [13, 14],
+        paths: paths("trial-b-"),
+        allPulls: false,
+        cleanupError: "leftover work tree 2",
+        trialMerge: {
+          merges: [
+            { pr: 13, head: "h3", conflicts: paths("conflict-b1-") },
+            { pr: 14, head: "h4", conflicts: paths("conflict-b2-") },
+          ],
+          tests: "passed",
+        },
+      },
+    ],
+    loops: [
+      {
+        issue: 1,
+        status: "succeeded",
+        task: "long rendered task",
+        taskText: "long set task",
+        taskOverride: "long override task",
+        text: "long free-text task",
+        taskSource: source,
+        needsCombinedValidation: true,
+        baseAdvanced: { from: "c", to: "b", overlappingPaths: paths("overlap-a-") },
+        partial: true,
+        partialReasons: ["not-done"],
+        transcript: "transcript.json",
+        report: {
+          state: "read",
+          summary: {
+            deferred: "later",
+            notDone: "remaining",
+            open: "open item",
+            notes: "task notes stay",
+          },
+          reviewerFindings: ["finding"],
+          reviewerBlockers: ["blocker"],
+          reviewerNotes: ["note"],
+          reviewerDeferred: ["deferred"],
+          lastTurnItems: { role: "worker", deferred: [], notes: ["note"], blockers: [] },
+        },
+        decision: {
+          id: "d1",
+          state: "pending",
+          step: "Run resume now.",
+          recommended: "resume",
+          evidence: { task: "decision evidence stays" },
+        },
+      },
+      {
+        issue: 2,
+        status: "succeeded",
+        task: "second rendered task",
+        taskText: "second set task",
+        taskOverride: "second override task",
+        text: "second free task",
+        taskSource: { kind: "file", name: "task.md" },
+        needsCombinedValidation: true,
+        baseAdvanced: { from: "d", to: "c", overlappingPaths: paths("overlap-b-") },
+      },
+      {
+        issue: 3,
+        status: "succeeded",
+        baseAdvanceError: "the compare read failed",
+      },
+    ],
+  };
+  const original = JSON.parse(JSON.stringify(full));
+  const compact = compactBatchStatus(full);
+  expect(full).toEqual(original);
+  const { items, settings, loops, skipped, overlapGroups, trialMergeGroups, ...rest } = original;
+  void items;
+  void skipped;
+  void loops;
+  void overlapGroups;
+  void trialMergeGroups;
+  const first20 = (list) => list.slice(0, 20);
+  const expected = {
+    ...rest,
+    settings: { loops: settings.loops, maxSteps: settings.maxSteps },
+    skipped: full.skipped.map((entry) => ({ ...entry })),
+    overlapGroups: full.overlapGroups.map((group) => ({
+      ...group,
+      paths: first20(group.paths),
+      pathsTotal: group.paths.length,
+    })),
+    trialMergeGroups: full.trialMergeGroups.map((group) => ({
+      ...group,
+      paths: first20(group.paths),
+      pathsTotal: group.paths.length,
+      trialMerge: {
+        ...group.trialMerge,
+        merges: group.trialMerge.merges.map((merge) => ({
+          ...merge,
+          conflicts: first20(merge.conflicts),
+          conflictsTotal: merge.conflicts.length,
+        })),
+      },
+    })),
+    loops: full.loops.map((entry) =>
+      entry.baseAdvanced === undefined
+        ? { ...entry }
+        : {
+            ...entry,
+            baseAdvanced: {
+              ...entry.baseAdvanced,
+              overlappingPaths: first20(entry.baseAdvanced.overlappingPaths),
+              overlappingPathsTotal: entry.baseAdvanced.overlappingPaths.length,
+            },
+          },
+    ),
+  };
+  for (const entry of expected.skipped) {
+    delete entry.task;
+    delete entry.taskText;
+    delete entry.taskOverride;
+    delete entry.text;
+  }
+  for (const entry of expected.loops) {
+    delete entry.task;
+    delete entry.taskText;
+    delete entry.taskOverride;
+    delete entry.text;
+  }
+  expect(compact).toEqual(expected);
+  expect(compact.loops[0].taskSource).toEqual(full.loops[0].taskSource);
+  expect(compact.loops[0].report.summary.notes).toBe("task notes stay");
+  expect(compact.loops[0].decision.evidence.task).toBe("decision evidence stays");
+  expect(compact.loops[0].decision.step).toBe("Run resume now.");
+  expect(compact.loops[0].decision.recommended).toBe("resume");
+  expect(compact.loops[2].baseAdvanceError).toBe("the compare read failed");
+});
+
+// Usefulness: all four compact path lists keep 20 entries and report the total at 20 and 21 entries (issue 2725).
+test("compact path lists keep the first 20 entries and the total for all four lists", () => {
+  const paths = (prefix, count) =>
+    Array.from({ length: count }, (_, index) => `${prefix}${index}.mjs`);
+  for (const count of [20, 21]) {
+    const full = {
+      loops: [
+        {
+          issue: 1,
+          task: "task",
+          baseAdvanced: { from: "a", to: "b", overlappingPaths: paths("overlap", count) },
+        },
+      ],
+      overlapGroups: [{ pulls: [1, 2], paths: paths("group", count) }],
+      trialMergeGroups: [
+        {
+          pulls: [1, 2],
+          paths: paths("trial", count),
+          trialMerge: {
+            merges: [
+              { pr: 1, head: "h", conflicts: paths("conflict", count) },
+              { pr: 2, head: "h2", conflicts: [] },
+            ],
+            tests: "failed",
+          },
+        },
+      ],
+    };
+    const compact = compactBatchStatus(full);
+    expect(compact.overlapGroups[0].paths).toEqual(paths("group", 20));
+    expect(compact.overlapGroups[0].pathsTotal).toBe(count);
+    expect(compact.trialMergeGroups[0].paths).toEqual(paths("trial", 20));
+    expect(compact.trialMergeGroups[0].pathsTotal).toBe(count);
+    expect(compact.trialMergeGroups[0].trialMerge.merges[0].conflicts).toEqual(
+      paths("conflict", 20),
+    );
+    expect(compact.trialMergeGroups[0].trialMerge.merges[0].conflictsTotal).toBe(count);
+    expect(compact.trialMergeGroups[0].trialMerge.merges[1].conflictsTotal).toBe(0);
+    expect(compact.loops[0].baseAdvanced.overlappingPaths).toEqual(paths("overlap", 20));
+    expect(compact.loops[0].baseAdvanced.overlappingPathsTotal).toBe(count);
+    expect(full.overlapGroups[0].paths).toHaveLength(count);
+  }
+});
+
+// Usefulness: a partial stored record with a missing path list never crashes the compact projection (issue 2725).
+test("compact status tolerates a missing path list", () => {
+  const compact = compactBatchStatus({
+    loops: [{ issue: 1, baseAdvanced: { from: "a", to: "b" } }],
+    overlapGroups: [{ pulls: [1, 2] }],
+    trialMergeGroups: [
+      { pulls: [1, 2], trialMerge: { merges: [{ pr: 1, head: "h" }], tests: "failed" } },
+    ],
+  });
+  expect(compact.overlapGroups[0]).toEqual({ pulls: [1, 2] });
+  expect(compact.loops[0].baseAdvanced).toEqual({ from: "a", to: "b" });
+  expect(compact.trialMergeGroups[0].trialMerge.merges[0]).toEqual({ pr: 1, head: "h" });
+});

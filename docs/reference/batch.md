@@ -11,7 +11,7 @@ agent-loop batch start --repo <main work tree> --items-file items.json \
   --orchestrator codex --worker claude --reviewer agy --loops 2 --max-steps 20
 agent-loop batch start --repo <main work tree> --from-audit <audit id> \
   --orchestrator codex --worker claude --reviewer agy --loops 2 --max-steps 20
-agent-loop batch status --batch <id>
+agent-loop batch status [--batch <id>] [--full]
 agent-loop batch resume --batch <id>
 agent-loop batch answer --batch <id> --decision <decision id> --option <key>
 agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
@@ -206,7 +206,13 @@ The claim option is `--keep-claim` by default, because the work tree, branch, an
 
 `--release-claim` on a loop that already ended as `stopped` is a release-only command. It creates no control request, runs under the control gate, never recreates a removed store, and changes only `claimState` to `"released"`. It removes this batch's dead claim only if the file still holds the text the liveness check read, and it finishes an interrupted release that left the claim gone and `claimState: "kept"`. A claim of another batch counts as no claim of this batch: it stays untouched, live or dead, and the checkpoint records `claimState: "released"` if it is not recorded yet. It refuses with exit 2 and writes nothing while a live supervisor holds the batch, a malformed control request is present (the message names the read problem and the file path), this batch's claim has a live owner, or a claim is unparseable. Each refusal leaves the claim, checkpoint, and request file in place. A valid leftover control request of kind `stop` or `set-task` cannot change the stopped loop and is consumed after the release; it never changes the outcome, so a `stop` request with `keepClaim: true` does not stop the release and a `set-task` request does not change the task. A repeated release with no request, including when another batch now owns the claim, exits 0 and writes nothing; with a leftover valid request it removes only that file and exits 0. `--reason` on this path does not change the stored reason, and the JSON output reports the stored reason. Another ended status, or `stopped` without `--release-claim`, still refuses with exit 2.
 
-`agent-loop batch set-task --batch <id> --item <item id> (--task <text> | --task-file <path>)` replaces the task text of a queued, waiting, paused, or running item. The two text flags are mutually exclusive, and a missing or blank text is refused. The text is literal: no placeholder is rendered. The replacement is stored in the loop checkpoint and in the frozen item list, so a later launch and `batch resume` use it instead of the text frozen at start. A queued or waiting loop keeps its status and uses the new text when it launches. A running loop's child is stopped alone, and the loop returns to the queue with the new text, its remaining step budget, and the uncommitted edits of the stopped turn; the other loops keep running. Only when the work tree holds uncommitted edits, the first worker turn of the next attempt states that it holds uncommitted edits from a turn under the replaced task and tells the worker to check them against the new task before it builds on them. The relaunch takes the worker model and reviewer selection from the loop transcript. The checkpoint records `taskSource` with the source kind (`inline` or `file`), the file's base name for a file source, and the source time. `batch status` shows `task`, `taskText`, and `taskSource`.
+`agent-loop batch set-task --batch <id> --item <item id> (--task <text> | --task-file <path>)` replaces the task text of a queued, waiting, paused, or running item. The two text flags are mutually exclusive, and a missing or blank text is refused. The text is literal: no placeholder is rendered.
+
+The replacement is stored in the loop checkpoint and in the frozen item list. A later launch and `batch resume` use it instead of the text frozen at start. A queued or waiting loop keeps its status and uses the new text when it launches. A running loop's child is stopped alone. The loop returns to the queue with the new text, its remaining step budget, and the uncommitted edits of the stopped turn. The other loops keep running.
+
+Only with uncommitted work-tree edits, the next attempt's first worker turn states those edits are from a turn under the replaced task. Only with uncommitted work-tree edits, the next attempt's first worker turn tells the worker to check them against the new task before building on them. The relaunch takes the worker model and reviewer selection from the loop transcript. The checkpoint records `taskSource` with the source kind (`inline` or `file`), the file's base name for a file source, and the source time.
+
+`batch status` shows `taskSource`. `--full` shows `task` and `taskText` too.
 
 - `batch set-task` text stops at 65,536 UTF-8 bytes at intake. The refusal happens before the control request is written.
 
@@ -263,7 +269,29 @@ Checkpoints are written on an event only. The events are `start`, a launch, a sk
 
 A loop is `queued`, `running`, `waiting`, `succeeded`, `skipped`, `failed`, `stopped`, `needs-owner`, or `interrupted`. `batch status` reports a `running` loop whose recorded owner is dead as `stale` and names `batch resume` as the next action. It also shows each pending decision's options and recommendation, each required merge, and the completion state. A `needs-owner` loop with reason `pr-head-unresolved` names its pull request and the next action. The pull request is the declared one, or the undeclared one when no declaration exists.
 
-`start` and `resume` print progress on stderr and one JSON object on stdout with the batch id, status, and one entry per item. Each entry holds its identity in `issue` (an issue number, `pr-<n>`, or `task-<id>`). A non-issue item also holds its `kind` and `mode`. The entry holds loop status, reason, work tree, branch, pull request, attempts, steps used, and remaining steps. An item with a reserved ADR number also holds `adrNumber`. A loop that used its fallback reviewer holds `fallbackUsed: true` and `fallbackReviewer`. A replaced task also holds `task`, `taskText`, and `taskSource`, and a stopped loop holds `claimState` as `kept` or `released`.
+`batch status --batch <id>` prints compact one-line JSON by default. It omits `items`, `task`,
+`taskText`, `taskOverride`, `text`, and `settings.taskTemplate`, and keeps `taskSource`. `--full`
+prints the full indented JSON, with `items`, task text, and whole path lists, for both status
+forms. With no id, `batch status` prints one compact entry per batch, newest first, with `id`,
+`status`, `createdAt`, and loop status counts. The no-id form makes no GitHub read. An unreadable
+checkpoint keeps its entry and names the error in `error`.
+
+The compact form bounds each path list to its first 20 entries and adds a total sibling. The total
+fields are `pathsTotal` for `overlapGroups[].paths` and `trialMergeGroups[].paths`, `conflictsTotal`
+for `trialMergeGroups[].trialMerge.merges[].conflicts`, and `overlappingPathsTotal` for
+`loops[].baseAdvanced.overlappingPaths`. The fields `needsCombinedValidation`, `trialMergeNotRun`,
+and `trialMergeSkippedGroups` come from the full lists.
+
+`start` and `resume` print progress on stderr and one JSON object on stdout with the batch id,
+status, and one entry per item. Each entry holds its identity in `issue` (an issue number,
+`pr-<n>`, or `task-<id>`). A non-issue item also holds its `kind` and `mode`. The entry holds loop
+status, reason, work tree, branch, pull request, attempts, steps used, and remaining steps. An
+item with a reserved ADR number also holds `adrNumber`.
+
+A loop that used its fallback reviewer holds `fallbackUsed: true` and `fallbackReviewer`. The
+printed final summary uses the compact loop entry and omits task text. Its indent, other fields,
+and path lists stay unchanged. A replaced task also holds `taskSource`, and a stopped loop holds
+`claimState` as `kept` or `released`. The `--full` status holds `task` and `taskText` too.
 
 A loop whose runtime refused to declare the pull request its worker opened also holds `prUndeclared`, the resolved number, or `null`. A declared `pr` always wins. The loop keeps `prUndeclared` until an attempt records another pull request, declared or undeclared. A merged pull request with that number proves success and stays in `prUndeclared`. A merge that proves another pull request of the branch records that one in `pr` and clears `prUndeclared`. A resume stores the undeclared number that the transcript records before it ends or relaunches the loop. It stores a declared pull request in its place when one replaces a stored undeclared number. A loop with no stored number keeps the `pr` that its exit writes. `batch status` names the undeclared pull request beside the finish report.
 

@@ -2,7 +2,7 @@
 // the live base advance of each open pull request (adr/0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md).
 import { ownerAlive } from "../lib/process-identity.mjs";
 import { readAnswer, readDecision, resumeAdviceOf } from "./decisions.mjs";
-import { batchPaths, readLoop, readManifest } from "./store.mjs";
+import { batchPaths, listBatches, readLoop, readManifest } from "./store.mjs";
 import { loopEntry, queuedLoop } from "./loop-records.mjs";
 import { baseAdvanceOf, repoLocationOf } from "./overlap.mjs";
 import { trialMergeNotRunOf, trialMergeSkippedGroupsOf } from "./trial-merge.mjs";
@@ -188,4 +188,110 @@ export async function readBatchStatus({ runsRoot, id, gh = null }) {
     },
     loops,
   };
+}
+
+const PATH_LIMIT = 20;
+
+function copyWithoutTaskText(record) {
+  if (record === null || typeof record !== "object") return record;
+  const next = { ...record };
+  delete next.task;
+  delete next.taskText;
+  delete next.taskOverride;
+  delete next.text;
+  return next;
+}
+
+function boundList(record, field, totalField) {
+  if (record === null || typeof record !== "object") return record;
+  if (!Array.isArray(record[field])) return { ...record };
+  return {
+    ...record,
+    [field]: record[field].slice(0, PATH_LIMIT),
+    [totalField]: record[field].length,
+  };
+}
+
+function compactStatusLoop(loop) {
+  const next = copyWithoutTaskText(loop);
+  if (next === null || typeof next !== "object" || next.baseAdvanced === null) return next;
+  if (typeof next.baseAdvanced !== "object") return next;
+  return {
+    ...next,
+    baseAdvanced: boundList(next.baseAdvanced, "overlappingPaths", "overlappingPathsTotal"),
+  };
+}
+
+function compactTrialGroup(group) {
+  if (group === null || typeof group !== "object") return group;
+  const next = boundList(group, "paths", "pathsTotal");
+  if (next.trialMerge === null || typeof next.trialMerge !== "object") return next;
+  const trialMerge = { ...next.trialMerge };
+  if (Array.isArray(trialMerge.merges)) {
+    trialMerge.merges = trialMerge.merges.map((merge) =>
+      boundList(merge, "conflicts", "conflictsTotal"),
+    );
+  }
+  return { ...next, trialMerge };
+}
+
+/**
+ * The compact `batch status --batch <id>` view omits `items`, task text, and
+ * `settings.taskTemplate`. It bounds each path list to 20 entries and adds its total sibling.
+ */
+export function compactBatchStatus(view) {
+  if (view === null || typeof view !== "object") return view;
+  const next = { ...view };
+  delete next.items;
+  if (next.settings !== null && typeof next.settings === "object") {
+    const settings = { ...next.settings };
+    delete settings.taskTemplate;
+    next.settings = settings;
+  }
+  if (Array.isArray(next.loops)) next.loops = next.loops.map(compactStatusLoop);
+  if (Array.isArray(next.skipped)) next.skipped = next.skipped.map(copyWithoutTaskText);
+  if (Array.isArray(next.overlapGroups)) {
+    next.overlapGroups = next.overlapGroups.map((group) => boundList(group, "paths", "pathsTotal"));
+  }
+  if (Array.isArray(next.trialMergeGroups)) {
+    next.trialMergeGroups = next.trialMergeGroups.map(compactTrialGroup);
+  }
+  return next;
+}
+
+/** The compact loop entry of a printed batch start or resume summary, without task text. */
+export function compactSummary(summary) {
+  if (summary === null || typeof summary !== "object") return summary;
+  if (!Array.isArray(summary.loops)) return summary;
+  return { ...summary, loops: summary.loops.map(copyWithoutTaskText) };
+}
+
+function loopCounts(loops) {
+  const counts = {};
+  for (const loop of loops) {
+    const status = loop?.status;
+    if (typeof status !== "string") continue;
+    counts[status] = (counts[status] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * The compact no-id `batch status` list: one entry per stored batch, newest first, with loop
+ * status counts from `readBatchStatus` and no GitHub read. An unreadable checkpoint keeps its
+ * entry with the read error in `error`.
+ */
+export async function listBatchStatuses(runsRoot) {
+  const manifests = await listBatches(runsRoot);
+  const entries = [];
+  for (const manifest of manifests) {
+    const base = { id: manifest.id, status: manifest.status, createdAt: manifest.createdAt };
+    try {
+      const view = await readBatchStatus({ runsRoot, id: manifest.id });
+      entries.push({ ...base, loops: loopCounts(view.loops) });
+    } catch (err) {
+      entries.push({ ...base, loops: {}, error: err?.message ?? String(err) });
+    }
+  }
+  return entries;
 }

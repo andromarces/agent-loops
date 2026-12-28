@@ -16,6 +16,13 @@ clears the stored overlap report and trial ([ADR 0200](0200-resume-a-setup-faile
 Decision 8's rule that a finalizer saves a report only when none is stored stays in force. Every other decision,
 consequence, and alternative stays in force.
 
+Partially superseded by [ADR 0393: Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md).
+The replaced part is decision 6's sentence that `batch status` prints the stored overlap fields.
+Default `batch status` bounds `overlapGroups[].paths` to 20 entries and adds `pathsTotal`.
+`--full` prints the stored list.
+The `start` and `resume` summary stays unchanged.
+Every other decision, consequence, and alternative stays in force.
+
 ## Superseded by
 
 [adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)
@@ -41,6 +48,12 @@ completed or failed batch keeps the stored fields and reads no pull request, for
 whose success delivers a pull request and clears the stored overlap report and trial. Decision 8's
 rule that a finalizer saves a report only when none is stored stays in force. Every other decision, consequence, and
 alternative stays in force.
+
+[adr/0393-print-a-compact-batch-status-by-default.md](0393-print-a-compact-batch-status-by-default.md)
+partially supersedes this ADR. The replaced part is decision 6's sentence that `batch status`
+prints the stored overlap fields. Default `batch status` bounds `overlapGroups[].paths` to 20
+entries and adds `pathsTotal`. `--full` prints the stored list. The `start` and `resume`
+summary stays unchanged. Every other decision, consequence, and alternative stays in force.
 
 ## Date
 
