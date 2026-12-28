@@ -45,6 +45,7 @@ Andro Marces
 ## Links
 
 - [Issue #2755: Correct the claim statement for a resumed loop that waits](https://github.com/andromarces/agent-loops/issues/2755)
+- [Pull request #2773: State what a waiting resumed batch loop keeps](https://github.com/andromarces/agent-loops/pull/2773)
 - [Issue #710: Live evidence for a waiting loop with a claim](https://github.com/andromarces/agent-loops/issues/710)
 - [ADR 0110: Release batch loop slots on owner decisions](0110-release-batch-slots-on-owner-decisions.md)
 - [Implementation: batch launch](../src/batch/launch.mjs)
