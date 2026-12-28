@@ -179,7 +179,11 @@ test("the batch help and docs state the compact status default", async () => {
     expect(text).toContain("--full");
     expect(text).toContain("20 entries");
     expect(text).toContain("compact loop entry");
+    expect(text).toContain("one-line JSON without task text");
+    expect(text).toContain("full indented JSON");
+    expect(text).toContain("loop status counts");
   }
+  expect(batchHelp).toContain("batch status [--batch <id>] [--full]");
   for (const text of [batchHelp, reference, runs]) {
     expect(text).toContain("pathsTotal");
     expect(text).toContain("conflictsTotal");

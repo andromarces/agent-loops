@@ -45,7 +45,7 @@ The interactive `agent-loop status` view and JSON must not change.
    It omits `items`, `task`, `taskText`, `taskOverride`, `text`, and `settings.taskTemplate`.
    It keeps `taskSource` and every other field.
    The projection strips keys only at those named places, so a report or a decision keeps its content.
-3. **Bounded path lists.** Each compact path list keeps its first 20 entries, stays an array, and drops no group, pull request number, merge entry, or loop.
+3. **Bounded lists.** Each compact path list keeps its first 20 entries, stays an array, and drops no group, pull request number, merge entry, or loop.
    A sibling field holds the total: `pathsTotal`, `conflictsTotal`, or `overlappingPathsTotal`.
    The bounded lists are `overlapGroups[].paths`, `trialMergeGroups[].paths`, `trialMergeGroups[].trialMerge.merges[].conflicts`, and `loops[].baseAdvanced.overlappingPaths`.
    `needsCombinedValidation`, `trialMergeNotRun`, and `trialMergeSkippedGroups` come from the full lists.
@@ -81,6 +81,7 @@ Andro Marces
 ## Links
 
 - [Issue #2725: Print a compact batch status by default](https://github.com/andromarces/agent-loops/issues/2725)
+- [Pull request #2745: Print a compact batch status by default](https://github.com/andromarces/agent-loops/pull/2745)
 - [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - [ADR 0195: Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md)

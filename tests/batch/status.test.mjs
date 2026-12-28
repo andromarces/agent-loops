@@ -453,6 +453,7 @@ test("compact status equals the full view except the named removals and bounded 
   const full = {
     id: "b1",
     status: "completed",
+    completion: { status: "completed", complete: false },
     items: [{ key: 1, kind: "issue", number: 1, task: "long per-item task" }],
     settings: { loops: 1, maxSteps: 10, taskTemplate: "long template task" },
     skipped: [
@@ -616,18 +617,17 @@ test("compact path lists keep the first 20 entries and the total for all four li
       ],
     };
     const compact = compactBatchStatus(full);
-    expect(compact.overlapGroups[0].paths).toHaveLength(20);
+    expect(compact.overlapGroups[0].paths).toEqual(paths("group", 20));
     expect(compact.overlapGroups[0].pathsTotal).toBe(count);
-    expect(compact.trialMergeGroups[0].paths).toHaveLength(20);
+    expect(compact.trialMergeGroups[0].paths).toEqual(paths("trial", 20));
     expect(compact.trialMergeGroups[0].pathsTotal).toBe(count);
-    expect(compact.trialMergeGroups[0].trialMerge.merges[0].conflicts).toHaveLength(20);
+    expect(compact.trialMergeGroups[0].trialMerge.merges[0].conflicts).toEqual(
+      paths("conflict", 20),
+    );
     expect(compact.trialMergeGroups[0].trialMerge.merges[0].conflictsTotal).toBe(count);
     expect(compact.trialMergeGroups[0].trialMerge.merges[1].conflictsTotal).toBe(0);
-    expect(compact.loops[0].baseAdvanced.overlappingPaths).toHaveLength(20);
+    expect(compact.loops[0].baseAdvanced.overlappingPaths).toEqual(paths("overlap", 20));
     expect(compact.loops[0].baseAdvanced.overlappingPathsTotal).toBe(count);
-    expect(compact.overlapGroups[0].paths[0]).toBe("group0.mjs");
-    expect(compact.overlapGroups[0].paths[19]).toBe("group19.mjs");
-    if (count === 21) expect(compact.overlapGroups[0].paths).not.toContain("group20.mjs");
     expect(full.overlapGroups[0].paths).toHaveLength(count);
   }
 });

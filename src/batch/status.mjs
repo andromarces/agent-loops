@@ -236,8 +236,8 @@ function compactTrialGroup(group) {
 }
 
 /**
- * The compact `batch status --batch <id>` view: the full view without `items`, task text, or
- * `settings.taskTemplate`, with each path list bounded to 20 entries and its total sibling.
+ * The compact `batch status --batch <id>` view omits `items`, task text, and
+ * `settings.taskTemplate`. It bounds each path list to 20 entries and adds its total sibling.
  */
 export function compactBatchStatus(view) {
   if (view === null || typeof view !== "object") return view;
