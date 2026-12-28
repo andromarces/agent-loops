@@ -1,12 +1,13 @@
 # Parent guard: hard read-only for the parent session
 
-The parent rule ("the orchestrator never edits files") is prompt-only, so a drifting parent session can still edit. Five harnesses add a hard guard for the file-edit tools: Claude Code through a `PreToolUse` entry in `~/.claude/settings.json`, Codex CLI through a `PreToolUse` entry in `~/.codex/hooks.json`, OpenCode through a `permission` `evaluate` plugin hook, GitHub Copilot CLI through a user `PreToolUse` hook file in `~/.copilot/hooks/parent-guard.json`, and Antigravity CLI through a named `PreToolUse` group in `~/.gemini/config/hooks.json`. All share the decision logic in `src/hook/decision.mjs`, so they deny and release under the same rule.
+The parent rule ("the orchestrator never edits files") is prompt-only, so a drifting parent session can still edit. Six harnesses add a hard guard for the file-edit tools: Claude Code through a `PreToolUse` entry in `~/.claude/settings.json`, Codex CLI through a `PreToolUse` entry in `~/.codex/hooks.json`, OpenCode through a `permission` `evaluate` plugin hook, GitHub Copilot CLI through a user `PreToolUse` hook file in `~/.copilot/hooks/parent-guard.json`, Antigravity CLI through a named `PreToolUse` group in `~/.gemini/config/hooks.json`, and Muse Code through a `PreToolUse` entry in `<config home>/muse/settings.json`. All share the decision logic in `src/hook/decision.mjs`, so they deny and release under the same rule.
 
 - Matchers: Claude Code uses
   `Edit|Write|MultiEdit|NotebookEdit`. Codex CLI uses
   `apply_patch`, which its hook input reports as `tool_name: "apply_patch"`.
   Copilot CLI uses `Edit|Write`, which covers the current built-in edit and create
-  tools. Antigravity CLI uses
+  tools. Muse Code uses `write_file|edit_file`, the built-in workspace file-edit
+  tools of Muse Code 1.5.5. Antigravity CLI uses
   `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|sed_file|notebook_edit|invoke_subagent|send_message`,
   which `src/install/targets.mjs` builds from `ANTIGRAVITY_GUARDED_TOOLS` in
   `src/hook/antigravity-guarded-tools.mjs` and adds to the group of
@@ -32,8 +33,8 @@ The parent rule ("the orchestrator never edits files") is prompt-only, so a drif
   parent can still list and terminate a child. A child active before the init
   call is outside the guard, because it runs under its own id.
 - The hooks read the hook input on stdin and map the harness session field:
-  `session_id` for Claude Code, Codex CLI, and Copilot CLI, and
-  `conversationId` for Antigravity CLI. Claude Code and Codex CLI run
+  `session_id` for Claude Code, Codex CLI, Copilot CLI, and Muse Code, and
+  `conversationId` for Antigravity CLI. Claude Code, Codex CLI, and Muse Code run
   `src/hook/parent-guard.mjs`, Copilot CLI runs
   `src/hook/copilot-parent-guard.mjs`, and Antigravity CLI runs
   `src/hook/antigravity-parent-guard.mjs`. They resolve the state file through
@@ -87,13 +88,28 @@ The parent rule ("the orchestrator never edits files") is prompt-only, so a drif
     names the deleted directory until `agent-loop install` runs again.
 - On OpenCode, `~/.config/opencode/plugins/parent-guard.ts` registers a `permission` `evaluate` hook. It reads `PermissionEvaluation.sessionID`, resolves the state through the same session-run entries, and sets `effect: "deny"` with the same reason under the same rule. A live probe against OpenCode v0.0.0-dev-19933 showed the `edit`, `write`, and `apply_patch` tools all raise the `edit` action, so the guard's action set (one set entry, `edit`) covers every built-in file-edit tool; a tool served by an MCP server raises its own action name and passes the guard. `shell` raises a different action and stays allowed, as `Bash` does on Claude Code. The guard exists only while the plugin is loaded, so a session that disables it stays unguarded.
 - The plugin runs inside the OpenCode server process, so it resolves `AGENT_LOOP_RUNS_ROOT` from that process's environment; the Claude Code hook inherits the parent shell's environment instead. The override is test-only, but using it outside tests would point the plugin and the `agent-loop` CLI at different roots and disable the guard silently.
+- On Muse Code, the `PreToolUse` entry in `<config home>/muse/settings.json`
+  runs `src/hook/parent-guard.mjs` with the runs root resolved at install time
+  as its first argument. Muse clears the hook environment to a small allowlist
+  (`COMSPEC`, `HOME`, `MUSE_SESSION_ID`, `MUSE_THREAD_ID`, `NO_PROXY`,
+  `PATH`, `PATHEXT`, `PROMPT`, `SHELL`, `SYSTEMROOT`, `TEMP`, `TERM`,
+  `TMP`, `TMPDIR`, `TRACEPARENT`, and `WINDIR`), and `AGENT_LOOP_RUNS_ROOT`
+  is not among them. The guard sets `AGENT_LOOP_RUNS_ROOT` from that argument
+  before it reads session entries. Changing `AGENT_LOOP_RUNS_ROOT` after install
+  therefore requires `agent-loop install --harness muse` again to render the new
+  root. On Windows the hook command carries no double quotes, because Muse runs
+  it through `cmd.exe /C` wrapped in quotes and an inner double quote becomes a
+  literal argument character: the command is a plain unquoted
+  `node <guard> <runsRoot>` when both paths hold only safe path characters, and
+  otherwise a quote-free Node loader whose base64 argument holds the guard URL
+  and the runs-root assignment.
 - On Antigravity CLI, `src/hook/antigravity-parent-guard.mjs` reads `conversationId` and `toolCall.name`, reuses `decideParentGuard`, and prints `{"decision":"deny","reason":...}` only for a guarded tool call from the registered parent. Antigravity blocks a tool call when a hook prints `{}`, prints an empty decision, or exits non-zero, so every allow path prints nothing and exits 0 and keeps the normal permission flow. The global `~/.gemini/config/hooks.json` group runs a shim in that folder by a flat relative path, and the shim imports the guard by `file:///` URL, because a quoted or spaced absolute script path fails in every quoting form tested. A stale or unreachable guard URL is swallowed, so a moved package or deleted file does not fail closed. The parent learns its id from the undocumented `ANTIGRAVITY_CONVERSATION_ID`, which child processes inherit.
 
 ## Pre-tool hook availability by harness
 
 On Windows, a hook command starts `node` by name, so in some setups a `node` file in the current directory of the hook can run in place of Node ([ADR 0354](https://github.com/andromarces/agent-loops/blob/main/adr/0354-keep-the-hook-commands-and-name-cmd-exe-by-its-system-path.md)).
 
-A session-keyed guard needs both a pre-tool hook and a way for the parent to learn its own session id at init time. The guard ships only where both exist. The survey of all five harnesses and its dated results are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#parent-guard-hook-survey).
+A session-keyed guard needs both a pre-tool hook and a way for the parent to learn its own session id at init time. The guard ships only where both exist. The survey of the harnesses it covers and its dated results are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#parent-guard-hook-survey).
 
 | Harness            | Pre-tool hook                                                                                                                       | Guard                     |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
@@ -102,6 +118,7 @@ A session-keyed guard needs both a pre-tool hook and a way for the parent to lea
 | Antigravity CLI    | Global named `PreToolUse` group in `~/.gemini/config/hooks.json`, deny supported, `conversationId` and `toolCall.name` in input     | Implemented (user scope)  |
 | GitHub Copilot CLI | PascalCase `PreToolUse`, deny supported, `session_id` and `tool_name` in input; user `~/.copilot/hooks/*.json` loads in current CLI | Implemented (user scope)  |
 | OpenCode           | `permission` `evaluate` plugin hook can set `deny`; event carries `PermissionEvaluation.sessionID`                                  | Implemented (user scope)  |
+| Muse Code          | `PreToolUse` hook in `<config home>/muse/settings.json`, deny supported, `session_id` and `tool_name` in input                      | Implemented (user scope)  |
 
 Codex CLI uses its `PreToolUse` hook with the session id in hook input. Its
 entry point relies on `CODEX_THREAD_ID` from the shell environment. That

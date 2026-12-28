@@ -6,9 +6,9 @@
 // and every absent or corrupt record allows the call. A session can own several
 // concurrent runs, so every registered entry is checked and one active run
 // denies even when another is terminal. `runParentGuard` drives that
-// decision from the stdin payload for the Claude Code, Codex, Copilot, and
-// Antigravity command hooks, each of which supplies its own input mapping and
-// deny shape. Fail-open by design: the guard is optional defense for the
+// decision from the stdin payload for the Claude Code, Codex, Copilot,
+// Antigravity, and Muse command hooks, each of which supplies its own input
+// mapping and deny shape. Fail-open by design: the guard is optional defense for the
 // prompt-only parent rule, so unknown records never block a tool call.
 import { buffer } from "node:stream/consumers";
 import { tryParseJson } from "../lib/json.mjs";

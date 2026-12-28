@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0400: Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md): the Context list of supported harnesses and the Consequences list of harness entry points gain Muse Code. Every other decision and consequence stays in force.
 
 ## Date
 

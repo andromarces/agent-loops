@@ -3,7 +3,7 @@
 // detection, and `harness-check` all derive from it. Adapter kinds are a
 // separate mapping in `src/lib/agent-kinds.mjs`.
 
-export const HARNESS_ORDER = ["claude", "codex", "opencode", "copilot", "antigravity"];
+export const HARNESS_ORDER = ["claude", "codex", "opencode", "copilot", "antigravity", "muse"];
 
 export const HARNESS_META = {
   claude: {
@@ -17,6 +17,7 @@ export const HARNESS_META = {
   opencode: { label: "OpenCode", commands: ["opencode"] },
   copilot: { label: "GitHub Copilot CLI", commands: ["copilot"] },
   antigravity: { label: "Antigravity CLI", commands: ["agy", "antigravity"] },
+  muse: { label: "Muse Code", commands: ["muse"] },
 };
 
 export function isHarness(value) {

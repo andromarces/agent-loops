@@ -2,13 +2,18 @@
 // parent's session variables, so no environment variable can identify the
 // running harness. The nearest harness process above the shell command can.
 // Reports no harness, with the reason, when the ancestry is absent or broken, and throws
-// when the process table cannot be read, so the Claude, Codex, and Antigravity skills refuse
-// to start instead of registering the wrong parent.
+// when the process table cannot be read, so the Claude, Codex, Antigravity, and Muse skills
+// refuse to start instead of registering the wrong parent.
 import { exec } from "./exec.mjs";
 import { harnessForCommand } from "./harnesses.mjs";
 
 // Characters of decoded text per output stream of a process-table read.
 const PROCESS_TABLE_MAX_BUFFER = 32 * 1024 * 1024;
+
+// The Muse binary carries its version in its process name, for example
+// `muse-bin-1.5.5-R11585.1.exe`. Only this shape and the exact `muse` command match;
+// another name that starts with `muse` does not.
+const MUSE_VERSIONED_PROCESS = /^muse-bin-.+$/;
 
 /**
  * Returns the known harness for a process name, or null. The name drops its directory, lowercases,
@@ -24,7 +29,7 @@ export function harnessForProcessName(name) {
     .pop()
     .toLowerCase()
     .replace(/\.(exe|cmd|bat|com)$/, "");
-  return harnessForCommand(normalized) ?? null;
+  return harnessForCommand(normalized) ?? (MUSE_VERSIONED_PROCESS.test(normalized) ? "muse" : null);
 }
 
 // Seconds that a process-table read waits before it ends the process. The end signal is SIGTERM,
