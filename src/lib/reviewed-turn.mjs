@@ -42,10 +42,10 @@ const markedRoot = async (cwd) =>
 
 /**
  * Tracks one reviewer turn of `role` in `cwd`. Call it before the turn sends a prompt. `compare`
- * runs before the CLI starts, `complete` before the last cancel check of an ok turn, and `discard`
- * after any other end. `role.reviewedMark` is `{ sessionId, digest, promptBytes }`. It matches a
- * record by the digest while `promptBytes` equals the prompt byte sum of the role, which each
- * reviewer turn raises.
+ * runs before the CLI starts, and `restart` before each fresh session of the turn. `complete` runs
+ * before the last cancel check of an ok turn, and `discard` after any other end.
+ * `role.reviewedMark` is `{ sessionId, digest, promptBytes }`. It matches a record by the digest
+ * while `promptBytes` equals the prompt byte sum of the role, which each reviewer turn raises.
  * @param {object} role role state that this turn updates
  * @param {string} cwd
  */
@@ -54,6 +54,8 @@ export function createReviewedTurn(role, cwd) {
   let current = null;
   // True after the loaded mark matched the record, a baseline or an answer.
   let proven = false;
+  // True after the runtime started a fresh session inside this turn.
+  let fresh = false;
   // The session ids whose record a failed turn still has to remove. The id of the loaded session
   // stays here after a compare that lists no file, because that record stays as it is.
   const held = new Set(startId ? [startId] : []);
@@ -106,15 +108,22 @@ export function createReviewedTurn(role, cwd) {
     },
 
     /**
-     * Records an ok turn that reviewed an exact state: a baseline for a first, fresh, or proven
-     * turn, else an answer. `fresh` means that the runtime started the session inside this turn, so
-     * the record of the dropped session goes. After an empty list on the same session id, it writes
-     * no record, and the mark keeps the digest of the present one.
+     * Removes the record of the session that the runtime drops. The fresh session is a new one, so
+     * `complete` records a baseline for it.
      */
-    async complete({ report, compacted, replaced, fresh = false }) {
+    async restart() {
+      fresh = true;
+      await remove();
+    },
+
+    /**
+     * Records an ok turn that reviewed an exact state: a baseline for a first, fresh, or proven
+     * turn, else an answer. After an empty list on the same session id, it writes no record, and the
+     * mark keeps the digest of the present one.
+     */
+    async complete({ report, compacted, replaced }) {
       const id = role.sessionId;
       delete role.reviewedMark;
-      if (fresh) await remove();
       if (report === null || compacted || replaced || !id || current === null) return remove();
       // Only the loaded id can be held here, and only after a compare that lists no file.
       let digest = held.has(id) ? mark.digest : null;

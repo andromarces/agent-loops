@@ -223,7 +223,7 @@ A turn with an empty list keeps the record, unless it starts a fresh session. Ea
 
 A baseline needs positive proof. A turn that starts its session and completes with a report on an exact state records one. A resumed turn is proven when its `reviewedMark` matches the record, which holds a baseline or an answer. A proven turn that completes with a report records a baseline, or writes nothing after an empty list. A resumed turn without proof uses the present rule. When it completes with a report on an exact state, it records an answer, a random value that its mark names.
 
-The runtime starts a fresh session inside a turn for a missing session, a context limit, or the prompt-byte bound. Such a turn starts its session, so it records a baseline for the new id. It also removes the record of the dropped session. A conversation that the CLI replaced by itself on a resume is different. That turn leaves no record, and the present rule follows.
+The runtime starts a fresh session inside a turn for a missing session, a context limit, or the prompt-byte bound. Such a turn starts its session, so it records a baseline for the new id. The runtime removes the record of the dropped session before the fresh one starts. A conversation that the CLI replaced by itself on a resume is different. That turn leaves no record, and the present rule follows.
 
 So a lost or unreadable record is safe, and no fact has to survive a null report. The cost comes after a break. Two completed turns use the present rule before the list comes back. The first records the answer, and the second records the baseline.
 

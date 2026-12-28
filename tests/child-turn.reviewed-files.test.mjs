@@ -635,16 +635,21 @@ test("a null report from a fresh session leaves no record, and the present rule 
   expect(await listedAfter(reviewer)).toContain(PRESENT);
 });
 
-// Usefulness: requirement #2722 positive proof: the record of a dropped session stays as no baseline.
-test("a fresh session on an unchanged tree leaves no record of the dropped one", async () => {
+// Usefulness: requirement #2722 positive proof: the dropped record goes before the fresh session runs, so a kill keeps none.
+test("a fresh session on an unchanged tree starts with no record of the dropped one", async () => {
   const repo = await committedRepo();
   const reviewer = reviewerOn(repo);
   await reviewer.turn();
   reviewer.freshId = "sess-2";
+  let duringTurn;
+  reviewer.next = () => {
+    duringTurn = held();
+    return ACCEPT;
+  };
 
   await reviewer.turn({ sessionPromptBytes: 1 });
 
-  expect([held(), held("sess-2")]).toEqual([false, true]);
+  expect([duringTurn, held(), held("sess-2")]).toEqual([false, false, true]);
 });
 
 // Usefulness: acceptance #2722 fallbacks: a canceled turn keeps no older baseline.

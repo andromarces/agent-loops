@@ -747,7 +747,10 @@ export async function runChild(options) {
     let rerunUsed = false;
     // A fresh session carries the full rules, so a successful attempt without another detected compaction clears pending full rules.
     const invokeAttempt = async (first, checkpoint, checkpointTrigger, fresh) => {
-      if (fresh) fullRulesCarried = true;
+      if (fresh) {
+        fullRulesCarried = true;
+        await reviewedTurn?.restart();
+      }
       return invokeWithTask(first, buildPrompt, { checkpoint, checkpointTrigger });
     };
     try {
@@ -1069,7 +1072,6 @@ export async function runChild(options) {
         report: parsed.report,
         compacted: sessionCompacted,
         replaced: replacementSeen > 0,
-        fresh: sessionDropped,
       });
     }
     // A cancel can also land after the adapter returned, in the post-turn snapshot. Every result of
