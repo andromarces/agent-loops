@@ -428,8 +428,9 @@ async function hasLiveWriter(file) {
 /**
  * Removes the temp files that a dead writer left beside `lockFile`, and at depth 0 the orphaned
  * stale-removal claims. An acquisition calls it for the lock that it took. `remove-state` calls it
- * for a claim name that it does not take again. It never removes the file of a live writer, so it
- * cannot break a racing acquisition. A failed directory listing leaves every file.
+ * for a claim name that no later acquisition is sure to visit. The caller need not hold the lock.
+ * It never removes the file of a live writer, so it cannot break a racing acquisition. A failed
+ * directory listing leaves every file.
  */
 export async function pruneLockDirectory(lockFile, label = "State", depth = 0) {
   let entries;
@@ -484,7 +485,7 @@ async function pruneOrphanClaims(lockFile, label, entries) {
       }
     }
   } catch {
-    // The lock is already held; a failed scan leaves only claim files.
+    // Cleanup is best-effort and never fails the caller. A failed scan leaves only claim files.
   }
 }
 
@@ -528,8 +529,8 @@ async function createLock(lockFile, command) {
 // other process can write it. A marker without a token (the `<pid>.<n>.tmp` name
 // of an older version) is shared by every process that reuses the pid, so a pid
 // query cannot prove it orphaned and it is never removed here. A live contender's
-// temp is never touched; failures are ignored because cleanup is best-effort and
-// must not fail the lock holder.
+// temp is never touched. Failures are ignored because cleanup is best-effort and
+// must not fail the caller.
 async function pruneStaleLockTemps(lockFile, entries) {
   try {
     const dir = dirname(lockFile);
@@ -549,7 +550,7 @@ async function pruneStaleLockTemps(lockFile, entries) {
       await rm(join(dir, entry), { force: true });
     }
   } catch {
-    // The lock is already held; a failed scan or unlink leaves only a temp file.
+    // Cleanup is best-effort and never fails the caller. A failure here leaves only temp files.
   }
 }
 

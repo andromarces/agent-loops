@@ -163,7 +163,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0205 — [Remove a finished batch store](0205-remove-a-finished-batch-store.md) — partially-superseded by 0218, 0285
 - 0207 — [Report a hooked commit or push that ran outside the test slot](0207-report-a-hooked-commit-or-push-outside-the-test-slot.md) — accepted
 - 0208 — [Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md) — partially-superseded by 0237, 0260, 0388, 0389
-- 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — accepted
+- 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — partially-superseded by 0407
 - 0210 — [Prove a push from an open pull request and name a failed remote read](0210-prove-a-push-from-an-open-pull-request.md) — accepted
 - 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
 - 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — partially-superseded by 0309
@@ -296,4 +296,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0393 — [Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md) — accepted
 - 0394 — [Keep the stated bound of a finding class inside the task](0394-keep-the-stated-bound-inside-the-task.md) — accepted
 - 0400 — [Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) — accepted
-- 0407 — [Remove the session entries of archived runs](0407-remove-the-session-entries-of-archived-runs.md) — accepted
+- 0407 — [Remove the session entries of archived runs and dead claim files](0407-remove-the-session-entries-of-archived-runs.md) — accepted

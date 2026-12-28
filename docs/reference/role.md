@@ -83,7 +83,7 @@ Operations: `dispatch` (default), `finish`, `abort`, `extend`, `declare-pr`, `re
 
   An `active`, `dispatched`, or `interrupted` run keeps its directory. So does a missing or unreadable `state.json`, a held state lock, or a link or non-directory at the path. A recorded live child process and a live Claude session holder also keep it. So does a failed process-table read of the session holder check. The envelope names the reason, and the command exits 1.
 
-  A `--cwd` with no state directory exits 0 and removes nothing, and the command never creates that directory. The command renames the directory to a temporary sibling, the tombstone, before the delete. A failed delete leaves the tombstone. The envelope names it, and a later call removes it. The delete follows no link or junction. It removes the archived `state.<timestamp>.json` files of earlier runs on the same `--cwd`.
+  A `--cwd` with no state directory removes only leftovers of earlier calls, exits 0 when that succeeds, and creates no directory. The command renames the directory to a temporary sibling, the tombstone, before the delete. A failed delete leaves the tombstone. The envelope names it, and a later call removes it. The delete follows no link or junction. It removes the archived `state.<timestamp>.json` files of earlier runs on the same `--cwd`.
 
   The command takes the claim `<tombstone>.claim` before the rename, and a later call takes the same claim. Only the claim owner works on a tombstone. A call that runs meanwhile skips that tombstone and can exit 0. A claim of a dead process is stale, so a crash does not block a later call.
 

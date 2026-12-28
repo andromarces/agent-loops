@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: the rule that keeps a same-key name outside the tombstone format, for claim files only, replaced by [ADR 0407](0407-remove-the-session-entries-of-archived-runs.md). That rule is in decision 5 and acceptance check 12. In force: the tombstone name, the ownership rules, and every other part of this ADR.
 
 ## Date
 
