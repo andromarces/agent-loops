@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0406: Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md). The replaced part is the sentence of decision 3 on an ordinary exit with no terminal `session.error` message. Every other decision, consequence, and alternative stays in force.
+Partially superseded by [ADR 0406: Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md). The replaced parts are the sentence of decision 3 on an ordinary exit with no terminal `session.error` message, and its known limit sentence. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

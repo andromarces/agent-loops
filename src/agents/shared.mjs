@@ -377,28 +377,65 @@ function escapeRegExp(text) {
 }
 
 const PATH_START =
-  "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
-const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
-const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
+  "(?:file:(?=\\S)|~(?:[A-Za-z_][\\w.-]*)?[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
+// Stands for a matched root. Terminal cleanup removes every NUL, so no input holds one.
+const ROOT_MARK = "\0";
+const QUOTED_PATH = new RegExp("([\"'`])(?:\\0|" + PATH_START + ")(?:(?!\\1).)*\\1", "gi");
+const BARE_PATH = new RegExp("(?:\\0|(?<![\\w/\\\\.~-])" + PATH_START + ")[^\\s\"'`]*", "gi");
+// An OSC sequence, such as a hyperlink, then a CSI sequence, such as a color, then a charset or
+// one-character escape, then a control character that is not white space. The Node.js strip
+// function keeps an OSC link target that holds a space on Node.js 24.
+const TERMINAL_SEQUENCE =
+  // oxlint-disable-next-line no-control-regex -- Matches terminal escape sequences and control characters.
+  /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b(?:[()*+#%][0-~]|[0-?])|[^\P{Cc}\t\n\v\f\r]/gu;
+// A token value rest that follows its marker. A redaction before this cleanup can stop at an escaped
+// sequence and leave that rest.
+const TOKEN_REST = /(token=\[redacted:token\])[^&#\s"'\\,;()[\]{}<>`]+/g;
+// The text that a boundary must stay in front of: a path, or the host of a download token.
+const AFTER_BOUNDARY = new RegExp(`${PATH_START}|raw\\.githubusercontent\\.com`, "iy");
 
-// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
 /**
- * Redacts secret-named environment values in terminal text, then replaces local paths with `[path]`.
+ * Removes terminal sequences and control characters. A removed text becomes a space when it is the
+ * only boundary in front of a path or a download-token host.
+ */
+function stripTerminalSequences(text) {
+  return text.replace(TERMINAL_SEQUENCE, (sequence, offset) => {
+    AFTER_BOUNDARY.lastIndex = offset + sequence.length;
+    return !/[\w/\\.~-]$/.test(sequence) && AFTER_BOUNDARY.test(text) ? " " : "";
+  });
+}
+
+/**
+ * Matches one root with either separator and any letter case. A drive also matches its Git Bash
+ * form, such as `/c` for `C:`.
+ */
+function rootPattern(root) {
+  const parts = root.split(/[\\/]+/).map(escapeRegExp);
+  const drive = /^([A-Za-z]):$/.exec(parts[0]);
+  if (drive) parts[0] = `(?:${parts[0]}|[\\\\/]${drive[1]})`;
+  return new RegExp(parts.join("[\\\\/]{1,2}") + "(?![\\w-])", "gi");
+}
+
+// known-limit: relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
+/**
+ * Redacts terminal text, removes its terminal sequences and control characters, redacts it again,
+ * then replaces local paths with `[path]`.
  * @param {string} text terminal error text
  * @param {string[]} roots local roots that can hold a space
+ * @param {(text: string) => string} [redact] redaction of the plain text
  */
-export function cleanTerminalText(text, roots) {
-  let out = redactEnvSecrets(text);
-  out = out.replace(QUOTED_PATH, "$1[path]$1");
-  const spaced = roots.filter((root) => /[\s"'`]/.test(root)).sort((a, b) => b.length - a.length);
+export function cleanTerminalText(text, roots, redact = redactEnvSecrets) {
+  // The first pass catches a value that holds a control character, and the second a split value.
+  let out = redact(stripTerminalSequences(redactEnvSecrets(text))).replace(TOKEN_REST, "$1");
+  const spaced = roots
+    .map((root) => root.replace(/[\\/]+$/, ""))
+    .filter((root) => /[\s"'`]/.test(root))
+    .sort((a, b) => b.length - a.length);
+  // Roots go first, so a quote or a space in a root cannot cut a generic match short.
   for (const root of spaced) {
-    const body = root
-      .split(/[\\/]+/)
-      .map(escapeRegExp)
-      .join("[\\\\/]{1,2}");
-    out = out.replace(new RegExp(body + "(?![\\w-])[^\\s\"'`]*", "gi"), () => "[path]");
+    out = out.replace(rootPattern(root), ROOT_MARK);
   }
-  return out.replace(BARE_PATH, "[path]");
+  return out.replace(QUOTED_PATH, "$1[path]$1").replace(BARE_PATH, "[path]");
 }
 
 /** Redacts secret-named environment values, then download tokens, in order. */
@@ -407,20 +444,20 @@ export function redactDetailText(text) {
 }
 
 /**
- * Redacts decoded structured field text again with secrets and download tokens, then replaces
- * paths and cuts.
+ * Cleans decoded structured field text, redacts it again with secrets and download tokens, replaces
+ * paths, and cuts.
  * @param {string} text decoded structured field text
  * @param {string[]} roots local roots that can hold a space
  */
 export function structuredDetail(text, roots) {
-  return boundedDetail(cleanTerminalText(redactDetailText(text), roots), DETAIL_LIMIT);
+  return boundedDetail(cleanTerminalText(text, roots, redactDetailText), DETAIL_LIMIT);
 }
 
 const DETAIL_GAP = " ... ";
 
 /**
- * Builds the stderr detail after secret and download-token redaction, then path replacement.
- * Cleans the complete raw stderr first, drops matching lines, and flattens to one line.
+ * Builds the stderr detail after terminal cleanup, secret and download-token redaction, and path
+ * replacement. Cleans the complete raw stderr first, drops matching lines, and flattens to one line.
  * Long text keeps its start and end with a space, three dots, and a space within `DETAIL_LIMIT` characters.
  * @param {unknown} stderr raw stderr text
  * @param {string[]} roots local roots that can hold a space
@@ -428,7 +465,7 @@ const DETAIL_GAP = " ... ";
  */
 export function stderrDetail(stderr, roots, dropLine = () => false) {
   const raw = typeof stderr === "string" ? stderr : "";
-  const cleaned = cleanTerminalText(redactDetailText(raw), roots);
+  const cleaned = cleanTerminalText(raw, roots, redactDetailText);
   const lines = cleaned.split(/\r?\n/).filter((line) => !dropLine(line));
   const flat = oneLine(lines.join("\n"));
   if (flat.length <= DETAIL_LIMIT) {

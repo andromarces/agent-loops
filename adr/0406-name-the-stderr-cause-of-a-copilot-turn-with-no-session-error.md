@@ -7,7 +7,11 @@ accepted
 ## Supersedes
 
 This ADR partially supersedes [ADR 0372: Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md).
-The replaced part is one sentence of decision 3: an ordinary exit with no terminal `session.error` message says so and holds no stream text.
+The replaced parts are two sentences of decision 3: the one on an ordinary exit with no terminal `session.error` message, and the known limit.
+Every other part stays in force.
+
+This ADR partially supersedes [ADR 0384: Bound the error text of a failed Claude or Antigravity turn](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md).
+The replaced parts are the first sentence of decision 4 and the known limit sentence of decision 5.
 Every other part stays in force.
 
 ## Date
@@ -20,7 +24,13 @@ Copilot CLI can refuse a turn with no `session.error` event and state the cause 
 A refused reasoning effort is one example.
 The error said that no `session.error` existed and gave the byte counts, so the cause stayed hidden.
 
+The stderr detail uses the terminal cleanup that Claude and Antigravity use.
+That cleanup kept a color-formatted path, because the color code hid the start of the path.
+A known root with a space left a tail when it ended in a separator or used the Git Bash drive form.
+A home-relative path that names a user stayed whole.
+
 A live turn on macOS 27.4 with Copilot CLI 1.0.130-12 ran through the changed adapter on 2026-12-28, with model `gpt-6-luna` and effort `minimal`.
+That run came before the cleanup of decisions 5 to 7, and its stderr holds no path or escape sequence.
 The turn exited with code 1, and the error read:
 
 ```text
@@ -29,22 +39,28 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 
 ## Decision
 
-1. **Add the stderr detail when the output holds no `session.error` event.** For an ordinary exit, the message keeps its text and byte counts, and `, stderr: <detail>` follows them.
-2. **Reuse the stderr detail of ADR 0384.** The adapter calls the helper that ADR 0384 decision 4 describes, with the Copilot path roots. The roots are the role cwd, the resolved `COPILOT_HOME` or `~/.copilot`, and the home directory.
-3. **Add nothing without stderr text.** Empty or whitespace-only stderr leaves the message unchanged.
-4. **Keep every other failure message.** A turn with a `session.error` event keeps its message, also when that event has no usable message text. No error holds event stream text.
+1. **Add the stderr detail to an ordinary exit with no `session.error` event.** An ordinary exit has an exit code and no other cause. The message keeps its text and byte counts, and `, stderr: <detail>` follows them. Empty or whitespace-only stderr adds nothing.
+2. **Report only the cause for every other end.** A timeout, cancel, signal, buffer overflow, stdout-handler stop, or spawn failure without an exit code gets no stderr detail.
+3. **Reuse the stderr detail of ADR 0384.** The adapter calls the helper that ADR 0384 decision 4 describes, with the Copilot path roots. The roots are the role cwd, the resolved `COPILOT_HOME` or `~/.copilot`, and the home directory.
+4. **Keep the source of every other message.** A turn with a `session.error` event keeps its event message and its marks. The shared cleanup of decisions 5 and 6 applies to that message too. No error holds event stream text.
+5. **Remove terminal sequences before path cleaning.** `cleanTerminalText` redacts secret-named values, removes escape sequences and control characters other than white space, and redacts again. The sequences cover color, cursor, hyperlink, and charset forms. For stderr and structured detail, the second redaction includes download tokens (ADR 0275), and it drops a token rest that an earlier redaction left. A removed text becomes a space when it is the only boundary in front of a path or a token host.
+6. **Replace a known root that holds a space or a quote first.** The longest root goes first, before the quoted and plain path patterns. Either separator and any letter case match, a trailing separator of the root is not needed, and `C:` also matches `/c`. A match ends at a path boundary, so `/my work/app` does not match inside `/my work/app2`. The plain path pattern masks any other root in full.
+7. **Mask a home-relative path that names a user.** The form `~name/` counts as a path start.
 
 ## Consequences
 
 - The error of a failed Copilot turn names the stderr cause, within 500 characters.
-- No classification changes. Copilot marks read the parsed events, not the error text.
+- Claude, Antigravity, and Copilot share the cleanup, so their failed-turn errors hold no terminal sequences.
+- No classification changes. Marks read the original output and the parsed events, not the error text.
 - A cause in the middle of a stderr longer than 500 characters does not reach the message, as ADR 0384 states.
-- The known path limit of ADR 0384 also applies: the tail after a space in an unquoted path outside the known roots stays.
+- Relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
 
 ## Alternatives
 
 1. **Match the refusal text and set a mark.** Not taken, because the issue asks for the cause in the error only.
 2. **Add stderr to every failed Copilot error.** Not taken, because a `session.error` message already names the cause.
+3. **Use `util.stripVTControlCharacters`.** Not taken, because its Node.js 24.11.0 and 26.0.0 pattern keeps a hyperlink target that holds a space.
+4. **Mask the words after a root when a later word holds a separator.** Not taken, because it removes cause text such as a model name with a slash.
 
 ## Authors
 
@@ -53,8 +69,12 @@ Andro Marces
 ## Links
 
 - [Issue #2762: Show the stderr cause of a Copilot turn that ends with no session error](https://github.com/andromarces/agent-loops/issues/2762)
+- [Pull request #2769](https://github.com/andromarces/agent-loops/pull/2769)
 - [ADR 0372: Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md)
 - [ADR 0384: Bound the error text of a failed Claude or Antigravity turn](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md)
-- Implementation: `failureMessage` in `src/agents/copilot.mjs` and `stderrDetail` in `src/agents/shared.mjs`
-- Tests: `tests/agents/copilot.test.mjs`
+- [ADR 0275: Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md)
+- [Implementation: Copilot adapter](../src/agents/copilot.mjs)
+- [Implementation: shared terminal cleanup](../src/agents/shared.mjs)
+- [Tests: Copilot adapter](../tests/agents/copilot.test.mjs)
+- [Tests: shared helpers](../tests/agents/shared.test.mjs)
 - [ADR Index](README.md)

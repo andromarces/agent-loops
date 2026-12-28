@@ -286,7 +286,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0380 — [Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) — accepted
 - 0381 — [Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md) — partially-superseded by 0380
 - 0383 — [Refresh the rules and init task after a CLI compacts a role conversation](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md) — accepted
-- 0384 — [Bound the error text of a failed Claude or Antigravity turn](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md) — accepted
+- 0384 — [Bound the error text of a failed Claude or Antigravity turn](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md) — partially-superseded by 0406
 - 0386 — [Plan audit consolidation calls by bytes and cap clips and merge groups](0386-plan-audit-consolidation-calls-by-bytes-and-cap-clips-and-merge-groups.md) — accepted
 - 0388 — [Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) — accepted
 - 0389 — [Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) — accepted

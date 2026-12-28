@@ -2276,8 +2276,8 @@ test("copilot redacts a secret that crosses the length cut", async () => {
 const noEventMessage = (bytes, stderr) =>
   `copilot exited with code 1: no Copilot session.error in the output (${bytes} stdout bytes, ${Buffer.byteLength(stderr)} stderr bytes)`;
 
-// Requirement: a failure with no session.error names a short stderr and no event text (issue #2762).
-// Usefulness: the only check that the stderr cause reaches the error beside a stream with events.
+// Requirement: an ordinary exit with no session.error names a short stderr and no event text (issue #2762).
+// Usefulness: covers the stderr cause beside an assistant message, whose text must not reach the error.
 test("copilot names a short stderr when the output holds no session.error", async () => {
   const stderr = 'Error: reasoning effort "minimal" is not supported\n';
   const { error, bytes } = await failedTurn(
@@ -2292,7 +2292,7 @@ test("copilot names a short stderr when the output holds no session.error", asyn
 });
 
 // Requirement: the stderr detail holds no secret value and no local path (issue #2762).
-// Usefulness: verifies that the Copilot adapter passes its own roots, which the helper tests cannot show.
+// Usefulness: verifies that the Copilot adapter sends stderr through the shared cleanup with its own roots.
 test("copilot redacts a secret and replaces local paths in stderr", async () => {
   vi.stubEnv("AGENT_LOOP_TEST_SECRET", "SYNTHETIC-VALUE-0001");
   vi.stubEnv("COPILOT_HOME", "/home/example user/.copilot");
@@ -2300,8 +2300,8 @@ test("copilot redacts a secret and replaces local paths in stderr", async () => 
     // `resolve` adds a drive on Windows, as the adapter does.
     const spacedRoot = resolve("/home/user/project", "/home/example user/.copilot");
     const stderr = [
-      "Error: key SYNTHETIC-VALUE-0001 refused",
-      "at /opt/example/lib/index.js",
+      "Error: key SYNTHETIC-\x1b[1mVALUE-0001 refused",
+      "\x1b[31mat \x1b[36m/opt/example/lib/index.js\x1b[0m",
       String.raw`at C:\Users\user\p\a.js`,
       `log ${spacedRoot}/logs/a.log`,
     ].join("\r\n");
@@ -2315,7 +2315,7 @@ test("copilot redacts a secret and replaces local paths in stderr", async () => 
 });
 
 // Requirement: a long stderr detail is at most 500 characters, cut after redaction (issue #2762).
-// Usefulness: verifies that a secret across the stderr cut leaves no part, which no helper test covers.
+// Usefulness: verifies an environment secret across the head cut of the stderr detail.
 test("copilot bounds a long stderr and leaves no part of a secret at the cut", async () => {
   const value = "SYNTHETIC-VALUE-0001";
   vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
@@ -2332,7 +2332,7 @@ test("copilot bounds a long stderr and leaves no part of a secret at the cut", a
 });
 
 // Requirement: a stderr with no text adds no label (issue #2762).
-// Usefulness: covers whitespace-only stderr. Other tests cover only empty stderr.
+// Usefulness: covers whitespace-only stderr, which adds no label.
 test("copilot keeps the message unchanged for a whitespace-only stderr", async () => {
   const stderr = " \r\n\t\n";
   const { error, bytes } = await failedTurn([], { stderr });
@@ -2340,7 +2340,7 @@ test("copilot keeps the message unchanged for a whitespace-only stderr", async (
 });
 
 // Requirement: a failure with a session.error keeps its message and classification (issue #2762).
-// Usefulness: the only check of a session.error beside a stderr that holds text.
+// Usefulness: covers a usable terminal message with refusal and capacity marks beside a stderr that holds text.
 test("copilot leaves stderr out of a failure that holds a session.error", async () => {
   const stderr = "stderr cause";
   const { error, bytes } = await failedTurn(

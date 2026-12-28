@@ -131,8 +131,8 @@ function flagModelRefusalFromEvents(error, events) {
 /**
  * Builds the message for a failed turn. A killed, timed-out, or cut turn, and a start failure with
  * no exit code, report the cause alone. An ordinary exit reports the terminal error message, which
- * is bounded, and the stream byte counts. With no session.error event, the bounded stderr detail
- * follows the counts.
+ * is bounded, and the stream byte counts. An ordinary exit with no session.error event also adds
+ * the bounded stderr detail after the counts.
  */
 function failureMessage(error, events, timeout, roots) {
   const cleaned = cleanTerminalText(terminalErrorMessage(events), roots);

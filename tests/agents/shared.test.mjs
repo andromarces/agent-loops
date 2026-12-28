@@ -1,7 +1,8 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   boundedDetail,
   childRan,
+  cleanTerminalText,
   clearRoleSession,
   closingText,
   failedWithLine,
@@ -10,6 +11,8 @@ import {
   setMainLoopUsage,
   setUsageOrDelete,
   singleSessionId,
+  stderrDetail,
+  structuredDetail,
   turnExecOptions,
 } from "../../src/agents/shared.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
@@ -221,4 +224,110 @@ test("clearRoleSession clears the session and the body-edit pending mark", () =>
   expect(state.sessionId).toBeNull();
   expect(state.bodyEditRulesPending).toBeUndefined();
   expect(state.sessionPromptBytes).toBe(0);
+});
+
+const ESC = "\x1b";
+const colored = (text) => `${ESC}[31m${text}${ESC}[0m`;
+
+// Requirement: a color-formatted path becomes [path] with no escape character (issue #2762).
+// Usefulness: covers a POSIX path in both cleaner entry points, where the color code hid the path start.
+test("terminal cleanup replaces a color-formatted POSIX path", () => {
+  const text = `open ${colored("/opt/example/a.json")} failed`;
+  expect(stderrDetail(text, [])).toBe("open [path] failed");
+  expect(cleanTerminalText(text, [])).toBe("open [path] failed");
+});
+
+// Requirement: a color-formatted Windows path becomes [path] (issue #2762).
+// Usefulness: covers the drive form, which has its own path start.
+test("terminal cleanup replaces a color-formatted Windows path", () => {
+  const text = `open ${colored(String.raw`C:\Users\user\a.js`)} failed`;
+  expect(stderrDetail(text, [])).toBe("open [path] failed");
+});
+
+// Requirement: a hyperlink, cursor, or charset sequence leaves no text and hides no path (issue #2762).
+// Usefulness: covers a link target with a space, which the Node.js strip function keeps on Node 24.
+test("terminal cleanup removes hyperlink, cursor, and charset sequences", () => {
+  const link = `${ESC}]8;;file:///opt/my dir/a.txt\x07the log${ESC}]8;;${ESC}\\`;
+  expect(stderrDetail(`see ${link} now`, [])).toBe("see the log now");
+  expect(stderrDetail(`${ESC}[2K${ESC}[1Gopen ${ESC}(B${ESC}[m/opt/a failed`, [])).toBe(
+    "open [path] failed",
+  );
+  expect(stderrDetail("one\vtwo\fthree", [])).toBe("one two three");
+});
+
+// Requirement: a sequence inside a secret or a download token defeats no mask (issue #2762).
+// Usefulness: covers a split value, and a value that itself holds a control character.
+test("terminal cleanup redacts a secret and a token that sequences split", () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "SYNTHETIC-VALUE-0001");
+  vi.stubEnv("AGENT_LOOP_OTHER_SECRET", "CONTROL\x07VALUE-0002");
+  vi.stubEnv("AGENT_LOOP_TEST_TOKEN", "SLASHED/VALUE-0003");
+  try {
+    const stderr = `a SYNTHETIC-${ESC}[1mVALUE-0001 b CONTROL\x07VALUE-0002 https://raw.githubusercontent.com/o/r?token=AB${ESC}[0mCDEF`;
+    expect(stderrDetail(stderr, [])).toBe(
+      "a [redacted:AGENT_LOOP_TEST_SECRET] b [redacted:AGENT_LOOP_OTHER_SECRET] https://raw.githubusercontent.com/o/r?token=[redacted:token]",
+    );
+    expect(stderrDetail(`c SLASHED${ESC}[0m/VALUE-0003`, [])).toBe(
+      "c [redacted:AGENT_LOOP_TEST_TOKEN]",
+    );
+    // The stream redaction of an adapter masks only the part before an escaped sequence.
+    expect(
+      structuredDetail(
+        `https://raw.githubusercontent.com/o/r?token=[redacted:token]${ESC}[0mCDEF end`,
+        [],
+      ),
+    ).toBe("https://raw.githubusercontent.com/o/r?token=[redacted:token] end");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a control character that is the only boundary of a path or token host stays a boundary (issue #2762).
+// Usefulness: covers the masks that a plain removal of the character loses.
+test("terminal cleanup keeps the boundary that a control character gives", () => {
+  expect(
+    stderrDetail(
+      `see\x07/opt/a.json and see${ESC}]0;title\x07/opt/b at\x07raw.githubusercontent.com/o/r?token=ABCDEF`,
+      [],
+    ),
+  ).toBe("see [path] and see [path] at raw.githubusercontent.com/o/r?token=[redacted:token]");
+});
+
+// Requirement: a known root counts in full with its spaces (issue #2762).
+// Usefulness: covers a trailing separator, a Git Bash drive, a quote in the root, and plain text after a root.
+test("terminal cleanup replaces a known root that holds a space", () => {
+  const roots = [
+    "/home/jane doe",
+    "/home/jane doe/work app/",
+    String.raw`C:\Users\Jane Doe`,
+    "/home/o'brien dir",
+  ];
+  for (const [text, expected] of [
+    ["open /home/jane doe/work app/a.json failed", "open [path] failed"],
+    [`open ${colored("/home/jane doe/work app/a.json")} failed`, "open [path] failed"],
+    [String.raw`open C:\Users\Jane Doe\a.json failed`, "open [path] failed"],
+    ["open file:///C:/Users/Jane Doe/a.json failed", "open [path] failed"],
+    ["open /c/Users/Jane Doe/a.json failed", "open [path] failed"],
+    ["at/home/jane doe/work app/a.json failed", "at[path] failed"],
+    ["open '/home/jane doe/work app/a b/c.json' failed", "open '[path]' failed"],
+    ["open '/home/o'brien dir/a.json' failed", "open '[path]' failed"],
+    ["/home/jane doe/work app is not supported for model", "[path] is not supported for model"],
+  ]) {
+    expect(stderrDetail(text, roots), text).toBe(expected);
+  }
+});
+
+// Requirement: a known root matches only at a path boundary (issue #2762).
+// Usefulness: covers a sibling name that starts with the root, where the root must not match.
+test("terminal cleanup does not match a known root inside a longer name", () => {
+  expect(stderrDetail("open /my work/app2/x failed", ["/my work/app"])).toBe(
+    "open [path] work/app2/x failed",
+  );
+});
+
+// Requirement: a home-relative path that names a user becomes [path] (issue #2762).
+// Usefulness: covers `~name/`, which the `~/` form does not, and keeps a fraction after a tilde.
+test("terminal cleanup replaces a home-relative path that names a user", () => {
+  expect(stderrDetail("open ~jane/notes/a.txt failed after ~2/3 of it", [])).toBe(
+    "open [path] failed after ~2/3 of it",
+  );
 });
