@@ -325,6 +325,31 @@ describe("model names and empty runs", () => {
   });
 });
 
+describe("grouping", () => {
+  // Criterion "group by run, issue, role, CLI, model, effort, and session": only this test reads
+  // the group rows. A counter reset gives the reviewer a second session.
+  test("groups usage by run, issue, role, CLI, model, effort, and session", () => {
+    const built = report([
+      source(
+        headless([
+          invocation("worker", 1, 1, claude({ input: 10 })),
+          invocation("reviewer", 2, 2, codex(3000, 2500, 250)),
+          invocation("reviewer", 3, 3, codex(500, 400, 50)),
+        ]),
+        meta(7),
+      ),
+    ]);
+    const { run } = built.loops[0];
+    const reviewer = { run, issue: 7, role: "reviewer", cli: "codex", model: "gpt-6.2-sol" };
+    expect(built.groups).toMatchObject([
+      { run, issue: 7, role: "worker", cli: "claude", model: "claude-sonnet-5-6", effort: "high" },
+      { ...reviewer, effort: "high", invocations: 1 },
+      { ...reviewer, effort: "high", invocations: 1 },
+    ]);
+    expect(new Set(built.groups.map((group) => group.session)).size).toBe(3);
+  });
+});
+
 describe("attempts, resume, and duplicate input", () => {
   const abortedEvents = [
     action("run_worker", 0, 1),
