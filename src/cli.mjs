@@ -283,7 +283,6 @@ async function loadContinuation({
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
       latestWorkerReportFromTranscript,
-      followUpsFromTranscript,
       earlierWorkerNoShell,
       resolveIsolateRoles,
       resolveReportFormat,
@@ -418,9 +417,6 @@ async function loadContinuation({
             : null,
         }),
     });
-    for (const [role, followUp] of Object.entries(followUpsFromTranscript(earlier))) {
-      roles[role].followUp = followUp;
-    }
     const earlierGate = gateFromTranscript(earlier);
     const earlierChildReport = latestChildReportFromTranscript(earlier);
     const earlierWorkerReport = latestWorkerReportFromTranscript(earlier);
@@ -640,6 +636,8 @@ export async function main(
   for (const role of ROLES) {
     roles[role] = roleState(options, role);
   }
+  // A fresh run states that no null report is pending. A continuation takes the recorded state.
+  if (!options.continueFrom) roles.worker.followUp = roles.reviewer.followUp = null;
   // The mode of a Codex reviewer: `none` for a new run without the flag, and the earlier run's mode
   // for a continued run. A reviewer that is not Codex has none (ADR 0038).
   let reviewerSandbox =

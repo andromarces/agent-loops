@@ -9,13 +9,13 @@ Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). T
 Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's point to the worker prompt for body edits. The same applies to the consequence about worker shell commands and the refspec push. A no-shell parent prompt carries the short no-lock body form and the general no-shell rule. A no-shell worker prompt omits the push rule and the body-lock steps. Every other part stays in force.
 Partially superseded by [ADR 0388](0388-add-read-and-replace-forms-to-body-lock.md) in decision 4's list of worker command steps and its headless reference wording. The rule that the headless prompt points to the worker prompt, and every other decision, stays in force.
 
-Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced parts are decision 1's full rule on each result and decision 3's report follow-up rules in the first prompt. Every other part stays in force.
+Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced parts are decision 1's full rule on each result and decision 3's report follow-up rules in the first prompt. Those rules return there only for the unknown state of ADR 0415 decision 9. Every other part stays in force.
 
 ## Superseded by
 
 [ADR 0388: Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) partially supersedes this ADR. The replaced part is decision 4's list of worker command steps and its headless reference wording. The rule that the headless prompt points to the worker prompt, and every other decision, stays in force.
 
-[ADR 0415: Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) partially supersedes this ADR. The replaced parts are decision 1's full rule on each result and decision 3's report follow-up rules in the first prompt. Every other part stays in force.
+[ADR 0415: Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) partially supersedes this ADR. The replaced parts are decision 1's full rule on each result and decision 3's report follow-up rules in the first prompt. Those rules return there only for the unknown state of ADR 0415 decision 9. Every other part stays in force.
 
 ## Supersedes
 

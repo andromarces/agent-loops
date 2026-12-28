@@ -2435,6 +2435,7 @@ test.each([
   await inCleanRepo(async (repo) => {
     const roles = heldRoles();
     Object.assign(roles.worker, { sessionId: "w-1", followUp });
+    roles.reviewer.followUp = null;
 
     const { prompts } = await deliveryRun({
       repo,
@@ -2739,6 +2740,7 @@ test("a pending report follow-up reaches a plan-mode retry", async () => {
   await inCleanRepo(async (repo) => {
     const roles = heldRoles();
     roles.worker.followUp = { task: sha256("Task 2720"), sessionId: null };
+    roles.reviewer.followUp = null;
     const { prompts } = await deliveryRun({
       repo,
       roles,

@@ -11,7 +11,7 @@ This ADR partially supersedes six ADRs. Every part that this list does not name 
 - [ADR 0013: Bound the headless required-check wait with the runtime wait](0013-bound-the-headless-required-check-wait.md): decision 9's placement of the child-exit rule in the prompt.
 - [ADR 0192: Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md): the prompt placement of the rules of decisions 2 to 6. It also replaces the no-envelope-field sentence of decision 7. The moved-head stop of decision 4 and the later-turn choices of decision 5 stay in the first prompt.
 - [ADR 0225: Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md): decision 5, only for the headless orchestrator prompt.
-- [ADR 0257: Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md). It replaces decision 1's full rule on each result that carries a field. It also replaces decision 3's report follow-up rules in the first prompt.
+- [ADR 0257: Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md). It replaces decision 1's full rule on each result that carries a field. It also replaces decision 3's report follow-up rules in the first prompt, except in the unknown state of decision 9.
 - [ADR 0325: Give a replaced headless conversation the latest worker report](0325-give-a-replaced-headless-conversation-the-latest-worker-report.md). It replaces the no-checkpoint limit on a rerun in decisions 2, 4, and 7, only for a short continuation prompt.
 - [ADR 0326: Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md): decision 3's sentence that a rule of a dropped line stays in the gate rule.
 
@@ -44,7 +44,7 @@ The first prompt held rules for cases that had not occurred.
    - A claim that can be neither removed nor emptied.
    - A run of a version without claims in between.
    - Session use outside `agent-loop`.
-8. **Send a short continuation prompt.** A continued run sends it when the record names the same session and the same instructions. The instructions digest leaves out the task, the step budget, and the continued-run facts. The short prompt states those itself, and names each child role that starts a new session. Any other case sends the full first prompt. A short prompt that the resume replaces is rerun with the full first prompt, with or without a checkpoint.
+8. **Send a short continuation prompt.** A continued run sends it when the record names the same session and instructions, and decision 9 has a known state. The instructions digest leaves out the task, the step budget, and the continued-run facts. The short prompt states those itself, and names each child role that starts a new session. Any other case sends the full first prompt. A short prompt that the resume replaces is rerun with the full first prompt, with or without a checkpoint.
 9. **Keep the null report record until an action drops it.** Main kept only that follow-up rule in the first prompt. The label rules already traveled with their results.
    - The role record holds it from a result with `report: null`. An accepted action drops it when it dispatches the other role or ends the run.
    - An accepted dispatch of the same role keeps it until that role returns a result. The next accepted action then drops it. A refused action drops nothing.
@@ -52,7 +52,11 @@ The first prompt held rules for cases that had not occurred.
    - The runtime cannot know what a dispatched turn asked for, and it reads no dispatch prompt. So the note states facts and conditions only.
    - A prompt takes the note with the role, the rule that its text lacks, and for a reviewer the reviewed state.
    - A result prompt takes no note for the null report that it states, or for a proven rule. A next result from another child session is the exception.
-   - A transcript with no record derives it from the latest results. A later result of the other role, or an accepted finish or abort, drops it.
+   - A transcript states a record, an explicit empty value, or no key. A fresh run starts with the empty value.
+   - No key for a child role means unknown, as in every transcript of main. No record comes from events, because they do not prove which action the runtime accepted.
+   - A continuation in the unknown state trusts no delivery record and sends the full first prompt. Its instructions hold the general null-report rules, as main placed them.
+   - Each refresh of those instructions carries the rules again. The rules name no earlier null report and give no reviewed state. A review-only run gets the reviewer rule alone.
+   - The unknown state ends at the first accepted action. Until then, the run writes no key.
 10. **Move the check-wait outcome rules into the wait envelope.** The prompt passes `--outcome-rules <gate|compare>:<waits>:<all|none>` to `role wait-checks`. The envelope then holds `outcomeRules` for its own outcome. The command marks an error that a required-check source caused, so only that error gets the refusal rules.
 11. **Keep shared wait rules in the first prompt.** It holds the wait points, the commands, the head that a result describes, the moved-head stop, and the pending-check choices. Nearly every outcome needs them.
 12. **Shorten the inherited temporary directory rule.** It keeps the `notes` item, the own leftover, the expected OpenCode folder, and the ban on a delete. The runtime does not filter the entries.
@@ -80,6 +84,9 @@ A short continuation prompt relies on the copy that the conversation holds.
 - The command writes no run state, so repeated waits repeat their rules.
 - A Copilot, Antigravity, or Muse orchestrator saves only the shorter texts.
 - A transcript with no delivery record continues with the full first prompt.
+- In the unknown state, the two null-report rules add 1,132 bytes to that prompt. A review-only run adds the reviewer rule alone, 796 bytes.
+- The rules change the instructions digest. So the next continuation of a known state sends the full first prompt once, without them.
+- A null report in an unknown-state run brings its rule again with the result.
 
 ## Alternatives
 

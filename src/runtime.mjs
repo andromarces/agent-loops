@@ -389,7 +389,11 @@ async function runLoopBody(options, excerptState, delivery) {
   let latestWorkerReport = earlierWorkerReport;
   // A null report leaves its role a record (issue #2720). The role record holds it, so the
   // transcript carries it to a later run. That run drops it for another task. It also drops one
-  // with no next result when the child session is new.
+  // with no next result when the child session is new. A continued role with no record and no
+  // explicit null is unknown, so this run proves no delivery and its instructions hold the rules.
+  const unknownFollowUps =
+    continued && [worker, reviewer].some((role) => role.followUp === undefined);
+  if (unknownFollowUps) delivery.clear();
   const taskDigest = sha256(task);
   for (const role of [worker, reviewer]) {
     const followUp = role.followUp;
@@ -401,11 +405,11 @@ async function runLoopBody(options, excerptState, delivery) {
       role.followUp = null;
     }
   }
-  // An accepted action drops each record. A dispatch keeps the record of its own role until that
-  // role returns a result (`answered`), so the next accepted action drops it.
+  // An accepted action drops each record and ends an unknown state. A dispatch keeps the record of
+  // its own role until that role returns a result (`answered`), so the next accepted action drops it.
   const settleFollowUps = (dispatched = null) => {
     for (const role of [worker, reviewer]) {
-      if (role.followUp && (role !== dispatched || role.followUp.answered)) role.followUp = null;
+      if (!role.followUp || role !== dispatched || role.followUp.answered) role.followUp = null;
     }
   };
   // Completion gate state. Without `mode`, a worker turn marks work mode,
@@ -491,6 +495,7 @@ async function runLoopBody(options, excerptState, delivery) {
       cwd,
       orchestratorKind: orchestrator?.kind ?? null,
       reviewerKind: reviewer?.kind ?? null,
+      unknownFollowUps,
       ...overrides,
     });
   const instructions = buildInstructions();

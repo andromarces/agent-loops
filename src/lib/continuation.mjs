@@ -130,45 +130,6 @@ function childReportsFromEvents(events) {
 }
 
 /**
- * The record of a `report: null` turn of each child role (issue #2720). The role record holds it,
- * also after runs with no turn of that role. A transcript with no such record yields one for a role
- * whose latest completed turn returned a null report. A later turn of the other role drops it, and
- * so does an accepted finish or abort.
- * @param {{ task?: string, roles?: object, events?: object[] }} transcript
- * @returns {{ worker?: object | null, reviewer?: object | null }}
- */
-export function followUpsFromTranscript(transcript) {
-  const latest = new Map();
-  // Whether the latest action ends the run, and no refusal follows it.
-  let ended = false;
-  for (const event of Array.isArray(transcript?.events) ? transcript.events : []) {
-    if (event?.type === "action") ended = ["finish", "abort"].includes(event.action?.action);
-    if (event?.type === "refusal") ended = false;
-    if (event?.type !== "result") continue;
-    latest.delete(event.role === "worker" ? "reviewer" : "worker");
-    if (event.result?.status === "ok" && "report" in event.result) {
-      latest.set(event.role, event.result);
-    }
-  }
-  if (ended) latest.clear();
-  const followUps = {};
-  for (const role of ["worker", "reviewer"]) {
-    const record = transcript?.roles?.[role];
-    const result = latest.get(role);
-    if (record?.followUp !== undefined) {
-      followUps[role] = record.followUp;
-    } else if (result !== undefined && !result.report && typeof transcript.task === "string") {
-      followUps[role] = {
-        task: sha256(transcript.task),
-        sessionId: record?.sessionId ?? null,
-        ...(role === "reviewer" ? { reviewed: result.reviewed ?? null } : {}),
-      };
-    }
-  }
-  return followUps;
-}
-
-/**
  * Returns the latest parsed child report in the transcript, or null. The latest result event wins,
  * and role records order the reports of a transcript with no child result event (ADR 0255).
  * @param {{ events?: object[], roles?: object }} transcript
@@ -642,6 +603,8 @@ export function restoreSessions(roles, earlier, cwd) {
   }
   const eventReports = childReportsFromEvents(earlier.events).byRole;
   for (const role of ROLE_KINDS) {
+    // The record of a `report: null` turn, or the explicit null. No key means unknown (issue #2720).
+    roles[role].followUp = earlier.roles[role].followUp;
     // A changed reviewer or worker starts a new session, so no id, mark, task record, or resolved
     // model of the refused CLI reaches it.
     if (changedRoles.has(role)) {

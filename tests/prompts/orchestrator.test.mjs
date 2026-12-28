@@ -173,6 +173,18 @@ test("initialPrompt states the notes and deferred finish mapping", () => {
   }
 });
 
+// Usefulness: verifies #2720: only an unknown follow-up state adds the null-report rules. A
+// review-only run dispatches no worker, so it gets the reviewer rule alone.
+test.each([
+  ["a plain run", {}, []],
+  ["an unknown state", { unknownFollowUps: true }, ["worker", "reviewer"]],
+  ["an unknown review-only state", { unknownFollowUps: true, mode: "review-only" }, ["reviewer"]],
+])("initialPrompt holds the null-report rules of %s", (_name, inputs, roles) => {
+  const prompt = initialPrompt({ task: "T", maxSteps: 10, ...inputs });
+
+  expect(prompt.match(/(?<=A )\w+(?= result with `report: null` gets one)/g) ?? []).toEqual(roles);
+});
+
 // Usefulness: verifies the headless prompt tells the parent to carry a criterion that the
 // reviewer could not check into deferred, without a further turn unless the task requires
 // the check in this run, so the rule from the reviewer scope reaches the finish (issue #838).

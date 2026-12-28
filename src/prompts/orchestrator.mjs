@@ -261,7 +261,8 @@ const WORKER_MODEL_SWITCH_RULE =
   "- The next worker turn is a new session on another model, so its prompt must be self-contained.";
 
 // The json report intro of the first prompt. The follow-up rule of a null report rides on the result
-// that needs it (issue #2720). The prompt never carries the rules of another format (ADR 0257).
+// that needs it. Only an unknown follow-up state adds it to this prompt (issue #2720). The prompt
+// never carries the rules of another format (ADR 0257).
 const REPORT_INTRO =
   "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required. The `checks`, `notes`, and `deferred` keys are optional. The record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.";
 const REPORT_EXACT_RULE =
@@ -882,8 +883,12 @@ export function initialPrompt({
   cwd = process.cwd(),
   waitCommand = waitChecksCommand({ cwd }),
   bodyLock = bodyLockCommandForms(),
+  unknownFollowUps = false,
 }) {
   const reviewOnly = mode === "review-only";
+  const nullReportRules = unknownFollowUps
+    ? `\n\n${(reviewOnly ? ["reviewer"] : ["worker", "reviewer"]).map((role) => reportFollowUpRule(role)).join("\n")}`
+    : "";
   const closingBullet =
     "- When a PR resolves its issue only in part, read the commit messages of the PR branch before finish. A closing keyword in one, such as `Closes #N`, closes the issue at merge, even after the PR body says `Refs`. " +
     (reviewOnly ? "Record the finding under `open`." : "Dispatch a worker to remove it.");
@@ -964,7 +969,7 @@ ${
 `
 }
 - This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state. After a worker turn, that reviewer turn must return a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored, mode)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
-${REPORT_INTRO}
+${REPORT_INTRO}${nullReportRules}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 

@@ -383,6 +383,8 @@ It reports no signal when the startup-file check refuses or fails, or the export
 
 The headless orchestrator sends the rule of a result field once per conversation, and a later result names the field in one line. The full rule goes out again after a replacement, a context-limit restart, a compaction, or a failed turn. It also goes out again after a turn with no completed compaction check. An OpenCode turn with no signal, or an export without the turn messages, has none. Neither does a Codex rollout read that fails or holds no completion record of the turn. Nor does Claude Code output without its init and result events.
 
+A transcript with no null-report record key for a child role has an unknown follow-up state. A version without that key writes only such transcripts. Its continuation sends the full first prompt, which then holds the null-report rules. The state stays unknown until a continuation accepts an orchestrator action.
+
 A delivery record is valid for one continuation. Each run removes or empties its claim before the first send, when it can. It counts for sequential `agent-loop` runs of one conversation when each run has all of these:
 
 - This version of `agent-loop` or a later one.
