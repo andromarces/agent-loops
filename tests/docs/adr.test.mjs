@@ -30,7 +30,9 @@ const ALLOWED_STATUSES = new Set([
   "superseded",
   "partially-superseded",
 ]);
-const INDEX_ENTRY = /^- (\d{4}) — \[[^\]]+\]\(([^)]+)\) — (\S+)(?: — |$)/;
+const INDEX_STATUS =
+  "(?:proposed|accepted|deprecated|(?:partially-)?superseded by \\d{4}(?:, \\d{4})*)";
+const INDEX_ENTRY = new RegExp(`^- (\\d{4}) — \\[[^\\]]+\\]\\(([^)]+)\\) — (${INDEX_STATUS})$`);
 const ADR_LINK = /\[([^\]]*)\]\(([^)]+)\)/g;
 const SUPERSEDED_BY_ALL = /\b(?:partially )?superseded by\b/gi;
 const SUPERSEDES_STATEMENT = /^(?:this adr(?: also)? |it(?: also)? )?(?:partially )?supersedes\b/i;
@@ -195,7 +197,7 @@ function relationsOf(adr) {
   return { supersedes, supersededBy };
 }
 
-// Usefulness: checks the ADR index, status values, and two-way supersede links — no test covers these.
+// Usefulness: checks the ADR index, one row per ADR, status values, and two-way supersede links — no test covers these.
 test("the ADR index and supersede links follow the ADR rules", async () => {
   const adrs = await readAdrs();
   const byNumber = new Map(adrs.map((adr) => [adr.number, adr]));
@@ -208,11 +210,14 @@ test("the ADR index and supersede links follow the ADR rules", async () => {
     const match = line.match(INDEX_ENTRY);
     if (!match) {
       problems.add(
-        `index entry has no file, status, and supersede-link form: ${line.slice(0, 80)}`,
+        `index entry has no file, status, and replacement-number form: ${line.slice(0, 80)}`,
       );
       continue;
     }
-    entries.set(match[1], { path: match[2], status: match[3] });
+    if (entries.has(match[1])) {
+      problems.add(`ADR ${match[1]} has more than one index entry`);
+    }
+    entries.set(match[1], { path: match[2], status: match[3].split(" by ")[0] });
   }
 
   for (const adr of adrs) {
@@ -435,16 +440,13 @@ test("ADR 0019 supersedes ADR 0001 and restates what still holds", async () => {
   expect(text).toMatch(/one repair turn/i);
   expect(text).toMatch(/changed, verified, deferred, notDone, open|`changed`, `verified`/);
   const row = (n) => index.split("\n").find((line) => line.startsWith(`- ${n} — [`));
-  expect(row("0001")).toMatch(/ — superseded — /);
-  expect(row("0001")).toMatch(/ADR 0019/);
-  expect(row("0019")).toMatch(/ — partially-superseded — /);
-  expect(row("0019")).toMatch(/Partially superseded by \[ADR 0038\]/);
+  expect(row("0001")).toMatch(/ — superseded by 0019$/);
+  expect(row("0019")).toMatch(/ — partially-superseded by (?:\d{4}, )*0038(?:, \d{4})*$/);
 });
 
-const INDEX_ROW =
-  /^- \d{4} — \[[^\]]+\]\(\d{4}-[^)]+\.md\) — (?:proposed|accepted|deprecated|superseded|partially-superseded)(?: — (?:(?:Partially )?[Ss]uperseded by \[ADR \d{4}\]\(\d{4}-[^)]+\.md\)\. ?)+)?$/;
+const INDEX_ROW = new RegExp(`^- \\d{4} — \\[[^\\]]+\\]\\(\\d{4}-[^)]+\\.md\\) — ${INDEX_STATUS}$`);
 
-// Usefulness: keeps every index row to number, linked title, status, and its Superseded by links.
+// Usefulness: keeps every index row to number, linked title, status, and replacement numbers.
 // It fails if a summary sentence or a second row shape returns (issue #1939), which no other test
 // covers.
 test("the ADR index holds no summary text", async () => {
@@ -452,6 +454,22 @@ test("the ADR index holds no summary text", async () => {
   const rows = readme.split("\n").filter((line) => /^- \d{4} /.test(line));
   expect(rows.length).toBeGreaterThan(0);
   expect(rows.filter((line) => !INDEX_ROW.test(line))).toEqual([]);
+});
+
+// Usefulness: requires INDEX_ROW to reject the old linked form and malformed statuses, which no test pins.
+test("the ADR index row pattern accepts only the short form", () => {
+  const base = "- 0255 — [Title](0255-title.md) — ";
+  expect(INDEX_ROW.test(`${base}accepted`)).toBe(true);
+  expect(INDEX_ROW.test(`${base}partially-superseded by 0322, 0325`)).toBe(true);
+  for (const bad of [
+    `${base}superseded — Superseded by [ADR 0019](0019-title.md).`,
+    `${base}accepted — A summary sentence.`,
+    `${base}superseded`,
+    `${base}superseded by 0019,`,
+    `${base}accepted by 0019`,
+  ]) {
+    expect(INDEX_ROW.test(bad), bad).toBe(false);
+  }
 });
 
 /** Groups a Markdown file into its heading sections. */
@@ -497,19 +515,18 @@ function supersededByNumbers(text) {
   return [...found].sort();
 }
 
-// Usefulness: requires each index row to list exactly the Superseded by links of its ADR file, so
+// Usefulness: requires each index row to list exactly the replacement numbers of its ADR file, so
 // the index cannot drift from the record it points at (issue #1939). No other test compares them.
 test("each ADR index row lists the Superseded by links of its ADR file", async () => {
   const adrs = await readAdrs();
   const readme = await readFile(join(adrDir, "README.md"), "utf8");
   const rows = new Map();
   for (const line of readme.split("\n")) {
-    const number = line.match(/^- (\d{4}) — /)?.[1];
-    if (!number) continue;
-    rows.set(
-      number,
-      [...line.matchAll(/\[ADR (\d{4})\]\(/g)].map((link) => link[1]),
-    );
+    const match = line.match(INDEX_ENTRY);
+    if (!match) continue;
+    const [, number, , status] = match;
+    const numbers = status.includes(" by ") ? status.split(" by ")[1].split(", ") : [];
+    rows.set(number, numbers);
   }
   const problems = [];
   for (const adr of adrs) {
