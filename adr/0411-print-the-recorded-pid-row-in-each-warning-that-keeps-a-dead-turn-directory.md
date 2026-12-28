@@ -43,6 +43,7 @@ Andro Marces
 
 - [Issue #2437](https://github.com/andromarces/agent-loops/issues/2437)
 - [Issue #1544](https://github.com/andromarces/agent-loops/issues/1544)
+- [Pull request #2774](https://github.com/andromarces/agent-loops/pull/2774)
 - Partially supersedes [ADR 0309](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md)
 - Depends on [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md)
 - Implementation: `recordedChildText` and `removeAbandonedTurnTmpdir` in `src/lib/turn-tmpdir.mjs`
