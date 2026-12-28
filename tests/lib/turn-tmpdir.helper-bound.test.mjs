@@ -235,7 +235,7 @@ test("a delete-by-hand turn directory warning reaches the run warning list", asy
   expect(collected.some((line) => line.includes("delete it by hand"))).toBe(true);
 });
 
-// Usefulness: issue #2437 — a refused or failed removal after the dead-turn checks states the
+// Usefulness: issue #2437 — a refused or failed removal after the dead-turn checks prints the
 // recorded-pid row in the log only. Not redundant: the only kept paths past every check.
 test("a refused or failed dead-turn removal states the recorded-pid row in the log only", async () => {
   const child = { pid: await deadPid() };
@@ -269,10 +269,40 @@ test("a refused or failed dead-turn removal states the recorded-pid row in the l
   });
 
   const note = `recorded child row: none, the process table lists no pid ${child.pid}`;
-  expect(lines().at(-2)).toContain(`passed its bound of 400 ms; ${note}`);
-  expect(lines().at(-1)).toContain(`it is not the directory created: ${record.dir}; ${note}`);
+  expect(lines().slice(-4)).toEqual([
+    expect.stringContaining("passed its bound of 400 ms"),
+    `[agent-loop] warn: ${note}`,
+    expect.stringContaining(`it is not the directory created: ${record.dir}`),
+    `[agent-loop] warn: ${note}`,
+  ]);
   const unchanged = `turn temporary directory not removed, delete it by hand: ${record.dir}: the removal helper run passed its bound of 400 ms`;
   expect(collected).toEqual([unchanged, unchanged]);
+});
+
+// Usefulness: issue #2437 — a supplied table that is not an array never stops the removal and never
+// rejects. Not redundant: the only case where the row lookup throws past a passed check.
+test("a non-array process table does not stop a dead-turn removal", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const child = { pid: await deadPid() };
+  let record;
+  hook.result = { exitCode: 3 };
+  await withTurnTmpdir(async () => "turn result", {
+    onCreated: (made) => {
+      record = { ...made, child };
+    },
+  });
+
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  try {
+    await removeAbandonedTurnTmpdir(record, BOUND_MS, { readTable: async () => new Set() });
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+
+  expect(warnings.mock.calls.slice(-2).map(([line]) => String(line))).toEqual([
+    expect.stringContaining(`it is not the directory created: ${record.dir}`),
+    "[agent-loop] warn: recorded child row: not read, the record or the process table cannot be read",
+  ]);
 });
 
 // Usefulness: verifies a canceled or timed-out turn does not wait past the bound for the helper

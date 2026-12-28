@@ -1346,6 +1346,7 @@ const nextCall = (repo, tmpRoot) => {
 };
 
 const RECOVERY_STDERR_MAX_CHARS = 8192;
+const RECOVERY_WARNING_LINE_MAX_CHARS = 300;
 const RECOVERY_WARNING_LINES_MAX = 8;
 
 // The recovery call's stderr warning lines, bounded, for a failure message.
@@ -1355,7 +1356,12 @@ function describeRecovery(recovered) {
   const lines = stderr
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => /\bwarn:/i.test(line));
+    .filter((line) => /\bwarn:/i.test(line))
+    .map((line) =>
+      line.length > RECOVERY_WARNING_LINE_MAX_CHARS
+        ? `${line.slice(0, RECOVERY_WARNING_LINE_MAX_CHARS)}...`
+        : line,
+    );
   const kept = lines.slice(-RECOVERY_WARNING_LINES_MAX);
   const omitted = lines.length - kept.length;
   const notes = [];
@@ -3540,14 +3546,6 @@ test("the recovery call keeps its stderr warning lines for a later failure", asy
   );
   expect(failed.message).toContain("the turn directory is absent after the kill");
   expect(failed.message).toContain(warning);
-});
-
-// Usefulness: verifies issue #2437, that a failure detail keeps a long warning line whole, with the
-// recorded-pid row at its end. Not redundant: the case above uses a short line.
-test("the recovery failure detail keeps the end of a long warning line", () => {
-  const warning = `[agent-loop] warn: turn temporary directory kept: ${"d".repeat(400)}; recorded child row: pid 2345`;
-
-  expect(failureDetail("wait passed", { stderr: `${warning}\n` })).toContain(warning);
 });
 
 // Usefulness: verifies issue #1207 acceptance 2, that a recorded directory which is already gone

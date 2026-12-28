@@ -51,5 +51,5 @@ Andro Marces
 - Partially supersedes [ADR 0213](0213-filter-windows-descendants-by-creation-time.md)
 - Depends on [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - Implementation: `liveBelow`, `laterProcessSecond`, and `foundProcessText` in `src/lib/turn-tmpdir.mjs`; tests in `tests/lib/turn-tmpdir.test.mjs` and `tests/role/index.dead-turn-tmpdir.test.mjs`
-- Partially superseded by [ADR 0411: Print the recorded-pid row in each warning that keeps a dead turn directory](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md)
+- Partially superseded by [ADR 0411: Print the recorded-pid row after each warning that keeps a dead turn directory](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md)
 - [ADR Index](README.md)

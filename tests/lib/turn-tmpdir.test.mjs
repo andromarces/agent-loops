@@ -470,8 +470,8 @@ test.skipIf(process.platform !== "win32")(
 );
 
 // Usefulness: issue #2499 task 3 — the kept-directory warning names the pid, parent pid, and
-// creation time of the found process as diagnostic evidence only. It does not show whether the pid
-// was reused, because the same orphan gives the same values either way.
+// creation time of the found process as diagnostic evidence only. Those descendant fields do not
+// show whether the recorded pid was reused, because the same orphan gives the same values either way.
 test.skipIf(process.platform !== "win32")(
   "a kept directory warns with the pid, parent pid, and creation time of the found process",
   async () => {
@@ -578,76 +578,123 @@ async function asPlatform(platform, body) {
   }
 }
 
-// The stderr lines that `body` writes, joined.
-async function warningsOf(body) {
+// The stderr lines that `body` writes.
+async function linesOf(body) {
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     await body();
-    return errorSpy.mock.calls.map(([line]) => String(line)).join("\n");
+    return errorSpy.mock.calls.map(([line]) => String(line));
   } finally {
     errorSpy.mockRestore();
   }
 }
 
+const WARN = "[agent-loop] warn: ";
+const ROW = `${WARN}recorded child row: `;
 const CHILD_SECOND = 1_790_000_000;
 
-// The warnings of a Windows-branch removal of a dead child's directory over `rows`. The check must
-// keep the directory.
-async function keptWarnings(rows, startTime = `win32-creation:${CHILD_SECOND}`) {
+// The stderr lines of a Windows-branch removal of a dead child's directory over `rows`. The check
+// must keep the directory.
+async function keptLines(rows, startTime = `win32-creation:${CHILD_SECOND}`) {
   return withRoot(async (root) => {
     const record = abandonedRecord(root, { pid: await deadPid(), startTime });
     const readTable = async () => {
       if (rows instanceof Error) throw rows;
       return rows(record.child.pid);
     };
-    const warnings = await asPlatform("win32", () =>
-      warningsOf(() => removeAbandonedTurnTmpdir(record, undefined, { readTable })),
+    const lines = await asPlatform("win32", () =>
+      linesOf(() => removeAbandonedTurnTmpdir(record, undefined, { readTable })),
     );
     expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
-    return { warnings, pid: record.child.pid, dir: record.dir };
+    return { lines, pid: record.child.pid, dir: record.dir };
   });
 }
 
-// Usefulness: issue #2437 — the row of a reused recorded pid shows beside the recorded start, in a
-// line that no length bound cuts. Not redundant: earlier warning cases name the found process only.
-test("a kept directory warns with the row of a reused recorded pid", async () => {
-  const { warnings, pid, dir } = await keptWarnings((child) => [
-    { pid: child, ppid: 1, created: CHILD_SECOND + 60, name: "explorer.exe" },
-    { pid: 4244, ppid: child, created: CHILD_SECOND + 5, name: "node.exe" },
+// Rows with a later process at the recorded pid, named `name`, and one descendant of the dead child.
+const reusedRows = (name) => (child) => [
+  { pid: child, ppid: 1, created: CHILD_SECOND + 60, name },
+  { pid: 4244, ppid: child, created: CHILD_SECOND + 5, name: "node.exe" },
+];
+
+// The row line of `reusedRows` up to the image name.
+const reusedFields = (pid) =>
+  `${ROW}pid ${pid}, parent pid 1, created ${CHILD_SECOND + 60}, recorded child start ${CHILD_SECOND}, name `;
+
+// Usefulness: issue #2437 — the row of the recorded pid follows the kept warning on its own line.
+// Not redundant: earlier warning cases name the found process only.
+test("a kept directory warns, then prints the row of a reused recorded pid", async () => {
+  const { lines, pid } = await keptLines(reusedRows("explorer.exe"));
+  expect(lines).toEqual([
+    expect.stringContaining("a process of the dead turn may still run (pid 4244"),
+    `${reusedFields(pid)}explorer.exe`,
   ]);
-  expect(warnings).toContain(
-    `: ${dir}; recorded child row: pid ${pid}, parent pid 1, created ${CHILD_SECOND + 60}, name explorer.exe, recorded child start ${CHILD_SECOND}`,
+});
+
+// Usefulness: issue #2437 — the earlier warning keeps its bounded text, line break included, and
+// the row survives beside it. Not redundant: the only case with a warning over the length bound.
+test("a long kept-directory warning stays bounded and the row follows on its own line", async () => {
+  const dir = join(tmpdir(), "first\nsecond", "d".repeat(400), "al-abc123");
+  const pid = await deadPid();
+  const lines = await linesOf(() =>
+    removeAbandonedTurnTmpdir({
+      dir,
+      parentReal: dirname(dir),
+      device: "1",
+      inode: "1",
+      child: { pid },
+    }),
   );
+  const kept = `turn temporary directory not removed, the recorded parent is not the temporary directory of this call: ${dir}`;
+  expect(lines).toEqual([
+    `${WARN}${kept.slice(0, 300)}...`,
+    `${ROW}not read for pid ${pid}, this check reads no process table`,
+  ]);
+});
+
+// Usefulness: issue #2437 — an image name cannot break or forge a line. Not redundant: no other
+// case puts a line separator or a control character in a name.
+test("an image name with line separators and controls stays on one line", async () => {
+  const { lines, pid } = await keptLines(reusedRows("a\u2028b\u2029c\nd\re\tf\u0085g\u0007h.exe"));
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toBe(`${reusedFields(pid)}a?b?c?de?f?gh.exe`);
+});
+
+// Usefulness: issue #2437 — the length bound cuts the image name only. Not redundant: the only
+// case with a row line over the bound.
+test("a long image name is cut and the fields before it stay whole", async () => {
+  const { lines, pid } = await keptLines(reusedRows("n".repeat(600)));
+  const full = `${reusedFields(pid)}${"n".repeat(600)}`;
+  expect(lines[1]).toBe(`${full.slice(0, WARN.length + 300)}...`);
 });
 
 // Usefulness: issue #2437 — a read table with no row for the recorded pid is a result, not a failed
 // read. Not redundant: the only case where the table is read and lacks the pid.
 test("a kept directory warns that the process table lists no recorded pid", async () => {
-  const { warnings, pid } = await keptWarnings((child) => [
+  const { lines, pid } = await keptLines((child) => [
     { pid: 4244, ppid: child, created: CHILD_SECOND + 61, name: "node.exe" },
   ]);
-  expect(warnings).toContain(`recorded child row: none, the process table lists no pid ${pid}`);
-  expect(warnings).not.toContain("cannot be read");
+  expect(lines.at(-1)).toBe(`${ROW}none, the process table lists no pid ${pid}`);
+  expect(lines.join("\n")).not.toContain("cannot be read");
 });
 
 // Usefulness: issue #2437 — an unreadable table states why no row was read and keeps the reason of
 // the read. Not redundant: no other case fails the product table read.
 test("a kept directory warns why no row was read for an unreadable process table", async () => {
-  const { warnings, pid, dir } = await keptWarnings(
-    new ProcessReadError("timed out after 30 seconds"),
-  );
-  expect(warnings).toContain(
-    `cannot be read: ${dir}: process table read timed out after 30 seconds; recorded child row: not read for pid ${pid}, the process table cannot be read`,
-  );
+  const { lines, pid, dir } = await keptLines(new ProcessReadError("timed out after 30 seconds"));
+  expect(lines).toEqual([
+    `${WARN}turn temporary directory kept, the process table cannot be read: ${dir}: process table read timed out after 30 seconds`,
+    `${ROW}not read for pid ${pid}, the process table cannot be read`,
+  ]);
 });
 
 // Usefulness: issue #2437 — the row prints no command line or executable path, and redacts the
-// image name. Not redundant: no other case puts a secret or a command line in a table row.
+// image name before a control character is replaced. Not redundant: no other case puts a secret or
+// a command line in a table row.
 test("the recorded-pid row is redacted and carries no command line or path", async () => {
-  const secret = "kept-row-secret-value";
+  const secret = "kept-row-secret\nvalue-tail";
   vi.stubEnv("AGENT_LOOP_TEST_TOKEN", secret);
   try {
-    const { warnings } = await keptWarnings((child) => [
+    const { lines } = await keptLines((child) => [
       {
         pid: child,
         ppid: 1,
@@ -658,10 +705,11 @@ test("the recorded-pid row is redacted and carries no command line or path", asy
       },
       { pid: 4244, ppid: child, created: CHILD_SECOND + 5, name: "node.exe" },
     ]);
-    expect(warnings).toContain("name [redacted:AGENT_LOOP_TEST_TOKEN].exe");
-    expect(warnings).not.toContain(secret);
-    expect(warnings).not.toContain("--command-line-argument");
-    expect(warnings).not.toContain("tool.exe");
+    const output = lines.join("\n");
+    expect(lines[1]).toContain("name [redacted:AGENT_LOOP_TEST_TOKEN].exe");
+    expect(output).not.toContain("value-tail");
+    expect(output).not.toContain("--command-line-argument");
+    expect(output).not.toContain("tool.exe");
   } finally {
     vi.unstubAllEnvs();
   }
@@ -670,16 +718,32 @@ test("the recorded-pid row is redacted and carries no command line or path", asy
 // Usefulness: issue #2437 — a malformed row and start stamp never throw and never change the keep
 // decision. Not redundant: earlier cases hold one unreadable field and print no recorded-pid row.
 test("a malformed recorded-pid row is stated field by field and keeps the directory", async () => {
-  const { warnings, pid } = await keptWarnings(
+  const { lines, pid } = await keptLines(
     (child) => [
       { pid: child, ppid: { toString: 1, valueOf: 1 }, created: "soon", name: 7 },
       { pid: 4244, ppid: child, created: null, name: "node.exe" },
     ],
     "win32-creation:not-a-second",
   );
-  expect(warnings).toContain(
-    `recorded child row: pid ${pid}, parent pid unknown, creation time unreadable, name unreadable, recorded child start unreadable`,
+  expect(lines.at(-1)).toBe(
+    `${ROW}pid ${pid}, parent pid unknown, creation time unreadable, recorded child start unreadable, name unreadable`,
   );
+});
+
+// Usefulness: issue #2437 — a re-check of a record that cannot be read warns and returns. Not
+// redundant: the only case where the row line itself cannot read the record.
+test("a re-check of a record with an unreadable child warns and returns", async () => {
+  const lines = await linesOf(() =>
+    recheckKeptTurnTmpdir({
+      get child() {
+        throw new Error("unreadable child");
+      },
+    }),
+  );
+  expect(lines).toEqual([
+    `${WARN}turn temporary directory not re-checked: unreadable child`,
+    `${ROW}not read, the record or the process table cannot be read`,
+  ]);
 });
 
 // Usefulness: issue #2437 — each path that holds no process table states why, and reads none. Not
@@ -689,8 +753,8 @@ test("a kept directory with no process table states why no row was read", async 
     const readTable = vi.fn(async () => []);
     const record = abandonedRecord(root, { pid: process.pid });
     const dead = { pid: await deadPid() };
-    const warn = (kept) =>
-      warningsOf(() => removeAbandonedTurnTmpdir(kept, undefined, { readTable }));
+    const warn = async (kept) =>
+      (await linesOf(() => removeAbandonedTurnTmpdir(kept, undefined, { readTable }))).join("\n");
     const noTable = (pid) =>
       `recorded child row: not read for pid ${pid}, this check reads no process table`;
 
@@ -717,14 +781,16 @@ test("a kept directory with no process table states why no row was read", async 
       kill.mockRestore();
     }
 
-    const failed = await warningsOf(() =>
-      recheckKeptTurnTmpdir({
-        get dir() {
-          throw new Error("unreadable record");
-        },
-        child: dead,
-      }),
-    );
+    const failed = (
+      await linesOf(() =>
+        recheckKeptTurnTmpdir({
+          get dir() {
+            throw new Error("unreadable record");
+          },
+          child: dead,
+        }),
+      )
+    ).join("\n");
     expect(failed).toContain(
       `recorded child row: not read for pid ${dead.pid}, the re-check failed`,
     );
