@@ -2,10 +2,11 @@
 // conversation (issue #2720, ADR 0415).
 //
 // A record is valid once. Its `claim` value must equal the one in the claim file of the
-// conversation. Every run removes that file before its first send. So an earlier record is unusable
-// after a second read of a transcript, or after any later run of the conversation. A claim file
-// follows the placement rule of session records: none is written inside the work tree. One small file for each conversation stays, as nothing prunes the
-// session records.
+// conversation. A run removes or empties that file before its first send, when it can. The record
+// then fails on a second read of a transcript, or after a later run of the conversation.
+//
+// A claim file follows the placement rule of session records. A run writes and touches none inside
+// the work tree. One small file for each conversation stays, as nothing prunes the session records.
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, truncate, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -25,7 +26,7 @@ const claimWarning = (event, err) =>
 
 // Removes the claim of one conversation and returns its value. A null `claim` means that no record
 // of the conversation can be used. A claim that cannot be removed is emptied, so no record matches
-// it, and `kept` then bars a new record of that conversation.
+// it. `kept` then bars a new record of that conversation.
 async function takeClaim(sessionId) {
   const file = claimFile(sessionId);
   let claim = null;
@@ -38,8 +39,10 @@ async function takeClaim(sessionId) {
     await unlink(file);
   } catch (err) {
     if (err.code !== "ENOENT") {
-      claimWarning("removed", err);
-      await truncate(file).catch((failure) => claimWarning("emptied", failure));
+      await truncate(file).then(
+        () => claimWarning("removed", err),
+        (failure) => claimWarning("removed or emptied", failure),
+      );
       return { claim: null, kept: true };
     }
   }
@@ -72,9 +75,9 @@ export function isDeliveredState(value) {
 /**
  * The delivery state of one run. It holds digests only: of the instructions, of the task, and of
  * the exact text of each field rule. A CLI with no compaction signal proves nothing, so it holds
- * nothing. The call spends the claim of the conversation and removes `orchestrator.delivered`, so a
- * transcript written during the run claims no delivery. `save` writes a new claim and the record,
- * only for a run that saves a transcript (`persist`).
+ * nothing. The call spends a claim that lies outside the work tree. It removes
+ * `orchestrator.delivered`, so a transcript written during the run claims no delivery. `save`
+ * writes a new claim and the record, only for a run that saves a transcript (`persist`).
  * @param {object | null} earlier the recorded state of the earlier run
  * @param {object} orchestrator the orchestrator role record
  * @param {{ cwd: string, persist?: boolean }} options
@@ -82,14 +85,13 @@ export function isDeliveredState(value) {
 export async function createDelivery(earlier, orchestrator, { cwd, persist = false }) {
   const supported = agentHas(orchestrator.kind, "reportsCompaction");
   const started = orchestrator.sessionId;
-  const spent = started ? await takeClaim(started) : { claim: null, kept: false };
+  // The placement check comes first, so a claim folder inside the work tree is never touched.
+  const spent =
+    started && (await claimOutsideWorkTree(cwd, started))
+      ? await takeClaim(started)
+      : { claim: null, kept: false };
   let record =
-    supported &&
-    isDeliveredState(earlier) &&
-    earlier.claim === spent.claim &&
-    (await claimOutsideWorkTree(cwd, started))
-      ? earlier
-      : null;
+    supported && isDeliveredState(earlier) && earlier.claim === spent.claim ? earlier : null;
   delete orchestrator.delivered;
   const held = () =>
     record !== null && record.sessionId === orchestrator.sessionId ? record : null;

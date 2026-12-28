@@ -290,9 +290,11 @@ const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boole
 
 /**
  * The text that carries a pending report follow-up into a prompt. It holds the `rule` that the
- * prompt does not state, and the reviewed state of a reviewer follow-up. Empty when neither applies.
+ * prompt does not state, and the reviewed state of a reviewer follow-up. It also names a follow-up
+ * that another child session ran. Empty when none applies. Each line stays true before and after
+ * the follow-up result.
  * @param {"worker" | "reviewer"} role
- * @param {{ reviewed?: object | null }} followUp
+ * @param {{ reviewed?: object | null, otherSession?: true }} followUp
  * @param {string | null} rule
  */
 export function followUpNote(role, followUp, rule) {
@@ -302,8 +304,15 @@ export function followUpNote(role, followUp, rule) {
       `- The null-report reviewer turn returned this reviewed state: ${JSON.stringify(followUp.reviewed)}.`,
     );
   }
+  if (followUp.otherSession) {
+    const verdict = role === "reviewer" ? " Treat a restated verdict as void." : "";
+    lines.push(
+      `- The latest ${role} result came from another child session than the null-report turn. It does not answer that report.${verdict}`,
+    );
+  }
   if (lines.length === 0) return "";
-  return escapeLineSeparators([`A ${role} follow-up turn is still pending.`, ...lines].join("\n"));
+  const header = `A ${role} turn returned \`report: null\`. No action on its follow-up result is accepted yet.`;
+  return escapeLineSeparators([header, ...lines].join("\n"));
 }
 
 // The field rules of one result prompt, each with the name of the result field it handles.

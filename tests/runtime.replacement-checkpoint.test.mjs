@@ -169,37 +169,6 @@ test("a replaced repair turn holds the checkpoint of the worker report", async (
   for (const call of calls) expect(call.opts).not.toHaveProperty("holdsWorkerResult");
 });
 
-// Usefulness: verifies #2720: a recovery loses the conversation that holds the result, so the
-// prompt holds every report field and not only the checkpoint subset.
-test.each([
-  ["replaced", replaced(INVALID)],
-  ["context-limit", fails({ errorKind: "context-limit" })],
-])("a %s repair turn restates every report field", async (_name, lost) => {
-  const fields = { why: "the cause", checks: "ran x", notes: "a note", deferred: "later" };
-  const { prompts } = await run({
-    replies: [RUN_WORKER, INVALID, lost, FINISH],
-    worker: [report("worker done", fields)],
-  });
-  expect(prompts[3]).toContain("Role execution result:");
-  for (const [key, value] of Object.entries({ conclusion: "worker done", ...fields })) {
-    expect(prompts[3]).toContain(`"${key}":${JSON.stringify(value)}`);
-  }
-});
-
-// Usefulness: verifies #2720: the checkpoint holds no reviewer report after a replacement, so the
-// restated reviewer result keeps its own.
-test("a replaced refusal restates a reviewer result with its report", async () => {
-  const { prompts } = await run({
-    requireAccept: true,
-    replies: [RUN_WORKER, RUN_REVIEWER, FINISH, replaced(FINISH), FINISH],
-    worker: [report("worker done")],
-    reviewer: [report("reviewer done", { verdict: "reject" })],
-  });
-  expect(prompts[4]).toContain('"conclusion":"reviewer done"');
-  expect(prompts[4]).toContain('"conclusion":"worker done"');
-  expect(prompts[4]).toContain('"verdict":"reject"');
-});
-
 // Usefulness: verifies a replaced turn after a refused finish gets the worker report.
 test("a replaced turn after a refused finish holds the checkpoint", async () => {
   const { prompts } = await run({

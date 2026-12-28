@@ -383,17 +383,27 @@ It reports no signal when the startup-file check refuses or fails, or the export
 
 The headless orchestrator sends the rule of a result field once per conversation, and a later result names the field in one line. The full rule goes out again after a replacement, a context-limit restart, a compaction, or a failed turn. It also goes out again after a turn with no completed compaction check. An OpenCode turn with no signal, or an export without the turn messages, has none. Neither does a Codex rollout read that fails or holds no completion record of the turn. Nor does Claude Code output without its init and result events.
 
-A delivery record is valid for one continuation, because each run spends it before its first send. It counts for sequential `agent-loop` runs of one conversation under one session records root. It does not count overlapping runs of one conversation, a records root that changes between runs, or session use outside `agent-loop`. After one of those, a short line or prompt can point to a rule that the conversation lost.
+A delivery record is valid for one continuation. Each run removes or empties its claim before the first send, when it can. It counts for sequential `agent-loop` runs of one conversation when each run has all of these:
 
-The claim of a record is under `<tmpdir>/agent-loops/session-records/delivery/`, so a cleared temporary directory costs one full prompt. A records root inside the work tree, or a run with no transcript, writes no claim. A claim that cannot be removed bars a new record. One small claim file for each conversation stays.
+- This version of `agent-loop` or a later one.
+- The same session records root.
+- A claim folder that stays writable.
+
+Every other sequence is a limit, and after one, a short line or prompt can point to a lost rule. The limits include these:
+
+- Overlapping runs of one conversation.
+- A records root that changes between runs.
+- A claim that can be neither removed nor emptied.
+- A run of a version without claims in between.
+- Session use outside `agent-loop`.
+
+The claim of a record is under `<tmpdir>/agent-loops/session-records/delivery/`, so a cleared temporary directory costs one full prompt. A run writes and touches no claim under a records root inside the work tree. A run with no transcript writes no claim. A claim that cannot be removed is emptied, and it bars a new record. One small claim file for each conversation stays.
 
 A Copilot, Antigravity, or Muse orchestrator gives no signal. It gets each field rule in full on each result, and the full first prompt on a continuation ([ADR 0415](https://github.com/andromarces/agent-loops/blob/main/adr/0415-send-each-headless-orchestrator-rule-once-per-conversation.md)).
 
 An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, Antigravity, and Muse stay unclassified (ADR 0255).
 
-On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with a checkpoint of the same form.
-
-An orchestrator checkpoint omits its report when the resent result prompt holds that report. A repair or refusal retry restates the pending result and keeps the checkpoint report too.
+On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with a checkpoint of the same form. An orchestrator checkpoint omits its report when the prompt already holds that report.
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 

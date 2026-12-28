@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readdir, rename } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
-const fail = vi.hoisted(() => ({ unlink: false, root: false }));
+const fail = vi.hoisted(() => ({ unlink: false, truncate: false, root: false }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -11,6 +11,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     unlink: async (path) => {
       if (fail.unlink) throw Object.assign(new Error("locked"), { code: "EPERM" });
       return real.unlink(path);
+    },
+    truncate: async (path) => {
+      if (fail.truncate) throw Object.assign(new Error("locked"), { code: "EPERM" });
+      return real.truncate(path);
     },
   };
 });
@@ -35,7 +39,9 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   fail.unlink = false;
+  fail.truncate = false;
   fail.root = false;
+  vi.restoreAllMocks();
   delete process.env.AGENT_LOOP_SESSION_RECORDS_ROOT;
   await removePath(base);
 });
@@ -95,15 +101,35 @@ test("a claim that cannot be removed is not trusted and publishes no record", as
   expect(later.held).toBe(false);
 });
 
-// Usefulness: verifies #2720: a child can write in the work tree, so a claim found there backs no
-// record.
-test("a claim inside the work tree is not trusted", async () => {
+// Usefulness: verifies #2720: a child can write in the work tree, so a claim folder there is never
+// touched. It backs no record, and the run publishes none.
+test("a claim inside the work tree is neither trusted nor touched", async () => {
   const first = (await run(null)).delivered;
   const inside = join(tree, "records");
   await rename(join(base, "records"), inside);
   process.env.AGENT_LOOP_SESSION_RECORDS_ROOT = inside;
+  const claims = async () =>
+    Promise.all(
+      (await filesUnder(inside)).map((entry) =>
+        readFile(join(entry.parentPath, entry.name), "utf8"),
+      ),
+    );
 
-  expect((await run(first)).held).toBe(false);
+  expect(await run(first)).toEqual({ held: false, delivered: undefined });
+  expect(await claims()).toEqual([first.claim]);
+});
+
+// Usefulness: verifies #2720: a claim that stays readable as before is reported once, and it backs
+// no new record.
+test("a claim that can be neither removed nor emptied logs one warning", async () => {
+  const first = (await run(null)).delivered;
+  const warnings = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  fail.unlink = true;
+  fail.truncate = true;
+
+  expect(await run(first)).toEqual({ held: false, delivered: undefined });
+  expect(warnings.mock.calls).toHaveLength(1);
 });
 
 // Usefulness: verifies #2720: the rules above leave the ordinary continuation holding its record.
