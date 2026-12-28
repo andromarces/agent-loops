@@ -2,11 +2,24 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+The superseded parts rest on the premise that only a Claude orchestrator runs a read-only turn in plan mode
+([ADR 0403](0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md)):
+
+- The Context sentence that states the premise.
+- The reason that the third consequence gives. Its outcome stays in force.
+- The statement under Supersedes that the Claude-only scope of ADR 0163 decision 2 and every ADR 0163 consequence stay in force.
+
+These parts stay in force: decisions 1 to 3, the Claude-only retry scope, every other consequence, and every alternative.
 
 ## Supersedes
 
 This ADR partially supersedes [ADR 0163: State the plan-mode guard in the Claude orchestrator prompt](0163-state-the-plan-mode-guard-in-the-claude-orchestrator-prompt.md). The replaced part is decision 3, which declines the optional first-turn abort retry. The prompt rule of decision 1, the Claude-only scope of decision 2, and every consequence and alternative stay in force.
+
+## Superseded by
+
+[adr/0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md](0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md) partially supersedes this ADR. It replaces the premise that only a Claude orchestrator runs a read-only turn in plan mode. The retry scope does not change.
 
 ## Date
 

@@ -808,9 +808,9 @@ function remoteWriteRule(mode) {
 }
 
 /**
- * The plan-mode guard of a read-only Claude or OpenCode turn. Each of those CLIs runs that turn in
- * plan mode as a write guard. A model can read the CLI reminder as a block and abort the loop.
- * Live checks showed that fault only for these two orchestrator kinds (ADR 0163, ADR 0403).
+ * The plan-mode guard of a Claude or OpenCode orchestrator prompt. Each of those CLIs runs that
+ * turn in plan mode as a write guard. A model can read the CLI reminder as a block and abort the
+ * loop. Each of these two kinds has shown that fault in a live run (ADR 0163, ADR 0403).
  * @param {string | null} orchestratorKind
  * @returns {string}
  */

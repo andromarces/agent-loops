@@ -1332,8 +1332,8 @@ test("a plan-mode abort after a refused review-only finish is not retried", asyn
 });
 
 // Usefulness: verifies acceptance "a second such abort, and an abort with any other reason, end the
-// loop as before, and a test covers it" (issue #1996). A non-Claude kind cannot read its plan-mode
-// guard as a block, so its plan-mode abort stays terminal too.
+// loop as before, and a test covers it" (issue #1996). The retry covers only a Claude
+// orchestrator, so a plan-mode abort of another kind stays terminal too.
 test.each([
   {
     name: "a second plan-mode abort",
