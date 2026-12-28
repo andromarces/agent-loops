@@ -197,7 +197,7 @@ function relationsOf(adr) {
   return { supersedes, supersededBy };
 }
 
-// Usefulness: checks the ADR index, status values, and two-way supersede links — no test covers these.
+// Usefulness: checks the ADR index, one row per ADR, status values, and two-way supersede links — no test covers these.
 test("the ADR index and supersede links follow the ADR rules", async () => {
   const adrs = await readAdrs();
   const byNumber = new Map(adrs.map((adr) => [adr.number, adr]));
@@ -213,6 +213,9 @@ test("the ADR index and supersede links follow the ADR rules", async () => {
         `index entry has no file, status, and replacement-number form: ${line.slice(0, 80)}`,
       );
       continue;
+    }
+    if (entries.has(match[1])) {
+      problems.add(`ADR ${match[1]} has more than one index entry`);
     }
     entries.set(match[1], { path: match[2], status: match[3].split(" by ")[0] });
   }
