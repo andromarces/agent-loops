@@ -840,7 +840,7 @@ test("a context-limit retry carries the excerpt grant for a checkpoint written i
     expect(calls[0].opts).not.toHaveProperty("excerptDir");
     expect(calls[1].opts.excerptDir).toBe(`${transcript}.excerpts`);
     expect(prompts[1]).toContain("lastReportExcerpt");
-    const filePath = prompts[1].match(/"path":"([^"]+)"/)?.[1];
+    const filePath = JSON.parse(`"${prompts[1].match(/"path":"([^"]+)"/)?.[1]}"`);
     expect(filePath).toContain(`${transcript}.excerpts`);
     expect(await readFile(filePath, "utf8")).toContain("b".repeat(20_000));
   } finally {
