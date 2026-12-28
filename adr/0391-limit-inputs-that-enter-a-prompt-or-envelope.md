@@ -90,6 +90,7 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2750](https://github.com/andromarces/agent-loops/pull/2750)
 - [Issue #2724: Limit the size of each input that enters a prompt or an envelope](https://github.com/andromarces/agent-loops/issues/2724)
 - [Implementation: limits](../src/lib/limits.mjs)
 - [Implementation: role dispatch](../src/role/dispatch.mjs)
