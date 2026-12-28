@@ -325,18 +325,23 @@ test("initialPrompt states the init task statement in each mode", () => {
   }
 });
 
-// Usefulness: verifies no first prompt both requires and forbids the parent PR head compare.
+// Usefulness: verifies the parent compare line renders only when the runtime does not compare.
 test("no first prompt both requires and forbids a parent PR head compare", () => {
   const kinds = [null, "claude", "codex", "copilot"];
   const modes = [null, "work-first", "review-first", "review-only"];
   const gates = [
     {},
-    { pr: 42, requireCi: 42, reviewerKind: "claude" },
+    { continued: true },
+    { continued: true, gateRestored: true },
     { requireCi: 42, reviewerKind: "claude" },
     { compareHead: 42 },
+    { pr: 42, requireCi: 42, reviewerKind: "claude" },
+    { continued: true, requireCi: 42, reviewerKind: "claude" },
     { pr: 42 },
     { declaredPrRule: true },
   ];
+  const compareLine =
+    "- Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.";
   for (const mode of modes) {
     for (const orchestratorKind of kinds) {
       for (const gate of gates) {
@@ -348,18 +353,14 @@ test("no first prompt both requires and forbids a parent PR head compare", () =>
           ...gate,
         });
         const label = JSON.stringify({ mode, orchestratorKind, gate });
-        const compare = prompt
-          .split("\n")
-          .find((line) => line.startsWith("- Compare reviewed.head"));
-        expect(compare, label).toBeDefined();
-        expect(compare, label).toContain(
-          "unless this prompt or a result says that the runtime compares it",
-        );
-        expect(compare, label).toContain("When you compare, for PR work, resolve the PR head");
-        if (/You do not compare the PR head/i.test(prompt)) {
-          expect(compare, label).toContain(
-            "unless this prompt or a result says that the runtime compares it",
-          );
+        const runtimeCompares = gate.requireCi != null || gate.compareHead != null;
+        const hasLine = prompt.split("\n").includes(compareLine);
+        expect(hasLine, label).toBe(!runtimeCompares);
+        expect(prompt, label).not.toContain("unless this prompt or a result");
+        if (runtimeCompares) {
+          expect(prompt, label).toContain("You do not compare the PR head.");
+        } else {
+          expect(prompt, label).not.toContain("You do not compare the PR head.");
         }
       }
     }

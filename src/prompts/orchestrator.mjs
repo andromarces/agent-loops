@@ -926,6 +926,12 @@ export function initialPrompt({
   const findingClassRule = reviewOnly
     ? ""
     : "\n\nAfter a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
+  // Omit the parent compare line when this invocation compares the PR head at finish.
+  // A later or replaced runtime compare keeps the line, so the parent makes one redundant safe compare.
+  const compareRule =
+    requireCi !== null || compareHead !== null
+      ? ""
+      : "- Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.\n";
   return escapeLineSeparators(
     `
 You are the orchestrator in an automated multi-agent coding loop.
@@ -987,8 +993,7 @@ Every child turn reports a checks value that names the commands that ran and the
 A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. Otherwise tell the worker to find it. The worker prompt carries the named-refspec push rule and the matching push-default warning."} The run supplies the PR number, and the head commit comes from that PR.
 
 In a headless run, the task names the PR number.${reviewOnly ? "" : ` After each push, when the branch has an open PR, the worker updates the PR body and title in place. ${PR_BODY_WHOLE_CHANGE} It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE}`} Apply these parent rules:
-- Compare reviewed.head with the PR head before finish, unless this prompt or a result says that the runtime compares it. When you compare, for PR work, resolve the PR head from the run's PR number.
-- Require reviewed.clean: true for PR work.
+${compareRule}- Require reviewed.clean: true for PR work.
 ${closingBullet}
 ${missingBullet}${droppedParentRules}
 - Treat an accept without a non-empty checks value as not accepted.
@@ -1051,7 +1056,7 @@ function undeclaredPrNote(
   const waitRule = checkWaitRule({ pr, orchestratorKind, timeout, waitCommand });
   return `The worker turn opened PR #${pr}. The runtime did not declare it. It failed to read the required-check sources of the repository. The runtime compares the PR head of PR #${pr} at finish. It refuses the finish until ${PR_HEAD_COMPARE}. A closed or merged PR refuses it.
 
-${NO_CHECK_CLAIM} You did not choose the PR, and you do not compare the PR head yourself. A finish with "unresolvedCompare": true is refused. The compare resolves that head. Dispatch the reviewer on the current state before you finish.${waitRule}`;
+${NO_CHECK_CLAIM} You did not choose the PR. A finish with "unresolvedCompare": true is refused. The compare resolves that head. Dispatch the reviewer on the current state before you finish.${waitRule}`;
 }
 
 export function resultPrompt({

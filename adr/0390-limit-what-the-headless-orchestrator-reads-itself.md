@@ -51,9 +51,10 @@ The interactive instructions already bar a parent from reviewing code or running
    The runtime records the session id that carried the task, and it sends the task again on a new session or when the id differs.
    It does not detect a compaction under the same id.
    A child prompt holds only the decisions and facts that the task lacks.
-7. **Exclude a runtime PR-head compare.** The parent compare rule does not apply when the prompt or a result says that the runtime compares it.
-   The PR gate block, the compare-head block, the declared-PR result, and the undeclared-PR result say so.
-   When the parent compares, it resolves the head from the PR number.
+7. **Omit the parent compare line for an input compare.** The prompt omits the parent PR-head compare line when `require-ci` or compare-head is an input of this run.
+   Every other first or continued prompt renders the origin line.
+   A runtime comparison that starts later, declared or undeclared, or survives a replaced conversation keeps the line.
+   The parent then makes one redundant comparison, which is safe.
 
 ## Consequences
 
@@ -64,6 +65,8 @@ The interactive instructions already bar a parent from reviewing code or running
 - The read limit stays on the first prompt, not on result, repair, refusal, or retry prompts.
   A replaced Antigravity conversation loses every first-prompt rule for one model call.
   The runtime then resends the first prompt on its rerun of that turn, so no delivered decision comes from the ruleless call.
+- A declared or undeclared PR, or a replaced conversation, keeps the parent compare line after the runtime starts or retains a comparison.
+  The parent then makes one redundant comparison, which is safe.
 
 ## Alternatives
 
