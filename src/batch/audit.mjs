@@ -68,7 +68,7 @@ class NeedsOwner extends Error {
   }
 }
 
-/** The error and errorPaths fields for an error, or null values for none. */
+/** The error field and errorPaths field for an error; error is null and errorPaths is undefined for none. */
 function errorFields(err = null) {
   const paths =
     err === null

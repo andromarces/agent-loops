@@ -1134,3 +1134,165 @@ test("a 65,536-byte task template reaches the child", async () => {
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: acceptance (ADR 0391) — a cancel during a failed write leaves the loop queued.
+test("a cancel during a failed task-file write leaves the loop resumable", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "t".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const controller = new AbortController();
+  let writes = 0;
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        writeTaskFile: async () => {
+          writes += 1;
+          controller.abort();
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-cancel-fail`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(writes).toBe(1);
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("queued");
+    expect(stored.attempts).toBe(0);
+    expect(stored.reason ?? "").not.toContain("task-file-failed");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a stop during a failed write ends stopped.
+test("a stop during a failed task-file write ends stopped and releases the claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "s".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let writes = 0;
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        writeTaskFile: async () => {
+          writes += 1;
+          const created = await createControlRequest({
+            paths: batchPaths(runsRoot),
+            batchId: prepared.id,
+            record: {
+              kind: "stop",
+              batchId: prepared.id,
+              item: 1,
+              reason: "stop during failed write",
+              keepClaim: false,
+              createdAt: new Date().toISOString(),
+            },
+          });
+          expect(created.created).toBe(true);
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-stop-fail`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(writes).toBe(1);
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({
+      status: "stopped",
+      reason: "stop during failed write",
+      attempts: 0,
+    });
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored).toMatchObject({
+      status: "stopped",
+      claimState: "released",
+      attempts: 0,
+    });
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a set-task during a failed write starts the new task.
+test("a set-task during a failed task-file write starts the new short task", async () => {
+  const repo = await batchRepo();
+  const oldTask = "o".repeat(9000);
+  const newTask = "new short task";
+  const prepared = await preparedFromItems(repo, [{ kind: "issue", number: 1, task: oldTask }]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let writes = 0;
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        writeTaskFile: async () => {
+          writes += 1;
+          const created = await createControlRequest({
+            paths: batchPaths(runsRoot),
+            batchId: prepared.id,
+            record: {
+              kind: "set-task",
+              batchId: prepared.id,
+              item: 1,
+              task: newTask,
+              source: { kind: "inline", name: null, at: new Date().toISOString() },
+              createdAt: new Date().toISOString(),
+            },
+          });
+          expect(created.created).toBe(true);
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-set-task-fail`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(writes).toBe(1);
+    expect(child.calls).toHaveLength(1);
+    expect(await childTask(child.calls[0])).toBe(newTask);
+    expect(child.calls[0].args).not.toContain("--task-file");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});

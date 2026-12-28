@@ -777,17 +777,6 @@ export function createLoopLauncher({
     // A resumed attempt checks for a live holder of a Claude session before the attempt (ADR 0370,
     // ADR 0371). A stop or cancel during the check keeps its own outcome.
     const held = resume.continueFrom ? await heldSessionStop(resume.transcriptRoles) : null;
-    // A cancel here records no attempt, so a resume starts the loop again.
-    if (isStopped()) return false;
-    if (await flushControl(issue)) return false;
-    if (held !== null) {
-      await markNeedsOwner(issue, held.reason, {
-        evidence: held.evidence,
-        extra: { prUndeclared: loop.prUndeclared ?? null },
-        preserveStopped: true,
-      });
-      return false;
-    }
     const previousAttempts = loop.attempts;
     const attempt = previousAttempts + 1;
     const former = {
@@ -816,20 +805,34 @@ export function createLoopLauncher({
         { ...former, ...patch },
         { skipReport: true, preserveStopped: patch.status !== "stopped" },
       );
-    // Write a long task before the attempt record, so a failed write charges no attempt.
-    // This stays before the last admission checks and adds no wait before the spawn.
+    // Write a long task before the last cancel and control checks and held-session handling.
+    // A failed write waits for those checks before it records the outcome.
     let taskFile = null;
+    let taskFileError = null;
     if (typeof loop.task === "string" && utf8Bytes(loop.task) > TASK_ARGUMENT_FILE_BYTES) {
       taskFile = paths.taskFile(batchId, issue);
       try {
         await (deps.writeTaskFile ?? writeBatchTaskFile)(taskFile, loop.task);
       } catch (err) {
-        const text = err?.message ?? String(err);
-        await writeFormer({ status: "failed", reason: `task-file-failed: ${text}` });
-        if (loops.get(issue)?.status === "stopped") return false;
-        logError(`issue ${issue}: failed (task-file-failed: ${text})`);
-        return false;
+        taskFileError = err?.message ?? String(err);
       }
+    }
+    // A cancel here records no attempt, so a resume starts the loop again.
+    if (isStopped()) return false;
+    if (await flushControl(issue)) return false;
+    if (held !== null) {
+      await markNeedsOwner(issue, held.reason, {
+        evidence: held.evidence,
+        extra: { prUndeclared: loop.prUndeclared ?? null },
+        preserveStopped: true,
+      });
+      return false;
+    }
+    if (taskFileError !== null) {
+      await writeFormer({ status: "failed", reason: `task-file-failed: ${taskFileError}` });
+      if (loops.get(issue)?.status === "stopped") return false;
+      logError(`issue ${issue}: failed (task-file-failed: ${taskFileError})`);
+      return false;
     }
     await changeLoop(issue, { attempts: attempt }, { preserveStopped: true });
     if (loops.get(issue)?.status === "stopped") return false;
