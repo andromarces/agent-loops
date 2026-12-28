@@ -676,9 +676,11 @@ async function overlap(args, { warn, signal } = {}) {
  * process, a live Claude session holder, and a process-table read failure of that holder check
  * keep the directory and name the reason. A `--cwd` with no state directory exits 0 and removes
  * nothing, and the lock acquire never creates it. The command renames the directory aside before
- * the delete, so a failed delete leaves a tombstone that a retry removes. After the directory is
- * gone, it removes the run's session entry and then the session directory when empty, under a
- * per-session entry lock; a missing entry or directory is not a failure, and a failed cleanup
+ * the delete, so a failed delete leaves a tombstone that a retry removes.
+ *
+ * After the directory is moved aside, it removes the session entry of each parent session that the
+ * current or an archived state file names, under a per-session entry lock. It also removes each
+ * empty session directory. A missing entry or directory is not a failure, and a failed cleanup
  * leaves the tombstone for a retry.
  */
 async function removeState(args, deps) {

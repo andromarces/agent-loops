@@ -228,6 +228,9 @@ export async function readState(stateFile) {
   return value;
 }
 
+/** The names of the current state file and of the archived `state.<timestamp>.json` files. */
+export const STATE_FILE_NAME = /^state(\..+)?\.json$/;
+
 /**
  * The claude role sessions that the current and the archived state files of one work tree record,
  * as `{ role, sessionId }` entries. The pre-spawn write of a turn puts the id there before
@@ -242,7 +245,7 @@ export async function readClaudeSessions(stateDir) {
     return [];
   }
   const entries = [];
-  const files = names.filter((n) => /^state(\..+)?\.json$/.test(n));
+  const files = names.filter((n) => STATE_FILE_NAME.test(n));
   const rolesOfFiles = await mapInBatches(files, DEFAULT_BATCH_SIZE, (name) =>
     readState(join(stateDir, name)).then(
       (state) => state?.roles,

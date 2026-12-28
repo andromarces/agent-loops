@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: the one-entry rule in decision 3, replaced by [ADR 0407](0407-remove-the-session-entries-of-archived-runs.md). In force: decisions 1, 2, and 4 and the rest of decision 3.
 
 ## Supersedes
 

@@ -16,6 +16,7 @@ import { logInfo, logWarn } from "../lib/log.mjs";
 import { ProcessReadError } from "../lib/process-ancestry.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import {
+  STATE_FILE_NAME,
   TERMINAL_LIFECYCLES,
   readClaudeSessions,
   readState,
@@ -275,15 +276,14 @@ async function removeLocked(
   onLockConsumed();
   // The entry cleanup runs after the state directory left its path and before the tombstone goes,
   // so a failure leaves the tombstone for the retry path to finish from.
-  const entry = await removeSessionEntry(paths, state, {
+  const entry = await removeSessionEntries(paths, tombstone, state.parentSession, [], {
+    listDir,
     statPath,
     readText,
     unlinkFile,
     removeDir,
     acquireLock,
     sessionEntryWaitMs,
-    pendingFile: join(tombstone, PENDING_ENTRY_MARKER),
-    pending: false,
   });
   if (!entry.ok) {
     const reason = `the state directory was moved aside and left at ${tombstoneName}: ${entry.reason}; a retry removes it`;
@@ -315,15 +315,52 @@ async function removeLocked(
   };
 }
 
-// Removes the session entry that init wrote for this run after its state directory is gone, then
-// the entry directory when no other run keeps an entry there. The session entry lock covers the
-// check, the unlink, and the directory removal, while init covers its state write and entry
-// publication with the same lock, so the two never interleave. A missing entry or directory is
-// already clean and writes nothing; any other failure is named for the retry.
+// Removes the entries of every parent session that the moved directory records: the current run,
+// the pending marker, and the archived state files. Every session is tried, and the first failure is
+// returned, so a retry repeats only what is left.
+async function removeSessionEntries(paths, directory, currentParent, pending, deps) {
+  let names;
+  try {
+    names = await deps.listDir(directory);
+  } catch (err) {
+    return {
+      ok: false,
+      reason: `the archived state files cannot be listed (${err?.code ?? "unknown error"})`,
+    };
+  }
+  const parents = new Set([currentParent, ...pending]);
+  for (const name of names.filter((name) => STATE_FILE_NAME.test(name))) {
+    const file = join(directory, name);
+    try {
+      parents.add((await readState(file))?.parentSession);
+    } catch {
+      // The warning names the path only and never file content.
+      logWarn(`archived state file skipped for entry cleanup: it is unreadable: ${file}`);
+    }
+  }
+  const options = {
+    ...deps,
+    pendingFile: join(directory, PENDING_ENTRY_MARKER),
+    pendingSessions: new Set(pending),
+  };
+  let failure;
+  for (const parentSession of parents) {
+    const result = await removeSessionEntry(paths, parentSession, options);
+    if (!result.ok) {
+      failure ??= result;
+    }
+  }
+  return failure ?? { ok: true };
+}
+
+// Removes the entry of one parent session, then the entry directory when no other run keeps an entry
+// there. The session entry lock covers the check, the unlink, and the directory removal, while init
+// covers its state write and entry publication with the same lock, so the two never interleave. A
+// missing entry or directory is already clean and writes nothing; any other failure is named for the
+// retry.
 // @returns {Promise<{ ok: true, removed: boolean } | { ok: false, reason: string }>}
-async function removeSessionEntry(paths, state, deps) {
-  const { statPath, readText } = deps;
-  const parentSession = state?.parentSession;
+async function removeSessionEntry(paths, parentSession, deps) {
+  const { statPath, readText, pendingSessions } = deps;
   if (typeof parentSession !== "string" || parentSession === "") {
     return { ok: true, removed: false };
   }
@@ -346,7 +383,10 @@ async function removeSessionEntry(paths, state, deps) {
   if (initial.kind === "error") {
     return { ok: false, reason: initial.reason };
   }
-  if (initial.kind !== "entry" && !(deps.pending && initial.kind === "missing")) {
+  if (
+    initial.kind !== "entry" &&
+    !(pendingSessions.has(parentSession) && initial.kind === "missing")
+  ) {
     return { ok: true, removed: false };
   }
 
@@ -371,8 +411,9 @@ async function removeSessionEntry(paths, state, deps) {
 async function removeSessionEntryLocked(
   paths,
   { parentSession, sessionDir, entryFile },
-  { statPath, readText, unlinkFile, removeDir, pending, pendingFile },
+  { statPath, readText, unlinkFile, removeDir, pendingSessions, pendingFile },
 ) {
+  const pending = pendingSessions.has(parentSession);
   const current = await inspectSessionEntry(entryFile, {
     statPath,
     readText,
@@ -410,9 +451,13 @@ async function removeSessionEntryLocked(
 
   // Only a matched entry records a pending directory removal. The marker stays in the tombstone
   // if the unlink or the directory removal then fails, so a later call finishes the cleanup.
-  if (pendingFile !== undefined && pending !== true) {
+  if (!pending) {
+    pendingSessions.add(parentSession);
     try {
-      await writeFileAtomic(pendingFile, `${JSON.stringify({ parentSession })}\n`);
+      await writeFileAtomic(
+        pendingFile,
+        `${JSON.stringify({ parentSessions: [...pendingSessions] })}\n`,
+      );
     } catch (err) {
       return {
         ok: false,
@@ -522,10 +567,15 @@ async function readPendingMarker(file, readText) {
   } catch {
     return { present: true, error: "is not valid JSON" };
   }
-  if (!isJsonObject(value) || typeof value.parentSession !== "string") {
-    return { present: true, error: "does not name a parent session" };
+  const sessions = value?.parentSessions;
+  if (Array.isArray(sessions) && sessions.every((session) => typeof session === "string")) {
+    return { present: true, parentSessions: sessions };
   }
-  return { present: true, parentSession: value.parentSession };
+  // A marker of an earlier version names one session, which was the session of the current state.
+  if (isJsonObject(value) && typeof value.parentSession === "string") {
+    return { present: true, parentSessions: [value.parentSession], single: value.parentSession };
+  }
+  return { present: true, error: "does not name a parent session" };
 }
 
 // A --cwd whose state directory is gone can still leave a tombstone when an earlier delete failed.
@@ -650,10 +700,9 @@ async function removeLeftovers(paths, deps) {
       if (current.isSymbolicLink() || !current.isDirectory()) {
         continue;
       }
-      // The tombstone's state or its pending marker names the parent session whose entry cleanup
-      // the retry must finish. A failure keeps this tombstone for the next retry.
-      const markerFile = join(source, PENDING_ENTRY_MARKER);
-      const marker = await readPendingMarker(markerFile, deps.readText);
+      // The tombstone's state files and its pending marker name the parent sessions whose entry
+      // cleanup the retry must finish. A failure keeps this tombstone for the next retry.
+      const marker = await readPendingMarker(join(source, PENDING_ENTRY_MARKER), deps.readText);
       if (marker.error) {
         return {
           ok: false,
@@ -675,15 +724,24 @@ async function removeLeftovers(paths, deps) {
         typeof tombstoneState?.parentSession === "string"
           ? tombstoneState.parentSession
           : undefined;
-      if (marker.present && stateParent !== undefined && marker.parentSession !== stateParent) {
+      if (
+        marker.single !== undefined &&
+        stateParent !== undefined &&
+        marker.single !== stateParent
+      ) {
         return {
           ok: false,
           reason: `the leftover ${name} names two parent sessions; a retry removes it`,
           removed,
         };
       }
-      const parentSession = marker.present ? marker.parentSession : stateParent;
-      if (parentSession !== undefined) {
+      const pending = marker.parentSessions ?? [];
+      // An invalid session in the current state or the marker keeps the tombstone. An archived one
+      // names no entry and is passed over.
+      for (const parentSession of [stateParent, ...pending]) {
+        if (parentSession === undefined) {
+          continue;
+        }
         try {
           sessionEntryLockFile(paths.root, parentSession);
         } catch {
@@ -693,22 +751,14 @@ async function removeLeftovers(paths, deps) {
             removed,
           };
         }
-        const cleanup = await removeSessionEntry(
-          paths,
-          { parentSession },
-          {
-            ...deps,
-            pendingFile: markerFile,
-            pending: marker.present,
-          },
-        );
-        if (!cleanup.ok) {
-          return {
-            ok: false,
-            reason: `the leftover ${name} was not removed: ${cleanup.reason}; a retry removes it`,
-            removed,
-          };
-        }
+      }
+      const cleanup = await removeSessionEntries(paths, source, stateParent, pending, deps);
+      if (!cleanup.ok) {
+        return {
+          ok: false,
+          reason: `the leftover ${name} was not removed: ${cleanup.reason}; a retry removes it`,
+          removed,
+        };
       }
       await removePath(source, { recursive: true, force: true });
       removed.push(name);
