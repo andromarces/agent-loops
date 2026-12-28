@@ -9349,6 +9349,104 @@ test("a resumed attempt that is interrupted leaves the old stop answered", async
   }
 });
 
+// Requirement: a later attempt answers the stop, although it wrote no transcript before it died.
+// Usefulness: not redundant, because only this case leaves the run segments behind the attempts.
+test("a crash of the resumed attempt before its first write leaves the old stop answered", async () => {
+  const batch = await stopBatch();
+  const lost = {
+    pid: process.pid,
+    startTime: null,
+    done: Promise.resolve({ exitCode: null }),
+    stop: async () => {},
+    kill: () => {},
+    hardKill: () => {},
+    close: () => {},
+  };
+  try {
+    await batch.run(stoppedChild(), false);
+    await batch.answer("resume");
+    await batch.run({ spawn: async () => lost });
+    expect(await batch.loop()).toMatchObject({ attempts: 2 });
+    expect((await batch.loop()).status).not.toBe("needs-owner");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: an interrupted stop stays recoverable when its record already holds exit 1.
+// Usefulness: not redundant, because only the interrupted status marks this attempt as ended early.
+test("a lost process after its exit 1 record stays held across resumes", async () => {
+  const batch = await stopBatch();
+  try {
+    batch.state.ready = false;
+    await batch.run(stoppedChild({ childExit: null }), false);
+    await batch.run(childDouble({ steps: 1 }));
+    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a task replacement that canceled a stopped attempt keeps a refused stop recoverable.
+// Usefulness: not redundant, because this record reads neither running nor interrupted.
+test("a task replacement of a stopped attempt with a refused gate stays held", async () => {
+  const batch = await stopBatch();
+  const child = stoppedChild({ exitCode: 130, hold: true });
+  try {
+    batch.state.ready = false;
+    const running = batch.run(child, false);
+    await waitForRunningChild(batch.runsRoot, batch.prepared.id, 1);
+    await (
+      await waitForLaunch(child)
+    ).written;
+    await requestControl(batch.prepared, batch.runsRoot, replacement());
+    await running;
+    expect(child.calls).toHaveLength(1);
+    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a refused worker model beside a stop keeps a refused gate recoverable (ADR 0282).
+// Usefulness: not redundant, because the refusal rule reads the gate on its own path.
+test("a held stop beside a worker refusal stays held across resumes", async () => {
+  const batch = await stopBatch({ prepared: { worker: "opencode", workerModel: "p/m1" } });
+  try {
+    batch.state.ready = false;
+    await batch.run(
+      stoppedChild({
+        exitCode: 130,
+        steps: 2,
+        mainWorkTreeChanged: null,
+        workerRefusalModel: "p/m1",
+        refusalMainWorkTreeChanged: [".mcp.json"],
+      }),
+      false,
+    );
+    await batch.run(childDouble({ steps: 1 }));
+    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: an interrupted batch still records the decision for a stopped attempt that exited 1.
+// Usefulness: not redundant, because only here the interrupt arrives with an exit 1 attempt.
+test("an interrupted batch records the owner decision for a stop that exited 1", async () => {
+  const controller = new AbortController();
+  const batch = await stopBatch({ deps: { signal: controller.signal } });
+  try {
+    await batch.run(stoppedChild({ beforeWrite: () => controller.abort() }), false);
+    expect(await batch.loop()).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Requirement: a task replacement of a stopped attempt with no step left still asks the owner.
 // Usefulness: not redundant, because a replacement takes its own budget check and launch path.
 test("a task replacement of a stopped attempt asks the owner before any result", async () => {

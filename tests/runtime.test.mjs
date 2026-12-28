@@ -2589,7 +2589,13 @@ test("headless result prompt bounds a failed Antigravity turn with 300 KB of std
 });
 
 /** One run whose worker turns report the main work tree evidence of `turns`, in order. */
-async function runMainTreeCase({ turns, orchestratorReplies, workerReplies, maxSteps = 5 }) {
+async function runMainTreeCase({
+  turns,
+  orchestratorReplies,
+  workerReplies,
+  maxSteps = 5,
+  options = {},
+}) {
   const repo = await cleanRepo();
   mainTree.turns = [...turns];
   const events = [];
@@ -2610,6 +2616,7 @@ async function runMainTreeCase({ turns, orchestratorReplies, workerReplies, maxS
         reviewer: { kind: "rev", sessionId: null },
       },
       agents: { orch: orchestrator, work: worker, rev: reviewer },
+      ...options,
     });
     return { result, events, orchestrator, worker, reviewer };
   } finally {
@@ -2729,4 +2736,26 @@ test("a fatal worker turn records no main work tree stop", async () => {
   } finally {
     await removePath(repo);
   }
+});
+
+// Requirement: a delivered result names a pull request of the stopped turn only when this run holds
+// the same one (issue #2761, ADR 0405).
+// Usefulness: not redundant, because only a delivered result can name a pull request this run lacks.
+test("a delivered stopped result names no pull request that the run does not hold", async () => {
+  const run = await runMainTreeCase({
+    turns: [],
+    orchestratorReplies: [JSON.stringify({ action: "abort", reason: "read only" })],
+    options: {
+      earlierStoppedTurn: {
+        result: { role: "worker", status: "ok", report: null, response: "done" },
+        taskIssueChanged: null,
+        declaredPr: 41,
+        undeclaredPr: 42,
+      },
+    },
+  });
+  const [prompt] = run.orchestrator.recorded.map((entry) => entry.prompt ?? entry);
+  expect(prompt).toContain("Role execution result:");
+  expect(prompt).not.toContain("#41");
+  expect(prompt).not.toContain("#42");
 });

@@ -2220,8 +2220,10 @@ test.each(["a resumed", "a new"])(
       expect(second.exitCode).toBe(1);
       expect(mainWorkTreeChangedFromData(second.data, 1)).toEqual(["b.txt"]);
 
-      const third = await run([], [FINISH]);
+      const third = await run([{}], [WORK_ACTION, FINISH]);
       expect(third.seen.codex[0].prompt).toContain('"mainWorkTreeChanged":["b.txt"]');
+      // Only the first resumed turn takes the instructions again.
+      expect(third.seen.codex[1].prompt).not.toContain(INSTRUCTIONS_LEAD);
       expect(third.exitCode).toBe(0);
       expect(mainWorkTreeChangedFromData(third.data, 0)).toBeNull();
 
