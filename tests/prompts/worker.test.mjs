@@ -1391,7 +1391,7 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
     "When a probe of another commit needs a copy",
     "For PR work, the dispatcher names the PR branch",
     "Push only with `git push -u origin <branch>`",
-    "Write the output of `git commit` or `git push` to a file",
+    "Write the output of `git commit` or `git push` into a file",
     "Write a commit message of more than one line",
     "Stage only the paths that the change needs",
     "For PR work, before the report record, `git status --porcelain`",

@@ -28,7 +28,7 @@ agent-loop role wait-checks --all --cwd <dir> --pr <n> --head <sha> --timeout <s
 
 `--all` waits on every check of the commit `head` names, not only the required ones. `--all` accepts `--head`.
 
-A `noRequiredChecks` envelope never comes from `--all`. Use `--all` only after `noRequiredChecks` or after the refusal above that no source states the required checks. A `--compare-head` run takes the same path, so it runs `--all` after that refusal. A run whose worker opened a PR that the runtime refused to declare takes it too. A headless turn does so only when its prompt gives that command. When the required wait reads a required check, it stays the one to run.
+A `noRequiredChecks` envelope never comes from `--all`. Use `--all` only after `noRequiredChecks` or after the refusal in Outcomes and actions that no source states the required checks. A `--compare-head` run takes the same path, so it runs `--all` after that refusal. A run whose worker opened a PR that the runtime refused to declare takes it too. A headless turn does so only when its prompt gives that command. When the required wait reads a required check, it stays the one to run.
 
 ```bash
 agent-loop role wait-checks --all --expect "<check name>" --cwd <dir> --pr <n> --head <sha> --timeout <seconds>
@@ -73,7 +73,7 @@ once.
   of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
   that case.
 
-  - Do not run the required wait again. Run the `--all` wait below, as after
+  - Do not run the required wait again. Run the `--all` wait in Commands, as after
     `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
     head itself. A headless turn runs that `--all` wait only when its prompt gives that
     command, and repeats it on `timedOut: true` under the rule below.
