@@ -297,10 +297,10 @@ test("a headless worker preamble keeps and reports the hook output", async () =>
 
     const prompt = workerAdapter.recorded[0].prompt.replace(/\s+/g, " ");
     expect(prompt).toContain(
-      "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`.",
+      "Write the output of `git commit` or `git push` into a file, then print the exit code and the failing and summary lines.",
     );
     expect(prompt).toContain(
-      "Keep the full output of a commit or push hook, or at least its failing and summary lines.",
+      "Do not pipe `git commit` or `git push` through a filter that cuts the hook output or hides its exit code.",
     );
     expect(prompt).toContain("Report the hook result in Checks.");
   } finally {

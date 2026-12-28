@@ -47,7 +47,7 @@ import {
 } from "./lib/evidence/hook-outside-slot.mjs";
 import { beginEvidenceRead, forceCancelSignal } from "./lib/sigint.mjs";
 import { addKeptPids, checkKeptPids } from "./lib/turn-end-kept.mjs";
-import { reviewerPrompt } from "./prompts/reviewer.mjs";
+import { reviewerPrompt, taskNamesTrackingIssue } from "./prompts/reviewer.mjs";
 import { bodyEditRulesNeeded, workerPrompt } from "./prompts/worker.mjs";
 
 // Default time bound of the whole post-turn shared Git read, which takes no turn signal.
@@ -467,6 +467,8 @@ export async function runChild(options) {
   // The body-edit gate for every turn of this call: the known PR and the init task never change
   // inside one call. A full worker turn sets or removes the pending mark from this gate.
   const bodyEditGateOpen = bodyEditRulesNeeded({ pr: bodyEditPr, task });
+  // A resumed reviewer turn gets no task text, so the tracking gate uses the init task.
+  const trackingGate = taskNamesTrackingIssue(task);
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
   // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
   // A saved-prompt signal on a failed or canceled turn also clears it, and a later cancel does not
@@ -787,6 +789,7 @@ export async function runChild(options) {
             bodyEditRulesPending: role.bodyEditRulesPending === true,
             timeout,
             workerNoBrowser,
+            workerNoShell,
           }),
         );
         if (replacementSeen === beforePreamble && !lastCallCompacted) {
@@ -829,6 +832,7 @@ export async function runChild(options) {
               pr: reviewerPr ?? pr,
               sandboxMode: sandbox,
               task: turnTask,
+              taskNamesIssue: trackingGate,
               requiredCheckSourceUnreadable,
             }),
           ),
@@ -871,6 +875,7 @@ export async function runChild(options) {
         bodyEditRulesPending: role.bodyEditRulesPending === true,
         timeout,
         workerNoBrowser,
+        workerNoShell,
       },
       checkpoint,
       checkpointTrigger,
@@ -1015,6 +1020,7 @@ export async function runChild(options) {
                     full: first,
                     sandboxMode: sandbox,
                     task: turnTask,
+                    taskNamesIssue: trackingGate,
                     scratchDir,
                     requiredCheckSourceUnreadable,
                     checkpoint,

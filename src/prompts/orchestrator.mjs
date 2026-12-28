@@ -140,7 +140,14 @@ export function waitChecksCommand({
 
 // The shared-body edit rule of the headless prompt. The rule matches the worker prompt's locked or
 // no-lock branch and carries no shell command (ADR 0208, ADR 0238, ADR 0257).
-function sharedBodyEditBlock(bodyLock) {
+function sharedBodyEditBlock(bodyLock, workerNoShell = false) {
+  if (workerNoShell) {
+    return [
+      "- A worker that edits the body of a shared issue or pull request takes no body lock in this run.",
+      "  - It reads the body before the write and again after the write.",
+      "  - A concurrent writer can still drop a line.",
+    ].join("\n");
+  }
   if (bodyLock?.append == null || bodyLock?.script == null) {
     return [
       "- A worker that edits the body of a shared issue or pull request runs the edit as a read-write-read.",
@@ -889,6 +896,7 @@ export function initialPrompt({
   compareHead = null,
   reviewerSandbox = null,
   mode = null,
+  workerNoShell = false,
   continued = false,
   startRead = !continued,
   gateRestored = false,
@@ -912,7 +920,11 @@ export function initialPrompt({
   const droppedParentRules = reviewOnly
     ? ""
     : "\n- A worker result carries workTree, the runtime-owned head and clean state read after the turn. A failed worker turn carries workTree too, because the turn can commit before it fails. For PR work, when workTree shows clean: false, dispatch a worker to commit or discard the leftover change, not a reviewer.\n- When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under `open` in the finish summary.\n" +
-      sharedBodyEditBlock(bodyLock);
+      sharedBodyEditBlock(bodyLock, workerNoShell);
+  const noShellWorkerRule =
+    workerNoShell && !reviewOnly
+      ? "\n\nThe worker has no shell, so it runs no command, commit, or push. Do not dispatch a worker for an action that needs a shell. Record that action under `notDone` and `open`. This rule wins over each worker rule that needs a shell, such as the commit of a leftover change."
+      : "";
   return escapeLineSeparators(
     `
 You are the orchestrator in an automated multi-agent coding loop.
@@ -920,7 +932,7 @@ Your role is to direct the workflow to complete the user task.
 You must NOT edit files, and you must NOT run agent CLIs or background processes directly.${reviewOnly ? "" : " The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it."}${planModeBlock(orchestratorKind)}
 ${remoteWriteRule(mode)}
 
-${privateRepoFileRule}
+${privateRepoFileRule}${noShellWorkerRule}
 
 You have ${reviewOnly ? "one child role" : "two child roles"}:
 ${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and reports findings and progress.\n"}- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state. Writes only to ignored paths or temporary files outside the repository are allowed.
@@ -967,7 +979,7 @@ ${reportFormatBlock(mode)}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 
-A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning."} The run supplies the PR number, and the head commit comes from that PR.
+A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly || workerNoShell ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule."} The run supplies the PR number, and the head commit comes from that PR.
 
 In a headless run, the task names the PR number.${reviewOnly ? "" : ` After each push, when the branch has an open PR, the worker updates the PR body and title in place. ${PR_BODY_WHOLE_CHANGE} It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE}`} Apply these parent rules:
 - Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.

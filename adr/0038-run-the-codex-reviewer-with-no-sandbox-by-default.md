@@ -9,6 +9,7 @@ Partially supersedes [ADR 0019: Opt in to a workspace-write sandbox for the Code
 Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 10's rule that the file-change and remote-write rules stay in every reviewer prompt. Full turns keep both rules, and the sandbox note stays as turn evidence. Every other decision stays in force.
 
 Partially superseded by [ADR 0400: Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md): decision 8's closed list of the other four adapters extends to every non-Codex adapter, including Muse Code. Every other decision and consequence stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 10's rule that the reviewer prompt carries a note for each of the three modes. A resumed reviewer turn carries one line that names the mode. Every other decision stays in force.
 
 ## Date
 

@@ -1182,11 +1182,11 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   );
   expect(reviewedBlock(reviewOnly)).not.toContain("name the PR branch in the worker prompt");
   expect(reviewedBlock(reviewOnly)).not.toContain("named-refspec push rule");
-  expect(reviewedBlock(reviewOnly)).not.toContain("matching push-default warning");
+  expect(reviewedBlock(reviewOnly)).not.toContain("named-refspec push rule.");
   for (const prompt of others) {
     expect(reviewedBlock(prompt)).toContain("name the PR branch in the worker prompt");
-    expect(reviewedBlock(prompt)).toContain("named-refspec push rule");
-    expect(reviewedBlock(prompt)).toContain("matching push-default warning");
+    expect(reviewedBlock(prompt)).toContain("named-refspec push rule.");
+    expect(reviewedBlock(prompt)).not.toContain("matching push-default warning");
   }
 
   // PR body lead: no after-push body or title rule in review-only.
@@ -3257,16 +3257,15 @@ test("initialPrompt delegates the named-refspec push rule to the worker prompt",
   expect(prompt).toContain(
     "For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head.",
   );
-  expect(prompt).toContain(
-    "The worker prompt carries the named-refspec push rule and the matching push-default warning.",
-  );
+  expect(prompt).toContain("The worker prompt carries the named-refspec push rule.");
+  expect(prompt).not.toContain("matching push-default warning");
   expect(prompt).not.toContain("git push");
   expect(prompt).not.toContain("push.default=matching");
   const worker = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(worker).toContain(
     "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
   );
-  expect(worker).toContain("`push.default=matching`");
+  expect(worker).not.toContain("push.default=matching");
 });
 
 // Usefulness: verifies the headless wait bound follows the turn --timeout the run
@@ -3327,6 +3326,109 @@ test("the orchestrator prompt names no wait when the turn timeout is too short",
     const prompt = orch.recorded[0].prompt;
     expect(prompt).not.toContain("--pr 42 --timeout");
     expect(prompt).toMatch(/cannot wait for the required checks/i);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+const BODY_EDIT_PARENT_MARKER = "A worker that edits the body of a shared issue or pull request";
+const PR_BRANCH_PARENT_MARKER = "For PR work, name the PR branch in the worker prompt";
+const PUSH_RULE_PARENT_MARKER = "The worker prompt carries the named-refspec push rule.";
+const BODY_EDIT_SHORT_MARKER =
+  "A worker that edits the body of a shared issue or pull request takes no body lock in this run.";
+const NO_SHELL_GENERAL_MARKER = "The worker has no shell, so it runs no command, commit, or push.";
+
+// Usefulness: issue #2721 gives a no-shell worker the short body rule and one general shell rule before the worker rules.
+test("initialPrompt gives a no-shell worker the short body rule and the general shell rule", () => {
+  for (const mode of ["work-first", "review-first"]) {
+    const shell = initialPrompt({ task: "Implement feature X", maxSteps: 10, mode });
+    expect(shell).toContain(BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call");
+    expect(shell).toContain(PR_BRANCH_PARENT_MARKER);
+    expect(shell).toContain(PUSH_RULE_PARENT_MARKER);
+    expect(shell).not.toContain(BODY_EDIT_SHORT_MARKER);
+    expect(shell).not.toContain(NO_SHELL_GENERAL_MARKER);
+    const noShell = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      mode,
+      workerNoShell: true,
+    });
+    expect(noShell).toContain(BODY_EDIT_SHORT_MARKER);
+    expect(noShell).toContain("It reads the body before the write and again after the write.");
+    expect(noShell).toContain("A concurrent writer can still drop a line.");
+    expect(noShell).not.toContain(
+      BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call",
+    );
+    expect(noShell).not.toContain(PR_BRANCH_PARENT_MARKER);
+    expect(noShell).not.toContain(PUSH_RULE_PARENT_MARKER);
+    expect(noShell).toContain(NO_SHELL_GENERAL_MARKER);
+    expect(noShell).toContain("Do not dispatch a worker for an action that needs a shell.");
+    expect(noShell).toContain("Record that action under `notDone` and `open`.");
+    expect(noShell).toContain("This rule wins over each worker rule that needs a shell");
+    expect(noShell.indexOf(NO_SHELL_GENERAL_MARKER)).toBeLessThan(
+      noShell.indexOf("You have a maximum step budget"),
+    );
+    expect(noShell.indexOf(NO_SHELL_GENERAL_MARKER)).toBeLessThan(
+      noShell.indexOf("A worker result carries workTree"),
+    );
+  }
+  const reviewOnly = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    mode: "review-only",
+  });
+  expect(reviewOnly).not.toContain(NO_SHELL_GENERAL_MARKER);
+  expect(reviewOnly).not.toContain(BODY_EDIT_SHORT_MARKER);
+  expect(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      mode: "review-only",
+      workerNoShell: true,
+    }),
+  ).toBe(reviewOnly);
+  const shellOptions = { task: "Implement feature X", maxSteps: 10, mode: "work-first" };
+  expect(initialPrompt({ ...shellOptions, workerNoShell: false })).toBe(
+    initialPrompt(shellOptions),
+  );
+});
+
+// Usefulness: issue #2721 makes runLoop pass workerNoShell to initialPrompt for both states.
+test("runLoop passes workerNoShell to initialPrompt", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    for (const workerNoShell of [false, true]) {
+      const orch = scripted([JSON.stringify({ action: "abort", reason: "stop" })]);
+      await runLoop({
+        task: "Implement feature X",
+        cwd: repo,
+        maxSteps: 5,
+        workerNoShell,
+        roles: {
+          orchestrator: { kind: "claude", sessionId: null },
+          worker: { kind: "work", sessionId: null },
+          reviewer: { kind: "rev", sessionId: null },
+        },
+        agents: { claude: orch, work: scripted([]), rev: scripted([]) },
+      });
+      const prompt = orch.recorded[0].prompt;
+      if (workerNoShell) {
+        expect(prompt).toContain(BODY_EDIT_SHORT_MARKER);
+        expect(prompt).toContain(NO_SHELL_GENERAL_MARKER);
+        expect(prompt).not.toContain(PR_BRANCH_PARENT_MARKER);
+        expect(prompt).not.toContain(PUSH_RULE_PARENT_MARKER);
+      } else {
+        expect(prompt).toContain(
+          BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call",
+        );
+        expect(prompt).toContain(PR_BRANCH_PARENT_MARKER);
+        expect(prompt).toContain(PUSH_RULE_PARENT_MARKER);
+        expect(prompt).not.toContain(BODY_EDIT_SHORT_MARKER);
+        expect(prompt).not.toContain(NO_SHELL_GENERAL_MARKER);
+      }
+    }
   } finally {
     gitDouble.answer = null;
     await removePath(repo);

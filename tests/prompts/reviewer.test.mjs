@@ -1274,7 +1274,8 @@ test("a resumed reviewer prompt sends a delta with the resumed rule and evidence
   expect(prompt).toContain("13 passed");
   expect(prompt).toContain("ok tail");
   expect(prompt).toContain(JSON.stringify("/scratch-dir"));
-  expect(prompt).toContain("Sandbox note, supplied by the runtime:");
+  expect(prompt).toContain("The sandbox mode of this turn is read-only.");
+  expect(prompt).not.toContain("Sandbox note, supplied by the runtime:");
   expect(prompt).toContain(NO_READABLE_CHECKS_RULE);
   expect(prompt).not.toContain("Do not change a tracked file");
   expect(prompt).not.toContain("Review scope, in addition to the task below:");
@@ -1325,6 +1326,7 @@ test("a resumed reviewer prompt keeps the tracking gate", () => {
   const prompt = reviewerPrompt({
     prompt: "review the change",
     resumed: true,
+    taskNamesIssue: true,
   });
   expect(prompt).toContain(
     "When the task names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required.",
@@ -1430,4 +1432,179 @@ test("reviewer prompts carry the local browser rule outside the resumed delta", 
   const resumed = reviewerPrompt({ prompt: "continue the review", resumed: true });
   expect(resumed).not.toContain("start a local browser with no account");
   expect(resumed).not.toContain("--guest --disable-sync");
+});
+
+const OUTPUT_RULE =
+  "Send long command output to a temporary or scratch file, and print only the lines that you need. Read line ranges, not whole files.";
+const OUTPUT_RULE_READ_ONLY =
+  "Print only the lines that you need from long command output. Read line ranges, not whole files.";
+const NO_WRITE_OUTPUT_SENTENCE = "Print only the lines that you need from long command output.";
+const TRACKING_RULE_MARKER =
+  "When the init task names where a check that needs a live run or another OS must be tracked";
+
+// Usefulness: issue #2721 adds the output rule to full and resumed reviewer turns.
+test("reviewer prompts carry the output rule on full and resumed turns", () => {
+  for (const resumed of [false, true]) {
+    expect(reviewerPrompt({ prompt: "check", resumed })).toContain(OUTPUT_RULE);
+    for (const sandboxMode of ["none", "workspace-write"]) {
+      expect(reviewerPrompt({ prompt: "check", resumed, sandboxMode })).toContain(OUTPUT_RULE);
+    }
+  }
+});
+
+// Usefulness: issue #2721 gives a read-only sandbox reviewer a form with no file write.
+test("a read-only sandbox reviewer gets the no-file-write output rule", () => {
+  for (const resumed of [false, true]) {
+    const prompt = reviewerPrompt({ prompt: "check", resumed, sandboxMode: "read-only" });
+    expect(prompt).toContain(OUTPUT_RULE_READ_ONLY);
+    expect(prompt).not.toContain("Send long command output to a temporary or scratch file");
+  }
+  for (const prompt of [
+    reviewerPrompt({ prompt: "check" }),
+    reviewerPrompt({ prompt: "check", resumed: true }),
+  ]) {
+    expect(prompt).not.toContain(NO_WRITE_OUTPUT_SENTENCE);
+  }
+});
+
+// Usefulness: issue #2721 leaves the audit reviewer prompt unchanged.
+test("the audit reviewer prompt carries no output rule", () => {
+  expect(auditReviewerPrompt({ prompt: "audit the revision" })).not.toContain(
+    "Read line ranges, not whole files.",
+  );
+});
+
+const prChecksOf = (status) => ({
+  pr: 2721,
+  head: "1111111111111111111111111111111111111111",
+  status,
+  checks: [],
+  summary: "Required checks: " + status + ".",
+  advisory: true,
+});
+const EXIT_CODE_LINES = [
+  "Exit code 8 means a check is pending: report it in Checks, not as a blocker.",
+  "Exit code 1 covers a failing check, a repository with no required check, and a read error.",
+  "The command omits a check that has not started, so a read pass covers only the listed checks.",
+  "The read reflects the PR head on GitHub. When that head differs from the local reviewed head, report the mismatch in Checks.",
+];
+
+// Usefulness: issue #2721 omits the four required-check exit-code lines for pass, failing, and pending statuses and keeps the blocker sentence.
+test("a known required-check status omits the exit-code lines and keeps the blocker sentence", () => {
+  for (const status of ["pass", "failing", "pending"]) {
+    for (const resumed of [false, true]) {
+      const prompt = reviewerPrompt({
+        prompt: "check",
+        resumed,
+        pr: 2721,
+        prChecks: prChecksOf(status),
+      });
+      expect(prompt, status + " " + resumed).toContain(
+        "Report a failing required check as a blocker.",
+      );
+      expect(prompt, status + " " + resumed).not.toContain(
+        "Report a failing required check as a blocker. Exit code 8",
+      );
+      for (const line of EXIT_CODE_LINES)
+        expect(prompt, status + " " + resumed).not.toContain(line);
+    }
+  }
+});
+
+// Usefulness: issue #2721 keeps all four exit-code lines for an unresolved status and for no supplied status.
+test("an unresolved or absent required-check status keeps all four exit-code lines", () => {
+  for (const prChecks of [prChecksOf("unresolved"), null]) {
+    for (const resumed of [false, true]) {
+      const prompt = reviewerPrompt({ prompt: "check", resumed, pr: 2721, prChecks });
+      for (const line of EXIT_CODE_LINES) expect(prompt, line).toContain(line);
+    }
+  }
+});
+
+// Usefulness: issue #2721 renders the tracking gate only when the init task names an issue, in every named form.
+test("the reviewer tracking gate renders only when the init task names an issue", () => {
+  for (const task of [
+    "#710",
+    "owner/repo#710",
+    "issue 710",
+    "https://github.com/owner/repo/issues/710",
+  ]) {
+    for (const resumed of [false, true]) {
+      expect(reviewerPrompt({ prompt: "check", task, resumed })).toContain(TRACKING_RULE_MARKER);
+    }
+  }
+  const noIssue = "Implement the task.";
+  expect(reviewerPrompt({ prompt: "check", task: noIssue })).not.toContain(TRACKING_RULE_MARKER);
+  expect(reviewerPrompt({ prompt: "check", resumed: true, taskNamesIssue: false })).not.toContain(
+    TRACKING_RULE_MARKER,
+  );
+  expect(reviewerPrompt({ prompt: "check", resumed: true })).not.toContain(TRACKING_RULE_MARKER);
+  for (const title of ["Verification checklist: Windows", "verification checklist: live runs"]) {
+    expect(reviewerPrompt({ prompt: "check", task: title })).toContain(TRACKING_RULE_MARKER);
+  }
+  expect(reviewerPrompt({ prompt: "check", task: "fix the issue with login" })).not.toContain(
+    TRACKING_RULE_MARKER,
+  );
+});
+
+// Usefulness: issue #2721 sends one mode line on a resumed reviewer turn while a full turn keeps the whole note.
+test("a resumed reviewer sandbox note is one line and a full turn keeps the whole note", () => {
+  for (const mode of ["none", "read-only", "workspace-write"]) {
+    const full = reviewerPrompt({ prompt: "check", sandboxMode: mode });
+    expect(full).toContain("Sandbox note, supplied by the runtime:");
+    const fullResumed = reviewerPrompt({
+      prompt: "check",
+      resumed: true,
+      full: true,
+      sandboxMode: mode,
+    });
+    expect(fullResumed).toContain("Sandbox note, supplied by the runtime:");
+    const resumed = reviewerPrompt({ prompt: "check", resumed: true, sandboxMode: mode });
+    expect(resumed).toContain(`The sandbox mode of this turn is ${mode}.`);
+    expect(resumed).not.toContain("Sandbox note, supplied by the runtime:");
+    expect(resumed).not.toContain(
+      "The rule against file changes holds with the same scope in this mode.",
+    );
+  }
+  for (const resumed of [false, true]) {
+    const noMode = reviewerPrompt({ prompt: "check", resumed, sandboxMode: null });
+    expect(noMode).not.toContain("Sandbox note, supplied by the runtime:");
+    expect(noMode).not.toContain("The sandbox mode of this turn is");
+  }
+});
+
+// Usefulness: issue #2721 keeps failure guidance in-process for every non-pass status, including canceled, error, and slot-timeout.
+test("every non-pass test run keeps the failure and timeout guidance", () => {
+  for (const status of ["fail", "timed-out", "canceled", "slot-timeout", "error"]) {
+    const prompt = reviewerPrompt({
+      prompt: "check",
+      testRun: { ...TEST_RUN, status, summary: status, tail: "" },
+    });
+    expect(prompt, status).toContain("A timed-out result is neither a pass nor a failure.");
+    expect(prompt, status).toContain("A failed command is evidence of a failure");
+  }
+});
+
+// Usefulness: issue #2721 omits failure and timeout guidance for a passed test run and keeps the work tree change lines.
+test("a passed test run omits failure and timeout guidance and keeps work tree change lines", () => {
+  const prompt = reviewerPrompt({
+    prompt: "check",
+    testRun: {
+      ...TEST_RUN,
+      status: "pass",
+      exitCode: 0,
+      summary: "exit 0",
+      workTreeChanged: true,
+      changedPaths: ["a.txt"],
+      changedCount: 1,
+    },
+  });
+  expect(prompt).toContain("Result: exit 0.");
+  expect(prompt).toContain('The command changed the work tree: "a.txt".');
+  expect(prompt).not.toContain("A timed-out result is neither a pass nor a failure.");
+  expect(prompt).not.toContain("A slot-timeout result means that the command did not run.");
+  expect(prompt).not.toContain("A failed command is evidence of a failure");
+  const failed = reviewerPrompt({ prompt: "check", testRun: TEST_RUN });
+  expect(failed).toContain("A timed-out result is neither a pass nor a failure.");
+  expect(failed).toContain("A failed command is evidence of a failure");
 });

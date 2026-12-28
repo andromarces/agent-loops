@@ -11,6 +11,7 @@ import {
   jsonReportKeys,
   liveDataRule,
   localBrowserRule,
+  outputRule,
   privateRepoFileRule,
   probeCopyRule,
   processRule,
@@ -75,24 +76,38 @@ const namedPrLine = ({ number, repo }) =>
 const FINDING_CLASS_RULE =
   "When a blocker is one instance of a class, such as one uncovered branch of a block or one caller of a function, check the other instances in the reviewed scope in the same turn and report all of them in one blocker. This adds no scope and does not lower the blocker bar.";
 
-// The tracking gate rule stays in the full prompt and the resumed reviewer delta.
+// The tracking gate rule stays in the full prompt and the resumed reviewer delta. It renders
+// only when the init task names an issue, which a resumed turn computes from the init task.
 const TRACKING_CHECK_RULE =
   "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.";
 
+const TRACKING_ISSUE_PATTERN = /#\d+\b|\bissues?\b[\s/:#]*\d+|\bverification checklist:\s*\S/i;
+
+/**
+ * Reports whether an init task names an issue. It uses a wider form than the worker body-edit
+ * gate, so `owner/repo#710`, `issue 710`, and the `Verification checklist` title keep the gate.
+ */
+export function taskNamesTrackingIssue(task) {
+  return typeof task === "string" && TRACKING_ISSUE_PATTERN.test(task);
+}
+
 // The required-check group stays in the full prompt and the resumed reviewer delta.
-const requiredCheckRules = (noReadableChecks, prWork, pr, namedPr) => {
+const requiredCheckRules = (noReadableChecks, prWork, pr, namedPr, knownStatus) => {
   const condition = prCondition(pr);
-  return `${noReadableChecks ? `- ${NO_READABLE_CHECKS_RULE}\n` : ""}- ${condition}, read the required checks for the reviewed head with gh pr checks <pr> --required. The command reads status only. It changes nothing. The rules below it apply only then.${namedPr === null ? "" : ` ${namedPr}`}
-  - Report a failing required check as a blocker. Exit code 8 means a check is pending: report it in Checks, not as a blocker.
+  const exitCodeRules = knownStatus
+    ? "  - Report a failing required check as a blocker."
+    : `  - Report a failing required check as a blocker. Exit code 8 means a check is pending: report it in Checks, not as a blocker.
   - Exit code 1 covers a failing check, a repository with no required check, and a read error. Report a blocker only when the output lists a failing required check. Report any other exit 1 as unresolved in Checks.
   - The command omits a check that has not started, so a read pass covers only the listed checks.
-  - The read reflects the PR head on GitHub. When that head differs from the local reviewed head, report the mismatch in Checks.
+  - The read reflects the PR head on GitHub. When that head differs from the local reviewed head, report the mismatch in Checks.`;
+  return `${noReadableChecks ? `- ${NO_READABLE_CHECKS_RULE}\n` : ""}- ${condition}, read the required checks for the reviewed head with gh pr checks <pr> --required. The command reads status only. It changes nothing. The rules below it apply only then.${namedPr === null ? "" : ` ${namedPr}`}
+${exitCodeRules}
   - When gh cannot read the checks, report the status as unresolved in Checks. Report a pass only when the read shows one.${prWork ? `\n  - ${prBodyCheckRule(condition)}` : ""}`;
 };
 
 // Fixed review scope for full turns, so a parent prompt that restates the spec
 // does not hide a weakened guard or contract.
-const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
+const reviewerRules = (noReadableChecks, prWork, pr, namedPr, trackingGate, knownStatus) => {
   return `Review scope, in addition to the task below:
 - Trace each changed input, flag, or code path through the existing validators and guards that consume it.
 - Report a change that weakens an existing guard or documented contract as a blocker, unless the task explicitly approves that change.
@@ -102,11 +117,10 @@ const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
 - A blocker's failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. A weakened existing guard and a regression on an input in normal use stay blockers.
 - ${FINDING_CLASS_RULE}
 - A criterion that needs a check this turn cannot run, such as a live run against a production service, a device, or a manual step, goes in Checks as unverified and in Deferred. It is a blocker only when the task states that the check must pass in this run.
-- ${TRACKING_CHECK_RULE}
-- ${unnamedHostRule()}
+${trackingGate ? `- ${TRACKING_CHECK_RULE}\n` : ""}- ${unnamedHostRule()}
 - ${localBrowserRule}
 - ${liveDataRule}
-${requiredCheckRules(noReadableChecks, prWork, pr, namedPr)}`;
+${requiredCheckRules(noReadableChecks, prWork, pr, namedPr, knownStatus)}`;
 };
 
 // The status a declared-PR run read for the PR head, as two lines inside the
@@ -142,8 +156,12 @@ function testRunLines(testRun) {
   const lines = [
     "Test command evidence, supplied by the runtime:",
     `- The runtime ran the operator's test command in the work tree before this turn, outside your sandbox: ${testRun.command}. Result: ${testRun.summary}. This is advisory evidence for this turn, not a verdict. Report it in Checks as a result the runtime read, and compare it with anything you ran yourself.`,
-    "- A timed-out result is neither a pass nor a failure. Report it as unresolved in Checks. A slot-timeout result means that the command did not run. No machine-wide test slot was free: report it as unresolved in Checks too. A failed command is evidence of a failure, so report the failing tests as a blocker only when the output names them.",
   ];
+  if (testRun.status !== "pass") {
+    lines.push(
+      "- A timed-out result is neither a pass nor a failure. Report it as unresolved in Checks. A slot-timeout result means that the command did not run. No machine-wide test slot was free: report it as unresolved in Checks too. A failed command is evidence of a failure, so report the failing tests as a blocker only when the output names them.",
+    );
+  }
   if (testRun.workTreeChanged) {
     const shown = pathList(testRun.changedPaths);
     const more =
@@ -298,8 +316,10 @@ const REVIEWER_READ_ONLY_RULE =
  * `resumed` sends the short delta with the re-read rule, and `full` sends the full rule set.
  * A full turn is the default without `resumed`, and a resumed turn defaults to the delta.
  * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part.
- * `sandboxMode` adds its mode note, `task` adds the init task block, and `scratchDir` names the
- * turn scratch folder.
+ * `sandboxMode` adds its mode note on a full turn and one mode line on a resumed turn. `task`
+ * adds the init task block, and `scratchDir` names the turn scratch folder.
+ * `taskNamesIssue` states whether the init task names an issue and defaults to the test on
+ * `task`. A resumed turn passes the value computed from the init task.
  * `platform` selects the shell command forms and defaults to `process.platform` when omitted.
  * An omitted `execPath` or `cliPath` uses the default.
  */
@@ -312,6 +332,7 @@ export function reviewerPrompt({
   full = !resumed,
   sandboxMode = null,
   task = null,
+  taskNamesIssue = null,
   scratchDir = null,
   requiredCheckSourceUnreadable = false,
   checkpoint = null,
@@ -322,6 +343,8 @@ export function reviewerPrompt({
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
+  const knownStatus = prChecks !== null && ["pass", "failing", "pending"].includes(prChecks.status);
+  const trackingGate = taskNamesIssue ?? taskNamesTrackingIssue(task);
   const named = prOf(pr);
   const prWork = named !== null || prChecks !== null;
   const namedPr = named !== null && prChecks === null ? namedPrLine(named) : null;
@@ -330,15 +353,20 @@ export function reviewerPrompt({
   const sandbox =
     sandboxMode === null
       ? ""
-      : `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`;
+      : full
+        ? `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`
+        : `\n\nThe sandbox mode of this turn is ${sandboxMode}.`;
+  const output = outputRule({ canWriteFile: sandboxMode !== "read-only" });
   if (!full) {
-    const gateBlock = `\n\n- ${TRACKING_CHECK_RULE}\n- ${FINDING_CLASS_RULE}\n${requiredCheckRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}`;
+    const gateBlock = `${trackingGate ? `\n- ${TRACKING_CHECK_RULE}` : ""}\n- ${FINDING_CLASS_RULE}\n${requiredCheckRules(noReadableChecks, prWork, named?.number ?? null, namedPr, knownStatus)}${supplied}`;
     const testsBlock = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
     const scratchBlock = `\n\nScratch folder, supplied by the runtime:\n- ${scratchPlacement(scratchDir)}`;
     return escapeLineSeparators(
       `${RESUMED_SESSION_RULE}
 
-The first-turn rules still hold.${gateBlock}${testsBlock}${scratchBlock}${sandbox}
+The first-turn rules still hold.
+
+- ${output}${gateBlock}${testsBlock}${scratchBlock}${sandbox}
 
 ${reviewerReportLead()}
 
@@ -357,11 +385,12 @@ ${scratchWriteRule(scratchDir, platform)}
 ${remoteWriteRule}
 ${probeCopyRule("repository", { platform })}
 ${processRule}
+${output}
 ${secretFileRule}
 ${privateRepoFileRule}
 ${testSlotRule({ platform, execPath, cliPath })}
 
-${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
+${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr, trackingGate, knownStatus)}${supplied}${tests}${sandbox}
 
 ${reviewerJsonReportBlock}
 

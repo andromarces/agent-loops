@@ -437,6 +437,7 @@ async function runLoopBody(options, excerptState) {
       compareHead,
       reviewerSandbox: sandboxMode,
       mode,
+      workerNoShell,
       continued,
       startRead: readAtStart,
       gateRestored: restoredGate !== null,

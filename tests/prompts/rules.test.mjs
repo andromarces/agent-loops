@@ -5,6 +5,7 @@ import {
   bodyLockCommandForms,
   bodyLockRule,
   initTaskBlock,
+  outputRule,
   redRunRule,
   testSlotRule,
 } from "../../src/prompts/rules.mjs";
@@ -484,4 +485,16 @@ test("resumed worker and reviewer prompts do not repeat the private-repository f
   ]) {
     expect(prompt).not.toContain("download_url");
   }
+});
+
+// Usefulness: issue #2721 renders the shared output rule in its file-write, read-only, and line-range forms.
+test("the output rule has file-write, read-only, and line-range forms", () => {
+  expect(outputRule()).toBe(
+    "Send long command output to a temporary or scratch file, and print only the lines that you need. Read line ranges, not whole files.",
+  );
+  expect(outputRule({ canWriteFile: false })).toBe(
+    "Print only the lines that you need from long command output. Read line ranges, not whole files.",
+  );
+  expect(outputRule({ lineRangeOnly: true })).toBe("Read line ranges, not whole files.");
+  expect(Buffer.byteLength(outputRule(), "utf8")).toBeLessThanOrEqual(180);
 });

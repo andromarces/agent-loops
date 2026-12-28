@@ -23,6 +23,7 @@ The replaced parts are decision 1's turn list, decision 5's pending clear rule, 
 The fourth replaced part is the Consequence that the runtime sees no compaction.
 A compacted conversation gets the full rules and init task again on its next turn.
 The rest of each decision, the delta content rules, and every other decision stay in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 2 and decision 3's delta content rules. A resumed worker turn carries the output rule, and a carrying resumed turn also carries the closing-issues rule. A resumed reviewer turn carries the output rule, the gated tracking rule, and one line that names the sandbox mode. Every other part stays in force.
 
 ## Supersedes
 

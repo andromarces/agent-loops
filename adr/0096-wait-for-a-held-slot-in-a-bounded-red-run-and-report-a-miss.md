@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 5's rule that `redRunRule` renders in the first-turn worker preamble. A `--worker-no-shell` worker preamble omits it. Every other part stays in force.
 
 This ADR supersedes no earlier decision. It extends [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md) decision 4 and keeps every other decision of ADR 0044 and of [ADR 0046: Default the test slot count to one](0046-default-the-test-slot-count-to-one.md) in force.
 

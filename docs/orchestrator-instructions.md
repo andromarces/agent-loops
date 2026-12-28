@@ -44,6 +44,7 @@ Collect these before the first dispatch:
   operator turns it on (`--worker-no-shell`, `--worker-no-browser` respectively). The operator supplies them.
   No turn sets them. The headless command and `batch start` take both flags too, and a
   batch applies each to each item that runs a worker.
+  - With `--worker-no-shell`, the worker has no shell, so it runs no command, commit, or push. Do not dispatch a worker for an action that needs a shell. Record it under `notDone` and `open`. This rule wins over each worker rule that needs a shell, such as the commit of a leftover change.
 
 ## Resolving the CLI
 
@@ -124,9 +125,7 @@ uncommitted entries. `exact` is true when every entry has a content hash or
 is a deletion. `digest` identifies the uncommitted state. It is exhaustive
 only when `exact` is true. Ignored files are out of scope.
 
-A task is PR work when its change is delivered on a pull request. For PR work,
-name the PR branch in the worker prompt: the worker commits and pushes there,
-and the reviewed head is that head. The run supplies the PR number, and the head commit comes from that PR.
+A task is PR work when its change is delivered on a pull request. With a shell worker, name the PR branch in the worker prompt: the worker commits, pushes there, and the reviewed head is that head. The run supplies the PR number, and the head commit comes from that PR.
 
 After each push with an open PR, the worker updates the PR body and title in
 place. Both describe the whole change against the base branch, for a reader who
@@ -418,7 +417,7 @@ of this file.
 - [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md): read it before
   dispatching several runs in one repository or when concurrent runs can edit one issue body.
   Read it when a run can create a shared tracking issue or take a sequential identifier such as
-  an ADR number. In each of these cases, put its body-lock rule in each worker prompt.
+  an ADR number. In each of these cases, put its body-lock rule in each worker prompt. A `--worker-no-shell` run omits it.
 - [Batch runs](orchestrator/batch-runs.md): read it when the user asks to batch several
   items, or on audit or batch decision report.
 - [Work tree setup details](orchestrator/work-tree-setup.md): read it before you create the work
@@ -442,8 +441,8 @@ excludes issues with open pull requests or issues that a pull request closes.
 
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
-- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
-- For an edit that is not append-only, the worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
+- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers. Only a shell worker prompt carries it.
+- For an edit that is not append-only, a shell worker runs the `body-diff` command before the write. That worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 

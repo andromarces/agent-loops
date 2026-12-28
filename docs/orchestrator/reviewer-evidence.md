@@ -185,9 +185,10 @@ the flag is unchanged.
     in an error still carries it, in the envelope and `lastResult`. Compare it with the
     reviewer `Checks` line and act on a disagreement. A turn with no command
     carries no `testRun`.
-- Every worker and reviewer turn states the test-run rule: run a
-  targeted test file through the test slot wrapper with `--if-held`, and run a full
-  suite only through the plain wrapper, or rely on the required CI checks.
+- A full worker or reviewer turn except a `--worker-no-shell` worker turn states the test-run rule.
+  Run a targeted test file through the test slot wrapper with `--if-held`.
+  Run a full suite only through the plain wrapper, or rely on the required CI checks.
+  A `--worker-no-shell` worker turn omits the test-slot rule and every other shell rule.
   - Exit code 75 from the wrapper means that the suite did not run, which a child
     reports as unresolved. The rule also bars a CPU or memory load generator, a busy
     loop, and a detached or background process that can outlive the turn. The

@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 1's later-turn placement of the targeted-run rule. The resumed worker delta omits that rule, and every other decision stays in force.
 
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 1's rule that the first worker turn places the targeted-run line beside the task text. A `--worker-no-shell` worker turn omits it. Every other decision stays in force.
+
 ## Date
 
 2026-12-09

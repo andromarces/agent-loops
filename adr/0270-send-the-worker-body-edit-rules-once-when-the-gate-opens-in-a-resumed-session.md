@@ -12,6 +12,8 @@ Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-
 
 Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decision 5's statement that the crash session record holds only pre-assigned ids. The orchestrator and reviewer record can hold `pendingFullRules` ([ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)) and `sessionPromptBytes` ([ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)). It holds no worker id and no body-edit mark. The rest of decision 5 and every other decision stay in force.
 
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in two parts. Decision 2's carrying resumed delta also carries the closing-issues rule. Decision 6's no-other-prompt-byte rule yields to the shared output rule and its gate changes. A `--worker-no-shell` carrying delta keeps `BODY_DIFF_CHECK`, `NO_SHELL_BODY_EDIT_RULE`, and `taskIssueProtectionRule`. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) decision 4's rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule. Decision 4's other rules stay in force: the gate inputs (a known PR and an issue task), the shared gate input to callers, and the push, hook-output, PR-body, closing-issues, commit-link, and staging rules on full turns only.

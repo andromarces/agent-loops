@@ -45,6 +45,22 @@ export const processRule =
 export const secretFileRule =
   "Never read, print, or quote `.env`, `.dev.vars`, or another ignored secret file. Check a configuration value by name and presence only. Keep a content search to tracked files, for example `git grep`, or `rg` without `--no-ignore` and `-u`.";
 
+const OUTPUT_FILE_SENTENCE =
+  "Send long command output to a temporary or scratch file, and print only the lines that you need.";
+const OUTPUT_PRINT_SENTENCE = "Print only the lines that you need from long command output.";
+const OUTPUT_LINE_RANGE_SENTENCE = "Read line ranges, not whole files.";
+
+/**
+ * Tool-output rule for every full and resumed worker and reviewer turn (issue #2721). The worker
+ * and reviewer forms send long output to a file and print only the needed lines. A read-only
+ * reviewer sandbox cannot write a file, so its form carries only the print and line-range parts.
+ * A `--worker-no-shell` worker gets only the line-range part.
+ */
+export function outputRule({ canWriteFile = true, lineRangeOnly = false } = {}) {
+  if (lineRangeOnly) return OUTPUT_LINE_RANGE_SENTENCE;
+  return `${canWriteFile ? OUTPUT_FILE_SENTENCE : OUTPUT_PRINT_SENTENCE} ${OUTPUT_LINE_RANGE_SENTENCE}`;
+}
+
 /**
  * Private-repository file rule for every full worker, reviewer, and headless orchestrator turn
  * (issue #2403, ADR 0275). A resumed turn sends a delta and does not repeat it.
@@ -455,7 +471,6 @@ export const tempRemovalRule = (place, example = "", { turnDirectory = false } =
 
 // Shared clauses of the probe-copy rule. Each clause appears once, and both variants interpolate it.
 const PROBE_UNRESOLVED = "report the probe as unresolved in Checks.";
-const INSTALLED_BINARY = "call the installed binary directly";
 const NO_DEPENDENCY_INSTALL = "dependency install, repair, or update";
 const SHARED_PACKAGE_STORE = "the shared package store";
 
@@ -485,7 +500,7 @@ const PROBE_LINK_SAFE_REMOVAL = (platform) =>
 const probeCopyText = {
   "work tree": (platform) =>
     `${PROBE_IS_GIT_WORK_TREE} A probe copy with no dependencies of its own runs only commands that need none. ${PROBE_INSTALL_BAN} ${PROBE_REMOVE_WORK_TREE} ${PROBE_LINK_SAFE_REMOVAL(platform)}
-  - A tool like \`vp\` installs into ${SHARED_PACKAGE_STORE} when it finds no usable \`node_modules\`. Every work tree that links the store sees that write. Before \`pnpm run\` or \`pnpm exec\` in a probe copy, set \`PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn\` in the environment of that command, or ${INSTALLED_BINARY}. pnpm installs from its dependency check by default.`,
+  - A tool like \`vp\` installs into ${SHARED_PACKAGE_STORE} when it finds no usable \`node_modules\`. Every work tree that links the store sees that write.`,
   repository: (platform) =>
     `Run no ${NO_DEPENDENCY_INSTALL} in this turn. Start no command that installs. Examples are a package manager install, add, update, or repair command, and a test runner that installs when it finds no usable installed dependencies. An install writes to ${SHARED_PACKAGE_STORE} outside the repository. It reaches every work tree that links it. The runtime mutation check does not see those writes. ${PROBE_REVIEWER_NO_LINK} ${PROBE_LINK_SAFE_REMOVAL(platform)} The runtime sets the environment. In that environment, the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary instead of a package manager run or exec command, or ${PROBE_UNRESOLVED}`,
 };

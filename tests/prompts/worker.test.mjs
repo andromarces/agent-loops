@@ -1081,7 +1081,8 @@ test("the first-turn worker body-edit rules render only for a PR run or an issue
       }
       expect(prompt).toContain("Push only with `git push -u origin <branch>`");
       expect(prompt).toContain("update the pull request body and the pull request title in place");
-      expect(prompt).toContain("After you set or edit a pull request body");
+      if (visible) expect(prompt).toContain("After you set or edit a pull request body");
+      else expect(prompt).not.toContain("After you set or edit a pull request body");
       expect(prompt).toContain("Stage only the paths that the change needs");
       expect(prompt).not.toContain("node -e");
     }
@@ -1117,21 +1118,16 @@ test("first worker turn makes a probe copy a Git work tree and states the link-s
   );
 });
 
-// Usefulness: verifies acceptance #1145: pnpm installs from its dependency check before `pnpm run`
-// and `pnpm exec`, so a probe copy sets the check to `warn` or calls the installed binary directly.
-test("first worker turn tells a probe copy to avoid the pnpm dependency check install", () => {
+// Usefulness: verifies issue #2721 removes the pnpm sentences after all five CLIs passed the variable, while keeping the probe-copy store and install rules.
+test("first worker turn carries no pnpm dependency-check text after the CLI probes", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(prompt).not.toContain("PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN");
+  expect(prompt).not.toContain("must not install");
+  expect(prompt).not.toContain("pnpm installs from its dependency check");
   expect(prompt).toContain(
-    "Before `pnpm run` or `pnpm exec` in a probe copy, set `PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn` in the environment of that command, or call the installed binary directly. pnpm installs from its dependency check by default.",
+    "A tool like `vp` installs into the shared package store when it finds no usable `node_modules`. Every work tree that links the store sees that write.",
   );
-});
-
-// Usefulness: verifies acceptance #1385: a worker command in the run work tree never installs. The rule names the setting or a direct call of the installed binary.
-test("first worker turn bars a pnpm install in the run work tree", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "A `pnpm run` or `pnpm exec` in the run work tree must not install. Set `PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn` for the command, or call the installed binary directly.",
-  );
+  expect(prompt).toContain("Run no dependency install, repair, or update in any probe copy.");
 });
 
 // Usefulness: verifies requirement "a worker pushes only with a named refspec" (issue #1226) on the first turn.
@@ -1140,25 +1136,29 @@ test("the first worker turn pushes only with a named refspec and never a plain g
   expect(first).toContain(
     "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
   );
-  expect(first).toContain("`push.default=matching`");
+  expect(first).not.toContain("push.default=matching");
+  expect(first).not.toContain("same-name remote branch");
   const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
   expect(resumed).not.toContain("Push only with");
   expect(resumed).not.toContain("push.default=matching");
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #1533: the first turn keeps the commit and push hook output and reports its result.
-test("the first worker turn keeps and reports the commit and push hook output", () => {
+// Usefulness: issue #2721 sends hook output to a file and prints the exit code and failing and summary lines.
+test("the first worker turn writes hook output to a file and prints the exit code and summary lines", () => {
   const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(first).toContain(
-    "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`.",
+    "Write the output of `git commit` or `git push` into a file, then print the exit code and the failing and summary lines.",
   );
   expect(first).toContain(
-    "Keep the full output of a commit or push hook, or at least its failing and summary lines.",
+    "Do not pipe `git commit` or `git push` through a filter that cuts the hook output or hides its exit code.",
   );
   expect(first).toContain("Report the hook result in Checks.");
+  expect(first).not.toContain(
+    "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`.",
+  );
   const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
-  expect(resumed).not.toContain("Never pipe `git commit`");
+  expect(resumed).not.toContain("Write the output of `git commit`");
   expect(resumed).not.toContain("Report the hook result in Checks.");
   expect(resumed).toContain("The first-turn rules still hold.");
 });
@@ -1206,25 +1206,48 @@ test("the first worker turn writes a multi-line commit message without literal b
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies acceptance #1560: the first turn checks that a PR body closing keyword reached closingIssuesReferences.
-test("the first worker turn checks that a PR body closing keyword reached closingIssuesReferences", () => {
-  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  expect(first).toContain(
-    "After you set or edit a pull request body that links an issue with a closing keyword, read `gh pr view <pr> --json closingIssuesReferences`.",
+// Usefulness: issue #2721 renders closing issues only when the body-edit gate is open.
+test("a gate-open first worker turn checks that a PR body closing keyword reached closingIssuesReferences", () => {
+  for (const run of [{ pr: 42 }, { task: "Fix the bug #1234" }]) {
+    const first = workerPrompt("do the task", true, run.task ?? null, {}, null, run).replace(
+      /\s+/g,
+      " ",
+    );
+    expect(first).toContain(
+      "After you set or edit a pull request body that links an issue with a closing keyword, read `gh pr view <pr> --json closingIssuesReferences`.",
+    );
+    expect(first).toContain("Fix the body until the issue is listed.");
+  }
+  const resumed = workerPrompt("do the task", false, null, {}, null, { pr: 42 }).replace(
+    /\s+/g,
+    " ",
   );
-  expect(first).toContain("Fix the body until the issue is listed.");
-  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
   expect(resumed).not.toContain("closingIssuesReferences");
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies acceptance #1924: the first turn skips the closingIssuesReferences read on a non-default PR base.
+// Usefulness: issue #2721 omits the closing-issues rule on a gate-closed first turn and carries it in a resumed turn with pending body-edit rules.
+test("a gate-closed worker turn omits the closing-issues rule and a carrying resumed turn includes it", () => {
+  const closed = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(closed).not.toContain("closingIssuesReferences");
+  const carried = workerPrompt("do the task", false, null, {}, null, {
+    pr: 42,
+    bodyEditRulesPending: true,
+  }).replace(/\s+/g, " ");
+  expect(carried).toContain("closingIssuesReferences");
+  expect(carried).toContain("Run the whole edit of a shared issue");
+});
+
+// Usefulness: verifies acceptance #1924: a gate-open first turn skips the closingIssuesReferences read on a non-default PR base.
 test("the first worker turn skips the closingIssuesReferences read on a non-default PR base", () => {
-  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  const first = workerPrompt("do the task", true, null, {}, null, { pr: 42 }).replace(/\s+/g, " ");
   expect(first).toContain("When the PR base is not the default branch, GitHub lists no issue.");
   expect(first).toContain("Skip that read, and never report the empty list as a blocker.");
   expect(first).toContain("Name the manual close in `Notes`.");
-  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  const resumed = workerPrompt("do the task", false, null, {}, null, { pr: 42 }).replace(
+    /\s+/g,
+    " ",
+  );
   expect(resumed).not.toContain("When the PR base is not the default branch");
   expect(resumed).toContain("The first-turn rules still hold.");
 });
@@ -1272,4 +1295,107 @@ test("the resumed worker delta omits the local browser rule", () => {
   const resumed = workerPrompt("continue the task", false);
   expect(resumed).not.toContain(LOCAL_BROWSER_RULE);
   expect(resumed).toContain("The first-turn rules still hold.");
+});
+
+const OUTPUT_RULE =
+  "Send long command output to a temporary or scratch file, and print only the lines that you need. Read line ranges, not whole files.";
+
+// Usefulness: issue #2721 adds the output rule to full and resumed worker turns.
+test("worker prompts carry the output rule on full and resumed turns", () => {
+  expect(workerPrompt("do the task", true)).toContain(OUTPUT_RULE);
+  expect(workerPrompt("continue the task", false)).toContain(OUTPUT_RULE);
+});
+
+// Usefulness: issue #2721 limits a --worker-no-shell worker to the line-range part of the output rule.
+test("a --worker-no-shell worker gets only the line-range output rule", () => {
+  for (const prompt of [
+    workerPrompt("do the task", true, null, {}, null, { workerNoShell: true }),
+    workerPrompt("continue the task", false, null, {}, null, { workerNoShell: true }),
+  ]) {
+    expect(prompt).toContain("Read line ranges, not whole files.");
+    expect(prompt).not.toContain("Send long command output");
+    expect(prompt).not.toContain("Print only the lines that you need from long command output");
+  }
+});
+
+// Usefulness: issue #2721 omits every shell rule from a --worker-no-shell prompt and keeps content and report rules.
+test("a --worker-no-shell prompt omits shell rules and keeps content and report rules", () => {
+  const full = workerPrompt("do the task", true, "Fix issue #1234.", {}, null, {
+    pr: 42,
+    workerNoShell: true,
+  });
+  const omitted = [
+    "Run a targeted test file through the test slot wrapper",
+    "A red run of one or a few test files",
+    "A `pre-push` or `pre-commit` hook",
+    "Never end the turn while a command that you started is still running",
+    "Never wait for CI with an unbounded command",
+    "start a local browser with no account",
+    "Use the own `node_modules` of this work tree",
+    "When a probe of another commit needs a copy",
+    "For PR work, the dispatcher names the PR branch",
+    "Push only with `git push -u origin <branch>`",
+    "Write the output of `git commit` or `git push` to a file",
+    "Write a commit message of more than one line",
+    "Stage only the paths that the change needs",
+    "For PR work, before the report record, `git status --porcelain`",
+    "closingIssuesReferences",
+    "A script or program whose targets include a system or host path",
+    "Never stop, kill, or signal a process",
+    "Build a temporary path outside the work tree",
+    "Before the report record, remove the temporary entries",
+    "For a file of a private repository",
+    "Run a targeted test file, and a single test, through the test slot wrapper",
+    "A full suite, for example",
+    "Run tests, checks, and verifications",
+    "Run the whole edit of a shared issue",
+    "Read a PR or issue body to a file",
+    "Count bytes with",
+    "Use `gh issue edit",
+    "Before the write, compare the first read with the edited file",
+    "Build a temporary path outside the work tree",
+    "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN",
+  ];
+  for (const marker of omitted) expect(full, marker).not.toContain(marker);
+  const kept = [
+    "Verify by reading, and report each check that needs a shell as not run in `checks`.",
+    "Read line ranges, not whole files.",
+    "Edit, create, and delete files only under the run work tree.",
+    "Never restore or discard a file there.",
+    "The work tree this turn runs in belongs to the parent.",
+    "Contact no host or service that the task does not name.",
+    "Never read, print, or quote `.env`",
+    "The body describes only the committed or published repository state",
+    "Link an issue only in the pull request body or the Development panel.",
+    "Before an edit that is not append-only of the issue that the task addresses",
+    "Name a durable path outside the private turn directory",
+    "Check that only the target lines differ before the write.",
+    "This turn takes no body lock.",
+    "Read the shared body right before the write and again after it.",
+    "Restore only a line that the first read held and a valid re-read lacks.",
+    "On a failed re-read, write nothing more and report it.",
+    "State every result the parent needs",
+    "End your response with one report record",
+  ];
+  for (const marker of kept) expect(full, marker).toContain(marker);
+  const locked = workerPrompt("do the task", true, null, {}, null, { pr: 42 });
+  expect(locked).not.toContain("This turn takes no body lock.");
+  expect(locked).toContain("Run the whole edit of a shared issue");
+  const closed = workerPrompt("do the task", true, null, {}, null, { workerNoShell: true });
+  expect(closed).not.toContain("Before an edit that is not append-only of the issue");
+  expect(closed).not.toContain("Check that only the target lines differ before the write.");
+  expect(closed).not.toContain("This turn takes no body lock.");
+  const resumed = workerPrompt("do the task", false, null, {}, null, {
+    pr: 42,
+    task: "Fix issue #1234.",
+    bodyEditRulesPending: true,
+    workerNoShell: true,
+  });
+  for (const marker of omitted) expect(resumed, marker).not.toContain(marker);
+  expect(resumed).toContain("Read line ranges, not whole files.");
+  expect(resumed).toContain("Before an edit that is not append-only of the issue");
+  expect(resumed).toContain("Check that only the target lines differ before the write.");
+  expect(resumed).toContain("This turn takes no body lock.");
+  expect(resumed).toContain("Read the shared body right before the write and again after it.");
+  expect(resumed).not.toContain("The temporary directory that");
 });
