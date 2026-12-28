@@ -352,10 +352,14 @@ test("no first prompt both requires and forbids a parent PR head compare", () =>
           .split("\n")
           .find((line) => line.startsWith("- Compare reviewed.head"));
         expect(compare, label).toBeDefined();
-        expect(compare, label).toContain("unless the runtime compares that head");
+        expect(compare, label).toContain(
+          "unless this prompt or a result says that the runtime compares it",
+        );
         expect(compare, label).toContain("When you compare, for PR work, resolve the PR head");
         if (/You do not compare the PR head/i.test(prompt)) {
-          expect(compare, label).toContain("unless the runtime compares that head");
+          expect(compare, label).toContain(
+            "unless this prompt or a result says that the runtime compares it",
+          );
         }
       }
     }
@@ -1393,11 +1397,11 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   expect(reviewedBlock(reviewOnly)).toContain(
     "The run supplies the PR number, and the head commit comes from that PR",
   );
-  expect(reviewedBlock(reviewOnly)).not.toContain("tell the worker to find the PR branch");
+  expect(reviewedBlock(reviewOnly)).not.toContain("name the PR branch in the worker prompt");
   expect(reviewedBlock(reviewOnly)).not.toContain("named-refspec push rule");
   expect(reviewedBlock(reviewOnly)).not.toContain("matching push-default warning");
   for (const prompt of others) {
-    expect(reviewedBlock(prompt)).toContain("tell the worker to find the PR branch");
+    expect(reviewedBlock(prompt)).toContain("name the PR branch in the worker prompt");
     expect(reviewedBlock(prompt)).toContain("named-refspec push rule");
     expect(reviewedBlock(prompt)).toContain("matching push-default warning");
   }
@@ -3469,8 +3473,9 @@ describe("a shared prompt rule keeps one wording on every surface", () => {
 test("initialPrompt delegates the named-refspec push rule to the worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "For PR work, tell the worker to find the PR branch: the worker commits and pushes there, so the PR head equals the reviewed head.",
+    "For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head.",
   );
+  expect(prompt).toContain("Otherwise tell the worker to find it.");
   expect(prompt).toContain(
     "The worker prompt carries the named-refspec push rule and the matching push-default warning.",
   );

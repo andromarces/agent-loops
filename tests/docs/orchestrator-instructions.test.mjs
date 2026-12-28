@@ -123,13 +123,7 @@ function expectNoNamedBranchTarget(text) {
 const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /PR work/i, /pull request/i),
   (text) =>
-    expectRule(
-      text,
-      /tell[^.!?]{0,40}worker[^.!?]{0,40}find[^.!?]{0,40}PR branch/i,
-      /commit/i,
-      /push/i,
-      /reviewed head/i,
-    ),
+    expectRule(text, /name[^.!?]{0,40}PR branch/i, /worker/i, /commit/i, /push/i, /reviewed head/i),
   // Every commit or push that the parent rule names must target the branch that it just named,
   // never a branch of its own. So `on main` and `origin/main` fail.
   (text) => expectNoNamedBranchTarget(text),

@@ -34,23 +34,25 @@ The interactive instructions already bar a parent from reviewing code or running
    Pull request metadata includes commit messages and closing issue links.
    It takes every other fact from the child reports, and one of these from them too when its shell cannot fetch it.
    It reads no source file, diff, test log, or child transcript.
+   The decision covers the headless parent only, and the interactive instructions stay unchanged.
 2. **Keep the tools.** No orchestrator tool is removed, because it needs a shell for `gh` and the check wait.
 3. **Reword code-reading instructions.** No prompt line asks the orchestrator to read a source file or diff.
    The guards rule tells the reviewer to find guards and trace each changed input.
    The private-repository file rule leaves the headless prompt, and the worker and reviewer prompts keep it.
 4. **Close a missing fact generally.** One general sentence tells the orchestrator to take a GitHub or repository fact from child reports when its shell cannot fetch it.
    It closes the commit-message, closing-link, PR-head, and lockfile setup lines without per-line edits.
-   A line that needs a fact in a dispatch before a child report tells the child to find it.
-   The reviewer-wait, sparse-checkout, and PR branch lines use that form.
+   A line that needs a fact in a dispatch before a child report either names the child that finds the fact or offers that choice.
+   The reviewer-wait line tells the reviewer to read and report the required checks, and the sparse-checkout line tells the child to find the excluded paths.
+   The PR branch line names the branch in the worker prompt or tells the worker to find it.
 5. **Match the issue rule to the CLI.** On `taskIssueChanged`, an orchestrator whose read-only turn keeps shell network reads the live issue itself.
    Every other orchestrator dispatches a child to read the issue and report the changed requirement.
    The rule uses the existing `networkedReadOnly` capability, which includes `copilot`, and adds no flag.
 6. **State init task delivery.** The prompt states that the runtime sends the init task to each child conversation.
-   The runtime records the session id that carried the task, and it sends the task again when the id differs.
+   The runtime records the session id that carried the task, and it sends the task again on a new session or when the id differs.
    It does not detect a compaction under the same id.
    A child prompt holds only the decisions and facts that the task lacks.
-7. **Exclude a runtime PR-head compare.** The parent compare rule does not apply when the runtime compares the PR head.
-   That covers the PR gate, `--compare-head`, and declared or undeclared PR results.
+7. **Exclude a runtime PR-head compare.** The parent compare rule does not apply when the prompt or a result says that the runtime compares it.
+   The PR gate block, the compare-head block, the declared-PR result, and the undeclared-PR result say so.
    When the parent compares, it resolves the head from the PR number.
 
 ## Consequences

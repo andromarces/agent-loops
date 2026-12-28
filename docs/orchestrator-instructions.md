@@ -125,7 +125,7 @@ is a deletion. `digest` identifies the uncommitted state. It is exhaustive
 only when `exact` is true. Ignored files are out of scope.
 
 A task is PR work when its change is delivered on a pull request. For PR work,
-tell the worker to find the PR branch: the worker commits and pushes there,
+name the PR branch in the worker prompt: the worker commits and pushes there,
 and the reviewed head is that head. The run supplies the PR number, and the head commit comes from that PR.
 
 After each push with an open PR, the worker updates the PR body and title in
@@ -141,10 +141,8 @@ ran on the pushed head.
 
 Apply these parent rules:
 
-- Compare reviewed.head with the PR head before finish, unless the runtime compares
-  that head. The runtime compares the head for the PR gate, a compare-head run, and
-  a declared or undeclared PR. When you compare, for PR work, resolve the PR head
-  from the run's PR number.
+- Compare reviewed.head with the PR head before finish; for PR work, resolve the
+  PR head from the run's PR number.
 - Require reviewed.clean: true for PR work.
 - When a PR resolves its issue only in part, read the commit messages of the PR branch before
   finish. A closing keyword in one, such as `Closes #N`, closes the issue at merge, even after the
