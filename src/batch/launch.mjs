@@ -22,12 +22,7 @@ import {
 } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { loopReportFromRead, setupFailureReport } from "./report.mjs";
-import {
-  pendingStopFromData,
-  readTranscript,
-  transcriptAbortFromData,
-  transcriptExitFromData,
-} from "./steps.mjs";
+import { readTranscript, transcriptAbortFromData, transcriptExitFromData } from "./steps.mjs";
 import { isBatchId } from "./remove.mjs";
 import {
   acquireClaim,
@@ -143,6 +138,7 @@ export function createLoopLauncher({
   finishSuccess,
   finishFailure,
   continueLoop,
+  mainWorkTreeStopGate,
   settleChild,
   flushControl,
   setPausedReason,
@@ -686,15 +682,9 @@ export function createLoopLauncher({
 
   const runLaunch = async (issue, { recovery = null, retrySetup = false } = {}) => {
     let loop = loops.get(issue);
-    // An unanswered main work tree stop is resolved before the eligibility read, the
-    // reconciliation, and any attempt (ADR 0405).
-    if (recovery === null && loop.attempts > 0) {
-      const read = await readTranscript(loop.transcript, deps.readTranscript);
-      if (read.ok && pendingStopFromData(read.data, loop.attempts) !== null) {
-        await continueLoop(issue, loop);
-        return;
-      }
-    }
+    // The main work tree stop gate runs before the eligibility read, the reconciliation, and any
+    // attempt (ADR 0405). A recovery passed it in `continueLoop`.
+    if (recovery === null && loop.attempts > 0 && (await mainWorkTreeStopGate(issue, loop))) return;
     const item = {
       kind: loop.kind ?? "issue",
       key: loop.issue,

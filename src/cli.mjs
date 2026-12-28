@@ -283,6 +283,7 @@ async function loadContinuation({
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
       latestWorkerReportFromTranscript,
+      stoppedTurnEvents,
       stoppedTurnFromTranscript,
       earlierWorkerNoShell,
       resolveIsolateRoles,
@@ -433,8 +434,10 @@ async function loadContinuation({
     // event that keeps the earlier outcome the rewrite replaces.
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
+    } else if (options.transcript) {
+      events.push(...stoppedTurnEvents(earlier));
     }
-    // A model change clears the role record and a separate transcript holds no earlier event, so
+    // A model change clears the role record and a separate transcript holds no earlier report, so
     // the report is recorded here, and a run that fails later still writes it (ADR 0325).
     if (options.transcript && earlierWorkerReport) {
       events.push({

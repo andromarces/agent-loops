@@ -566,6 +566,7 @@ async function runLoopBody(options, excerptState) {
     prompt = await buildResultPrompt(result, {
       stepsUsed: 0,
       taskIssueChanged,
+      resumedWorkerModel: worker.model ?? "CLI default",
       // A note names a pull request only when this run holds it too.
       declaredPr: earlierStoppedTurn.declaredPr === declaredPr ? declaredPr : null,
       undeclaredPr: earlierStoppedTurn.undeclaredPr === compareHead ? compareHead : null,
@@ -942,8 +943,16 @@ function createOrchestratorAdapter({
     async run(
       state,
       p,
-      { holdsWorkerResult = false, holdsPromptReport = false, withInstructions = false, ...opts },
+      {
+        holdsWorkerResult = false,
+        holdsPromptReport = false,
+        withInstructions = false,
+        held = null,
+        ...opts
+      },
     ) {
+      // The prompt for a conversation that holds none of the earlier turns.
+      const fresh = held === null ? p : `${held}\n\n${p}`;
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
@@ -1047,7 +1056,7 @@ function createOrchestratorAdapter({
         return send(
           p === instructions
             ? firstPrompt(checkpoint, "context-limit")
-            : replacedConversationPrompt(instructions, p, checkpoint, "context-limit"),
+            : replacedConversationPrompt(instructions, fresh, checkpoint, "context-limit"),
         );
       };
       const sendWithRecovery = async (text) => {
@@ -1065,7 +1074,7 @@ function createOrchestratorAdapter({
           const direct = await workerCheckpoint();
           initial = direct === null ? p : firstPrompt(direct, "conversation-replaced");
         } else if (carriedReplaced && carriedCompacted) {
-          initial = replacedConversationPrompt(instructions, p);
+          initial = replacedConversationPrompt(instructions, fresh);
         } else if (carriedCompacted) {
           initial = compactedConversationPrompt(instructions, p);
         } else if (withInstructions) {
@@ -1086,7 +1095,12 @@ function createOrchestratorAdapter({
             response = await sendWithRecovery(
               p === instructions
                 ? firstPrompt(checkpoint, "conversation-replaced")
-                : replacedConversationPrompt(instructions, p, checkpoint, "conversation-replaced"),
+                : replacedConversationPrompt(
+                    instructions,
+                    fresh,
+                    checkpoint,
+                    "conversation-replaced",
+                  ),
             );
           }
           throwIfCanceled(opts.signal, "orchestrator");

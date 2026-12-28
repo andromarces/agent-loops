@@ -37,7 +37,7 @@ export async function decide({
 }) {
   const { cwd, timeout, signal, mode = null, getExcerptDir = () => null } = options;
 
-  async function executeTurn(turnPrompt, holdsResult, holdsReport, lead = false) {
+  async function executeTurn(turnPrompt, holdsResult, holdsReport, extra = {}) {
     const excerptDir = getExcerptDir();
     return agent.run(state, turnPrompt, {
       cwd,
@@ -46,7 +46,7 @@ export async function decide({
       signal,
       holdsWorkerResult: holdsResult,
       holdsPromptReport: holdsReport,
-      ...(lead ? { withInstructions: true } : {}),
+      ...extra,
       ...(excerptDir === null ? {} : { excerptDir }),
     });
   }
@@ -55,7 +55,7 @@ export async function decide({
     prompt,
     holdsWorkerResult,
     holdsPromptReport,
-    withInstructions,
+    withInstructions ? { withInstructions } : {},
   );
   const firstValidation = parseAndValidate(firstResponse);
 
@@ -65,7 +65,11 @@ export async function decide({
 
   logWarn(`orchestrator action invalid; taking repair turn: ${firstValidation.error}`);
   const repair = repairPrompt(firstValidation.error, mode);
-  const repairResponse = await executeTurn(repair, false, false);
+  // A turn with the instructions delivers a stopped result, so a repair that lands in another
+  // conversation takes that result again (ADR 0405).
+  const repairResponse = withInstructions
+    ? await executeTurn(repair, holdsWorkerResult, holdsPromptReport, { held: prompt })
+    : await executeTurn(repair, false, false);
   const repairValidation = parseAndValidate(repairResponse);
 
   if (repairValidation.ok) {

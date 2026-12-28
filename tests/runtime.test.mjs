@@ -2759,3 +2759,77 @@ test("a delivered stopped result names no pull request that the run does not hol
   expect(prompt).not.toContain("#41");
   expect(prompt).not.toContain("#42");
 });
+
+/** The stopped worker turn of an earlier run, with the fields of an error envelope. */
+const stoppedTurn = (result) => ({
+  result: { role: "worker", status: "error", error: "refused", ...result },
+  taskIssueChanged: null,
+  declaredPr: null,
+  undeclaredPr: null,
+});
+
+// Requirement: a delivered refusal directs no abort and names the model of the continuation (issue
+// #2761).
+// Usefulness: not redundant, because only a delivered result reports a refusal of an earlier run.
+test("a delivered stopped result states a refusal as past evidence", async () => {
+  const run = await runMainTreeCase({
+    turns: [],
+    orchestratorReplies: [JSON.stringify({ action: "abort", reason: "read only" })],
+    options: {
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: { kind: "work", model: "p/m2", sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      earlierStoppedTurn: stoppedTurn({
+        refusedModel: "p/m1",
+        refusal: "provider-safety",
+        mainWorkTreeChanged: [".mcp.json"],
+      }),
+    },
+  });
+  const [{ prompt }] = run.orchestrator.recorded;
+  expect(prompt).toContain('"refusedModel":"p/m1"');
+  expect(prompt).not.toContain("abort with the");
+  expect(prompt).toContain("past evidence. This continuation uses this worker model: p/m2.");
+});
+
+// Requirement: a repair that lands in another conversation still carries the undelivered stopped
+// result (issue #2761).
+// Usefulness: not redundant, because only the repair prompt omits the result it repairs.
+test.each([
+  [
+    "a replaced conversation",
+    (state) => {
+      state.sessionId = "other-conversation";
+      state.conversationReplaced = true;
+      return "not an action";
+    },
+  ],
+  [
+    "a context limit",
+    () => {
+      throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+    },
+  ],
+])("a repair after %s keeps the stopped result", async (_name, repairReply) => {
+  const run = await runMainTreeCase({
+    turns: [],
+    orchestratorReplies: [
+      "not an action",
+      repairReply,
+      JSON.stringify({ action: "abort", reason: "read only" }),
+    ],
+    options: {
+      roles: {
+        orchestrator: { kind: "orch", sessionId: "earlier-conversation" },
+        worker: { kind: "work", sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      earlierStoppedTurn: stoppedTurn({ mainWorkTreeChanged: [".mcp.json"] }),
+    },
+  });
+  const rerun = run.orchestrator.recorded[2].prompt;
+  expect(rerun).toContain("Role execution result:");
+  expect(rerun).toContain('"mainWorkTreeChanged":[".mcp.json"]');
+});

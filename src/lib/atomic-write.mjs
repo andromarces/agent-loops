@@ -16,6 +16,19 @@ let stateTempCounter = 0;
 // and the batch store read share it.
 export const RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 
+// A missing file and a permission or path error are states of the path.
+const PERSISTENT_READ_CODES = new Set(["ENOENT", "EACCES", "EISDIR", "ENOTDIR"]);
+
+/** Runs one read, and runs it once more after a failure that can be transient (ADR 0405). */
+export async function readWithOneRetry(read) {
+  try {
+    return await read();
+  } catch (err) {
+    if (PERSISTENT_READ_CODES.has(err?.code)) throw err;
+    return read();
+  }
+}
+
 /**
  * A transient unlink failure clears once the holder lets go, so a failed removal
  * is retried once. A persistent failure is swallowed, because this runs on the way out

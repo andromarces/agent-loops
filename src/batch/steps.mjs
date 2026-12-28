@@ -1,5 +1,6 @@
 // Step accounting of one batch loop across attempts (ADR 0106 decision 10).
 import { readFile } from "node:fs/promises";
+import { readWithOneRetry } from "../lib/atomic-write.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { mainWorkTreeStopEvent } from "../lib/refusal.mjs";
 
@@ -86,7 +87,7 @@ export function stepsFromRead(read, { checkpointSteps = 0, attempts = 0 } = {}) 
 export async function readTranscript(file, readText = (path) => readFile(path, "utf8")) {
   let text;
   try {
-    text = await readText(file);
+    text = await readWithOneRetry(() => readText(file));
   } catch (err) {
     return {
       ok: false,
@@ -107,19 +108,6 @@ export {
   workerRateLimitedResetAtFromData,
   workerRefusedModelFromData,
 } from "../lib/refusal.mjs";
-
-/**
- * The stop of the newest attempt that no later run segment follows, or null (ADR 0405). A
- * transcript with fewer or more segments than `attempts` holds none, because a later attempt
- * started.
- * @param {unknown} data the parsed transcript
- * @param {number} attempts the attempts of the loop
- */
-export function pendingStopFromData(data, attempts) {
-  const stop = mainWorkTreeStopEvent(data);
-  if (stop === null) return null;
-  return stepsUsedFromData(data).segments === attempts ? stop : null;
-}
 
 /**
  * Reads the abort that ended a run: the orchestrator `abort` action, or the runtime main work tree

@@ -9,7 +9,7 @@ accepted
 This ADR partially supersedes [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md). Three parts are replaced, and every other part stays in force:
 
 - Decision 1's definition of an aborted attempt. A runtime stop counts too, whatever exit followed its record.
-- Decision 3's `failed` result for an interrupted loop with a pending stop.
+- Decision 3's `failed` result for a pending runtime stop, except after an exit 1 that the supervisor settles.
 - Decision 7. The headless prompt holds no stop rule, and the interactive parent keeps its own. Its rule to leave the change to the user stays.
 
 ## Date
@@ -25,12 +25,15 @@ A batch loop stopped for a main work tree change only when the orchestrator mode
 1. **The runtime stops.** A worker turn whose result carries a non-empty `mainWorkTreeChanged` ends the run on exit 1. No orchestrator turn, child turn, or finish follows. The result status does not matter. A canceled or fatal worker turn is outside this stop, because no worker envelope reaches the orchestrator.
 2. **Cover every headless run.** The rule needs no flag, and covers a run in a batch or outside one. The interactive parent keeps its own rule.
 3. **One record holds the stop.** The worker `result` event carries `mainWorkTreeStop: true`. That event is the only evidence, so no exit between two writes can lose the stop.
-4. **A stop is pending until a later run segment.** The batch also treats a stop as answered when the loop started a later attempt. It resolves a pending stop before the budget check, the reconciliation, and any new attempt. This covers exit 1, an interrupt, and a lost process.
-5. **The owner decides.** A pending stop takes the `main-work-tree-changed` decision of ADR 0246. After the answer, the rules of a `needs-owner` loop apply.
-6. **The gate keeps its strength.** An uninterrupted attempt with a refused gate keeps `failed` with reason `aborted`. An interrupted loop with a refused gate stays `interrupted`, and the batch reads `paused`. It starts no attempt and prints the reason and the changed paths.
-7. **Final-attempt readers count the stop.** The refusal, no-route, and rate-limit readers treat a runtime stop as the abort. This covers their rules in ADRs 0282, 0380, and 0381.
-8. **A continuation is the answer of the user.** It prints one warning that names the paths. The first orchestrator turn receives the result prompt of the stopped worker turn. That result stays due until an orchestrator action follows it.
-9. **Keep the report-only fields.** `mainWorkTreeFastForward` and `mainWorkTreeChangedInTurn` do not stop a run.
+4. **A stop is pending until a later attempt.** One gate checks it before a route settles, reconciles, or starts an attempt. This covers exit 1, an interrupt, a lost process, and a queued task replacement.
+5. **The attempt count binds the answer.** A later attempt that wrote no run segment leaves the loop `needs-owner` with reason `unverified-steps`. No new field records the answer.
+6. **The gate fails closed.** An unreadable transcript of an earlier attempt takes the same reason. A transcript read that fails is retried once, except for a missing file or a permission or path error. The retry belongs to one read, so the read counts of ADRs 0115, 0251, and 0253 count no retry.
+7. **The owner decides.** A pending stop takes the `main-work-tree-changed` decision of ADR 0246. After the answer, the rules of a `needs-owner` loop apply.
+8. **The work tree gate keeps its strength.** An exit 1 that the supervisor settles keeps `failed` with reason `aborted` after a refusal. Every other route keeps `interrupted`, and the batch reads `paused`. No attempt starts, and the output names the changed paths.
+9. **Final-attempt readers count the stop.** The refusal, no-route, and rate-limit readers treat a runtime stop as the abort. This covers their rules in ADRs 0282, 0380, and 0381.
+10. **A continuation is the answer of the user.** It prints one warning that names the paths. The first orchestrator turn receives the result of the stopped worker turn, and a refusal in it directs no abort.
+11. **The result stays due until an orchestrator action follows it.** Another `--transcript` file takes a copy. A repair turn in another conversation takes it again. A batch holds a loop whose resumed turn failed.
+12. **Keep the report-only fields.** `mainWorkTreeFastForward` and `mainWorkTreeChangedInTurn` do not stop a run.
 
 ## Consequences
 
@@ -40,6 +43,15 @@ A batch loop stopped for a main work tree change only when the orchestrator mode
 - A transcript from an earlier version holds no mark, so it keeps its present result.
 - A canceled or fatal worker turn keeps its earlier result, including the recovery of uncommitted work after an interrupt.
 - A held loop needs a clean and pushed work tree before `batch resume` offers the decision.
+
+## Limits
+
+The guarantee covers one fault on a route: a process exit, a failed transcript read, or a failed orchestrator turn.
+
+- Two faults in a row can leave a loop `needs-owner` with reason `unverified-steps`, which offers `abandon` or `skip`.
+- A process exit after the attempt count and before the first transcript write also takes that reason.
+- A read that fails with a permission or path error is not retried, and it takes the same reason.
+- A merged pull request or a spent step budget can end an answered loop with no delivery.
 
 ## Alternatives
 
@@ -62,10 +74,12 @@ Andro Marces
 - Code:
   - Stop and record: `runLoop` in `src/runtime.mjs`
   - Stop reader: `mainWorkTreeStopEvent` in `src/lib/refusal.mjs`
-  - Pending stop: `pendingStopFromData` in `src/batch/steps.mjs`
-  - Held loop and decision: `finishChild` and `continueLoop` in `src/batch/supervisor.mjs`
-  - Pending stop at launch: `runLaunch` in `src/batch/launch.mjs`
-  - Continuation delivery: `stoppedTurnFromTranscript` in `src/lib/continuation.mjs`
+  - Gate, held loop, and decision: `mainWorkTreeStopGate` in `src/batch/supervisor.mjs`
+  - Gate at launch: `runLaunch` in `src/batch/launch.mjs`
+  - Read retry: `readWithOneRetry` in `src/lib/atomic-write.mjs`
+  - Continuation delivery: `stoppedTurnFromTranscript` and `stoppedTurnEvents` in `src/lib/continuation.mjs`
+  - Repair delivery: `decide` in `src/orchestrator.mjs`
+  - Resumed refusal text: `resultPrompt` in `src/prompts/orchestrator.mjs`
 - Docs: `docs/reference/usage.md` and `docs/reference/batch.md`
 - Tests: `tests/runtime.test.mjs`, `tests/cli.continue-from.test.mjs`, and `tests/batch/supervisor.recovery.test.mjs`
 - [ADR Index](README.md)

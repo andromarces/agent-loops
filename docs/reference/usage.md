@@ -93,7 +93,7 @@ The headless `--mode` is off by default, so a run without the flag keeps the cur
 
 A worker turn whose result carries `mainWorkTreeChanged` ends a headless run on exit 1. The change was observed during that turn, and another actor can cause it. The orchestrator takes no further turn, and no child runs ([ADR 0405](https://github.com/andromarces/agent-loops/blob/main/adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md)). The error names the paths. A fast-forward, `mainWorkTreeChangedInTurn`, and a canceled or fatal worker turn cause no such stop.
 
-Check the change, then continue the run with `--continue-from`. The continuation prints one warning that names the paths. Its first orchestrator turn receives the result of the stopped worker turn. A later continuation gives that result again until an orchestrator action follows it.
+Check the change, then continue the run with `--continue-from`. The continuation prints one warning that names the paths. Its first orchestrator turn receives the result of the stopped worker turn. A later continuation gives that result again until an orchestrator action follows it, also with another `--transcript` file. On that turn, a refusal in the result directs no abort.
 
 The headless gate follows turn order only; an edit made outside the loop after a reviewer accept is not detected. `agent-loop --require-ci <pr>` applies the same PR gate headlessly, so the runtime resolves the PR head there too (#293). A headless gate refusal is satisfied by a reviewer turn, and the run ends on exit 1 when a finish is refused again with no child turn in between, so budget `--max-steps` for a required check that is still pending.
 
@@ -141,7 +141,7 @@ Before init, the interactive parent tells the operator that the reviewer turn ke
 - A worker or reviewer turn can carry `"shellDenied": true` in the headless result prompt when the stream holds a refused shell call or when the turn text holds the denial text, which is a fallback (ADR 0303).
 - A worker result whose turn ended with `refusedModel` carries that field in the headless result prompt. It adds one line: do not send the turn again, and abort with the model refusal in the reason.
 - A worker result with `transient: "no-route"` and no `mainWorkTreeChanged` adds one line. It says to send the same turn again at most two times. It then says to abort and name the no-route failure in the reason.
-- A worker or reviewer result with `quotaExhausted` and no `mainWorkTreeChanged` adds one line: do not send the turn again, and abort with the quota stop in the reason.
+- A worker or reviewer result with `quotaExhausted` and no `mainWorkTreeChanged` says: do not send the turn again, abort with the quota stop in the reason.
 - A worker result with any `transient` value, `workTree.clean: false`, and no `mainWorkTreeChanged` adds one line. It says to tell the worker, on the retry, to read `git status` and `git diff` first. The worker then keeps and finishes the uncommitted edits.
 - `testRun` also appears in the headless result prompt beside the reviewer response, and a reviewer turn that ends in an error carries it in the transcript.
 

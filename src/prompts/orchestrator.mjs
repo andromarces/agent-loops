@@ -317,8 +317,22 @@ function reportCopiedTaskLabelsRule(mode) {
 
 const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
 
+// A result of an earlier run states its refusal as past evidence, so it directs no abort.
+function refusalRules(result, resumedWorkerModel) {
+  const refused = carriesField(result.refusal);
+  const refusedModel = result.role === "worker" && carriesField(result.refusedModel);
+  if (resumedWorkerModel !== null) {
+    return refused || refusedModel
+      ? [
+          `- The refusal in this result is past evidence. This continuation uses this worker model: ${resumedWorkerModel}.`,
+        ]
+      : [];
+  }
+  return [...(refused ? [REFUSAL_RULE] : []), ...(refusedModel ? [MODEL_REFUSAL_RULE] : [])];
+}
+
 // The field rules of one result prompt, grouped by the result fields they handle.
-function resultFieldRules(result, mode) {
+function resultFieldRules(result, mode, resumedWorkerModel) {
   const rules = [];
   if (carriesField(result.localSourceChangedInTurn)) rules.push(localSourceRule(mode));
   if (carriesField(result.sharedGitChanged)) rules.push(SHARED_GIT_RULE);
@@ -332,8 +346,7 @@ function resultFieldRules(result, mode) {
   if (carriesField(result.testRun)) rules.push(testRunRule(mode));
   if (carriesField(result.reportOutsideBlockLabels)) rules.push(reportOutsideBlockLabelsRule(mode));
   if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
-  if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
-  if (result.role === "worker" && carriesField(result.refusedModel)) rules.push(MODEL_REFUSAL_RULE);
+  rules.push(...refusalRules(result, resumedWorkerModel));
   if (
     result.role === "worker" &&
     result.transient === "no-route" &&
@@ -1087,11 +1100,13 @@ export function resultPrompt({
   workerModelSwitched = false,
   taskIssueChanged = null,
   excerpts = {},
+  // The worker model of the run that delivers a result of an earlier run (ADR 0405), else null.
+  resumedWorkerModel = null,
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
     undeclaredPr ?? (typeof result.undeclaredPr === "number" ? result.undeclaredPr : null);
-  const fieldRules = resultFieldRules(result, mode);
+  const fieldRules = resultFieldRules(result, mode, resumedWorkerModel);
   if (workerModelSwitched) fieldRules.push(WORKER_MODEL_SWITCH_RULE);
   const hasReport = result.status === "ok" && "report" in result;
   const hasRaw = result.status === "ok" && (!result.report || result.reportOutsideBlockException);

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
+import { readWithOneRetry } from "./atomic-write.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
 import {
   latestWorkerNoRouteFromData,
@@ -35,7 +36,7 @@ import { readSessionRecord } from "./session-record.mjs";
 export async function readContinuation(path) {
   let bytes;
   try {
-    bytes = await readFile(path);
+    bytes = await readWithOneRetry(() => readFile(path));
   } catch (err) {
     throw new Error(`--continue-from cannot read ${path}: ${readableErrorText(err)}`);
   }
@@ -188,6 +189,25 @@ export function stoppedTurnFromTranscript(transcript) {
     declaredPr: recorded("pr-declared"),
     undeclaredPr: recorded("pr-undeclared"),
   };
+}
+
+/**
+ * The events that carry an undelivered stopped result into another transcript, ending at the
+ * boundary of the earlier run, so the stop reads as answered and the result as due (ADR 0405).
+ * @param {{ events?: object[] }} transcript
+ * @returns {object[]}
+ */
+export function stoppedTurnEvents(transcript) {
+  const event = mainWorkTreeStopEvent(transcript, "action");
+  if (event === null) return [];
+  const after = transcript.events.slice(transcript.events.indexOf(event) + 1);
+  const events = [
+    event,
+    ...after.filter((entry) => ["pr-declared", "pr-undeclared"].includes(entry?.type)),
+  ];
+  const carried = [];
+  carryEarlierEvents(carried, { ...transcript, events });
+  return carried;
 }
 
 /**

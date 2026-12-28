@@ -2150,7 +2150,14 @@ test("a continuation restores the compaction marks of all roles", async () => {
 });
 
 /** One headless run on `transcriptPath`, whose worker turns report the changes of `turns`. */
-async function runMainTreeChange({ repo, transcriptPath, turns, replies, resume = true }) {
+async function runMainTreeChange({
+  repo,
+  transcriptPath,
+  turns,
+  replies,
+  resume = true,
+  from = transcriptPath,
+}) {
   const seen = { codex: [], claude: [], agy: [] };
   mainTree.turns = turns;
   const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2164,7 +2171,7 @@ async function runMainTreeChange({ repo, transcriptPath, turns, replies, resume 
         "3",
         "--transcript",
         transcriptPath,
-        ...(resume ? ["--continue-from", transcriptPath] : []),
+        ...(resume ? ["--continue-from", from] : []),
       ],
       sessionAgents(replies, seen),
     );
@@ -2250,6 +2257,26 @@ test("a failed resumed turn keeps the stopped result for the next continuation",
 
     const next = await run([], [FINISH]);
     expect(next.seen.codex[0].prompt).toContain(RESULT_LEAD);
+    expect(next.exitCode).toBe(0);
+  });
+});
+
+// Requirement: a continuation that records to another transcript carries the undelivered stopped
+// result, and records it as answered (issue #2761).
+// Usefulness: not redundant, because only a new transcript holds no earlier event.
+test("a continuation to another transcript carries the stopped result", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const run = (path, turns, replies, resume, from) =>
+      runMainTreeChange({ repo, transcriptPath: path, turns, replies, resume, from });
+    await run(transcriptPath, [{ changed: ["a.txt"] }], [WORK_ACTION], false);
+    const other = `${transcriptPath}.other.json`;
+
+    const failed = await run(other, [], ["not an action", "not an action"], true, transcriptPath);
+    expect(failed.exitCode).toBe(1);
+    expect(transcriptAbortFromData(failed.data, 1)).toBeNull();
+
+    const next = await run(other, [], [FINISH], true, other);
+    expect(next.seen.codex[0].prompt).toContain('"mainWorkTreeChanged":["a.txt"]');
     expect(next.exitCode).toBe(0);
   });
 });

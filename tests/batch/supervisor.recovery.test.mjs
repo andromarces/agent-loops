@@ -9366,8 +9366,159 @@ test("a crash of the resumed attempt before its first write leaves the old stop 
     await batch.run(stoppedChild(), false);
     await batch.answer("resume");
     await batch.run({ spawn: async () => lost });
-    expect(await batch.loop()).toMatchObject({ attempts: 2 });
-    expect((await batch.loop()).status).not.toBe("needs-owner");
+    expect(await batch.loop()).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+      attempts: 2,
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a supervisor that ends after the answered attempt is counted records no new abort.
+// Usefulness: not redundant, because here no settlement runs before the resume reads the record.
+test("a resume after a lost supervisor keeps the old stop answered", async () => {
+  const batch = await stopBatch();
+  try {
+    await batch.run(stoppedChild(), false);
+    await updateLoop(batch.runsRoot, batch.prepared.id, 1, (current) => ({
+      ...current,
+      status: "running",
+      attempts: 2,
+      decision: null,
+    }));
+    const next = childDouble({ steps: 1 });
+    await batch.run(next);
+    expect(next.calls).toHaveLength(0);
+    expect(await batch.loop()).toMatchObject({ status: "needs-owner", reason: "unverified-steps" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+/**
+ * A batch whose stopped loop takes a live task replacement, with a transcript read that fails
+ * `failures` times from the launch of the replacement on.
+ */
+async function replaceWithFailedReads(failures) {
+  let left = 0;
+  const batch = await stopBatch({
+    deps: {
+      afterTaskReplacementQueued: () => {
+        left = failures;
+      },
+      readTranscript: async (file) => {
+        if (left > 0) {
+          left -= 1;
+          throw Object.assign(new Error("synthetic read failure"), { code: "EIO" });
+        }
+        return readFile(file, "utf8");
+      },
+    },
+  });
+  const child = stoppedChild({ hold: true });
+  const run = async () => {
+    const running = batch.run(child, false);
+    await waitForRunningChild(batch.runsRoot, batch.prepared.id, 1);
+    const call = await waitForLaunch(child);
+    await call.written;
+    await requestControl(batch.prepared, batch.runsRoot, replacement());
+    await running;
+  };
+  return { ...batch, child, replace: run };
+}
+
+// Requirement: one failed transcript read never lets a replacement skip the pending stop.
+// Usefulness: not redundant, because only here the read before the launch fails once.
+test.each([
+  ["an open pull request", false],
+  ["a merged pull request", true],
+])("one failed read keeps the pending stop with %s", async (_name, merged) => {
+  const batch = await replaceWithFailedReads(1);
+  try {
+    batch.state.merged = merged;
+    await batch.replace();
+    expect(batch.child.calls).toHaveLength(1);
+    expect(await batch.loop()).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: an unreadable transcript of a previous attempt starts no child and records no
+// success.
+// Usefulness: not redundant, because only here every read before the launch fails.
+test("an unreadable transcript of a stopped attempt starts no replacement", async () => {
+  const batch = await replaceWithFailedReads(Infinity);
+  try {
+    batch.state.merged = true;
+    await batch.replace();
+    expect(batch.child.calls).toHaveLength(1);
+    expect(await batch.loop()).toMatchObject({ status: "needs-owner", reason: "unverified-steps" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a finished stopped attempt whose transcript cannot be read never turns terminal.
+// Usefulness: not redundant, because only here the settlement of the child cannot read its stop.
+test("an unreadable transcript at the finish of a stopped attempt asks the owner", async () => {
+  const batch = await stopBatch({
+    deps: {
+      readTranscript: async () => {
+        throw Object.assign(new Error("synthetic read failure"), { code: "EACCES" });
+      },
+    },
+  });
+  try {
+    await batch.run(stoppedChild(), false);
+    expect(await batch.loop()).toMatchObject({ status: "needs-owner", reason: "unverified-steps" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a queued replacement of an unsettled stop keeps a refused gate recoverable.
+// Usefulness: not redundant, because the replacement clears the interrupted or running status.
+test("a queued replacement of an unsettled stop keeps a dirty tree held", async () => {
+  const batch = await stopBatch();
+  try {
+    await batch.run(stoppedChild(), false);
+    await updateLoop(batch.runsRoot, batch.prepared.id, 1, (current) => ({
+      ...current,
+      status: "running",
+      decision: null,
+    }));
+    batch.state.ready = false;
+    await requestControl(batch.prepared, batch.runsRoot, replacement());
+    const next = childDouble({ steps: 1 });
+    await batch.run(next);
+    await batch.run(next);
+    expect(next.calls).toHaveLength(0);
+    expect(await batch.loop()).toMatchObject({ status: "interrupted" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a resumed turn that fails before an orchestrator action keeps the stopped result
+// due, so the loop stays resumable.
+// Usefulness: not redundant, because this attempt answered the stop and still has to deliver it.
+test("a failed delivery of the stopped result stays resumable", async () => {
+  const batch = await stopBatch();
+  try {
+    await batch.run(stoppedChild(), false);
+    await batch.answer("resume");
+    await batch.run(childDouble({ exitCode: 1, error: "quota" }));
+    expect(await batch.loop()).toMatchObject({ status: "interrupted", attempts: 2 });
+    const next = childDouble({ steps: 1 });
+    await batch.run(next);
+    expect(next.calls).toHaveLength(1);
+    expect((await batch.loop()).status).toBe("succeeded");
   } finally {
     await cleanupRepo();
   }
@@ -9480,6 +9631,14 @@ test.each([
     {
       workerRateLimitedResetAt: "2999-01-01T00:00:00Z",
       rateLimitMainWorkTreeChanged: [".mcp.json"],
+    },
+  ],
+  [
+    "refusal of an interrupted run",
+    {
+      exitCode: 130,
+      workerRefusalModel: "p/m1",
+      refusalMainWorkTreeChanged: [".mcp.json"],
     },
   ],
 ])("a runtime main work tree stop keeps the worker %s evidence", async (_name, evidence) => {
