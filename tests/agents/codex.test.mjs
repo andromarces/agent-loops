@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultAgents } from "../../src/agents/index.mjs";
 import { runCodex } from "../../src/agents/codex.mjs";
@@ -1067,6 +1067,29 @@ test("codex logs one warning when the rollout path is not a readable file", asyn
     warn.mockRestore();
   }
 });
+
+// Usefulness: verifies #2720: a found rollout file whose read fails leaves the compaction check
+// unproven, apart from the missing-file path. Windows and root ignore the file mode.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "codex marks the compaction check unknown when the rollout read fails",
+  async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const id = "th-denied";
+      const path = rolloutFile(id);
+      vi.mocked(exec).mockImplementationOnce(async () => {
+        await writeRollout(path, [{ type: "session_meta" }]);
+        await chmod(path, 0o000);
+        return { stdout: OK_EVENTS_AT(id), stderr: "" };
+      });
+      const state = { kind: "codex", sessionId: null, model: null, effort: null };
+      await runCodex(state, "p", { cwd: "/dir" });
+      expect(state.compactionUnknown).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
 
 // Usefulness: a malformed rollout line is skipped and a later compacted line still counts.
 test("codex skips a malformed rollout line and still detects compaction", async () => {
