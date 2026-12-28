@@ -68,6 +68,7 @@ Andro Marces
 ## Links
 
 - [Issue #2720: Send each headless orchestrator rule once per conversation](https://github.com/andromarces/agent-loops/issues/2720)
+- [Pull request #2778: Send each headless orchestrator rule once per conversation](https://github.com/andromarces/agent-loops/pull/2778)
 - [ADR 0383: Refresh the rules and init task after a CLI compacts a role conversation](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md)
 - [Implementation: delivery record](../src/lib/orchestrator-delivery.mjs)
 - [Implementation: runtime](../src/runtime.mjs)
