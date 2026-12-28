@@ -15,7 +15,6 @@ import { dirname, join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { runChild } from "../src/child-turn.mjs";
-import { removeReviewerScratch } from "../src/lib/reviewer-scratch.mjs";
 import {
   removeReviewedRecord,
   reviewedRecordPath,
@@ -24,11 +23,6 @@ import {
 import { createBarrierTest } from "./barrier-helpers.mjs";
 import { removePath, symlinkOrSkip } from "./fs-helpers.mjs";
 import { createTempRepo } from "./git-helpers.mjs";
-
-vi.mock("../src/lib/reviewer-scratch.mjs", async (importOriginal) => {
-  const real = await importOriginal();
-  return { ...real, removeReviewerScratch: vi.fn(real.removeReviewerScratch) };
-});
 
 vi.mock("../src/lib/session-record.mjs", async (importOriginal) => {
   const real = await importOriginal();
@@ -333,6 +327,8 @@ test("a record that can be neither removed nor emptied warns once and keeps the 
   expect((await reviewer.turn()).result.status).toBe("ok");
 
   expect(lines.filter((line) => line.includes("reviewed record"))).toHaveLength(1);
+  // The record stays, and the role names it no more.
+  expect(reviewer.role.reviewedMark).toBeUndefined();
 });
 
 // Usefulness: requirement #2722 record links: no read, write, or emptying follows a symbolic link at the record path.
@@ -459,12 +455,12 @@ test("a turn that was killed after a stage does not state that no file changed",
   expect(reviewer.prompts.at(-1)).toContain('- "a.txt"');
 });
 
-// Makes the next record write cancel the turn, after it ran `write`.
-function cancelAtWrite(write = realRecords.writeReviewedRecord) {
+// Makes the next record write cancel the turn, after the write ran.
+function cancelAtWrite() {
   const controller = new AbortController();
   vi.mocked(writeReviewedRecord).mockImplementationOnce(async (...args) => {
     controller.abort();
-    await write(...args);
+    await realRecords.writeReviewedRecord(...args);
   });
   return controller.signal;
 }
@@ -485,48 +481,6 @@ test("a cancel during the record save cancels the turn", async () => {
   expect(reviewer.role.reviewedMark).toBeUndefined();
 });
 
-// Usefulness: requirement #2722 null report: a cancel during the marker write leaves no usable baseline.
-test.each([
-  ["a written marker", undefined],
-  [
-    "a failed marker write",
-    async () => {
-      throw new Error("denied");
-    },
-  ],
-])("a cancel at %s keeps the mark of the null report", async (_name, marker) => {
-  const repo = await committedRepo();
-  const reviewer = reviewerOn(repo);
-  await reviewer.turn();
-  const signal = cancelAtWrite(marker);
-  errorLines();
-  reviewer.next = () => "no record";
-
-  await expect(reviewer.turn({ signal })).rejects.toMatchObject(canceled);
-
-  expect(reviewer.role.reviewedMark).toEqual({ sessionId: "sess-1", nullReport: true });
-  expect(await listedAfter(reviewer)).toContain(PRESENT);
-  expect(await listedAfter(reviewer)).toContain(PRESENT);
-});
-
-// Usefulness: requirement #2722 incomplete review: a canceled report-only turn leaves the null-report mark in place.
-test("a canceled report-only turn keeps the mark of the null report", async () => {
-  const repo = await committedRepo();
-  const reviewer = reviewerOn(repo);
-  await reviewer.turn();
-  reviewer.next = () => "no record";
-  await reviewer.turn();
-  const controller = new AbortController();
-  // The scratch removal runs after the adapter returned and before the record step.
-  vi.mocked(removeReviewerScratch).mockImplementationOnce(async () => controller.abort());
-
-  await expect(reviewer.turn({ signal: controller.signal })).rejects.toMatchObject({
-    isCanceled: true,
-  });
-
-  expect(reviewer.role.reviewedMark).toEqual({ sessionId: "sess-1", nullReport: true });
-});
-
 // Usefulness: requirement #2722 other versions: a turn that raised the prompt bytes without the record gives no list.
 test("a session that another version advanced uses the present rule", async () => {
   const repo = await committedRepo();
@@ -538,20 +492,18 @@ test("a session that another version advanced uses the present rule", async () =
   expect(await listedAfter(reviewer)).toContain(PRESENT);
 });
 
-// Usefulness: requirement #2722 incomplete review: a null report records nothing, and neither does the turn after it.
+// Usefulness: requirement #2722 incomplete review: a null report leaves no record, and the turn after it records no baseline.
 test("a null report turn and the turn after it record no baseline", async () => {
   const repo = await committedRepo();
   const reviewer = reviewerOn(repo);
   await reviewer.turn();
   reviewer.next = () => "no record";
   expect((await reviewer.turn()).result.report).toBeNull();
-  // The record holds the marker in the place of the baseline.
-  const marker = async () => JSON.parse(await readFile(record(), "utf8"));
-  expect(await marker()).toEqual({ nullReport: true });
+  expect(held()).toBe(false);
 
   expect(await listedAfter(reviewer)).toContain(PRESENT);
-  // The turn after it answers the marker, and records no baseline.
-  expect(await marker()).toEqual({ answered: expect.any(String) });
+  // The turn after it records an answer, and no baseline.
+  expect(JSON.parse(await readFile(record(), "utf8"))).toEqual({ answered: expect.any(String) });
   expect(await listedAfter(reviewer)).toContain(PRESENT);
   expect(await listedAfter(reviewer)).toContain(NONE);
 });
@@ -572,11 +524,11 @@ test("a failed record delete or write warns once and keeps the turn", async () =
     lines.filter((line) => line.includes(`reviewed record ${action} failed`)).length;
   expect([failed("delete"), failed("write")]).toEqual([1, 1]);
 
-  // A null report asks for the delete and the marker write, and warns once for each.
+  // A null report asks for the delete only.
   lines.length = 0;
   reviewer.next = () => "no record";
   await reviewer.turn();
-  expect([failed("delete"), failed("write")]).toEqual([1, 1]);
+  expect([failed("delete"), failed("write")]).toEqual([1, 0]);
 });
 
 // Usefulness: requirement #2722 record location: a record directory inside the work tree takes no record, so no turn reads as a mutation.
@@ -611,7 +563,7 @@ const BAD_TURNS = {
 
 // Usefulness: acceptance #2722 fallbacks: each turn that records no baseline gives the present rule next.
 test.each(Object.keys(BAD_TURNS))(
-  "the turn after a %s turn uses the present rule, and the turn after that lists again",
+  "the two turns after a %s turn use the present rule, and the turn after them lists again",
   async (name) => {
     const repo = await committedRepo();
     const reviewer = reviewerOn(repo);
@@ -620,6 +572,7 @@ test.each(Object.keys(BAD_TURNS))(
     await reviewer.turn();
     expect(held()).toBe(false);
 
+    expect(await listedAfter(reviewer)).toContain(PRESENT);
     expect(await listedAfter(reviewer)).toContain(PRESENT);
     expect(await listedAfter(reviewer)).toContain(NONE);
   },
@@ -642,6 +595,8 @@ test("a canceled turn drops the baseline", async () => {
 
   expect(held()).toBe(false);
   expect(await listedAfter(reviewer)).toContain(PRESENT);
+  expect(await listedAfter(reviewer)).toContain(PRESENT);
+  expect(await listedAfter(reviewer)).toContain(NONE);
 });
 
 // Usefulness: acceptance #2722 fallbacks: a state that is not exact records no baseline.
@@ -681,6 +636,8 @@ test("a long list and a missing session send no list", async () => {
   await reviewer.turn();
   for (let i = 0; i < 101; i++) await write(repo, `f${i}`, "1");
   expect(await listedAfter(reviewer)).toContain(PRESENT);
+  // The turn with the long list recorded a baseline.
+  expect(await listedAfter(reviewer)).toContain(NONE);
 
   reviewer.next = throwing({ sessionMissing: true });
   const rerun = await listedAfter(reviewer);

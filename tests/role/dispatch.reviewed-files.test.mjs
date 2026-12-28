@@ -117,14 +117,14 @@ test("a state that another version advanced uses the present rule", async () => 
   expect((await turn()).prompt).toContain(PRESENT);
 });
 
-// Usefulness: requirement #2722 incomplete review: the null report mark reaches the next dispatch process.
-test("the turn after a null report records nothing across dispatches", async () => {
+// Usefulness: requirement #2722 positive proof: after a null report, two dispatches use the present rule, then the list comes back.
+test("the two turns after a null report use the present rule across dispatches", async () => {
   const { repo, turn } = await reviewedRun();
   await turn("no record");
 
   const reportOnly = await turn();
   expect(reportOnly.prompt).toContain(PRESENT);
-  // The answer of the marker.
+  // An answer record, then a baseline.
   expect(reportOnly.recordWrites).toBe(1);
   const next = await turn();
   expect(next.prompt).toContain(PRESENT);
@@ -138,8 +138,9 @@ test("the turn after a null report records nothing across dispatches", async () 
 test("a null report with a failed state save records no baseline in the next dispatch", async () => {
   const { repo, turn } = await reviewedRun();
   await writeFile(join(repo, "a.txt"), "2");
+  // The final save of the turn fails. The other state writes pass.
   vi.mocked(writeState).mockImplementation((file, state) =>
-    state.roles.reviewer.reviewedMark?.nullReport
+    state.lifecycle === "active"
       ? Promise.reject(new Error("denied"))
       : realState.writeState(file, state),
   );

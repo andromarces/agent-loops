@@ -166,7 +166,20 @@ test("a continuation from before a run with no transcript gets no list", async (
   expect([...base.written, ...written]).not.toContain(true);
 });
 
-// Usefulness: requirement #2722 null report: a link that the next one cannot continue from still leaves the marker.
+// Usefulness: requirement #2722 positive proof: the list comes back after a null report, a report-only turn, and a full review.
+test("a chain lists again after a null report, a report-only turn, and a full review", async () => {
+  const { repo, first, link, prompts } = await chain();
+  await writeFile(join(repo, "a.txt"), "2");
+  const replies = ["no record", ACCEPT, ACCEPT];
+  const second = await link("second", first, { turns: 3, reply: () => replies.shift() });
+  const present = expect.stringContaining(PRESENT);
+  expect(prompts.slice(-2)).toEqual([present, present]);
+  await writeFile(join(repo, "b.txt"), "2");
+  await link("third", second);
+  expect(prompts.at(-1)).toContain('Files changed since your last review:\n- "b.txt"\n\n');
+});
+
+// Usefulness: requirement #2722 null report: a link that the next one cannot continue from leaves no proof behind.
 test.each([
   ["a failed transcript save", "lost"],
   ["a run with no transcript", null],
@@ -208,7 +221,7 @@ describe.each([
     });
   });
 
-  // Usefulness: requirement #2722 null report: a report-only turn whose result no one saved leaves a proof behind.
+  // Usefulness: requirement #2722 null report: a report-only turn whose result no one saved gives a retry no baseline.
   test("a retry records no baseline", async () => {
     const { first, link, prompts } = lost;
     // The retry from the older transcript, then the turn after it.
