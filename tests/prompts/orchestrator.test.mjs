@@ -3330,6 +3330,75 @@ test("the orchestrator prompt names no wait when the turn timeout is too short",
   }
 });
 
+const BODY_EDIT_PARENT_MARKER = "A worker that edits the body of a shared issue or pull request";
+const PR_BRANCH_PARENT_MARKER = "For PR work, name the PR branch in the worker prompt";
+const PUSH_RULE_PARENT_MARKER = "The worker prompt carries the named-refspec push rule.";
+
+// Usefulness: issue #2721 omits parent promises a no-shell worker cannot keep and keeps them for a shell worker.
+test("initialPrompt omits the body-edit and push promises for a no-shell worker", () => {
+  for (const mode of ["work-first", "review-first"]) {
+    const shell = initialPrompt({ task: "Implement feature X", maxSteps: 10, mode });
+    expect(shell).toContain(BODY_EDIT_PARENT_MARKER);
+    expect(shell).toContain(PR_BRANCH_PARENT_MARKER);
+    expect(shell).toContain(PUSH_RULE_PARENT_MARKER);
+    const noShell = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      mode,
+      workerNoShell: true,
+    });
+    expect(noShell).not.toContain(BODY_EDIT_PARENT_MARKER);
+    expect(noShell).not.toContain(PR_BRANCH_PARENT_MARKER);
+    expect(noShell).not.toContain(PUSH_RULE_PARENT_MARKER);
+  }
+  expect(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      mode: "review-only",
+      workerNoShell: true,
+    }),
+  ).toBe(initialPrompt({ task: "Implement feature X", maxSteps: 10, mode: "review-only" }));
+  const shellOptions = { task: "Implement feature X", maxSteps: 10, mode: "work-first" };
+  expect(initialPrompt({ ...shellOptions, workerNoShell: false })).toBe(
+    initialPrompt(shellOptions),
+  );
+});
+
+// Usefulness: issue #2721 makes runLoop pass workerNoShell to initialPrompt for both states.
+test("runLoop passes workerNoShell to initialPrompt", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    for (const workerNoShell of [false, true]) {
+      const orch = scripted([JSON.stringify({ action: "abort", reason: "stop" })]);
+      await runLoop({
+        task: "Implement feature X",
+        cwd: repo,
+        maxSteps: 5,
+        workerNoShell,
+        roles: {
+          orchestrator: { kind: "claude", sessionId: null },
+          worker: { kind: "work", sessionId: null },
+          reviewer: { kind: "rev", sessionId: null },
+        },
+        agents: { claude: orch, work: scripted([]), rev: scripted([]) },
+      });
+      const prompt = orch.recorded[0].prompt;
+      if (workerNoShell) {
+        expect(prompt).not.toContain(BODY_EDIT_PARENT_MARKER);
+        expect(prompt).not.toContain(PR_BRANCH_PARENT_MARKER);
+      } else {
+        expect(prompt).toContain(BODY_EDIT_PARENT_MARKER);
+        expect(prompt).toContain(PR_BRANCH_PARENT_MARKER);
+      }
+    }
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
 // Usefulness: verifies the headless prompt omits the rules for a dispatch envelope

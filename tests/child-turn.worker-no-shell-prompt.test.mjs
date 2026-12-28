@@ -72,6 +72,8 @@ test("runChild omits shell rules on a --worker-no-shell first worker turn", asyn
   expect(prompt).not.toContain(BODY_LOCK_MARKER);
   expect(prompt).not.toContain("closingIssuesReferences");
   expect(prompt).toContain("Before an edit that is not append-only of the issue");
+  expect(prompt).toContain("Check that only the target lines differ before the write.");
+  expect(prompt).toContain("Name a durable path outside the private turn directory");
 });
 
 // Usefulness: issue #2721 passes workerNoShell to the preamble-only call after a replacement conversation.

@@ -45,17 +45,17 @@ export const processRule =
 export const secretFileRule =
   "Never read, print, or quote `.env`, `.dev.vars`, or another ignored secret file. Check a configuration value by name and presence only. Keep a content search to tracked files, for example `git grep`, or `rg` without `--no-ignore` and `-u`.";
 
+const OUTPUT_FILE_SENTENCE =
+  "Send long command output to a temporary or scratch file, and print only the lines that you need.";
+const OUTPUT_PRINT_SENTENCE = "Print only the lines that you need from long command output.";
+const OUTPUT_LINE_RANGE_SENTENCE = "Read line ranges, not whole files.";
+
 /**
  * Tool-output rule for every full and resumed worker and reviewer turn (issue #2721). The worker
  * and reviewer forms send long output to a file and print only the needed lines. A read-only
  * reviewer sandbox cannot write a file, so its form carries only the print and line-range parts.
  * A `--worker-no-shell` worker gets only the line-range part.
  */
-const OUTPUT_FILE_SENTENCE =
-  "Send long command output to a temporary or scratch file, and print only the lines that you need.";
-const OUTPUT_PRINT_SENTENCE = "Print only the lines that you need from long command output.";
-const OUTPUT_LINE_RANGE_SENTENCE = "Read line ranges, not whole files.";
-
 export function outputRule({ canWriteFile = true, lineRangeOnly = false } = {}) {
   if (lineRangeOnly) return OUTPUT_LINE_RANGE_SENTENCE;
   return `${canWriteFile ? OUTPUT_FILE_SENTENCE : OUTPUT_PRINT_SENTENCE} ${OUTPUT_LINE_RANGE_SENTENCE}`;

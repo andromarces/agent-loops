@@ -1,6 +1,6 @@
 # Shared tracking artifacts
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you dispatch several runs in one repository, before concurrent runs can edit one issue body, and when a run can create a shared tracking issue or take a sequential identifier such as an ADR number, and put its body-lock rule in each worker prompt.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you dispatch several runs in one repository. Read it before concurrent runs can edit one issue body, create a shared tracking issue, or take a sequential identifier such as an ADR number. Put its body-lock rule in each shell worker prompt.
 
 - Before dispatch, name every shared tracking artifact that a run can create, such
   as the issues that the repository rules treat as one per target.
@@ -11,10 +11,10 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## Concurrent edits of one issue body
 
-- When two workers of concurrent runs can edit the same issue body, tell each worker to run its whole body edit inside one body-lock call for that repository and number.
+- When two workers of concurrent runs edit the same issue body, use this rule. Tell each shell worker to run its whole body edit inside one body-lock call for that repository and number.
 - The command holds the machine-wide exclusive lock of that body while it runs one command, so no other loop on this machine writes the body between the worker's read and its write. Every loop of a batch on this machine takes the same lock.
 - An append-only edit uses the append form of that call: `--append-file <path>`, with `--kind issue|pr`. Write UTF-8 lines, one line per row, with one empty row where a blank line goes, to a file outside the repository. A shell can expand a line in an argument, so the file keeps shell characters unchanged. The append form appends only missing lines that the body does not already hold, writes with `--body-file`, and restores a missing line in the CLI. It reads the body, re-reads it, and verifies every line. A retry adds no duplicate, and no scratch script holds that logic.
-- For any other edit, put the read, edit, compare, write, and re-read in a scratch script outside the repository. Tell the worker to pass the script to the body-lock command form that its worker prompt renders: the Node binary and CLI script of the run, never a bare `agent-loop body-lock`.
+- For any other edit, put the read, edit, compare, write, and re-read in a scratch script outside the repository. Tell the shell worker to use the body-lock form its shell worker prompt renders with the Node binary and CLI script of the run. Pass the script to that form, never a bare `agent-loop body-lock`.
 - Read the body straight to a file with stderr discarded.
 - In bash or sh, read the body inside that command with `gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`.
 - In cmd, read it with `gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`.
@@ -24,11 +24,12 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - On a failed read, write nothing and report it. Read the exit status from `$?` in bash or sh, `%ERRORLEVEL%` in cmd, or `$LASTEXITCODE` in PowerShell.
 - The worker changes only the target lines, then writes the body from that file with `gh issue edit <n> --repo <owner>/<repo> --body-file <file>`.
 - Use `gh pr edit <pr> --repo <owner>/<repo>` in place of `gh issue edit <n> --repo <owner>/<repo>` for a pull request.
-- Before the write, the worker compares the first read with the edited file, line endings included. It runs the `body-diff` command that the worker prompt states. It checks that only the target lines differ before the write.
+- Before the write, the shell worker compares the first read with the edited file, line endings included. It runs the `body-diff` command its prompt states. It checks that only the target lines differ before the write.
 - The worker reads the body again to a second file the same way, and compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell.
 - For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
-- When a worker prompt cannot render the body-lock command for its paths, tell the worker to follow the read-write-read rule with the restore, and state that a concurrent writer can still drop a line. An append-only edit takes the same read-write-read path then.
-- State the limit in each worker prompt: the lock covers only writers on the same machine that take it and removes the race only between them, and a person editing the body or a loop on another host takes no lock and can still overwrite it. Assign the body edit to one run when a loss must not happen.
+- When a shell worker prompt cannot render the body-lock command for its paths, tell the worker to follow the read-write-read rule with the restore. State that a concurrent writer can still drop a line. An append-only edit takes the same read-write-read path then.
+- State the limit in each shell worker prompt. Only writers on the same machine take the lock, and a person editing the body or another host loop takes none. It removes the race only between them. That writer can still overwrite the body. Assign the body edit to one run when a loss must not happen.
+- A `--worker-no-shell` prompt keeps only the target-line check and task-issue protection from this section.
 
 ## Sequential identifiers
 

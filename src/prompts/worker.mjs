@@ -71,6 +71,8 @@ const bodyEditRule =
 // The fallback uses stock byte tools: the POSIX `diff | cat -v` form shows `^M`. The Windows
 // `fc.exe /b` form prints byte rows for aligned mismatches, and only a longer-file message
 // for a length-only difference (issue #2099, ADR 0260).
+export const BODY_DIFF_CHECK = "Check that only the target lines differ before the write.";
+
 const bodyDiffRule = (options) => {
   const forms = bodyDiffCommandForms(options);
   const lead =
@@ -79,14 +81,13 @@ const bodyDiffRule = (options) => {
     "The command prints the changed lines as `-` and `+` JSON-quoted lines with `\\r` visible and exits 0 only when the files are equal.";
   const fallback =
     "This run cannot render `body-diff` for its paths. In sh or Git Bash, run `cmp <first file> <edited file>` and `diff <first file> <edited file> | cat -v` to show `^M` carriage returns. In cmd or PowerShell, run `fc.exe /b <first file> <edited file>`, and both byte tools exit nonzero on any byte difference.";
-  const check = "Check that only the target lines differ before the write.";
   if (forms === null) {
-    return lead + " " + fallback + " " + check;
+    return lead + " " + fallback + " " + BODY_DIFF_CHECK;
   }
   const commands = forms
     .map(({ shell, command }) => "Run the `body-diff` command as " + shell + ": " + command + ".")
     .join(" ");
-  return lead + " " + commands + " " + behavior + " " + check;
+  return lead + " " + commands + " " + behavior + " " + BODY_DIFF_CHECK;
 };
 
 // A closing keyword inside a code span records no link, so the body must be read back.
@@ -116,7 +117,7 @@ const taskIssueProtectionRule =
   "Before an edit that is not append-only of the issue that the task addresses, read the issue again and compare it with the issue text that you worked from. When lines that your edit does not own differ, write nothing and report the difference in `blockers`.";
 
 const bodyEditRules = (options, workerNoShell = false) => {
-  if (workerNoShell) return [taskIssueProtectionRule];
+  if (workerNoShell) return [BODY_DIFF_CHECK, taskIssueProtectionRule];
   const platform = options?.platform ?? process.platform;
   return [
     bodyLockRule(options),
@@ -232,7 +233,6 @@ const resumedReportLead = () => {
  * short whole-change rule for the PR body and title. A `workerNoShell` run omits every shell rule
  * and keeps the file, content, and report rules.
  */
-
 export function workerPrompt(
   prompt,
   firstTurn = false,
@@ -328,9 +328,9 @@ ${reportRules}`);
       : [
           `- ${tmpdirRule({ platform })}`,
           `- ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}`,
-          `- ${turnArtifactRule}`,
-          `- ${processRule}`,
         ]),
+    `- ${turnArtifactRule}`,
+    ...(workerNoShell ? [] : [`- ${processRule}`]),
     `- ${secretFileRule}`,
     ...(workerNoShell ? [] : [`- ${privateRepoFileRule}`]),
     "- If a late event arrives after the report record, end again with the report record for the whole turn. The parent reads only your last message.",

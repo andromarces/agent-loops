@@ -69,6 +69,42 @@ test("runChild omits the reviewer tracking gate when the init task names no issu
   }
 });
 
+// Usefulness: issue #2721 keeps the tracking gate for a title task on the resumed reviewer turn.
+test("runChild keeps the tracking gate for a Verification checklist title on a resumed turn", async () => {
+  const agent = scripted([REVIEW_ACCEPT, REVIEW_ACCEPT]);
+  const role = { kind: "fake", sessionId: null };
+  for (let turn = 0; turn < 2; turn++) {
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "reviewer",
+      prompt: "review it",
+      cwd: repo,
+      task: "Verification checklist: Windows",
+    });
+    expect(result.status).toBe("ok");
+    expect(agent.recorded[turn].prompt, String(turn)).toContain(TRACKING_MARKER);
+  }
+});
+
+// Usefulness: issue #2721 omits the tracking gate for a free-text task that names no issue.
+test("runChild omits the tracking gate for a task with issue-free text", async () => {
+  const agent = scripted([REVIEW_ACCEPT, REVIEW_ACCEPT]);
+  const role = { kind: "fake", sessionId: null };
+  for (let turn = 0; turn < 2; turn++) {
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "reviewer",
+      prompt: "review it",
+      cwd: repo,
+      task: "fix the issue with login",
+    });
+    expect(result.status).toBe("ok");
+    expect(agent.recorded[turn].prompt, String(turn)).not.toContain(TRACKING_MARKER);
+  }
+});
+
 // Usefulness: issue #2721 passes the init task issue test to the task-only reviewer turn after replacement.
 test("runChild keeps the tracking gate on the task-only reviewer turn after replacement", async () => {
   const calls = [];

@@ -409,6 +409,7 @@ export async function runLoop(options) {
       compareHead,
       reviewerSandbox: sandboxMode,
       mode,
+      workerNoShell,
       continued,
       startRead: readAtStart,
       gateRestored: restoredGate !== null,

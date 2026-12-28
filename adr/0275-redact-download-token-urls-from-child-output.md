@@ -6,6 +6,8 @@ partially-superseded
 
 Partially superseded by [ADR 0377: Mask token values when a secret hides a URL host](0377-mask-token-values-when-a-secret-hides-a-url-host.md). The replaced part is the decision 2 sentence on `redactEnvSecrets` scope and results. The matching reason in alternative 1 is also replaced. Every other part stays in force.
 
+Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 3's rule that `privateRepoFileRule` renders in the full worker prompt. A `--worker-no-shell` worker prompt omits it because the rule directs `git` or `gh`. Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md). The replaced part is the decision 6 sentence that states the exact-value redaction detects no other secret: a token query parameter value in a `raw.githubusercontent.com` URL is now also redacted at the output boundaries named below. The exact-value rule of decision 6 and every other decision remain in force.

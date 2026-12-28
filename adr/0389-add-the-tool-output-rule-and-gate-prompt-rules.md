@@ -15,14 +15,22 @@ This ADR partially supersedes the ADRs below, each for the named part only.
 - [ADR 0040](0040-run-the-test-command-in-a-test-slot.md): decision 6's rule that every worker preamble states the test slot rule. A `--worker-no-shell` worker preamble omits it.
 - [ADR 0044](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md): decision 4's rule that each worker turn states the test slot rule. A `--worker-no-shell` worker turn omits it.
 - [ADR 0096](0096-wait-for-a-held-slot-in-a-bounded-red-run-and-report-a-miss.md): decision 5's rule that `redRunRule` renders in the first-turn worker preamble. A `--worker-no-shell` worker preamble omits it.
+- [ADR 0099](0099-let-a-targeted-run-include-tests-that-read-a-changed-non-module-file-by-path.md): decision 3's rule that every worker and reviewer prompt carries the targeted-run bound. A `--worker-no-shell` worker prompt omits it.
+- [ADR 0108](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md): decision 4's rule that the literal-temporary-path prompt restriction stays. A `--worker-no-shell` worker prompt omits that restriction.
+- [ADR 0138](0138-run-one-test-command-at-a-time-in-the-child-test-run-rule.md): decision 5's rule that both prompt paths render `testSlotRule`. A `--worker-no-shell` worker prompt omits it.
 - [ADR 0166](0166-restate-the-full-suite-rule-beside-the-worker-task-text.md): decision 1's rule that the first worker turn places the full-suite line before `Instructions:`. A `--worker-no-shell` worker turn omits it.
-- [ADR 0173](0173-forbid-a-probe-copy-from-linking-a-work-tree-directory.md): decision 6's pnpm dependency-check clause and acceptance check 6. All five CLIs passed the variable to their shell tool, so the clause is deleted.
+- [ADR 0173](0173-forbid-a-probe-copy-from-linking-a-work-tree-directory.md): decisions 1 to 6's worker probe-copy rules and acceptance checks 1 to 6. A `--worker-no-shell` worker prompt omits the probe-copy rule. All five CLIs passed the pnpm variable, so decision 6's pnpm clause is deleted too.
+- [ADR 0174](0174-forbid-a-reviewer-probe-copy-from-linking-into-the-work-tree.md): decisions 5 and 6's worker probe-copy form and install ban. A `--worker-no-shell` worker prompt omits them.
 - [ADR 0197](0197-gate-a-not-verified-live-check-on-the-task-tracking-issue.md): decision 1's rule that every reviewer turn carries the tracking gate, and alternative 4. The gate renders only when the init task names an issue.
 - [ADR 0223](0223-restate-the-targeted-run-rule-beside-the-worker-task-text.md): decision 1's rule that the first worker turn places the targeted-run line beside the task text. A `--worker-no-shell` worker turn omits it.
+- [ADR 0227](0227-skip-the-parent-dependency-install-for-an-out-of-tree-task.md): decision 4's rule that the `node_modules` link ban and the install ban stay in force. A `--worker-no-shell` worker prompt omits `ownNodeModulesRule`.
+- [ADR 0238](0238-add-an-append-mode-to-body-lock.md): decision 7's worker-prompt placement of the append form and body-edit rules. A `--worker-no-shell` worker prompt omits the append form and the lock, read, write, edit, and diff rules.
 - [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md): decision 2's statement that the denial never reaches the prompt. A `--worker-no-shell` worker prompt now omits every shell rule.
 - [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md): decisions 2 and 3's delta content rules. A resumed delta carries the output rule and the gated fields that this ADR names.
-- [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md): decision 4's last sentence that the named rules render as before. The hook-output text changes and the closing-issues rule is gated.
-- [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md): decision 2's carrying resumed delta and decision 6's no-other-prompt-byte rule. The carrying delta also carries the closing-issues rule, and the output rule changes other prompt bytes.
+- [ADR 0257](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md): decision 4's point to the worker prompt for body edits. It also covers the consequences that worker shell commands and the refspec push stay in the worker prompt alone. A `--worker-no-shell` run omits the body-edit block and push clause.
+- [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md): decision 4's last sentence that the named rules render as before. The hook-output text changes and the closing-issues rule is gated. A `--worker-no-shell` worker omits the lock, read, write, `gh issue edit`, and diff rules; `taskIssueProtectionRule` and the diff check sentence stay.
+- [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md): decision 2's carrying resumed delta and decision 6's no-other-prompt-byte rule. The carrying delta also carries the closing-issues rule, and the output rule changes other prompt bytes. A `--worker-no-shell` carrying delta keeps only `taskIssueProtectionRule` and the diff check sentence.
+- [ADR 0275](0275-redact-download-token-urls-from-child-output.md): decision 3's rule that `privateRepoFileRule` renders in the full worker prompt. A `--worker-no-shell` worker prompt omits it because the rule directs `git` or `gh`.
 - [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md): decision 2's rule that a resumed delta with the gate closed is byte-identical to the earlier delta. The shared output rule renders on every resumed worker turn.
 - [ADR 0307](0307-state-the-worker-turn-time-limit.md): decision 3's description of the resumed delta content. The delta also carries the shared output rule and the other gated rules.
 
@@ -47,17 +55,46 @@ The pnpm dependency-check text stays although the runtime sets that variable for
 1. **One shared output rule.** `outputRule` in `src/prompts/rules.mjs` renders on full and resumed turns of both roles. The worker and reviewer form sends long command output to a temporary or scratch file. It prints only needed lines and reads line ranges.
 2. **Read-only and no-shell forms.** A reviewer in the `read-only` sandbox gets a form with no file write. A `--worker-no-shell` worker gets the line-range sentence only. `auditReviewerPrompt` stays unchanged.
 3. **Hook output to a file.** `hookOutputRule` writes the `git commit` or `git push` output into a file. It then prints the exit code and the failing and summary lines. It bars a pipe that hides the exit code and keeps the `Checks` report.
-4. **No-shell prompt bound.** `runChild` passes `workerNoShell` to `workerPrompt` in both calls. A no-shell prompt omits rules whose action runs a command or process or reads an environment variable. The prompt keeps rules that limit edits, content, and the report.
-5. **No-shell omissions.** Omitted are the test slot, red run, hook slot, long suite, CI wait, and local browser rules. Other omitted rules are own `node_modules`, probe copy, PR-branch push, named push, hook output, commit message, and staging. The rest of the omitted rules are `git status --porcelain`, closing issues, program target, and process. They also include temporary path and removal, turn artifact, private-repository read, targeted run, and full suite.
-6. **No-shell body-edit rules.** The lock, read, write, `gh issue edit`, and diff rules are omitted. `taskIssueProtectionRule` stays when the body-edit gate is open. A resumed no-shell turn also omits the `TMPDIR` rule.
+4. **No-shell prompt bound.** `runChild` passes `workerNoShell` to `workerPrompt` in both calls. A no-shell prompt omits rules whose action runs a command or process. A rule stays when a file tool or connector can break it and its text directs no command.
+5. **No-shell omissions.** Omitted are the test slot, red run, hook slot, long suite, CI wait, and local browser rules. Other omitted rules are own `node_modules`, probe copy, PR-branch push, named push, hook output, commit message, and staging. The rest are `git status --porcelain`, closing issues, program target, process, temporary path and removal, private-repository read, targeted run, and full suite. Commit message, staging, and private-repository read stay omitted because each directs a `git` or `gh` command. `turnArtifactRule` stays on the full turn because a file tool can break it.
+6. **No-shell body-edit rules.** The lock, read, write, `gh issue edit`, and diff rules are omitted. The shared `BODY_DIFF_CHECK` sentence `Check that only the target lines differ before the write.` stays when the body-edit gate is open, on full and carrying resumed turns. `taskIssueProtectionRule` stays too. A resumed no-shell turn also omits the `TMPDIR` rule.
 7. **No-shell role line.** The no-shell worker gets one role line: verify by reading and report each shell check as not run in `checks`.
-8. **Delete the pnpm text.** `pnpmRunRule` and the two pnpm sentences of the worker probe-copy rule are deleted. All five CLIs passed the variable to their shell tool, so no agent-kind gate is needed. The `vp` store sentences, install bans, and reviewer text stay.
-9. **Delete the push note.** `matchingPushNote` is deleted. The orchestrator prompt drops the matching push-default warning words and keeps the named-refspec rule.
-10. **Gate closing issues.** `closingIssuesRule` renders only when the body-edit gate is open. A resumed turn that carries pending body-edit rules also carries it.
-11. **Gate required-check exit-code lines.** The four exit-code lines render when the status is not `pass`, `failing`, or `pending`. A known status keeps the sentence `Report a failing required check as a blocker.`
-12. **Gate the tracking rule.** `TRACKING_CHECK_RULE` renders only when the init task names an issue. `runChild` computes this from the init task and passes `taskNamesIssue` to each `reviewerPrompt` call. The test matches `#710`, `owner/repo#710`, `issue 710`, and an issue URL.
-13. **Resumed sandbox line.** A resumed reviewer turn carries one line that names its sandbox mode. A full turn keeps the whole note, also when it resumes a stored session. A null mode adds no line. The mode is fixed at init and continuation, and `sandbox` is a constant of one `runChild` call.
-14. **Omit passed-run guidance.** `testRunLines` omits the failure and timeout guidance when the status is `pass`. Every other status keeps it, and the work tree change lines stay.
+8. **Parent text on a no-shell run.** `runLoop` passes `workerNoShell` to `initialPrompt`. A no-shell run omits `sharedBodyEditBlock` and the PR-branch clause with its named-refspec sentence. A shell run keeps the exact text. Other parent prompts and orchestrator docs qualify false promises in the fewest words.
+9. **Resumed hook-slot rule.** Only the full shell worker prompt renders `hookTestSlotRule`. ADR 0256 leaves test-slot rules out of the resumed delta. The issue's `Keep` instruction keeps the rule where it is and adds nothing to resumed turns.
+10. **Delete the pnpm text.** `pnpmRunRule` and the two pnpm sentences of the worker probe-copy rule are deleted. All five CLIs passed the variable to their shell tool, so no agent-kind gate is needed. The `vp` store sentences, install bans, and reviewer text stay.
+11. **Delete the push note.** `matchingPushNote` is deleted. The orchestrator prompt drops the matching push-default warning words and keeps the named-refspec rule.
+12. **Gate closing issues.** `closingIssuesRule` renders only when the body-edit gate is open. A resumed turn that carries pending body-edit rules also carries it.
+13. **Gate required-check exit-code lines.** The four exit-code lines render when the status is not `pass`, `failing`, or `pending`. A known status keeps the sentence `Report a failing required check as a blocker.`
+14. **Gate the tracking rule.** `TRACKING_CHECK_RULE` renders only when the init task names an issue. `runChild` computes this from the init task and passes `taskNamesIssue` to each `reviewerPrompt` call. The test matches `#710`, `owner/repo#710`, `issue 710`, an issue URL, and the `Verification checklist` title in any letter case. Other free text does not match.
+15. **Resumed sandbox line.** A resumed reviewer turn carries one line that names its sandbox mode. A full turn keeps the whole note, also when it resumes a stored session. A null mode adds no line. The mode is fixed at init and continuation, and `sandbox` is a constant of one `runChild` call.
+16. **Omit passed-run guidance.** `testRunLines` omits the failure and timeout guidance when the status is `pass`. Every other status keeps it, and the work tree change lines stay.
+
+## Rule-placement search
+
+Searched rule constants and the ADR decisions in force that place them in a worker prompt:
+
+| Constant                                                                               | ADR decisions found                                                |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `testSlotRule`                                                                         | 0040 decision 6, 0044 decision 4, 0099 decision 3, 0138 decision 5 |
+| `redRunRule`                                                                           | 0096 decision 5                                                    |
+| `hookTestSlotRule`                                                                     | None; resumed delta exclusion stays per ADR 0256                   |
+| `longSuiteRule`                                                                        | None                                                               |
+| `ciWaitRule`                                                                           | None                                                               |
+| `localBrowserRule`                                                                     | None                                                               |
+| `ownNodeModulesRule`                                                                   | 0227 decision 4                                                    |
+| `probeCopyRule`                                                                        | 0173 decisions 1 to 6, 0174 decisions 5 and 6                      |
+| `namedPushRule`                                                                        | 0257 consequences                                                  |
+| `hookOutputRule`, `commitMessageRule`, `stageOnlyNeededPathsRule`, `closingIssuesRule` | 0260 decision 4, 0270 decisions 2 and 6, 0284 decision 2           |
+| `programTargetRule`                                                                    | None                                                               |
+| `processRule`                                                                          | 0037 decision 1                                                    |
+| `tempPathRule`                                                                         | 0108 decision 4                                                    |
+| `tempRemovalRule`                                                                      | None                                                               |
+| `turnArtifactRule`                                                                     | None; kept                                                         |
+| `privateRepoFileRule`                                                                  | 0275 decision 3                                                    |
+| `targetedRunRule`                                                                      | 0223 decision 1                                                    |
+| `fullSuiteRule`                                                                        | 0166 decision 1                                                    |
+| `bodyLockRule`                                                                         | 0238 decision 7, 0260 decision 4, 0270 decisions 2 and 6           |
+| `bodyReadRule`, `bodyWriteRule`, `bodyEditRule`, `bodyDiffRule`                        | 0260 decision 4, 0270 decisions 2 and 6                            |
 
 ## Probe results
 
@@ -101,6 +138,7 @@ Andro Marces
 ## Links
 
 - [Issue #2721: Add a tool-output rule and gate prompt text that cannot apply](https://github.com/andromarces/agent-loops/issues/2721)
+- [PR #2734: Add a tool-output rule and gate prompt rules that cannot apply](https://github.com/andromarces/agent-loops/pull/2734)
 - [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - Code: `outputRule` and `probeCopyRule` in `src/prompts/rules.mjs`, `workerPrompt` in `src/prompts/worker.mjs`, `reviewerPrompt` in `src/prompts/reviewer.mjs`, and `runChild` in `src/child-turn.mjs`

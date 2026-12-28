@@ -1539,6 +1539,12 @@ test("the reviewer tracking gate renders only when the init task names an issue"
     TRACKING_RULE_MARKER,
   );
   expect(reviewerPrompt({ prompt: "check", resumed: true })).not.toContain(TRACKING_RULE_MARKER);
+  for (const title of ["Verification checklist: Windows", "verification checklist: live runs"]) {
+    expect(reviewerPrompt({ prompt: "check", task: title })).toContain(TRACKING_RULE_MARKER);
+  }
+  expect(reviewerPrompt({ prompt: "check", task: "fix the issue with login" })).not.toContain(
+    TRACKING_RULE_MARKER,
+  );
 });
 
 // Usefulness: issue #2721 sends one mode line on a resumed reviewer turn while a full turn keeps the whole note.
@@ -1564,6 +1570,18 @@ test("a resumed reviewer sandbox note is one line and a full turn keeps the whol
     const noMode = reviewerPrompt({ prompt: "check", resumed, sandboxMode: null });
     expect(noMode).not.toContain("Sandbox note, supplied by the runtime:");
     expect(noMode).not.toContain("The sandbox mode of this turn is");
+  }
+});
+
+// Usefulness: issue #2721 keeps failure guidance in-process for every non-pass status, including canceled, error, and slot-timeout.
+test("every non-pass test run keeps the failure and timeout guidance", () => {
+  for (const status of ["fail", "timed-out", "canceled", "slot-timeout", "error"]) {
+    const prompt = reviewerPrompt({
+      prompt: "check",
+      testRun: { ...TEST_RUN, status, summary: status, tail: "" },
+    });
+    expect(prompt, status).toContain("A timed-out result is neither a pass nor a failure.");
+    expect(prompt, status).toContain("A failed command is evidence of a failure");
   }
 });
 

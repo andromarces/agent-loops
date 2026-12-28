@@ -1144,7 +1144,7 @@ test("the first worker turn pushes only with a named refspec and never a plain g
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: issue #2721 sends the commit and push output to a file, prints the exit code and failing and summary lines, and keeps the Checks report.
+// Usefulness: issue #2721 sends hook output to a file and prints the exit code and failing and summary lines.
 test("the first worker turn writes hook output to a file and prints the exit code and summary lines", () => {
   const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(first).toContain(
@@ -1206,7 +1206,7 @@ test("the first worker turn writes a multi-line commit message without literal b
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: issue #2721 renders the closing-issues rule only when the body-edit gate is open, so a PR or issue-task first turn keeps the ADR 0270 closing-issues check.
+// Usefulness: issue #2721 renders closing issues only when the body-edit gate is open.
 test("a gate-open first worker turn checks that a PR body closing keyword reached closingIssuesReferences", () => {
   for (const run of [{ pr: 42 }, { task: "Fix the bug #1234" }]) {
     const first = workerPrompt("do the task", true, run.task ?? null, {}, null, run).replace(
@@ -1344,7 +1344,6 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
     "Never stop, kill, or signal a process",
     "Build a temporary path outside the work tree",
     "Before the report record, remove the temporary entries",
-    "Name a durable path outside the private turn directory",
     "For a file of a private repository",
     "Run a targeted test file, and a single test, through the test slot wrapper",
     "A full suite, for example",
@@ -1354,7 +1353,7 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
     "Count bytes with",
     "Use `gh issue edit",
     "Before the write, compare the first read with the edited file",
-    "TMPDIR",
+    "Build a temporary path outside the work tree",
     "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN",
   ];
   for (const marker of omitted) expect(full, marker).not.toContain(marker);
@@ -1369,12 +1368,15 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
     "The body describes only the committed or published repository state",
     "Link an issue only in the pull request body or the Development panel.",
     "Before an edit that is not append-only of the issue that the task addresses",
+    "Name a durable path outside the private turn directory",
+    "Check that only the target lines differ before the write.",
     "State every result the parent needs",
     "End your response with one report record",
   ];
   for (const marker of kept) expect(full, marker).toContain(marker);
   const closed = workerPrompt("do the task", true, null, {}, null, { workerNoShell: true });
   expect(closed).not.toContain("Before an edit that is not append-only of the issue");
+  expect(closed).not.toContain("Check that only the target lines differ before the write.");
   const resumed = workerPrompt("do the task", false, null, {}, null, {
     pr: 42,
     task: "Fix issue #1234.",
@@ -1384,5 +1386,6 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
   for (const marker of omitted) expect(resumed, marker).not.toContain(marker);
   expect(resumed).toContain("Read line ranges, not whole files.");
   expect(resumed).toContain("Before an edit that is not append-only of the issue");
+  expect(resumed).toContain("Check that only the target lines differ before the write.");
   expect(resumed).not.toContain("The temporary directory that");
 });

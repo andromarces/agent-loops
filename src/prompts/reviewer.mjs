@@ -81,11 +81,11 @@ const FINDING_CLASS_RULE =
 const TRACKING_CHECK_RULE =
   "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.";
 
-const TRACKING_ISSUE_PATTERN = /#\d+\b|\bissues?\b[\s/:#]*\d+/i;
+const TRACKING_ISSUE_PATTERN = /#\d+\b|\bissues?\b[\s/:#]*\d+|\bverification checklist:\s*\S/i;
 
 /**
  * Reports whether an init task names an issue. It uses a wider form than the worker body-edit
- * gate, so `owner/repo#710` and `issue 710` keep the reviewer tracking gate.
+ * gate, so `owner/repo#710`, `issue 710`, and the `Verification checklist` title keep the gate.
  */
 export function taskNamesTrackingIssue(task) {
   return typeof task === "string" && TRACKING_ISSUE_PATTERN.test(task);
