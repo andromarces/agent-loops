@@ -3574,7 +3574,8 @@ test("the orchestrator prompt names no wait when the turn timeout is too short",
   }
 });
 
-const BODY_EDIT_PARENT_MARKER = "A worker that edits the body of a shared issue or pull request";
+const BODY_EDIT_LOCKED_MARKER =
+  "A worker that edits a shared issue or pull request body uses body-lock for each read, replace, or append call.";
 const PR_BRANCH_PARENT_MARKER = "For PR work, name the PR branch in the worker prompt";
 const PUSH_RULE_PARENT_MARKER = "The worker prompt carries the named-refspec push rule.";
 const BODY_EDIT_SHORT_MARKER =
@@ -3585,7 +3586,7 @@ const NO_SHELL_GENERAL_MARKER = "The worker has no shell, so it runs no command,
 test("initialPrompt gives a no-shell worker the short body rule and the general shell rule", () => {
   for (const mode of ["work-first", "review-first"]) {
     const shell = initialPrompt({ task: "Implement feature X", maxSteps: 10, mode });
-    expect(shell).toContain(BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call");
+    expect(shell).toContain(BODY_EDIT_LOCKED_MARKER);
     expect(shell).toContain(PR_BRANCH_PARENT_MARKER);
     expect(shell).toContain(PUSH_RULE_PARENT_MARKER);
     expect(shell).not.toContain(BODY_EDIT_SHORT_MARKER);
@@ -3599,9 +3600,7 @@ test("initialPrompt gives a no-shell worker the short body rule and the general 
     expect(noShell).toContain(BODY_EDIT_SHORT_MARKER);
     expect(noShell).toContain("It reads the body before the write and again after the write.");
     expect(noShell).toContain("A concurrent writer can still drop a line.");
-    expect(noShell).not.toContain(
-      BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call",
-    );
+    expect(noShell).not.toContain(BODY_EDIT_LOCKED_MARKER);
     expect(noShell).not.toContain(PR_BRANCH_PARENT_MARKER);
     expect(noShell).not.toContain(PUSH_RULE_PARENT_MARKER);
     expect(noShell).toContain(NO_SHELL_GENERAL_MARKER);
@@ -3662,9 +3661,7 @@ test("runLoop passes workerNoShell to initialPrompt", async () => {
         expect(prompt).not.toContain(PR_BRANCH_PARENT_MARKER);
         expect(prompt).not.toContain(PUSH_RULE_PARENT_MARKER);
       } else {
-        expect(prompt).toContain(
-          BODY_EDIT_PARENT_MARKER + " runs the edit inside one body-lock call",
-        );
+        expect(prompt).toContain(BODY_EDIT_LOCKED_MARKER);
         expect(prompt).toContain(PR_BRANCH_PARENT_MARKER);
         expect(prompt).toContain(PUSH_RULE_PARENT_MARKER);
         expect(prompt).not.toContain(BODY_EDIT_SHORT_MARKER);
