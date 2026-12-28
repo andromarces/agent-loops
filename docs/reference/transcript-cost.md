@@ -44,7 +44,7 @@ A person who guesses a model id or a repository name can hash it and confirm the
 
 | Field               | Content                                                                      |
 | ------------------- | ---------------------------------------------------------------------------- |
-| `coverage`          | Bad lines, omitted usage, open runs, conflicts, and invocation counts        |
+| `coverage`          | Bad lines, omitted usage, open runs, lost records, conflicts, and counts     |
 | `totals`            | Attempts, completions, accepted issues, turns, and rejects                   |
 | `consumption`       | Tokens by model and cost: `loops`, `parent`, `prep`, and `total`             |
 | `perCompletedIssue` | `total` divided by completed issues                                          |
@@ -74,21 +74,42 @@ Files form one loop by any of these, in this order:
 - A file that no rule joins stays a separate loop.
 - An attempt is one run of a loop. A `continued` event starts the next attempt.
 - A copy of an attempt that holds all events of the other copies replaces them.
+- Of two copies with equal events, the ended one holds.
 - An empty file is a copy, not an attempt, when another file of the loop holds events.
 - When no copy holds all events, each event counts once, and the loop is conflicting.
 - The outcome of conflicting copies comes from the log or another attempt, else it is `unknown`.
 - A batch record states the attempt count of a conflicting loop. Without one, `attempts` is `"unknown"`.
 - Batch records of one loop can differ. The highest attempt count holds.
 - A batch attempt with no transcript counts as an attempt with unknown consumption.
-- A run in progress counts as an attempt with the outcome `incomplete`.
-- A headless run with no recorded exit code is an open run.
-- So is a run with a child dispatch that left no invocation and no refusal.
+- A run with no recorded end counts as an attempt with the outcome `incomplete`.
 
 A headless file that continues no run proves the start of a loop.
 So does a batch loop record, or a JSONL file with no absent child step.
 An earlier-run event, such as a restored pull request, removes the proof of a headless start.
 With no proven start, the first turn of each role has no baseline.
 `coverage.incompleteHistory` counts a loop with an absent predecessor, an absent earlier run, or an absent child step.
+
+### Run state
+
+A headless transcript holds exit code 1 and no error until its run ends, so that pair records no end.
+An earlier run of a continued file keeps its exit code and error in the `continued` event.
+A run ends with one of these records:
+
+| Record                                                           | What ended the run                                         |
+| ---------------------------------------------------------------- | ---------------------------------------------------------- |
+| Exit 0                                                           | A finish                                                   |
+| Exit 4                                                           | A finish with an unresolved compare                        |
+| Exit 2                                                           | The step limit                                             |
+| Exit 130                                                         | A cancel, or a second interrupt                            |
+| Exit 1 with an error                                             | An abort, a refusal, a child failure, or a failed start    |
+| A batch status of `succeeded`, `failed`, `skipped`, or `stopped` | The batch ended the loop, which ends every run of the loop |
+
+A hard kill, a crash, or `SIGTERM` records no end.
+
+- A run with none of these records is an open run. `coverage.openRuns` counts it.
+- An ended run can still miss usage. `coverage.runsWithLostRecords` counts it.
+- Such a run has a child dispatch that left no invocation and no refusal, or only the batch status ends it.
+- An interactive file records no end, so neither count holds it.
 
 ### Issues
 
@@ -128,7 +149,8 @@ The script never reads an unknown value as zero.
 - A cost range is `{ "low", "high", "ambiguous": [reasons] }`.
 
 Omitted usage is usage that the inputs do not hold.
-Its sources are an attempt with no transcript, a bad line, an absent child step, an absent history, and an open run.
+Its sources are an attempt with no transcript, a bad line, an absent child step, and an absent history.
+An open run and a run with lost records are two more.
 `coverage.omitted` counts it. A bad line that reaches no loop marks the totals only.
 
 A sum, ratio, cost, or per-issue figure is `partial` when its numerator or its denominator has a gap.
@@ -141,6 +163,20 @@ A sum, ratio, cost, or per-issue figure is `partial` when its numerator or its d
 | An unknown acceptance         | `totals` and `reviewerTurnsPerAcceptedIssue`                 |
 | An unknown attempt count      | `totals`, `completionPerAttempt`, and `routing`              |
 | Incomplete parent usage       | `parent` and `total` consumption, and `perCompletedIssue`    |
+
+### Fields of older transcripts
+
+A later writer added each of these event fields. An absent field is unknown, never zero.
+A figure is then `"unavailable"`, or a known subtotal with `partial`.
+
+| Field                   | First commit | Figures that need it                                        |
+| ----------------------- | ------------ | ----------------------------------------------------------- |
+| `usage`                 | `a6a9a75e`   | Tokens, costs, and the zero-read figures                    |
+| `acceptedSinceWorker`   | `f872b65f`   | The acceptance of a headless loop                           |
+| `promptBytes`           | `ff7b56a0`   | `promptBytes`                                               |
+| `contextTokens`         | `ff7b56a0`   | `contextKnown`, the peak, the median, and `contextLimit`    |
+| `quotaExhausted`        | `7503777d`   | The cause of a switch, else `unknown`                       |
+| `conversationCompacted` | `3a00debb`   | `compactions`, `compactionObservable`, and suspected expiry |
 
 A usage of an unknown model can belong to any model. `unattributedInvocations` counts it, and each model total of that block is partial.
 
@@ -179,10 +215,10 @@ Codex:
 - The counters are running totals of the thread. The script takes the difference between two turns.
 - `input_tokens` holds the cached and written input, so the script removes both from `input`.
 - A lower counter is a reset. The script then counts the new value and marks `coverage.counterResets`.
-- With no baseline, the turn is unknown.
+- With no baseline, the turn is unknown. So is the turn after a context-limit failure.
 
 When a Claude or Codex invocation leaves no usage, the next growth of that session covers both.
-It counts in the totals, `coveringSeveralInvocations` counts it, and the zero-read figures omit it.
+It counts in the totals, `coveringSeveralInvocations` counts it, and its zero-read state is unknown.
 
 OpenCode:
 
@@ -207,6 +243,8 @@ Its usage and its refusal results can still name a model.
 The script reads the CLI from the usage payload when its shape names one CLI, else from the log, else it is unknown.
 The model comes from a refused result, else the log, else the single model of the usage.
 Claude usage names its models, so its tokens go under those names.
+
+In a headless loop, a logged switch names no CLI, model, or effort of a call.
 
 `configuredWorker` is the worker of the log. `initialWorker` is the first worker route that the invocations state.
 
@@ -234,10 +272,13 @@ A fast OpenAI tier costs more than the high end of the range.
 ### Context, sessions, and idle time
 
 - `contextTokens` is the current context of one request. Token totals are cumulative use, and `promptBytes` is prompt size.
-- Claude, Codex, and OpenCode can report a compaction. `compactionObservable` counts their invocations.
+- Claude, Codex, and OpenCode can report a compaction. A transcript records it only when it happens.
+- So only a run with a recorded compaction proves that its calls record the signal.
+- `compactionObservable` counts the Claude, Codex, and OpenCode calls of such a run. `compactions` of every other call is unknown.
 - A replacement is a counter break, a model or CLI change, or a context-limit failure.
 - A session is a role conversation between two replacements. A JSONL step count that falls also starts one. The first turn of a session is a first turn.
-- A recorded or logged switch starts a new session.
+- In a headless loop, a recorded change or a new recorded session id starts a new session. The log starts none.
+- In an interactive loop, no event records a switch, so a logged switch starts a new session.
 - An interactive role keeps its session at a switch before its first successful turn, with the same CLI.
 - Even then, a worker session ends after quota exhaustion or no route.
 - A reviewer session ends after a provider-safety refusal, also before a success.
@@ -249,6 +290,12 @@ A missing, equal, or earlier start counts in `idleUnavailable`.
 
 `zeroReadResumed` counts resumed turns with a recorded cache read of zero.
 `suspectedExpiry` counts those turns that also wrote the cache with no compaction. Elapsed time alone never counts.
+A resumed turn with no reading of its own is unknown in both counts.
+A turn that wrote the cache in a run with no recorded compaction is unknown in `suspectedExpiry`.
+
+A rewrite drops the change records of earlier runs. After a possible change with no record, the script compares session ids.
+A file names one id for each role: that of the last call of its last run.
+A new id starts a new session, an equal id continues it, and without both ids the baseline is unknown.
 
 ## Experiment log
 
@@ -272,7 +319,8 @@ Where a transcript and the log differ, the transcript wins, and `coverage.logCon
 - `outcome` is `finished`, `unresolved-compare`, `aborted`, or `failed`.
 - `switches` holds objects with `role`, `atStep`, `attempt`, `cause`, `trigger`, `toCli`, `toModel`, and `toEffort`.
 - `role` is `worker` (the default) or `reviewer`. `atStep` is the count of charged child turns before the switch.
-- `attempt` is optional. It is the position of the attempt in the loop, from 1.
+- `attempt` is optional. It is a positive integer: the position of the attempt in the loop, from 1.
+- An interactive switch applies from that attempt. An `attempt` above the attempt count is a `switch` conflict.
 - `cause` is `availability`, `timeout-promotion`, `stall`, or `unknown`.
 - `trigger` is `quota`, `worker-timeouts`, `no-change-turns`, `confirmed-blocker`, `provider-safety`, `refused-model`, `no-route`, or `unknown`.
 - `window` is `5-hour`, `weekly`, or `monthly`, and `unit` is `percent` or `requests`.
@@ -286,7 +334,11 @@ The script never derives a subscription debit from API dollars.
 ### Routing fields
 
 A headless transcript records a worker model or CLI change, and a reviewer change after a provider-safety refusal.
-An interactive file records none, so its log states `switches`, also when the list is empty.
+There a log entry only adds the cause and the trigger of a switch.
+It changes no token, cost, replacement, or step figure, also when it matches no change.
+
+An interactive file records no change, so there the log states each switch and its boundary.
+Its log states `switches`, also when the list is empty.
 
 The script derives the cause of a recorded change from the results before it:
 
@@ -322,6 +374,8 @@ A stall switch and a timeout promotion are capability changes. An availability c
 - A new Claude session with no recorded change reads as a continuation when no total falls and the growth covers `mainLoop`.
 - A new Codex thread with no recorded change reads as a continuation when no counter falls, and its use is too low.
 - A rewrite of a transcript drops the change records of earlier runs, so an earlier switch can be absent.
+- A compaction count stays unknown for a run with no compaction, also when its writer records the signal.
+- A run that a kill ended stays open unless a batch status ends its loop.
 - A `role set-model` call leaves no event. The log states it.
 - A file reads as one run of each loop. The script does not compare two cohorts.
 - A headless transcript is one JSON document, so the script reads it whole.
@@ -329,6 +383,7 @@ A stall switch and a timeout promotion are capability changes. An availability c
 ## Sample report
 
 This excerpt comes from synthetic data: one finished batch loop with one reject and one accept. The full report holds more keys.
+Its run records no compaction, so `compactions` is unknown.
 
 ```json
 {
@@ -369,7 +424,11 @@ This excerpt comes from synthetic data: one finished batch loop with one reject 
   },
   "context": {
     "roles": {
-      "worker": { "contextTokensPeak": 150000, "contextTokensMedian": 135000, "compactions": 0 }
+      "worker": {
+        "contextTokensPeak": 150000,
+        "contextTokensMedian": 135000,
+        "compactions": "unavailable"
+      }
     }
   },
   "idle": {

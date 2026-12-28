@@ -273,9 +273,10 @@ describe("attempts, resume, and duplicate input", () => {
     action("abort", 1, 4),
     gate(5),
   ];
+  const aborted = () => headless(abortedEvents, { exitCode: 1, error: "aborted" });
   const resumedEvents = [
     ...abortedEvents,
-    { type: "continued", earlier: { exitCode: 1, error: null }, at: at(10) },
+    { type: "continued", earlier: { exitCode: 1, error: "aborted" }, at: at(10) },
     action("run_reviewer", 0, 11),
     invocation("reviewer", 1, 12, codex(100, 0, 10)),
     result("reviewer", 1, 13, { verdict: "accept" }),
@@ -286,7 +287,7 @@ describe("attempts, resume, and duplicate input", () => {
   // Criteria "join attempts across resume without double counting" and "duplicate input".
   // The inputs hold the earlier file, the resumed file twice, and a copy.
   test("joins a resumed run and counts each invocation of overlapping inputs once", () => {
-    const earlier = headless(abortedEvents, { exitCode: 1 });
+    const earlier = aborted();
     const resumed = headless(resumedEvents);
     const built = report([
       source(earlier, null, 1),
@@ -334,7 +335,7 @@ describe("attempts, resume, and duplicate input", () => {
   // Criterion "failed loops and aborted loops are in consumption" and "zero completions show
   // unavailable": a lone aborted loop has consumption and no completed issue.
   test("keeps aborted consumption and shows unavailable with zero completions", () => {
-    const built = report([source(headless(abortedEvents, { exitCode: 1 }), meta(7))]);
+    const built = report([source(aborted(), meta(7))]);
     expect(built.consumption.loops.costUsd).toBe(0.00002);
     expect(built.totals).toMatchObject({ attempts: 1, issuesCompleted: 0 });
     expect(built.perCompletedIssue).toBe("unavailable");
@@ -345,7 +346,7 @@ describe("attempts, resume, and duplicate input", () => {
   // Criterion "consumption divided by completed issues": the failed attempt of another issue is in
   // the numerator, and an issue counts once over two loops.
   test("divides all consumption by the distinct completed issues", () => {
-    const failed = headless(abortedEvents, { exitCode: 1 });
+    const failed = aborted();
     const built = report([
       source(failed, { ...meta(8), batch: "b0" }, 1),
       source(finishedRun(100), meta(7), 2),
@@ -595,7 +596,8 @@ describe("context, idle time, and cache reads", () => {
   test("reports a zero-read turn, and suspects expiry only with a rewrite", () => {
     const long = 100000;
     const events = [
-      invocation("worker", 1, 1, claude({ read: 0, w1: 10 })),
+      // The one recorded compaction proves that the writer of this run records the signal.
+      invocation("worker", 1, 1, claude({ read: 0, w1: 10 }), { conversationCompacted: true }),
       invocation("worker", 2, long, claude({ read: 5, w1: 1 }, { read: 5, w1: 11 })),
       invocation("worker", 3, long * 2, claude({ output: 1 }, { read: 5, w1: 11, output: 1 })),
       invocation("worker", 4, long * 3, claude({ w1: 50 }, { read: 5, w1: 61, output: 1 })),

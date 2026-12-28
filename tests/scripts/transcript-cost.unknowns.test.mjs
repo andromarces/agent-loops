@@ -100,7 +100,8 @@ describe("Claude running totals", () => {
     const built = report([source(headless(events))]);
     expect(model(built, "claude-sonnet-5-6").tokens.input).toMatchObject({ sum: 7 });
     expect(built.coverage.coveringSeveralInvocations).toBe(1);
-    expect(built.idle.worker.zeroReadResumed).toBe(0);
+    // Neither resumed turn states its own cache read.
+    expect(built.idle.worker.zeroReadResumed).toBe("unavailable");
   });
 });
 

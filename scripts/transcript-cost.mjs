@@ -5,7 +5,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { transcriptAbortFromData, transcriptExitFromData } from "../src/batch/steps.mjs";
+import { transcriptAbortFromData } from "../src/batch/steps.mjs";
 import { modelComparisonKey } from "../src/lib/agent-kinds.mjs";
 import { ROLE_KINDS } from "../src/lib/args.mjs";
 import { isEntryPoint } from "../src/lib/entrypoint.mjs";
@@ -179,7 +179,7 @@ const object = (fields) => (value, fail) => {
 const ROLE_FIELDS = { cli: oneOf(CLIS), model: text, effort: text };
 const SWITCH_FIELDS = {
   role: oneOf(CHILD_ROLES),
-  attempt: integer,
+  attempt: (value) => integer(value) && value > 0,
   atStep: integer,
   cause: oneOf(CAUSES),
   trigger: oneOf(TRIGGERS),
@@ -346,6 +346,7 @@ async function readBatch(directory, ordinal, badLines) {
           : null,
       repo: manifest.repo ?? manifest.repoKey ?? null,
       attempts: integer(loop.attempts) ? loop.attempts : 0,
+      status: loop.status,
     };
     // The recorded path names the file. The directory given here can be a copy of the batch.
     const file = join(directory, "transcripts", loop.transcript.split(/[\\/]/).at(-1));
@@ -579,6 +580,8 @@ function segmentRoles(data, segments) {
   const last = segments.length - 1;
   const lastMs = (index) => timeOf(segments[index].findLast((event) => timeOf(event) !== null));
   const views = [];
+  // The times after which a role can have changed with no record.
+  const doubts = [];
   views[last] = (role, ms) => {
     const record = data.roles?.[role];
     return {
@@ -616,7 +619,9 @@ function segmentRoles(data, segments) {
         continue;
       }
       const start = views[index + 1](role, timeOf(after[0]));
-      ends[role] = mayHaveChanged(role, segments, index)
+      const changeable = mayHaveChanged(role, segments, index);
+      if (changeable) doubts.push({ role, ms: lastMs(index) });
+      ends[role] = changeable
         ? {
             // A continuation never changes the worker CLI or effort.
             cli: role === "reviewer" ? null : start.cli,
@@ -627,33 +632,40 @@ function segmentRoles(data, segments) {
         : start;
     }
     const point = promotionPoint(segments[index]);
+    if (point !== null) doubts.push({ role: "worker", ms: point });
     views[index] = (role, ms) =>
       role === "worker" && point !== null && ms < point
         ? { ...ends[role], model: null, lost: true }
         : ends[role];
   }
-  return views;
+  return { views, doubts };
 }
 
-function attemptOutcome(segment, { kind, data, next }) {
-  if (kind === "jsonl") return { outcome: "unknown", finishIndex: null };
-  const exit = next ? next.earlier?.exitCode : data.exitCode;
+function attemptOutcome(segment, { exit, recorded }) {
   const finish = segment.findLastIndex(
     (event) => event.type === "action" && event.action?.action === "finish",
   );
   const refused = segment.slice(finish + 1).some((event) => event.type === "refusal");
   const finishIndex = finish >= 0 && !refused ? finish : null;
   let outcome = "incomplete";
+  if (!recorded) return { outcome, finishIndex };
   if (finishIndex !== null && exit === 0) outcome = "finished";
   else if (exit === 4) outcome = "unresolved-compare";
   else if (transcriptAbortFromData({ events: segment }, exit) !== null) outcome = "aborted";
   else if (exit === 130) outcome = "interrupted";
-  else if (Number.isInteger(exit) && exit !== 0) {
-    // A run that ended no turn yet records exit 1 and no error.
-    if (next || transcriptExitFromData(data).proven) outcome = "failed";
-  }
+  else if (exit !== 0) outcome = "failed";
   return { outcome, finishIndex };
 }
+
+/** The batch loop statuses that end a loop, as `CONTROL_TERMINAL` of `src/batch/controls.mjs`. */
+const ENDED_LOOPS = new Set(["succeeded", "failed", "skipped", "stopped"]);
+
+/**
+ * Whether a run segment holds the end that its writer recorded. Each write before the end holds exit
+ * 1 and no error, so that pair records nothing.
+ */
+const recordedEnd = (exit, error) =>
+  Number.isInteger(exit) && (exit !== 1 || (typeof error === "string" && error !== ""));
 
 /** True when a headless segment dispatched a child that left no invocation and no refusal. */
 function unanswered(segment, maxSteps) {
@@ -686,6 +698,7 @@ function recordedAccept(segment) {
 function oneAttempt(copies) {
   const rank = (copy) => [
     copy.ids.length,
+    Number(!copy.open),
     Number(copy.outcome !== "incomplete"),
     Number(copy.owned),
   ];
@@ -727,15 +740,15 @@ function timelineOf(files) {
   const changes = new Map();
   const holes = new Set();
   const starts = new Set();
+  const doubts = [];
   // Each file keeps its own event order. Files follow their first event, and the longer of two
   // that share it goes first, so a carried copy states the whole order.
   const ordered = [...files].sort(
     (a, b) =>
       (a.firstMs ?? 0) - (b.firstMs ?? 0) || b.ids.length - a.ids.length || order(a.key, b.key),
   );
-  // An empty checkpoint is a copy of the loop. It is an attempt only when nothing else is.
+  // A file with no event is a copy of the loop. It is an attempt only when nothing else is.
   const written = files.some((file) => file.events.length > 0);
-  let empty = false;
   for (const file of ordered) {
     const { kind, data, events, ids } = file;
     for (const [field, key] of [
@@ -755,13 +768,10 @@ function timelineOf(files) {
         changes.set(id, held);
       }
     }
-    if (data === null || (kind === "jsonl" && events.length === 0)) continue;
-    if (events.length === 0) {
-      if (written || empty) continue;
-      empty = true;
-    }
+    if (data === null || (events.length === 0 && (written || kind === "jsonl"))) continue;
     const segments = events.length > 0 ? splitAttempts(events) : [[]];
-    const views = kind === "headless" ? segmentRoles(data, segments) : null;
+    const { views, doubts: found } = kind === "headless" ? segmentRoles(data, segments) : {};
+    doubts.push(...(found ?? []));
     const separate = kind === "headless" && file.continueFrom && !file.carried;
     // A missing predecessor leaves the start of this file without a baseline.
     if (separate && !file.predecessor && ids.length > 0) holes.add(ids[0]);
@@ -770,16 +780,19 @@ function timelineOf(files) {
     }
     let offset = 0;
     segments.forEach((segment, number) => {
-      const attemptId = ids[offset] ?? file.key;
-      const { outcome, finishIndex } = attemptOutcome(segment, {
-        kind,
-        data,
-        next: segments[number + 1]?.[0],
-      });
+      const attemptId = ids[offset] ?? "empty";
       const owned = number === segments.length - 1;
       const next = segments[number + 1]?.[0].earlier;
       const exit = owned ? data?.exitCode : next?.exitCode;
+      const error = owned ? data?.error : next?.error;
       const maxSteps = owned ? data?.options?.maxSteps : next?.maxSteps;
+      // An interactive file records no end, so it has no open run.
+      const headless = kind === "headless";
+      const recorded = headless && recordedEnd(exit, error);
+      const ended = recorded || ENDED_LOOPS.has(file.meta?.status);
+      const { outcome, finishIndex } = headless
+        ? attemptOutcome(segment, { exit, recorded })
+        : { outcome: "unknown", finishIndex: null };
       const attempt = {
         id: attemptId,
         owned,
@@ -788,10 +801,9 @@ function timelineOf(files) {
         startMs: timeOf(segment[0]),
         finishMs: finishIndex === null ? null : timeOf(segment[finishIndex]),
         accept: recordedAccept(segment),
-        // A run with no recorded exit code, or a dispatch with no record, can hold lost usage.
-        open:
-          kind === "headless" &&
-          (!Number.isInteger(exit) || unanswered(segment, maxSteps ?? Infinity)),
+        open: headless && !ended,
+        // An ended run can still lose usage: a dispatch with no record, or no end of its own.
+        lost: headless && ended && (!recorded || unanswered(segment, maxSteps ?? Infinity)),
       };
       attempts.set(attemptId, [...(attempts.get(attemptId) ?? []), attempt]);
       segment.forEach((event, index) => {
@@ -800,11 +812,22 @@ function timelineOf(files) {
           views && ROLE_KINDS.includes(event.role)
             ? views[number](event.role, timeOf(event))
             : null;
+        // A file records one session id for each role. It names the last call of the last run, or
+        // a turn that has not confirmed it.
+        const record = data.roles?.[event.role];
+        const named =
+          owned &&
+          !record?.sessionUnconfirmed &&
+          index ===
+            segment.findLastIndex(
+              (other) => other.type === "invocation" && other.role === event.role,
+            );
+        const identity = named ? (record?.sessionId ?? null) : null;
         const found = merged.get(id);
         if (!found) {
-          merged.set(id, { id, event, attempt: attemptId, view: roleView, owned, kind });
+          merged.set(id, { id, event, attempt: attemptId, view: roleView, owned, identity });
         } else if (owned && !found.owned) {
-          Object.assign(found, { view: roleView, owned });
+          Object.assign(found, { view: roleView, owned, identity });
         } else if (owned === found.owned && roleView && found.view) {
           // A copy can hold a change record that a later rewrite dropped.
           found.view = {
@@ -849,6 +872,7 @@ function timelineOf(files) {
       .sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0) || order(a.id, b.id)),
     changes: [...changes.values()].sort((a, b) => a.ms - b.ms || order(a.role, b.role)),
     holes,
+    doubts,
     started,
     jsonl,
     absentSteps: absent,
@@ -944,8 +968,14 @@ function applyLog(loop, conflicts) {
     const { role, event, view, result } = invocation;
     // The step count of a JSONL run spans the run, and a refunded turn charged none.
     const turn = loop.jsonl ? invocation.step - (invocation.refunded ? 1 : 0) : invocation.turn;
+    const attempt = loop.attempts.findIndex((item) => item.id === invocation.attempt) + 1;
     const switched = CHILD_ROLES.includes(role)
-      ? switches.findLast((item) => (item.role ?? "worker") === role && turn > item.atStep)
+      ? switches.findLast(
+          (item) =>
+            (item.role ?? "worker") === role &&
+            turn > item.atStep &&
+            attempt >= (item.attempt ?? 1),
+        )
       : undefined;
     const note = roles[role] ?? {};
     const said = {
@@ -953,9 +983,11 @@ function applyLog(loop, conflicts) {
       model: switched?.toModel ?? note.model,
       effort: switched?.toEffort ?? note.effort,
     };
+    // A headless file records its own changes, so a logged switch fills no value there.
+    const filled = loop.jsonl ? said : note;
     const seen = view?.cli ?? inferCli(event.usage);
     if (seen && said.cli && seen !== said.cli) conflict("cli");
-    const cli = seen ?? said.cli ?? null;
+    const cli = seen ?? filled.cli ?? null;
     // A refused turn records the model that it ran.
     const recorded = result?.refusedModel || (view?.model ?? null);
     const used = isJsonObject(event.usage?.models) ? Object.keys(event.usage.models) : [];
@@ -964,14 +996,14 @@ function applyLog(loop, conflicts) {
     if (said.model && known.length > 0 && !known.map(key).includes(key(said.model))) {
       conflict("model");
     }
-    const model = recorded ?? said.model ?? null;
+    const model = recorded ?? filled.model ?? null;
     Object.assign(invocation, {
       cli,
       model: typeof model === "string" ? key(model) : null,
-      effort: view?.effort ?? said.effort ?? null,
+      effort: view?.effort ?? filled.effort ?? null,
       lost: view?.lost === true,
       turn,
-      switched: switched ?? null,
+      switched: (loop.jsonl && switched) || null,
     });
   }
 }
@@ -1172,6 +1204,8 @@ function normalize(cli, usage, state, model) {
 }
 
 const newSession = (fresh) => ({ totals: null, counters: null, fresh, unread: 0 });
+/** The running totals of Claude and the counters of Codex that nothing proves. */
+const NO_BASELINE = { totals: null, counters: null, fresh: false };
 
 /**
  * Whether `role set-model` keeps the session. It does so before the first successful turn, with the
@@ -1205,6 +1239,10 @@ function normalizeLoop(loop, timeline) {
       (state.cli && cli && state.cli !== cli) ||
       (invocation.switched && !switchedRoles.has(invocation.switched));
     if (invocation.switched) switchedRoles.add(invocation.switched);
+    const doubted = timeline.doubts.some(
+      (doubt) => doubt.role === role && doubt.ms >= state.ms && doubt.ms < ms,
+    );
+    const known = Boolean(state.identity && invocation.identity);
     let replaced = null;
     if (holeRoles.delete(role)) {
       // A recorded change starts a new session. Else the absent predecessor holds the baseline.
@@ -1212,10 +1250,14 @@ function normalizeLoop(loop, timeline) {
     } else if (state.session !== null && changed && !keepsSession(loop, role, state, cli)) {
       replaced = "modelOrCliChange";
       Object.assign(state, newSession(true));
+    } else if (doubted && !changed && !(known && state.identity === invocation.identity)) {
+      // A new session id proves the change. Without one, nothing proves the baseline.
+      if (known) replaced = "modelOrCliChange";
+      Object.assign(state, known ? newSession(true) : NO_BASELINE);
     } else if (state.contextLimit) {
       replaced = "contextLimit";
       // The failed turn may have replaced the conversation, so its totals prove no baseline.
-      Object.assign(state, { totals: null, fresh: false });
+      Object.assign(state, NO_BASELINE);
     } else if (loop.jsonl && state.step > invocation.step) {
       replaced = "newRun";
       Object.assign(state, newSession(false));
@@ -1224,6 +1266,7 @@ function normalizeLoop(loop, timeline) {
     if (normalized.broke) replaced ??= "counterBreak";
     if (state.session === null || replaced !== null) state.session = invocation.id;
     state.ms = ms;
+    state.identity = invocation.identity;
     state.cli = cli ?? state.cli;
     state.step = invocation.step;
     state.ok ||= event.status === "ok";
@@ -1242,8 +1285,15 @@ function normalizeLoop(loop, timeline) {
       entries: normalized.entries,
       contextTokens: count(event.contextTokens),
       compacted: event.conversationCompacted === true,
-      promptBytes: count(event.promptBytes) ?? 0,
+      // A writer of `contextTokens` also records a context-limit failure.
+      limitSignal: "contextTokens" in event,
+      promptBytes: count(event.promptBytes),
     });
+  }
+  // A compaction is recorded only when true, so one proves that its run records the signal.
+  const proven = new Set(loop.invocations.filter((item) => item.compacted).map((i) => i.attempt));
+  for (const invocation of loop.invocations) {
+    invocation.observable = COMPACTION_CLIS.has(invocation.cli) && proven.has(invocation.attempt);
   }
 }
 
@@ -1375,8 +1425,10 @@ function switchesOf(loop, conflicts) {
       before,
     };
   });
-  // A JSONL file records no change, so the log is the normal source of its switches.
-  if (!loop.jsonl) notes.forEach(() => conflict("switch"));
+  // A JSONL file records no change, so there the log is the normal source of its switches.
+  notes
+    .filter((note) => !loop.jsonl || note.attempt > loop.attempts.length)
+    .forEach(() => conflict("switch"));
   const logged = notes.map((note) => ({
     role: note.role ?? "worker",
     cause: note.cause ?? "unknown",
@@ -1434,13 +1486,19 @@ function buildLoop(files, records, conflicts) {
     jsonl: timeline.jsonl,
     conflicting,
     openRuns: attempts.filter((attempt) => attempt.open).length,
+    runsWithLostRecords: attempts.filter((attempt) => attempt.lost).length,
     missing: Math.max(0, (meta?.attempts ?? 0) - attempts.length),
     bad: sumOf(files.map((file) => file.bad)),
   };
   loop.missingHistory = timeline.missingHistory;
   // Recorded usage that the inputs do not hold. Each makes the figures of the loop partial.
   loop.omitted =
-    loop.missing + loop.bad + timeline.absentSteps + timeline.missingHistory + loop.openRuns;
+    loop.missing +
+    loop.bad +
+    timeline.absentSteps +
+    timeline.missingHistory +
+    loop.openRuns +
+    loop.runsWithLostRecords;
   // Only the batch record counts the attempts of conflicting copies.
   const unsettled = conflicting && !(meta?.attempts > 0);
   loop.attemptCount = unsettled ? "unknown" : attempts.length + loop.missing;
@@ -1587,6 +1645,10 @@ function price(item) {
   };
 }
 
+/** The sum of one value of each item, where null is a value that no writer recorded. */
+const tally = (values) =>
+  values.length === 0 ? 0 : sumField(values.map((value) => ({ value, complete: true })));
+
 /** Marks a figure when its numerator or its denominator has a coverage gap. */
 function mark(figure, above = 0, below = 0) {
   if (above + below === 0 || figure === "unavailable") return figure;
@@ -1718,11 +1780,11 @@ function contextByRole(invocations, omitted) {
         {
           invocations: own.length,
           contextKnown: sizes.length,
-          contextTokensPeak: maximum(sizes),
-          contextTokensMedian: median(sizes),
-          compactions: own.filter((item) => item.compacted).length,
-          compactionObservable: own.filter((item) => COMPACTION_CLIS.has(item.cli)).length,
-          promptBytes: sumOf(own.map((item) => item.promptBytes)),
+          contextTokensPeak: mark(maximum(sizes), own.length - sizes.length),
+          contextTokensMedian: mark(median(sizes), own.length - sizes.length),
+          compactions: tally(own.map((item) => (item.observable ? Number(item.compacted) : null))),
+          compactionObservable: own.filter((item) => item.observable).length,
+          promptBytes: tally(own.map((item) => item.promptBytes)),
           ...marked(omitted),
         },
       ];
@@ -1735,7 +1797,7 @@ function idleByRole(loops, omitted) {
   const roles = Object.fromEntries(
     ROLE_KINDS.map((role) => [
       role,
-      { firstTurns: 0, resumedTurns: 0, gaps: [], unavailable: 0, zero: 0, suspected: 0 },
+      { firstTurns: 0, resumedTurns: 0, gaps: [], unavailable: 0, zero: [], suspected: [] },
     ]),
   );
   for (const loop of loops) {
@@ -1753,9 +1815,13 @@ function idleByRole(loops, omitted) {
       if (startMs === null || startMs <= previous.ms) role.unavailable += 1;
       else role.gaps.push((startMs - previous.ms) / 1000);
       // A reading that covers several invocations states nothing about one of them.
-      if (invocation.covers > 1 || invocation.reading?.cacheRead !== 0) continue;
-      role.zero += 1;
-      if (invocation.reading.write > 0 && !invocation.compacted) role.suspected += 1;
+      const reading = invocation.covers > 1 ? null : invocation.reading;
+      const read = reading?.cacheRead ?? null;
+      const write = reading?.write ?? null;
+      role.zero.push(read === null ? null : Number(read === 0));
+      if (read !== null && (read !== 0 || write === 0 || invocation.compacted))
+        role.suspected.push(0);
+      else role.suspected.push(read === 0 && write > 0 && invocation.observable ? 1 : null);
     }
   }
   return Object.fromEntries(
@@ -1770,9 +1836,9 @@ function idleByRole(loops, omitted) {
           max: maximum(role.gaps),
         },
         idleUnavailable: role.unavailable,
-        zeroReadResumed: role.zero,
+        zeroReadResumed: tally(role.zero),
         suspectedExpiry: {
-          count: role.suspected,
+          count: tally(role.suspected),
           evidence: "zero cache read and a cache rewrite on a resumed turn with no compaction",
         },
         ...marked(omitted),
@@ -2070,6 +2136,7 @@ export function buildReport({ sources, log, badLines = [] }) {
       badLines: [...badLines].sort((a, b) => a.input - b.input || a.line - b.line),
       omitted,
       openRuns: sumOf(loops.map((loop) => loop.openRuns)),
+      runsWithLostRecords: sumOf(loops.map((loop) => loop.runsWithLostRecords)),
       conflictingLoops: loops.filter((loop) => loop.conflicting).length,
       incompleteHistory: loops.filter((loop) => loop.incomplete).length,
       unknownIssueLoops,
@@ -2151,7 +2218,11 @@ export function buildReport({ sources, log, badLines = [] }) {
       replacements: {
         counterBreak: replaced("counterBreak"),
         modelOrCliChange: replaced("modelOrCliChange"),
-        contextLimit: replaced("contextLimit"),
+        contextLimit: tally(
+          invocations.map((item) =>
+            item.limitSignal ? Number(item.replaced === "contextLimit") : null,
+          ),
+        ),
         ...marked(omitted),
       },
     },

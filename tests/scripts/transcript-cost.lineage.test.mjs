@@ -539,4 +539,20 @@ describe("session boundaries", () => {
     expect(model(built, sonnet).tokens.input).toMatchObject({ sum: 110, partial: true });
     expect(built.context.replacements.contextLimit).toBe(1);
   });
+
+  // Requirement "the running counters of a replaced thread prove no baseline". The test above
+  // reads Claude totals only.
+  // Writer: the result events of `src/runtime.mjs`, for a Codex role.
+  test("reads no Codex delta after a context-limit failure", () => {
+    const events = [
+      ...childTurn("reviewer", 1, 1, codex(10, 0, 1), {
+        status: "error",
+        errorKind: "context-limit",
+      }),
+      ...childTurn("reviewer", 2, 10, codex(50, 0, 2)),
+    ];
+    const built = report([source(headless(events))]);
+    expect(model(built, "gpt-6.2-sol").tokens.input).toMatchObject({ sum: 10, partial: true });
+    expect(built.coverage.missingBaselines).toBe(1);
+  });
 });
