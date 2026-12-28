@@ -2194,22 +2194,22 @@ test("copilot names only the cause of a timeout, a cancel, or a signal", async (
   }
 });
 
-// Requirement: a failure with no usable terminal message names the exit code and no stream text (issue #2688).
+// Requirement: a failure with no usable terminal message names the exit code and no event text (issues #2688, #2762).
 test("copilot names the exit code when no terminal message exists", async () => {
   const skills = JSON.stringify({
     type: "session.skills_loaded",
     data: { skills: ["example-skill"] },
   });
-  for (const lines of [
-    [skills],
-    [skills, errorEvent(null)],
-    [skills, errorEvent("text")],
-    [skills, errorEvent({ message: 42 })],
-    [skills, errorEvent({ message: { text: refusalText("example-model") } })],
+  for (const [lines, stderrDetail] of [
+    [[skills], ", stderr: stderr text"],
+    [[skills, errorEvent(null)], ""],
+    [[skills, errorEvent("text")], ""],
+    [[skills, errorEvent({ message: 42 })], ""],
+    [[skills, errorEvent({ message: { text: refusalText("example-model") } })], ""],
   ]) {
     const { error, bytes } = await failedTurn(lines, { stderr: "stderr text" });
     expect(error.message).toBe(
-      `copilot exited with code 1: no Copilot session.error in the output (${bytes} stdout bytes, 11 stderr bytes)`,
+      `copilot exited with code 1: no Copilot session.error in the output (${bytes} stdout bytes, 11 stderr bytes)${stderrDetail}`,
     );
     expect(error.refusedModel).toBeUndefined();
   }
@@ -2271,6 +2271,87 @@ test("copilot redacts a secret that crosses the length cut", async () => {
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+const noEventMessage = (bytes, stderr) =>
+  `copilot exited with code 1: no Copilot session.error in the output (${bytes} stdout bytes, ${Buffer.byteLength(stderr)} stderr bytes)`;
+
+// Requirement: a failure with no session.error names a short stderr and no event text (issue #2762).
+// Usefulness: the only check that the stderr cause reaches the error beside a stream with events.
+test("copilot names a short stderr when the output holds no session.error", async () => {
+  const stderr = 'Error: reasoning effort "minimal" is not supported\n';
+  const { error, bytes } = await failedTurn(
+    [JSON.stringify({ type: "assistant.message", data: { content: "EVENT-TEXT" } })],
+    { stderr },
+  );
+  expect(error.message).toBe(
+    `${noEventMessage(bytes, stderr)}, stderr: Error: reasoning effort "minimal" is not supported`,
+  );
+  expect(error.transient).toBeUndefined();
+  expect(error.refusedModel).toBeUndefined();
+});
+
+// Requirement: the stderr detail holds no secret value and no local path (issue #2762).
+// Usefulness: verifies that the Copilot adapter passes its own roots, which the helper tests cannot show.
+test("copilot redacts a secret and replaces local paths in stderr", async () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "SYNTHETIC-VALUE-0001");
+  vi.stubEnv("COPILOT_HOME", "/home/example user/.copilot");
+  try {
+    // `resolve` adds a drive on Windows, as the adapter does.
+    const spacedRoot = resolve("/home/user/project", "/home/example user/.copilot");
+    const stderr = [
+      "Error: key SYNTHETIC-VALUE-0001 refused",
+      "at /opt/example/lib/index.js",
+      String.raw`at C:\Users\user\p\a.js`,
+      `log ${spacedRoot}/logs/a.log`,
+    ].join("\r\n");
+    const { error, bytes } = await failedTurn([], { stderr });
+    expect(error.message).toBe(
+      `${noEventMessage(bytes, stderr)}, stderr: Error: key [redacted:AGENT_LOOP_TEST_SECRET] refused at [path] at [path] log [path]`,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a long stderr detail is at most 500 characters, cut after redaction (issue #2762).
+// Usefulness: verifies that a secret across the stderr cut leaves no part, which no helper test covers.
+test("copilot bounds a long stderr and leaves no part of a secret at the cut", async () => {
+  const value = "SYNTHETIC-VALUE-0001";
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
+  try {
+    const stderr = `START ${"a".repeat(235)}${value} ${"m".repeat(1000)} END`;
+    const { error } = await failedTurn([], { stderr });
+    const detail = error.message.split(", stderr: ")[1];
+    expect(detail).toMatch(/^START a+.* \.\.\. m+ END$/);
+    expect(detail.length).toBeLessThanOrEqual(500);
+    expect(detail).not.toContain(value.slice(0, 6));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a stderr with no text adds no label (issue #2762).
+// Usefulness: covers whitespace-only stderr. Other tests cover only empty stderr.
+test("copilot keeps the message unchanged for a whitespace-only stderr", async () => {
+  const stderr = " \r\n\t\n";
+  const { error, bytes } = await failedTurn([], { stderr });
+  expect(error.message).toBe(noEventMessage(bytes, stderr));
+});
+
+// Requirement: a failure with a session.error keeps its message and classification (issue #2762).
+// Usefulness: the only check of a session.error beside a stderr that holds text.
+test("copilot leaves stderr out of a failure that holds a session.error", async () => {
+  const stderr = "stderr cause";
+  const { error, bytes } = await failedTurn(
+    [errorEvent({ message: refusalText("example-model"), statusCode: 529 })],
+    { stderr },
+  );
+  expect(error.message).toBe(
+    `copilot exited with code 1: ${refusalText("example-model")} (${bytes} stdout bytes, ${stderr.length} stderr bytes)`,
+  );
+  expect(error.refusedModel).toBe("example-model");
+  expect(error.transient).toBe("capacity");
 });
 
 // Usefulness: acceptance (ADR 0391) — Copilot grants the excerpt directory with --add-dir on read-only turns.

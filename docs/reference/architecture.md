@@ -105,7 +105,7 @@ On a `role dispatch` run, a first turn of the role that ends this way charges no
 
 A failed Codex turn reports a bounded error: the exit cause, the last `error` or `turn.failed` message, and the stdout and stderr byte counts. The failure detail is bounded to 500 characters, including any ellipsis. The error holds no stream content, so command output such as `aggregated_output` never reaches the envelope or the state file. The capacity classification still reads the full event stream.
 
-A failed Copilot turn reports the same bounded form from the terminal `session.error` message. It redacts secrets, then replaces local paths with `[path]`, then cuts the detail to 500 characters. Capacity and refusal marks still read the original event.
+A failed Copilot turn reports the same bounded form from the terminal `session.error` message. It redacts secrets, then replaces local paths with `[path]`, then cuts the detail to 500 characters. Capacity and refusal marks still read the original event. With no `session.error` event, the error says so and gives the byte counts. Text in stderr then follows as `, stderr: <detail>` (ADR 0406). The stderr rules of Claude and Antigravity below also apply to that detail.
 
 A failed Claude or Antigravity turn reports the same bounded form, which ADR 0384 describes. Claude reads the last complete `result` event only when `is_error` is true. It takes that event's `result` text, else its string `errors` entries, else the stderr detail. It then takes a non-empty error-naming `subtype`, else the fixed no-detail text.
 

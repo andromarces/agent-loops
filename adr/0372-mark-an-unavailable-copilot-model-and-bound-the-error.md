@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0406: Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md). The replaced part is the sentence of decision 3 on an ordinary exit with no terminal `session.error` message. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 
@@ -64,4 +66,5 @@ Andro Marces
 - [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md)
 - [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md)
 - Implementation: `runCopilot` in `src/agents/copilot.mjs` and `AGENT_KINDS` in `src/lib/agent-kinds.mjs`. Tests: `tests/agents/copilot.test.mjs`, `tests/lib/agent-kinds.test.mjs`, and `tests/batch/args.test.mjs`
+- [ADR 0406: Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md)
 - [ADR Index](README.md)

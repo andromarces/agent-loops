@@ -279,7 +279,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0369 — [Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md) — accepted
 - 0370 — [Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) — partially-superseded by 0371, 0379
 - 0371 — [Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) — partially-superseded by 0381
-- 0372 — [Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md) — accepted
+- 0372 — [Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md) — partially-superseded by 0406
 - 0374 — [Drop PowerShell expressions and spaced user names from the slot holder text](0374-drop-powershell-expressions-and-spaced-user-names-from-the-slot-holder-text.md) — accepted
 - 0377 — [Mask token values when a secret hides a URL host](0377-mask-token-values-when-a-secret-hides-a-url-host.md) — accepted
 - 0379 — [Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md) — accepted
@@ -296,3 +296,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0393 — [Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md) — accepted
 - 0394 — [Keep the stated bound of a finding class inside the task](0394-keep-the-stated-bound-inside-the-task.md) — accepted
 - 0400 — [Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) — accepted
+- 0406 — [Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md) — accepted
