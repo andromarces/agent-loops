@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { runInstallCommand, runUninstallCommand } from "../../src/install/commands.mjs";
 import { restoreAgentLoopHome } from "../env-helpers.mjs";
@@ -97,6 +97,19 @@ async function pathWith(...commands) {
     await writeFile(join(directory, command), "", "utf8");
   }
   return directory;
+}
+
+/** Every file under `root` with its content, keyed by relative path. */
+async function snapshot(root) {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  const files = entries.filter((entry) => entry.isFile());
+  const contents = await Promise.all(
+    files.map(async (entry) => {
+      const path = join(entry.parentPath, entry.name);
+      return [relative(root, path), await readFile(path, "utf8")];
+    }),
+  );
+  return Object.fromEntries(contents);
 }
 
 function captureConsole() {
@@ -327,6 +340,36 @@ test("uninstall with every item unchecked warns and writes nothing", async () =>
     expect(captured.errors.join("\n")).toContain("No harness selected; nothing to do.");
     expect(captured.logs.join("\n")).not.toContain("Nothing to change.");
     expect(existsSync(settingsPath)).toBe(true);
+  } finally {
+    captured.restore();
+    process.env.PATH = originalPath;
+    restoreAgentLoopHome();
+    process.exitCode = 0;
+  }
+});
+
+// Usefulness: acceptance #2757 — an end-of-input cancel on uninstall changes no file.
+// Ctrl+Z on Windows gives this result, and only install covered it.
+test("uninstall end of input exits 1 and changes no file", async () => {
+  const home = await makeHome();
+  const originalPath = process.env.PATH;
+  const captured = captureConsole();
+  process.env.AGENT_LOOP_HOME = home;
+  process.env.PATH = home;
+  const settingsPath = join(home, ".claude", "settings.json");
+  try {
+    await runInstallCommand(["--harness", "claude", "--yes"]);
+    const before = await snapshot(home);
+    const output = new FakeOutput();
+    const input = new FakeInput();
+    process.exitCode = 0;
+    const run = runUninstallCommand([], { input, output, env: { TERM: "xterm-256color" } });
+    await output.waitFor((text) => text.includes("Select harnesses"));
+    input.emit("keypress", "\x04", { name: "d", ctrl: true });
+    await run;
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(settingsPath)).toBe(true);
+    expect(await snapshot(home)).toEqual(before);
   } finally {
     captured.restore();
     process.env.PATH = originalPath;

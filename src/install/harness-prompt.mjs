@@ -46,14 +46,16 @@ function wrappedRows(lines, columns) {
 /**
  * Renders the checkbox list and resolves one of three outcomes. `supported:
  * false` means the caller must run the numbered prompt. A cancelled prompt
- * (Ctrl+C or end of input) resolves no selection. Side effect: enables raw
- * mode and hides the cursor, and restores both before it settles.
+ * (Ctrl+C or end of input) resolves no selection. Ctrl+D ends input, and so
+ * does Ctrl+Z when `platform` is `win32`. Side effect: enables raw mode and
+ * hides the cursor, and restores both before it settles.
  */
 export async function askHarnessCheckboxes({
   items,
   input = process.stdin,
   output = process.stdout,
   env = process.env,
+  platform = process.platform,
 } = {}) {
   const rawMode = canEnterRawMode(input);
   if (!rawTerminalSupported({ input, output, env }) || !rawMode) {
@@ -168,7 +170,11 @@ export async function askHarnessCheckboxes({
         if ((key?.ctrl && name === "c") || sequence === "\x03") {
           return settle({ supported: true, canceled: true, reason: "sigint" });
         }
-        if ((key?.ctrl && name === "d") || sequence === "\x04") {
+        if (
+          (key?.ctrl && name === "d") ||
+          sequence === "\x04" ||
+          (platform === "win32" && sequence === "\x1a")
+        ) {
           return settle({ supported: true, canceled: true, reason: "end" });
         }
         if (name === "return" || name === "enter" || sequence === "\r" || sequence === "\n") {
