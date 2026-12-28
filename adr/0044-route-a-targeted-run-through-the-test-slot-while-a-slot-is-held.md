@@ -12,7 +12,7 @@ Partially superseded by [ADR 0138: Run one test command at a time in the child t
 
 Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 4's rule that each worker and reviewer turn states the test slot rule. Full turns keep the rule, and every other part stays in force.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's rule that each worker turn states the test slot rule. A `--worker-no-shell` worker turn omits it. Every other part stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's rule that each worker turn states the test slot rule. A `--worker-no-shell` worker turn omits it. Every other part stays in force.
 
 ## Date
 

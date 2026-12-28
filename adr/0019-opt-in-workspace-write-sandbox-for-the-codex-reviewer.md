@@ -8,7 +8,7 @@ Supersedes [ADR 0001: Hybrid orchestrator with deterministic runtime](0001-hybri
 
 Superseded by [ADR 0038: Run the Codex reviewer with no sandbox by default](0038-run-the-codex-reviewer-with-no-sandbox-by-default.md). ADR 0038 replaces the `read-only` default and the boolean `--reviewer-workspace-write` opt-in with a no-sandbox default and `--reviewer-sandbox <read-only|workspace-write>`. The two sandboxed modes, the accepted gaps, and the decisions carried over from ADR 0001 remain in force.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 5 (guard 2)'s rule that the reviewer prompt carries the sandbox note. A full turn keeps the full note; a resumed turn carries one line that names the mode. Every other part stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 5 (guard 2)'s rule that the reviewer prompt carries the sandbox note. A full turn keeps the full note; a resumed turn carries one line that names the mode. Every other part stays in force.
 
 ## Date
 

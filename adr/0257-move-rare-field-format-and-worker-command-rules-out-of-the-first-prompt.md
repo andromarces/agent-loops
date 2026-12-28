@@ -6,7 +6,7 @@ partially-superseded
 
 Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 3’s takes-reportFormat clause and its markdown closing-block clause. Decision 3’s json-only rendering and mode-omission rules stay in force, and every other decision stays in force.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's point to the worker prompt for body edits. The same applies to the consequence about worker shell commands and the refspec push. A `--worker-no-shell` run omits the body-edit block and the push clause. Every other part stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's point to the worker prompt for body edits. The same applies to the consequence about worker shell commands and the refspec push. A no-shell parent prompt carries the short no-lock body form and the general no-shell rule. A no-shell worker prompt omits the push rule and the body-lock steps. Every other part stays in force.
 
 ## Supersedes
 

@@ -12,6 +12,8 @@ restore rule is superseded by
 a re-read that passes the same exit-status and non-empty check as the first read. Every other
 decision, consequence, and alternative stays in force.
 
+Superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 1 and decision 7. A `--worker-no-shell` worker takes no body lock. Its prompt and parent prompt carry the short no-lock form in place of the lock steps. Every other part stays in force.
+
 ## Superseded by
 
 [ADR 0237: Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md) partially supersedes this ADR. The replaced part is decision 8's restore rule. Every other decision, consequence, and alternative stays in force.

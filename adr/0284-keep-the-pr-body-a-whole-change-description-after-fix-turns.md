@@ -6,7 +6,7 @@ partially-superseded
 
 Partially superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md) in part: decision 2's rule that a resumed delta with the body-edit gate closed is byte-identical to the one before that ADR. It is replaced as far as it bars the turn time limit. Decision 2's short whole-change rule stays in force, and it still renders only when the body-edit gate is open: a known PR or an issue task. Every other decision stays in force.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 2's byte-identical rule. A resumed worker turn carries the shared output rule. Decision 2's short whole-change rule stays in force. Every other decision stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 2's byte-identical rule. A resumed worker turn carries the shared output rule. Decision 2's short whole-change rule stays in force. Every other decision stays in force.
 
 ## Supersedes
 

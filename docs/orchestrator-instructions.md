@@ -44,6 +44,7 @@ Collect these before the first dispatch:
   operator turns it on (`--worker-no-shell`, `--worker-no-browser` respectively). The operator supplies them.
   No turn sets them. The headless command and `batch start` take both flags too, and a
   batch applies each to each item that runs a worker.
+  - With `--worker-no-shell`, the worker has no shell, so it runs no command, commit, or push. Do not dispatch a worker for an action that needs a shell. Record it under `notDone` and `open`. This rule wins over each worker rule that needs a shell, such as the commit of a leftover change.
 
 ## Resolving the CLI
 

@@ -1370,13 +1370,21 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
     "Before an edit that is not append-only of the issue that the task addresses",
     "Name a durable path outside the private turn directory",
     "Check that only the target lines differ before the write.",
+    "This turn takes no body lock.",
+    "Read the shared body right before the write and again after it.",
+    "Restore only a line that the first read held and a valid re-read lacks.",
+    "On a failed re-read, write nothing more and report it.",
     "State every result the parent needs",
     "End your response with one report record",
   ];
   for (const marker of kept) expect(full, marker).toContain(marker);
+  const locked = workerPrompt("do the task", true, null, {}, null, { pr: 42 });
+  expect(locked).not.toContain("This turn takes no body lock.");
+  expect(locked).toContain("Run the whole edit of a shared issue");
   const closed = workerPrompt("do the task", true, null, {}, null, { workerNoShell: true });
   expect(closed).not.toContain("Before an edit that is not append-only of the issue");
   expect(closed).not.toContain("Check that only the target lines differ before the write.");
+  expect(closed).not.toContain("This turn takes no body lock.");
   const resumed = workerPrompt("do the task", false, null, {}, null, {
     pr: 42,
     task: "Fix issue #1234.",
@@ -1387,5 +1395,7 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
   expect(resumed).toContain("Read line ranges, not whole files.");
   expect(resumed).toContain("Before an edit that is not append-only of the issue");
   expect(resumed).toContain("Check that only the target lines differ before the write.");
+  expect(resumed).toContain("This turn takes no body lock.");
+  expect(resumed).toContain("Read the shared body right before the write and again after it.");
   expect(resumed).not.toContain("The temporary directory that");
 });

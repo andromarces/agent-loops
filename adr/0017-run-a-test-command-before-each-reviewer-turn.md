@@ -16,7 +16,7 @@ Partially superseded by [ADR 0361: Mask a secret value without its final line br
 
 Partially superseded by [ADR 0367: End the Git Bash commands of a timed-out or canceled test or setup command on Windows](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md). ADR 0367 replaces the Windows part of the approved limit of decision 4, for an orphan that its step reaches.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's clause that the prompt states the timeout status is neither a pass nor a failure. A passing test run omits the failure and timeout guidance; every other run keeps it. Every other part stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's clause that the prompt states the timeout status is neither a pass nor a failure. A passing test run omits the failure and timeout guidance; every other run keeps it. Every other part stays in force.
 
 Parts in force. Each decision that the table does not name is in force in full.
 

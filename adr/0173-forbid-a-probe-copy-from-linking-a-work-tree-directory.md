@@ -6,7 +6,7 @@ partially-superseded
 
 Superseded by [ADR 0174: Forbid a reviewer probe copy from linking into the work tree](0174-forbid-a-reviewer-probe-copy-from-linking-into-the-work-tree.md). ADR 0174 replaces decision 2's install-ban sentence, so the ban names any probe copy, decision 7, which kept the reviewer probe-copy rule unchanged, the consequence that the reviewer prompt links the work tree's dependency directory, and alternative 4, which declined to change the reviewer rule. Decisions 1, 3, 4, 5, and 6 and every other consequence remain in force.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decisions 1 to 6's worker probe-copy rules and acceptance checks 1 to 6. A `--worker-no-shell` worker prompt omits the probe-copy rule. All five CLIs passed the pnpm variable, so decision 6's pnpm clause is deleted too. The `vp` store sentences and install bans stay. Every other part stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decisions 1 to 6's worker probe-copy rules and acceptance checks 1 to 6. A `--worker-no-shell` worker prompt omits the probe-copy rule. All five CLIs passed the pnpm variable, so decision 6's pnpm clause is deleted too. The `vp` store sentences and install bans stay. Every other part stays in force.
 
 ## Date
 

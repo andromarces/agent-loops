@@ -12,7 +12,7 @@ Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-
 
 Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decision 5's statement that the crash session record holds only pre-assigned ids. The orchestrator and reviewer record can hold `pendingFullRules` ([ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)) and `sessionPromptBytes` ([ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md)). It holds no worker id and no body-edit mark. The rest of decision 5 and every other decision stay in force.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in two parts. Decision 2's carrying resumed delta also carries the closing-issues rule. Decision 6's no-other-prompt-byte rule yields to the shared output rule and its gate changes. A `--worker-no-shell` carrying delta keeps only `taskIssueProtectionRule` and the diff check sentence. Every other decision stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in two parts. Decision 2's carrying resumed delta also carries the closing-issues rule. Decision 6's no-other-prompt-byte rule yields to the shared output rule and its gate changes. A `--worker-no-shell` carrying delta keeps `BODY_DIFF_CHECK`, `NO_SHELL_BODY_EDIT_RULE`, and `taskIssueProtectionRule`. Every other decision stays in force.
 
 ## Supersedes
 

@@ -73,6 +73,9 @@ const bodyEditRule =
 // for a length-only difference (issue #2099, ADR 0260).
 export const BODY_DIFF_CHECK = "Check that only the target lines differ before the write.";
 
+const NO_SHELL_BODY_EDIT_RULE =
+  "This turn takes no body lock. Read the shared body right before the write and again after it. Restore only a line that the first read held and a valid re-read lacks. On a failed re-read, write nothing more and report it.";
+
 const bodyDiffRule = (options) => {
   const forms = bodyDiffCommandForms(options);
   const lead =
@@ -117,7 +120,7 @@ const taskIssueProtectionRule =
   "Before an edit that is not append-only of the issue that the task addresses, read the issue again and compare it with the issue text that you worked from. When lines that your edit does not own differ, write nothing and report the difference in `blockers`.";
 
 const bodyEditRules = (options, workerNoShell = false) => {
-  if (workerNoShell) return [BODY_DIFF_CHECK, taskIssueProtectionRule];
+  if (workerNoShell) return [BODY_DIFF_CHECK, NO_SHELL_BODY_EDIT_RULE, taskIssueProtectionRule];
   const platform = options?.platform ?? process.platform;
   return [
     bodyLockRule(options),

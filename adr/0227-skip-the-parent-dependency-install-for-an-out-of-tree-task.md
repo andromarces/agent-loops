@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's rule that the `node_modules` link ban and install ban stay in force. A `--worker-no-shell` worker prompt omits `ownNodeModulesRule`. Every other decision stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's rule that the `node_modules` link ban and install ban stay in force. A `--worker-no-shell` worker prompt omits `ownNodeModulesRule`. Every other decision stays in force.
 
 ## Date
 

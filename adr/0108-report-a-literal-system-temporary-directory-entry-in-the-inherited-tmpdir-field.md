@@ -8,7 +8,7 @@ The superseded part is decision 5's rule that the parent names every literal ent
 
 [ADR 0225](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) partially supersedes this ADR too. It replaces decision 3's rule that a worker turn reads the literal roots only, and every sentence that restates it, including the Consequences. A worker turn now also reads the inherited temporary directory, with its literal roots read independently and its inherited read bounded. Decisions 1, 2, 4, and 5, decision 3's reviewer read, and the rest of the ADR stay in force.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's rule that the literal-temporary-path prompt restriction stays. A `--worker-no-shell` worker prompt omits that restriction. Every other part stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 4's rule that the literal-temporary-path prompt restriction stays. A `--worker-no-shell` worker prompt omits that restriction. Every other part stays in force.
 
 ## Superseded by
 

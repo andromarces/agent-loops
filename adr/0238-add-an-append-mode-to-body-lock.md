@@ -19,7 +19,7 @@ rule, so every consequence stays in force as scoped here. Every other decision, 
 and alternative stays in force. The exception is the parts of decision 7 already superseded by
 ADR 0256 and ADR 0260.
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 7's worker-prompt placement of the append form and body-edit rules. A `--worker-no-shell` worker prompt omits the append form and the lock, read, write, edit, and diff rules. `taskIssueProtectionRule` and the diff check sentence stay. Every other part stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 7's worker-prompt and parent-prompt placement of the append form and body-edit rules. A no-shell worker prompt omits the append form and the lock, read, write, edit, and diff rules. It carries the short no-lock rule, the diff check, and task-issue protection. A no-shell parent prompt uses the short no-lock form. Every other part stays in force.
 
 ## Superseded by
 

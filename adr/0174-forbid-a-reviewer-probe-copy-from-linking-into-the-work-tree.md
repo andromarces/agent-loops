@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0389: Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decisions 5 and 6's worker probe-copy form and install ban. A `--worker-no-shell` worker prompt omits them. Every other decision stays in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decisions 5 and 6's worker probe-copy form and install ban. A `--worker-no-shell` worker prompt omits them. Every other decision stays in force.
 
 ## Supersedes
 

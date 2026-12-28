@@ -2132,6 +2132,14 @@ test("docs/orchestrator-instructions.md relays operator decisions to the reviewe
   );
 });
 
+// Usefulness: issue #2721 states the no-shell worker rule beside the --worker-no-shell line.
+test("orchestrator instructions state the no-shell worker rule beside the flag", async () => {
+  const text = (await readInstructions()).replace(/\s+/g, " ");
+  expectRule(text, /--worker-no-shell/i, /no shell/i, /no command, commit, or push/i);
+  expectRule(text, /notDone/i, /open/i);
+  expectRule(text, /wins over each worker rule/i, /commit of a leftover change/i);
+});
+
 // Usefulness: verifies the core stays within one read of the Claude Code read tool (25,000 token
 // cap, #1061). The byte bound leaves headroom at the density that the cap showed in #1055 (870
 // lines of 1581 for about 62 KB). A larger core makes the parent read the file by pages again.
@@ -2476,6 +2484,9 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   );
   const core = await readFile(instructionsPath, "utf8");
   expectRule(section, /restores? any item/i, /first read/i, /re-read/i);
+  expectRule(section, /every loop of a batch/i, /except a no-shell worker/i);
+  expectRule(section, /no-shell worker/i, /takes no body lock/i);
+  expectRule(section, /no-shell worker/i, /concurrent writer can still drop a line/i);
   expectRule(
     section,
     /re-read the same way as the first read/i,
