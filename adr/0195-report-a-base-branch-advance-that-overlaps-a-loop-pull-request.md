@@ -2,7 +2,21 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0393: Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md).
+The replaced part is decision 4's sentence on `overlappingPaths` output.
+Default `batch status` bounds `baseAdvanced.overlappingPaths` to 20 entries and adds `overlappingPathsTotal`.
+`--full` prints the stored list.
+Every other decision, consequence, and alternative stays in force.
+
+## Superseded by
+
+[adr/0393-print-a-compact-batch-status-by-default.md](0393-print-a-compact-batch-status-by-default.md)
+partially supersedes this ADR. The replaced part is decision 4's sentence on `overlappingPaths`
+output. Default `batch status` bounds `baseAdvanced.overlappingPaths` to 20 entries and adds
+`overlappingPathsTotal`. `--full` prints the stored list. Every other decision, consequence, and
+alternative stays in force.
 
 ## Date
 

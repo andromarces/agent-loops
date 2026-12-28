@@ -24,6 +24,8 @@ Do not dispatch one `role` turn per item for a batch. The batch command owns the
 
 Read a batch with `agent-loop batch status --batch <id>`. Continue an interrupted batch with `agent-loop batch resume --batch <id>`. A `needs-owner` loop is not a failure and is not retried. Before `resume`, do the `step` of the decision, or resolve the named local or remote state when it has none. Answer `abandon` where the decision recommends it.
 
+`batch status --batch <id>` prints compact JSON without task text. Add `--full` for task text or full path lists. Each path list holds its first 20 entries and a total: `pathsTotal`, `conflictsTotal`, or `overlappingPathsTotal`. With no id, `batch status` lists each batch's id, stored status, creation time, and loop status counts. The final `batch start` and `batch resume` summaries omit task text.
+
 `batch resume` retries one failed loop: a loop that failed at `--setup-cmd` before any attempt. The retry takes the claim again through the normal path and accepts its own kept work tree. It also accepts a branch absence that a successful remote read confirms. It then reruns the setup in that work tree.
 
 A live claim held elsewhere, an eligibility refusal, or a work-tree refusal blocks that retry. The blocked retry writes nothing, and the loop keeps its stored result. A second setup failure leaves the loop failed. A queued retry from an exited re-setup follows the handling of any queued loop, including a skip when its issue is closed. A cancel during re-setup leaves the loop retry-eligible. The retry launch marks the batch running, as a resume does before any other launch.

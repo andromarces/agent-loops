@@ -23,7 +23,12 @@ import { runAudit } from "./audit.mjs";
 import { removeBatch } from "./remove.mjs";
 import { runGh } from "../lib/checks/gh-api.mjs";
 import { answerDecision } from "./decisions.mjs";
-import { readBatchStatus } from "./status.mjs";
+import {
+  compactBatchStatus,
+  compactSummary,
+  listBatchStatuses,
+  readBatchStatus,
+} from "./status.mjs";
 import { newBatchId, queuedLoop } from "./loop-records.mjs";
 import { runBatch } from "./supervisor.mjs";
 import {
@@ -61,7 +66,7 @@ Usage:
     --orchestrator <cli> --worker <cli> --reviewer <cli> \\
     --loops <n> --max-steps <n> [settings]
 
-  agent-loop batch status [--batch <id>]
+  agent-loop batch status [--batch <id>] [--full]
   agent-loop batch resume --batch <id>
   agent-loop batch answer --batch <id> --decision <decision id> --option <key>
   agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
@@ -189,6 +194,13 @@ clean, and pushes nothing. It is off by default, and batch status shows the stor
 no --test-cmd, no setup runs and tests are skipped. When no trial merge result is recorded, the
 summary holds trialMergeNotRun with the reason, and batch status shows it for a stored batch.
 
+\`batch status\` prints one-line JSON without task text by default. It omits \`items\`, \`task\`,
+\`taskText\`, \`taskOverride\`, \`text\`, and \`settings.taskTemplate\`, and keeps \`taskSource\`.
+--full prints the present indented JSON for both status forms. With no id, \`batch status\` prints
+one entry per batch with \`id\`, \`status\`, \`createdAt\`, and loop status counts. A compact path
+list keeps its first 20 entries and adds \`pathsTotal\`, \`conflictsTotal\`, or
+\`overlappingPathsTotal\`. The final \`batch start\` and \`batch resume\` summaries use the compact loop entry and omit task text.
+
 \`batch stop\` stops one item of a running batch, leaves every other loop running, and keeps the
 stopped loop's work tree, branch, and pull request. --item is the identity that \`batch status\`
 shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the local claim;
@@ -283,22 +295,27 @@ Ctrl+Break, or a console close unless Windows ends the runtime first.
 // The readers scan by hand rather than through `walkFlags`: `--help` wins over every later flag, and
 // a value flag accepts a dash argument, which are the orders that `batch status` and `batch answer`
 // document.
-function readIdFlag(argv, name) {
+function readIdFlag(argv, name, { allowFull = false } = {}) {
   let id = null;
+  let full = false;
   for (let i = 0; i < argv.length; i += 1) {
     const raw = argv[i];
     const eq = raw.startsWith("--") ? raw.indexOf("=") : -1;
     const flag = eq === -1 ? raw : raw.slice(0, eq);
+    if (allowFull && raw === "--full") {
+      full = true;
+      continue;
+    }
     if (flag === name) {
       const value = eq === -1 ? argv[++i] : raw.slice(eq + 1);
       if (!value) throw usage(`Missing value for ${name}.`);
       id = value;
       continue;
     }
-    if (flag === "--help" || flag === "-h") return { help: true, id };
+    if (flag === "--help" || flag === "-h") return { help: true, id, full };
     throw usage(`Unknown argument: ${raw}`);
   }
-  return { help: false, id };
+  return { help: false, id, full };
 }
 
 function readAnswerArgs(argv) {
@@ -662,6 +679,7 @@ async function runSetTaskCommand(argv, runsRoot) {
   return 0;
 }
 const readBatchFlag = (argv) => readIdFlag(argv, "--batch");
+const readStatusFlag = (argv) => readIdFlag(argv, "--batch", { allowFull: true });
 
 /**
  * The stored settings that a `batch resume` rebuilds from its manifest. A state written before a
@@ -893,20 +911,24 @@ export async function runBatchMain(argv, { holdSleep = false, deps = {} } = {}) 
         runsRoot,
         gh: runGh,
       });
-      console.log(JSON.stringify(summary, null, 2));
+      console.log(JSON.stringify(compactSummary(summary), null, 2));
       return exitCode;
     }
     if (command === "status") {
-      const { help, id } = readBatchFlag(argv.slice(1));
+      const { help, id, full } = readStatusFlag(argv.slice(1));
       if (help) {
         console.log(BATCH_USAGE);
         return 0;
       }
       if (id === null) {
-        console.log(JSON.stringify(await listBatches(runsRoot), null, 2));
+        const value = full ? await listBatches(runsRoot) : await listBatchStatuses(runsRoot);
+        console.log(JSON.stringify(value, null, full ? 2 : undefined));
         return 0;
       }
-      console.log(JSON.stringify(await readBatchStatus({ runsRoot, id, gh: runGh }), null, 2));
+      const view = await readBatchStatus({ runsRoot, id, gh: runGh });
+      console.log(
+        JSON.stringify(full ? view : compactBatchStatus(view), null, full ? 2 : undefined),
+      );
       return 0;
     }
     if (command === "answer") {
@@ -973,7 +995,7 @@ export async function runBatchMain(argv, { holdSleep = false, deps = {} } = {}) 
         throw usage("Missing required --batch.");
       }
       const { exitCode, summary } = await resumeBatch({ runsRoot, id, holdSleep });
-      console.log(JSON.stringify(summary, null, 2));
+      console.log(JSON.stringify(compactSummary(summary), null, 2));
       return exitCode;
     }
     throw usage(`Unknown batch command: ${command}`);

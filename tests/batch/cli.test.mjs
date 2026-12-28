@@ -16,13 +16,14 @@ import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { removeBatch } from "../../src/batch/remove.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
 import { refuseRootInGitWorkTree } from "../../src/batch/args.mjs";
 import { tryStateLock as acquireStateLock } from "../../src/lib/state-lock.mjs";
 import { writeAudit } from "../../src/batch/audit-store.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { git } from "../../src/batch/git.mjs";
-import { batchPaths, readManifest } from "../../src/batch/store.mjs";
+import { batchPaths, listBatches, readManifest } from "../../src/batch/store.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { deadPid } from "../process-helpers.mjs";
@@ -40,6 +41,16 @@ vi.mock("../../src/lib/sleep-assertion.mjs", async (importOriginal) => {
 });
 
 const auditRun = vi.hoisted(() => ({ fake: null }));
+const batchRun = vi.hoisted(() => ({ fake: null }));
+const ghApi = vi.hoisted(() => ({ calls: [], fail: false }));
+
+vi.mock("../../src/batch/supervisor.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    runBatch: (options) => (batchRun.fake ?? real.runBatch)(options),
+  };
+});
 vi.mock("../../src/batch/audit.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -54,6 +65,8 @@ vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
   return {
     ...real,
     runGh: async (args, cwd, options) => {
+      ghApi.calls.push(args);
+      if (ghApi.fail) return { status: 1, stdout: "", stderr: "gh blocked in test" };
       if (slugRead.fail && args[0] === "repo" && args[1] === "view") {
         return { status: 1, stdout: "", stderr: "not found" };
       }
@@ -308,6 +321,430 @@ test("a missing flag value exits 2 for batch and audit starts", async () => {
 test("status of an unknown batch exits 2", async () => {
   const { code } = await runQuiet(["status", "--batch", "no-such-batch"]);
   expect(code).toBe(2);
+});
+
+async function runWithRoot(runsRoot, argv) {
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    return await runQuiet(argv);
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+  }
+}
+
+async function writeStatusStore(runsRoot, { manifest, loops = [], files = {} }) {
+  const paths = batchPaths(runsRoot);
+  const dir = paths.batchDir(manifest.id);
+  await mkdir(join(dir, "loops"), { recursive: true });
+  await writeFile(join(dir, "batch.json"), `${JSON.stringify(manifest)}\n`);
+  for (const loop of loops) {
+    const key = loop.issue ?? loop.key;
+    await writeFile(paths.loop(manifest.id, key), `${JSON.stringify(loop)}\n`);
+  }
+  for (const [relative, text] of Object.entries(files)) {
+    const file = join(dir, relative);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, text);
+  }
+  return dir;
+}
+
+function statusManifest(id, overrides = {}) {
+  return {
+    id,
+    repo: "C:/repo",
+    repoKey: `key-${id}`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    base: "main",
+    workTreeRoot: "C:/root",
+    issues: [1],
+    items: [{ key: 1, kind: "issue", number: 1, mode: "work-first" }],
+    skipped: [],
+    status: "completed",
+    settings: { loops: 1, maxSteps: 1 },
+    ...overrides,
+  };
+}
+
+function statusLoop(issue, overrides = {}) {
+  return {
+    issue,
+    key: issue,
+    kind: "issue",
+    number: issue,
+    mode: "work-first",
+    status: "succeeded",
+    skipReason: null,
+    reason: null,
+    attempts: 1,
+    branch: `batch/b/${issue}`,
+    workTree: null,
+    transcript: null,
+    log: null,
+    pid: null,
+    startTime: null,
+    stepsUsed: 1,
+    remainingSteps: 0,
+    pr: null,
+    prUndeclared: null,
+    cleanup: null,
+    decision: null,
+    blockingIssues: [],
+    report: null,
+    ...overrides,
+  };
+}
+
+// Usefulness: compact --batch output omits every long task marker and keeps taskSource (issue 2725).
+test("compact --batch output omits long task text and keeps taskSource", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-compact-"));
+  const marker = `UNIQUE_TASK_MARKER_${"x".repeat(120)}`;
+  const source = { kind: "inline", time: "2026-01-01T00:00:00.000Z" };
+  const manifest = statusManifest("b-compact", {
+    issues: [1, "task-free"],
+    items: [
+      { key: 1, kind: "issue", number: 1, mode: "work-first", task: `${marker}-override` },
+      {
+        key: "task-free",
+        kind: "task",
+        id: "free",
+        mode: "work-first",
+        text: `${marker}-free`,
+        task: `${marker}-free-override`,
+      },
+    ],
+    skipped: [
+      {
+        issue: 3,
+        key: 3,
+        kind: "issue",
+        number: 3,
+        mode: "work-first",
+        status: "skipped",
+        task: `${marker}-skipped`,
+        taskText: `${marker}-skipped-text`,
+        taskOverride: `${marker}-skipped-override`,
+        text: `${marker}-skipped-free`,
+        taskSource: source,
+      },
+    ],
+    settings: { loops: 1, maxSteps: 1, taskTemplate: `Template ${marker} {issue}` },
+  });
+  const loops = [
+    {
+      ...statusLoop(1),
+      task: `${marker}-loop-task`,
+      taskText: `${marker}-set-task`,
+      taskOverride: `${marker}-loop-override`,
+      text: `${marker}-loop-free`,
+      taskSource: source,
+    },
+    {
+      ...statusLoop("task-free", { kind: "task", number: null }),
+      task: `${marker}-free-loop`,
+      taskText: `${marker}-free-set`,
+      text: `${marker}-free-text`,
+      taskSource: source,
+    },
+  ];
+  await writeStatusStore(runsRoot, { manifest, loops });
+  try {
+    const compact = await runWithRoot(runsRoot, ["status", "--batch", "b-compact"]);
+    expect(compact.code).toBe(0);
+    expect(compact.out).not.toContain(marker);
+    expect(compact.out).not.toContain("\n");
+    const parsed = JSON.parse(compact.out);
+    expect(parsed.items).toBeUndefined();
+    expect(parsed.settings.taskTemplate).toBeUndefined();
+    expect(parsed.loops[0].task).toBeUndefined();
+    expect(parsed.loops[0].taskText).toBeUndefined();
+    expect(parsed.loops[0].taskOverride).toBeUndefined();
+    expect(parsed.loops[0].text).toBeUndefined();
+    expect(parsed.loops[0].taskSource).toEqual(source);
+    expect(parsed.loops[1].taskSource).toEqual(source);
+    expect(parsed.skipped[0].task).toBeUndefined();
+    expect(parsed.skipped[0].taskText).toBeUndefined();
+    expect(parsed.skipped[0].taskOverride).toBeUndefined();
+    expect(parsed.skipped[0].text).toBeUndefined();
+    expect(parsed.skipped[0].taskSource).toEqual(source);
+    const full = await runWithRoot(runsRoot, ["status", "--batch", "b-compact", "--full"]);
+    expect(full.out).toContain(marker);
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: --full prints the present indented JSON for both the batch and list forms (issue 2725).
+test("--full prints the present indented output for both status forms", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-full-"));
+  const manifest = statusManifest("b-full");
+  const loops = [statusLoop(1, { pr: null })];
+  await writeStatusStore(runsRoot, { manifest, loops });
+  try {
+    const expectedBatch = JSON.stringify(
+      await readBatchStatus({ runsRoot, id: "b-full" }),
+      null,
+      2,
+    );
+    const expectedList = JSON.stringify(await listBatches(runsRoot), null, 2);
+    const fullBatch = await runWithRoot(runsRoot, ["status", "--batch", "b-full", "--full"]);
+    expect(fullBatch.code).toBe(0);
+    expect(fullBatch.out).toBe(expectedBatch);
+    const fullList = await runWithRoot(runsRoot, ["status", "--full"]);
+    expect(fullList.code).toBe(0);
+    expect(fullList.out).toBe(expectedList);
+    const compactBatch = await runWithRoot(runsRoot, ["status", "--batch", "b-full"]);
+    expect(compactBatch.out).not.toBe(expectedBatch);
+    expect(compactBatch.out).not.toContain("\n");
+    const compactList = await runWithRoot(runsRoot, ["status"]);
+    expect(compactList.out).not.toBe(expectedList);
+    expect(compactList.out).not.toContain("\n");
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: the no-id form has the same byte length for short and very long task and report text (issue 2725).
+test("no-id status has the same bytes for a short and a very long task and report", async () => {
+  const marker = `HUGE_REPORT_MARKER_${"y".repeat(20000)}`;
+  const shortRoot = await mkdtemp(join(tmpdir(), "batch-status-short-"));
+  const longRoot = await mkdtemp(join(tmpdir(), "batch-status-long-"));
+  const manifest = statusManifest("b-length", {
+    createdAt: "2026-01-02T00:00:00.000Z",
+    settings: { loops: 1, maxSteps: 1, taskTemplate: "Work {issue}" },
+  });
+  const shortLoop = statusLoop(1, {
+    task: "short task",
+    taskText: "short task",
+    text: "short task",
+    report: {
+      state: "read",
+      summary: { deferred: "", notDone: "", open: "", notes: "short" },
+      error: null,
+      warnings: [],
+      warningsOverflow: 0,
+    },
+  });
+  const longLoop = statusLoop(1, {
+    task: `${marker}-task`,
+    taskText: `${marker}-taskText`,
+    text: `${marker}-text`,
+    report: {
+      state: "read",
+      summary: { deferred: marker, notDone: "", open: "", notes: marker },
+      error: null,
+      warnings: [],
+      warningsOverflow: 0,
+    },
+  });
+  await writeStatusStore(shortRoot, { manifest, loops: [shortLoop] });
+  await writeStatusStore(longRoot, {
+    manifest: {
+      ...manifest,
+      settings: { loops: 1, maxSteps: 1, taskTemplate: `${marker} {issue}` },
+      items: [{ key: 1, kind: "issue", number: 1, task: `${marker}-item` }],
+    },
+    loops: [longLoop],
+  });
+  try {
+    const short = await runWithRoot(shortRoot, ["status"]);
+    const long = await runWithRoot(longRoot, ["status"]);
+    expect(short.code).toBe(0);
+    expect(long.code).toBe(0);
+    expect(Buffer.byteLength(long.out)).toBe(Buffer.byteLength(short.out));
+    expect(long.out).toBe(short.out);
+    expect(long.out).not.toContain(marker);
+  } finally {
+    await removePath(shortRoot);
+    await removePath(longRoot);
+  }
+});
+
+// Usefulness: a corrupt checkpoint keeps its entry with an error and does not hide a healthy batch (issue 2725).
+test("no-id status keeps a batch with a corrupt checkpoint beside a healthy batch", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-corrupt-"));
+  const healthyManifest = statusManifest("b-healthy", {
+    createdAt: "2026-01-01T00:00:00.000Z",
+    issues: [10, 11],
+    items: [
+      { key: 10, kind: "issue", number: 10 },
+      { key: 11, kind: "issue", number: 11 },
+      { key: 12, kind: "issue", number: 12 },
+    ],
+    skipped: [
+      {
+        issue: 12,
+        key: 12,
+        kind: "issue",
+        number: 12,
+        status: "skipped",
+        skipReason: "closed",
+      },
+    ],
+    status: "running",
+  });
+  const badManifest = statusManifest("b-corrupt", {
+    createdAt: "2026-01-02T00:00:00.000Z",
+    issues: [20],
+    items: [{ key: 20, kind: "issue", number: 20 }],
+    status: "completed",
+  });
+  await writeStatusStore(runsRoot, {
+    manifest: healthyManifest,
+    loops: [statusLoop(10, { status: "running", pid: await deadPid(), pr: 11 })],
+  });
+  await writeStatusStore(runsRoot, {
+    manifest: badManifest,
+    files: { "loops/issue-20.json": "{not-json\n" },
+  });
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  ghApi.calls.length = 0;
+  ghApi.fail = true;
+  try {
+    const result = await runQuiet(["status"]);
+    expect(result.code).toBe(0);
+    expect(ghApi.calls).toEqual([]);
+    expect(result.out).not.toContain("\n");
+    const entries = JSON.parse(result.out);
+    expect(entries.map((entry) => entry.id)).toEqual(["b-corrupt", "b-healthy"]);
+    expect(entries[0]).toMatchObject({
+      id: "b-corrupt",
+      status: "completed",
+      createdAt: "2026-01-02T00:00:00.000Z",
+    });
+    expect(entries[0].error).toBeTruthy();
+    expect(entries[1]).toEqual({
+      id: "b-healthy",
+      status: "running",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      loops: { stale: 1, queued: 1, skipped: 1 },
+    });
+  } finally {
+    ghApi.fail = false;
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: printed start and resume summaries omit task text and keep other fields and path lists (issue 2725).
+test("printed start and resume summaries omit task text", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-summary-compact-"));
+  const repo = await createTempRepo();
+  const marker = `SUMMARY_TASK_MARKER_${"z".repeat(80)}`;
+  const source = { kind: "inline", time: "2026-01-01T00:00:00.000Z" };
+  const summary = {
+    batchId: "b-summary",
+    status: "completed",
+    overlapGroups: [{ pulls: [1, 2], paths: Array.from({ length: 21 }, (_, i) => `p${i}.mjs`) }],
+    loops: [
+      {
+        ...statusLoop(1),
+        task: `${marker}-task`,
+        taskText: `${marker}-taskText`,
+        taskOverride: `${marker}-taskOverride`,
+        text: `${marker}-text`,
+        taskSource: source,
+        decision: { id: "d1", state: "pending", step: "Run resume now.", recommended: "resume" },
+        report: {
+          state: "read",
+          summary: { deferred: "", notDone: "", open: "", notes: "keep this note" },
+        },
+      },
+    ],
+  };
+  const base = (await git(["rev-parse", "--abbrev-ref", "HEAD"], repo)).stdout;
+  try {
+    await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: repo });
+    await execa(
+      "git",
+      ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`],
+      { cwd: repo },
+    );
+    batchRun.fake = async () => ({ exitCode: 0, summary });
+    const started = await runWithRoot(runsRoot, [
+      "start",
+      "--repo",
+      repo,
+      "--base",
+      base,
+      "--issue",
+      "1",
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "1",
+    ]);
+    expect(started.code).toBe(0);
+    expect(started.out).not.toContain(marker);
+    expect(started.out).toContain('\n  "batchId"');
+    const startedSummary = JSON.parse(started.out);
+    expect(startedSummary.loops[0].task).toBeUndefined();
+    expect(startedSummary.loops[0].taskText).toBeUndefined();
+    expect(startedSummary.loops[0].taskOverride).toBeUndefined();
+    expect(startedSummary.loops[0].text).toBeUndefined();
+    expect(startedSummary.loops[0].taskSource).toEqual(source);
+    expect(startedSummary.loops[0].decision.step).toBe("Run resume now.");
+    expect(startedSummary.loops[0].report.summary.notes).toBe("keep this note");
+    expect(startedSummary.overlapGroups[0].paths).toHaveLength(21);
+    const resumeManifest = statusManifest("b-resume", {
+      repo,
+      base,
+      workTreeRoot: join(runsRoot, "resume-root"),
+      items: [{ key: 1, kind: "issue", number: 1, mode: "work-first" }],
+      settings: {
+        loops: 1,
+        maxSteps: 1,
+        taskTemplate: "Work {issue}",
+        roles: {
+          orchestrator: { kind: "codex", model: null, effort: null },
+          worker: { kind: "claude", model: null, effort: null },
+          reviewer: { kind: "agy", model: null, effort: null },
+        },
+      },
+    });
+    await writeStatusStore(runsRoot, { manifest: resumeManifest, loops: [statusLoop(1)] });
+    const resumed = await runWithRoot(runsRoot, ["resume", "--batch", "b-resume"]);
+    expect(resumed.code).toBe(0);
+    expect(resumed.out).not.toContain(marker);
+    expect(resumed.out).toContain('\n  "batchId"');
+    const resumedSummary = JSON.parse(resumed.out);
+    expect(resumedSummary.loops[0].task).toBeUndefined();
+    expect(resumedSummary.loops[0].taskText).toBeUndefined();
+    expect(resumedSummary.loops[0].taskSource).toEqual(source);
+    expect(resumedSummary.loops[0].report.summary.notes).toBe("keep this note");
+    expect(resumedSummary.overlapGroups[0].paths).toHaveLength(21);
+  } finally {
+    batchRun.fake = null;
+    await removePath(repo);
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: resume, remove, batch audit, and --full=value refuse --full as an unknown argument (issue 2725).
+test("only batch status accepts --full and it takes no value", async () => {
+  for (const argv of [
+    ["resume", "--batch", "known", "--full"],
+    ["remove", "--batch", "known", "--full"],
+    ["status", "--full=1"],
+    ["status", "--batch", "known", "--full=1"],
+    ["audit", "status", "--full"],
+    ["audit", "status", "--audit", "known", "--full"],
+  ]) {
+    const { code, out, err } = await runQuiet(argv);
+    expect(code).toBe(2);
+    expect(out).toBe("");
+    expect(err.flat().join("\n")).toContain("Unknown argument: --full");
+  }
 });
 
 // Usefulness: a failed {repoSlug} read is a refusal before any state write, so start exits 2 as
