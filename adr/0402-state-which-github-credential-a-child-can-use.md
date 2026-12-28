@@ -57,6 +57,7 @@ Andro Marces
 ## Links
 
 - [Issue #2754: State which GitHub credential a child can use after a refused write](https://github.com/andromarces/agent-loops/issues/2754)
+- [Pull request #2764: State which GitHub credential a child can use after a refused write](https://github.com/andromarces/agent-loops/pull/2764)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - [Implementation: rule](../src/prompts/rules.mjs)
 - [Implementation: worker prompt](../src/prompts/worker.mjs)
