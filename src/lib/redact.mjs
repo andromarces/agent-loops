@@ -295,12 +295,16 @@ function mergeRuns(runs, extra) {
  * Replaces the value of a `token` query parameter in a `raw.githubusercontent.com` URL with
  * `[redacted:token]`, raw or JSON-escaped. The rest of the text stays. The scan consumes each
  * character once, so it is linear in the text length, and the rule is idempotent. It needs no
- * environment value (ADR 0275).
+ * environment value (ADR 0275). With `keepControls`, the control characters of a value follow its
+ * marker, so a later removal still finds each terminal sequence.
  * @param {string} text
  */
-export function redactTokenUrls(text) {
+export function redactTokenUrls(text, { keepControls = false } = {}) {
   return text.replace(TOKEN_URL_RUN, (run) =>
-    run.replace(TOKEN_PARAM, `$1token=${TOKEN_URL_MARKER}`),
+    run.replace(TOKEN_PARAM, (_match, separator, value) => {
+      const kept = keepControls ? (value.match(/\p{Cc}/gu) ?? []).join("") : "";
+      return `${separator}token=${TOKEN_URL_MARKER}${kept}`;
+    }),
   );
 }
 

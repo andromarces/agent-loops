@@ -311,6 +311,7 @@ test("terminal cleanup replaces a known root that holds a space", () => {
     [String.raw`open C:\Users\Jane Doe\a.json failed`, "open [path] failed"],
     ["open file:///C:/Users/Jane Doe/a.json failed", "open [path] failed"],
     ["open /c/Users/Jane Doe/a.json failed", "open [path] failed"],
+    ["at/home/jane doe/work app/a.json failed", "at[path] failed"],
     ["open '/home/jane doe/work app/a b/c.json' failed", "open '[path]' failed"],
     ["open '/home/o'brien dir/a.json' failed", "open '[path]' failed"],
     ["/home/jane doe/work app is not supported for model", "[path] is not supported for model"],
@@ -319,7 +320,7 @@ test("terminal cleanup replaces a known root that holds a space", () => {
   }
 });
 
-// Requirement: a known root matches only at a path boundary (issue #2762).
+// Requirement: a known root ends only at a name boundary (issue #2762).
 // Usefulness: covers a sibling name that starts with the root, where the root must not match.
 test("terminal cleanup does not match a known root inside a longer name", () => {
   expect(stderrDetail("open /my work/app2/x failed", ["/my work/app"])).toBe(
@@ -340,21 +341,49 @@ test("terminal cleanup keeps ordinary slash text that repeats a short root", () 
   }
 });
 
-// Requirement: a known spaced root matches only where a path can start (issue #2762).
-// Usefulness: covers the text in front of a root: a word, a separator, a `file:` URL, and a long-path prefix.
-test("terminal cleanup replaces a spaced root only where a path can start", () => {
+// Requirement: a known root with a space or a quote is masked wherever it stands (issue #2762).
+// Usefulness: covers a root directly after an option prefix or a word, for POSIX and Windows roots.
+test("terminal cleanup replaces a spaced root after an option prefix or a word", () => {
   const roots = ["/home/jane doe", String.raw`C:\Users\Jane Doe`];
-  for (const text of ["at/home/jane doe", "x//home/jane doe", String.raw`x\C:\Users\Jane Doe`]) {
-    expect(stderrDetail(text, roots), text).toBe(text);
-  }
-  for (const text of [
-    "(/home/jane doe/a.json",
-    "file:///home/jane doe/a.json",
-    "file://localhost/home/jane doe/a.json",
-    String.raw`\\?\C:\Users\Jane Doe\a.json`,
+  for (const [text, expected] of [
+    ["-I/home/jane doe/include", "-I[path]"],
+    [String.raw`-IC:\Users\Jane Doe\include`, "-I[path]"],
+    ["at/home/jane doe/a.json", "at[path]"],
+    [String.raw`atC:\Users\Jane Doe\a.json`, "at[path]"],
   ]) {
-    expect(stderrDetail(text, roots), text).toMatch(/^\(?\[path\]$/);
+    expect(stderrDetail(text, roots), text).toBe(expected);
   }
+  // A relative root takes its tail, and a second match inside the first one is masked too.
+  expect(stderrDetail("open my rel/a failed", ["my rel"])).toBe("open [path] failed");
+  expect(stderrDetail("open /my dir/my dir failed", ["/my dir"])).toBe("open [path] failed");
+});
+
+// Requirement: a removed terminal sequence unmasks no path and no token (issue #2762).
+// Usefulness: covers a sequence that takes a path start, a drive letter, or a token separator with it.
+test("terminal cleanup masks a path or token that a sequence cuts into", () => {
+  expect(stderrDetail(`open ${ESC}[/home/user/a failed`, [])).toBe("open [path] failed");
+  // A lone escape in front of a path takes no part of the mask with it.
+  for (const lead of [ESC, `${ESC}(`, "\x9b"]) {
+    expect(stderrDetail(`open ${lead}/opt/a failed`, []), lead).toMatch(/^open .?\[path\] failed$/);
+  }
+  // One path gets one mask, also when a sequence sits inside it.
+  expect(stderrDetail(`see\x07/opt/a${ESC}[0m/b${ESC}[1m/c`, [])).toBe("see [path]");
+  expect(stderrDetail(`open ${ESC}[${String.raw`C:\Users\user`} failed`, [])).toBe(
+    "open [path] failed",
+  );
+  expect(stderrDetail(`raw.githubusercontent.com/o/r${ESC}?token=ABCDEF`, [])).toBe(
+    "raw.githubusercontent.com/o/rtoken=[redacted:token]",
+  );
+});
+
+// Requirement: a quote inside a known root cuts no mask (issue #2762).
+// Usefulness: covers a quoted path with a space behind the root, and an open quote before the root.
+test("terminal cleanup masks around a quote inside a known root", () => {
+  const roots = ["/home/o'brien dir"];
+  expect(stderrDetail("open 'file:///home/o'brien dir/a b.json' failed", roots)).toBe(
+    "open '[path]' failed",
+  );
+  expect(stderrDetail("'/s t /home/o'brien dir", roots)).toBe("'[path]");
 });
 
 // Requirement: text with no terminal sequence and no known spaced root stays as on main (issue #2762).

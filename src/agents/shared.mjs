@@ -380,14 +380,8 @@ const PATH_START =
   "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
 // A root that holds white space or a quote.
 const SPACED_ROOT = /[\s"'`]/;
-// A path starts only where no word character, separator, dot, tilde, or hyphen is in front.
-const PATH_BOUNDARY = "(?<![\\w/\\\\.~-])";
-// A `file:` scheme or a Windows long-path prefix that can stand between that boundary and a root.
-const ROOT_PREFIX = "(?:file:[\\\\/]*(?:localhost)?|\\\\\\\\[?.]\\\\)?";
-// Stands for a matched root. Terminal cleanup removes every NUL, so no input holds one.
-const ROOT_MARK = "\0";
-const QUOTED_PATH = new RegExp("([\"'`])(?:\\0|" + PATH_START + ")(?:(?!\\1).)*\\1", "gi");
-const BARE_PATH = new RegExp("(?:\\0|" + PATH_BOUNDARY + PATH_START + ")[^\\s\"'`]*", "gi");
+const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
+const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
 // An OSC sequence, such as a hyperlink, then a CSI sequence, such as a color, then a charset or
 // one-character escape, then a control character that is not white space. The Node.js strip
 // function keeps an OSC link target that holds a space on Node.js 24.
@@ -397,12 +391,14 @@ const TERMINAL_SEQUENCE =
 // A token value rest that follows its marker. A redaction before this cleanup can stop at an escaped
 // sequence and leave that rest.
 const TOKEN_REST = /(token=\[redacted:token\])[^&#\s"'\\,;()[\]{}<>`]+/g;
-// The text that a boundary must stay in front of: a path, or the host of a download token.
-const AFTER_BOUNDARY = new RegExp(`${PATH_START}|raw\\.githubusercontent\\.com`, "iy");
+// Stands for a masked path until the removal ends. No terminal sequence can take a noncharacter.
+const MASK = "\uFDD0";
+// The text that a boundary must stay in front of: a path, its mask, or the host of a download token.
+const AFTER_BOUNDARY = new RegExp(`${PATH_START}|${MASK}|raw\\.githubusercontent\\.com`, "iy");
 
 /**
  * Removes terminal sequences and control characters. A removed text becomes a space when it is the
- * only boundary in front of a path or a download-token host.
+ * only boundary in front of a path, a path mask, or a download-token host.
  */
 function stripTerminalSequences(text) {
   return text.replace(TERMINAL_SEQUENCE, (sequence, offset) => {
@@ -412,41 +408,95 @@ function stripTerminalSequences(text) {
 }
 
 /**
- * Matches one root with either separator and any letter case, only where a path can start. A drive
- * also matches its Git Bash form, such as `/c` for `C:`.
+ * Matches one root anywhere, with either separator and any letter case, up to the next space or
+ * quote. A drive also matches its Git Bash form, such as `/c` for `C:`.
  */
 function rootPattern(root) {
   const parts = root.split(/[\\/]+/).map(escapeRegExp);
   const drive = /^([A-Za-z]):$/.exec(parts[0]);
   if (drive) parts[0] = `(?:${parts[0]}|[\\\\/]${drive[1]})`;
-  const body = parts.join("[\\\\/]{1,2}");
-  return new RegExp(PATH_BOUNDARY + ROOT_PREFIX + body + "(?![\\w-])", "gi");
+  return new RegExp(parts.join("[\\\\/]{1,2}") + "(?![\\w-])[^\\s\"'`]*", "gi");
+}
+
+/** The ranges that the roots and the path patterns cover. A quoted path keeps its quotes. */
+function pathRanges(text, roots) {
+  const ranges = [];
+  let unquoted = text;
+  for (const root of roots) {
+    const pattern = rootPattern(root);
+    for (let match; (match = pattern.exec(text)); pattern.lastIndex = match.index + 1) {
+      ranges.push([match.index, match.index + match[0].length]);
+    }
+    unquoted = unquoted.replace(rootPattern(root), (found) => found.replace(/["'`]/g, "_"));
+  }
+  // The second text lets a quoted path run past a quote inside a root.
+  for (const source of new Set([text, unquoted])) {
+    for (const match of source.matchAll(QUOTED_PATH)) {
+      ranges.push([match.index + 1, match.index + match[0].length - 1]);
+    }
+    for (const match of source.matchAll(BARE_PATH)) {
+      ranges.push([match.index, match.index + match[0].length]);
+    }
+  }
+  return ranges.sort((a, b) => a[0] - b[0]);
+}
+
+/** Replaces each path with `mask`. Every `kept` range stays whole, also inside a path. */
+function maskPaths(text, roots, kept = [], mask = "[path]") {
+  const merged = [];
+  for (const [start, end] of pathRanges(text, roots)) {
+    const last = merged.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  let out = "";
+  let at = 0;
+  let next = 0;
+  for (const [start, end] of merged) {
+    out += text.slice(at, start);
+    at = Math.max(at, start);
+    let marked = false;
+    while (next < kept.length && kept[next][1] <= at) next++;
+    for (; next < kept.length && kept[next][0] < end; next++) {
+      const [from, to] = kept[next];
+      if (from > at && !marked) {
+        out += mask;
+        marked = true;
+      }
+      out += text.slice(Math.max(from, at), to);
+      at = to;
+    }
+    if (at < end && !marked) out += mask;
+    at = Math.max(at, end);
+  }
+  return out + text.slice(at);
 }
 
 // known-limit: relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
 // known-limit: a path that only a terminal sequence separates from a word can stay.
 /**
- * Redacts terminal text, removes its terminal sequences and control characters, redacts it again,
- * then replaces local paths with `[path]`.
+ * Masks secrets and paths in the raw text. Then removes terminal sequences and control characters,
+ * and masks again. The first masks keep every sequence, so no removal can unmask a value.
  * @param {string} text terminal error text
- * @param {string[]} roots local roots; one with a space or a quote is also replaced as literal text
- * @param {(text: string) => string} [redact] redaction of the plain text
+ * @param {string[]} roots local roots; one with a space or a quote is also masked as literal text
+ * @param {{ tokens?: boolean }} [options] `tokens` also redacts download tokens
  */
-export function cleanTerminalText(text, roots, redact = redactEnvSecrets) {
-  // The first pass catches a value that holds a control character, and the second a split value.
-  const first = redactEnvSecrets(text);
-  const stripped = stripTerminalSequences(first);
-  let out = redact(stripped);
-  if (stripped !== first) out = out.replace(TOKEN_REST, "$1");
-  const known = roots
+export function cleanTerminalText(text, roots, { tokens = false } = {}) {
+  const spaced = roots
     .map((root) => root.replace(/[\\/]+$/, ""))
-    .filter((root) => SPACED_ROOT.test(root))
-    .sort((a, b) => b.length - a.length);
-  // Roots go first, so a quote or a space in a root cannot cut a generic match short.
-  for (const root of known) {
-    out = out.replace(rootPattern(root), ROOT_MARK);
-  }
-  return out.replace(QUOTED_PATH, "$1[path]$1").replace(BARE_PATH, "[path]");
+    .filter((root) => SPACED_ROOT.test(root));
+  let raw = redactEnvSecrets(text);
+  if (tokens) raw = redactEnvSecrets(redactTokenUrls(raw, { keepControls: true }));
+  const sequences = [...raw.matchAll(TERMINAL_SEQUENCE)].map((match) => [
+    match.index,
+    match.index + match[0].length,
+  ]);
+  // Text with no sequence needs one pass.
+  if (sequences.length === 0) return maskPaths(raw, spaced);
+  const stripped = stripTerminalSequences(maskPaths(raw, spaced, sequences, MASK));
+  // A second redaction finds a value that a sequence split.
+  const plain = tokens ? redactDetailText(stripped) : redactEnvSecrets(stripped);
+  return maskPaths(plain.replace(TOKEN_REST, "$1"), spaced).replaceAll(MASK, "[path]");
 }
 
 /** Redacts secret-named environment values, then download tokens, in order. */
@@ -461,7 +511,7 @@ export function redactDetailText(text) {
  * @param {string[]} roots local roots that can hold a space
  */
 export function structuredDetail(text, roots) {
-  return boundedDetail(cleanTerminalText(text, roots, redactDetailText), DETAIL_LIMIT);
+  return boundedDetail(cleanTerminalText(text, roots, { tokens: true }), DETAIL_LIMIT);
 }
 
 const DETAIL_GAP = " ... ";
@@ -480,7 +530,7 @@ export function stderrDetail(stderr, roots, dropLine = () => false) {
   const kept = redactEnvSecrets(raw)
     .split("\n")
     .filter((line) => !dropLine(line));
-  const flat = oneLine(cleanTerminalText(kept.join("\n"), roots, redactDetailText));
+  const flat = oneLine(cleanTerminalText(kept.join("\n"), roots, { tokens: true }));
   if (flat.length <= DETAIL_LIMIT) {
     return flat;
   }
