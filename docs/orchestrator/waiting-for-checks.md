@@ -28,6 +28,8 @@ agent-loop role wait-checks --all --cwd <dir> --pr <n> --head <sha> --timeout <s
 
 `--all` waits on every check of the commit `head` names, not only the required ones. `--all` accepts `--head`.
 
+A `noRequiredChecks` envelope never comes from `--all`. Use `--all` only after `noRequiredChecks` or after the refusal above that no source states the required checks. A `--compare-head` run takes the same path, so it runs `--all` after that refusal. A run whose worker opened a PR that the runtime refused to declare takes it too. A headless turn does so only when its prompt gives that command. When the required wait reads a required check, it stays the one to run.
+
 ```bash
 agent-loop role wait-checks --all --expect "<check name>" --cwd <dir> --pr <n> --head <sha> --timeout <seconds>
 ```
@@ -49,36 +51,37 @@ once.
 
 ## Outcomes and actions
 
-- **Pass.** A pass needs a passing `gh pr checks` outcome and every state of `<sha>` passing. Only a pass records the required checks as passed.
+- **Pass.** A pass needs a passing `gh pr checks` outcome and every state of `<sha>` passing. Only a pass records the required checks as passed. Never record a check you could not read as passed.
 - **A failing check.** A failing check settles the wait and is never a pass. Stop the wait.
 - **`prFailures`.** A failure that `gh pr checks` lists settles the wait whatever `<sha>` shows. That evidence is PR-level and is not pinned to `<sha>`, so it never goes into `checks`. It is reported in `prFailures`, a field that appears only when `gh pr checks` listed a failure in the poll that ended the wait. `checks` holds only states read for `head`. Never record a pass from an envelope that carries `prFailures`. The failure can belong to a commit other than `head`, and the parent decides what it means.
 - **`timedOut: true`.** A wait that ends on the bound reports `timedOut: true` with the last check states it read. It is a completed read, not a read failure. An empty `checks` with `timedOut: true` means no check state was ever read, so it never reads as a pass. A wait that reaches the bound before `--head` reports `head: null`. A wait with unregistered `--expect` names reports them in `awaiting`. Neither is a pass. On `timedOut: true`, run the same command again. The result is never a pass, whatever its `checks` list holds.
 - **`conflicting`.** Every poll of both waits reads the head and the merge state in one `gh pr view` reply. When GitHub reports that head as conflicting, the wait returns at once with `"conflicting": true` and `"timedOut": false`. Its `checks` list is empty, and `head` names the head from that same reply. That envelope is never a pass. Dispatch a worker to merge the base branch, then run the wait again on the new head. Without `--head`, a conflict names the head from that reply. With `--head`, a conflict settles the wait only when that reply names the `--head` commit. A conflict on another commit keeps the wait, which reaches the bound with `timedOut: true`, `head: null`, and an empty `checks`. An `UNKNOWN` or null merge state, and merge fields that the read cannot parse, keep the wait.
-- **`noRequiredChecks`.** A branch with no required check ends the wait at once with `"noRequiredChecks": true`, an empty `checks`, and `"timedOut": false`. The wait reports it only when every required-check source states the absence, as the `--require-ci` gate decides it. A source that names a required check is no absence, and the required wait stays the one to run. It is not a read error and not a pass. Do not run the required wait again. On `noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer, and never record the CI status as passed from the `noRequiredChecks` envelope. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. The reviewer reads the CI status of the PR head itself. The `noRequiredChecks` envelope is never a pass. The `--require-ci` gate still decides the finish. It reads the same sources, so it does not refuse a `noRequiredChecks` branch for an unreadable source.
+- **`noRequiredChecks`.** A branch with no required check ends the wait at once with `"noRequiredChecks": true`, an empty `checks`, and `"timedOut": false`. The wait reports it only when every required-check source states the absence, as the `--require-ci` gate decides it. A source that names a required check is no absence, and the required wait stays the one to run. It is not a read error and not a pass. Do not run the required wait again.
+- **After `noRequiredChecks`.** On `noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer, and never record the CI status as passed from the `noRequiredChecks` envelope. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. The reviewer reads the CI status of the PR head itself. The `--require-ci` gate still decides the finish. It reads the same sources, so it does not refuse a `noRequiredChecks` branch for an unreadable source.
 - **Refusal when no source states the required checks.**
 
-When no source can state the required checks, the required wait cannot say whether the
-PR holds a required check. It refuses with exit 1 and `status: "error"`. The error
-names one of three source outcomes: `settled nothing`, `could not be read`, or
-`did not state that it holds no required check`. It also says that the required checks
-of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
-that case.
+  When no source can state the required checks, the required wait cannot say whether the
+  PR holds a required check. It refuses with exit 1 and `status: "error"`. The error
+  names one of three source outcomes: `settled nothing`, `could not be read`, or
+  `did not state that it holds no required check`. It also says that the required checks
+  of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
+  that case.
 
-Do not run the required wait again. Run the `--all` wait below, as after
-`noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
-head itself. A headless turn runs that `--all` wait only when its prompt gives that
-command, and repeats it on `timedOut: true` under the rule below.
+  - Do not run the required wait again. Run the `--all` wait below, as after
+    `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
+    head itself. A headless turn runs that `--all` wait only when its prompt gives that
+    command, and repeats it on `timedOut: true` under the rule below.
+  - An `--all` pass is never a required-check pass. Never record the CI status as
+    passed from it, from this refusal, or from a `noRequiredChecks` envelope. The
+    `--require-ci` gate still decides the finish, and it
+    refuses a declared run there. Any other `status: "error"` stays an unresolved read.
+    That includes a reply that `could not be parsed` and a failed read of the required check names.
+    Do not run `--all` for it.
 
-- An `--all` pass is never a required-check pass. Never record the CI status as
-  passed from it, from this refusal, or from a `noRequiredChecks` envelope. The
-  `--require-ci` gate still decides the finish, and it
-  refuses a declared run there. Any other `status: "error"` stays an unresolved read.
-  That includes a reply that `could not be parsed` and a failed read of the required check names.
-  Do not run `--all` for it.
-
-- **Any other `status: "error"`.** Any other `status: "error"` is an unresolved read and never a pass. Do not run `--all` for it. Only a server error with HTTP status 500, 502, 503, or 504 or a known transport failure is retried inside the bound. The status and reply conditions are in the reference file. Every other read failure ends the wait with `status: "error"`. A wait that reaches the bound after a retryable failure exits with `status: "error"`. It is never `timedOut: true` and never a pass, unless `prFailures` reports a failure with the bound.
+- **Any other `status: "error"`.** Any other `status: "error"` is an unresolved read and never a pass. Only a server error with HTTP status 500, 502, 503, or 504 or a known transport failure is retried inside the bound. The status and reply conditions are in the reference file. Every other read failure ends the wait with `status: "error"`. A wait that reaches the bound after a retryable failure exits with `status: "error"`. It is never `timedOut: true` and never a pass, unless `prFailures` reports a failure with the bound.
 - **`childExitUnconfirmed`.** `childExitUnconfirmed: true` appears only when those five seconds expired with the `gh` child still unaccounted for. The command does not claim an exit it did not observe. An earlier wait can still hold a `gh` process, so settle it before another wait. The field covers every `gh` child of the poll and rides on every envelope, settled, timed out, or error. It is never a pass.
-- **`noCheckSource`.** `noCheckSource` is never a pass. On it, dispatch the reviewer at once, record in `verified` that the CI status is not verified, and never record the CI status as passed. Act only on the field: never read a workflow file, a PR file list, or a check source yourself to decide it. A read that fails, cannot be parsed, is incomplete, or is not settled keeps the normal wait. An envelope without the field keeps every rule above.
+- **`noCheckSource`.** `noCheckSource` is never a pass. On it, dispatch the reviewer at once, record in `verified` that the CI status is not verified, and never record the CI status as passed. Act only on the field: never read a workflow file, a PR file list, or a check source yourself to decide it.
+- **When `noCheckSource` holds.** A read that fails, cannot be parsed, is incomplete, or is not settled keeps the normal wait. An envelope without the field keeps every rule above. A repository with a `pull_request` workflow keeps the wait, unless a `paths` filter keeps that workflow from running for every file of the PR. `noCheckSource` never comes from the required wait.
 
 ## What an --all wait holds for
 

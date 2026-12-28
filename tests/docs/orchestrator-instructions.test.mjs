@@ -1024,6 +1024,7 @@ test("the noCheckSource rule names the merged PR head read and its limit on ever
 // condition would let a skip start the reviewer before CI reports.
 test("the instructions state the conditions of a noCheckSource wait", async () => {
   const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
+  const role = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
   expectRule(reference, /no `--expect` name is set/);
   expectRule(reference, /changes no file under `\.github\/workflows\/`/);
   expectRule(
@@ -1038,12 +1039,20 @@ test("the instructions state the conditions of a noCheckSource wait", async () =
   expectRule(reference, /reusable workflow/i, /caller/i);
   expectRule(reference, /no check run and no commit status from any source/i);
   expectRule(reference, /GitHub App or third-party CI/i, /no workflow file/i);
-  expectRule(reference, /never read a workflow file/i, /yourself/i);
-  expectRule(reference, /keeps the normal wait/i, /fails|cannot be parsed|not settled/i);
-  expectRule(reference, /repository with a `pull_request` workflow keeps the wait/i);
   expectRule(reference, /limit/i, /base head and one merged PR head are two commits/i);
   expectRule(reference, /latest merged PR/i);
-  expectRule(reference, /never comes from the required wait/i);
+  expectRule(role, /never read a workflow file/i, /yourself/i);
+  expectRule(
+    role,
+    /keeps the normal wait/i,
+    /fails/i,
+    /cannot be parsed/i,
+    /incomplete/i,
+    /not settled/i,
+  );
+  expectRule(role, /envelope without the field/i, /keeps every rule above/i);
+  expectRule(role, /repository with a `pull_request` workflow keeps the wait/i);
+  expectRule(role, /never comes from the required wait/i);
 });
 
 /** The words of a text in order, so case, whitespace, Markdown marks, and punctuation never decide a match. */
@@ -2696,9 +2705,10 @@ function fiveWordRuns(sentence) {
  * Reference-file sentences that the headless prompt also states and that sat in a reference file
  * before any move. Each entry is a file name and the start of the sentence. Add an entry only for
  * a sentence that was in a reference file before the move, and say why it qualifies. The entries
- * below qualify because the prompt states them and their core wording differed. A sentence that
- * moves out of the core goes into MOVED_SHARED_SENTENCES with the field or case of its core
- * trigger.
+ * below qualify because the prompt states them and their core wording differed. The added
+ * entries are present in their reference files on origin/main; the list marker is removed before
+ * the comparison, so a sentence that starts a list item matches. A sentence that moves out of the
+ * core goes into MOVED_SHARED_SENTENCES with the field or case of its core trigger.
  */
 const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["reviewer-evidence.md", "The --require-ci finish gate re-reads GitHub"],
@@ -2715,15 +2725,17 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["finish-output.md", "Name a durable path for a kept artifact"],
   ["finish-output.md", "Never name a path under the directory"],
   ["reviewer-evidence.md", "Name the guards and contracts that the change puts at risk"],
-  [
-    "runtime-advisory-fields.md",
-    "There are none on Windows, where a Git Bash /tmp resolves to the inherited directory",
-  ],
   ["runtime-advisory-fields.md", "A turn that reports its own leftover makes it actionable"],
   ["runtime-advisory-fields.md", "A reviewer Notes line never makes an entry safe to delete"],
   [
     "runtime-advisory-fields.md",
     "Every reviewer or worker turn that read the directories before it started carries the field",
+  ],
+  ["out-of-tree-change.md", "An accept is the reviewer report on the out-of-tree state"],
+  ["out-of-tree-change.md", "The runtime mutation check does not see a write to that system"],
+  [
+    "out-of-tree-change.md",
+    "Name the out-of-tree system and its read-only limits in the reviewer prompt",
   ],
 ];
 
@@ -3092,6 +3104,12 @@ const MOVED_SHARED_SENTENCES = [
     "For a non-Node file, run only the setup that its toolchain documents for those tests in the work tree before the next reviewer dispatch.",
     "lockfileChanged",
   ],
+  [
+    "runtime-advisory-fields.md",
+    "inheritedTmpdirEntries",
+    "There are none on Windows, where a Git Bash /tmp resolves to the inherited directory",
+    "inheritedTmpdirEntries",
+  ],
 ];
 
 // Usefulness: verifies a sentence that the headless prompt shares with the instructions stays in the
@@ -3138,6 +3156,13 @@ test("a sentence that the headless prompt shares with the instructions is in the
       if (heading !== null) sections.push({ heading, body: lines.join("\n") });
     };
     for (const line of text.split(/\r?\n/)) {
+      const title = /^#\s+(.+)$/.exec(line);
+      if (title) {
+        flush();
+        heading = title[1].replace(/`/g, "").trim();
+        lines = [];
+        continue;
+      }
       const match = /^##\s+(.+)$/.exec(line);
       if (match) {
         flush();
@@ -3187,10 +3212,13 @@ test("a sentence that the headless prompt shares with the instructions is in the
     "moved sentence entries that match no reference sentence in their section",
   ).toEqual([]);
   const listing = core.slice(core.indexOf("## Reference sections"));
+  const coreFlat = core.replace(/\s+/g, " ");
   for (const [file, heading, , field] of MOVED_SHARED_SENTENCES) {
     const entry = listing.split("\n- [").find((part) => part.includes(`(orchestrator/${file})`));
     expect(entry, `${file} has no Reference sections entry`).toBeDefined();
-    expect(entry, `${file} trigger does not name ${field}`).toContain(field);
+    expect(`${entry} ${coreFlat}`, `${file} trigger or core rule does not name ${field}`).toContain(
+      field,
+    );
     expect(heading.length, `${file} entry needs a section heading`).toBeGreaterThan(0);
   }
 });
