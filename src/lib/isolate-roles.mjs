@@ -41,7 +41,7 @@ export function parseIsolateRoles(value, { error = (message) => new Error(messag
 
 /**
  * Validates a stored `isolateRoles` value. Only an absent value reads as none; any other value
- * must be a normalized non-empty list, or the refusal throws so malformed state is never ignored.
+ * must be a normalized non-empty list, or the function throws.
  * @param {unknown} value
  * @returns {string[]}
  */

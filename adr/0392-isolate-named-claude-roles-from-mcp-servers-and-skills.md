@@ -41,7 +41,7 @@ The flag is opt-in because a project can need its MCP servers or skills.
    - `--continue-from` rechecks every named role CLI before any probe turn.
    - A named role on `muse` is refused, because [ADR 0400](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) records no verified isolation form for Muse Code.
 4. **Continuation and batch storage.** The transcript option `isolateRoles` and role state field `isolateRoles` hold the normalized list only when nonempty.
-   - A transcript or state without the field reads as none. A malformed stored value is refused, never ignored.
+   - A transcript or state without the field reads as none. A malformed stored value is refused, except that `role abort` still ends a run whose state holds one.
    - An omitted flag keeps the stored list. A normalized equal list is accepted, and any other list is refused in both directions.
    - The same comparison applies to a later `role` call after init and to `--continue-from`.
    - `batch start` stores the list in its settings and passes it to every child in every mode, review-only included. `batch resume` keeps the stored value, and an older manifest reads as none.
