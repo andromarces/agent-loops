@@ -111,25 +111,6 @@ test("an unreadable transcript cannot establish a count", async () => {
   expect(stepsUsedFromData({ events: "none" }).ok).toBe(false);
 });
 
-// Requirement: one failed transcript read does not decide a loop, and a permanent cause is read once.
-// Usefulness: not redundant, because every other case here reads the same answer each time.
-test("one failed transcript read is retried once", async () => {
-  const readTexts = async (codes) => {
-    let reads = 0;
-    const read = await readTranscript("run.json", async () => {
-      const code = codes[reads];
-      reads += 1;
-      if (code === undefined) return transcript([]);
-      throw Object.assign(new Error("synthetic read failure"), { code });
-    });
-    return { ok: read.ok, reads };
-  };
-  expect(await readTexts(["EIO"])).toEqual({ ok: true, reads: 2 });
-  expect(await readTexts(["EBUSY", "EBUSY"])).toEqual({ ok: false, reads: 2 });
-  expect(await readTexts(["ENOENT"])).toEqual({ ok: false, reads: 1 });
-  expect(await readTexts(["EACCES"])).toEqual({ ok: false, reads: 1 });
-});
-
 // Usefulness: a transcript that does not cover the latest attempt cannot prove its count.
 test("a transcript with fewer segments than attempts is unverified", async () => {
   const root = await mkdtemp(join(tmpdir(), "batch-steps-"));

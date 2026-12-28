@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
-import { readWithOneRetry } from "./atomic-write.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
 import {
   latestWorkerNoRouteFromData,
@@ -36,7 +35,8 @@ import { readSessionRecord } from "./session-record.mjs";
 export async function readContinuation(path) {
   let bytes;
   try {
-    bytes = await readWithOneRetry(() => readFile(path));
+    // Read twice: a failure here precedes the first write of the run, so no batch hold covers it.
+    bytes = await readFile(path).catch(() => readFile(path));
   } catch (err) {
     throw new Error(`--continue-from cannot read ${path}: ${readableErrorText(err)}`);
   }
@@ -192,7 +192,7 @@ export function stoppedTurnFromTranscript(transcript) {
 }
 
 /**
- * The events that carry an undelivered stopped result into another transcript, ending at the
+ * The events that carry an undelivered stopped result into another transcript. They end at the
  * boundary of the earlier run, so the stop reads as answered and the result as due (ADR 0405).
  * @param {{ events?: object[] }} transcript
  * @returns {object[]}

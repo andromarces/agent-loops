@@ -1,6 +1,5 @@
 // Step accounting of one batch loop across attempts (ADR 0106 decision 10).
 import { readFile } from "node:fs/promises";
-import { readWithOneRetry } from "../lib/atomic-write.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { mainWorkTreeStopEvent } from "../lib/refusal.mjs";
 
@@ -87,12 +86,13 @@ export function stepsFromRead(read, { checkpointSteps = 0, attempts = 0 } = {}) 
 export async function readTranscript(file, readText = (path) => readFile(path, "utf8")) {
   let text;
   try {
-    text = await readWithOneRetry(() => readText(file));
+    text = await readText(file);
   } catch (err) {
     return {
       ok: false,
       missing: err?.code === "ENOENT",
       reason: err?.code === "ENOENT" ? "the transcript is missing" : "the transcript is unreadable",
+      ...(err?.code === undefined ? {} : { code: err.code }),
     };
   }
   try {
