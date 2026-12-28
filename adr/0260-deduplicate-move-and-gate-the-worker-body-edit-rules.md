@@ -9,6 +9,11 @@ Partially superseded by [ADR 0270](0270-send-the-worker-body-edit-rules-once-whe
 Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) in two parts of decision 4. The first replaced part is the rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule. It is replaced as far as it keeps the PR-body rule on full turns. The second is the statement that the PR-body rule renders as before. It is replaced as far as the rule's content changes. Decision 4's other rules stay in force. The gate renders the rules for a known PR or an issue task. Callers pass the known PR through one shared gate input. The push, hook-output, closing-issues, commit-link, and staging rules still render as before.
 
 Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 3 and the full placement clause of decision 4 for a no-shell worker. The hook-output text changes and closing issues is gated. A no-shell worker omits the lock, read, write, `gh issue edit`, and diff rules. It carries `BODY_DIFF_CHECK`, `NO_SHELL_BODY_EDIT_RULE`, and `taskIssueProtectionRule`. Every other part stays in force.
+Partially superseded by [ADR 0388](0388-add-read-and-replace-forms-to-body-lock.md) in the rendered `body-diff` step, the restore copy in the rendered path, and the docs rule that names `body-diff`. The gate rules, the `body-diff` command, and every other part stay in force.
+
+## Superseded by
+
+[ADR 0388: Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) partially supersedes this ADR. The replaced parts are the rendered `body-diff` step, the restore copy in the rendered path, and the docs rule that names `body-diff`. The gate rules, the `body-diff` command, and every other part stay in force.
 
 ## Supersedes
 

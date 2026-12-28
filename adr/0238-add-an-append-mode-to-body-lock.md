@@ -20,6 +20,9 @@ and alternative stays in force. The exception is the parts of decision 7 already
 ADR 0256 and ADR 0260.
 
 Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 7's worker-prompt and parent-prompt placement of the append form and body-edit rules. A no-shell worker prompt omits the append form and the lock, read, write, edit, and diff rules. It carries the short no-lock rule, the diff check, and task-issue protection. A no-shell parent prompt uses the short no-lock form. Every other part stays in force.
+Partially superseded by [ADR 0388](0388-add-read-and-replace-forms-to-body-lock.md) in decision 7's
+rule that an edit that is not append-only keeps the read-write-read rule. The append form and every
+other decision stay in force.
 
 ## Superseded by
 
@@ -28,6 +31,8 @@ Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt
 [ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) partially supersedes this ADR. The replaced part is decision 7's rule that every render path carries the body-edit rules. Every other decision, consequence, and alternative stays in force except the parts superseded by ADR 0271.
 
 [ADR 0271: Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) partially supersedes this ADR. The replaced parts are Alternative 2 and decision 1's only-line-input rule. Decision 7's rule is replaced as far as it renders that form alone. Every other decision, consequence, and alternative stays in force except the parts of decision 7 already superseded by ADR 0256 and ADR 0260.
+
+[ADR 0388: Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) partially supersedes this ADR. The replaced part is decision 7's rule that an edit that is not append-only keeps the read-write-read rule. The append form and every other decision stay in force.
 
 ## Supersedes
 

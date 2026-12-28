@@ -138,7 +138,7 @@ export function waitChecksCommand({
 }
 
 // The shared-body edit rule of the headless prompt. The rule matches the worker prompt's locked or
-// no-lock branch and carries no shell command (ADR 0208, ADR 0238, ADR 0257).
+// no-lock branch and carries no shell command (ADR 0208, ADR 0238, ADR 0257, and ADR 0388).
 function sharedBodyEditBlock(bodyLock, workerNoShell = false) {
   if (workerNoShell) {
     return [
@@ -147,7 +147,7 @@ function sharedBodyEditBlock(bodyLock, workerNoShell = false) {
       "  - A concurrent writer can still drop a line.",
     ].join("\n");
   }
-  if (bodyLock?.append == null || bodyLock?.script == null) {
+  if (bodyLock?.read == null || bodyLock?.replace == null || bodyLock?.append == null) {
     return [
       "- A worker that edits the body of a shared issue or pull request runs the edit as a read-write-read.",
       "  - This run cannot render the body-lock command for its paths, so no lock is taken.",
@@ -156,10 +156,11 @@ function sharedBodyEditBlock(bodyLock, workerNoShell = false) {
     ].join("\n");
   }
   return [
-    "- A worker that edits the body of a shared issue or pull request runs the edit inside one body-lock call for that repository and number.",
-    "  - The worker prompt carries the body-lock commands and the append form.",
-    "  - It also carries the read, compare, write, re-read, and restore steps.",
-    "  - Put that rule in the worker prompt, and keep the restore and the same-machine limit.",
+    "- A worker that edits a shared issue or pull request body uses body-lock for each read, replace, or append call.",
+    "  - Each body-lock call takes the lock for that repository and number for itself.",
+    "  - The worker prompt carries the body-lock read, replace, and append forms.",
+    "  - `--replace` refuses when the live body differs from the first file.",
+    "  - Put that rule in the worker prompt, and keep the same-machine limit.",
   ].join("\n");
 }
 

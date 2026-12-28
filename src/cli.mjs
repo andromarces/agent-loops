@@ -829,10 +829,20 @@ export async function main(
 
 if (isEntryPoint(import.meta.filename)) {
   protectProgramLookup();
-  main().catch((error) => {
-    console.error(
-      `\n${redactedText(readProp(error, "stack") ?? readProp(error, "message") ?? error)}`,
-    );
-    process.exitCode = 1;
-  });
+  main()
+    .then(() => {
+      if (
+        process.argv[2] === "body-lock" &&
+        (process.exitCode === 130 || process.exitCode === 143) &&
+        process.stdout.writableLength > 0
+      ) {
+        process.exit(process.exitCode);
+      }
+    })
+    .catch((error) => {
+      console.error(
+        `\n${redactedText(readProp(error, "stack") ?? readProp(error, "message") ?? error)}`,
+      );
+      process.exitCode = 1;
+    });
 }

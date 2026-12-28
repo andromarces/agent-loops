@@ -249,6 +249,15 @@ test("the top-level help mentions the body-lock append mode", () => {
   expect(help).toMatch(/append mode/i);
 });
 
+// Usefulness: acceptance #2723 — the top-level help names the body-lock read and replace forms.
+test("the top-level help mentions the body-lock read and replace forms", () => {
+  const help = render(printHelp).replace(/\s+/g, " ");
+  expect(help).toMatch(/--read <file>/);
+  expect(help).toMatch(/--replace <first file> <edited file>/);
+  expect(help).toMatch(/read form/i);
+  expect(help).toMatch(/replace form/i);
+});
+
 // Usefulness: issue #2335 review — help shows the literal backslash-r text its body-diff entry documents.
 test("the top-level help shows the literal \\r text for body-diff", () => {
   const help = render(printHelp);
