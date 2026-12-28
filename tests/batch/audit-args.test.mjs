@@ -435,4 +435,33 @@ test("audit focus refuses 65,537 bytes and accepts 65,536 bytes trimmed", async 
     focus: `  ${"f".repeat(65_536)}  `,
   });
   expect(prepared.focus).toBe("f".repeat(65_536));
+
+  const dir = await mkdtemp(join(tmpdir(), "audit-focus-"));
+  roots.push(dir);
+  const overFile = join(dir, "over.txt");
+  await writeFile(overFile, "f".repeat(65_537));
+  await expect(
+    prepareAudit({
+      ...base,
+      focusFile: overFile,
+      reviewers: [
+        { kind: "claude", model: null, effort: null },
+        { kind: "agy", model: null, effort: null },
+      ],
+      worker: "codex",
+    }),
+  ).rejects.toThrow(/--focus-file.*65537/);
+  const atFile = join(dir, "at.txt");
+  await writeFile(atFile, `  ${"f".repeat(65_536)}  `);
+  const preparedFile = await prepareAudit({
+    repo,
+    base: "main",
+    reviewers: [
+      { kind: "claude", model: null, effort: null },
+      { kind: "agy", model: null, effort: null },
+    ],
+    worker: "codex",
+    focusFile: atFile,
+  });
+  expect(preparedFile.focus).toBe("f".repeat(65_536));
 });

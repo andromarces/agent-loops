@@ -8,7 +8,7 @@ accepted
 
 This ADR partially supersedes [ADR 0262: Send one copy of each child report in the headless result prompt](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md). Decision 3 keeps `raw` whole with no bound. Over 16,384 bytes, `raw` is redacted, excerpted, and written to a file, with a `rawExcerpt` field beside it. Every other decision stays in force.
 
-This ADR partially supersedes [ADR 0261: Bound audit consolidation prompts and trim audit reviewer rules](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md). Decision 8 keeps the full focus in the audit reviewer prompt and accepts a 66,000-byte focus file. Operator input now stops at 65,536 UTF-8 bytes before any turn. The audit reviewer prompt keeps a focus within that limit. Every other decision stays in force.
+This ADR partially supersedes [ADR 0261: Bound audit consolidation prompts and trim audit reviewer rules](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md). Decision 8 keeps the full focus in the audit reviewer prompt and accepts a 66,000-byte focus file. Operator input now stops at 65,536 UTF-8 bytes before any turn. The limit applies to the trimmed focus that enters the prompt. Every other decision stays in force.
 
 This ADR partially supersedes [ADR 0277: Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md). Decision 4 leaves the init envelope uncapped. The init envelope now caps each list at 20 entries with a count, and reports `unknown` entries first when cut. Every other decision stays in force.
 
@@ -22,7 +22,7 @@ This ADR partially supersedes [ADR 0202: Report file overlap between concurrent 
 
 This ADR partially supersedes [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md). Decision 5 and its checkpoint section carry the full report. A checkpoint report is limited to 16,384 bytes and can be omitted when the pending prompt holds it. Every other decision stays in force.
 
-No rule of ADR 0267 or ADR 0325 is replaced. The `conversation-replaced` checkpoint path of ADR 0325 keeps its behavior.
+No rule of ADR 0267 is replaced. The `conversation-replaced` checkpoint path of ADR 0325 keeps its behavior. A replacement rerun followed by a context limit drops the worker report, as on base. ADR 0325 decision 8 keeps its report source. The acceptance need holds because the pending report appears once.
 
 ## Date
 
@@ -30,34 +30,47 @@ No rule of ADR 0267 or ADR 0325 is replaced. The `conversation-replaced` checkpo
 
 ## Context
 
-Several inputs reached a prompt or an envelope with no size limit. An operator could send a task, batch item, worker note, or audit focus of any size. A child report, `raw` text, or recovery checkpoint report could fill a fresh session. List fields could grow without bound. A context-limit retry could send the same report in the pending prompt and the checkpoint.
+Several inputs reached a prompt or an envelope with no size limit. An operator sent a task, batch item, worker note, or audit focus of any size. A child report, `raw` text, or recovery checkpoint report filled a fresh session. List fields grew without bound. A context-limit retry sent the same report in the pending prompt and the checkpoint.
 
 ## Decision
 
-1. **Operator inputs stop at 65,536 UTF-8 bytes at intake.** Refused fields are `--task`, `--task-file`, `--worker-note`, batch item `task` and `text`, `--task-template`, `batch set-task`, `--focus`, `--focus-file`, and a rendered batch task. The refusal names the field, its byte size, and the limit, and quotes no text. A stored role task or audit focus still resumes without a new check. A batch task is rendered and checked again at each launch.
-2. **A rendered batch task over the limit skips only its loop.** The skip runs before any work tree, setup command, or child. The launch releases its claim on the usual skipped path.
-3. **Child text stops at 16,384 UTF-8 bytes at the payload boundary.** The covered payloads are `report` by its JSON, `raw`, and checkpoint `lastReport` by its JSON. Transcript events, `state.lastResult`, role `lastReport`, gate input, and `role finish` keep the full text. Prompt builders stay pure where they were pure, and callers perform file writes.
-4. **The order is fixed.** A payload under the limit stays byte-identical with no new key. Otherwise the full text is redacted by string field before serialization. If the redacted text fits, it is sent whole with no file. Otherwise the full redacted text is written to a file and the excerpt is cut from it.
-5. **Cuts are safe.** A cut never splits a redaction marker, a UTF-8 character, or a surrogate pair. The excerpt plus its cut mark fits 16,384 bytes. A report excerpt keeps every key and stays valid per field. `verdict` is never changed.
-6. **Report shortening order.** The longest text fields shorten first. `blockers` and `deferred` stay whole while other fields can free enough space.
-7. **One conditional field states the excerpt.** `reportExcerpt`, `rawExcerpt`, or `lastReportExcerpt` sits beside the text. It holds the full redacted byte size and the file path. A failed write warns and names no file in that field, and the run continues.
-8. **Excerpt file names and places.** A file name holds the role, the kind, and the SHA-256 digest of its content. Equal content writes nothing, and differing content is replaced. Files use private permissions. Role runs use a subdirectory of the state directory. Headless runs with an outside transcript use a sibling directory of the transcript. Other headless runs use a private directory under the runs root, removed when the run ends.
-9. **Read grants cover the excerpt directory only.** A grant applies only on a turn whose run wrote such a file. Other command lines stay byte-identical. A grant grants the narrowest read access its CLI offers, never the state directory. No grant weakens an existing deny or read-only guard.
-10. **Lists cap at 20 entries with a count.** Covered lists are `sharedGitChanged`, `localFiles.copied`, `localFiles.existing`, `localFiles.skipped`, `localFilesDiffer`, `MutationError` message paths, and role overlap group `paths`. A count field or count sentence appears only when entries are cut. The runtime still compares, stores, and records the full list, and `err.paths` stays complete. The batch overlap report stays unchanged.
-11. **Priority entries survive a cut.** Priority `sharedGitChanged` entries are `core.bare`, `core.worktree`, `core.hooksPath`, and identity and signing keys. `localFilesDiffer` puts `unknown` entries first, because they appear once only.
-12. **Recovery sends a report once.** A context-limit retry omits checkpoint `lastReport` only when the pending prompt holds that same report. The prompt builder supplies an explicit fact. An excerpt counts as held. Error results, null reports, repair prompts, refused-finish prompts, plan-mode retries, and first prompts keep the checkpoint report. The checkpoint sentence changes only when the report is omitted.
+1. **Operator inputs stop at 65,536 UTF-8 bytes at intake.** The fields are `--task`, `--task-file`, `--worker-note`, batch item `task` and `text`, `--task-template`, `batch set-task`, `--focus`, and `--focus-file`. The refusal names the field, its byte size, and the limit, and quotes no text. The focus limit applies to the trimmed text, because only that text enters the prompt. A stored role task or audit focus resumes without a new check. A batch task is rendered and checked again at each launch.
+2. **A rendered batch task over the limit fails only its loop.** The check runs in `launchStart`, before the attempt record and the child. The failed loop keeps its recorded work tree and remaining steps. It records a no-attempt report with the reason, and it releases its claim. The batch exits nonzero for that failed loop.
+3. **Refused operators keep exact boundaries.** A batch item `task` or `text` at 65,536 bytes starts through a real start path. A batch item `task` or `text` at 65,537 bytes refuses at intake. A rendered task at 65,536 bytes starts, and one at 65,537 bytes fails its loop. The appended delivery text and the ADR rule count toward the rendered size.
+4. **Child payload measures.** A `report` and checkpoint `lastReport` use escaped rendered JSON bytes. The escape replaces U+0085, U+2028, and U+2029 with `\uXXXX`. A `raw` text uses its UTF-8 text bytes. A payload at or under 16,384 bytes stays byte-identical with no new key.
+5. **The order is fixed.** Otherwise the full text is redacted by string field before serialization. If the redacted text fits, it is sent whole with no file. Otherwise the full redacted text is written to a file and the excerpt is cut from it.
+6. **Cuts are safe.** A cut never splits a redaction marker, a UTF-8 character, or a surrogate pair. The separator escape replaces one code point, so a cut stays on a character and marker boundary. The excerpt plus its cut mark fits 16,384 bytes. A report excerpt keeps every key and stays valid per field. `verdict` is never changed.
+7. **Report shortening uses one shared cap.** A JSON-escaped per-field cap applies to the longest fields first. `blockers` and `deferred` stay whole while other fields can fit. The same cap applies to `blockers` and `deferred` only when the other fields cannot free enough space.
+8. **One conditional field states the excerpt.** `reportExcerpt`, `rawExcerpt`, or `lastReportExcerpt` sits beside the text. Its note states that the text is an excerpt. It holds the full redacted byte size and the file path. A failed write warns, sets the path to null, and states that no file holds the full text.
+9. **Excerpt file names and places.** A file name holds the role, the kind, and 16 hex characters of the SHA-256 digest of its content. Equal content writes nothing, and differing content is replaced with private permissions. A role run uses a state subdirectory, and a headless run uses a sibling of an outside transcript path. Another headless run uses a private directory under `stateRoot()`. The run removes that private directory after finish, error, and cancel, and removes the empty parent when safe.
+10. **An operator environment root moves the excerpt files.** When `AGENT_LOOP_RUNS_ROOT` names a directory inside the work tree, run state and excerpt files follow it. A standalone `--transcript` has no removal command, so the user deletes its `.excerpts` sibling with it.
+11. **The excerpt directory entry is checked.** Before a write, an `lstat` check refuses a link or a non-directory. The write warns and returns the no-file form.
+12. **Read grants cover the excerpt directory only.** A grant applies only on a turn whose run wrote such a file. Other command lines stay byte-identical. No grant weakens an existing deny or read-only guard.
+    - Claude uses `--allowedTools` with `Read(//abs/path/**)`.
+    - Codex gets no grant; probes read outside the work tree in all three sandbox modes.
+    - Copilot read-only uses `--add-dir`; `read(path)` did not pass path verification outside the work tree. A worker turn already has `--allow-all`.
+    - OpenCode adds a grant to its runtime agent entry. It merges an operator `OPENCODE_CONFIG_CONTENT` object and keeps every value. A non-JSON value or a string build permission skips the grant and warns once.
+    - Agy uses `--add-dir`; plan mode stays read-only, and a worker grants workspace access to the excerpt directory only.
+13. **Glob characters in a grant.** Claude escapes pattern characters with a backslash in its rule path. OpenCode has no working escape, so it skips the grant and warns for a pattern character. Spaces and the parentheses of `Program Files (x86)` stay ordinary in both rules. A live CLI probe recorded this for each rule.
+14. **OpenCode merge probe.** A project config with agent string permission `"allow"` or `"deny"` kept its other access in the installed CLI probe. The grant changed no access outside the excerpt directory.
+15. **Lists cap at 20 entries with a count.** Covered lists are `sharedGitChanged`, `localFiles.copied`, `localFiles.existing`, `localFiles.skipped`, `localFilesDiffer`, `MutationError` message paths, and role overlap group `paths`. A count field or count sentence appears only when entries are cut. The runtime still compares, stores, and records the full list. The batch overlap report stays unchanged.
+16. **Priority entries survive a cut.** Priority `sharedGitChanged` entries are `core.bare`, `core.worktree`, `core.hooksPath`, and identity and signing keys. `localFilesDiffer` puts `unknown` entries first, because they appear once only. More than 20 action keys and an equal file with a changed mode are out of bound.
+17. **Mutation paths persist in both records.** The envelope and log keep the capped `MutationError` message. When the message is cut, the role state and headless transcript add `errorPaths` with the complete list. A short list leaves each record byte-identical. No batch or status reader parses paths from the message text.
+18. **Recovery sends a report once.** A context-limit retry omits checkpoint `lastReport` only when the pending prompt holds that same report. The prompt builder supplies an explicit fact. An excerpt counts as held. Error results, null reports, repair prompts, refused-finish prompts, plan-mode retries, and first prompts keep the checkpoint report. The checkpoint sentence changes only when the report is omitted.
+19. **Out-of-bound inputs stay outside.** A path or link planted by hand is out of scope. A list of more than 20 action keys is out of scope. No normal run creates either one. The bound leaves every acceptance line, guard, regression, and factual statement in force.
 
 ## Consequences
 
 - A task or focus at 65,536 bytes is accepted, and one byte more is refused before any turn.
 - A child payload under 16,384 bytes stays byte-identical.
-- An oversized child payload reaches the parent as an excerpt and a file path.
+- An oversized child payload reaches the parent as an excerpt and a file path, unless the redacted text fits whole.
+- A failed file write sends the excerpt with the null path and no failed run.
 - A read-only role turn can read the excerpt file under its narrow grant.
 - The removal of the run state removes role excerpt files.
 - Batch removal removes an excerpt directory inside the batch store.
 - Recovery sends a pending report once instead of twice.
 - Each capped list reports its total when entries are cut.
-- A failed excerpt write leaves the excerpt with a null path and no failed run.
+- A short mutation path list leaves records byte-identical.
 
 ## Alternatives
 
@@ -65,6 +78,7 @@ Several inputs reached a prompt or an envelope with no size limit. An operator c
 2. **Cap all lists in the runtime state.** Refused. The runtime compares and stores full lists, and caps only payload fields.
 3. **Add a static prompt rule for excerpts.** Refused. The conditional excerpt field states itself, and prompt cost outranks diff size.
 4. **Pass `--add-dir` where a read-only allow rule exists.** Refused. Some CLIs load skills and settings from that directory, or grant writes there.
+5. **Keep the batch refusal skipped.** Refused. A skipped-only batch exits zero although its item never ran.
 
 ## Authors
 

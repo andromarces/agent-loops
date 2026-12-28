@@ -4366,9 +4366,10 @@ test("an unparseable claim refuses a stopped release as unparseable", async () =
 // Usefulness: acceptance (ADR 0391) — set-task refuses over the limit before a control request.
 test("batch set-task refuses 65,537 bytes and accepts 65,536 bytes", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const prepared = await preparedFor(repo, [1, 2, 3], { loops: 1 });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const child = childDouble({ hold: true });
+  const dir = await mkdtemp(join(tmpdir(), "set-task-limit-"));
   try {
     const run = runBatch({
       prepared,
@@ -4391,9 +4392,31 @@ test("batch set-task refuses 65,537 bytes and accepts 65,536 bytes", async () =>
       runQuiet(["set-task", "--batch", prepared.id, "--item", "2", "--task", "b".repeat(65_536)]),
     );
     expect(atLimit.code).toBe(0);
+
+    const overFile = join(dir, "over.txt");
+    const atFile = join(dir, "at.txt");
+    await writeFile(overFile, "c".repeat(65_537));
+    await writeFile(atFile, "d".repeat(65_536));
+    const fileOver = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "3", "--task-file", overFile]),
+    );
+    expect(fileOver.code).toBe(2);
+    expect(fileOver.err).toContain("--task-file");
+    expect(fileOver.err).toContain("65537");
+    const fileControl = await withRunsRoot(runsRoot, () =>
+      readControlRequest({ paths: batchPaths(runsRoot), batchId: prepared.id, item: 3 }),
+    );
+    expect(fileControl).toBeNull();
+    const fileAt = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "3", "--task-file", atFile]),
+    );
+    expect(fileAt.code).toBe(0);
+
     child.pending[0].resolve({ exitCode: 0 });
     await waitForLaunch(child, 1);
     child.pending[1].resolve({ exitCode: 0 });
+    await waitForLaunch(child, 2);
+    child.pending[2].resolve({ exitCode: 0 });
     await run;
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });

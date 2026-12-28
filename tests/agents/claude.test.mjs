@@ -1706,3 +1706,28 @@ test("claude adds a read allow rule for the excerpt directory only", async () =>
   await runClaude(plain, "p", { cwd: "/path", readOnly: false });
   expect(vi.mocked(exec).mock.calls.at(-1)[1]).not.toContain("--allowedTools");
 });
+
+// Usefulness: acceptance (ADR 0391) — Claude escapes glob characters and keeps ordinary path chars.
+test("claude escapes glob characters in the excerpt rule and keeps spaces and parentheses", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  await runClaude({ kind: "claude", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/path",
+    readOnly: false,
+    excerptDir: "/x/star*dir",
+  });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//x/star\\*dir/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  await runClaude({ kind: "claude", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/path",
+    readOnly: false,
+    excerptDir: "/Program Files (x86)/sub",
+  });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//Program Files (x86)/sub/**)");
+});

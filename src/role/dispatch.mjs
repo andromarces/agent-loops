@@ -39,7 +39,7 @@ import {
   writeSessionEntry,
   writeState,
 } from "../lib/runstate.mjs";
-import { assertGitWorkTree } from "../lib/snapshot.mjs";
+import { assertGitWorkTree, mutationPathsForRecord } from "../lib/snapshot.mjs";
 import { readTopLevel } from "../lib/git-read.mjs";
 import {
   captureStartupBaseline,
@@ -604,10 +604,13 @@ async function dispatchLocked(
     // worker turn (ADR 0122). A reviewer turn keeps the outcome of the error that ended it, so a
     // detected reviewer mutation with a cancel still halts the run.
     if (roleName === "worker") canceled = canceled || Boolean(signal?.aborted);
-    const fullPayload = withTaskIssue(
+    const mutationPaths = mutationPathsForRecord(err);
+    const recordedPayload = withTaskIssue(
       await dispatchPayload(roleName, evidence, { capLists: false }),
       taskIssueChanged,
     );
+    const fullPayload =
+      mutationPaths === null ? recordedPayload : { ...recordedPayload, errorPaths: mutationPaths };
     const payload = withTaskIssue(
       await dispatchPayload(roleName, evidence, { writeExcerpt }),
       taskIssueChanged,

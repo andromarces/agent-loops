@@ -18,6 +18,7 @@ import {
   TASK_SOURCE_CONFLICT,
 } from "./lib/args.mjs";
 import { checkpointReport } from "./lib/checkpoint.mjs";
+import { mutationPathsForRecord } from "./lib/snapshot.mjs";
 import { assertOperatorSize } from "./lib/limits.mjs";
 import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
@@ -666,6 +667,8 @@ export async function main(
         : null;
       transcriptData.exitCode = exitCode;
       transcriptData.error = errorText;
+      const mutationPaths = failed ? mutationPathsForRecord(error) : null;
+      if (mutationPaths !== null) transcriptData.errorPaths = mutationPaths;
       await writeTranscript();
       if (failed) {
         console.error(`\n${errorText}`);

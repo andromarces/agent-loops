@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { INHERITED_TMPDIR_ENV } from "../lib/inherited-tmpdir.mjs";
+import { escapeLineSeparators } from "./escape.mjs";
 
 /**
  * Closing record every child turn must end with in a `json` run (ADR 0190, decisions 1, 2, and 10).
@@ -408,7 +409,7 @@ export function checkpointBlock(checkpoint, trigger = null) {
 ${cause}
 ${contents}
 Continue the task in this new session.
-${JSON.stringify(checkpoint)}
+${escapeLineSeparators(JSON.stringify(checkpoint))}
 
 `;
 }

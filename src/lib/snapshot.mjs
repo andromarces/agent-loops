@@ -19,6 +19,16 @@ import { beginEvidenceRead, forceCancelSignal } from "./sigint.mjs";
 
 export { SnapshotError };
 
+/**
+ * The complete mutation paths when their message is cut, else null. Records add the list only when
+ * the capped message omits paths, so a short list leaves each record byte-identical.
+ */
+export function mutationPathsForRecord(err) {
+  if (readProp(err, "name") !== "MutationError") return null;
+  const paths = readProp(err, "paths");
+  return Array.isArray(paths) && paths.length > MAX_LIST_ENTRIES ? [...paths] : null;
+}
+
 export class MutationError extends Error {
   constructor(role, paths) {
     const shown = paths.slice(0, MAX_LIST_ENTRIES);

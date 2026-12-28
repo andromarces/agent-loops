@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
-import { logInfo } from "../../src/lib/log.mjs";
+import { logInfo, logWarn } from "../../src/lib/log.mjs";
 import { textEvent } from "./opencode-helpers.mjs";
 
 vi.mock("../../src/lib/exec.mjs", async (importOriginal) => ({
@@ -377,4 +377,94 @@ test("opencode adds an external_directory grant beside the runtime denies", asyn
   const plain = { kind: "opencode", sessionId: null, model: null, effort: null };
   await runOpenCode(plain, "p", { cwd: "/dir" });
   expect(vi.mocked(exec).mock.calls.at(-1)[2].env).toEqual({ PWD: "/dir" });
+});
+
+// Usefulness: acceptance (ADR 0391) — OpenCode merges the grant into the operator config.
+test("opencode merges the grant into OPENCODE_CONFIG_CONTENT without changing values", async () => {
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+    theme: "dark",
+    agent: {
+      build: {
+        permission: {
+          edit: "deny",
+          external_directory: { "/other/**": "allow" },
+        },
+      },
+    },
+  });
+  try {
+    vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("ok"), stderr: "" });
+    const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+    await runOpenCode(state, "p", { cwd: "/dir", excerptDir: "/x/y" });
+    const options = vi.mocked(exec).mock.calls.at(-1)[2];
+    const merged = JSON.parse(options.env.OPENCODE_CONFIG_CONTENT);
+    expect(merged.theme).toBe("dark");
+    expect(merged.agent.build.permission.edit).toBe("deny");
+    expect(merged.agent.build.permission.external_directory).toEqual({
+      "/other/**": "allow",
+      "/x/y/**": "allow",
+    });
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — unmergeable operator config skips the grant and warns once.
+test("opencode skips an unmergeable operator grant and warns once", async () => {
+  const previous = process.env.OPENCODE_CONFIG_CONTENT;
+  const beforeWarn = vi.mocked(logWarn).mock.calls.length;
+  const beforeCalls = vi.mocked(exec).mock.calls.length;
+  try {
+    process.env.OPENCODE_CONFIG_CONTENT = "not json";
+    for (let index = 0; index < 2; index += 1) {
+      vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("ok"), stderr: "" });
+      await runOpenCode({ kind: "opencode", sessionId: null, model: null, effort: null }, "p", {
+        cwd: "/dir",
+        excerptDir: "/x/y",
+      });
+    }
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      agent: { build: { permission: "allow" } },
+    });
+    vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("ok"), stderr: "" });
+    await runOpenCode({ kind: "opencode", sessionId: null, model: null, effort: null }, "p", {
+      cwd: "/dir",
+      excerptDir: "/x/y",
+    });
+    for (const call of vi.mocked(exec).mock.calls.slice(beforeCalls)) {
+      expect(call[2].env).not.toHaveProperty("OPENCODE_CONFIG_CONTENT");
+    }
+    expect(vi.mocked(logWarn).mock.calls.length).toBe(beforeWarn + 1);
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = previous;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — OpenCode skips glob-character paths and keeps ordinary ones.
+test("opencode skips a grant path with glob characters and keeps spaces and parentheses", async () => {
+  const beforeWarn = vi.mocked(logWarn).mock.calls.length;
+  const beforeCalls = vi.mocked(exec).mock.calls.length;
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("ok"), stderr: "" });
+  await runOpenCode({ kind: "opencode", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/dir",
+    excerptDir: "/x/star*dir",
+  });
+  expect(vi.mocked(exec).mock.calls.at(-1)[2].env).not.toHaveProperty("OPENCODE_CONFIG_CONTENT");
+  expect(vi.mocked(logWarn).mock.calls.length).toBe(beforeWarn + 1);
+
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("ok"), stderr: "" });
+  await runOpenCode({ kind: "opencode", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/dir",
+    excerptDir: "/Program Files (x86)/sub",
+  });
+  const options = vi.mocked(exec).mock.calls.at(-1)[2];
+  expect(
+    JSON.parse(options.env.OPENCODE_CONFIG_CONTENT).agent.build.permission.external_directory,
+  ).toEqual({
+    "/Program Files (x86)/sub/**": "allow",
+  });
+  expect(vi.mocked(exec).mock.calls.length).toBeGreaterThan(beforeCalls);
 });

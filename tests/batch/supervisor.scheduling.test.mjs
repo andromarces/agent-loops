@@ -1,8 +1,11 @@
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
+import { parseBatchArgs, prepareBatch } from "../../src/batch/args.mjs";
+import { newBatchId } from "../../src/batch/loop-records.mjs";
 import { resumeBatch } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
@@ -629,8 +632,33 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
   }
 });
 
-// Usefulness: acceptance (ADR 0391) — a rendered task over the limit skips only that loop.
-test("a rendered task over the limit skips the loop before work tree or child", async () => {
+async function preparedFromItems(repo, items, id = newBatchId()) {
+  const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
+  const file = join(dir, "items.json");
+  await writeFile(file, JSON.stringify(items));
+  const options = parseBatchArgs([
+    "--repo",
+    repo.main,
+    "--base",
+    repo.base,
+    "--items-file",
+    file,
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "1",
+    "--max-steps",
+    "10",
+  ]);
+  return prepareBatch({ ...options, id }, { gh: fakeGh() });
+}
+
+// Usefulness: acceptance (ADR 0391) — a rendered task over the limit fails that loop before child.
+test("a rendered task over the limit fails the loop and keeps its work tree", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     taskTemplate: `${"x".repeat(65_528)}{branch}`,
@@ -642,24 +670,152 @@ test("a rendered task over the limit skips the loop before work tree or child", 
       prepared,
       runsRoot,
       gh: fakeGh(),
+      deps: { notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(1);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "task-too-large" });
+    expect(summary.loops[0].reason).toContain("task-too-large");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("failed");
+    expect(stored.reason).toBe("task-too-large");
+    expect(stored.workTree).not.toBeNull();
+    expect(stored.remainingSteps).toBe(10);
+    expect(stored.report.state).toBe("no-attempt");
+    expect(stored.report.error).toContain("65");
+    expect(stored.report.error).toContain("limit");
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — batch item task and text accept 65,536 bytes and start.
+test("batch item task and text at 65,536 bytes start a child through a real start", async () => {
+  const repo = await batchRepo();
+  const taskText = "a".repeat(65_536);
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: taskText },
+    { kind: "task", id: "t1", text: "b".repeat(65_536), task: "Short override." },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
       deps: {
+        ...fakeGitDeps,
         notifier: noNotify,
         spawn: child.spawn,
         installSignal: false,
-        createWorkTree: async () => {
-          throw new Error("no work tree may be created for an oversized rendered task");
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-${branch.replaceAll("/", "-")}`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
         },
       },
     });
     expect(exitCode).toBe(0);
-    expect(summary.loops[0]).toMatchObject({
-      status: "skipped",
-      skipReason: "task-too-large",
+    expect(child.calls).toHaveLength(2);
+    expect(
+      child.calls.some((call) => call.args[call.args.indexOf("--task") + 1] === taskText),
+    ).toBe(true);
+    expect(
+      child.calls.some((call) => call.args[call.args.indexOf("--task") + 1] === "Short override."),
+    ).toBe(true);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — batch item task and text over the limit refuse at intake.
+test("batch item task and text at 65,537 bytes refuse before any state", async () => {
+  const repo = await batchRepo();
+  for (const item of [
+    { kind: "issue", number: 1, task: "a".repeat(65_537) },
+    { kind: "task", id: "t1", text: "b".repeat(65_537) },
+  ]) {
+    const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
+    const file = join(dir, "items.json");
+    await writeFile(file, JSON.stringify([item]));
+    expect(() =>
+      parseBatchArgs([
+        "--repo",
+        repo.main,
+        "--base",
+        repo.base,
+        "--items-file",
+        file,
+        "--orchestrator",
+        "codex",
+        "--worker",
+        "claude",
+        "--reviewer",
+        "agy",
+        "--loops",
+        "1",
+        "--max-steps",
+        "10",
+      ]),
+    ).toThrow(/65537/);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — rendered 65,536-byte tasks start and 65,537 are refused.
+test("rendered task limit boundary accepts 65,536 bytes and refuses 65,537 bytes", async () => {
+  const repo = await batchRepo();
+  const atLimit = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "c".repeat(65_536) },
+  ]);
+  const child = childDouble();
+  const runsRoot = join(atLimit.workTreeRoot, "runs");
+  try {
+    const { exitCode } = await runBatch({
+      prepared: atLimit,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async ({ branch }) => {
+          const path = join(atLimit.workTreeRoot, `${atLimit.id}-start`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
     });
-    expect(summary.loops[0].reason).toContain("65536");
-    expect(child.calls).toHaveLength(0);
-    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
-    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(exitCode).toBe(0);
+    expect(child.calls).toHaveLength(1);
+    expect(child.calls[0].args[child.calls[0].args.indexOf("--task") + 1]).toHaveLength(65_536);
+  } finally {
+    await cleanupRepo(repo);
+  }
+  const overId = newBatchId();
+  const branch = `batch/${overId}/1`;
+  const overTemplate = `${"e".repeat(65_537 + "{branch}".length - branch.length)}{branch}`;
+  expect(overTemplate.length).toBeLessThanOrEqual(65_536);
+  const over = await preparedFromItems(
+    repo,
+    [{ kind: "issue", number: 1, task: overTemplate }],
+    overId,
+  );
+  const childOver = childDouble();
+  const overRoot = join(over.workTreeRoot, "runs");
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared: over,
+      runsRoot: overRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: childOver.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(1);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "task-too-large" });
+    expect(childOver.calls).toHaveLength(0);
   } finally {
     await cleanupRepo(repo);
   }

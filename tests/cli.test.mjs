@@ -1285,3 +1285,67 @@ test("a fatal run without a test command prints no test report", async () => {
     await removePath(repo);
   }
 });
+
+// Usefulness: acceptance (ADR 0391) — a cut mutation message keeps full paths in the transcript.
+test("a mutation over 20 paths keeps full paths in the headless transcript", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    gitDouble.answer = untrackedFilesGit;
+    const agents = {
+      codex: {
+        async run() {
+          return JSON.stringify({ action: "run_reviewer", prompt: "review" });
+        },
+      },
+      claude: {
+        async run() {
+          return "worker ok";
+        },
+      },
+      agy: {
+        async run(_state, _prompt, options) {
+          for (let index = 0; index < 21; index += 1) {
+            await writeFile(join(options.cwd, `m${String(index).padStart(2, "0")}.txt`), "x\n");
+          }
+          return "reviewer ok";
+        },
+      },
+    };
+    await main([...BASE, "--cwd", repo, "--transcript", transcriptPath], agents);
+    expect(process.exitCode).toBe(1);
+    const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(transcript.error).toContain("21 paths total");
+    expect(transcript.error).not.toContain("m20.txt");
+    expect(transcript.errorPaths).toHaveLength(21);
+    expect(transcript.errorPaths).toContain("m20.txt");
+  });
+});
+
+// Usefulness: acceptance (ADR 0391) — a short mutation list leaves the transcript without errorPaths.
+test("a short mutation list adds no errorPaths to the transcript", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    gitDouble.answer = untrackedFilesGit;
+    const agents = {
+      codex: {
+        async run() {
+          return JSON.stringify({ action: "run_reviewer", prompt: "review" });
+        },
+      },
+      claude: {
+        async run() {
+          return "worker ok";
+        },
+      },
+      agy: {
+        async run(_state, _prompt, options) {
+          await writeFile(join(options.cwd, "short.txt"), "x\n");
+          return "reviewer ok";
+        },
+      },
+    };
+    await main([...BASE, "--cwd", repo, "--transcript", transcriptPath], agents);
+    expect(process.exitCode).toBe(1);
+    const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(transcript).not.toHaveProperty("errorPaths");
+    expect(transcript.error).toContain("short.txt");
+  });
+});

@@ -208,7 +208,10 @@ export async function runClaude(state, prompt, options = {}) {
   }
   if (excerptDir) {
     // Claude Code absolute paths use a double leading slash, including Windows drive paths.
-    const rulePath = excerptDir.replaceAll("\\", "/").replace(/^\/+/, "");
+    const slashPath = /^[A-Za-z]:[\\/]/.test(excerptDir)
+      ? excerptDir.replaceAll("\\", "/")
+      : String(excerptDir);
+    const rulePath = slashPath.replace(/^\/+/, "").replace(/[*?[\]{}\\]/g, (char) => `\\${char}`);
     args.push("--allowedTools", `Read(//${rulePath}/**)`);
   }
   if (noBrowser) {

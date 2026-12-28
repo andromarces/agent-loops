@@ -5,7 +5,9 @@ import { writeFileAtomic } from "./atomic-write.mjs";
 import { MAX_ENTRIES } from "./evidence/entry-report.mjs";
 import { sha256 } from "./hash.mjs";
 import { logWarn } from "./log.mjs";
+import { escapeLineSeparators } from "../prompts/escape.mjs";
 import { redactAndClean } from "./redact.mjs";
+import { lstatOrNull } from "./work-tree-layout.mjs";
 
 export const MAX_OPERATOR_BYTES = 65_536;
 export const MAX_CHILD_BYTES = 16_384;
@@ -73,12 +75,17 @@ function redactDeep(value) {
   return value;
 }
 
+// The rendered bytes of a report as a prompt sends it, with line separators escaped.
+function renderedReportText(report) {
+  return escapeLineSeparators(JSON.stringify(report));
+}
+
 function reportFits(report) {
-  return utf8Bytes(JSON.stringify(report));
+  return utf8Bytes(renderedReportText(report));
 }
 
 function jsonEscapedBytes(text) {
-  return Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+  return Buffer.byteLength(escapeLineSeparators(JSON.stringify(text)), "utf8") - 2;
 }
 
 function prefixByEscapedBytes(text, maxBytes) {
@@ -127,14 +134,14 @@ function bestEscapedCap(redacted, keys, limit) {
   const markBytes = jsonEscapedBytes(EXCERPT_CUT_MARK);
   const maxCap = Math.max(markBytes, ...keys.map((key) => jsonEscapedBytes(redacted[key])));
   const atMin = cappedReport(redacted, keys, markBytes);
-  if (utf8Bytes(JSON.stringify(atMin)) > limit) return null;
+  if (reportFits(atMin) > limit) return null;
   let low = markBytes;
   let high = maxCap;
   let best = atMin;
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
     const candidate = cappedReport(redacted, keys, mid);
-    if (utf8Bytes(JSON.stringify(candidate)) <= limit) {
+    if (reportFits(candidate) <= limit) {
       best = candidate;
       low = mid + 1;
     } else {
@@ -180,7 +187,7 @@ export function planChildReport({ report, limit = MAX_CHILD_BYTES }) {
     return { report, excerptNeeded: false, fullText: null, fullBytes: null };
   }
   const redacted = redactDeep(report);
-  const redactedText = JSON.stringify(redacted);
+  const redactedText = renderedReportText(redacted);
   const redactedBytes = utf8Bytes(redactedText);
   if (redactedBytes <= limit) {
     return { report: redacted, excerptNeeded: false, fullText: null, fullBytes: null };
@@ -351,6 +358,11 @@ export async function writeExcerptFile({ dir, role, kind, text }) {
   const absDir = resolve(dir);
   const file = join(absDir, `${role}-${kind}-${sha256(text).slice(0, 16)}.txt`);
   try {
+    const entry = await lstatOrNull(absDir);
+    if (entry !== null && (entry.isSymbolicLink() || !entry.isDirectory())) {
+      logWarn(`${role}: the ${kind} excerpt directory is not a directory; no file written`);
+      return null;
+    }
     let existing = null;
     try {
       existing = await readFile(file, "utf8");

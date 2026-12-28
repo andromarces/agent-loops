@@ -16,6 +16,8 @@ import {
   utf8Bytes,
   writeExcerptFile,
 } from "../../src/lib/limits.mjs";
+import { escapeLineSeparators } from "../../src/prompts/escape.mjs";
+import { checkpointBlock } from "../../src/prompts/rules.mjs";
 import { MutationError } from "../../src/lib/snapshot.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -334,4 +336,116 @@ test("excerpt descriptors state the excerpt and the file state", async () => {
     "raw is an excerpt. The file at path holds the full redacted text.",
   );
   expect(saved.excerpt.path.split(/[\\/]/).at(-1)).toMatch(/^worker-raw-[0-9a-f]{16}\.txt$/);
+});
+
+// Usefulness: acceptance (ADR 0391) — report and checkpoint measure escaped rendered bytes.
+test("rendered report and checkpoint count escaped line separators at the limit", async () => {
+  const dir = await tempDir();
+  const base = {
+    conclusion: "done",
+    why: "",
+    blockers: "none",
+    checks: "ran",
+    notes: "n",
+    deferred: "later",
+  };
+  const overhead = utf8Bytes(JSON.stringify(base));
+  const pad = "x".repeat(MAX_CHILD_BYTES - overhead - utf8Bytes("\u2028"));
+  const report = { ...base, why: `${pad}\u2028` };
+  expect(utf8Bytes(JSON.stringify(report))).toBe(MAX_CHILD_BYTES);
+  expect(utf8Bytes(escapeLineSeparators(JSON.stringify(report)))).toBeGreaterThan(MAX_CHILD_BYTES);
+  const saved = await limitChildReport({
+    report,
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
+  });
+  expect(saved.excerpt.path).toBeTruthy();
+  expect(utf8Bytes(escapeLineSeparators(JSON.stringify(saved.report)))).toBeLessThanOrEqual(
+    MAX_CHILD_BYTES,
+  );
+  const fileText = await readFile(saved.excerpt.path, "utf8");
+  expect(fileText).toContain("\\u2028");
+  expect(JSON.parse(fileText).why.endsWith("\u2028")).toBe(true);
+  expect(saved.excerpt.bytes).toBe(utf8Bytes(fileText));
+
+  const checkpoint = {
+    conclusion: "c",
+    blockers: `${"b".repeat(3000)}\u2028`,
+    deferred: "d",
+  };
+  checkpointBlock({ lastReport: checkpoint, stepsUsed: 1, maxSteps: 5, workTree: null });
+  const renderedBlock = checkpointBlock({
+    lastReport: checkpoint,
+    stepsUsed: 1,
+    maxSteps: 5,
+    workTree: null,
+  });
+  expect(renderedBlock).toContain("\\u2028");
+  expect(renderedBlock).not.toContain("\u2028");
+});
+
+// Usefulness: acceptance (ADR 0391) — a text full of separators is excerpted safely.
+test("report and raw excerpt cut with text full of line separators", async () => {
+  const dir = await tempDir();
+  const separators = "\u2028".repeat(5000);
+  const report = {
+    conclusion: "done",
+    why: separators,
+    blockers: "none",
+    checks: "ran",
+    notes: "n",
+    deferred: "later",
+  };
+  const saved = await limitChildReport({
+    report,
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
+  });
+  expect(saved.excerpt.path).toBeTruthy();
+  expect(utf8Bytes(escapeLineSeparators(JSON.stringify(saved.report)))).toBeLessThanOrEqual(
+    MAX_CHILD_BYTES,
+  );
+  const fileText = await readFile(saved.excerpt.path, "utf8");
+  expect(JSON.parse(fileText)).toBeTruthy();
+  const checkpoint = await limitChildReport({
+    report: { conclusion: "c", why: "ok", blockers: separators, deferred: null },
+    kind: "lastReport",
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
+  });
+  expect(utf8Bytes(escapeLineSeparators(JSON.stringify(checkpoint.report)))).toBeLessThanOrEqual(
+    MAX_CHILD_BYTES,
+  );
+  expect(JSON.parse(await readFile(checkpoint.excerpt.path, "utf8")).blockers.length).toBe(5000);
+  const raw = await limitChildRaw({
+    text: "\u2028".repeat(6000),
+    writeExcerpt: (kind, full) => writeExcerptFile({ dir, role: "worker", kind, text: full }),
+  });
+  expect(utf8Bytes(raw.text)).toBeLessThanOrEqual(MAX_CHILD_BYTES);
+  expect(raw.text.endsWith(EXCERPT_CUT_MARK)).toBe(true);
+  const rawBody = raw.text.slice(0, -EXCERPT_CUT_MARK.length);
+  expect(rawBody).toBe("\u2028".repeat(rawBody.length));
+});
+
+// Usefulness: acceptance (ADR 0391) — writeExcerptFile refuses a link or non-directory entry.
+test("excerpt file refuses a link or non-directory excerpt directory", async () => {
+  const root = await tempDir();
+  const fileDir = join(root, "file");
+  await writeFile(fileDir, "not a directory");
+  const fileResult = await writeExcerptFile({
+    dir: fileDir,
+    role: "worker",
+    kind: "raw",
+    text: "a",
+  });
+  expect(fileResult).toBeNull();
+  const realDir = join(root, "real");
+  await writeExcerptFile({ dir: realDir, role: "worker", kind: "raw", text: "seed" });
+  const linkDir = join(root, "link");
+  const { symlink } = await import("node:fs/promises");
+  await symlink(realDir, linkDir);
+  const linkResult = await writeExcerptFile({
+    dir: linkDir,
+    role: "worker",
+    kind: "raw",
+    text: "b",
+  });
+  expect(linkResult).toBeNull();
 });

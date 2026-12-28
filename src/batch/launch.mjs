@@ -403,15 +403,6 @@ export function createLoopLauncher({
       title,
       branch: loop.branch,
     });
-    const taskBytes = utf8Bytes(task);
-    if (taskBytes > MAX_OPERATOR_BYTES) {
-      await skipLoop(issue, {
-        skipReason: "task-too-large",
-        reason: `The rendered batch task is ${taskBytes} UTF-8 bytes, over the ${MAX_OPERATOR_BYTES}-byte limit.`,
-        extra: { remainingSteps: loop.remainingSteps },
-      });
-      return null;
-    }
     const workTreePath = join(prepared.workTreeRoot, loopSegment(issue));
     const recordedWorkTree = loop.workTree;
     let workTree = recordedWorkTree;
@@ -561,6 +552,26 @@ export function createLoopLauncher({
     { loop, continuation, freshRecovery, recovery, retrySetup = false },
   ) => {
     if (await flushControl(issue)) return;
+    const currentLoop = loops.get(issue) ?? loop;
+    const taskBytes = typeof currentLoop.task === "string" ? utf8Bytes(currentLoop.task) : 0;
+    if (taskBytes > MAX_OPERATOR_BYTES) {
+      const reason = `The rendered batch task is ${taskBytes} UTF-8 bytes, over the ${MAX_OPERATOR_BYTES}-byte limit.`;
+      await changeLoop(
+        issue,
+        {
+          status: "failed",
+          reason: "task-too-large",
+          report: setupFailureReport(reason),
+          ...(currentLoop.remainingSteps === undefined
+            ? {}
+            : { remainingSteps: currentLoop.remainingSteps }),
+        },
+        { preserveStopped: true },
+      );
+      if (loops.get(issue)?.status === "stopped") return;
+      logError(`issue ${issue}: failed (task-too-large: ${reason})`);
+      return;
+    }
     if (recovery !== null) {
       if (isStopped()) return;
       return startChild(issue, loop, { resume: recovery });
