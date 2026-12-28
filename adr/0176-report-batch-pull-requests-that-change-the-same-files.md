@@ -23,6 +23,9 @@ Default `batch status` bounds `overlapGroups[].paths` to 20 entries and adds `pa
 The `start` and `resume` summary stays unchanged.
 Every other decision, consequence, and alternative stays in force.
 
+Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps,
+only for a resume that the push permission check ends. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)
@@ -54,6 +57,9 @@ partially supersedes this ADR. The replaced part is decision 6's sentence that `
 prints the stored overlap fields. Default `batch status` bounds `overlapGroups[].paths` to 20
 entries and adds `pathsTotal`. `--full` prints the stored list. The `start` and `resume`
 summary stays unchanged. Every other decision, consequence, and alternative stays in force.
+
+[adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
+partially supersedes this ADR. [Status](#status) names the replaced parts.
 
 ## Date
 

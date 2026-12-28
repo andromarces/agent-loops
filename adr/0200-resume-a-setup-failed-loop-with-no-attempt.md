@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps,
+only for a resume that the push permission check ends. Every other part stays in force.
+
+## Superseded by
+
+[adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
+partially supersedes this ADR. [Status](#status) names the replaced parts.
 
 ## Supersedes
 

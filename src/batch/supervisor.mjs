@@ -1133,9 +1133,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
 
-  // One push permission check per command, before any claim, work tree, or child. A review-only
-  // item pushes nothing. An earlier interrupt keeps its present path. True means that a cancel
-  // arrived during the check.
+  // One push permission check per command ("Push permission" in docs/reference/batch.md). A
+  // review-only item pushes nothing. An earlier interrupt keeps its present path. True means that a
+  // cancel arrived during the check.
   const checkPushPermission = async (items) => {
     if (interrupted || items.every((item) => item.mode === "review-only")) return false;
     return requirePushPermission({
@@ -1147,8 +1147,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       timeoutMs: ghTimeoutMs,
     });
   };
-  // The result of a command that a cancel ends before it owns the batch. From the start of the
-  // permission check, such a command takes no lock or lease and writes no batch state.
+  // The result of a command that a cancel ends before it owns the batch.
   const interruptBeforeWrite = (entries) => {
     progress(`batch ${id}: interrupted before any state write`);
     const trialMergeNotRun = trialMergeNotRunOf({

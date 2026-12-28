@@ -2585,7 +2585,7 @@ test("an audit on Windows cancels on SIGBREAK and listens for SIGHUP", async () 
 });
 
 // Usefulness: acceptance — a read-only account ends `batch start` with exit 2 at the command entry.
-// Not redundant: the supervisor cases assert the thrown error, not the exit code.
+// Not redundant: it asserts the exit code at the command entry.
 test("a start with no push permission exits 2", async () => {
   const repo = await createTempRepo();
   try {

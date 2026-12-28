@@ -27,7 +27,7 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) also partially supersedes decision 11's `needs-owner` rule for an older pull request or remote head. That applies only to a proven interrupted loop. It also replaces the rejection of a transcript write between steps, only at worker turn boundaries. Alternative 10, owner decision 3, and the matching consequence state that rejection.
 
-Partially superseded by [ADR 0401: Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are in decision 9. One is the batch `interrupted` mark for a cancel during the push permission check. The other is the sentence that the next resume checks process ownership before anything else. Every other decision stays in force.
+Partially superseded by [ADR 0401: Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps, only for a resume that the push permission check ends. Two parts of decision 9 are also replaced. One is the `interrupted` mark for a cancel during that check. The other is the sentence that the next resume checks process ownership before anything else. Every other decision stays in force.
 
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
@@ -86,7 +86,7 @@ merges, approves, comments on, labels, force-pushes, resets, or deletes a branch
 
 [adr/0381-run-a-replaced-task-after-a-former-task-abort.md](0381-run-a-replaced-task-after-a-former-task-abort.md) partially supersedes this ADR. The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. The new task continues instead. Every other part stays in force.
 
-[adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md) partially supersedes this ADR. The replaced parts are in decision 9. One is the rule that an interrupted batch is marked `interrupted`, for a cancel during the push permission check. From the start of that check, the canceled command writes nothing and exits 130. The other is the sentence that the next resume checks process ownership before anything else. Every other part stays in force.
+[adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md) partially supersedes this ADR. [Status](#status) names the replaced parts. Every other part stays in force.
 
 ## Supersedes
 
@@ -396,8 +396,7 @@ writes the changed loop checkpoints, marks the loop of each signaled child `inte
 [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) for the claim of a setup retry that the interrupt
 stops before its child starts: the batch can release it. Partially superseded by
 [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md): a cancel during the push
-permission check marks no batch `interrupted`. From the start of that check, the canceled command
-writes nothing.
+permission check marks no batch `interrupted`.
 
 A second SIGINT ends the batch without waiting, with the same exit code. A child tree may
 then survive, and a checkpoint may lag. A hard kill (SIGKILL, a closed terminal, a lost
@@ -408,6 +407,8 @@ before the ownership check of a recorded child. The batch never claims that an u
 or did not run.
 
 ### 10. Recovery in a fresh session keeps the remaining step budget
+
+Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md) for a resume that the push permission check ends.
 
 `batch resume --batch <id>` reads the manifest and checkpoints, takes the batch lock, and
 for each non-terminal loop:
