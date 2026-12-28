@@ -144,13 +144,17 @@ Every refusal of a setting happens before a claim, work tree, checkpoint, or chi
 
 ## Push permission
 
-`batch start` and `batch resume` read the push permission of the active `gh` account once, from the `origin` repository on its host. The check runs before any claim, work tree, or child. When `permissions.push` is `false`, the command names the repository and the missing permission and exits 2. A refused resume leaves the stored batch unchanged, so an account that can push can resume it.
+`batch start` and `batch resume` read the push permission of the active `gh` account once, from the `origin` repository on its host. The check runs before any claim, work tree, or child. When `permissions.push` is `false`, the command names the repository and the missing permission and exits 2.
+
+From the start of the check, a refused command, or one canceled during the check, takes no lock or lease and writes nothing. It launches no child, and the stored manifests, claims, and answers stay as they were. An account that can push can then resume the batch.
+
+The check is not the first action of a resume. When the only open work waits for unanswered or unreadable decisions, the resume first probes the loop lock of each. That idle probe can take and release a loop lock, and it can remove a stale one. If it finds no held lock, the resume ends with no check.
 
 A failed read is not a refusal. A spawn error, a nonzero exit, a timeout, empty output, or a non-boolean value logs one warning, and the batch continues. One time limit covers the origin lookup and every `gh` call of the check.
 
 A `review-only` item pushes nothing, so a command with only such items skips the check. A resume skips it when no loop can still launch a child. A succeeded loop, and a loop with a recorded `abandon` or `skip` answer, launch none. A loop with an unanswered decision can still launch.
 
-A cancel during the check exits 130 with the interrupted summary, on start and on resume. It takes no lock or lease and writes nothing. A canceled resume therefore leaves the stored batch status unchanged, and a later resume can continue.
+A cancel during the check exits 130 with the interrupted summary, on start and on resume. A canceled resume leaves the stored batch status as it was, and a later resume can continue.
 
 `github.com` and `*.ghe.com` are GitHub hosts. Any other host is read only when `gh auth status --hostname <host> --no-refresh` reports an account for it. An unconfirmed host gets no permission read and no warning, so a GitLab origin behaves as before. An Enterprise host that `gh` does not list is therefore not checked. `gh` older than 2.103.0 rejects `--no-refresh`, so it confirms no host.
 
@@ -350,7 +354,9 @@ Exit codes:
 
 A resume that finds the batch store removed recreates no batch store, checkpoint, claim, or lease, and exits with the unknown-batch usage error (exit 2). Every store write on that path takes a lock that does not create a missing parent and maps the missing-store error to that usage error. A resume with actionable work, and an idle resume whose loop lock another process holds, take the supervisor lease; the already-ended finalization takes none. A removal that runs after the lease sees it and keeps the store. Concurrent lease-less finalizations can still recreate the default work-tree root during a trial merge; that window applies to `completed` batches.
 
-The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes the changed checkpoints, marks the loop of each signaled child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), keeps every work tree and claim (a canceled setup retry can release its claim), and exits 130. A cancel during the [push permission check](#push-permission) writes nothing. A second SIGINT ends the child trees without waiting. A hard kill runs no handler; the next `batch resume` checks process ownership before anything else.
+The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes the changed checkpoints, marks the loop of each signaled child `interrupted`, or `needs-owner` for an unreadable pull request declaration (a loop that never launched can stay `queued` or `waiting`), keeps every work tree and claim (a canceled setup retry can release its claim), and exits 130. After a cancel during the [push permission check](#push-permission), the command writes nothing. A second SIGINT ends the child trees without waiting.
+
+A hard kill runs no handler. The next `batch resume` checks process ownership before it continues a loop.
 
 On Windows, once a batch runs, `batch start` and `batch resume` count Ctrl+Break as a SIGINT. A console close requests the cancel of each registered child. Without waiting for the cancel to finish, it then makes one kill attempt per registered child tree. `batch resume` continues the batch within the known limits of [ADR 0366](https://github.com/andromarces/agent-loops/blob/main/adr/0366-handle-ctrl-break-and-console-close-in-batch-commands.md).
 

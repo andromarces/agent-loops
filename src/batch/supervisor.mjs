@@ -1147,8 +1147,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       timeoutMs: ghTimeoutMs,
     });
   };
-  // The result of a command that a cancel ends before it owns the batch. It takes no lock or lease
-  // and writes nothing.
+  // The result of a command that a cancel ends before it owns the batch. From the start of the
+  // permission check, such a command takes no lock or lease and writes no batch state.
   const interruptBeforeWrite = (entries) => {
     progress(`batch ${id}: interrupted before any state write`);
     const trialMergeNotRun = trialMergeNotRunOf({

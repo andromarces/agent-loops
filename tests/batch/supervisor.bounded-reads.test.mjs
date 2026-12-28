@@ -1293,8 +1293,9 @@ describe("push permission of a batch", () => {
     }
   });
 
-  // Usefulness: acceptance — a resume refuses before a child and keeps the state for a later resume.
-  test("a resume with no push permission keeps the state and launches nothing", async () => {
+  // Usefulness: acceptance — a refused resume of a queued item runs no child and keeps the stored
+  // batch for a later resume.
+  test("a refused resume of a queued item changes no stored file and launches nothing", async () => {
     const run = await interrupted("work-first");
     const before = await storedState(run.runsRoot);
     const refused = await command({ ...run, gh: readOnly() });
@@ -1426,7 +1427,7 @@ describe("push permission of a batch", () => {
   });
 
   // Usefulness: an interrupt before the read keeps the present resume result, which stores the batch
-  // as interrupted. Not redundant: the canceled read case below writes nothing.
+  // as interrupted. Not redundant: the canceled check cases below store no status.
   test("a resume interrupted before the read stores the batch as interrupted", async () => {
     const run = await interrupted("work-first");
     await updateManifest(run.runsRoot, run.prepared.id, (value) => ({
@@ -1506,9 +1507,9 @@ describe("push permission of a batch", () => {
     expect(reserved, step).toBe(0);
   }
 
-  // Usefulness: a cancel at each point of the check wins over its result and writes nothing. Not
-  // redundant: the interrupt above arrives before the check.
-  test("a canceled check exits 130 and writes nothing", async () => {
+  // Usefulness: a cancel at each point of the check wins over its result, with no write from the
+  // start of the check. Not redundant: the interrupt above arrives before the check.
+  test("a cancel during the check exits 130 and writes nothing from its start", async () => {
     // Whether each canceled lookup carried the cancel to its `ssh` call.
     const carried = [];
     const canceling = {
@@ -1577,8 +1578,8 @@ describe("push permission of a batch", () => {
       }),
   };
 
-  // Usefulness: a canceled resume does not own the batch, so it keeps what another process stored
-  // and takes no lock. Not redundant: the case above has no other process.
+  // Usefulness: a canceled resume does not own the batch. From the start of the check, it takes no
+  // lock and keeps what another process stored. Not redundant: the case above has no other process.
   test.for(Object.keys(otherProcess))("a canceled resume keeps a batch that %s", async (state) => {
     const run = await interrupted("work-first");
     const release = await otherProcess[state](run);

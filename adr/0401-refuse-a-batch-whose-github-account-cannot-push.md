@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md). The replaced part is decision 9's rule that an interrupted batch is marked `interrupted`, for a cancel during the push permission check. Every other part of ADR 0106 stays in force.
+This ADR partially supersedes [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md). The replaced parts are in decision 9. One is the rule that an interrupted batch is marked `interrupted`, for a cancel during the push permission check. The other is the sentence that the next resume checks process ownership before anything else. The permission check runs before the ownership check of a recorded child. Every other part of ADR 0106 stays in force.
 
 ## Date
 
@@ -19,15 +19,15 @@ This ADR partially supersedes [ADR 0106: Run several issue loops in one foregrou
 ## Decision
 
 1. **One read per command.** `batch start` and `batch resume` read `permissions.push` at most once, with `gh api repos/<owner>/<name> --jq '.permissions.push | tojson'`. The host and the name come from the `origin` remote, and the read goes to that host. `tojson` keeps the type, so the string `"false"` does not print as the Boolean.
-2. **Before any write.** On start, the check runs before the ADR reservation fetch, a claim, a work tree, and a child. On resume, it runs before the supervisor lease and any cleanup.
-3. **Only `false` refuses.** The command exits 2 and names the repository and the missing push permission. A refused resume leaves the stored batch unchanged.
+2. **Before any child.** On start, the check runs before the ADR reservation fetch, a claim, a work tree, and a child. On resume, it runs before the supervisor lease, any cleanup, and any child. It is not the first action of a resume. The idle probe of a resume comes earlier. That probe can take and release a loop lock, and it can remove a stale one.
+3. **Only `false` refuses.** The command exits 2 and names the repository and the missing push permission. From the start of the check, a refused command takes no lock or lease and writes nothing. It launches no child, and the stored manifests, claims, and answers stay as they were.
 4. **A failed read continues.** A spawn error, a nonzero exit, a timeout, empty output, and a non-boolean value each log one warning. Neither message repeats `gh` output, because that output can hold a token or an account name.
 5. **A review-only item needs no check.** It runs no worker turn, so it pushes nothing and edits no issue. A command skips the check when every item that it can check is `review-only`.
-6. **A resume checks each loop that can still launch.** A succeeded loop launches no child. A loop with a recorded `abandon` or `skip` answer ends with no child. Each other open loop counts, including a loop with an unanswered decision, a held resume lock, or a pending stop.
+6. **A resume checks each loop that can still launch.** A succeeded loop launches no child. A loop with a recorded `abandon` or `skip` answer ends with no child. Each other open loop counts, including a loop with an unanswered decision, a held resume lock, or a pending stop. A resume whose only open work waits for unanswered or unreadable decisions ends before the check, unless the idle probe finds a held lock.
 7. **GitHub hosts.** `github.com` and `*.ghe.com` are GitHub. Any other host is read only when `gh auth status --hostname <host> --no-refresh` reports an account for it. The command reads a Boolean only, never a token or an account name. An unconfirmed host gets no permission read and no warning.
 8. **No repository, no read.** A missing origin, or a URL that names no `host/owner/name`, reads nothing and logs no warning. A failed or timed-out origin lookup keeps that result.
 9. **One time limit.** The batch read limit covers the origin lookup, `ssh -G` included, and every `gh` call of the check. A timed-out `ssh -G` keeps the literal host, as before. A permission read with no time left counts as a failed read.
-10. **A cancel writes nothing.** A cancel during the check returns the interrupted summary with exit 130, on start and on resume. It takes no lock or lease and writes nothing. A resume does not own the batch at that point, so the stored status stays and a later resume can continue. A cancel wins over the result of the check, with no refusal and no warning.
+10. **A cancel ends the command.** A cancel during the check returns the interrupted summary with exit 130, on start and on resume. From the start of the check, that command takes no lock or lease and writes nothing. It launches no child, and the stored manifests, claims, and answers stay as they were. A later resume can continue. A cancel wins over the result of the check, with no refusal and no warning.
 
 ## Acceptance checks
 
@@ -37,7 +37,7 @@ This ADR partially supersedes [ADR 0106: Run several issue loops in one foregrou
 4. A resume applies the same rule before it launches a child.
 5. An origin with no GitHub repository behaves as before.
 6. A command with only `review-only` items reads nothing.
-7. A start or resume that is canceled during the check exits 130 and writes nothing.
+7. A start or resume that is canceled during the check exits 130. From the start of the check, it writes nothing.
 
 ## Consequences
 
