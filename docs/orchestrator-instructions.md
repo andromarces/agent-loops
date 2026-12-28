@@ -503,6 +503,8 @@ After two rejects in a row for the same finding class, restate the blocker bar i
 
 The rest of this paragraph applies to `work-first` and `review-first` only. After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.
 
+This paragraph applies to `work-first` and `review-first` only. Except for those four items, the bound is never wider than the task, its acceptance, and its constraints. When a finding needs a wider bound, record it in `deferred`, or ask the maintainer. Before you state a bound or change a rule of the task, compare the text with the original task text.
+
 ## Recovery after compaction or restart
 
 Read the state file as [Turn history and the step budget](orchestrator/run-history.md#recovery-after-compaction-or-restart)

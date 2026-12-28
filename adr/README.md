@@ -292,4 +292,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0390 — [Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md) — accepted
 - 0391 — [Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md) — accepted
 - 0392 — [Isolate named Claude roles from MCP servers and skills](0392-isolate-named-claude-roles-from-mcp-servers-and-skills.md) — accepted
+- 0394 — [Keep the stated bound of a finding class inside the task](0394-keep-the-stated-bound-inside-the-task.md) — accepted
 - 0400 — [Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) — accepted

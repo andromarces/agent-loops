@@ -1275,28 +1275,45 @@ test("only non-review-only prompts carry the accepted-note worker rule", () => {
   expect(continuedReviewOnly).not.toContain("accepted note");
 });
 
-// Usefulness: the parent worker rule and its bound rule need a worker to dispatch, so a review-only
-// prompt omits them while every mode that can dispatch a worker keeps them (issues #2465, #2544).
+// Usefulness: the bound rule and its ceiling need a worker to dispatch, so review-only omits them.
+// Every mode that can dispatch a worker keeps the rule and its ceiling (issues #2465, #2544, #2712).
 test("only non-review-only prompts tell the parent to close a finding class with the worker", () => {
   const rule =
     "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change.";
-  const reviewOnly = initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" });
-  for (const fragment of [
-    "first valid reject",
-    "close all of them",
-    "no fixed bound",
-    "what counts, what does not",
-    "that worker prompt",
-    "same sentence",
-    "worker report before that review",
-    "The bound",
-    "an acceptance item, a weakened guard",
-    "false statement in the change",
+  const ceilingSentences = [
+    "Except for those four items, the bound is never wider than the task, its acceptance, and its constraints.",
+    "When a finding needs a wider bound, record it in `deferred`, or ask the maintainer.",
+    "Before you state a bound or change a rule of the task, compare the text with the original task text.",
+  ];
+  const ceiling = ceilingSentences.join(" ");
+  for (const [render, continued] of [
+    ["initial", false],
+    ["continued", true],
   ]) {
-    expect(reviewOnly, fragment).not.toContain(fragment);
-  }
-  for (const mode of ["work-first", "review-first", null]) {
-    expect(initialPrompt({ task: "T", maxSteps: 10, mode }), String(mode)).toContain(rule);
+    const reviewOnly = initialPrompt({ task: "T", maxSteps: 10, mode: "review-only", continued });
+    for (const fragment of [
+      "first valid reject",
+      "close all of them",
+      "no fixed bound",
+      "what counts, what does not",
+      "that worker prompt",
+      "same sentence",
+      "worker report before that review",
+      "The bound",
+      "an acceptance item, a weakened guard",
+      "false statement in the change",
+    ]) {
+      expect(reviewOnly, `${render} ${fragment}`).not.toContain(fragment);
+    }
+    for (const sentence of ceilingSentences) {
+      expect(reviewOnly, `${render} ${sentence}`).not.toContain(sentence);
+    }
+    expect(reviewOnly, render).not.toContain(ceiling);
+    for (const mode of ["work-first", "review-first", null]) {
+      const prompt = initialPrompt({ task: "T", maxSteps: 10, mode, continued });
+      expect(prompt, `${render} ${mode}`).toContain(rule);
+      expect(prompt, `${render} ${mode}`).toContain(ceiling);
+    }
   }
 });
 
