@@ -20,6 +20,7 @@ import {
   claudeSeed,
   codexSeed,
   antigravitySeed,
+  museSeed,
   targetPaths,
   guardIsInstalled,
   trackHome,
@@ -27,7 +28,7 @@ import {
 
 afterEach(cleanupHomes);
 
-// Usefulness: verifies the round-trip acceptance — a five-harness install then
+// Usefulness: verifies the round-trip acceptance — an all-harness install then
 // uninstall restores every pre-existing settings file byte-identical, deletes
 // every created file, prunes the directories it created, and leaves an
 // unrelated file in the shared `~/.agents/skills` directory alone.
@@ -36,16 +37,19 @@ test("install then uninstall restores pre-existing bytes and deletes created fil
   const claudeSettings = join(home, ".claude", "settings.json");
   const codexSettings = join(home, ".codex", "hooks.json");
   const antigravitySettings = join(home, ".gemini", "config", "hooks.json");
+  const museSettings = join(home, ".config", "muse", "settings.json");
   const sentinel = join(home, ".agents", "skills", "other.txt");
   await writeJson(claudeSettings, claudeSeed());
   await writeJson(codexSettings, codexSeed());
   await writeJson(antigravitySettings, antigravitySeed());
+  await writeJson(museSettings, museSeed());
   await writeJson(sentinel, "keep");
 
   const before = {
     [claudeSettings]: await readText(claudeSettings),
     [codexSettings]: await readText(codexSettings),
     [antigravitySettings]: await readText(antigravitySettings),
+    [museSettings]: await readText(museSettings),
   };
 
   const claude = await targetPaths("claude", home);
@@ -53,15 +57,23 @@ test("install then uninstall restores pre-existing bytes and deletes created fil
   const opencode = await targetPaths("opencode", home);
   const copilot = await targetPaths("copilot", home);
   const antigravity = await targetPaths("antigravity", home);
+  const muse = await targetPaths("muse", home);
   const created = [
     ...claude.files.map((file) => file.path),
     ...codex.files.map((file) => file.path),
     ...opencode.files.map((file) => file.path),
     ...copilot.files.map((file) => file.path),
     ...antigravity.files.map((file) => file.path),
+    ...muse.files.map((file) => file.path),
   ];
 
-  await install({ harnesses: HARNESS_ORDER, home, packageRoot: PACKAGE_ROOT });
+  await install({
+    harnesses: HARNESS_ORDER,
+    home,
+    packageRoot: PACKAGE_ROOT,
+    copilotHome: join(home, ".copilot"),
+    xdgConfigHome: join(home, ".config"),
+  });
   for (const path of created) {
     expect(existsSync(path), path).toBe(true);
   }
@@ -84,7 +96,13 @@ test("install then uninstall restores pre-existing bytes and deletes created fil
 // makes no change: every plan is a no-op and every byte is unchanged.
 test("a second install is a no-op", async () => {
   const home = await makeHome();
-  await install({ harnesses: HARNESS_ORDER, home, packageRoot: PACKAGE_ROOT });
+  await install({
+    harnesses: HARNESS_ORDER,
+    home,
+    packageRoot: PACKAGE_ROOT,
+    copilotHome: join(home, ".copilot"),
+    xdgConfigHome: join(home, ".config"),
+  });
   const paths = [
     join(home, ".claude", "skills", "agent-loop", "SKILL.md"),
     join(home, ".claude", "settings.json"),
@@ -93,12 +111,20 @@ test("a second install is a no-op", async () => {
     join(home, ".config", "opencode", "plugins", "parent-guard.ts"),
     join(home, ".copilot", "hooks", "parent-guard.json"),
     join(home, ".gemini", "config", "hooks.json"),
+    join(home, ".config", "muse", "settings.json"),
+    join(home, ".config", "muse", "skills", "agent-loop", "SKILL.md"),
   ];
   const before = Object.fromEntries(
     await Promise.all(paths.map(async (p) => [p, await readText(p)])),
   );
 
-  const reports = await install({ harnesses: HARNESS_ORDER, home, packageRoot: PACKAGE_ROOT });
+  const reports = await install({
+    harnesses: HARNESS_ORDER,
+    home,
+    packageRoot: PACKAGE_ROOT,
+    copilotHome: join(home, ".copilot"),
+    xdgConfigHome: join(home, ".config"),
+  });
   const writes = reports.filter((entry) => !["noop", "note"].includes(entry.action));
   expect(writes).toEqual([]);
   for (const path of paths) {
@@ -487,4 +513,67 @@ test("a dry run creates no lock file and no install-home file", async () => {
   await uninstall({ home, dryRun: true });
   expect(existsSync(lockFile)).toBe(false);
   expect(await readdir(home)).toEqual([]);
+});
+
+// Usefulness: verifies install, dry run, and the manifest use the same resolved Muse
+// config path: a usable absolute XDG_CONFIG_HOME wins, and unset, empty, and relative
+// values fall back to ~/.config.
+test("Muse install resolves XDG_CONFIG_HOME for install, dry run, and the manifest", async () => {
+  const saved = process.env.XDG_CONFIG_HOME;
+  try {
+    for (const value of [undefined, "", "relative-config"]) {
+      const home = await makeHome();
+      if (value === undefined) {
+        delete process.env.XDG_CONFIG_HOME;
+      } else {
+        process.env.XDG_CONFIG_HOME = value;
+      }
+      const expected = join(home, ".config", "muse");
+      const dryRun = await install({
+        harnesses: ["muse"],
+        home,
+        packageRoot: PACKAGE_ROOT,
+        dryRun: true,
+      });
+      expect(dryRun.find((entry) => entry.path === join(expected, "settings.json")).action).toBe(
+        "create",
+      );
+      expect(existsSync(join(expected, "settings.json"))).toBe(false);
+
+      await install({ harnesses: ["muse"], home, packageRoot: PACKAGE_ROOT });
+      const manifest = await readManifest(home);
+      expect(manifest.harnesses.muse.settings[0].path).toBe(join(expected, "settings.json"));
+      expect(manifest.harnesses.muse.files.map((file) => file.path)).toEqual([
+        join(expected, "skills", "agent-loop", "SKILL.md"),
+      ]);
+      expect(existsSync(join(expected, "settings.json"))).toBe(true);
+      await uninstall({ home });
+      expect(existsSync(join(expected, "settings.json"))).toBe(false);
+    }
+
+    const home = await makeHome();
+    const xdg = join(home, "xdg-config");
+    process.env.XDG_CONFIG_HOME = xdg;
+    const dryRun = await install({
+      harnesses: ["muse"],
+      home,
+      packageRoot: PACKAGE_ROOT,
+      dryRun: true,
+    });
+    expect(dryRun.find((entry) => entry.path === join(xdg, "muse", "settings.json")).action).toBe(
+      "create",
+    );
+    await install({ harnesses: ["muse"], home, packageRoot: PACKAGE_ROOT });
+    expect(existsSync(join(xdg, "muse", "settings.json"))).toBe(true);
+    expect(existsSync(join(xdg, "muse", "skills", "agent-loop", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(home, ".config", "muse"))).toBe(false);
+    const manifest = await readManifest(home);
+    expect(manifest.harnesses.muse.settings[0].path).toBe(join(xdg, "muse", "settings.json"));
+  } finally {
+    if (saved === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = saved;
+    }
+  }
 });

@@ -308,7 +308,7 @@ test("a continuation probe is read-only on every adapter", async () => {
   const repo = await createCleanRepoDir();
   gitDouble.answer = cleanRepoGit;
   try {
-    for (const kind of ["claude", "codex", "agy", "opencode", "copilot"]) {
+    for (const kind of ["claude", "codex", "agy", "opencode", "copilot", "muse"]) {
       const seen = [];
       const agent = {
         async run(_state, _prompt, options) {

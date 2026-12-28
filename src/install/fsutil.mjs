@@ -3,6 +3,7 @@
 import { access, lstat, mkdir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
+import { targetPathKey } from "./path-identity.mjs";
 
 /**
  * Reads a file as UTF-8; returns null when the path does not exist. With
@@ -114,7 +115,14 @@ export async function ensureDir(dir, created) {
  *   this call removed and the paths it left in place as non-directories
  */
 export async function pruneEmptyDirs(dirs) {
-  const ordered = [...new Set(dirs)].sort((a, b) => b.length - a.length);
+  const byIdentity = new Map();
+  for (const dir of dirs) {
+    const key = targetPathKey(dir);
+    if (!byIdentity.has(key)) byIdentity.set(key, dir);
+  }
+  const ordered = [...byIdentity.entries()]
+    .sort(([left], [right]) => right.length - left.length)
+    .map(([, dir]) => dir);
   const removed = [];
   const notDirs = [];
   for (const dir of ordered) {

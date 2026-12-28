@@ -3,6 +3,7 @@ import { runCodex } from "./codex.mjs";
 import { runAgy } from "./agy.mjs";
 import { runOpenCode } from "./opencode.mjs";
 import { runCopilot } from "./copilot.mjs";
+import { runMuse } from "./muse.mjs";
 import { throwIfCanceled } from "./shared.mjs";
 import { withTurnTmpdir } from "../lib/turn-tmpdir.mjs";
 import { AGENT_ALIASES, normalizeAgent } from "../lib/agent-kinds.mjs";
@@ -54,6 +55,7 @@ export const defaultAgents = {
   agy: { run: runAgy, privateTmpdir: true },
   opencode: { run: runOpenCode, privateTmpdir: true },
   copilot: { run: runCopilot, privateTmpdir: true },
+  muse: { run: runMuse, privateTmpdir: true },
 };
 
 export const supportedAgents = new Set([...Object.keys(defaultAgents), ...AGENT_ALIASES.keys()]);

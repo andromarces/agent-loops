@@ -64,6 +64,15 @@ export function antigravitySeed() {
   };
 }
 
+export function museSeed() {
+  return {
+    theme: "dark",
+    hooks: {
+      PreToolUse: [{ matcher: "bash", hooks: [{ type: "command", command: "echo unrelated" }] }],
+    },
+  };
+}
+
 export async function targetPaths(harness, home, extra = {}) {
   const targets = await buildTargets(harness, { home, packageRoot: PACKAGE_ROOT, ...extra });
   return targets;

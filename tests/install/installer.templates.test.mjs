@@ -1,9 +1,13 @@
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
+import { pathToFileURL } from "node:url";
+import { execa } from "execa";
 import { afterEach, expect, test } from "vite-plus/test";
 import { HARNESS_ORDER } from "../../src/lib/harnesses.mjs";
 import { buildTargets } from "../../src/install/targets.mjs";
 import { parentInstructionParts } from "../../src/lib/parent-instructions.mjs";
+import { rootPath } from "../../src/lib/root-pins.mjs";
+import { statePaths } from "../../src/lib/runstate.mjs";
 import {
   PACKAGE_ROOT,
   makeHome,
@@ -14,6 +18,18 @@ import {
 } from "./install-helpers.mjs";
 
 afterEach(cleanupHomes);
+
+const hasSh = await execa("sh", ["-c", "exit 0"], { reject: false }).then(
+  (result) => result.exitCode === 0,
+  () => false,
+);
+
+// Returns the decoded Node loader source when Muse uses the quote-free base64 form,
+// or null when the command carries plain paths.
+function museLoaderSource(command) {
+  if (!command.startsWith("node -e ")) return null;
+  return Buffer.from(command.split(" ").at(-1), "base64").toString("utf8");
+}
 
 // Usefulness: verifies the shared `~/.agents/skills` acceptance — the Codex
 // skill runs the ancestry check and every later command through the resolved
@@ -360,3 +376,159 @@ test.each([
     expect(paragraphs[start]).toContain(`\`${variable}\``);
   },
 );
+
+// Usefulness: verifies the Muse parent-harness contract — the skill sits in the Muse
+// config directory with model invocation disabled and the shared gates, and the guard
+// entry targets every built-in Muse file-edit tool with the shared parent guard.
+test("the Muse skill and guard entry render with the shared gates", async () => {
+  const home = await makeHome();
+  const xdg = join(home, "xdg-config");
+  const targets = await targetPaths("muse", home, { xdgConfigHome: xdg });
+  const skillFile = targets.files.find((file) => file.path.endsWith("SKILL.md"));
+  expect(skillFile.path).toBe(join(xdg, "muse", "skills", "agent-loop", "SKILL.md"));
+  const skill = skillFile.content;
+  expect(skill).toContain("name: agent-loop");
+  expect(skill).toContain("disable-model-invocation: true");
+  expect(skill).toContain(gateCommand("muse"));
+  expect(skill).not.toContain("agent-loop harness-check");
+  expect(skill).not.toContain("{{");
+  expect(skill).toContain(`\`agent-loop\` command in the instructions as \`${cliInvocation()}\``);
+  const text = skill.replace(/\s+/g, " ");
+  expect(text).toContain(
+    `Before the \`role\` init dispatch call and before a \`batch start\` command, run ` +
+      `\`${gateCommand("muse")}\`. It exits 0 only when the ` +
+      "nearest harness process above this shell is Muse Code.",
+  );
+  expect(text).toContain("Do not use `MUSE_SESSION_ID` to make this decision");
+  expect(text).toContain(
+    "Use the invocation text as the task and role settings. Before the `role` init dispatch call, verify " +
+      "that the active shell has `MUSE_SESSION_ID`. Do not print its value. In PowerShell, pass " +
+      "`$env:MUSE_SESSION_ID` as `--parent-session`.",
+  );
+
+  const settings = targets.settings[0];
+  expect(settings.path).toBe(join(xdg, "muse", "settings.json"));
+  expect(settings.locator).toEqual({ kind: "array", path: ["hooks", "PreToolUse"] });
+  expect(settings.entry.matcher.split("|")).toEqual(["write_file", "edit_file"]);
+  expect(settings.entry.hooks[0].type).toBe("command");
+  const guardPath = join(PACKAGE_ROOT, "src", "hook", "parent-guard.mjs");
+  const command = settings.entry.hooks[0].command;
+  const source = museLoaderSource(command);
+  if (source === null) {
+    expect(command).toContain(guardPath);
+  } else {
+    expect(source).toContain(pathToFileURL(guardPath).href);
+  }
+});
+
+// Usefulness: verifies a Muse hook command on Windows carries no double quote, because
+// cmd.exe /C passes an inner quote as a literal argument character; a spaced path takes the
+// quote-free loader and an unspaced path stays a plain command.
+test("Muse Windows hook commands avoid double quotes for plain and spaced paths", async () => {
+  const home = await makeHome();
+  const templateDir = join(PACKAGE_ROOT, "src", "install", "templates");
+  const spaced = await buildTargets("muse", {
+    home,
+    packageRoot: join(home, "pkg root"),
+    xdgConfigHome: join(home, "xdg"),
+    platform: "win32",
+    templateDir,
+  });
+  const spacedCommand = spaced.settings[0].entry.hooks[0].command;
+  expect(spacedCommand).not.toContain('"');
+  expect(spacedCommand).toMatch(/^node /);
+
+  const plain = await buildTargets("muse", {
+    home,
+    packageRoot: PACKAGE_ROOT,
+    xdgConfigHome: join(home, "xdg"),
+    platform: "win32",
+    templateDir,
+  });
+  const plainCommand = plain.settings[0].entry.hooks[0].command;
+  expect(plainCommand).not.toContain('"');
+  expect(plainCommand).toMatch(/^node /);
+});
+
+// Usefulness: verifies the Muse POSIX hook command passes every special runs-root spelling to the
+// guard as one exact argument, through a real sh parse of all paths in one process.
+test.skipIf(!hasSh)(
+  "Muse POSIX hook command shell-quotes every special runs root path",
+  async () => {
+    const home = await makeHome();
+    const templateDir = join(PACKAGE_ROOT, "src/install/templates");
+    const special = [
+      "$HOME/muse-runs",
+      "`echo injected`/runs",
+      'quote"runs',
+      "trailing\\",
+      "single'quote/runs",
+      "space runs",
+    ];
+    const saved = process.env.AGENT_LOOP_RUNS_ROOT;
+    const commands = [];
+    const expected = [];
+    try {
+      for (const runsRoot of special) {
+        process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+        expected.push(rootPath("runs"));
+        const targets = await buildTargets("muse", {
+          home,
+          packageRoot: PACKAGE_ROOT,
+          xdgConfigHome: join(home, "xdg"),
+          platform: "linux",
+          templateDir,
+        });
+        commands.push(targets.settings[0].entry.hooks[0].command);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+      else process.env.AGENT_LOOP_RUNS_ROOT = saved;
+    }
+    const script = ["node() { printf 'ARG:<%s>\\n' \"$@\"; }", ...commands].join("\n");
+    const result = await execa("sh", ["-c", script], { reject: false, all: true });
+    expect(result.exitCode, result.all).toBe(0);
+    const args = result.stdout
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("ARG:<"))
+      .map((line) => line.slice("ARG:<".length, -1));
+    const actualRoots = args.filter((_, index) => index % 2 === 1);
+    expect(actualRoots).toEqual(expected);
+  },
+);
+
+// Usefulness: verifies a default Muse install with AGENT_LOOP_RUNS_ROOT unset embeds the same
+// default runs root that the CLI resolves at run time.
+test("a default Muse hook command embeds the default runs root the CLI resolves", async () => {
+  const saved = process.env.AGENT_LOOP_RUNS_ROOT;
+  try {
+    delete process.env.AGENT_LOOP_RUNS_ROOT;
+    const home = await makeHome();
+    const targets = await targetPaths("muse", home, { xdgConfigHome: join(home, "xdg") });
+    const command = targets.settings[0].entry.hooks[0].command;
+    const source = museLoaderSource(command);
+    if (source === null) {
+      expect(command).toContain(statePaths().root);
+    } else {
+      expect(source).toContain(JSON.stringify(statePaths().root));
+    }
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = saved;
+  }
+});
+
+// Usefulness: verifies XDG_CONFIG_HOME is honored only when it is a usable absolute path,
+// so unset, empty, and relative values resolve to the home fallback the installer records.
+test("the Muse config home falls back to ~/.config for unset, empty, and relative XDG_CONFIG_HOME", async () => {
+  const home = await makeHome();
+  for (const xdgConfigHome of [undefined, "", "relative-config"]) {
+    const targets = await targetPaths("muse", home, { xdgConfigHome });
+    expect(targets.files[0].path, String(xdgConfigHome)).toBe(
+      join(home, ".config", "muse", "skills", "agent-loop", "SKILL.md"),
+    );
+    expect(targets.settings[0].path, String(xdgConfigHome)).toBe(
+      join(home, ".config", "muse", "settings.json"),
+    );
+  }
+});

@@ -42,6 +42,12 @@ const AGENT_KINDS = {
     waitsForChecks: false,
     reportsRefusedModel: true,
   },
+  muse: {
+    reportsResolvedModel: true,
+    networkedReadOnly: true,
+    waitsForChecks: true,
+    reportsRefusedModel: true,
+  },
 };
 
 /** Alias names that a user may pass for an adapter kind, each mapped to that kind. */
