@@ -1063,3 +1063,19 @@ test.each([
     expect(out === expected).toBe(true);
   },
 );
+
+// Requirement: onReplace reports each replacement, so a caller can move offsets to the result (issue #2762).
+// Usefulness: covers several scans and the fallback that replaces the whole text.
+test("redactEnvSecrets reports each replacement of each scan", () => {
+  const env = { A_SECRET: "yyyyyyy[*]", B_SECRET: "redacted" };
+  const text = `${"y".repeat(56)}redacted end`;
+  const scans = [];
+  const out = redactEnvSecrets(text, env, { onReplace: (replaced) => scans.push(replaced) });
+  let length = text.length;
+  for (const scan of scans) {
+    expect(scan.at(-1)[1]).toBeLessThanOrEqual(length);
+    for (const [start, end, size] of scan) length += size - (end - start);
+  }
+  expect(out).toBe("[*]");
+  expect(length).toBe(out.length);
+});

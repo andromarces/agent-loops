@@ -100,11 +100,12 @@ function formsOf(value) {
  * The result holds no complete value in either form, a second call returns it unchanged, and
  * `shrink` makes every marker `[*]`. The match is literal text, and a later change of the result
  * can form a value again, so a caller redacts after it.
+ * `onReplace` receives the sorted `[start, end, length]` replacements of each scan that makes one.
  * @param {string} text
  * @param {NodeJS.ProcessEnv} env
- * @param {{ shrink?: boolean }} [options]
+ * @param {{ shrink?: boolean, onReplace?: (replaced: number[][]) => void }} [options]
  */
-export function redactEnvSecrets(text, env = process.env, { shrink = false } = {}) {
+export function redactEnvSecrets(text, env = process.env, { shrink = false, onReplace } = {}) {
   // A serialized error holds the escaped text, and a decoder recovers the value from it.
   // An escaped form that holds the raw form adds no match, because the raw match leaves the escape backslash.
   // That shape comes from a value that starts with a quote or a backslash, or ends with a backslash.
@@ -191,10 +192,14 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
     if (runs.length === 0) {
       return out;
     }
-    out = replaceRuns(out, runs, round < NAMED_ROUNDS && !shrink ? named : () => SHRINK_MARKER);
+    const markerOf = round < NAMED_ROUNDS && !shrink ? named : () => SHRINK_MARKER;
+    onReplace?.(runs.map((run) => [run.start, run.end, markerOf(run).length]));
+    out = replaceRuns(out, runs, markerOf);
   }
   // Two exceptions: the escape backslash of a raw match, and text that holds only a piece of a value.
-  return findRuns(out, patterns).length === 0 ? out : SHRINK_MARKER;
+  if (findRuns(out, patterns).length === 0) return out;
+  onReplace?.([[0, out.length, SHRINK_MARKER.length]]);
+  return SHRINK_MARKER;
 }
 
 // The fixed marker for the shape-based rule (ADR 0275).
@@ -295,17 +300,26 @@ function mergeRuns(runs, extra) {
  * Replaces the value of a `token` query parameter in a `raw.githubusercontent.com` URL with
  * `[redacted:token]`, raw or JSON-escaped. The rest of the text stays. The scan consumes each
  * character once, so it is linear in the text length, and the rule is idempotent. It needs no
- * environment value (ADR 0275). With `keepControls`, the control characters of a value follow its
- * marker, so a later removal still finds each terminal sequence.
+ * environment value (ADR 0275).
  * @param {string} text
  */
-export function redactTokenUrls(text, { keepControls = false } = {}) {
+export function redactTokenUrls(text) {
   return text.replace(TOKEN_URL_RUN, (run) =>
-    run.replace(TOKEN_PARAM, (_match, separator, value) => {
-      const kept = keepControls ? (value.match(/\p{Cc}/gu) ?? []).join("") : "";
-      return `${separator}token=${TOKEN_URL_MARKER}${kept}`;
-    }),
+    run.replace(TOKEN_PARAM, `$1token=${TOKEN_URL_MARKER}`),
   );
+}
+
+/**
+ * Yields `[start, end]` of each value that `redactTokenUrls` replaces.
+ * @param {string} text
+ */
+export function* tokenUrlValues(text) {
+  for (const run of text.matchAll(TOKEN_URL_RUN)) {
+    for (const param of run[0].matchAll(TOKEN_PARAM)) {
+      const end = run.index + param.index + param[0].length;
+      yield [end - param[2].length, end];
+    }
+  }
 }
 
 /**

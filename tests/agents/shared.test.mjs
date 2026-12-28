@@ -273,6 +273,14 @@ test("terminal cleanup redacts a secret and a token that sequences split", () =>
     expect(stderrDetail(`c SLASHED${ESC}[0m/VALUE-0003`, [])).toBe(
       "c [redacted:AGENT_LOOP_TEST_TOKEN]",
     );
+    // A boundary behind a redacted value stays at its place in the shorter or longer text.
+    expect(stderrDetail(`SYNTHETIC-${ESC}[1mVALUE-0001 see\x07/opt/a`, [])).toBe(
+      "[redacted:AGENT_LOOP_TEST_SECRET] see [path]",
+    );
+    // A path behind a value that only the second redaction finds has its boundary at the marker.
+    expect(stderrDetail(`SYNTHETIC-${ESC}[1mVALUE-0001\\\\srv\\a`, [])).toBe(
+      "[redacted:AGENT_LOOP_TEST_SECRET][path]",
+    );
     // The stream redaction of an adapter masks only the part before an escaped sequence.
     expect(
       structuredDetail(
@@ -294,6 +302,7 @@ test("terminal cleanup keeps the boundary that a control character gives", () =>
       [],
     ),
   ).toBe("see [path] and see [path] at raw.githubusercontent.com/o/r?token=[redacted:token]");
+  expect(stderrDetail("in\x07my rel/a.json", ["my rel"])).toBe("in [path]");
 });
 
 // Requirement: a known root counts in full with its spaces (issue #2762).
@@ -376,6 +385,19 @@ test("terminal cleanup masks a path or token that a sequence cuts into", () => {
   );
 });
 
+// Requirement: a path behind a download token is masked, also in text with a sequence (issue #2762).
+// Usefulness: covers a UNC path that has a boundary only behind the token marker.
+test("terminal cleanup masks a path that follows a download token", () => {
+  const url = "raw.githubusercontent.com/o/r?token=";
+  expect(stderrDetail(`${url}a-${String.raw`\\QQ`}${ESC}[0m end`, [])).toBe(
+    `${url}[redacted:token][path] end`,
+  );
+  // A root behind a marker that an earlier redaction wrote is matched in full.
+  expect(
+    stderrDetail(`${url}[redacted:token]/opt/QQ Records/a${ESC}[0m end`, ["/opt/QQ Records"]),
+  ).toBe(`${url}[redacted:token][path] end`);
+});
+
 // Requirement: a quote inside a known root cuts no mask (issue #2762).
 // Usefulness: covers a quoted path with a space behind the root, and an open quote before the root.
 test("terminal cleanup masks around a quote inside a known root", () => {
@@ -384,6 +406,63 @@ test("terminal cleanup masks around a quote inside a known root", () => {
     "open '[path]' failed",
   );
   expect(stderrDetail("'/s t /home/o'brien dir", roots)).toBe("'[path]");
+});
+
+// Requirement: a known root counts in full when a color code splits it (issue #2762).
+// Usefulness: covers the ripgrep form, where a mask of the path prefix broke the root match.
+test("terminal cleanup replaces a spaced root that a color code splits", () => {
+  const rg = (text) => `${ESC}[0m${ESC}[1m${colored(text)}`;
+  const windows = String.raw`C:\Client Records\work`;
+  const quote = "/opt/O'Brien Records/work";
+  const rows = [
+    [`/opt/${rg("Client")} Records/work/config.json`, "/opt/Client Records/work"],
+    [`C:\\${rg("Client")} Records\\work\\config.json`, windows],
+    [`/c/${rg("Client")} Records/work/config.json`, windows],
+  ];
+  for (const [path, root] of rows) {
+    expect(stderrDetail(`open ${path} failed`, [root]), path).toBe("open [path] failed");
+  }
+  expect(
+    stderrDetail(`open '/opt/O'${rg("Brien")} Records/work/config.json' failed`, [quote]),
+  ).toBe("open '[path]' failed");
+});
+
+// Requirement: a terminal sequence at any position of a match unmasks no part of it (issue #2762).
+// Usefulness: covers each split point of each match kind, with each form of sequence end.
+test("terminal cleanup masks a match that a sequence splits at any position", () => {
+  // Each sensitive part holds Q, Z, J, or a digit, and no other output text does.
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "QZQZ/JQZJ-0000");
+  const roots = ["/opt/QQ Records/work", "/opt/Z'Q Records/work"];
+  const matches = [
+    "/opt/QQ Records/work/ZZ.json",
+    "/opt/Z'Q Records/work/JJ.json",
+    "'/opt/Z'Q Records/work/JJ.json'",
+    "'/home/QQ/Z J.json'",
+    "file:///home/QQ/ZZ",
+    "~/QQ/ZZ",
+    String.raw`C:\QQ\ZZ`,
+    String.raw`\\QQ\ZZ`,
+    "https://raw.githubusercontent.com/o/r?token=8264197",
+    "QZQZ/JQZJ-0000",
+    "https://raw.githubusercontent.com/o/r?token=82QZQZ/JQZJ-0000",
+    "token=[redacted:token]QQ/ZZ",
+  ];
+  const sequences = [colored(""), "\x07", `${ESC}]0;t\x07`, `${ESC}]0;t${ESC}\\`, `${ESC}(B`];
+  const shown = [];
+  try {
+    for (const match of matches) {
+      for (const sequence of sequences) {
+        for (let at = 1; at < match.length; at++) {
+          const text = `open ${match.slice(0, at)}${sequence}${match.slice(at)} failed`;
+          const out = stderrDetail(text, roots);
+          if (/[QZJ\d]/.test(out)) shown.push(`${JSON.stringify(text)} -> ${out}`);
+        }
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(shown).toEqual([]);
 });
 
 // Requirement: text with no terminal sequence and no known spaced root stays as on main (issue #2762).

@@ -27,9 +27,10 @@ The error said that no `session.error` existed and gave the byte counts, so the 
 The stderr detail uses the terminal cleanup that Claude and Antigravity use.
 That cleanup kept a color-formatted path, because the color code hid the start of the path.
 A known root with a space left a tail when it ended in a separator or used the Git Bash drive form.
+A color code inside such a root also left a tail.
 
 A live turn on macOS 27.4 with Copilot CLI 1.0.130-12 ran through the changed adapter on 2026-12-28, with model `gpt-6-luna` and effort `minimal`.
-That run came before the cleanup of decisions 5 to 7, and its stderr holds no path or escape sequence.
+That run came before the cleanup of decisions 5 to 10, and its stderr holds no path or escape sequence.
 The turn exited with code 1, and the error read:
 
 ```text
@@ -41,10 +42,13 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 1. **Add the stderr detail to an ordinary exit with no `session.error` event.** An ordinary exit has an exit code and no other cause. The message keeps its text and byte counts, and `, stderr: <detail>` follows them. Empty or whitespace-only stderr adds nothing.
 2. **Report only the cause for every other end.** A timeout, cancel, signal, buffer overflow, stdout-handler stop, or spawn failure without an exit code gets no stderr detail.
 3. **Reuse the stderr detail of ADR 0384.** The adapter calls the helper that ADR 0384 decision 4 describes, with the Copilot path roots. The roots are the role cwd, the resolved `COPILOT_HOME` or `~/.copilot`, and the home directory.
-4. **Keep the source of every other message.** A turn with a `session.error` event keeps its event message and its marks. The shared cleanup of decisions 5 and 6 applies to that message too. No error holds event stream text.
-5. **Mask before and after the removal of terminal sequences.** `cleanTerminalText` masks secrets and paths in the raw text and keeps each sequence whole. It then removes control characters other than white space and the color, cursor, hyperlink, and charset sequences. Then it masks again, and it removes a rest that follows a token marker. For stderr and structured detail, both redactions include download tokens (ADR 0275). A removed text can become a space when it is the only boundary in front of a path, a mask, or a token host.
-6. **Mask only a known root with a space or a quote as literal text.** The root matches anywhere, with the text up to the next space or quote. Either separator and any letter case match, a trailing separator of the root is not needed, and `C:` also matches `/c`. A match ends at a name boundary, so `/my work/app` does not match inside `/my work/app2`. A quote inside a root does not cut a quoted path. The roots and the path patterns add their matches to one set of ranges, so no pattern undoes another.
-7. **Judge a dropped line before the terminal cleanup.** `stderrDetail` redacts secret-named values in the complete raw stderr, then drops lines, then runs the cleanup. An `AGY_ERROR` line that opens with a terminal sequence therefore stays, because the Antigravity parser does not accept it.
+4. **Keep the source of every other message.** A turn with a `session.error` event keeps its event message and its marks. The shared cleanup of decisions 5 to 9 applies to that message too. No error holds event stream text.
+5. **Match first and write each mark once.** The cleanup collects path, root, and download token matches on the raw text. It collects them again on the text without terminal sequences, and on the final text with its boundary spaces. An index map moves each match onto the final text. The cleanup joins the matches and writes each `[path]` or `[redacted:token]` mark once. Structured and stderr detail then cut the result.
+6. **Keep the order of the secret redaction.** The secret redactor returns text, not match ranges. It still runs on the raw text, then on the text without the sequences. It reports the replacements of the second run through `onReplace`, so the index map follows them. The range join covers paths, roots, and download tokens only.
+7. **Name the removed text.** A terminal sequence is an OSC, CSI, charset, or one-character escape sequence, or a control character that is not white space. A removed sequence can become a space when it is the only boundary in front of a path or a token host. Text with no terminal sequence keeps the former steps: download tokens, then paths.
+8. **Read a token value as a boundary.** A path behind a download token matches, because its value ends like its marker. In text with a sequence, the cleanup also removes a rest that follows a token marker. Stderr and structured detail match download tokens (ADR 0275). The `session.error` message does not.
+9. **Mask only a known root with a space or a quote as literal text.** The root matches anywhere, with the text up to the next space or quote. Either separator and any letter case match, a trailing separator of the root is not needed, and `C:` also matches `/c`. A match ends at a name boundary, so `/my work/app` does not match inside `/my work/app2`. A quote inside a root does not cut a quoted path. The roots and the path patterns add their matches to one set of ranges.
+10. **Judge a dropped line before the terminal cleanup.** `stderrDetail` redacts secret-named values in the complete raw stderr, then drops lines, then runs the cleanup. An `AGY_ERROR` line that opens with a terminal sequence therefore stays, because the Antigravity parser does not accept it.
 
 ## Consequences
 
@@ -52,10 +56,13 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 - Claude, Antigravity, and Copilot share the cleanup, so their failed-turn errors hold no terminal sequences.
 - No classification changes. Marks read the original output and the parsed events, not the error text.
 - A cause in the middle of a stderr longer than 500 characters does not reach the message, as ADR 0384 states.
+- A known root counts in full, with its spaces and quotes, when terminal sequences stand anywhere inside it.
+- On text with no terminal sequence and no known root that holds a space or a quote, the cleanup output does not change.
+- A sequence that takes a character of a path, such as an unfinished CSI prefix, leaves another path.
 - Relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
 - A path that only a terminal sequence separates from a word can stay.
 - The cleanup masks each path and secret that it masked before this decision.
-- A link label that touches a `file:` link target becomes `[path]`.
+- A link label that touches a file link target loses its first word.
 
 ## Alternatives
 
@@ -66,6 +73,8 @@ copilot exited with code 1: no Copilot session.error in the output (2192 stdout 
 5. **Replace every known root as literal text.** Not taken, because a short root matches inside ordinary text, such as `/app` in the model ID `vendor/app`.
 6. **Require a path start in front of a literal root.** Not taken, because a root after an option prefix, such as `-I`, then stays unmasked.
 7. **Mask only after the removal.** Not taken, because a removed sequence can take the start of a path with it.
+8. **Mask the raw text, remove the sequences, and mask again.** Not taken, because a raw mark can cover the prefix of a split root. The second pass then finds no whole root.
+9. **Return match ranges from the secret redactor.** Not taken, because each of its rounds reads the result of the round before. The replacement report is enough for the index map.
 
 ## Authors
 
