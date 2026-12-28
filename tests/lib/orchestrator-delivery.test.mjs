@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -93,6 +93,17 @@ test("a claim that cannot be removed is not trusted and publishes no record", as
 
   expect(blocked).toEqual({ held: false, delivered: undefined });
   expect(later.held).toBe(false);
+});
+
+// Usefulness: verifies #2720: a child can write in the work tree, so a claim found there backs no
+// record.
+test("a claim inside the work tree is not trusted", async () => {
+  const first = (await run(null)).delivered;
+  const inside = join(tree, "records");
+  await rename(join(base, "records"), inside);
+  process.env.AGENT_LOOP_SESSION_RECORDS_ROOT = inside;
+
+  expect((await run(first)).held).toBe(false);
 });
 
 // Usefulness: verifies #2720: the rules above leave the ordinary continuation holding its record.
