@@ -274,8 +274,9 @@ export async function invoke({
  * snapshot throws `SnapshotError`, and `signal` cancels the CLI call. Every error is thrown, never
  * returned as a result, because the caller refuses the continuation on any failure.
  * A probe of the worker role is a worker turn, so it carries the run's shell and browser
- * policies; a probe of any other role carries none (ADR 0247, ADR 0249).
- * @param {{ agents?: object, state: object, roleName: string, cwd: string, timeout?: number | null, signal?: AbortSignal, workerNoShell?: boolean, workerNoBrowser?: boolean }} options
+ * policies; a probe of any other role carries none (ADR 0247, ADR 0249). A probe of a named
+ * isolated role carries the isolation flags (ADR 0392).
+ * @param {{ agents?: object, state: object, roleName: string, cwd: string, timeout?: number | null, signal?: AbortSignal, workerNoShell?: boolean, workerNoBrowser?: boolean, isolateRoles?: string[] }} options
  */
 export async function runProbeTurn({
   agents = defaultAgents,
@@ -286,6 +287,7 @@ export async function runProbeTurn({
   signal,
   workerNoShell = false,
   workerNoBrowser = false,
+  isolateRoles = [],
   startupGuard = null,
 }) {
   await withMutationCheck(
@@ -302,6 +304,7 @@ export async function runProbeTurn({
           readOnly: true,
           ...(roleName === "worker" && workerNoShell === true ? { noShell: true } : {}),
           ...(roleName === "worker" && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(isolateRoles.includes(roleName) ? { isolate: true } : {}),
           ...(startupGuard ? { startupGuard } : {}),
           timeout,
           signal,
@@ -395,6 +398,8 @@ export async function runChild(options) {
     // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
     // through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // The normalized roles that receive the isolation flags of ADR 0392.
+    isolateRoles = [],
     // Context object passed to `invoke()` so every agent CLI spawn compares startup files against
     // the immutable run baseline directly before launch (ADR 0317).
     startupGuard = null,
@@ -540,6 +545,7 @@ export async function runChild(options) {
           readOnly,
           ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
           ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(isolateRoles.includes(roleName) ? { isolate: true } : {}),
           ...(startupGuard ? { startupGuard } : {}),
           ...(sandbox ? { sandbox } : {}),
           ...(onSessionAssigned

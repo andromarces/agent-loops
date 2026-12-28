@@ -26,6 +26,7 @@ import { protectProgramLookup } from "./lib/program-lookup.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
 import { workerNoBrowserRefusal } from "./lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "./lib/worker-no-shell.mjs";
+import { isolateRolesRefusal, parseIsolateRoles } from "./lib/isolate-roles.mjs";
 import { recordModelChange } from "./lib/change-records.mjs";
 import { sendWorkerTimeoutReport } from "./lib/worker-timeout-report.mjs";
 import { printHelp } from "./help.mjs";
@@ -65,6 +66,7 @@ export function parseArgs(argv) {
     fallbackWorkerModel: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    isolateRoles: [],
     sessionPromptBytes: null,
   };
   for (const role of ROLES) {
@@ -100,6 +102,10 @@ export function parseArgs(argv) {
 
         case "--worker-no-browser":
           options.workerNoBrowser = true;
+          return true;
+
+        case "--isolate-roles":
+          options.isolateRoles = parseIsolateRoles(readInline(arg, false, true));
           return true;
 
         case "--help":
@@ -147,6 +153,14 @@ export function parseArgs(argv) {
   if (options.workerNoBrowser) {
     const noBrowserRefusal = workerNoBrowserRefusal(options.worker);
     if (noBrowserRefusal) throw new Error(noBrowserRefusal);
+  }
+  if (options.isolateRoles.length > 0) {
+    const isolateRefusal = isolateRolesRefusal(options.isolateRoles, {
+      orchestrator: options.orchestrator,
+      worker: options.worker,
+      reviewer: options.reviewer,
+    });
+    if (isolateRefusal) throw new Error(isolateRefusal);
   }
 
   // The batch passes this statement only on a resumed run, and a review-only run dispatches no
@@ -261,12 +275,14 @@ async function loadContinuation({
     {
       carryEarlierEvents,
       earlierReportFormat,
+      earlierIsolateRoles,
       earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
       latestWorkerReportFromTranscript,
       earlierWorkerNoShell,
+      resolveIsolateRoles,
       resolveReportFormat,
       resolveReviewerSandbox,
       resolveSessionPromptBytes,
@@ -325,6 +341,22 @@ async function loadContinuation({
         throw Object.assign(new Error(noBrowserRefusal), { usage: true });
       }
     }
+    // The stored isolation list governs the continuation too, and every named role CLI must still
+    // have a verified isolation form (ADR 0392). This check runs before any probe turn.
+    options.isolateRoles = resolveIsolateRoles(
+      earlierIsolateRoles(earlier, options.continueFrom),
+      options.isolateRoles,
+    );
+    if (options.isolateRoles.length > 0) {
+      const isolateRefusal = isolateRolesRefusal(options.isolateRoles, {
+        orchestrator: roles.orchestrator.kind,
+        worker: roles.worker.kind,
+        reviewer: roles.reviewer.kind,
+      });
+      if (isolateRefusal) {
+        throw Object.assign(new Error(isolateRefusal), { usage: true });
+      }
+    }
     options.sessionPromptBytes = resolveSessionPromptBytes(
       earlierSessionPromptBytes(earlier, options.continueFrom),
       options.sessionPromptBytes,
@@ -372,6 +404,7 @@ async function loadContinuation({
           signal,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          isolateRoles: options.isolateRoles,
           startupGuard: loadedStartupFileGuard
             ? {
                 baseline: loadedStartupFileGuard,
@@ -719,6 +752,7 @@ export async function main(
           reportFormat: options.reportFormat,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          isolateRoles: options.isolateRoles,
           startupFileGuard: earlierStartupFileGuard,
           onStartupFileGuardInit: async (baseline) => {
             setStartupFileGuard(baseline);

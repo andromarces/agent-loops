@@ -130,6 +130,7 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * reviewer turn keeps its own guard. The CLI must enforce the denial, which the parser checks.
  * `workerNoBrowser`: deny the built-in browser tools of every worker turn through the worker CLI's
  * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option.
+ * `isolateRoles`: the normalized roles that receive the isolation flags of ADR 0392 on each turn.
  * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.
  * `fallbackWorkerModel`: the worker model selected after two timed-out worker turns in a row.
@@ -173,6 +174,8 @@ export async function runLoop(options) {
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
     // browser tools through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // The normalized roles that receive the isolation flags of ADR 0392 on each turn.
+    isolateRoles = [],
     // Immutable startup-file baseline loaded from `--continue-from` or captured before start (ADR 0317).
     startupFileGuard = null,
     onStartupFileGuardInit = null,
@@ -428,6 +431,7 @@ export async function runLoop(options) {
     buildInstructions,
     assignedHook,
     startupGuard,
+    isolate: isolateRoles.includes("orchestrator"),
     onEvent,
     getStepsUsed: () => stepsUsed,
     getCheckpoint: () => readOrchestratorCheckpoint(latestChildReport),
@@ -595,6 +599,7 @@ export async function runLoop(options) {
         reviewerSandbox: sandboxMode,
         workerNoShell,
         workerNoBrowser,
+        isolateRoles,
         startupGuard,
         localFilesCopied: copiedLocalFiles,
         lastReport: targetRole.lastReport ?? null,
@@ -771,6 +776,7 @@ function createOrchestratorAdapter({
   buildInstructions,
   assignedHook,
   startupGuard = null,
+  isolate = false,
   onEvent,
   getStepsUsed,
   getCheckpoint,
@@ -802,6 +808,7 @@ function createOrchestratorAdapter({
               const invokeOpts = assignedHook
                 ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
                 : { ...opts };
+              if (isolate) invokeOpts.isolate = true;
               if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,

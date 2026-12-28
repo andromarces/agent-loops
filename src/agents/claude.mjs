@@ -44,6 +44,29 @@ const missingSession = (id) => `No conversation found with session ID: ${id}`;
 export const CLAUDE_NO_BROWSER_DENY_TOOLS = ["WebFetch", "WebSearch"];
 
 /**
+ * The built-in tools of an isolated orchestrator or reviewer turn (ADR 0392). Windows adds
+ * `PowerShell`, which is the platform command tool.
+ */
+export const CLAUDE_ISOLATED_TOOLS = ["Bash", "Read", "Grep", "Glob"];
+
+/**
+ * The isolation flags of a named Claude role turn (ADR 0392). One branch derives
+ * `--strict-mcp-config` together with `--disable-slash-commands` and the optional `--tools` list,
+ * so no path emits `--tools` without `--strict-mcp-config`. The worker keeps every built-in tool.
+ * @param {{ role?: string, platform?: string }} options
+ * @returns {string[]}
+ */
+export function claudeIsolationArgs({ role, platform = process.platform } = {}) {
+  const args = ["--strict-mcp-config", "--disable-slash-commands"];
+  if (role === "orchestrator" || role === "reviewer") {
+    const tools =
+      platform === "win32" ? [...CLAUDE_ISOLATED_TOOLS, "PowerShell"] : CLAUDE_ISOLATED_TOOLS;
+    args.push("--tools", tools.join(","));
+  }
+  return args;
+}
+
+/**
  * The built-in tools of the installed Claude Code that start a local process, directly or through
  * a helper, and that a worker turn of a `--worker-no-shell` run denies (ADR 0243). The list is
  * every process-launch name of the tool list that the CLI reported for version 2.1.346:
@@ -159,7 +182,8 @@ async function ownsSession(id, cwd, role) {
  * `sessionMissing` error before any CLI starts, so the runtime reruns the turn as a first turn.
  */
 export async function runClaude(state, prompt, options = {}) {
-  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell, noBrowser } = options;
+  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell, noBrowser, isolate } =
+    options;
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
   const requestedSessionId = state.sessionId;
@@ -200,6 +224,9 @@ export async function runClaude(state, prompt, options = {}) {
     // Claude in Chrome is a dynamic MCP server the CLI loads only with `--chrome`; the live probe
     // recorded its 20 browser tools with that flag and none without it (ADR 0244).
     args.push("--no-chrome");
+  }
+  if (isolate) {
+    args.push(...claudeIsolationArgs({ role }));
   }
 
   if (state.model) {

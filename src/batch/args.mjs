@@ -5,6 +5,11 @@ import { access, constants, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { supportedAgents } from "../agents/index.mjs";
 import { agentHas, normalizeAgent } from "../lib/agent-kinds.mjs";
+import {
+  isolateCliRefusal,
+  isolateRolesRefusal,
+  parseIsolateRoles,
+} from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import {
@@ -193,6 +198,10 @@ function refuseUnusableFallbackReviewer(options) {
   if (!supportedAgents.has(options.fallbackReviewer)) {
     throw usage(`Unsupported fallback-reviewer: ${options.fallbackReviewer}`);
   }
+  if (options.isolateRoles.includes("reviewer")) {
+    const isolateRefusal = isolateCliRefusal("the fallback reviewer", options.fallbackReviewer);
+    if (isolateRefusal) throw usage(isolateRefusal);
+  }
   const openCodeRefusal = openCodeOptionsError(
     "fallback-reviewer",
     options.fallbackReviewer,
@@ -272,6 +281,7 @@ export function parseBatchArgs(argv) {
     maxSteps: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    isolateRoles: [],
     noCopyLocalFiles: false,
   };
   for (const role of ROLE_KINDS) {
@@ -368,6 +378,9 @@ export function parseBatchArgs(argv) {
         case "--worker-no-browser":
           options.workerNoBrowser = true;
           break;
+        case "--isolate-roles":
+          options.isolateRoles = parseIsolateRoles(read(flag, false, true), { error: usage });
+          break;
         case "--no-copy-local-files":
           options.noCopyLocalFiles = true;
           break;
@@ -434,6 +447,14 @@ export function parseBatchArgs(argv) {
   if (options.workerNoBrowser) {
     const noBrowserRefusal = workerNoBrowserRefusal(options.worker);
     if (noBrowserRefusal) throw usage(noBrowserRefusal);
+  }
+  if (options.isolateRoles.length > 0) {
+    const isolateRefusal = isolateRolesRefusal(options.isolateRoles, {
+      orchestrator: options.orchestrator,
+      worker: options.worker,
+      reviewer: options.reviewer,
+    });
+    if (isolateRefusal) throw usage(isolateRefusal);
   }
   refuseUnusableFallbackReviewer(options);
   refuseUnusableFallbackWorker(options);

@@ -9,6 +9,7 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { stateRoot } from "../lib/runstate.mjs";
 import { holdSleepAssertion } from "../lib/sleep-assertion.mjs";
 import { cancelOnSigInt } from "../lib/sigint.mjs";
+import { normalizeStoredIsolateRoles } from "../lib/isolate-roles.mjs";
 import { parseBatchArgs, prepareBatch, refuseRootInGitWorkTree, usage } from "./args.mjs";
 import { parseAuditArgs, prepareAudit } from "./audit-args.mjs";
 import {
@@ -113,7 +114,8 @@ Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template
 --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format json (default json),
---worker-no-shell, --worker-no-browser, --no-copy-local-files, the --<role>-model and
+--worker-no-shell, --worker-no-browser, --isolate-roles <list>, --no-copy-local-files,
+the --<role>-model and
 --<role>-effort flags,
 --fallback-worker-model <model>, and
 --fallback-reviewer <cli> with
@@ -176,6 +178,13 @@ through the worker CLI's own flag or config. It is accepted for --worker claude,
 opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
+
+--isolate-roles <list> denies MCP servers, skills, and slash commands on each named Claude role turn.
+A named orchestrator or reviewer also denies every built-in tool outside Bash, Read, Grep, Glob, and
+PowerShell on Windows. A named worker keeps every built-in tool, and CLAUDE.md files still load.
+The list names orchestrator, worker, and reviewer, and only claude is accepted. A named reviewer with
+an unverified --fallback-reviewer CLI is refused at start. The batch stores the list and passes it to
+every child in every mode, including resume.
 
 --no-copy-local-files turns off the copy of untracked local files into the work tree of each item,
 in every mode. The batch settings store the value, and batch resume keeps it; a state without the
@@ -687,6 +696,7 @@ export function storedBatchSettings(manifest) {
     reportFormat: settings.reportFormat ?? "json",
     workerNoShell: settings.workerNoShell === true,
     workerNoBrowser: settings.workerNoBrowser === true,
+    isolateRoles: normalizeStoredIsolateRoles(settings.isolateRoles),
     noCopyLocalFiles: settings.noCopyLocalFiles === true,
     fallbackWorkerModel: settings.fallbackWorkerModel ?? null,
   };

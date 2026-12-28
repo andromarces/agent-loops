@@ -285,3 +285,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0379 — [Shorten batch decision temp names](0379-shorten-batch-decision-temp-names.md) — accepted
 - 0380 — [Use the fallback worker model when OpenCode reports a long rate limit](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md) — accepted
 - 0381 — [Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md) — partially-superseded — Partially superseded by [ADR 0380](0380-use-the-fallback-worker-model-on-an-opencode-rate-limit.md).
+- 0392 — [Isolate named Claude roles from MCP servers and skills](0392-isolate-named-claude-roles-from-mcp-servers-and-skills.md) — accepted

@@ -668,6 +668,52 @@ test("a worker child receives --worker-no-browser and a review-only child gets n
   expect(reviewArgs).not.toContain("--worker-no-browser");
 });
 
+// Usefulness: verifies the batch isolation list reaches every child mode and stays absent without the flag.
+test("a child receives --isolate-roles in every mode and none without it", () => {
+  const isolated = {
+    ...prepared,
+    isolateRoles: ["worker", "reviewer"],
+    roles: {
+      orchestrator: { kind: "claude", model: null, effort: null },
+      worker: { kind: "claude", model: null, effort: null },
+      reviewer: { kind: "claude", model: null, effort: null },
+    },
+  };
+  for (const mode of ["work-first", "review-first", "review-only"]) {
+    for (const continueFrom of [null, "run.json"]) {
+      const args = childArguments({
+        prepared: isolated,
+        loop: { remainingSteps: 5, kind: "issue", issue: "1", number: 1, mode },
+        workTree: "C:/work",
+        transcript: "run.json",
+        maxSteps: 9,
+        resume: { continueFrom, pr: null },
+      });
+      const index = args.indexOf("--isolate-roles");
+      expect(index).toBeGreaterThan(-1);
+      expect(args[index + 1]).toBe("worker,reviewer");
+    }
+  }
+  const none = childArguments({
+    prepared: { ...prepared, isolateRoles: [] },
+    loop: { remainingSteps: 5, kind: "issue", issue: "1", number: 1, mode: "work-first" },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: null, pr: null },
+  });
+  const legacy = childArguments({
+    prepared: { ...prepared },
+    loop: { remainingSteps: 5, kind: "issue", issue: "1", number: 1, mode: "work-first" },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: null, pr: null },
+  });
+  expect(none).not.toContain("--isolate-roles");
+  expect(none).toEqual(legacy);
+});
+
 // Usefulness: a batch child receives --fallback-worker-model only for a non-review-only item when
 // the configured fallback is set, is not refused, and differs from the model it launches with.
 test("a batch child receives --fallback-worker-model only when it is usable for this child", () => {
