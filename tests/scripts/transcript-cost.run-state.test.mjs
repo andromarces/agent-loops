@@ -53,7 +53,8 @@ const read = (data, status) =>
 describe("a checkpoint of a headless run", () => {
   // Requirement "a checkpoint after each event type carries the open mark".
   // Writer: `writeAtWorkerBoundary` and `onSessionAssigned` of `src/lib/transcript.mjs`.
-  test.each(LOOP.map((event, index) => [`${index + 1} ${event.type}`, index + 1]))(
+  // The CLI adds the terminal gate only as it finishes, so no checkpoint holds it.
+  test.each(LOOP.slice(0, -1).map((event, index) => [`${index + 1} ${event.type}`, index + 1]))(
     "is open after event %s",
     (_name, length) => {
       const built = read(checkpoint(LOOP.slice(0, length)));

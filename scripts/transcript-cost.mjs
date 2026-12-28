@@ -1296,10 +1296,13 @@ function normalizeLoop(loop, timeline) {
       promptBytes: count(event.promptBytes),
     });
   }
-  // A compaction is recorded only when true, so one proves that its run records the signal.
+  // A compaction is recorded only when true. A recorded one counts for its call, whatever the CLI.
+  // It also proves that its run records the signal, so a call of that run with none states none.
   const proven = new Set(loop.invocations.filter((item) => item.compacted).map((i) => i.attempt));
   for (const invocation of loop.invocations) {
-    invocation.observable = COMPACTION_CLIS.has(invocation.cli) && proven.has(invocation.attempt);
+    invocation.observable =
+      invocation.compacted ||
+      (COMPACTION_CLIS.has(invocation.cli) && proven.has(invocation.attempt));
   }
 }
 
@@ -1333,14 +1336,20 @@ export function acceptedAfter(accepted, role, result) {
   return result.status === "ok" && acceptanceFailure(result.report, result.verdict) === null;
 }
 
-/** The accept after the events of an interactive file. An invocation clears it until its result. */
+/**
+ * The accept after the events of an interactive file. An invocation clears it until its result. A
+ * reviewer turn that ended ok with no `verdict` field, from an older writer, leaves it unknown.
+ */
 function replayedAccept(events) {
   return events.reduce((accepted, { event }) => {
     if (!CHILD_ROLES.includes(event.role)) return accepted;
     if (event.type === "invocation") return false;
-    return event.type === "result" && isJsonObject(event.result)
-      ? acceptedAfter(accepted, event.role, event.result)
-      : accepted;
+    const { type, role, result } = event;
+    if (type !== "result" || !isJsonObject(result)) return accepted;
+    // A writer of `verdict` sets it, also to null, on each reviewer turn that ended ok.
+    return role === "reviewer" && result.status === "ok" && !("verdict" in result)
+      ? "unknown"
+      : acceptedAfter(accepted, role, result);
   }, false);
 }
 
@@ -1380,9 +1389,16 @@ function loggedSwitches(loop, conflict) {
   return [...distinct.values()].sort((a, b) => exactness(b) - exactness(a));
 }
 
+/** Whether a row names an attempt or a step that its `role dispatch` file, one attempt, lacks. */
+function pastRecord(loop, note) {
+  const steps = loop.invocations.map((item) => item.turn);
+  return note.attempt > loop.attempts.length || note.atStep > Math.max(0, ...steps);
+}
+
 /**
  * The recorded and logged switches of each child role. A log entry joins a recorded change that
- * agrees on the role, the step count, and each target field and attempt that it names.
+ * agrees on the role, the step count, and each target field and attempt that it names. A row that
+ * no record can hold is `unsettled`: it shows a possible switch, with a claimed cause.
  */
 function switchesOf(loop, conflicts) {
   const conflict = (field) => conflicts.push({ run: loop.run, field });
@@ -1432,17 +1448,19 @@ function switchesOf(loop, conflicts) {
     };
   });
   // A JSONL file records no change, so there the log is the normal source of its switches.
-  notes
-    .filter((note) => !loop.jsonl || note.attempt > loop.attempts.length)
-    .forEach(() => conflict("switch"));
-  const logged = notes.map((note) => ({
-    role: note.role ?? "worker",
-    cause: note.cause ?? "unknown",
-    trigger: note.trigger ?? "unknown",
-    toCli: note.toCli ?? null,
-    toModel: note.toModel ?? null,
-    before: note.atStep,
-  }));
+  const logged = notes.map((note) => {
+    const unsettled = !loop.jsonl || pastRecord(loop, note);
+    if (unsettled) conflict("switch");
+    return {
+      role: note.role ?? "worker",
+      cause: note.cause ?? "unknown",
+      trigger: note.trigger ?? "unknown",
+      toCli: note.toCli ?? null,
+      toModel: note.toModel ?? null,
+      before: note.atStep,
+      ...(unsettled && { unsettled }),
+    };
+  });
   const switches = [...recorded, ...logged]
     .sort((a, b) => (a.before ?? Infinity) - (b.before ?? Infinity) || order(a.role, b.role))
     .map(({ before, toCli, toModel, ...item }) => ({
@@ -1451,7 +1469,7 @@ function switchesOf(loop, conflicts) {
       toModel: modelLabel(toModel),
       ...steps(before),
     }));
-  return { switches, unmatched: loop.jsonl ? 0 : notes.length };
+  return { switches, unmatched: logged.filter((item) => item.unsettled).length };
 }
 
 /**
@@ -1833,7 +1851,7 @@ function idleByRole(loops, omitted) {
       const read = reading?.cacheRead ?? null;
       const write = reading?.write ?? null;
       role.zero.push(read === null ? null : Number(read === 0));
-      if (read !== null && (read !== 0 || write === 0 || invocation.compacted))
+      if (invocation.compacted || (read !== null && (read !== 0 || write === 0)))
         role.suspected.push(0);
       else role.suspected.push(read === 0 && write > 0 && invocation.observable ? 1 : null);
     }
@@ -1878,7 +1896,7 @@ function issuesOf(loops) {
       .sort((a, b) => a.finish.ms - b.finish.ms)
       .at(-1);
     issue.completed = last?.finish.ok === true;
-    issue.accepted = issue.completed && last.accepted === true;
+    issue.accepted = issue.completed ? last.accepted : false;
     const classes = new Set(
       issue.loops
         .map((loop) => loop.log?.complexity)
@@ -1886,9 +1904,11 @@ function issuesOf(loops) {
     );
     issue.complexity = classes.size === 1 ? [...classes][0] : "unknown";
     // Only a worker switch states a change of the capability that did the work.
-    issue.causes = issue.loops.flatMap((loop) =>
-      loop.switches.filter((item) => item.role === "worker").map((item) => item.cause),
+    const switched = issue.loops.flatMap((loop) =>
+      loop.switches.filter((item) => item.role === "worker"),
     );
+    issue.causes = switched.filter((item) => !item.unsettled).map((item) => item.cause);
+    issue.unsettled = switched.some((item) => item.unsettled);
     // An interactive file records no switch, and a rewrite or an absent history can drop one.
     issue.unrecorded = issue.loops.some(
       (loop) =>
@@ -1912,14 +1932,27 @@ function routing(loops, issues, gaps) {
   );
   // A switch of unknown cause can be a stall, so its issue stays out of the numerator.
   const stalled = (issue) => issue.causes.includes("stall");
-  const clean = simple.filter((issue) => issue.completed && !stalled(issue) && !open(issue)).length;
-  const unsure = simple.filter((issue) => issue.completed && !stalled(issue) && open(issue)).length;
+  // A count of issues, where null marks an issue that an unsettled row can move in or out.
+  const issueCount = (list, undecided, test) =>
+    tally(list.map((issue) => (issue.unsettled && undecided(issue) ? null : Number(test(issue)))));
+  const unstalled = (issue) => issue.completed && !stalled(issue);
+  const simpleCount = (test) =>
+    issueCount(simple, unstalled, (issue) => unstalled(issue) && test(issue));
+  const completions = (test) => issueCount(completed, (issue) => !capability(issue), test);
+  const clean = simpleCount((issue) => !open(issue));
+  const unsure = simple.filter(
+    (issue) => unstalled(issue) && (open(issue) || issue.unsettled),
+  ).length;
   const switches = loops.flatMap((loop) => loop.switches);
   const byCause = (role) =>
     Object.fromEntries(
       CAUSES.map((cause) => [
         cause,
-        switches.filter((item) => item.role === role && item.cause === cause).length,
+        tally(
+          switches
+            .filter((item) => item.role === role)
+            .map((item) => (item.unsettled ? null : Number(item.cause === cause))),
+        ),
       ]),
     );
   const reasons = {};
@@ -1930,19 +1963,22 @@ function routing(loops, issues, gaps) {
   return {
     switchesByCause: Object.fromEntries(CHILD_ROLES.map((role) => [role, byCause(role)])),
     simpleCompletedWithoutStallSwitch: clean,
-    simpleCompletedWithUnknownSwitch: unsure,
+    simpleCompletedWithUnknownSwitch: simpleCount(open),
     simpleAttempts,
-    simpleRate: ratio(clean, simpleAttempts, unsure + gaps.completion, gaps.attempts),
+    simpleRate:
+      clean === "unavailable"
+        ? clean
+        : ratio(clean.sum ?? clean, simpleAttempts, unsure + gaps.completion, gaps.attempts),
     unclassifiedIssues: issues.filter((issue) => issue.complexity === "unknown").length,
     complexityReasons: Object.fromEntries(Object.entries(reasons).sort()),
-    completionsWithNoCapabilityChange: completed.filter(
+    completionsWithNoCapabilityChange: completions(
       (issue) => !capability(issue) && !unknown(issue),
-    ).length,
-    completionsWithAvailabilityChangeOnly: completed.filter(
+    ),
+    completionsWithAvailabilityChangeOnly: completions(
       (issue) => issue.causes.length > 0 && !capability(issue) && !unknown(issue),
-    ).length,
-    completionsWithCapabilityChange: completed.filter(capability).length,
-    completionsWithUnknownChange: completed.filter(unknown).length,
+    ),
+    completionsWithCapabilityChange: completions(capability),
+    completionsWithUnknownChange: completions(unknown),
     ...marked(gaps.completion + gaps.attempts),
   };
 }
@@ -2107,7 +2143,7 @@ export function buildReport({ sources, log, badLines = [] }) {
   const allItems = [...loopItems, ...logged.parent, ...logged.prep];
 
   const completed = issues.filter((issue) => issue.completed).length;
-  const accepted = issues.filter((issue) => issue.accepted).length;
+  const accepted = issues.filter((issue) => issue.accepted === true).length;
   const attempts = sumOf(loops.map(knownAttempts));
   const unknownIssueLoops = loops.filter((loop) => loop.issue === null).length;
   const rows = loops.map(loopRow);
@@ -2175,7 +2211,9 @@ export function buildReport({ sources, log, badLines = [] }) {
       attempts,
       issuesAttempted: issues.length,
       issuesCompleted: completed,
-      issuesAccepted: accepted,
+      issuesAccepted: tally(
+        issues.map((issue) => (issue.accepted === "unknown" ? null : Number(issue.accepted))),
+      ),
       completionPerAttempt: ratio(completed, attempts, gaps.completion, gaps.attempts),
       completionPerIssue: ratio(completed, issues.length, gaps.completion, gaps.completion),
       workerTurns: sumOf(rows.map((row) => row.workerTurns)),

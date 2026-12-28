@@ -376,6 +376,57 @@ describe("accepted issues", () => {
   });
 });
 
+describe("accepted issues of an interactive loop", () => {
+  const worker = (step) => [
+    invocation("worker", step, step * 10, claude({ input: 1 })),
+    result("worker", step, step * 10 + 1),
+  ];
+  const reviewer = (step, fields) => [
+    invocation("reviewer", step, step * 10, codex(step, 0, 1)),
+    result("reviewer", step, step * 10 + 1, fields),
+  ];
+  /** A result as the role writer stored it before `dc060191`. */
+  const legacy = (step) => {
+    const events = reviewer(step, { report: { conclusion: "c", checks: "d" } });
+    delete events[1].result.verdict;
+    return events;
+  };
+  const failed = (step) => reviewer(step, { status: "error", report: null });
+  const build = (...turns) => {
+    const events = turns.flat();
+    const { run } = report([source(events)]).loops[0];
+    const log = logLines({ type: "run", run, issue: 1, outcome: "finished" });
+    return report([source(events)], log);
+  };
+
+  // Requirement "a successful reviewer result with no `verdict` field gives an unknown acceptance".
+  // Writer: `role dispatch` before `dc060191`.
+  test("reads a result with no verdict field as an unknown acceptance", () => {
+    const built = build(worker(1), legacy(2));
+    expect(built.loops[0].accepted).toBe("unknown");
+    expect(built.totals).toMatchObject({
+      issuesAccepted: "unavailable",
+      reviewerTurnsPerAcceptedIssue: "unavailable",
+      partial: true,
+    });
+  });
+
+  // Requirement "a null verdict is a known non-accept, and a later result or worker turn settles".
+  // A failed review holds no accept.
+  // Writer: `role dispatch`, over two versions.
+  test.each([
+    ["a null verdict", [worker(1), reviewer(2, { verdict: null })], false],
+    ["a later accept", [worker(1), legacy(2), reviewer(3, { verdict: "accept" })], true],
+    ["a later null verdict", [worker(1), legacy(2), reviewer(3, { verdict: null })], false],
+    ["a later worker turn", [worker(1), legacy(2), worker(3)], false],
+    ["a later failed review", [worker(1), legacy(2), failed(3)], false],
+  ])("settles the acceptance with %s", (_name, turns, accepted) => {
+    const built = build(...turns);
+    expect(built.loops[0].accepted).toBe(accepted);
+    expect(built.totals.issuesAccepted).toBe(Number(accepted));
+  });
+});
+
 describe("experiment log records", () => {
   // Requirement "report the signed observed allowance change".
   // Writer: the operator, in the experiment log.

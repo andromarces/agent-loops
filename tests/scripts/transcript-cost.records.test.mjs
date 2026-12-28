@@ -244,7 +244,7 @@ describe("headless acceptance", () => {
     expect(built.loops.map((loop) => loop.accepted).sort()).toEqual([true, "unknown"]);
     expect(built.totals).toMatchObject({
       partial: true,
-      issuesAccepted: 1,
+      issuesAccepted: { sum: 1, partial: true, known: 1, total: 2 },
       reviewerTurnsPerAcceptedIssue: { value: 2, partial: true },
     });
   });
@@ -480,10 +480,11 @@ describe("a log entry of a headless loop", () => {
   const promoted = () => {
     const changes = {};
     recordModelChange(changes, "worker", "claude-opus-5-6", "claude-sonnet-5-6", at(15));
+    const timedOut = { status: "error", timedOut: true, report: null };
     return run(
       [
-        ...turn(1, 1, 1, "claude-opus-5-6"),
-        ...turn(2, 10, 2, "claude-opus-5-6"),
+        ...childTurn("worker", 1, 1, null, timedOut),
+        ...childTurn("worker", 2, 10, null, timedOut),
         ...turn(3, 20, 1, "claude-sonnet-5-6"),
         action("finish", 3, 30),
         gate(31),

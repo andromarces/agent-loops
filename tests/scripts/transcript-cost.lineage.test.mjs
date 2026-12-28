@@ -545,11 +545,10 @@ describe("session boundaries", () => {
   // Writer: the result events of `src/runtime.mjs`, for a Codex role.
   test("reads no Codex delta after a context-limit failure", () => {
     const events = [
-      ...childTurn("reviewer", 1, 1, codex(10, 0, 1), {
-        status: "error",
-        errorKind: "context-limit",
-      }),
-      ...childTurn("reviewer", 2, 10, codex(50, 0, 2)),
+      ...childTurn("reviewer", 1, 1, codex(10, 0, 1)),
+      // A failed Codex turn records no usage.
+      ...childTurn("reviewer", 2, 5, null, { status: "error", errorKind: "context-limit" }),
+      ...childTurn("reviewer", 3, 10, codex(50, 0, 2)),
     ];
     const built = report([source(headless(events))]);
     expect(model(built, "gpt-6.2-sol").tokens.input).toMatchObject({ sum: 10, partial: true });

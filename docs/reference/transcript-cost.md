@@ -119,7 +119,9 @@ A hard kill, a crash, or `SIGTERM` records no end.
 - An interactive file records no gate, so the script replays its results.
 - The replay mirrors `applyResult` of the runtime: an accept needs the verdict `accept` and non-empty `checks`.
 - In the replay, a later worker or reviewer invocation clears the accept until a result sets it again.
+- A reviewer result that ended `ok` with no `verdict` field makes the accept unknown. A null verdict is a known non-accept.
 - An interactive loop with omitted usage has `accepted` `"unknown"`.
+- An issue with an unknown accept marks `issuesAccepted` and `reviewerTurnsPerAcceptedIssue`.
 
 The consumption numerator holds every attempt, also the failed and aborted ones.
 `completionPerAttempt` divides completed issues by attempts. `completionPerIssue` divides them by attempted issues.
@@ -156,29 +158,30 @@ An open run and a run with lost records are two more.
 
 A sum, ratio, cost, or per-issue figure is `partial` when its numerator or its denominator has a gap.
 
-| Gap                           | Figures that it can mark                                     |
-| ----------------------------- | ------------------------------------------------------------ |
-| Omitted usage                 | Every dependent figure of the loop and of the report         |
-| A loop with no issue identity | The ratios of `totals`, the per-issue figures, and `routing` |
-| A conflicting loop            | Its row, and the figures that need its unknown values        |
-| An unknown acceptance         | `totals` and `reviewerTurnsPerAcceptedIssue`                 |
-| An unknown attempt count      | `totals`, `completionPerAttempt`, and `routing`              |
-| Incomplete parent usage       | `parent` and `total` consumption, and `perCompletedIssue`    |
+| Gap                           | Figures that it can mark                                      |
+| ----------------------------- | ------------------------------------------------------------- |
+| Omitted usage                 | Every dependent figure of the loop and of the report          |
+| A loop with no issue identity | The ratios of `totals`, the per-issue figures, and `routing`  |
+| A conflicting loop            | Its row, and the figures that need its unknown values         |
+| An unknown acceptance         | `totals`, `issuesAccepted`, and the ratio per accepted issue  |
+| An unmatched logged switch    | The switch counts of its role, and the `routing` issue counts |
+| An unknown attempt count      | `totals`, `completionPerAttempt`, and `routing`               |
+| Incomplete parent usage       | `parent` and `total` consumption, and `perCompletedIssue`     |
 
 ### Fields of older transcripts
 
 A later writer added each of these event fields. A JSON report format wrote `verdict` from `dc060191`. An absent field is unknown, never zero.
 A figure is then `"unavailable"`, or a known subtotal with `partial`.
 
-| Field                   | First commit | Figures that need it                                         |
-| ----------------------- | ------------ | ------------------------------------------------------------ |
-| `usage`                 | `a6a9a75e`   | Tokens, costs, and the zero-read figures                     |
-| `acceptedSinceWorker`   | `f872b65f`   | The acceptance of a headless loop                            |
-| `promptBytes`           | `ff7b56a0`   | `promptBytes`                                                |
-| `contextTokens`         | `ff7b56a0`   | `contextKnown`, the peak, the median, and `contextLimit`     |
-| `quotaExhausted`        | `7503777d`   | The cause of a switch, else `unknown`                        |
-| `conversationCompacted` | `3a00debb`   | `compactions`, `compactionObservable`, and suspected expiry  |
-| `verdict` of a reviewer | `fbb9766b`   | `reviewerAccepts`, `validRejects`, and the turns without one |
+| Field                   | First commit | Figures that need it                                        |
+| ----------------------- | ------------ | ----------------------------------------------------------- |
+| `usage`                 | `a6a9a75e`   | Tokens, costs, and the zero-read figures                    |
+| `acceptedSinceWorker`   | `f872b65f`   | The acceptance of a headless loop                           |
+| `promptBytes`           | `ff7b56a0`   | `promptBytes`                                               |
+| `contextTokens`         | `ff7b56a0`   | `contextKnown`, the peak, the median, and `contextLimit`    |
+| `quotaExhausted`        | `7503777d`   | The cause of a switch, else `unknown`                       |
+| `conversationCompacted` | `3a00debb`   | `compactions`, `compactionObservable`, and suspected expiry |
+| `verdict` of a reviewer | `fbb9766b`   | Accept and reject counts, and an interactive accept         |
 
 A usage of an unknown model can belong to any model. `unattributedInvocations` counts it, and each model total of that block is partial.
 
@@ -275,8 +278,10 @@ A fast OpenAI tier costs more than the high end of the range.
 
 - `contextTokens` is the current context of one request. Token totals are cumulative use, and `promptBytes` is prompt size.
 - Claude, Codex, and OpenCode can report a compaction. A transcript records it only when it happens.
-- So only a run with a recorded compaction proves that its calls record the signal.
-- `compactionObservable` counts the Claude, Codex, and OpenCode calls of such a run. `compactions` of every other call is unknown.
+- A recorded compaction counts for its call, also when the CLI of that call is unknown.
+- Only a run with a recorded compaction proves that its other calls record the signal.
+- `compactionObservable` counts each recorded compaction, and the Claude, Codex, and OpenCode calls of such a run.
+- `compactions` of every other call is unknown.
 - A replacement is a counter break, a model or CLI change, or a context-limit failure.
 - A session is a role conversation between two replacements. A JSONL step count that falls also starts one. The first turn of a session is a first turn.
 - In a headless loop, a recorded change or a new recorded session id starts a new session. The log starts none.
@@ -293,6 +298,7 @@ A missing, equal, or earlier start counts in `idleUnavailable`.
 `zeroReadResumed` counts resumed turns with a recorded cache read of zero.
 `suspectedExpiry` counts those turns that also wrote the cache with no compaction. Elapsed time alone never counts.
 A resumed turn with no reading of its own is unknown in both counts.
+A recorded compaction still rules out a suspected expiry of its turn.
 A turn that wrote the cache in a run with no recorded compaction is unknown in `suspectedExpiry`.
 
 A rewrite drops the change records of earlier runs. After a possible change with no record, the script compares session ids.
@@ -323,7 +329,7 @@ Where a transcript and the log differ, the transcript wins, and `coverage.logCon
 - `switches` holds objects with `role`, `atStep`, `attempt`, `cause`, `trigger`, `toCli`, `toModel`, and `toEffort`.
 - `role` is `worker` (the default) or `reviewer`. `atStep` is the count of charged child turns before the switch.
 - `attempt` is optional. It is a positive integer: the position of the attempt in the loop, from 1.
-- An interactive switch applies from that attempt. An `attempt` above the attempt count is a `switch` conflict.
+- An interactive switch applies from that attempt.
 - `cause` is `availability`, `timeout-promotion`, `stall`, or `unknown`.
 - `trigger` is `quota`, `worker-timeouts`, `no-change-turns`, `confirmed-blocker`, `provider-safety`, `refused-model`, `no-route`, or `unknown`.
 - `window` is `5-hour`, `weekly`, or `monthly`, and `unit` is `percent` or `requests`.
@@ -358,8 +364,10 @@ Any other recorded change is `unknown` until the log states its cause.
 - A log entry joins a recorded change by `role`, `atStep`, and each of `attempt`, `toCli`, and `toModel` that it names.
 - The entry that names the most of these joins first.
 - Every other entry is listed as its own switch.
-- In a headless loop, such an entry is also a `switch` conflict, and `coverage.unmatchedSwitchRecords` counts it.
-- In an interactive loop, the log is the normal source of switches, so such an entry is neither.
+- Such an entry is unmatched in a headless loop.
+- In an interactive loop, the log is the normal source of switches, so such an entry is settled.
+- It is unmatched there only when its attempt does not exist, or its `atStep` is past the recorded turns.
+- An unmatched entry is a `switch` conflict with `unsettled` in its row, and `coverage.unmatchedSwitchRecords` counts it.
 - A repeated entry counts once.
 - Entries that agree on role, `atStep`, `attempt`, and target, and differ elsewhere, are a `switch` conflict.
 - `stepsBefore` and `stepsAfter` count child turns of the joined loop. Omitted usage makes them `"unavailable"`.
@@ -367,8 +375,14 @@ Any other recorded change is `unknown` until the log states its cause.
 
 `simpleRate` divides simple issues completed without a stall switch by all attempts of simple issues.
 An unclassified issue never enters it.
-An issue with an unknown or possibly unrecorded worker switch stays out of the numerator and marks the rate partial.
+With no stall, an issue with an unknown, unmatched, or possibly unrecorded worker switch stays out of the numerator, and the rate is partial.
 A stall switch and a timeout promotion are capability changes. An availability change is not.
+
+The cause of an unmatched entry is a claim, so it settles no count.
+
+- Each `switchesByCause` count of its role is partial, or `"unavailable"` with no settled switch.
+- A completed issue with such a worker entry and no settled capability change is unknown in each `completionsWith` count.
+- A simple completed issue with such an entry and no settled stall is unknown in the two simple counts.
 
 ## Limitations
 
@@ -380,6 +394,7 @@ A stall switch and a timeout promotion are capability changes. An availability c
 - A compaction count stays unknown for a run with no compaction, also when its writer records the signal.
 - A run that a kill ended stays open unless a batch status ends its loop.
 - A `role set-model` call leaves no event. The log states it.
+- A wrong log entry within the recorded turns of an interactive loop counts as a switch.
 - A file reads as one run of each loop. The script does not compare two cohorts.
 - A headless transcript is one JSON document, so the script reads it whole.
 

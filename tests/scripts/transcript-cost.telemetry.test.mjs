@@ -8,6 +8,7 @@ import {
   gate,
   headless,
   invocation,
+  logLines,
   meta,
   report,
   result,
@@ -232,5 +233,217 @@ describe("a field that the writer of a transcript did not record", () => {
     const { worker: idle } = build(data).idle;
     expect(idle.zeroReadResumed).toBeGreaterThan(0);
     expect(idle.suspectedExpiry.count).toBe("unavailable");
+  });
+});
+
+describe("a recorded compaction of a call with an unknown CLI", () => {
+  // A `role dispatch` Codex turn that compacts and then fails records no usage.
+  const failed = (step, seconds) => [
+    invocation("worker", step, seconds, null, {
+      status: "error",
+      conversationCompacted: true,
+    }),
+    result("worker", step, seconds + 1, { status: "error", report: null }),
+  ];
+
+  // Requirement "an explicit recorded value counts, whatever the CLI attribution".
+  // Writer: `src/agents/codex.mjs`, `src/child-turn.mjs`, and `src/role/dispatch.mjs`.
+  test("counts it, and rules out a suspected expiry of that turn", () => {
+    const { context, idle } = report([source([...failed(1, 1), ...failed(2, 10)])]);
+    expect(context.roles.worker).toMatchObject({ compactions: 2, compactionObservable: 2 });
+    expect(idle.worker.suspectedExpiry.count).toBe(0);
+  });
+
+  // Requirement "a call with no evidence stays unknown".
+  // Writer: the same, for a failed turn that did not compact.
+  test("leaves a call with no evidence unknown", () => {
+    const events = [
+      ...failed(1, 1),
+      invocation("worker", 2, 10, null, { status: "error" }),
+      result("worker", 2, 11, { status: "error", report: null }),
+    ];
+    const { context, idle } = report([source(events)]);
+    expect(context.roles.worker).toMatchObject({
+      compactions: { sum: 1, partial: true, known: 1, total: 2 },
+      compactionObservable: 1,
+    });
+    expect(idle.worker.suspectedExpiry.count).toBe("unavailable");
+  });
+});
+
+// One complete `role dispatch` file: each optional field that this writer records, and a logged
+// switch for quota before the third worker turn.
+const dispatched = () => {
+  const turn = (role, step, usage, extra, fields = {}) => [
+    invocation(role, step, step * 10, usage, { ...SIZE, ...extra }),
+    result(role, step, step * 10 + 1, fields),
+  ];
+  const failed = { status: "error", report: null };
+  return structuredClone([
+    ...turn(
+      "worker",
+      1,
+      claude({ input: 1 }),
+      { status: "error" },
+      {
+        ...failed,
+        errorKind: "context-limit",
+      },
+    ),
+    ...turn(
+      "worker",
+      2,
+      claude({ input: 2 }, { input: 3 }),
+      { status: "error", conversationCompacted: true },
+      { ...failed, quotaExhausted: true },
+    ),
+    ...turn("worker", 3, claude({ input: 1, w5: 5 }, { input: 1, w5: 5 }), {}),
+    ...turn(
+      "worker",
+      4,
+      claude({ input: 1 }, { input: 2, w5: 5 }),
+      { status: "error" },
+      {
+        ...failed,
+        refusedModel: "claude-opus-5-6",
+        transient: "no-route",
+        mainWorkTreeChanged: ["src/a.mjs"],
+      },
+    ),
+    ...turn(
+      "reviewer",
+      5,
+      codex(1, 0, 1),
+      { status: "error" },
+      {
+        ...failed,
+        refusal: "provider-safety",
+      },
+    ),
+    ...turn("reviewer", 6, codex(2, 0, 2), {}, { verdict: "accept" }),
+  ]);
+};
+
+describe("a field that the writer of a `role dispatch` file did not record", () => {
+  const build = (events) => {
+    const { run } = report([source(events)]).loops[0];
+    const switches = [
+      { atStep: 2, toModel: "claude-sonnet-5-6", cause: "availability", trigger: "quota" },
+    ];
+    const record = { type: "run", run, issue: 1, outcome: "finished", switches };
+    return report([source(events)], logLines(record));
+  };
+  const omit = (...fields) => {
+    const events = dispatched();
+    for (const event of events) {
+      for (const field of fields) {
+        delete event[field];
+        if (event.result) delete event.result[field];
+      }
+    }
+    return events;
+  };
+  const base = build(dispatched());
+
+  // Requirement "the complete file states each figure". The rows below depend on it.
+  test("states each figure of the complete file", () => {
+    expect(base.loops[0]).toMatchObject({ accepted: true, outcome: "finished" });
+    expect(base.context.roles.worker).toMatchObject({ compactions: 1, contextKnown: 4 });
+    expect(base.context.replacements).toMatchObject({ contextLimit: 1, modelOrCliChange: 1 });
+  });
+
+  // Requirement "an absent field gives unavailable or partial, and no other figure changes". A
+  // field that also drives a session rule changes the token reading, as the runtime of a writer
+  // with no such field did.
+  // Writer: each `role dispatch` from before the field.
+  test.each([
+    ["promptBytes", ["promptBytes"], ROLE_PATHS("promptBytes", ["worker", "reviewer"])],
+    [
+      "contextTokens",
+      ["contextTokens"],
+      [
+        ...ROLE_PATHS("contextKnown", ["worker", "reviewer"]),
+        ...ROLE_PATHS("contextTokensPeak", ["worker", "reviewer"]),
+        ...ROLE_PATHS("contextTokensMedian", ["worker", "reviewer"]),
+        "context.replacements.contextLimit",
+      ],
+    ],
+    [
+      "errorKind",
+      ["errorKind"],
+      [
+        "consumption",
+        "perCompletedIssue",
+        "groups",
+        "coverage.invocations",
+        "coverage.missingBaselines",
+        "loops.0.costUsd",
+        "context.replacements.contextLimit",
+        "idle.worker",
+      ],
+    ],
+    [
+      "conversationCompacted",
+      ["conversationCompacted"],
+      [
+        ...ROLE_PATHS("compactions", ["worker", "reviewer"]),
+        ...ROLE_PATHS("compactionObservable", ["worker", "reviewer"]),
+      ],
+    ],
+    [
+      "verdict",
+      ["verdict"],
+      [
+        "loops.0.accepted",
+        "loops.0.validRejects",
+        "totals.issuesAccepted",
+        "totals.reviewerAccepts",
+        "totals.validRejects",
+        "totals.reviewerTurnsWithoutVerdict",
+        "totals.reviewerTurnsPerAcceptedIssue",
+        "totals.partial",
+      ],
+    ],
+    [
+      "usage",
+      ["usage"],
+      [
+        "consumption",
+        "perCompletedIssue",
+        "loops.0.costUsd",
+        "loops.0.route",
+        "loops.0.initialWorker",
+        "groups",
+        "coverage.invocations",
+        "coverage.missingBaselines",
+        ...ROLE_PATHS("compactions", ["worker", "reviewer"]),
+        ...ROLE_PATHS("compactionObservable", ["worker", "reviewer"]),
+        "idle.worker.zeroReadResumed",
+        "idle.worker.suspectedExpiry.count",
+        "idle.reviewer.zeroReadResumed",
+        "idle.reviewer.suspectedExpiry.count",
+      ],
+    ],
+    [
+      "quotaExhausted",
+      ["quotaExhausted"],
+      [
+        "consumption",
+        "perCompletedIssue",
+        "groups",
+        "coverage.invocations",
+        "loops.0.costUsd",
+        "context.replacements.counterBreak",
+        "context.replacements.modelOrCliChange",
+      ],
+    ],
+    ["refusedModel", ["refusedModel"], ["loops.0.route", "coverage.logConflicts"]],
+    ["refusal", ["refusal"], []],
+    ["transient", ["transient"], []],
+    ["mainWorkTreeChanged", ["mainWorkTreeChanged"], []],
+  ])("changes only what %s states", (_name, fields, paths) => {
+    const built = build(omit(...fields));
+    expect(steady(without1(built, paths))).toEqual(steady(without1(base, paths)));
+    for (const path of paths) expect(at1(built, path), path).not.toEqual(at1(base, path));
   });
 });
