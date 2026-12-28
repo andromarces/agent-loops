@@ -440,10 +440,13 @@ async function dispatchLocked(
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
   state.lastDispatch = { role: roleName, prompt, at: new Date().toISOString() };
+  const role = { ...state.roles[roleName] };
+  // A dispatch that dies during the turn leaves no baseline for the resumed session (ADR 0416).
+  // This write takes the removal, so it adds no write.
+  delete state.roles[roleName].reviewedBaseline;
   await writeState(paths.stateFile, state);
   rememberSavedBudget(savedBudget, state);
 
-  const role = { ...state.roles[roleName] };
   // One run-level Codex rollout warning, stored on the run state across dispatch processes.
   const runWarningLatch = {
     get warned() {
@@ -1075,6 +1078,8 @@ function recordRoleSession(target, source) {
   } else {
     delete target.taskSentTo;
   }
+  // The state that the session last reviewed (ADR 0416). The write before each turn removes it.
+  if (source.reviewedBaseline) target.reviewedBaseline = source.reviewedBaseline;
   // Saved Muse model-list confirmations belong to the role's run and carry across dispatch processes.
   if (
     Array.isArray(source.museListedModels) &&

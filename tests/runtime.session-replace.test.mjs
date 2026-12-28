@@ -944,6 +944,10 @@ test("headless result prompts carry shellDenied for the turn that had it and no 
 const RESUMED_REVIEW_RULE =
   "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
 
+// The text of a resumed reviewer turn on a tree that did not change since the last review (#2722).
+const UNCHANGED_REVIEW_RULE =
+  "This turn continues an earlier review session. No file changed since your last review.\n\nRead again from disk each assessed file that your session no longer holds. Rely on no diff or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
 const jsonReport = (verdict) => {
   const value = { conclusion: "done", why: "ok", blockers: "none" };
   if (verdict !== undefined) value.verdict = verdict;
@@ -1013,7 +1017,9 @@ test.each([
       }
       if (roleName === "reviewer") {
         expect(calls[0]).not.toContain(RESUMED_REVIEW_RULE);
-        expect(calls[1]).toContain(RESUMED_REVIEW_RULE);
+        expect(calls[0]).not.toContain(UNCHANGED_REVIEW_RULE);
+        expect(calls[1]).toContain(UNCHANGED_REVIEW_RULE);
+        expect(calls[1]).not.toContain(RESUMED_REVIEW_RULE);
       }
     } finally {
       gitDouble.answer = null;

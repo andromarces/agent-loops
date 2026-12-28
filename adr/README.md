@@ -84,7 +84,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0101 — [Pin the OpenCode launch directory to the turn work tree](0101-pin-the-opencode-launch-directory-to-the-turn-work-tree.md) — accepted
 - 0104 — [Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md) — partially-superseded by 0347
 - 0105 — [Keep probe evidence in the linked issue or ADR](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md) — accepted
-- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381
+- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381, 0416
 - 0107 — [Report a restored main work tree edit that preserves the modification time](0107-report-a-restored-main-work-tree-edit-that-preserves-the-modification-time.md) — partially-superseded by 0116
 - 0108 — [Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md) — partially-superseded by 0175, 0225, 0389
 - 0109 — [Coordinate reviewer audits and consolidated issue creation](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) — partially-superseded by 0118, 0119, 0120, 0261
@@ -148,7 +148,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded by 0194, 0262, 0267, 0304, 0391
 - 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded by 0248
 - 0192 — [Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md) — partially-superseded by 0326
-- 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — partially-superseded by 0256
+- 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — partially-superseded by 0256, 0416
 - 0194 — [Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md) — accepted
 - 0195 — [Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md) — partially-superseded by 0393
 - 0196 — [Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md) — partially-superseded by 0211
@@ -204,7 +204,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — partially-superseded by 0338
 - 0255 — [Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) — partially-superseded by 0322, 0325, 0343, 0355, 0391
-- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded by 0267, 0270, 0284, 0302, 0307, 0343, 0355, 0383, 0389
+- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded by 0267, 0270, 0284, 0302, 0307, 0343, 0355, 0383, 0389, 0416
 - 0257 — [Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md) — partially-superseded by 0267, 0388, 0389
 - 0258 — [Add the macOS user temp root to the literal temporary roots](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md) — accepted
 - 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — accepted
@@ -271,7 +271,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0350 — [Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md) — accepted
 - 0352 — [End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) — partially-superseded by 0366, 0367
 - 0354 — [Keep the hook commands and name `cmd.exe` by its system path for user commands](0354-keep-the-hook-commands-and-name-cmd-exe-by-its-system-path.md) — accepted
-- 0355 — [Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) — partially-superseded by 0370
+- 0355 — [Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) — partially-superseded by 0370, 0416
 - 0360 — [Add a read-only status command for batches and role runs](0360-add-a-read-only-status-command-for-batches-and-role-runs.md) — accepted
 - 0361 — [Mask a secret value without its final line break](0361-mask-a-secret-value-without-its-final-line-break.md) — accepted
 - 0366 — [Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md) — accepted
@@ -296,3 +296,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0393 — [Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md) — accepted
 - 0394 — [Keep the stated bound of a finding class inside the task](0394-keep-the-stated-bound-inside-the-task.md) — accepted
 - 0400 — [Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) — accepted
+- 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted

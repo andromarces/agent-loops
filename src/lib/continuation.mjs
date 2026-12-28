@@ -634,6 +634,10 @@ export function restoreSessions(roles, earlier, cwd) {
         roles[role].pendingFullRules = true;
       }
     }
+    // The reviewer turn validates the reviewed baseline and its session (ADR 0416).
+    if (role === "reviewer" && earlier.roles[role].reviewedBaseline !== undefined) {
+      roles[role].reviewedBaseline = earlier.roles[role].reviewedBaseline;
+    }
     // The worker body-edit mark belongs to the session it names, so it carries over only with
     // that session id. The reviewer and orchestrator never carry it.
     if (

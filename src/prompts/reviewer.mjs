@@ -1,4 +1,4 @@
-import { testRunForModel } from "../lib/test-cmd.mjs";
+import { testRunCoversState, testRunForModel } from "../lib/test-cmd.mjs";
 import { escapeLineSeparators } from "./escape.mjs";
 import {
   PR_BODY_SCOPE,
@@ -38,6 +38,27 @@ const NO_READABLE_CHECKS_RULE =
 // read each assessed file from disk again, and the work tree can change between turns.
 const RESUMED_SESSION_RULE =
   "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
+// With a list of changed files, the resumed turn reads those files again in place of every assessed
+// file (ADR 0416). JSON encoding keeps each untrusted path on one line.
+const changedFilesRule = ({ changed, deleted }, testRun) => {
+  const list = (title, paths) =>
+    paths.length === 0 ? [] : [title, ...paths.map((path) => `- ${JSON.stringify(path)}`)];
+  const lines = [
+    ...list("Files changed since your last review:", changed),
+    ...list("Files deleted since your last review:", deleted),
+  ];
+  const listed = lines.length > 0;
+  const read = listed
+    ? "Read each changed file again from disk, and each assessed file that your session no longer holds."
+    : "Read again from disk each assessed file that your session no longer holds.";
+  const tests = testRunCoversState(testRun)
+    ? "The test command below passed on this exact state. Do not run those tests again. Run each other covering test, or name it as not run in Checks."
+    : "Run the covering tests again, or name them as not run in Checks.";
+  return `This turn continues an earlier review session.${listed ? `\n${lines.join("\n")}` : " No file changed since your last review."}
+
+${read} Rely on no diff or test result from an earlier turn. ${tests}`;
+};
 
 // The task prompt can name only an issue. A prompt that names the PR number keeps both PR rules in
 // force, so each rule condition names the prompt too.
@@ -308,8 +329,8 @@ const REVIEWER_READ_ONLY_RULE =
 
 /**
  * Builds a reviewer prompt from `pr`, `prChecks`, `testRun`, `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, and `requiredCheckSourceUnreadable`.
- * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, and `requiredCheckSourceUnreadable` the no-source text.
- * `full` defaults to `!resumed` and sends the full rule set, and a resumed turn includes the re-read rule in either form.
+ * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, `changedFiles` the changed-file list, and `requiredCheckSourceUnreadable` the no-source text.
+ * `full` defaults to `!resumed` and sends the full rule set, and a resumed turn includes the re-read text in either form.
  * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part, and `sandboxMode` adds a full note or one delta mode line.
  * `task` adds the init block, `scratchDir` names the scratch folder, and `taskNamesIssue` overrides the init-task test.
  * `platform` selects shell command forms, and an omitted `execPath` or `cliPath` uses the default.
@@ -320,6 +341,7 @@ export function reviewerPrompt({
   prChecks = null,
   testRun = null,
   resumed = false,
+  changedFiles = null,
   full = !resumed,
   sandboxMode = null,
   task = null,
@@ -340,7 +362,9 @@ export function reviewerPrompt({
   const prWork = named !== null || prChecks !== null;
   const namedPr = named !== null && prChecks === null ? namedPrLine(named) : null;
   const tests = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
-  const resumedRule = resumed ? `${RESUMED_SESSION_RULE}\n\n` : "";
+  const reread =
+    changedFiles === null ? RESUMED_SESSION_RULE : changedFilesRule(changedFiles, testRun);
+  const resumedRule = resumed ? `${reread}\n\n` : "";
   const sandbox =
     sandboxMode === null
       ? ""
@@ -353,7 +377,7 @@ export function reviewerPrompt({
     const testsBlock = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
     const scratchBlock = `\n\nScratch folder, supplied by the runtime:\n- ${scratchPlacement(scratchDir)}`;
     return escapeLineSeparators(
-      `${RESUMED_SESSION_RULE}
+      `${reread}
 
 The first-turn rules still hold.
 

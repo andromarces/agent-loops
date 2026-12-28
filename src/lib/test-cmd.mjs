@@ -32,6 +32,18 @@ export function testRunForModel(testRun) {
   return rest;
 }
 
+/**
+ * True for a passing run on the state the reviewer turn starts on. The command changed no work
+ * tree file, and `reportLateChangedPaths` found no later change.
+ */
+export function testRunCoversState(testRun) {
+  return (
+    testRun?.status === "pass" &&
+    testRun.workTreeChanged === false &&
+    testRun.lateChangedPaths?.length === 0
+  );
+}
+
 // The clause of a canceled or timed-out summary that states what the kill reaches.
 const KILL_CLAUSE =
   "the runtime killed the command's own process group on POSIX or its process tree on Windows, and an orphan that left it can survive";

@@ -19,6 +19,7 @@ import {
   StartupFileGuardError,
 } from "./lib/startup-file-guard.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
+import { compareReviewedState } from "./lib/reviewed-files.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
   copiedTaskReportRecordLabels,
@@ -436,6 +437,8 @@ export async function runChild(options) {
     // Called once the CLI has started, so the dispatcher can record which process the directory
     // belongs to. A rejection warns and never changes the turn.
     onTurnChild,
+    // Awaited before the reviewer CLI starts, when the current state differs from the baseline of the role.
+    onBaselineStale,
     // One run-level latch shared by every Codex role, so a rollout read warns once per run.
     runWarningLatch = null,
     // A test uses onMainWatch, mainWatchDeadlineMs, and mainReadDeadlineMs to bound the watch and
@@ -464,6 +467,14 @@ export async function runChild(options) {
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
   const bodyEditPr = knownPr ?? pr;
+  // A reviewer turn takes the baseline (ADR 0416). Only an ok turn of an exact state, with one
+  // uncompacted conversation, sets a new one. Another turn can leave newer content in the session.
+  const priorBaseline = role.reviewedBaseline;
+  delete role.reviewedBaseline;
+  // The state that this reviewer turn reviews, and the files that changed since the baseline.
+  let reviewedFiles = { current: null, changes: null };
+  // Whether a call of this turn compacted the role conversation.
+  let sessionCompacted = false;
   // The body-edit gate for every turn of this call: the known PR and the init task never change
   // inside one call. A full worker turn sets or removes the pending mark from this gate.
   const bodyEditGateOpen = bodyEditRulesNeeded({ pr: bodyEditPr, task });
@@ -609,6 +620,7 @@ export async function runChild(options) {
       lastCallCompacted = compacted;
       // A detected compaction keeps the full rules and init task pending for the same conversation.
       if (compacted) {
+        sessionCompacted = true;
         role.pendingFullRules = true;
         delete role.taskSentTo;
       }
@@ -1004,7 +1016,17 @@ export async function runChild(options) {
               reviewed = reviewedState(before);
               if (testRun) reportLateChangedPaths(testRun, before);
               prChecks = await readStatus(reviewed);
-              // Only a turn with a stored session id carries the re-read rule (ADR 0193).
+              reviewedFiles = await compareReviewedState({
+                cwd,
+                snap: before,
+                baseline: priorBaseline,
+                session: { kind: role.kind, sessionId: role.sessionId },
+                signal,
+              });
+              const { changes } = reviewedFiles;
+              const unchanged = changes?.changed.length === 0 && changes.deleted.length === 0;
+              if (priorBaseline !== undefined && !unchanged) await onBaselineStale?.();
+              // Only a turn with a stored session id carries the re-read text (ADR 0193, ADR 0416).
               return runFn(
                 (first, turnTask, checkpoint = null, checkpointTrigger = null) =>
                   reviewerPrompt({
@@ -1013,6 +1035,7 @@ export async function runChild(options) {
                     prChecks,
                     testRun,
                     resumed: role.sessionId !== null,
+                    changedFiles: reviewedFiles.changes,
                     full: first,
                     sandboxMode: sandbox,
                     task: turnTask,
@@ -1123,6 +1146,18 @@ export async function runChild(options) {
       delete role.conversationReplaced;
     } else {
       role.conversationReplaced = true;
+    }
+    if (
+      reviewedFiles.current &&
+      !sessionCompacted &&
+      replacementSeen === 0 &&
+      role.sessionId !== null
+    ) {
+      role.reviewedBaseline = {
+        kind: role.kind,
+        sessionId: role.sessionId,
+        ...reviewedFiles.current,
+      };
     }
     return {
       role: roleName,

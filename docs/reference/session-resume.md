@@ -199,12 +199,29 @@ The error envelope is verified on macOS and Windows (issues #339, #605, #638, #6
 
 The adapter that sets `conversationReplaced` is agy. A resumed turn whose `conversation_id` differs from the requested id logs a warning, sets the mark, and adopts the new id. The runtime then runs the task-only reviewer turn in that conversation before the dispatch returns.
 
-The next reviewer turn after a replaced conversation sends the full rule set, including the re-read rule.
+The next reviewer turn after a replaced conversation sends the full rule set, including the present re-read rule.
 
 Reviewer conversation replacement and an interrupt during the task-only turn are verified on agy 1.4.12 with model `gemini-3.8-flash-low` on macOS 27.2. Windows, Linux, and the other CLIs are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#reviewer-replacement-live-checks).
 
 ## Resumed reviewer delta
 
-A resumed reviewer turn without pending full rules sends a delta ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). The delta carries the re-read rule. The rule tells the reviewer to read each assessed file from disk again. It also tells the reviewer to rely on no file view, diff, or test result from an earlier turn ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)).
+A resumed reviewer turn without pending full rules sends a delta ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). The delta carries the list of changed files, or the present re-read rule.
+
+### Changed files
+
+The runtime records a baseline after a reviewer turn that completed on an exact state ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)). The next resumed turn of that session lists the files that changed since then. The list covers committed, staged, unstaged, and untracked changes. It names each deleted file, and both paths of a rename. An empty list states that no file changed.
+
+The reviewer reads the listed files again, and each assessed file that its session no longer holds. It relies on no diff or test result from an earlier turn. A `--test-cmd` run replaces a second run of the same tests only when it passed, changed nothing, and saw no later change. Otherwise the reviewer runs the covering tests again, or names them as not run.
+
+### The present re-read rule
+
+The present rule applies when the runtime has no list. It tells the reviewer to read each assessed file from disk again, and to run the covering tests again ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The runtime has no list in these cases:
+
+- The baseline is absent or malformed, or it belongs to another session, CLI, or work tree.
+- The previous reviewer turn failed, timed out, was canceled, or ended on a state that is not exact.
+- The previous reviewer turn detected a compaction or ran in a replaced conversation.
+- A Git read failed, or the repository has no commit.
+- The list holds more than 100 files.
+- A headless continuation reads a transcript that sits inside the work tree.
 
 The delta also carries the finding-class rule. When a blocker is one instance of a class, the reviewer checks other instances in the reviewed scope. It reports all of them in one blocker ([ADR 0302](https://github.com/andromarces/agent-loops/blob/main/adr/0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md)). The runtime sets the rule on every turn that resumes a stored session. A replaced conversation gets the full rule set on its next review turn.
