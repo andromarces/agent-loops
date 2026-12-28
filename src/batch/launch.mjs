@@ -559,7 +559,7 @@ export function createLoopLauncher({
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") return null;
-    // Only an answered decision leads from here to a continuation whose first read is the gate's.
+    // A loop with a decision answer passes the launch read to the continuation as `checked`.
     const checked = loop.decisionAnswer != null ? launchRead : null;
     return { loop, continuation, checked, freshRecovery };
   };

@@ -1659,7 +1659,7 @@ test("readContinuation rejects a compaction instructions mark that is not a bool
 
 // Requirement: a restored record of a failed continuation is no pull request of the stopped turn
 // (issue #2761, ADR 0405).
-// Usefulness: not redundant, because only two continuations in a row leave such a record here.
+// Usefulness: checks that a restored pull request record is ignored when reading the stopped turn.
 test("a restored pull request record is no declaration of the stopped turn", () => {
   const stopped = stoppedTurnFromTranscript({
     events: [

@@ -22,8 +22,8 @@ function parseAndValidate(rawResponse) {
  * Runs one read-only orchestrator turn and returns the validated action. An invalid
  * reply gets one repair turn, and a second invalid reply throws `OrchestratorError`.
  * The orchestrator never edits: every turn passes `readOnly: true` to the agent.
- * `holdsWorkerResult` states that `prompt` carries a worker result. It reaches `agent.run` with the
- * first turn, and the repair turn passes false.
+ * `holdsWorkerResult` marks a prompt that carries a worker result. A repair carries the flag when
+ * it holds the stopped result for use in a replacement conversation.
  * @param {{ agent: { run: Function }, state: object, prompt: string, holdsWorkerResult?: boolean, options?: { cwd?: string, timeout?: number | null, signal?: AbortSignal, mode?: string | null } }} params
  */
 export async function decide({

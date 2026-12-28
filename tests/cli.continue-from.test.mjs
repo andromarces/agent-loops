@@ -20,7 +20,7 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 // Answers the main work tree evidence of each worker turn from `mainTree.turns`, when a test sets
-// it. So no case needs a linked work tree. Every other test reaches the real reads.
+// it, so that test needs no linked work tree. With `turns` null, the mock calls the real reads.
 const mainTree = vi.hoisted(() => ({ turns: null, turn: {} }));
 vi.mock("../src/lib/evidence/main-work-tree-change.mjs", async (importOriginal) => {
   const real = await importOriginal();
@@ -2193,7 +2193,7 @@ const STOP_WARNING = /warn: .*main work tree.*a\.txt/;
 
 // Requirement: a continuation after a stop warns once and gives the orchestrator the stopped worker
 // result (issue #2761, ADR 0405). A new change stops the resumed or new session again.
-// Usefulness: not redundant, because no other test continues a run that the runtime stopped.
+// Usefulness: verifies delivery and a second stop in both a reused session and a new session.
 test.each(["a resumed", "a new"])(
   "a continuation after a main work tree stop gives the worker result to %s session",
   async (session) => {
@@ -2230,7 +2230,7 @@ test.each(["a resumed", "a new"])(
 
       const third = await run([{}], [WORK_ACTION, FINISH]);
       expect(third.seen.codex[0].prompt).toContain('"mainWorkTreeChanged":["b.txt"]');
-      // Only the first resumed turn takes the instructions again.
+      // The second resumed turn of this run does not take the instructions again.
       expect(third.seen.codex[1].prompt).not.toContain(INSTRUCTIONS_LEAD);
       expect(third.exitCode).toBe(0);
       expect(mainWorkTreeChangedFromData(third.data, 0)).toBeNull();
@@ -2243,8 +2243,8 @@ test.each(["a resumed", "a new"])(
 );
 
 // Requirement: a resumed turn that fails keeps the stopped result for the next continuation, and
-// the answered stop never stops a later run (issue #2761).
-// Usefulness: not redundant, because only this case continues one transcript twice before an action.
+// the answered stop does not stop a later run (issue #2761).
+// Usefulness: checks a failed resumed turn and the next continuation of the same transcript.
 test("a failed resumed turn keeps the stopped result for the next continuation", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const run = (turns, replies, resume) =>
@@ -2263,7 +2263,7 @@ test("a failed resumed turn keeps the stopped result for the next continuation",
 
 // Requirement: a continuation that records to another transcript carries the undelivered stopped
 // result, and records it as answered (issue #2761).
-// Usefulness: not redundant, because only this case carries a stopped result to another transcript.
+// Usefulness: checks delivery from a continuation that records to another transcript.
 test("a continuation to another transcript carries the stopped result", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const run = (path, turns, replies, resume, from) =>

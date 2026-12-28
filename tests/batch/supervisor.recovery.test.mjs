@@ -9195,7 +9195,7 @@ async function stopBatch({ prepared: overrides = {}, deps = {} } = {}) {
 
 // Requirement: the runtime stop offers the same owner decision as the orchestrator abort, and both
 // answers keep their results (issue #2761, ADR 0405).
-// Usefulness: not redundant, because every other case here ends the attempt with an abort action.
+// Usefulness: verifies both owner answers after a marked worker result with no abort action.
 test.each([
   ["resume", 1, { status: "succeeded" }],
   ["abandon", 0, { status: "failed", reason: "aborted" }],
@@ -9248,8 +9248,8 @@ test.each([
 });
 
 // Requirement: an interrupted loop whose tree the gate refuses stays recoverable and starts no
-// attempt. It never reads succeeded from a merged pull request. It reaches the owner once fixed.
-// Usefulness: not redundant, because only this case holds a refused stop past a merge (issue #2761).
+// attempt. A merged pull request does not turn it into succeeded. It reaches the owner once fixed.
+// Usefulness: checks a refused stop before and after the pull request merges (issue #2761).
 test("an interrupted stop with a refused gate waits for the fix, also after a merge", async () => {
   const batch = await stopBatch();
   const err = vi.spyOn(process.stderr, "write");
@@ -9283,7 +9283,7 @@ test("an interrupted stop with a refused gate waits for the fix, also after a me
 
 // Requirement: a stop whose supervisor ended before the settlement stays recoverable when the gate
 // refuses it.
-// Usefulness: not redundant, because only this case resumes an unsettled stop with no pending request.
+// Usefulness: checks a resume of an unsettled stop with a refused gate.
 test("a stop that no supervisor settled stays resumable with a refused gate", async () => {
   const batch = await stopBatch();
   try {
@@ -9331,7 +9331,7 @@ test("an interrupted loop with no stop mark continues with a refused gate", asyn
 });
 
 // Requirement: a later attempt answers the stop, also when that attempt ends before it finishes.
-// Usefulness: not redundant, because only this case ends the answered attempt with an interrupt.
+// Usefulness: checks the old stop after an interrupt of the answered attempt.
 test("a resumed attempt that is interrupted leaves the old stop answered", async () => {
   const batch = await stopBatch();
   try {
@@ -9350,7 +9350,7 @@ test("a resumed attempt that is interrupted leaves the old stop answered", async
 });
 
 // Requirement: a later attempt answers the stop, although it wrote no transcript before it died.
-// Usefulness: not redundant, because only this case leaves the run segments behind the attempts.
+// Usefulness: verifies settlement when the resumed child exits before writing its first segment.
 test("a crash of the resumed attempt before its first write leaves the old stop answered", async () => {
   const batch = await stopBatch();
   const lost = {
@@ -9410,7 +9410,7 @@ const failingReads = (failed, code = "EACCES") => ({
 
 // Requirement: with no stop, each exit keeps its origin/main result with a readable, denied, or
 // missing transcript (issue #2761, ADR 0405).
-// Usefulness: not redundant, because every other case here ends a stopped attempt.
+// Usefulness: checks the exit and transcript read combinations without a stop mark.
 test.each([
   [0, "readable", "succeeded", null],
   [0, "denied", "succeeded", null],
@@ -9448,7 +9448,7 @@ test.each([
 
 // Requirement: a failed settlement read beside a waiting replacement starts no replacement, as on
 // main (issue #2761).
-// Usefulness: not redundant, because only here the child ends by itself beside a pending request.
+// Usefulness: checks a denied settlement read beside a waiting replacement, with and without a stop mark.
 test.each([
   ["an ordinary exit", () => childDouble({ exitCode: 1, steps: 10 })],
   ["a runtime stop", () => stoppedChild({ steps: 10 })],
@@ -9477,7 +9477,7 @@ test.each([
 
 // Requirement: a lost process with a provisional exit 1 and a failed read ends `exit-unknown`, and
 // a resume starts no attempt, as on main (issue #2761).
-// Usefulness: not redundant, because only here a resume follows the failed read of a lost process.
+// Usefulness: checks a resume after the failed read of a lost process.
 test("a failed read after a lost process starts no further attempt", async () => {
   const batch = await stopBatch({ deps: failingReads({ left: 1 }) });
   try {
@@ -9531,7 +9531,7 @@ test.each([
 
 // Requirement: an answered resume in a `batch start` run reads the clean-and-pushed result one
 // time, and a failed transcript read starts no child (issue #2761, ADR 0405).
-// Usefulness: not redundant, because only this route hands the gate read to the continuation.
+// Usefulness: checks a `batch start` answered resume with a tree change and with a denied read.
 test.each([
   ["a later tree change", 0, 1, "succeeded", null],
   ["a denied transcript", Infinity, 0, "needs-owner", "unverified-steps"],
@@ -9668,7 +9668,7 @@ test("a failed delivery of the stopped result stays resumable", async () => {
 });
 
 // Requirement: an interrupted stop stays recoverable when its record already holds exit 1.
-// Usefulness: not redundant, because only the interrupted status marks this attempt as ended early.
+// Usefulness: checks an interrupted attempt whose record holds exit 1.
 test("a lost process after its exit 1 record stays held across resumes", async () => {
   const batch = await stopBatch();
   try {
@@ -9726,7 +9726,7 @@ test("a held stop beside a worker refusal stays held across resumes", async () =
 });
 
 // Requirement: an interrupted batch still records the decision for a stopped attempt that exited 1.
-// Usefulness: not redundant, because only here the interrupt arrives with an exit 1 attempt.
+// Usefulness: checks the owner decision when an interrupt arrives with an exit 1 attempt.
 test("an interrupted batch records the owner decision for a stop that exited 1", async () => {
   const controller = new AbortController();
   const batch = await stopBatch({ deps: { signal: controller.signal } });

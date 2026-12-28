@@ -22,7 +22,7 @@ A batch loop stopped for a main work tree change only when the orchestrator mode
 
 ## Decision
 
-1. **The runtime stops.** A worker turn whose result carries a non-empty `mainWorkTreeChanged` ends the run on exit 1. No orchestrator turn, child turn, or finish follows. The result status does not matter. A canceled or fatal worker turn is outside this stop, because no worker envelope reaches the orchestrator.
+1. **The runtime stops.** A worker turn whose result carries a non-empty `mainWorkTreeChanged` ends the run on exit 1. No orchestrator turn, child turn, or finish follows. The result status does not matter. A canceled or fatal worker turn is outside this stop, because no worker envelope reaches the orchestrator. A cancel during the reads after a stopped turn can end the run on exit 130, and the record keeps the mark.
 2. **Cover every headless run.** The rule needs no flag, and covers a run in a batch or outside one. The interactive parent keeps its own rule.
 3. **One record holds the stop.** The worker `result` event carries `mainWorkTreeStop: true`. That event is the only evidence, so no exit between two writes can lose the stop.
 4. **A stop is pending until a later attempt.** One gate checks it before a route settles, reconciles, or starts an attempt. This covers exit 1, an interrupt, a lost process, and a queued task replacement. At settlement, only exit 1, exit 130, or no proven exit reach the gate.

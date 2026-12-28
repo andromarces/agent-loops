@@ -2032,7 +2032,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       checkpointSteps: loop.stepsUsed,
       attempts: loop.attempts,
     });
-    // A transcript that the newest attempt never wrote proves no stop state.
+    // A transcript that cannot prove its step count proves no stop state.
     if (!steps.ok) {
       const options = { attempts: loop.attempts, reviewOnly: loop.mode === "review-only" };
       await markNeedsOwner(issue, "unverified-steps", {
@@ -2107,7 +2107,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const { declaredPr, prUndeclared } = declared;
     const common = { stepsUsed, remainingSteps, pid: null, startTime: null, prUndeclared };
 
-    // Only exit 1, exit 130, or no proven exit can end a run with a pending stop (ADR 0405).
+    // The gate reads the transcript after an exit 1, an exit 130, or no proven exit (ADR 0405).
     if (
       [1, 130, null].includes(exitCode) &&
       (await mainWorkTreeStopGate(issue, loop, {
@@ -2571,9 +2571,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
 
   /**
-   * Continues one loop from its transcript. It reads the transcript once. It then reads the steps,
-   * applies the exhaustion check, reconciles GitHub, and launches with --continue-from and the
-   * recorded pull request.
+   * Continues one loop from its transcript. It reads the transcript once, or takes the `checked`
+   * read of the launch. The main work tree stop gate can end the route. It then applies the
+   * exhaustion check, reconciles GitHub, and launches with --continue-from and the recorded pull
+   * request.
    */
   const continueLoop = async (
     issue,
@@ -2700,8 +2701,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           ? transcriptAbortFromData(transcriptData, recordedExit.exitCode)
           : null;
       const replacedAbort = abort !== null && taskWasReplaced(loop);
-      // A relaunch that this batch selected from the stored refusal continues, and every other
-      // exit 1 or 2 records its failure. A replaced task uses no stored fallback (ADR 0381).
+      // A relaunch that this batch selected from the stored refusal continues. A replaced task uses
+      // no stored fallback (ADR 0381).
       const selectedReviewerFallback =
         !replacedAbort &&
         fallbackReviewer !== null &&
@@ -2750,13 +2751,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               transcript.ok ? transcript.data : null,
               recordedExit.exitCode,
             );
-      // Every runtime-data condition comes before the work tree and remote reads: the reported
-      // change, the transcript accounting of the current attempt, and the answer that names this
-      // decision. The reads run only when they all pass.
+      // `accounted` needs a reported change and the attempt accounting of the transcript, both
+      // runtime data. `answersThisStop` also needs the answer that names this decision.
       const accounted = changed !== null && steps.ok;
       const answersThisStop = accounted && (await answeredThisMainWorkTreeStop(loop));
-      // Past the gate, a resume holds a pending stop only when it is answered and ready. So the
-      // work tree is not read a second time (ADR 0405).
+      // A pending stop of a resume passed the gate as answered and ready, so `ready` takes no
+      // second work tree read. Else the read follows `accounted` (ADR 0405).
       const gated = !live && mainWorkTreeStopEvent(transcriptData) !== null;
       const ready = gated || (accounted ? await workTreeReadyForOwnerDecision(loop) : false);
       // The owner answered the main work tree change decision and both conditions hold, so the

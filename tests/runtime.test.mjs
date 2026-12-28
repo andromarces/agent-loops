@@ -23,7 +23,7 @@ vi.mock("../src/lib/exec.mjs", async (importOriginal) => {
 });
 
 // Answers the main work tree evidence of each worker turn from `mainTree.turns`, when a test sets
-// it. So no case needs a linked work tree. Every other test reaches the real reads.
+// it, so that test needs no linked work tree. With `turns` null, the mock calls the real reads.
 const mainTree = vi.hoisted(() => ({ turns: null, turn: {} }));
 vi.mock("../src/lib/evidence/main-work-tree-change.mjs", async (importOriginal) => {
   const real = await importOriginal();
@@ -2632,7 +2632,7 @@ const stoppedPaths = (events) =>
 
 // Requirement: after a worker envelope with a changed main work tree, the runtime takes no further
 // orchestrator turn (issue #2761). So no reviewer dispatch and no finish can follow.
-// Usefulness: not redundant, because no other test stops a run from runtime data.
+// Usefulness: checks that neither a scripted reviewer dispatch nor a scripted finish is reached.
 test("a main work tree change ends the run before a reviewer dispatch or a finish", async () => {
   for (const next of [reviewAction("inspect"), WORKER_TIMEOUT_FINISH]) {
     const run = await runMainTreeCase({
@@ -2671,7 +2671,7 @@ test("a failed, timed-out, or unreported worker turn with a change stops the run
 });
 
 // Requirement: the stop also wins when the changing turn used the last step of the budget.
-// Usefulness: not redundant, because only this case reaches the stop with no step left.
+// Usefulness: checks the exit code when the changing turn uses the last step.
 test("a main work tree change on the last step stops on exit 1", async () => {
   const run = await runMainTreeCase({
     turns: [{ changed: [".mcp.json"] }],
@@ -2738,9 +2738,9 @@ test("a fatal worker turn records no main work tree stop", async () => {
   }
 });
 
-// Requirement: a delivered result names a pull request of the stopped turn only when this run holds
-// the same one (issue #2761, ADR 0405).
-// Usefulness: not redundant, because only a delivered result can name a pull request this run lacks.
+// Requirement: a delivered result omits the pull request note of the stopped turn when this run
+// does not hold the same number (issue #2761, ADR 0405).
+// Usefulness: checks that delivery omits pull request notes for numbers the continuation does not hold.
 test("a delivered stopped result names no pull request that the run does not hold", async () => {
   const run = await runMainTreeCase({
     turns: [],
@@ -2770,7 +2770,7 @@ const stoppedTurn = (result) => ({
 
 // Requirement: a delivered refusal directs no abort and names the model of the continuation (issue
 // #2761).
-// Usefulness: not redundant, because only a delivered result reports a refusal of an earlier run.
+// Usefulness: checks the refusal lines of a stopped result that a continuation delivers.
 test("a delivered stopped result states a refusal as past evidence", async () => {
   const run = await runMainTreeCase({
     turns: [],
@@ -2796,7 +2796,7 @@ test("a delivered stopped result states a refusal as past evidence", async () =>
 
 // Requirement: a repair that lands in another conversation still carries the undelivered stopped
 // result (issue #2761).
-// Usefulness: not redundant, because only the repair prompt omits the result it repairs.
+// Usefulness: checks that the replacement conversation receives the stopped result with the repair.
 test.each([
   [
     "a replaced conversation",
