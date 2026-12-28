@@ -9475,8 +9475,8 @@ test.each([
   }
 });
 
-// Requirement: a lost process with a provisional exit 1 and a failed read ends `exit-unknown`, and
-// a resume starts no attempt, as on main (issue #2761).
+// Requirement: a lost process with a provisional exit 1 and a failed read ends `exit-unknown`. A
+// resume then starts no attempt, as on main (issue #2761).
 // Usefulness: checks a resume after the failed read of a lost process.
 test("a failed read after a lost process starts no further attempt", async () => {
   const batch = await stopBatch({ deps: failingReads({ left: 1 }) });
@@ -9530,7 +9530,7 @@ test.each([
 });
 
 // Requirement: an answered resume in a `batch start` run reads the clean-and-pushed result one
-// time, and a failed transcript read starts no child (issue #2761, ADR 0405).
+// time. A failed transcript read starts no child (issue #2761, ADR 0405).
 // Usefulness: checks a `batch start` answered resume with a tree change and with a denied read.
 test.each([
   ["a later tree change", 0, 1, "succeeded", null],

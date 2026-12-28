@@ -91,9 +91,10 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
 /**
  * Runs the orchestrator loop. Returns `{ exitCode: 0, summary, unresolvedCompare, gate }`, plus
  * `headCompare: "verified"` for a passing `compareHead` finish, when the orchestrator returns
- * `finish`. It returns `{ exitCode: 1 | 2, reason, gate }` on `abort`, a main work tree stop, a
- * refused finish, a refused `run_worker` in review-only mode, or a step limit with work left. A
- * first-turn Claude `abort` whose reason names plan mode is retried once instead (ADR 0164).
+ * `finish`. It returns `{ exitCode: 1 | 2, reason, gate }` when an abort, a main work tree stop, or
+ * a refusal ends the loop. It returns the same shape when the step limit leaves work unfinished.
+ *
+ * A first-turn Claude `abort` whose reason names plan mode is retried once instead (ADR 0164).
  * `gate` is the completion gate state, which the headless CLI records in the transcript for a
  * later `--continue-from`. Throws on fatal controller errors: orchestrator failure, detected mutation,
  * or cancel. A finish that records `unresolvedCompare` emits an `unresolved-compare` event and

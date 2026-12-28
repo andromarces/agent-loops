@@ -2738,8 +2738,8 @@ test("a fatal worker turn records no main work tree stop", async () => {
   }
 });
 
-// Requirement: a delivered result omits the pull request note of the stopped turn when this run
-// does not hold the same number (issue #2761, ADR 0405).
+// Requirement: a delivered result omits a pull request note of the stopped turn when this run
+// lacks that number (issue #2761, ADR 0405).
 // Usefulness: checks that delivery omits pull request notes for numbers the continuation does not hold.
 test("a delivered stopped result names no pull request that the run does not hold", async () => {
   const run = await runMainTreeCase({

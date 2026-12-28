@@ -2242,8 +2242,8 @@ test.each(["a resumed", "a new"])(
   },
 );
 
-// Requirement: a resumed turn that fails keeps the stopped result for the next continuation, and
-// the answered stop does not stop a later run (issue #2761).
+// Requirement: a resumed turn that fails keeps the stopped result for the next continuation. The
+// answered stop does not stop a later run (issue #2761).
 // Usefulness: checks a failed resumed turn and the next continuation of the same transcript.
 test("a failed resumed turn keeps the stopped result for the next continuation", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
