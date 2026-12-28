@@ -10,6 +10,7 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { answerDecision, createDecision, newDecisionId } from "../../src/batch/decisions.mjs";
+import { createSupervisorLease } from "../../src/batch/controls.mjs";
 import { loopSegment } from "../../src/batch/items.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
@@ -1463,20 +1464,54 @@ describe("push permission of a batch", () => {
     expect(gh.reads).toEqual([]);
   });
 
-  // Usefulness: a canceled check keeps the cancel exit code. A start writes nothing and a resume
-  // stores the batch as interrupted. Not redundant: the interrupt above arrives before the check.
-  test("a canceled check exits 130, and only a resume stores it", async () => {
+  // A reply that cancels the run as the code reads it, after the call itself ended.
+  const cancelingAs = (controller, status, value) => ({
+    status,
+    get stdout() {
+      controller.abort();
+      return `${JSON.stringify(value)}\n`;
+    },
+    get stderr() {
+      controller.abort();
+      return "failed";
+    },
+  });
+
+  const stored = (run, status) =>
+    updateManifest(run.runsRoot, run.prepared.id, (value) => ({ ...value, status }));
+
+  // Runs a command that the step cancels during the check, and expects the interrupted result
+  // with no child, refusal, warning, or reservation.
+  async function canceled(run, { gh, gitRun = originGit(), deps = {} }, controller, step) {
+    let reserved = 0;
+    const outcome = await command({
+      ...run,
+      gh,
+      gitRun,
+      deps: {
+        ...deps,
+        signal: controller.signal,
+        reserveAdrNumbers: async () => {
+          reserved += 1;
+          return new Map();
+        },
+      },
+    });
+    expect(outcome.error, step).toBeNull();
+    expect(outcome.result.exitCode, step).toBe(130);
+    expect(outcome.result.summary.status, step).toBe("interrupted");
+    expect(outcome.child.calls, step).toHaveLength(0);
+    expect(outcome.workTrees, step).toEqual([]);
+    expect(outcome.warnings, step).toEqual([]);
+    expect(reserved, step).toBe(0);
+  }
+
+  // Usefulness: a cancel at each point of the check wins over its result and writes nothing. Not
+  // redundant: the interrupt above arrives before the check.
+  test("a canceled check exits 130 and writes nothing", async () => {
     // Whether each canceled lookup carried the cancel to its `ssh` call.
     const carried = [];
     const canceling = {
-      read: (controller) => ({
-        gh: permissionGh(() => {
-          controller.abort();
-          return { status: undefined, stdout: "", stderr: "" };
-        }),
-        gitRun: originGit(),
-        deps: {},
-      }),
       lookup: (controller) => ({
         gh: readOnly(),
         gitRun: sshOrigin(),
@@ -1494,7 +1529,6 @@ describe("push permission of a batch", () => {
           controller.abort();
           return { isCanceled: true };
         },
-        deps: {},
       }),
       account: (controller) => ({
         gh: readOnly(() => {
@@ -1502,46 +1536,88 @@ describe("push permission of a batch", () => {
           return { status: undefined, stdout: "", stderr: "" };
         }),
         gitRun: originGit("https://ghe.example.com/o/r.git"),
-        deps: {},
       }),
+      read: (controller) => ({
+        gh: permissionGh(() => {
+          controller.abort();
+          return { status: undefined, stdout: "", stderr: "" };
+        }),
+      }),
+      allowed: (controller) => ({ gh: permissionGh(() => cancelingAs(controller, 0, true)) }),
+      refused: (controller) => ({ gh: permissionGh(() => cancelingAs(controller, 0, false)) }),
+      failed: (controller) => ({ gh: permissionGh(() => cancelingAs(controller, 1, null)) }),
     };
-    const cancel = async (run, step) => {
-      const controller = new AbortController();
-      const { gh, gitRun, deps } = canceling[step](controller);
-      let reserved = 0;
-      const outcome = await command({
-        ...run,
-        gh,
-        gitRun,
-        deps: {
-          ...deps,
-          signal: controller.signal,
-          reserveAdrNumbers: async () => {
-            reserved += 1;
-            return new Map();
-          },
-        },
-      });
-      expect(outcome.result?.exitCode, step).toBe(130);
-      expect(outcome.result.summary.status, step).toBe("interrupted");
-      expect(outcome.child.calls, step).toHaveLength(0);
-      expect(outcome.warnings, step).toEqual([]);
-      expect(reserved, step).toBe(0);
-    };
-    for (const step of Object.keys(canceling)) {
+    for (const [step, arrange] of Object.entries(canceling)) {
       const run = await preparedOf("work-first");
-      await cancel(run, step);
+      const startCancel = new AbortController();
+      await canceled(run, arrange(startCancel), startCancel, step);
       await expect(stat(run.runsRoot), step).rejects.toMatchObject({ code: "ENOENT" });
 
       const stopped = await interrupted("work-first");
-      await updateManifest(stopped.runsRoot, stopped.prepared.id, (value) => ({
-        ...value,
-        status: "running",
-      }));
-      await cancel(stopped, step);
-      const manifest = await readManifest(stopped.runsRoot, stopped.prepared.id);
-      expect(manifest.status, step).toBe("interrupted");
+      await stored(stopped, "running");
+      const before = await storedState(stopped.runsRoot);
+      const resumeCancel = new AbortController();
+      await canceled(stopped, arrange(resumeCancel), resumeCancel, step);
+      expect.soft(await storedState(stopped.runsRoot), step).toEqual(before);
     }
     expect(carried).toEqual([true, true]);
+  });
+
+  // What another process holds or stores while the canceled resume checks.
+  const otherProcess = {
+    "another supervisor owns as running": async (run) => {
+      await stored(run, "running");
+      await createSupervisorLease({ paths: batchPaths(run.runsRoot), batchId: run.prepared.id });
+    },
+    "another process completes during the check": async () => {},
+    "a control lock is held": (run) =>
+      tryStateLock(batchPaths(run.runsRoot).controlsGate(run.prepared.id), {
+        label: "Batch control",
+        noun: "batch control",
+      }),
+  };
+
+  // Usefulness: a canceled resume does not own the batch, so it keeps what another process stored
+  // and takes no lock. Not redundant: the case above has no other process.
+  test.for(Object.keys(otherProcess))("a canceled resume keeps a batch that %s", async (state) => {
+    const run = await interrupted("work-first");
+    const release = await otherProcess[state](run);
+    try {
+      let before = await storedState(run.runsRoot);
+      const controller = new AbortController();
+      const gh = permissionGh(async () => {
+        if (state === "another process completes during the check") {
+          await stored(run, "completed");
+          before = await storedState(run.runsRoot);
+        }
+        controller.abort();
+        return { status: undefined, stdout: "", stderr: "" };
+      });
+      await canceled(run, { gh }, controller, state);
+      expect(await storedState(run.runsRoot)).toEqual(before);
+    } finally {
+      await release?.();
+    }
+  });
+
+  // Usefulness: an interrupt after the check keeps the present resume result. Not redundant: the
+  // cases above cancel before the check ends.
+  test("a resume interrupted after the check stores the batch as interrupted", async () => {
+    const run = await interrupted("work-first");
+    const controller = new AbortController();
+    const child = childDouble({ hold: true });
+    const resuming = command({
+      ...run,
+      gh: canPush(),
+      child,
+      deps: { signal: controller.signal },
+    });
+    try {
+      await waitForLaunch(child);
+    } finally {
+      controller.abort();
+    }
+    expect((await resuming).result?.exitCode).toBe(130);
+    expect((await readManifest(run.runsRoot, run.prepared.id)).status).toBe("interrupted");
   });
 });

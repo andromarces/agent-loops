@@ -4,6 +4,10 @@
 
 accepted
 
+## Supersedes
+
+This ADR partially supersedes [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md). The replaced part is decision 9's rule that an interrupted batch is marked `interrupted`, for a cancel during the push permission check. Every other part of ADR 0106 stays in force.
+
 ## Date
 
 2026-12-28
@@ -23,7 +27,7 @@ accepted
 7. **GitHub hosts.** `github.com` and `*.ghe.com` are GitHub. Any other host is read only when `gh auth status --hostname <host> --no-refresh` reports an account for it. The command reads a Boolean only, never a token or an account name. An unconfirmed host gets no permission read and no warning.
 8. **No repository, no read.** A missing origin, or a URL that names no `host/owner/name`, reads nothing and logs no warning. A failed or timed-out origin lookup keeps that result.
 9. **One time limit.** The batch read limit covers the origin lookup, `ssh -G` included, and every `gh` call of the check. A timed-out `ssh -G` keeps the literal host, as before. A permission read with no time left counts as a failed read.
-10. **A cancel stays a cancel.** A cancel during the check ends the command with exit 130. A start writes nothing. A resume stores `interrupted`, as an interrupt before the check does, by [ADR 0106](0106-foreground-batch-scheduling.md) decision 9.
+10. **A cancel writes nothing.** A cancel during the check returns the interrupted summary with exit 130, on start and on resume. It takes no lock or lease and writes nothing. A resume does not own the batch at that point, so the stored status stays and a later resume can continue. A cancel wins over the result of the check, with no refusal and no warning.
 
 ## Acceptance checks
 
@@ -33,7 +37,7 @@ accepted
 4. A resume applies the same rule before it launches a child.
 5. An origin with no GitHub repository behaves as before.
 6. A command with only `review-only` items reads nothing.
-7. A canceled resume stores `interrupted`, and a canceled start writes nothing.
+7. A start or resume that is canceled during the check exits 130 and writes nothing.
 
 ## Consequences
 
@@ -52,6 +56,7 @@ accepted
 - **Read every parsed host.** Rejected, because a GitLab origin would receive a GitHub permission request.
 - **Ask `gh auth status` without `--no-refresh`.** Rejected, because a canceled token refresh can lose the credential.
 - **Skip a loop with a pending stop.** Rejected, because a stop that fails to apply leaves the loop to launch.
+- **Store `interrupted` on a canceled resume.** Rejected, because the resume can then replace a status that another process stored.
 
 ## Links
 

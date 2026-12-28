@@ -84,7 +84,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0101 — [Pin the OpenCode launch directory to the turn work tree](0101-pin-the-opencode-launch-directory-to-the-turn-work-tree.md) — accepted
 - 0104 — [Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md) — partially-superseded by 0347
 - 0105 — [Keep probe evidence in the linked issue or ADR](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md) — accepted
-- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381
+- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381, 0401
 - 0107 — [Report a restored main work tree edit that preserves the modification time](0107-report-a-restored-main-work-tree-edit-that-preserves-the-modification-time.md) — partially-superseded by 0116
 - 0108 — [Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md) — partially-superseded by 0175, 0225, 0389
 - 0109 — [Coordinate reviewer audits and consolidated issue creation](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) — partially-superseded by 0118, 0119, 0120, 0261
