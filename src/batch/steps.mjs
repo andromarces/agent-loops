@@ -1,7 +1,7 @@
 // Step accounting of one batch loop across attempts (ADR 0106 decision 10).
 import { readFile } from "node:fs/promises";
 import { isJsonObject } from "../lib/json.mjs";
-import { abortingEvent, MAIN_WORK_TREE_STOP_EVENT } from "../lib/refusal.mjs";
+import { mainWorkTreeStopEvent } from "../lib/refusal.mjs";
 
 const DISPATCH_ACTIONS = new Set(["run_worker", "run_reviewer"]);
 
@@ -109,43 +109,55 @@ export {
 } from "../lib/refusal.mjs";
 
 /**
+ * The stop of the newest attempt that no later run segment follows, or null (ADR 0405). A
+ * transcript with fewer or more segments than `attempts` holds none, because a later attempt
+ * started.
+ * @param {unknown} data the parsed transcript
+ * @param {number} attempts the attempts of the loop
+ */
+export function pendingStopFromData(data, attempts) {
+  const stop = mainWorkTreeStopEvent(data);
+  if (stop === null) return null;
+  return stepsUsedFromData(data).segments === attempts ? stop : null;
+}
+
+/**
  * Reads the abort that ended a run: the orchestrator `abort` action, or the runtime main work tree
- * stop (ADR 0405). Both stop the loop at exit 1, and the CLI records only a `gate` event after it.
- * A later action, result, or continuation proves the run went past the abort.
+ * stop (ADR 0405). An `abort` action stops the loop at exit 1, and the CLI records only a `gate`
+ * event after it. The last action before that gate names the decision. A later action, result, or
+ * continuation proves the run went past the abort.
  * @param {unknown} data the parsed transcript
  * @param {number | null} exitCode the recorded exit code
  * @returns {{ reason: string } | null} the first line of the abort reason, or `null`
  */
 export function transcriptAbortFromData(data, exitCode) {
   if (exitCode !== 1 || !isJsonObject(data) || !Array.isArray(data.events)) return null;
-  const last = abortingEvent(data.events);
-  if (last === null) return null;
-  const reason = last.type === "action" ? last.action.reason : last.reason;
-  const text = typeof reason === "string" ? reason : "";
+  if (mainWorkTreeStopEvent(data) !== null) {
+    return { reason: "a main work tree change was observed during a worker turn" };
+  }
+  let index = data.events.length - 1;
+  while (index >= 0 && isJsonObject(data.events[index]) && data.events[index].type === "gate") {
+    index -= 1;
+  }
+  const last = index < 0 ? null : data.events[index];
+  if (!isJsonObject(last) || last.type !== "action" || last.action?.action !== "abort") {
+    return null;
+  }
+  const text = typeof last.action.reason === "string" ? last.action.reason : "";
   return { reason: text.split("\n")[0].trim() };
 }
 
-/** The non-empty path strings of a recorded field, or null when it holds none. */
-function namedPaths(paths) {
-  if (!Array.isArray(paths)) return null;
-  const named = paths.filter((path) => typeof path === "string" && path !== "");
-  return named.length > 0 ? named : null;
-}
-
 /**
- * The main work tree paths that stopped the final attempt, or null. A runtime stop event holds
- * them. An orchestrator abort takes them from the last worker result of the final attempt, which
- * starts after the last `continued` event. Only the runtime-owned `mainWorkTreeChanged` field
- * counts, so an earlier report, a later worker turn without the field, and a malformed record give
- * null. The run must have ended aborted.
+ * The main work tree paths that the last worker turn of the final attempt reported, or null. Only
+ * the runtime-owned `mainWorkTreeChanged` field of the worker envelope counts, and the run must
+ * have ended aborted. The final attempt starts after the last `continued` event, so an earlier
+ * report, a later worker turn without the field, and a malformed record give null.
  * @param {unknown} data the parsed transcript
  * @param {number | null} exitCode the recorded exit code
  * @returns {string[] | null} the reported paths, or null
  */
 export function mainWorkTreeChangedFromData(data, exitCode) {
   if (transcriptAbortFromData(data, exitCode) === null) return null;
-  const last = abortingEvent(data.events);
-  if (last.type === MAIN_WORK_TREE_STOP_EVENT) return namedPaths(last.paths);
   let start = 0;
   for (let index = data.events.length - 1; index >= 0; index -= 1) {
     const event = data.events[index];
@@ -157,7 +169,10 @@ export function mainWorkTreeChangedFromData(data, exitCode) {
   for (let index = data.events.length - 1; index >= start; index -= 1) {
     const event = data.events[index];
     if (!isJsonObject(event) || event.type !== "result" || event.role !== "worker") continue;
-    return namedPaths(event.result?.mainWorkTreeChanged);
+    const paths = event.result?.mainWorkTreeChanged;
+    if (!Array.isArray(paths)) return null;
+    const named = paths.filter((path) => typeof path === "string" && path !== "");
+    return named.length > 0 ? named : null;
   }
   return null;
 }

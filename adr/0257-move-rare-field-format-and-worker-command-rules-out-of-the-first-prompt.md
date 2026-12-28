@@ -15,7 +15,7 @@ Partially superseded by [ADR 0405: Stop a headless run on a main work tree chang
 
 [ADR 0388: Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) partially supersedes this ADR. The replaced part is decision 4's list of worker command steps and its headless reference wording. The rule that the headless prompt points to the worker prompt, and every other decision, stays in force.
 
-[ADR 0405: Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md) partially supersedes this ADR. The replaced part is the `mainWorkTreeChanged` entry in the field list of decision 1. The headless runtime ends the run, so no result prompt carries that rule.
+[ADR 0405: Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md) partially supersedes this ADR. The replaced part is the `mainWorkTreeChanged` entry in the field list of decision 1. The headless runtime ends the run itself, so no result prompt carries that rule.
 
 ## Supersedes
 

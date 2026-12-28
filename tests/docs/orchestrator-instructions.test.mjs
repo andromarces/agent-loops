@@ -113,8 +113,8 @@ function expectNoNamedBranchTarget(text) {
   }
 }
 
-// The rules of a changed main work tree that only the interactive parent acts on, because the
-// headless runtime ends the run itself (ADR 0405).
+// The main work tree rules that only the interactive parent acts on, because the headless runtime
+// ends the run itself (ADR 0405).
 const INTERACTIVE_PARENT_RULES = [
   // Issue #1448: the field reports a main work tree change by path. It states its read limits, and
   // the parent stops the run and leaves the change to the user.
@@ -125,18 +125,6 @@ const INTERACTIVE_PARENT_RULES = [
   (text) => expectRule(text, /mainWorkTreeChanged/, /deadline/i, /proves nothing/i),
   (text) => expectRule(text, /mainWorkTreeChanged/, /change observed between two reads/i),
   (text) => expectRule(text, /mainWorkTreeChanged/, /stop the run/i, /user/i),
-  (text) => expectRule(text, /detached head/i, /branch switch/i, /non-fast-forward/i, /field/i),
-  (text) => expectRule(text, /appears, disappears, or changes/i, /mainWorkTreeChanged/),
-  (text) =>
-    expect(text).toMatch(
-      /A dirty or untracked entry that appears, disappears, or changes during the turn keeps the full `mainWorkTreeChanged` report\. An entry that is a path touched by the fast-forward commit range keeps that full report\.|A dirty or untracked entry that appears, disappears, or changes keeps the full mainWorkTreeChanged report\. An entry that is a path touched by the fast-forward commit range keeps mainWorkTreeChanged\./,
-    ),
-  (text) => expectRule(text, /dirty submodule/i, /mainWorkTreeChanged/, /name that path/i),
-  (text) => expectRule(text, /range read/i, /endpoint path report/i, /no fast-forward/i),
-  (text) =>
-    expect(text).toMatch(
-      /range includes a change that a later commit reverts\. It includes both sides of a local or commit rename and each merge's change against its first parent\.|range includes a change a later commit reverts, both rename sides, and each merge against its first parent\./,
-    ),
 ];
 
 // The parent rules that the interactive instructions and the headless prompt share. Each entry is
@@ -200,6 +188,7 @@ const SHARED_PARENT_RULES = [
       /(?:field requires|field holds when) every dirty, untracked, or unignored entry before the turn (?:to be present after it|is still present after the turn)/,
     ),
   (text) => expectRule(text, /git pull/i, /does not prove/i, /head/i),
+  (text) => expectRule(text, /detached head/i, /branch switch/i, /non-fast-forward/i, /field/i),
   // Issue #2292: a fast-forward with identical dirty entries still reports the heads, and an entry
   // that changes or lies on a commit path keeps the path report.
   (text) =>
@@ -212,8 +201,19 @@ const SHARED_PARENT_RULES = [
       /no (?:such )?entry is a path touched/i,
       /path touched by the fast-forward commit range/i,
     ),
+  (text) => expectRule(text, /appears, disappears, or changes/i, /mainWorkTreeChanged/),
+  (text) =>
+    expect(text).toMatch(
+      /A dirty or untracked entry that appears, disappears, or changes during the turn keeps the full `mainWorkTreeChanged` report\. An entry that is a path touched by the fast-forward commit range keeps that full report\.|A dirty or untracked entry that appears, disappears, or changes keeps the full mainWorkTreeChanged report\. An entry that is a path touched by the fast-forward commit range keeps mainWorkTreeChanged\./,
+    ),
   (text) => expectRule(text, /unavailable hash/i, /accounted-for deletion/i),
+  (text) => expectRule(text, /dirty submodule/i, /mainWorkTreeChanged/, /name that path/i),
   (text) => expectRule(text, /range covers every commit/i, /first parent/i),
+  (text) => expectRule(text, /range read/i, /endpoint path report/i, /no fast-forward/i),
+  (text) =>
+    expect(text).toMatch(
+      /range includes a change that a later commit reverts\. It includes both sides of a local or commit rename and each merge's change against its first parent\.|range includes a change a later commit reverts, both rename sides, and each merge against its first parent\./,
+    ),
   // Issue #984: a change to shared Git state from a linked work tree is reported by item name, and
   // the parent reports it.
   (text) =>
@@ -733,8 +733,6 @@ test("interactive instructions and headless prompt share the reviewed-state rule
     rule(prompt);
   }
   for (const rule of INTERACTIVE_PARENT_RULES) rule(instructions);
-  expect(prompt).not.toContain("A worker envelope carries mainWorkTreeChanged only when");
-  expect(prompt).not.toContain("leave the main work tree change to the user");
   expectReviewerGateRule(instructions);
   expectReviewerGateRule(prompt);
 });
@@ -3036,6 +3034,12 @@ const MOVED_SHARED_SENTENCES = [
   [
     "runtime-advisory-fields.md",
     "mainWorkTreeFastForward",
+    "A dirty submodule and any other entry with no content hash keep mainWorkTreeChanged and name that path.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
     "The field also requires the same checked-out branch and an ancestor old head.",
     "mainWorkTreeFastForward",
   ],
@@ -3048,7 +3052,19 @@ const MOVED_SHARED_SENTENCES = [
   [
     "runtime-advisory-fields.md",
     "mainWorkTreeFastForward",
+    "A failed or timed-out range read keeps the endpoint path report and reports no fast-forward.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
     "The user, a git pull, or another process can cause the fast-forward, and the report does not prove who moved the head.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "A detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the field.",
     "mainWorkTreeFastForward",
   ],
   [

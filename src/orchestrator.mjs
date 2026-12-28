@@ -32,11 +32,12 @@ export async function decide({
   prompt,
   holdsWorkerResult = false,
   holdsPromptReport = false,
+  withInstructions = false,
   options = {},
 }) {
   const { cwd, timeout, signal, mode = null, getExcerptDir = () => null } = options;
 
-  async function executeTurn(turnPrompt, holdsResult, holdsReport) {
+  async function executeTurn(turnPrompt, holdsResult, holdsReport, lead = false) {
     const excerptDir = getExcerptDir();
     return agent.run(state, turnPrompt, {
       cwd,
@@ -45,11 +46,17 @@ export async function decide({
       signal,
       holdsWorkerResult: holdsResult,
       holdsPromptReport: holdsReport,
+      ...(lead ? { withInstructions: true } : {}),
       ...(excerptDir === null ? {} : { excerptDir }),
     });
   }
 
-  const firstResponse = await executeTurn(prompt, holdsWorkerResult, holdsPromptReport);
+  const firstResponse = await executeTurn(
+    prompt,
+    holdsWorkerResult,
+    holdsPromptReport,
+    withInstructions,
+  );
   const firstValidation = parseAndValidate(firstResponse);
 
   if (firstValidation.ok) {

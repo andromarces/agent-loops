@@ -19,8 +19,8 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
-// Answers the main work tree evidence of each worker turn from `mainTree.turns` for the tests that
-// set it, so no case needs a linked work tree. Every other test reaches the real reads.
+// Answers the main work tree evidence of each worker turn from `mainTree.turns`, when a test sets
+// it. So no case needs a linked work tree. Every other test reaches the real reads.
 const mainTree = vi.hoisted(() => ({ turns: null, turn: {} }));
 vi.mock("../src/lib/evidence/main-work-tree-change.mjs", async (importOriginal) => {
   const real = await importOriginal();
@@ -2153,95 +2153,135 @@ test("a continuation restores the compaction marks of all roles", async () => {
 async function runMainTreeChange({ repo, transcriptPath, turns, replies, resume = true }) {
   const seen = { codex: [], claude: [], agy: [] };
   mainTree.turns = turns;
-  await main(
-    [
-      ...CONTINUE_BASE,
-      "--cwd",
-      repo,
-      "--max-steps",
-      "3",
-      "--transcript",
-      transcriptPath,
-      ...(resume ? ["--continue-from", transcriptPath] : []),
-    ],
-    sessionAgents(replies, seen),
-  );
-  const exitCode = process.exitCode;
-  return { exitCode, seen, data: JSON.parse(await readFile(transcriptPath, "utf8")) };
+  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "3",
+        "--transcript",
+        transcriptPath,
+        ...(resume ? ["--continue-from", transcriptPath] : []),
+      ],
+      sessionAgents(replies, seen),
+    );
+    return {
+      exitCode: process.exitCode,
+      seen,
+      stderr: errSpy.mock.calls.flat().join("\n"),
+      data: JSON.parse(await readFile(transcriptPath, "utf8")),
+    };
+  } finally {
+    errSpy.mockRestore();
+  }
 }
 
 const WORK_ACTION = JSON.stringify({ action: "run_worker", prompt: "w" });
+const RESULT_LEAD = "Role execution result:";
+const INSTRUCTIONS_LEAD = "You have a maximum step budget of 3 steps.";
+const STOP_WARNING = /warn: .*main work tree.*a\.txt/;
 
-// Requirement: the headless run exits 1 in the form the batch maps, a continuation does not stop on
-// the old change, and a new change stops again (issue #2761).
+// Requirement: a continuation after a stop warns once and gives the orchestrator the stopped worker
+// result (issue #2761, ADR 0405). A new change stops the resumed or new session again.
 // Usefulness: not redundant, because no other test continues a run that the runtime stopped.
-test("a continuation passes an answered main work tree stop and stops on a new change", async () => {
+test.each(["a resumed", "a new"])(
+  "a continuation after a main work tree stop gives the worker result to %s session",
+  async (session) => {
+    await withContinueRepo(async (repo, transcriptPath) => {
+      const run = (turns, replies, resume) =>
+        runMainTreeChange({ repo, transcriptPath, turns, replies, resume });
+
+      const first = await run([{ changed: ["a.txt"] }], [WORK_ACTION], false);
+      expect(first.exitCode).toBe(1);
+      expect(first.seen.codex).toHaveLength(1);
+      expect(first.data.error).toContain("a.txt");
+      expect(first.data.error).toContain("--continue-from");
+      expect(transcriptAbortFromData(first.data, 1)).not.toBeNull();
+      expect(mainWorkTreeChangedFromData(first.data, 1)).toEqual(["a.txt"]);
+      if (session === "a new") {
+        first.data.roles.orchestrator.sessionId = null;
+        await writeFile(transcriptPath, JSON.stringify(first.data));
+      }
+
+      const second = await run([{ changed: ["b.txt"] }], [WORK_ACTION]);
+      expect(second.stderr).toMatch(STOP_WARNING);
+      const [resumed] = second.seen.codex;
+      expect(resumed.sessionId).toBe(session === "a new" ? null : "codex-session");
+      expect(resumed.prompt).toContain(INSTRUCTIONS_LEAD);
+      expect(resumed.prompt).toContain(RESULT_LEAD);
+      expect(resumed.prompt).toContain('"conclusion":"worker ok"');
+      expect(resumed.prompt).toContain('"mainWorkTreeChanged":["a.txt"]');
+      expect(resumed.prompt).toContain('"stepsRemaining":3');
+      expect(resumed.prompt).not.toContain("leave the main work tree change to the user");
+      expect(second.seen.claude).toHaveLength(1);
+      expect(second.exitCode).toBe(1);
+      expect(mainWorkTreeChangedFromData(second.data, 1)).toEqual(["b.txt"]);
+
+      const third = await run([], [FINISH]);
+      expect(third.seen.codex[0].prompt).toContain('"mainWorkTreeChanged":["b.txt"]');
+      expect(third.exitCode).toBe(0);
+      expect(mainWorkTreeChangedFromData(third.data, 0)).toBeNull();
+
+      const fourth = await run([], [FINISH]);
+      expect(fourth.seen.codex[0].prompt).not.toContain(RESULT_LEAD);
+      expect(fourth.stderr).not.toContain("main work tree");
+    });
+  },
+);
+
+// Requirement: a resumed turn that fails keeps the stopped result for the next continuation, and
+// the answered stop never stops a later run (issue #2761).
+// Usefulness: not redundant, because only this case continues twice before an orchestrator action.
+test("a failed resumed turn keeps the stopped result for the next continuation", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const run = (turns, replies, resume) =>
       runMainTreeChange({ repo, transcriptPath, turns, replies, resume });
+    await run([{ changed: ["a.txt"] }], [WORK_ACTION], false);
 
-    const first = await run([{ changed: ["a.txt"] }], [WORK_ACTION, FINISH], false);
-    expect(first.exitCode).toBe(1);
-    expect(first.seen.codex).toHaveLength(1);
-    expect(first.data.error).toContain("a.txt");
-    expect(first.data.error).toContain("--continue-from");
-    expect(transcriptAbortFromData(first.data, 1)).not.toBeNull();
-    expect(mainWorkTreeChangedFromData(first.data, 1)).toEqual(["a.txt"]);
+    const failed = await run([], ["not an action", "not an action"]);
+    expect(failed.exitCode).toBe(1);
+    expect(transcriptAbortFromData(failed.data, 1)).toBeNull();
 
-    const second = await run([{ changed: ["b.txt"] }], [WORK_ACTION, FINISH]);
-    expect(second.seen.claude).toHaveLength(1);
-    expect(second.seen.codex).toHaveLength(1);
-    expect(second.exitCode).toBe(1);
-    expect(mainWorkTreeChangedFromData(second.data, 1)).toEqual(["b.txt"]);
-
-    const third = await run([{}], [WORK_ACTION, FINISH]);
-    expect(third.seen.claude).toHaveLength(1);
-    expect(third.exitCode).toBe(0);
-    expect(mainWorkTreeChangedFromData(third.data, 0)).toBeNull();
+    const next = await run([], [FINISH]);
+    expect(next.seen.codex[0].prompt).toContain(RESULT_LEAD);
+    expect(next.exitCode).toBe(0);
   });
 });
 
-// Requirement: a run that ended between the worker record and the stop record stops before any turn
-// when it continues, and a transcript with no due mark continues as before (issue #2761).
-// Usefulness: not redundant, because it is the only case with a worker record and no stop record.
-test("a continuation stops for a recorded change that no stop followed", async () => {
+// Requirement: a fatal worker turn and a record of an earlier version continue as before, with no
+// warning and no delivered result (issue #2761).
+// Usefulness: not redundant, because these records hold the field and no stop mark.
+test("a record with no stop mark continues with no delivered result", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
-    const run = (turns, replies, resume) =>
-      runMainTreeChange({ repo, transcriptPath, turns, replies, resume });
-    const stopped = await run([{ changed: ["a.txt"] }], [WORK_ACTION], false);
-    const recorded = stopped.data.events.filter(
-      (event) => event.type !== "main-work-tree-stop" && event.type !== "gate",
-    );
+    const stopped = await runMainTreeChange({
+      repo,
+      transcriptPath,
+      turns: [{ changed: ["a.txt"] }],
+      replies: [WORK_ACTION],
+      resume: false,
+    });
+    const unmarked = stopped.data.events.map(({ mainWorkTreeStop: _mark, ...event }) => event);
     const fatal = [
-      ...recorded.filter((event) => event.type !== "result"),
+      ...unmarked.filter((event) => event.type !== "result" && event.type !== "gate"),
       { type: "main-work-tree", role: "worker", paths: ["a.txt"], fatal: true, stepsUsed: 1 },
     ];
-    const interrupted = (events) =>
-      writeFile(
-        transcriptPath,
-        JSON.stringify({ ...stopped.data, events, exitCode: 1, error: null }),
-      );
-    const marked = (events) =>
-      events.map((event) =>
-        event.type === "main-work-tree" ? { ...event, mainWorkTreeStopDue: true } : event,
-      );
-
-    for (const events of [recorded, marked(fatal)]) {
-      await interrupted(events);
-      const resumed = await run([], [FINISH]);
-      expect(resumed.exitCode).toBe(1);
-      expect(resumed.seen.codex).toHaveLength(0);
-      expect(resumed.seen.claude).toHaveLength(0);
-      expect(mainWorkTreeChangedFromData(resumed.data, 1)).toEqual(["a.txt"]);
-    }
-
-    // The same record from an earlier version carries no mark.
-    const unmarked = recorded.map(({ mainWorkTreeStopDue: _due, ...event }) => event);
     for (const events of [unmarked, fatal]) {
-      await interrupted(events);
-      const resumed = await run([], [FINISH]);
+      await writeFile(
+        transcriptPath,
+        JSON.stringify({ ...stopped.data, events, exitCode: 1, error: "failed" }),
+      );
+      const resumed = await runMainTreeChange({
+        repo,
+        transcriptPath,
+        turns: [],
+        replies: [FINISH],
+      });
       expect(resumed.exitCode).toBe(0);
-      expect(resumed.seen.codex).toHaveLength(1);
+      expect(resumed.seen.codex[0].prompt).not.toContain(RESULT_LEAD);
+      expect(resumed.stderr).not.toContain("main work tree");
     }
   });
 });

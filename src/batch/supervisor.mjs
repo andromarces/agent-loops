@@ -73,6 +73,7 @@ import { reconcileLoop } from "./reconcile.mjs";
 import { loopReportFromRead, readLoopReport } from "./report.mjs";
 import {
   mainWorkTreeChangedFromData,
+  pendingStopFromData,
   readTranscript,
   reviewerRefusalFromData,
   stepsFromRead,
@@ -597,6 +598,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     sameModel(workerKind, model, batchFallbackWorkerModel);
   const workerModelRefusedReason = (model) => `worker-model-refused: ${workerModelLabel(model)}`;
   const controlApplied = new Set();
+  // The interrupted loops whose main work tree stop the gate refused in this run (ADR 0405).
+  const heldStops = new Set();
+  // The paths of the unanswered runtime stop of the newest attempt, or null (ADR 0405).
+  const pendingStopPaths = (data, attempts) =>
+    pendingStopFromData(data, attempts) === null ? null : mainWorkTreeChangedFromData(data, 1);
   // The launches that still owe the claim decision of their end.
   const launchEnds = new Map();
   const releaseEndedClaims = async (reads = null, reportHeld = false) => {
@@ -810,6 +816,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       [...loops.values()].some((loop) => ["waiting", "needs-owner"].includes(loop.status))
     ) {
       status = "waiting";
+    } else if ([...heldStops].some((issue) => loops.get(issue)?.status === "interrupted")) {
+      status = "paused";
+      pausedReason ??= "a main work tree change waits for a clean and pushed loop work tree";
     } else if ([...loops.values()].some((loop) => loop.status === "failed")) {
       status = "failed";
     } else if (
@@ -1956,6 +1965,33 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return true;
   };
 
+  // Keeps an interrupted loop whose stop the gate refused. It starts no attempt and stays resumable,
+  // so a later resume offers the owner decision (ADR 0405).
+  const holdMainWorkTreeStop = async (
+    issue,
+    loop,
+    { stepsUsed, remainingSteps, changed, transcript, pr, prUndeclared, preserveStopped = false },
+  ) => {
+    const reason = "main work tree change held: the loop work tree is not proven clean and pushed";
+    await changeLoop(
+      issue,
+      {
+        status: "interrupted",
+        reason,
+        stepsUsed,
+        remainingSteps,
+        pid: null,
+        startTime: null,
+        prUndeclared: recordedUndeclared(prUndeclared, loop),
+        ...(pr === undefined ? {} : { pr }),
+      },
+      { transcript, preserveStopped },
+    );
+    if (loops.get(issue)?.status === "stopped") return;
+    heldStops.add(issue);
+    progress(`issue ${issue}: interrupted: ${reason}; changed: ${changed.join(", ")}`);
+  };
+
   const finishChild = async (issue, exitCode, { interrupted: wasInterrupted }) => {
     let loop = await readLoop(runsRoot, id, issue);
     const transcript = await readLoopTranscript(loop.transcript);
@@ -1988,6 +2024,24 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     const { declaredPr, prUndeclared } = declared;
     const common = { stepsUsed, remainingSteps, pid: null, startTime: null, prUndeclared };
+
+    // A stop of an interrupted or otherwise ended run never waits for a new attempt (ADR 0405).
+    const stopPaths = pendingStopPaths(transcript.ok ? transcript.data : null, loop.attempts);
+    if (stopPaths !== null && (wasInterrupted || exitCode !== 1)) {
+      const stop = {
+        stepsUsed,
+        remainingSteps,
+        changed: stopPaths,
+        transcript,
+        pr: declaredPr,
+        prUndeclared,
+      };
+      const ready = await workTreeReadyForOwnerDecision(loop);
+      if (!(await recordMainWorkTreeChangeStop(issue, loop, { ...stop, accounted: true, ready }))) {
+        await holdMainWorkTreeStop(issue, loop, stop);
+      }
+      return;
+    }
 
     if (wasInterrupted || exitCode === 130) {
       await changeLoop(
@@ -2198,7 +2252,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                 ...(report === undefined ? {} : { report }),
               },
             });
-          } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
+          } else if (
+            patch.remainingSteps <= 0 &&
+            (loop?.attempts ?? 0) > 0 &&
+            // A pending stop reaches the owner first, through the relaunch (ADR 0405).
+            pendingStopPaths(transcript?.ok ? transcript.data : null, loop.attempts) === null
+          ) {
             // The failed checkpoint never appears beside a claim that the same stop just released.
             await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
             await applyTaskRequest(issue, intent, {
@@ -2438,7 +2497,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * applies the exhaustion check, reconciles GitHub, and launches with --continue-from and the
    * recorded pull request.
    */
-  const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
+  const continueLoop = async (
+    issue,
+    initial,
+    { fallbackReviewer = null, supervisorEnded = false } = {},
+  ) => {
     let loop = initial;
     // The stored continuation acts only for the task that it was stored for (ADR 0371, ADR 0381).
     // A record without an attempt keeps the main task digest rule. A record with one matches its attempt.
@@ -2500,9 +2563,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (loops.get(issue)?.status === "stopped") return;
     loop = { ...loop, ...ended };
 
-    const recordedExit = transcript.ok
+    const endedExit = transcript.ok
       ? transcriptExitFromData(transcript.data)
       : { ok: false, reason: transcript.reason };
+    // An unanswered runtime stop takes the aborted path, however its run ended (ADR 0405). So it
+    // comes before the budget check, the reconciliation, and any attempt.
+    const stopPaths = pendingStopPaths(transcriptData, loop.attempts);
+    const recordedExit = stopPaths === null ? endedExit : { ok: true, proven: true, exitCode: 1 };
+    // A stop of an interrupted run stays resumable when the gate refuses it.
+    const holdsRefusedStop =
+      stopPaths !== null &&
+      (supervisorEnded ||
+        loop.status === "interrupted" ||
+        !(endedExit.ok && endedExit.proven && endedExit.exitCode === 1));
     const steps = stepsFromRead(transcript, {
       checkpointSteps: loop.stepsUsed,
       attempts: loop.attempts,
@@ -2661,7 +2734,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                 }),
             });
       if (step === "stopped") return;
+      const heldStop = {
+        stepsUsed,
+        remainingSteps,
+        changed: stopPaths,
+        transcript,
+        pr: declared.declaredPr,
+        prUndeclared: declared.prUndeclared,
+        preserveStopped: true,
+      };
       if (step === "gate-refused") {
+        if (holdsRefusedStop) {
+          await holdMainWorkTreeStop(issue, loop, heldStop);
+          return;
+        }
         await finishFailure(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
@@ -2736,6 +2822,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             prUndeclared: declared.prUndeclared,
           });
           if (stopped) return;
+          if (holdsRefusedStop) {
+            await holdMainWorkTreeStop(issue, loop, heldStop);
+            return;
+          }
           await finishFailure(issue, loop, "aborted", {
             stepsUsed,
             remainingSteps,
@@ -3107,7 +3197,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (applied.kind !== "resume") return;
       loop = applied.loop;
     }
-    await continueLoop(issue, loop);
+    // A running record that no settlement closed belongs to a supervisor that ended.
+    await continueLoop(issue, loop, { supervisorEnded: loop.status === "running" });
   };
 
   // Fill the loop slots from the frozen set in order. A waiting issue and a pending decision

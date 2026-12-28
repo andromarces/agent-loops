@@ -18,6 +18,7 @@ import {
   reviewerSandboxError,
 } from "./args.mjs";
 import { sha256 } from "./hash.mjs";
+import { mainWorkTreeStopEvent } from "./refusal.mjs";
 import { normalizeStoredIsolateRoles } from "./isolate-roles.mjs";
 import { validateStartupFileGuard } from "./startup-file-guard.mjs";
 import { readSessionRecord } from "./session-record.mjs";
@@ -167,6 +168,26 @@ export function latestChildReportFromTranscript(transcript) {
     return ordered.sort((left, right) => left.order - right.order).at(-1).report;
   }
   return candidates[0].report;
+}
+
+/**
+ * The worker turn of a main work tree stop that no orchestrator action followed, or null
+ * (ADR 0405). The answer also holds the pull request records of that turn.
+ * @param {{ events?: object[] }} transcript
+ */
+export function stoppedTurnFromTranscript(transcript) {
+  const event = mainWorkTreeStopEvent(transcript, "action");
+  if (event === null) return null;
+  const after = transcript.events.slice(transcript.events.indexOf(event) + 1);
+  // A restored record names the pull request of an earlier turn.
+  const recorded = (type) =>
+    after.find((entry) => entry?.type === type && entry.restored !== true)?.pr ?? null;
+  return {
+    result: event.result,
+    taskIssueChanged: event.taskIssueChanged ?? null,
+    declaredPr: recorded("pr-declared"),
+    undeclaredPr: recorded("pr-undeclared"),
+  };
 }
 
 /**

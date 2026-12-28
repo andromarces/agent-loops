@@ -3261,8 +3261,27 @@ test("the headless result prompt limits repeats of a worker no-route turn", () =
   expect(capacity).not.toContain("no-route failure in the reason");
 });
 
+// Usefulness: verifies the resumed prompt of a stopped worker turn holds no stop rule (ADR 0405).
+// It holds no retry line either, because the runtime already stopped for the change.
+test("a worker no-route result with a main work tree change gets no retry or stop line", () => {
+  const prompt = resultPrompt({
+    result: {
+      role: "worker",
+      status: "error",
+      error: "opencode exited with code 1.",
+      transient: "no-route",
+      mainWorkTreeChanged: [".mcp.json"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(prompt).toContain('"mainWorkTreeChanged":[".mcp.json"]');
+  expect(prompt).not.toContain("stop the run");
+  expect(prompt).not.toContain("no-route failure in the reason");
+});
+
 // Usefulness: verifies issue #2543: a worker or reviewer quota result carries the field and one
-// line not to send the turn again, and an unmarked result gets no line.
+// line not to send the turn again, and a main work tree change or an unmarked result gets no line.
 test("the headless result prompt states the quota stop action", () => {
   const promptFor = (result) => resultPrompt({ result, stepsUsed: 1, maxSteps: 3 });
   const quota = { status: "error", error: "failed.", quotaExhausted: true };
@@ -3270,6 +3289,9 @@ test("the headless result prompt states the quota stop action", () => {
     const prompt = promptFor({ ...quota, role });
     expect(prompt).toContain('"quotaExhausted":true');
     expectRule(prompt, /quota stop/i, /do not send the turn again/i, /abort/i, /in the reason/i);
+    const stopped = promptFor({ ...quota, role, mainWorkTreeChanged: [".mcp.json"] });
+    expect(stopped).not.toContain("stop the run");
+    expect(stopped).not.toContain("quota stop");
     const plain = promptFor({ ...quota, role, quotaExhausted: undefined });
     expect(plain).not.toContain("quota");
   }
@@ -3291,6 +3313,7 @@ test("the headless result prompt tells the retry to keep a dirty worker turn's e
   const excluded = [
     ["a clean work tree", { ...dirty, workTree: { ...dirty.workTree, clean: true } }],
     ["an absent work tree", { ...dirty, workTree: undefined }],
+    ["a main work tree change", { ...dirty, mainWorkTreeChanged: [".mcp.json"] }],
     ["a reviewer result", { ...dirty, role: "reviewer" }],
     ["no transient class", { ...dirty, transient: undefined }],
   ];

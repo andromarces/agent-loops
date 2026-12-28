@@ -22,8 +22,8 @@ vi.mock("../src/lib/exec.mjs", async (importOriginal) => {
   return { ...actual, exec: vi.fn(actual.exec) };
 });
 
-// Answers the main work tree evidence of each worker turn from `mainTree.turns` for the tests that
-// set it, so no case needs a linked work tree. Every other test reaches the real reads.
+// Answers the main work tree evidence of each worker turn from `mainTree.turns`, when a test sets
+// it. So no case needs a linked work tree. Every other test reaches the real reads.
 const mainTree = vi.hoisted(() => ({ turns: null, turn: {} }));
 vi.mock("../src/lib/evidence/main-work-tree-change.mjs", async (importOriginal) => {
   const real = await importOriginal();
@@ -2617,10 +2617,14 @@ async function runMainTreeCase({ turns, orchestratorReplies, workerReplies, maxS
   }
 }
 
-const stopEvents = (events) => events.filter((event) => event.type === "main-work-tree-stop");
+/** The paths of the worker results that stop the run, in order (ADR 0405). */
+const stoppedPaths = (events) =>
+  events
+    .filter((event) => event.type === "result" && event.mainWorkTreeStop === true)
+    .map((event) => event.result.mainWorkTreeChanged);
 
-// Requirement: after a worker envelope with a changed main work tree the runtime takes no further
-// orchestrator turn, so neither a reviewer dispatch nor a finish can follow (issue #2761).
+// Requirement: after a worker envelope with a changed main work tree, the runtime takes no further
+// orchestrator turn (issue #2761). So no reviewer dispatch and no finish can follow.
 // Usefulness: not redundant, because no other test stops a run from runtime data.
 test("a main work tree change ends the run before a reviewer dispatch or a finish", async () => {
   for (const next of [reviewAction("inspect"), WORKER_TIMEOUT_FINISH]) {
@@ -2632,13 +2636,11 @@ test("a main work tree change ends the run before a reviewer dispatch or a finis
     expect(run.result.reason).toContain(".mcp.json");
     expect(run.orchestrator.recorded).toHaveLength(1);
     expect(run.reviewer.recorded).toHaveLength(0);
+    // The worker record is the one stop evidence, and no event follows it.
     expect(run.events.at(-1)).toMatchObject({
-      type: "main-work-tree-stop",
-      paths: [".mcp.json"],
-      stepsUsed: 1,
-    });
-    expect(run.events.find((event) => event.type === "result")).toMatchObject({
-      mainWorkTreeStopDue: true,
+      type: "result",
+      mainWorkTreeStop: true,
+      result: { mainWorkTreeChanged: [".mcp.json"] },
     });
   }
 });
@@ -2657,7 +2659,7 @@ test("a failed, timed-out, or unreported worker turn with a change stops the run
     });
     expect(run.result.exitCode).toBe(1);
     expect(run.orchestrator.recorded).toHaveLength(1);
-    expect(stopEvents(run.events)).toHaveLength(1);
+    expect(stoppedPaths(run.events)).toEqual([[".mcp.json"]]);
   }
 });
 
@@ -2671,7 +2673,6 @@ test("a main work tree change on the last step stops on exit 1", async () => {
   });
   expect(run.result.exitCode).toBe(1);
   expect(run.orchestrator.recorded).toHaveLength(1);
-  expect(stopEvents(run.events)).toHaveLength(1);
 });
 
 // Requirement: a fast-forward alone and an edit restored inside the turn do not stop the run.
@@ -2687,16 +2688,14 @@ test("a fast-forward or a restored edit does not stop the run", async () => {
     });
     expect(run.result.exitCode).toBe(0);
     expect(run.orchestrator.recorded).toHaveLength(2);
-    expect(stopEvents(run.events)).toEqual([]);
-    expect(run.events.find((event) => event.type === "result")).not.toHaveProperty(
-      "mainWorkTreeStopDue",
-    );
+    expect(stoppedPaths(run.events)).toEqual([]);
   }
 });
 
-// Requirement: a worker turn that ends the run on a fatal error records that its stop is due.
-// Usefulness: not redundant, because this turn has no result event for a continuation to read.
-test("a fatal worker turn records a due main work tree stop", async () => {
+// Requirement: a fatal worker turn records no stop, because no worker envelope reaches the
+// orchestrator there (issue #2761).
+// Usefulness: not redundant, because this turn has no result event and keeps its earlier result.
+test("a fatal worker turn records no main work tree stop", async () => {
   const repo = await cleanRepo();
   mainTree.turns = [{ changed: [".mcp.json"] }];
   const events = [];
@@ -2724,11 +2723,9 @@ test("a fatal worker turn records a due main work tree stop", async () => {
         },
       }),
     ).rejects.toThrow("snapshot failed");
-    expect(events.find((event) => event.type === "main-work-tree")).toMatchObject({
-      fatal: true,
-      paths: [".mcp.json"],
-      mainWorkTreeStopDue: true,
-    });
+    const fatal = events.find((event) => event.type === "main-work-tree");
+    expect(fatal).toMatchObject({ fatal: true, paths: [".mcp.json"] });
+    expect(Object.keys(fatal).filter((key) => key.startsWith("mainWorkTreeStop"))).toEqual([]);
   } finally {
     await removePath(repo);
   }

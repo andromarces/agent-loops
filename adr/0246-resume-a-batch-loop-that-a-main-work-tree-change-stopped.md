@@ -10,7 +10,7 @@ Partially superseded by [ADR 0328: Compare the recorded undeclared pull request 
 
 Partially superseded by [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md). The replaced part is decision 2's rule that an answer to another decision never skips the stop. The replaced case is a held-session stop or a claim stop that followed an answer to this decision. The gate still runs. Every other decision stays in force.
 
-Partially superseded by [ADR 0405: Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md). The replaced parts are decision 1's need for an abort action as the last non-gate event, and decision 7. Every other decision stays in force.
+Partially superseded by [ADR 0405: Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md). The replaced parts are decision 1's definition of an aborted attempt, and decision 7. Decision 3's `failed` result is also replaced for an interrupted loop with a pending stop. Every other part stays in force.
 
 ## Superseded by
 
@@ -20,7 +20,7 @@ Partially superseded by [ADR 0405: Stop a headless run on a main work tree chang
 
 [adr/0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. A stop before the resumed attempt keeps the earlier answer to this decision. The gate still runs.
 
-[adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md](0405-stop-a-headless-run-on-a-main-work-tree-change.md) partially supersedes this ADR. The runtime now ends a headless run itself and records a stop event, so the headless prompt holds no stop rule.
+[adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md](0405-stop-a-headless-run-on-a-main-work-tree-change.md) partially supersedes this ADR. The runtime now ends a headless run itself and marks the worker result. The headless prompt holds no stop rule, and an interrupted loop can wait for its gate.
 
 ## Supersedes
 

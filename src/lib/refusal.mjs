@@ -1,29 +1,37 @@
 // The runtime-owned reviewer refusal class that selects the batch fallback (ADR 0219).
 import { isJsonObject } from "./json.mjs";
 
-/** The transcript event of a run that the runtime stopped for a changed main work tree (ADR 0405). */
-export const MAIN_WORK_TREE_STOP_EVENT = "main-work-tree-stop";
-
 /**
- * The last non-gate event when it aborted the run: the orchestrator abort or the runtime main work
- * tree stop. A later action, result, or continuation proves the run went past it.
- * @param {unknown[]} events the transcript events
+ * The worker result event that stopped a run for a changed main work tree (ADR 0405), or null.
+ * A later event of the `answeredBy` type answers the stop. `continued` marks a later run segment,
+ * and `action` marks an orchestrator turn that held the result.
+ * @param {unknown} data the parsed transcript
+ * @param {"continued" | "action"} [answeredBy]
  * @returns {object | null}
  */
-export function abortingEvent(events) {
-  let index = events.length - 1;
-  while (index >= 0 && isJsonObject(events[index]) && events[index].type === "gate") {
-    index -= 1;
+export function mainWorkTreeStopEvent(data, answeredBy = "continued") {
+  const events = isJsonObject(data) && Array.isArray(data.events) ? data.events : [];
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    if (events[index]?.type === answeredBy) return null;
+    if (events[index]?.mainWorkTreeStop === true) return events[index];
   }
-  const last = index < 0 ? null : events[index];
-  if (!isJsonObject(last)) return null;
-  if (last.type === MAIN_WORK_TREE_STOP_EVENT) return last;
-  return last.type === "action" && last.action?.action === "abort" ? last : null;
+  return null;
 }
 
-/** Whether the final run ended aborted. */
+/**
+ * Whether the final run ended aborted. A runtime main work tree stop counts, whatever exit code
+ * followed its record. Otherwise the exit is 1 and the last non-gate event is the abort. A later
+ * action, result, or continuation proves the run went past it.
+ */
 function finalRunAborted(data) {
-  return data.exitCode === 1 && abortingEvent(data.events) !== null;
+  if (mainWorkTreeStopEvent(data) !== null) return true;
+  if (data.exitCode !== 1) return false;
+  let index = data.events.length - 1;
+  while (index >= 0 && isJsonObject(data.events[index]) && data.events[index].type === "gate") {
+    index -= 1;
+  }
+  const last = index < 0 ? null : data.events[index];
+  return isJsonObject(last) && last.type === "action" && last.action?.action === "abort";
 }
 
 /**

@@ -2,7 +2,6 @@ import { isDeepStrictEqual } from "node:util";
 import { isFullSha } from "./git-sha.mjs";
 import { isSha256Hex } from "./hash.mjs";
 import { isJsonObject } from "./json.mjs";
-import { MAIN_WORK_TREE_STOP_EVENT } from "./refusal.mjs";
 import { acceptanceFailure, parseReportRecord } from "./report-record.mjs";
 import { reviewedState, snapshot } from "./snapshot.mjs";
 
@@ -193,24 +192,6 @@ export function declaredPrFromTranscript(earlier) {
     );
   }
   return declared;
-}
-
-/**
- * The paths of a main work tree change that no runtime stop followed, or null. Only a worker record
- * that holds `mainWorkTreeStopDue` counts, so a transcript of an earlier version gives null.
- * @param {{ events?: object[] } | null | undefined} earlier
- * @returns {string[] | null}
- */
-export function unstoppedMainWorkTreeChange(earlier) {
-  const events = earlier?.events ?? [];
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (event?.type === MAIN_WORK_TREE_STOP_EVENT) return null;
-    if (event?.mainWorkTreeStopDue !== true) continue;
-    const paths = event.type === "result" ? event.result?.mainWorkTreeChanged : event.paths;
-    return Array.isArray(paths) && paths.length > 0 ? paths : null;
-  }
-  return null;
 }
 
 /**
