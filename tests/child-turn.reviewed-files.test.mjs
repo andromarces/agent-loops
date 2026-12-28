@@ -458,31 +458,54 @@ test("a turn that was killed after a stage does not state that no file changed",
   expect(reviewer.prompts.at(-1)).toContain('- "a.txt"');
 });
 
-// Usefulness: ADR 0416: a cancel during the last record step ends the turn as canceled, with no record and no mark.
-test.each([
-  ["the record save", writeReviewedRecord, ACCEPT, "2"],
-  ["the record removal of a null report", removeReviewedRecord, "no record", "1"],
-])("a cancel during %s cancels the turn", async (_name, call, reply, text) => {
+// Makes the next record write cancel the turn, after it ran `write`.
+function cancelAtWrite(write = realRecords.writeReviewedRecord) {
+  const controller = new AbortController();
+  vi.mocked(writeReviewedRecord).mockImplementationOnce(async (...args) => {
+    controller.abort();
+    await write(...args);
+  });
+  return controller.signal;
+}
+
+const canceled = { isCanceled: true, message: "reviewer was canceled." };
+
+// Usefulness: ADR 0416: a cancel during the record save ends the turn as canceled, with no record and no mark.
+test("a cancel during the record save cancels the turn", async () => {
   const repo = await committedRepo();
   const reviewer = reviewerOn(repo);
   await reviewer.turn();
-  await write(repo, "a.txt", text);
-  const controller = new AbortController();
-  const real = call === writeReviewedRecord ? "writeReviewedRecord" : "removeReviewedRecord";
-  vi.mocked(call).mockImplementationOnce(async (...args) => {
-    const result = await realRecords[real](...args);
-    controller.abort();
-    return result;
-  });
-  reviewer.next = () => reply;
+  await write(repo, "a.txt", "2");
+  const signal = cancelAtWrite();
 
-  await expect(reviewer.turn({ signal: controller.signal })).rejects.toMatchObject({
-    isCanceled: true,
-    message: "reviewer was canceled.",
-  });
+  await expect(reviewer.turn({ signal })).rejects.toMatchObject(canceled);
 
   expect(held()).toBe(false);
   expect(reviewer.role.reviewedMark).toBeUndefined();
+});
+
+// Usefulness: requirement #2722 null report: a cancel during the marker write leaves no usable baseline.
+test.each([
+  ["a written marker", undefined],
+  [
+    "a failed marker write",
+    async () => {
+      throw new Error("denied");
+    },
+  ],
+])("a cancel at %s keeps the mark of the null report", async (_name, marker) => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  const signal = cancelAtWrite(marker);
+  errorLines();
+  reviewer.next = () => "no record";
+
+  await expect(reviewer.turn({ signal })).rejects.toMatchObject(canceled);
+
+  expect(reviewer.role.reviewedMark).toEqual({ sessionId: "sess-1", nullReport: true });
+  expect(await listedAfter(reviewer)).toContain(PRESENT);
+  expect(await listedAfter(reviewer)).toContain(PRESENT);
 });
 
 // Usefulness: requirement #2722 incomplete review: a canceled report-only turn leaves the null-report mark in place.
@@ -521,7 +544,8 @@ test("a null report turn and the turn after it record no baseline", async () => 
   await reviewer.turn();
   reviewer.next = () => "no record";
   expect((await reviewer.turn()).result.report).toBeNull();
-  expect(held()).toBe(false);
+  // The record holds the marker in the place of the baseline.
+  expect(await readFile(record(), "utf8")).not.toContain("a.txt");
 
   expect(await listedAfter(reviewer)).toContain(PRESENT);
   expect(held()).toBe(false);
@@ -545,11 +569,11 @@ test("a failed record delete or write warns once and keeps the turn", async () =
     lines.filter((line) => line.includes(`reviewed record ${action} failed`)).length;
   expect([failed("delete"), failed("write")]).toEqual([1, 1]);
 
-  // A turn that records nothing asks for the delete two times, and still warns once.
+  // A null report asks for the delete and the marker write, and warns once for each.
   lines.length = 0;
   reviewer.next = () => "no record";
   await reviewer.turn();
-  expect([failed("delete"), failed("write")]).toEqual([1, 0]);
+  expect([failed("delete"), failed("write")]).toEqual([1, 1]);
 });
 
 // Usefulness: requirement #2722 record location: a record directory inside the work tree takes no record, so no turn reads as a mutation.

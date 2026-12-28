@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
-import { afterEach, expect, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, vi } from "vite-plus/test";
 import { main } from "../src/cli.mjs";
 import { reviewedRecordPath, writeReviewedRecord } from "../src/lib/session-record.mjs";
 import { createBarrierTest } from "./barrier-helpers.mjs";
@@ -41,27 +41,24 @@ const FINISH = JSON.stringify({
 });
 
 const PRESENT = "Read again from disk each file that you assess.";
-// A repository with a `link` that runs one headless chain link, and the prompts of its reviewer turns.
-async function chain() {
+
+const quiet = () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const repo = await createTempRepo();
-  const out = await mkdtemp(join(tmpdir(), "reviewed-chain-"));
-  dirs.push(repo, out);
-  await writeFile(join(repo, "a.txt"), "1");
-  await writeFile(join(repo, "b.txt"), "1");
-  await execa("git", ["add", "-A"], { cwd: repo });
-  await execa("git", ["commit", "-qm", "files"], { cwd: repo });
+};
+
+// A `link` that runs one headless chain link in `repo`, and the prompts of its reviewer turns.
+function linksOn(repo, out) {
   const prompts = [];
   // Whether the transcript of the link existed during its reviewer turn.
   const written = [];
-  // Each link runs one reviewer turn, then finishes. A null name runs with no transcript.
-  const link = async (name, from, exit = 0) => {
-    const replies = [REVIEW, FINISH];
-    const adapter = (reply) => ({
+  // Each link runs its reviewer turns, then finishes. A null name runs with no transcript.
+  const link = async (name, from, { exit = 0, turns = 1, reply = () => ACCEPT } = {}) => {
+    const replies = [...Array(turns).fill(REVIEW), FINISH];
+    const adapter = (run) => ({
       async run(state, prompt) {
         state.sessionId ??= "session";
-        return reply(prompt);
+        return run(prompt);
       },
     });
     const transcript = name === null ? null : join(out, `${name}.json`);
@@ -88,58 +85,121 @@ async function chain() {
         agy: adapter(async (prompt) => {
           prompts.push(prompt);
           written.push(transcript !== null && existsSync(transcript));
-          return ACCEPT;
+          return reply(transcript);
         }),
       },
     );
     expect(process.exitCode).toBe(exit);
     return transcript;
   };
-  return { repo, link, prompts, written };
+  return { link, prompts, written };
 }
 
-// Usefulness: acceptance #2722: the list survives a chain of --continue-from links, and only the latest link lists from the record.
-test("a chain of continuations lists only what changed, and an older transcript gets no list", async () => {
-  const { repo, link, prompts, written } = await chain();
-  const first = await link("first");
+const outDir = () => mkdtemp(join(tmpdir(), "reviewed-chain-"));
+const writeTree = (repo, text) =>
+  Promise.all(["a.txt", "b.txt"].map((path) => writeFile(join(repo, path), text)));
+const recordPath = () => reviewedRecordPath("agy", "session");
+
+// The repository and the first link that each test continues from. Its transcript stays as it is.
+const base = {};
+
+beforeAll(async () => {
+  quiet();
+  base.repo = await createTempRepo();
+  base.out = await outDir();
+  await writeTree(base.repo, "1");
+  await execa("git", ["add", "-A"], { cwd: base.repo });
+  await execa("git", ["commit", "-qm", "files"], { cwd: base.repo });
+  const { link, written } = linksOn(base.repo, base.out);
+  base.first = await link("first");
+  base.written = [...written];
+  base.record = await readFile(recordPath());
+  process.exitCode = exitCode;
+  vi.restoreAllMocks();
+});
+
+afterAll(() => Promise.all([base.repo, base.out].map((dir) => removePath(dir))));
+
+// The state after the first link: the tree and the reviewed record are as that link left them.
+async function chain() {
+  quiet();
+  await writeTree(base.repo, "1");
+  await writeFile(recordPath(), base.record);
+  const out = await outDir();
+  dirs.push(out);
+  return { repo: base.repo, first: base.first, ...linksOn(base.repo, out) };
+}
+
+// Usefulness: acceptance #2722: the list survives a chain of --continue-from links.
+test("a chain of continuations lists only what changed", async () => {
+  const { repo, first, link, prompts, written } = await chain();
   await writeFile(join(repo, "a.txt"), "2");
   const second = await link("second", first);
   expect(prompts.at(-1)).toContain('Files changed since your last review:\n- "a.txt"\n\n');
   await writeFile(join(repo, "b.txt"), "2");
   await link("third", second);
   expect(prompts.at(-1)).toContain('Files changed since your last review:\n- "b.txt"\n\n');
-  // The session passed the state of the first link.
-  await link("older", first);
-  expect(prompts.at(-1)).toContain(PRESENT);
   // No link writes its transcript before the reviewer turn.
-  expect(written).not.toContain(true);
+  expect([...base.written, ...written]).not.toContain(true);
+});
+
+// Usefulness: acceptance #2722: only the latest link lists from the record.
+test("a continuation from a transcript that the session passed gets no list", async () => {
+  const { repo, first, link, prompts, written } = await chain();
+  await writeFile(join(repo, "a.txt"), "2");
+  await link("second", first);
+
+  await link("older", first);
+
+  expect(prompts.at(-1)).toContain(PRESENT);
+  expect([...base.written, ...written]).not.toContain(true);
 });
 
 // Usefulness: requirement #2722 continuations: a run with no transcript advances the session past the earlier transcript.
 test("a continuation from before a run with no transcript gets no list", async () => {
-  const { repo, link, prompts, written } = await chain();
-  const first = await link("first");
+  const { repo, first, link, prompts, written } = await chain();
   await writeFile(join(repo, "a.txt"), "2");
   await link(null, first);
   await link("after", first);
 
   expect(prompts.at(-1)).toContain(PRESENT);
-  expect(written).not.toContain(true);
+  expect([...base.written, ...written]).not.toContain(true);
+});
+
+// Usefulness: requirement #2722 null report: a link that the next one cannot continue from still leaves the marker.
+test.each([
+  ["a failed transcript save", "lost"],
+  ["a run with no transcript", null],
+])("after a null report and %s, the older transcript gives no list", async (_name, name) => {
+  const { repo, first, link, prompts } = await chain();
+  await writeFile(join(repo, "a.txt"), "2");
+  // A directory at the transcript path makes the save fail. A run with no transcript saves none.
+  await link(name, first, {
+    reply: async (transcript) => {
+      if (transcript) await mkdir(transcript);
+      return "no record";
+    },
+  });
+
+  // The report-only turn, then the turn after it.
+  await link("report-only", first, { turns: 2 });
+
+  expect(prompts.at(-2)).toContain(PRESENT);
+  expect(prompts.at(-1)).toContain(PRESENT);
 });
 
 // Usefulness: ADR 0416: a cancel at the record save of a continuation exits 130 and keeps no mark.
 test("a cancel at the record save of a continuation exits 130 with no record and no mark", async () => {
-  const { repo, link } = await chain();
-  const first = await link("first");
+  const { repo, first, link } = await chain();
   await writeFile(join(repo, "a.txt"), "2");
   vi.mocked(writeReviewedRecord).mockImplementationOnce(async (...args) => {
     await realRecords.writeReviewedRecord(...args);
     process.emit("SIGINT");
   });
 
-  const second = await link("second", first, 130);
+  const second = await link("second", first, { exit: 130 });
 
   const transcript = JSON.parse(await readFile(second, "utf8"));
   expect(transcript.roles.reviewer.reviewedMark).toBeUndefined();
-  expect(existsSync(reviewedRecordPath("agy", "session"))).toBe(false);
+  expect(existsSync(recordPath())).toBe(false);
 });

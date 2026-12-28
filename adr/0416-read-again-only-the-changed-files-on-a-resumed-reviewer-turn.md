@@ -25,26 +25,30 @@ The runtime can name the files that changed, because it reads the Git state arou
 ## Decision
 
 1. **Record a baseline after a completed reviewer turn with a report.** An empty list keeps the earlier one. The baseline holds the CLI kind, the session id, the work tree root, and the head. Each dirty path holds its work tree mode and blob id, its staged entry, and its byte hash. The baseline holds no file content.
-2. **Record only a reviewed state.** A turn that fails, times out, or is canceled removes the record. So does a detected compaction, a replaced conversation, a state that is not exact, or a null report. The turn after a null report records no baseline, because it can be a report-only turn. A completed turn with a valid report counts as a review of its state, on the present rule too.
+2. **Record only a reviewed state.** A turn that fails, times out, or is canceled removes the baseline. So does a detected compaction, a replaced conversation, a state that is not exact, or a null report. A completed turn with a valid report counts as a review of its state, on the present rule too.
 3. **Keep one record for each session.** The record sits in the session record directory of [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md), named by a digest of the CLI kind and session id. It must be a regular file of the user, at most 16 MiB, and no age prunes it. One guard runs before each read, removal, emptying, and write. A record inside the work tree gets none of them, and no symbolic link is read or written through. That tree is the root that the compare returned. Without one, it is the nearest directory with a `.git` entry from the real `--cwd` upward, else `--cwd`.
 4. **Bind the record to the last reviewer turn.** The role state and the transcript reviewer role hold `reviewedMark`, the record digest and the prompt byte sum. The digest refuses a record that a later turn replaced. The byte sum, which every reviewer turn raises ([ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md)), refuses a state that another version advanced. An older mark can match when the session last reviewed the same content, and the list is then correct.
-5. **Keep the record while the list is empty.** Such a turn writes and removes nothing, although a new session id gets its own record. Another turn removes the record before the CLI starts, and a completed turn writes a new one. A failed removal empties the file, and an empty record is malformed. A failed removal or write logs one warning and never fails the turn.
+5. **Keep the record while the list is empty.** Such a turn writes and removes nothing, although a new session id gets its own record. Another turn removes the baseline before the CLI starts, and a completed turn writes a new one. A failed removal empties the file, and an empty record is malformed. A failed removal or write logs one warning and never fails the turn.
 6. **Compare content.** The candidates are the paths dirty at the review, dirty now, or different between the two heads. A path is listed when its staged entry, its bytes, or its mode differs. The blob id decides where a byte hash is absent. A path is named deleted only when the disk holds no file there. A rename names both paths.
 7. **Compare the staged entry with no exception.** A stage, an unstage, and a commit of content that was not staged at the review each list the path. A commit of content that was staged at the review changes neither the entry nor the bytes, so it lists nothing. One more read of a file is safe, and a missed change is not.
 8. **Accept exact hashes only.** An object id has the length of the repository object format, and a byte hash has 64 characters. Any other value makes the whole baseline malformed. A turn reads the root once, and the compare starts at most three more Git processes, never one per file.
 9. **Keep the present rule when no list exists.** This covers an absent, unreadable, mismatched, or malformed record, and another session, CLI, or work tree. It also covers a failed Git read, more than 100 listed files, and a repository with no commit.
 10. **Replace the re-read text.** The resumed turn lists the files, or states that no file changed. The reviewer reads those files again, and each assessed file that its session no longer holds.
 11. **Replace a second test run.** A `--test-cmd` run does that only when it passed, changed no file, and saw no later change. Each dirty file mode must be equal before the command, after it, and at the review. No run is replaced while the required-check status has no readable source, because that rule orders a full suite or every check.
-12. **Keep the cancel contract of [ADR 0036](0036-bound-every-snapshot-path-read-and-end-the-evidence-snapshot-on-a-second-cancel.md).** The guard starts no Git process. Each added Git process takes the cancel signal of the turn, and none starts after a cancel. The record step runs before the last cancel check, and an already canceled turn records nothing. A cancel during that step removes the record and sets no mark.
+12. **Keep the cancel contract of [ADR 0036](0036-bound-every-snapshot-path-read-and-end-the-evidence-snapshot-on-a-second-cancel.md).** The guard starts no Git process. Each added Git process takes the cancel signal of the turn, and none starts after a cancel. The record step runs before the last cancel check, and an already canceled turn records nothing. A cancel during that step removes a baseline and its mark. It keeps a null-report marker and its mark, also after a turn that cleared them.
+13. **Keep the null-report fact in the record.** The turn after a null report can be a report-only turn, which reads no file. So a null-report turn writes an explicit marker in the record, in the place of the baseline. A replaced session marks its old and new id. A turn that finds the marker or the null-report mark uses the present rule and records no baseline. Only a completed turn of that session with a report clears both.
+
+    A later null report, a failure, a cancel, or a kill keeps the marker. A turn that finds only the mark writes the marker before the CLI starts. The marker needs no matching mark, so an older transcript finds it too. The mark stays in the role state and the transcript, because it covers a failed record write.
 
 ## Limits
 
-The list follows the changes that Git reports. A stale-list defect is a path that a list leaves out, although its content differs from what the session last held. That content is what Git shows: staged, unstaged, untracked, and mode. The rule covers completed, failed, canceled, and killed turns. These four cases are excluded:
+The list follows the changes that Git reports. A stale-list defect is a path that a list leaves out, although its content differs from what the session last held. That content is what Git shows: staged, unstaged, untracked, and mode. The rule covers completed, failed, canceled, and killed turns. These five cases are excluded:
 
 - A change that `git status` does not report. A clean filter or a sparse checkout can hide a change of a clean tracked file. Git shows no change.
 - A hard kill during a turn that also had an external edit that was later reverted. Only a write on each unchanged turn could detect it.
 - A run of an older version followed by a continuation from a transcript older than that run. Only a write on each unchanged turn could detect it.
 - A record that the file system lets the runtime neither remove nor empty. No store action is possible.
+- A null-report turn whose record write and state save both fail. No store action is possible.
 
 ## Consequences
 
@@ -64,6 +68,7 @@ The list follows the changes that Git reports. A stale-list defect is a path tha
 5. **Track the files that each turn read.** Not taken. The runtime does not see the reads of every CLI.
 6. **Let the reviewer compare the files itself.** Not taken. The reviewer cannot read the earlier state.
 7. **Keep an exception for a plain stage or commit.** Not taken. The runtime would need a note of each moved entry, and an older transcript or a killed turn would lack it.
+8. **Keep the null-report fact only in the role state and the transcript.** Not taken. A failed save loses it, and an older transcript never holds it.
 
 ## Authors
 

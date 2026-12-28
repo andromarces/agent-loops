@@ -34,6 +34,7 @@ vi.mock("../../src/lib/session-record.mjs", async (importOriginal) => {
   };
 });
 
+const realState = await vi.importActual("../../src/lib/runstate.mjs");
 const realRecords = await vi.importActual("../../src/lib/session-record.mjs");
 const test = createBarrierTest();
 
@@ -61,8 +62,9 @@ async function reviewedRun() {
     vi.mocked(writeState).mockClear();
     vi.mocked(writeReviewedRecord).mockClear();
     vi.mocked(removeReviewedRecord).mockClear();
-    await reviewerTurn(repo, agents, init);
+    const result = await reviewerTurn(repo, agents, init);
     return {
+      result,
       prompt: reviewer.recorded.at(-1).prompt,
       stateWrites: vi.mocked(writeState).mock.calls.length,
       recordWrites: vi.mocked(writeReviewedRecord).mock.calls.length,
@@ -126,6 +128,25 @@ test("the turn after a null report records nothing across dispatches", async () 
   const next = await turn();
   expect(next.prompt).toContain(PRESENT);
   expect(next.recordWrites).toBe(1);
+  expect((await turn()).prompt).toContain(NONE);
+});
+
+// Usefulness: requirement #2722 null report: a failed state save after it still gives no list from a baseline.
+test("a null report with a failed state save records no baseline in the next dispatch", async () => {
+  const { repo, turn } = await reviewedRun();
+  await writeFile(join(repo, "a.txt"), "2");
+  vi.mocked(writeState).mockImplementation((file, state) =>
+    state.roles.reviewer.reviewedMark?.nullReport
+      ? Promise.reject(new Error("denied"))
+      : realState.writeState(file, state),
+  );
+  expect((await turn("no record")).result.payload).toMatchObject({ error: "denied" });
+  vi.mocked(writeState).mockImplementation(realState.writeState);
+  // The next call only marks the run interrupted.
+  await turn();
+
+  expect((await turn(ACCEPT, ["--resume-interrupted"])).prompt).toContain(PRESENT);
+  expect((await turn()).prompt).toContain(PRESENT);
   expect((await turn()).prompt).toContain(NONE);
 });
 

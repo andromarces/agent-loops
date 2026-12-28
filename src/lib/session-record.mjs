@@ -204,8 +204,9 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
     : null;
 }
 
-// A reviewed record holds the baseline of one reviewer session (ADR 0416). It shares the directory
-// of the session records. A turn that records no baseline removes or empties it, and no age prunes it.
+// A reviewed record holds the baseline or the null-report marker of one reviewer session (ADR 0416).
+// It shares the directory of the session records. A turn that records neither removes or empties it,
+// and no age prunes it.
 const MAX_REVIEWED_BYTES = 16 * 1024 * 1024;
 
 /** The path of the reviewed record of one session. */
