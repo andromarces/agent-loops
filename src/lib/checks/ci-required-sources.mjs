@@ -396,9 +396,9 @@ export async function repoSlug(gh, cwd, failure = "failed") {
 // against the trimmed stderr of an exit 1 with no stdout.
 export const NO_REQUIRED_CHECKS = /^no required checks reported on the '.+' branch$/;
 
-// The `gh pr checks` exit code of a pending check, as `docs/orchestrator/reviewer-evidence.md` states
-// it for the reviewer read. Exit 1 covers a failing check, a read error, and a repository with no
-// required check, so the check list decides.
+// The `gh pr checks` exit code of a pending check, as `docs/reference/check-waits.md` states it.
+// Exit 1 covers a failing check, a read error, and a repository with no required check, so the
+// check list decides.
 export const EXIT_PENDING = 8;
 
 // The exact `gh pr checks` reply on a PR head that no check has reported on yet, as right after a

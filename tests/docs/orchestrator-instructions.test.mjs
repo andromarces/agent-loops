@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { execa } from "execa";
 import { readUserDocs } from "../fs-helpers.mjs";
 import { expect, test } from "vite-plus/test";
+import { parseBatchArgs } from "../../src/batch/args.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { initialPrompt, resultPrompt } from "../../src/prompts/orchestrator.mjs";
 import {
@@ -845,12 +846,26 @@ test("the parent surfaces state the action for a wait with no required check", a
   for (const text of [prompt, instructions]) {
     expectRule(text, /noRequiredChecks/, /dispatch the reviewer/i, /never record/i);
   }
-  for (const text of [prompt, waitDoc, core]) {
+  for (const text of [prompt, waitDoc]) {
     expectRule(
       text,
       /never record the CI status as passed from the \x60?noRequiredChecks\x60? envelope/i,
     );
   }
+  expectRule(
+    waitDoc,
+    /An `--all` pass is never a required-check pass/i,
+    /CI status is never recorded as passed from it/i,
+    /either fallback path/i,
+  );
+  const listing = core.slice(core.indexOf("## Reference sections"));
+  const entry = listing
+    .split("\n- [")
+    .find((part) => part.includes("(orchestrator/waiting-for-checks.md)"))
+    .replace(/\s+/g, " ");
+  expectRule(entry, /noRequiredChecks/);
+  expectRule(entry, /noCheckSource/);
+  expectRule(entry, /wait-checks --all/);
 });
 
 // Usefulness: verifies both parent surfaces state when the parent runs the `--all` wait: after a
@@ -995,17 +1010,14 @@ test("the noCheckSource rule names the merged PR head read and its limit on ever
     reviewerKind: "claude",
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
-  const instructions = await readInstructions();
-  const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
+  const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
   expect(prompt).toContain(
     "The base head and one merged PR head are two commits. A provider that skipped both stays unseen.",
   );
-  for (const text of [prompt, instructions, waitDoc]) {
+  for (const text of [prompt, reference]) {
     expectRule(text, /merged PR/i, /latest/i);
   }
-  for (const text of [instructions, waitDoc]) {
-    expectRule(text, /base head and one merged PR head are two commits/i, /stays unseen/i);
-  }
+  expectRule(reference, /base head and one merged PR head are two commits/i, /stays unseen/i);
 });
 
 // Usefulness: verifies the interactive instructions state the three conditions of the
@@ -1013,11 +1025,12 @@ test("the noCheckSource rule names the merged PR head read and its limit on ever
 // (issue #1054). A reworded rule that drops the workflow-file, trigger, or external-provider
 // condition would let a skip start the reviewer before CI reports.
 test("the instructions state the conditions of a noCheckSource wait", async () => {
-  const instructions = await readInstructions();
-  expectRule(instructions, /no `--expect` name is set/);
-  expectRule(instructions, /changes no file under `\.github\/workflows\/`/);
+  const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
+  const role = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
+  expectRule(reference, /no `--expect` name is set/);
+  expectRule(reference, /changes no file under `\.github\/workflows\/`/);
   expectRule(
-    instructions,
+    reference,
     /`pull_request`/,
     /`pull_request_target`/,
     /`push`/,
@@ -1025,15 +1038,23 @@ test("the instructions state the conditions of a noCheckSource wait", async () =
     /`workflow_run`/,
     /`check_suite`/,
   );
-  expectRule(instructions, /reusable workflow/i, /caller/i);
-  expectRule(instructions, /no check run and no commit status from any source/i);
-  expectRule(instructions, /GitHub App or third-party CI/i, /no workflow file/i);
-  expectRule(instructions, /never read a workflow file/i, /yourself/i);
-  expectRule(instructions, /keeps the normal wait/i, /fails|cannot be parsed|not settled/i);
-  expectRule(instructions, /repository with a `pull_request` workflow keeps the wait/i);
-  expectRule(instructions, /limit/i, /base head and one merged PR head are two commits/i);
-  expectRule(instructions, /latest merged PR/i);
-  expectRule(instructions, /never comes from the required wait/i);
+  expectRule(reference, /reusable workflow/i, /caller/i);
+  expectRule(reference, /no check run and no commit status from any source/i);
+  expectRule(reference, /GitHub App or third-party CI/i, /no workflow file/i);
+  expectRule(reference, /limit/i, /base head and one merged PR head are two commits/i);
+  expectRule(reference, /latest merged PR/i);
+  expectRule(role, /never read a workflow file/i, /yourself/i);
+  expectRule(
+    role,
+    /keeps the normal wait/i,
+    /fails/i,
+    /cannot be parsed/i,
+    /incomplete/i,
+    /not settled/i,
+  );
+  expectRule(role, /envelope without the field/i, /keeps every rule above/i);
+  expectRule(role, /repository with a `pull_request` workflow keeps the wait/i);
+  expectRule(role, /never comes from the required wait/i);
 });
 
 /** The words of a text in order, so case, whitespace, Markdown marks, and punctuation never decide a match. */
@@ -1131,8 +1152,8 @@ test("the parent surfaces state the refusal of a no-checks-yet reply with no rea
     reviewerKind: "claude",
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
-  const instructions = await readInstructions();
-  for (const text of [prompt, instructions]) {
+  const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
+  for (const text of [prompt, reference]) {
     expectRule(text, /refuses? at once/i, /first poll/i, /unresolved-source/i);
     expectRule(text, /readable source/i, /keeps? the (?:required )?wait/i);
   }
@@ -1392,7 +1413,7 @@ const REFUSED_CWD_BLOCKS = {
     start: "## Work tree ownership",
     end: " ## Reference sections",
     text: [
-      '## Work tree ownership The parent creates the run\'s work tree and owns it, or uses a pre-existing work tree that the user passes as `--cwd`. Keep that work tree in place for the whole run, and never tell a worker to remove it. When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under `open` in the finish summary. `mainWorkTreeChangedInTurn` stays report-only: the runtime cannot attribute the edit to one run. Tell the worker to push only with a named refspec: `git push -u origin <branch>`, or `git push -u origin <pr branch>` for an existing PR branch. Never let the worker run a plain `git push`. Before the first dispatch, read `git -C "<work tree>" config push.default`. If it prints `matching`, state the named push in the task text. The per-work-tree `push.default` override is in [Work tree setup details](orchestrator/work-tree-setup.md). The parent installs the work tree\'s own dependencies, such as `node_modules`, for every turn, and no worker or reviewer does. After you create the work tree and before the first dispatch, run inside it the dependency setup that the repository documents for its tests. For a Node project, that is the lockfile install, for example `pnpm install --frozen-lockfile`. For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file. Never link or junction the `node_modules` of another checkout into the work tree. Never run an install in another checkout. The parent skips the dependency setup before the first dispatch only when the task changes no tracked file and no turn runs a test. A later worker envelope restores it when `workTree.head` differs from the base commit, when `workTree.clean` is false, or when the envelope has no `workTree` field. Run the dependency setup before the next reviewer dispatch. No condition is keyed on the worker CLI. When `--cwd` is a linked work tree, the init call copies ignored local files into it. Do not read, print, or quote any copied or existing file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in [Local files copied into the work tree](orchestrator/local-files-copy.md). For `source`, the source changed after the copy. Run `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy. For `copy` or `both`, report a breach under `open`. Remove the work tree only after the run is terminal. For concurrent runs in one repository, remove it only when the rule of [Several runs at once](#several-runs-at-once) allows it. Read the state file ([Recovery](#recovery-after-compaction-or-restart)): remove the work tree after it reads `halted`. Run the removal as a separate command after you read the result, and never chain it after `finish` or `abort` in one command. The parent removes only the work tree that it created for this run. A work tree that it did not create for this run stays. A linked work tree that a user passes as `--cwd` is an example. So does one that holds uncommitted or unpushed work that the run did not create. Keep that work tree until the work is committed or the user decides, and report it under `open` in the finish summary. The local files that init copied into a kept work tree stay until the work tree is removed. Remove the work tree as [Removing a work tree](orchestrator/work-tree-removal.md) states. Never delete it with a recursive delete that follows junctions. A refused `--cwd` is not the parent\'s to repair. End the run, name the path and the refusal in the reason, and leave the work tree to a maintainer. The maintainer decides whether to recreate the work tree and start a new run. Abort only when a non-terminal run exists at the refused `--cwd`. With no run state there, from a refused init or a path that was never this run\'s, report the refusal and do not abort. A run that is already terminal needs no abort. One rule covers every refused `--cwd`. A path that no longer exists and a path that is not inside a Git work tree both report `--cwd must be inside a Git work tree: <path>`. So does an existing work tree path whose Git metadata is lost. The reason names that path and that message. ```bash agent-loop role abort --cwd "<work tree>" \\ --reason "<work tree>: --cwd must be inside a Git work tree" ```',
+      '## Work tree ownership The parent creates the run\'s work tree and owns it, or uses a pre-existing work tree that the user passes as `--cwd`. Keep that work tree in place for the whole run, and never tell a worker to remove it. When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under `open` in the finish summary. Tell the worker to push only with a named refspec: `git push -u origin <branch>`, or `git push -u origin <pr branch>` for an existing PR branch. Never let the worker run a plain `git push`. Before the first dispatch, read `git -C "<work tree>" config push.default`. If it prints `matching`, state the named push in the task text. The per-work-tree `push.default` override is in [Work tree setup details](orchestrator/work-tree-setup.md). The parent installs the work tree\'s own dependencies, such as `node_modules`, for every turn, and no worker or reviewer does. After you create the work tree and before the first dispatch, run inside it the dependency setup that the repository documents for its tests. For a Node project, that is the lockfile install, for example `pnpm install --frozen-lockfile`. For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file. Never link or junction the `node_modules` of another checkout into the work tree. Never run an install in another checkout. The parent skips the dependency setup before the first dispatch only when the task changes no tracked file and no turn runs a test. A later worker envelope restores it when `workTree.head` differs from the base commit, when `workTree.clean` is false, or when the envelope has no `workTree` field. Run the dependency setup before the next reviewer dispatch. No condition is keyed on the worker CLI. When `--cwd` is a linked work tree, the init call copies ignored local files into it. Do not read, print, or quote any copied or existing file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in [Local files copied into the work tree](orchestrator/local-files-copy.md). For `source`, the source changed after the copy. Run `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy. For `copy` or `both`, report a breach under `open`. Remove the work tree only after the run is terminal. For concurrent runs in one repository, remove it only when the rule of [Several runs at once](#several-runs-at-once) allows it. Read the state file ([Recovery](#recovery-after-compaction-or-restart)): remove the work tree after it reads `halted`. Run the removal as a separate command after you read the result, and never chain it after `finish` or `abort` in one command. The parent removes only the work tree that it created for this run. A work tree that it did not create for this run stays. A linked work tree that a user passes as `--cwd` is an example. So does one that holds uncommitted or unpushed work that the run did not create. Keep that work tree until the work is committed or the user decides, and report it under `open` in the finish summary. The local files that init copied into a kept work tree stay until the work tree is removed. Remove the work tree as [Removing a work tree](orchestrator/work-tree-removal.md) states. Never delete it with a recursive delete that follows junctions. A refused `--cwd` is not the parent\'s to repair. End the run, name the path and the refusal in the reason, and leave the work tree to a maintainer. The maintainer decides whether to recreate the work tree and start a new run. Abort only when a non-terminal run exists at the refused `--cwd`. With no run state there, from a refused init or a path that was never this run\'s, report the refusal and do not abort. A run that is already terminal needs no abort. One rule covers every refused `--cwd`. A path that no longer exists and a path that is not inside a Git work tree both report `--cwd must be inside a Git work tree: <path>`. So does an existing work tree path whose Git metadata is lost. The reason names that path and that message. ```bash agent-loop role abort --cwd "<work tree>" \\ --reason "<work tree>: --cwd must be inside a Git work tree" ```',
     ].join(" "),
   },
 };
@@ -1617,6 +1638,7 @@ test("out-of-tree rule bounds a remote command and proves ownership after a kill
     ["out-of-tree-change.md", lead],
   ]) {
     for (const condition of conditions) expect(text, name).toContain(condition);
+    expect(text, name).toContain("A commit, push, or pull request edit does not count.");
   }
   const remote = outOfTree.split("## Remote host")[1].split(" ## ")[0];
   const rules = [
@@ -1960,9 +1982,15 @@ test("the supplied-status rule states the same conditions in both surfaces", asy
   expect(instructions.indexOf("supplies it to every reviewer prompt")).toBeLessThan(
     instructions.indexOf("keeps its own read as the fallback"),
   );
-  // The commit binding is stated once, so the two surfaces cannot drift into two
-  // versions of the same statement (issue #349).
-  const bound = instructions.match(/check runs and commit statuses by SHA, every page of each/g);
+  // The commit binding is stated once across the interactive instructions and the role reference
+  // (issue #349).
+  const roleReference = (await readFile(join(docsRoot, "docs/reference/role.md"), "utf8")).replace(
+    /\s+/g,
+    " ",
+  );
+  const bound = `${instructions}\n${roleReference}`.match(
+    /check runs and commit statuses by SHA, every page of each/g,
+  );
   expect(bound).toHaveLength(1);
 });
 
@@ -2142,6 +2170,161 @@ test("orchestrator instructions state the no-shell worker rule beside the flag",
 test("the core instructions stay within one read of the read tool", async () => {
   const { size } = await stat(instructionsPath);
   expect(size).toBeLessThanOrEqual(40_000);
+});
+
+// Path conditions for a plain run: work-first, a single run with no pull request and no linked
+// work tree, and no read trigger of the core holds other than those of the listed files.
+// An envelope can hold inheritedTmpdirEntries or hookOutsideSlot, because neither triggers a read.
+const PLAIN_RUN_INSTRUCTION_FILES = [
+  "docs/orchestrator-instructions.md",
+  "docs/orchestrator/starting-a-run.md",
+  "docs/orchestrator/loop-policy.md",
+  "docs/orchestrator/reviewer-evidence.md",
+  "docs/orchestrator/finish-output.md",
+  "docs/orchestrator/parent-session-guard.md",
+  "docs/orchestrator/work-tree-removal.md",
+];
+
+// Path conditions for a pull request run: the plain run with a linked work tree, --pr at init,
+// and --require-ci at finish. Again no other read trigger holds.
+const PR_RUN_INSTRUCTION_FILES = [
+  ...PLAIN_RUN_INSTRUCTION_FILES,
+  "docs/orchestrator/waiting-for-checks.md",
+  "docs/orchestrator/pr-declaration.md",
+  "docs/orchestrator/finish-gates.md",
+  "docs/orchestrator/work-tree-setup.md",
+  "docs/orchestrator/local-files-copy.md",
+];
+
+const instructionFileBytes = async (paths) => {
+  let total = 0;
+  for (const path of paths) total += (await stat(join(repoRoot, path))).size;
+  return total;
+};
+
+// Usefulness: verifies both multi-file instruction budgets against their acceptance limits.
+test("the plain and pull request runs stay within their instruction byte budgets", async () => {
+  const plain = await instructionFileBytes(PLAIN_RUN_INSTRUCTION_FILES);
+  const pr = await instructionFileBytes(PR_RUN_INSTRUCTION_FILES);
+  expect(plain, `plain run bytes: ${plain}`).toBeLessThanOrEqual(55_000);
+  expect(pr, `pull request run bytes: ${pr}`).toBeLessThanOrEqual(95_000);
+});
+
+// Usefulness: verifies the wait instructions link one indexed runtime reference file.
+test("the waiting instructions link their indexed runtime reference", async () => {
+  const wait = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
+  expect(wait.split("reference/check-waits.md")).toHaveLength(2);
+  const index = await readFile(join(docsRoot, "docs/reference.md"), "utf8");
+  expect(index).toContain("](reference/check-waits.md)");
+  const ref = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
+  expect(ref.length).toBeGreaterThan(0);
+});
+
+// Usefulness: verifies the core advisory trigger drops two fields and names the moved fields.
+test("the runtime advisory trigger names only the fields that need the reference file", async () => {
+  const core = await readFile(instructionsPath, "utf8");
+  const listing = core.slice(core.indexOf("## Reference sections"));
+  const entry = listing
+    .split("\n- [")
+    .find((part) => part.includes("(orchestrator/runtime-advisory-fields.md)"))
+    .replace(/\s+/g, " ");
+  for (const field of [
+    "sharedGitChanged",
+    "mainWorkTreeChanged",
+    "mainWorkTreeChangedInTurn",
+    "mainWorkTreeFastForward",
+    "lockfileChanged",
+    "packageStoreEntries",
+  ]) {
+    expect(entry, field).toContain(`\`${field}\``);
+  }
+  expect(entry).not.toContain("inheritedTmpdirEntries");
+  expect(entry).not.toContain("hookOutsideSlot");
+  expectRule(entry, /sharedGitChanged/, /lockfileChanged/, /before the next dispatch/i);
+});
+
+// Usefulness: verifies the core alone keeps the delete actions when its advisory trigger drops the file.
+test("the core keeps the inherited temporary directory delete actions", async () => {
+  const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  expectRule(
+    core,
+    /never deletes an entry/i,
+    /inheritedTmpdirEntries/,
+    /leaves removal to the user/i,
+  );
+  expectRule(core, /reviewer `?Notes`? line/i, /never makes an entry safe to delete/i);
+});
+
+// Usefulness: verifies the core alone states the main work tree stop after moving the detail.
+test("the core keeps the main work tree stop line", async () => {
+  const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  expectRule(core, /mainWorkTreeChanged/, /stop the run/i, /user/i);
+});
+
+// Usefulness: verifies the core states the budget rule and run-history keeps only narrow triggers.
+test("the core states the step budget rule and run-history keeps narrow triggers", async () => {
+  const core = await readFile(instructionsPath, "utf8");
+  expectRule(
+    core.replace(/\s+/g, " "),
+    /report the step budget/i,
+    /stepsUsed/,
+    /maxSteps/,
+    /never from your own count/i,
+  );
+  const listing = core.slice(core.indexOf("## Reference sections"));
+  const entry = listing
+    .split("\n- [")
+    .find((part) => part.includes("(orchestrator/run-history.md)"))
+    .replace(/\s+/g, " ");
+  expect(entry).not.toContain("stepsUsed");
+  expectRule(entry, /compaction/i, /restart/i, /out of range/i);
+});
+
+// Usefulness: verifies the batch start example parses with safe defaults and correct placeholders.
+test("the batch runs example is accepted by the batch parser", async () => {
+  const text = await readFile(join(referenceSectionsDir, "batch-runs.md"), "utf8");
+  const match = text.match(/```bash\n(agent-loop batch start[\s\S]*?)\n```/);
+  expect(match, "batch-runs.md has no batch start example").not.toBeNull();
+  const command = match[1]
+    .split("\n")
+    .map((line) => line.replace(/\\$/, "").trim())
+    .join(" ");
+  expect(command.replace(/"[^"]*"|'[^']*'/g, ""), "unquoted shell redirect").not.toMatch(/[<>]/);
+  const argv = command
+    .match(/"[^"]*"|\S+/g)
+    .slice(3)
+    .map((token) => (token.startsWith('"') ? token.slice(1, -1) : token));
+  const options = parseBatchArgs(argv);
+  expect(options.repo).toBeTruthy();
+  expect(options.issues.length).toBeGreaterThan(0);
+  expect(options.loops).toBeGreaterThan(0);
+  expect(options.maxSteps).toBeGreaterThan(0);
+  expect(options.orchestrator).toBeTruthy();
+  expect(options.worker).toBeTruthy();
+  expect(options.reviewer).toBeTruthy();
+  expect(options.setupCmd).toBeTruthy();
+  expect(options.testCmd).toBeTruthy();
+  expect(options.taskTemplate).toContain("{issue}");
+  expect(options.taskTemplate).toContain("{repoSlug}");
+  expect(options.taskTemplate).toContain("{repo}");
+  expect(options.reviewerSandbox).toBeNull();
+  expect(options.noCopyLocalFiles).toBe(false);
+  expect(options.fallbackReviewer).toBeNull();
+  expect(options.fallbackWorkerModel).toBeNull();
+  for (const flag of ["--reviewer-sandbox", "--no-copy-local-files", "--fallback-reviewer"]) {
+    expect(command).not.toContain(flag);
+  }
+  for (const flag of [
+    "--items-file",
+    "--from-audit",
+    "--trial-merge",
+    "--reviewer-sandbox",
+    "--no-copy-local-files",
+    "--fallback-reviewer",
+    "--fallback-worker-model",
+  ]) {
+    expect(text).toContain(flag);
+  }
 });
 
 // Usefulness: verifies the core and detail name the outside-block field for both roles, the
@@ -2528,12 +2711,13 @@ function fiveWordRuns(sentence) {
 }
 
 /**
- * Reference-file sentences that the headless prompt also states and that sit in a reference file
- * only, so the core never held them. Each entry is a file name and the start of the
- * sentence. A sentence that a change moves out of the core never belongs here: add an entry only for
- * a sentence that was in a reference file before that change, and say why in this comment.
- * The last two entries qualify that way: both sentences were already in their reference files, and a
- * prompt split in the sentence-length change now states each whole, so the test needs the entries.
+ * Reference-file sentences that the headless prompt also states and that sat in a reference file
+ * before any move. Each entry is a file name and the start of the sentence. Add an entry only for
+ * a sentence that was in a reference file before the move, and say why it qualifies. The entries
+ * below qualify because the prompt states them and their core wording differed. The added
+ * entries are present in their reference files on origin/main; the list marker is removed before
+ * the comparison, so a sentence that starts a list item matches. A sentence that moves out of the
+ * core goes into MOVED_SHARED_SENTENCES with the field or case of its core trigger.
  */
 const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["reviewer-evidence.md", "The --require-ci finish gate re-reads GitHub"],
@@ -2546,6 +2730,391 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["waiting-for-checks.md", "The hold covers no workflow that runs only on push"],
   ["reviewer-evidence.md", "It reads the checks itself when the supplied status is unresolved"],
   ["waiting-for-checks.md", "The gate refuses a finish while a required check is pending"],
+  ["finish-output.md", "Name a durable path for a kept artifact"],
+  ["finish-output.md", "Never name a path under the directory"],
+  [
+    "runtime-advisory-fields.md",
+    "There are none on Windows, where a Git Bash /tmp resolves to the inherited directory",
+  ],
+  ["runtime-advisory-fields.md", "A turn that reports its own leftover makes it actionable"],
+  ["runtime-advisory-fields.md", "A reviewer Notes line never makes an entry safe to delete"],
+  [
+    "runtime-advisory-fields.md",
+    "Every reviewer or worker turn that read the directories before it started carries the field",
+  ],
+  ["out-of-tree-change.md", "An accept is the reviewer report on the out-of-tree state"],
+  ["out-of-tree-change.md", "The runtime mutation check does not see a write to that system"],
+  [
+    "out-of-tree-change.md",
+    "Name the out-of-tree system and its read-only limits in the reviewer prompt",
+  ],
+];
+
+/**
+ * Sentences moved out of the core that the headless prompt also states.
+ * Each entry is the reference file, its section heading, the sentence start, and the field or case of its core trigger.
+ */
+const MOVED_SHARED_SENTENCES = [
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A failed or canceled worker turn carries the field too",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A core.worktree change in the linked work tree's own file",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "It does not prove the turn made the change",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "The absent field then does not prove that no change happened",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChangedInTurn",
+    "A failed or canceled worker turn carries the field too",
+    "mainWorkTreeChangedInTurn",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "The dependency setup is the one that the repository",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "A changed dependency file that no test setup reads",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "Never install outside the work tree",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "A failed worker turn carries the field too",
+    "lockfileChanged",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "It holds while a github-actions check suite on the head is not completed",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "It also holds while the head has no github-actions suite",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "A dependent job of that workflow then needs no --expect",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "The text names no pull_request trigger, or a paths list matches no PR file",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "A paths-ignore list can match every PR file",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "A branches-ignore list can name the base branch",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "A trigger or filter form that the command cannot settle holds the pass",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "So does a workflow file that the PR changes",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "So does a read that fails or cannot be parsed",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "The suite read is pinned to the head SHA, like the check-run and status reads",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "Only a github-actions suite holds the pass, so a suite of another app never holds it",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "That workflow never holds the pass, whatever its branches or paths filters say",
+    "wait-checks --all",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A worker envelope carries mainWorkTreeChanged only when the turn changed the main work tree of a linked run",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChangedInTurn",
+    "An edit that the turn restores before it ends appears as mainWorkTreeChangedInTurn",
+    "mainWorkTreeChangedInTurn",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "For a fast-forward to the remote default branch, report mainWorkTreeFastForward under open in the finish summary with no stop",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "A turn that changed none carries no field",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A turn that changed none carries no field",
+    "sharedGitChanged",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Commands",
+    "The wait does not pass until each named check has a check run on head",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Repeat and stop",
+    "Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait",
+    "--require-ci",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Repeat and stop",
+    "The target head is the latest worker result head, or the reviewed head before any worker turn",
+    "--require-ci",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Repeat and stop",
+    "When the timeout holds with no pending check entry, name the timed-out wait in notDone",
+    "--require-ci",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Report it in the finish summary under open.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "It names every other local (shared) config key that the turn added, changed, or removed, including user.*, commit.gpgsign, gpg.*, and includeIf.*.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Two keys that differ only in that userinfo stay two entries with the same redacted name.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A watched key in the main work tree's worktree config names only that key.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "The field reports a change observed between the two reads.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A sharedGitChanged entry for core.bare, core.worktree, or an identity or signing key needs action before the next dispatch.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Dispatch a worker to read that key in the shared config and report its current state.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "From that report, name the turn whose report says it changed it and ask the user whether to restore it.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Dispatch a worker to restore the key only after the user approves.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Concurrent runs whose turns overlap the change all name it, so compare their overlapping turns before you name the run that made the change.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "The mainWorkTreeChanged field names dirty, untracked, unignored, and committed paths relative to that work tree, at most 20, and never content.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A failed or canceled worker turn carries mainWorkTreeChanged too, and a turn that changed none carries no field.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "An absent path does not prove that no in-window edit happened.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A file created and removed before an in-window read sees it stays unseen.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "The mainWorkTreeChanged field reports a change observed between two reads, and the user or another process can cause it.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChangedInTurn",
+    "Report it under open in the finish summary.",
+    "mainWorkTreeChangedInTurn",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The mainWorkTreeFastForward field names the old and new head SHAs, and never content.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The range covers every commit and each merge against its first parent.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "An unavailable hash is comparable only for an accounted-for deletion.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "A dirty submodule and any other entry with no content hash keep mainWorkTreeChanged and name that path.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The field also requires the same checked-out branch and an ancestor old head.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The new head must equal the remote-tracking ref of the default branch read after the turn.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "A failed or timed-out range read keeps the endpoint path report and reports no fast-forward.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The user, a git pull, or another process can cause the fast-forward, and the report does not prove who moved the head.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "A detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the field.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "The field names the lockfiles by path only, and a non-Node dependency file by its root-relative path.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "A dependency file whose read fails before or after the turn counts as changed.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "When the runtime cannot read the work tree root, the field names every lockfile.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "When the field appears, run only the dependency setup, such as the Node lockfile install, before the next reviewer dispatch.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "For a non-Node file, run only the setup that its toolchain documents for those tests in the work tree before the next reviewer dispatch.",
+    "lockfileChanged",
+  ],
 ];
 
 // Usefulness: verifies a sentence that the headless prompt shares with the instructions stays in the
@@ -2579,23 +3148,63 @@ test("a sentence that the headless prompt shares with the instructions is in the
     for (const sentence of flatSentences(rendered)) promptSentences.add(sentence);
     for (const run of fiveWordRuns(flatSentences(rendered).join(" "))) promptRuns.add(run);
   }
-  const coreSentences = new Set(flatSentences(await readFile(instructionsPath, "utf8")));
+  const core = await readFile(instructionsPath, "utf8");
+  const coreSentences = new Set(flatSentences(core));
   const misplaced = [];
   const matched = new Set();
+  const movedMatched = new Set();
+  const sectionsOf = (text) => {
+    const sections = [];
+    let heading = null;
+    let lines = [];
+    const flush = () => {
+      if (heading !== null) sections.push({ heading, body: lines.join("\n") });
+    };
+    for (const line of text.split(/\r?\n/)) {
+      const title = /^#\s+(.+)$/.exec(line);
+      if (title) {
+        flush();
+        heading = title[1].replace(/`/g, "").trim();
+        lines = [];
+        continue;
+      }
+      const match = /^##\s+(.+)$/.exec(line);
+      if (match) {
+        flush();
+        heading = match[1].replace(/`/g, "").trim();
+        lines = [];
+      } else if (heading !== null) {
+        lines.push(line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, ""));
+      }
+    }
+    flush();
+    return sections;
+  };
   for (const name of await referenceSectionNames()) {
     const text = await readFile(join(referenceSectionsDir, name), "utf8");
-    for (const sentence of flatSentences(text)) {
-      if (coreSentences.has(sentence)) continue;
-      const runs = fiveWordRuns(sentence);
-      const shared =
-        promptSentences.has(sentence) ||
-        (runs.length >= 3 && runs.filter((run) => promptRuns.has(run)).length / runs.length >= 0.9);
-      if (!shared) continue;
-      const allowed = SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.findIndex(
-        ([file, start]) => file === name && sentence.startsWith(start),
-      );
-      if (allowed >= 0) matched.add(allowed);
-      else misplaced.push(`${name}: ${sentence}`);
+    for (const section of sectionsOf(text)) {
+      for (const sentence of flatSentences(section.body)) {
+        if (coreSentences.has(sentence)) continue;
+        const runs = fiveWordRuns(sentence);
+        const shared =
+          promptSentences.has(sentence) ||
+          (runs.length >= 3 &&
+            runs.filter((run) => promptRuns.has(run)).length / runs.length >= 0.9);
+        if (!shared) continue;
+        const allowed = SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.findIndex(
+          ([file, start]) => file === name && sentence.startsWith(start),
+        );
+        if (allowed >= 0) {
+          matched.add(allowed);
+          continue;
+        }
+        const moved = MOVED_SHARED_SENTENCES.findIndex(
+          ([file, heading, start]) =>
+            file === name && heading === section.heading && sentence.startsWith(start),
+        );
+        if (moved >= 0) movedMatched.add(moved);
+        else misplaced.push(`${name} [${section.heading}]: ${sentence}`);
+      }
     }
   }
   expect(misplaced, "shared sentences that only a reference file holds").toEqual([]);
@@ -2603,6 +3212,17 @@ test("a sentence that the headless prompt shares with the instructions is in the
     SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.filter((_, index) => !matched.has(index)),
     "allowlist entries that match no reference sentence",
   ).toEqual([]);
+  expect(
+    MOVED_SHARED_SENTENCES.filter((_, index) => !movedMatched.has(index)),
+    "moved sentence entries that match no reference sentence in their section",
+  ).toEqual([]);
+  const listing = core.slice(core.indexOf("## Reference sections"));
+  for (const [file, heading, , field] of MOVED_SHARED_SENTENCES) {
+    const entry = listing.split("\n- [").find((part) => part.includes(`(orchestrator/${file})`));
+    expect(entry, `${file} has no Reference sections entry`).toBeDefined();
+    expect(entry, `${file} trigger does not name ${field}`).toContain(field);
+    expect(heading.length, `${file} entry needs a section heading`).toBeGreaterThan(0);
+  }
 });
 
 // Usefulness: verifies the headless prompt states the macOS user temp root and failed-read warning.

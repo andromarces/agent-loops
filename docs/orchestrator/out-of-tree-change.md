@@ -1,6 +1,6 @@
 # A change outside the work tree
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before init when the task changes state outside the work tree or uses a remote host. Read it after a turn of a remote-host task that timed out or was canceled. Read it before you write a reviewer prompt for a task that changes state outside the work tree.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before init when the task changes state outside the work tree or uses a remote host. Read it after a turn of a remote-host task that timed out or was canceled. Read it before you write a reviewer prompt for a task that changes state outside the work tree. A commit, push, or pull request edit does not count.
 
 An example is a service configuration that a worker applies on a remote host over SSH, with no repository diff.
 

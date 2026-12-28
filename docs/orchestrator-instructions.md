@@ -66,31 +66,6 @@ For a file of a private repository, tell the child to read it with local Git (`g
 
 Read the JSON envelope on stdout (one JSON line, with no indent), and select the
 last line that starts with `{`, parsing only that line. Never search for a multi-line block.
-Example reviewer envelope:
-
-```json
-{
-  "role": "reviewer",
-  "status": "ok",
-  "stepsUsed": 3,
-  "maxSteps": 40,
-  "report": {
-    "conclusion": "...",
-    "why": "...",
-    "blockers": "...",
-    "checks": "...",
-    "notes": "...",
-    "deferred": "..."
-  },
-  "verdict": "accept",
-  "reviewed": {
-    "head": "...",
-    "clean": true,
-    "exact": true,
-    "digest": "..."
-  }
-}
-```
 
 - A reviewer record holds `verdict` as a key, `accept` or `reject`. A missing or unreadable
   record, or a missing verdict, yields no accept and counts as not accepted. Process success
@@ -158,83 +133,9 @@ Apply these parent rules:
     where `repo` is `host/owner/repo`. Compare `head` with `workTree.head` before you rely on
     the PR head, then read its number there for `declare-pr`, `wait-checks --pr`, and
     `finish --compare-head`. A failed worker turn carries `pr` too; a canceled worker turn carries none.
-- A worker envelope carries `sharedGitChanged` only when the turn changed shared Git state outside
-  the work tree. That state is `core.hooksPath`, a file in the common `hooks/`
-  directory, or a remote. The field
-  names the items, such as `core.hooksPath`, `hooks/pre-push`, and `remote.origin`, and never a
-  value or a URL. A change there affects the main work tree and every other linked work tree, and
-  `workTree` does not show it.
-  - Report it in the finish summary under `open`. A failed or canceled
-    worker turn carries the field too. A turn that changed none carries no field.
-  - It names every other local (shared) config key that the turn added, changed, or removed,
-    including `user.*`, `commit.gpgsign`, `gpg.*`, and `includeIf.*`.
-    It names a key only, never a value, and leaves out `branch.<name>.*`.
-    Two keys that differ only in that userinfo stay two entries with the same redacted name.
-  - The read covers the global config, the local (shared) scope, the run work tree's own worktree
-    scope, and the main work tree's worktree scope. A `core.worktree` change in the linked work
-    tree's own file reports a field without affecting the main work tree. A watched key in the
-    main work tree's worktree config names only that key.
-  - The field reports a change observed between the two reads. It does not prove the turn made the
-    change.
-  - A `sharedGitChanged` entry for `core.bare`, `core.worktree`, or an identity or signing key needs
-    action before the next dispatch.
-    - Dispatch a worker to read that key in the shared config and report its current state. From
-      that report, name the turn whose report says it changed it and ask the user whether to
-      restore it.
-    - Dispatch a worker to restore the key only after the user approves.
-    - Concurrent runs whose turns overlap the change all name it, so compare their overlapping
-      turns before you name the run that made the change.
-  - After the turn, a shared Git read that fails or passes its 10 second deadline reports no field. The absent
-    field then does not prove that no change happened. The runtime logs a warning for
-    such a read.
-- A worker envelope carries `mainWorkTreeChanged` only when the turn changed the main work tree of
-  a linked run. The `mainWorkTreeChanged` field names dirty, untracked, unignored, and committed
-  paths relative to that work tree, at most 20, and never content. A failed or canceled worker turn
-  carries `mainWorkTreeChanged` too, and a turn that changed none carries no field. A read of the
-  main work tree that fails or passes its 10 second deadline reports no `mainWorkTreeChanged`, so
-  the absent field then proves nothing. The `mainWorkTreeChanged` field reports a change observed
-  between two reads, and the user or another process can cause it.
-  - An edit that the turn restores before it ends appears as `mainWorkTreeChangedInTurn`, by path
-    only, at most 20, and never content. A failed or canceled worker turn carries the field too.
-    Report it under `open` in the finish summary. The user or another process can cause the change
-    too. A path that still differs at the end appears in `mainWorkTreeChanged` only.
-  - An absent path does not prove that no in-window edit happened.
-  - A file created and removed before an in-window read sees it stays unseen.
-  - A missed deadline reports no field and logs a warning.
-  - For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in
-    the finish summary with no stop. The `mainWorkTreeFastForward` field names the old and new head
-    SHAs, and never content.
-  - The field requires every dirty, untracked, or unignored entry before the turn to be present
-    after it. Each such entry must keep the same status, content hash, staged blob, and owner
-    execute mode. No such entry is a path touched by the fast-forward commit
-    range. The range covers every commit and
-    each merge against its first parent. An unavailable hash is comparable only for an
-    accounted-for deletion. A dirty submodule and any other entry with no content hash keep
-    `mainWorkTreeChanged` and name that path. The field also requires the same checked-out branch
-    and an ancestor old head. The new head must equal the remote-tracking ref of the default branch
-    read after the turn. A failed or timed-out range read keeps the endpoint path report and reports
-    no fast-forward.
-  - The user, a `git pull`, or another process can cause the fast-forward, and the report does not
-    prove who moved the head.
-  - A dirty or untracked entry that appears, disappears, or changes during the turn keeps the
-    full `mainWorkTreeChanged` report. An entry that is a path touched by the fast-forward commit
-    range keeps that full report. The range includes a change that a later commit reverts. It includes both sides of a local or
-    commit rename and each merge's change against its first parent. A detached head, a branch switch, a
-    reset to an older commit, and a non-fast-forward move keep the field.
 - The `localSourceChangedInTurn` field has these rules. The user or another process can cause
   the change too. Report it under `open`, and ask the user before refreshing the copy.
-- The `lockfileChanged` field has these rules. The field names the lockfiles by path only, and a
-  non-Node dependency file by its root-relative path. A dependency file whose read fails before or
-  after the turn counts as changed.
-  - When the runtime cannot read the work tree root, the field names every lockfile. That list can
-    include a lockfile that does not exist: reinstall anyway.
-  - When the field appears, run only the dependency setup, such as the Node lockfile install, before
-    the next reviewer dispatch. The dependency setup is the one that the repository documents for
-    the tests in the work tree.
-  - For a non-Node file, run only the setup that its toolchain documents for those tests in the
-    work tree before the next reviewer dispatch. A changed dependency file that no test setup reads
-    needs no action: record that judgment under `open`. Never install outside the work tree. A
-    failed worker turn carries the field too. A turn that changed none carries no field.
+- Stop the run on `mainWorkTreeChanged`, and leave the change to the user.
 - A reviewer or worker envelope carries `inheritedTmpdirEntries` for entries that appear directly in the inherited temporary directory, and such an entry is reported too.
 - A worker turn reads the literal roots independently of the inherited directory.
 - A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.
@@ -261,31 +162,17 @@ Apply these parent rules:
     `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning, which names the directory
     to delete by hand. The warning goes to the operator, and the parent adds no `open` item
     for it.
+  - The parent never deletes an entry that `inheritedTmpdirEntries` names: it leaves removal to the user. A reviewer `Notes` line never makes an entry safe to delete.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - A dispatch envelope carries `taskIssueChanged` when the body of the task issue differs from the last recorded body. Before the next decision on scope, and before the reviewer turn, read the live issue body again and compare it with the text that you last read. That read is a status read. The detail is in [Runtime advisory fields](orchestrator/runtime-advisory-fields.md).
+- Report the step budget from the `stepsUsed` and `maxSteps` fields of a dispatch or extend envelope, never from your own count.
 - Treat an accept without a non-empty checks value as not accepted. Only the reviewer
   checks value is a gate input, so a worker checks value is reported evidence and
   never an accept.
 - When the PR head cannot be resolved, do not finish as verified. Abort, or record the unresolved
   compare under notDone and open in the finish summary. A recorded compare also
   sets the marker described in [Finish output](orchestrator/finish-output.md). Always set that marker.
-
-## Check waits
-
-An `--all` pass has a second hold. It holds while a `github-actions` check suite on the head is not completed. It also holds while the head has no `github-actions` suite. A dependent job of that workflow then needs no `--expect`.
-
-One proof is enough to skip a workflow. The text names no `pull_request` trigger, or a `paths` list matches no PR file. A `paths-ignore` list can match every PR file, or a `branches` list can omit the base branch. A `branches-ignore` list can name the base branch.
-
-A `types` filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed.
-
-The suite read is pinned to the head SHA, like the check-run and status reads. Only a `github-actions` suite holds the pass, so a suite of another app never holds it. `--expect` stays needed for a check of a third-party app.
-
-The hold ignores a workflow that runs only on `push`. That workflow never holds the pass, whatever its `branches` or `paths` filters say. `--expect` stays needed for its check. These rules cover every `--all` wait.
-
-A wait that reaches the bound is not a pass, whatever its check list holds. Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. The target head is the latest worker result head, or the reviewed head before any worker turn.
-
-Never record the CI status as passed from the `noRequiredChecks` envelope. When the timeout holds with no pending check entry, name the timed-out wait in notDone.
 
 ## Work tree ownership
 
@@ -294,8 +181,7 @@ run, and never tell a worker to remove it.
 
 When a worker report says its edit landed in another checkout, stop the run,
 and leave that checkout to the user. Report the paths under `open` in the finish
-summary. `mainWorkTreeChangedInTurn` stays report-only: the runtime cannot
-attribute the edit to one run.
+summary.
 
 Tell the worker to push only with a named refspec: `git push -u origin <branch>`, or
 `git push -u origin <pr branch>` for an existing PR branch. Never let the worker
@@ -375,18 +261,19 @@ of this file.
 - [Loop policy](orchestrator/loop-policy.md): read it before naming a mode at init, or when a worker turn follows a review.
 - [Runtime advisory fields](orchestrator/runtime-advisory-fields.md): read it on an envelope
   with `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`,
-  `mainWorkTreeFastForward`, or `lockfileChanged`; with `inheritedTmpdirEntries` (both roles),
-  `packageStoreEntries` (reviewer), or `hookOutsideSlot` (worker); before you
-  prepare a new run as another waits for review; before any reviewer dispatch while another
-  run's dependency setup has not finished.
+  `mainWorkTreeFastForward`, `lockfileChanged`, or a reviewer envelope with `packageStoreEntries`.
+  Read it before the next dispatch when `sharedGitChanged` or `lockfileChanged` needs an action.
+  Read it before you prepare a new run as another waits for review. Read it before any reviewer
+  dispatch while another run's dependency setup has not finished.
 - [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md): read it before
-  a reviewer prompt, when a reviewer envelope has `prChecks` or `testRun`,
-  `--test-cmd` is set, or a reviewer could not run tests, or after a worker or
+  a reviewer prompt, when a reviewer envelope has `prChecks`, or after a worker or
   reviewer envelope with `shellDenied`, before the next dispatch.
+- [Test command evidence](orchestrator/test-command-evidence.md): read it when `--test-cmd` is
+  set, an envelope has `testRun`, or a reviewer could not run tests.
 - [A change outside the work tree](orchestrator/out-of-tree-change.md): read it before init when the
   task changes state outside the work tree or uses a remote host; after a turn of a
   remote-host task that timed out or was canceled; before you write a reviewer prompt for
-  a task that changes state outside the work tree.
+  a task that changes state outside the work tree. A commit, push, or pull request edit does not count.
 - [Codex reviewer sandbox mode](orchestrator/reviewer-sandbox.md): read it when the run uses a
   Codex reviewer, sets `--reviewer-sandbox`, or halts on a reviewer mutation.
 - [Waiting for required checks](orchestrator/waiting-for-checks.md): read it before a run ending
@@ -399,8 +286,7 @@ of this file.
   shape or `unresolvedCompare` marker; or on a refused `finish`.
 - [Finish gates](orchestrator/finish-gates.md): read it when a `finish` is refused, or before a run ends with `--require-accept` or `--require-ci`.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when rebuilding
-  after compaction or restart, when stored `maxSteps` or sandbox mode is out of range, or when a dispatch or extend
-  envelope has `stepsUsed` or `maxSteps`.
+  after compaction or restart, or when stored `maxSteps` or sandbox mode is out of range.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
   blocked, interrupted, or halted; a step limit stops it; a CLI refuses a role model;
   `declare-pr` runs; a dispatch envelope has `status: "error"`, `transient`,

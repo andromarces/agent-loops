@@ -1,6 +1,6 @@
 # Runtime advisory fields of a reviewer or worker envelope
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`. Read it too when an envelope carries any other runtime advisory field listed below.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when an envelope carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`, `mainWorkTreeFastForward`, `lockfileChanged`, or a reviewer envelope carries `packageStoreEntries`. Read it too when `taskIssueChanged` needs detail. Read it before you prepare a new run as another waits for review. Read it before any reviewer dispatch while another run's dependency setup has not finished.
 
 ## `taskIssueChanged`
 
@@ -15,20 +15,49 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## `sharedGitChanged`
 
-- The `sharedGitChanged` field also names the shared `core.bare`, `core.worktree`, and `extensions.*` config keys.
-- The userinfo of a URL in a key name becomes `<redacted>`.
-- Another process or another run on the host can cause a change.
+- A worker envelope carries `sharedGitChanged` only when the turn changed shared Git state outside the work tree. That state is `core.hooksPath`, a file in the common `hooks/` directory, or a remote. The field names the items, such as `core.hooksPath`, `hooks/pre-push`, and `remote.origin`, and never a value or a URL. A change there affects the main work tree and every other linked work tree, and `workTree` does not show it.
+- Report it in the finish summary under `open`. A failed or canceled worker turn carries the field too. A turn that changed none carries no field.
+- It names every other local (shared) config key that the turn added, changed, or removed, including `user.*`, `commit.gpgsign`, `gpg.*`, and `includeIf.*`. It names a key only, never a value, and leaves out `branch.<name>.*`. Two keys that differ only in that userinfo stay two entries with the same redacted name.
+- The `sharedGitChanged` field also names the shared `core.bare`, `core.worktree`, and `extensions.*` config keys. The userinfo of a URL in a key name becomes `<redacted>`.
+- The read covers the global config, the local (shared) scope, the run work tree's own worktree scope, and the main work tree's worktree scope. A `core.worktree` change in the linked work tree's own file reports a field without affecting the main work tree. A watched key in the main work tree's worktree config names only that key.
+- The field reports a change observed between the two reads. It does not prove the turn made the change. Another process or another run on the host can cause a change.
+- A `sharedGitChanged` entry for `core.bare`, `core.worktree`, or an identity or signing key needs action before the next dispatch.
+  - Dispatch a worker to read that key in the shared config and report its current state. From that report, name the turn whose report says it changed it and ask the user whether to restore it.
+  - Dispatch a worker to restore the key only after the user approves.
+  - Concurrent runs whose turns overlap the change all name it, so compare their overlapping turns before you name the run that made the change.
+- After the turn, a shared Git read that fails or passes its 10 second deadline reports no field. The absent field then does not prove that no change happened. The runtime logs a warning for such a read.
 
 ## `mainWorkTreeChanged`
 
-- For `mainWorkTreeChanged`, stop the run and leave the change to the user.
+- A worker envelope carries `mainWorkTreeChanged` only when the turn changed the main work tree of a linked run. The `mainWorkTreeChanged` field names dirty, untracked, unignored, and committed paths relative to that work tree, at most 20, and never content.
+- A failed or canceled worker turn carries `mainWorkTreeChanged` too, and a turn that changed none carries no field. A read of the main work tree that fails or passes its 10 second deadline reports no `mainWorkTreeChanged`, so the absent field then proves nothing.
+- An absent path does not prove that no in-window edit happened.
+- A file created and removed before an in-window read sees it stays unseen.
+- A missed deadline reports no field and logs a warning.
 - A read-only access names no path.
 - A watch, read, or bound failure reports no field, so the absent field proves nothing.
 - At the turn end the watch closes first, then drains the queue and settlement under a 1000 ms deadline.
+- The `mainWorkTreeChanged` field reports a change observed between two reads, and the user or another process can cause it.
+- For `mainWorkTreeChanged`, stop the run and leave the change to the user.
 
 ## `mainWorkTreeChangedInTurn`
 
+- An edit that the turn restores before it ends appears as `mainWorkTreeChangedInTurn`, by path only, at most 20, and never content. A failed or canceled worker turn carries the field too.
+- Report it under `open` in the finish summary. The user or another process can cause the change too. A path that still differs at the end appears in `mainWorkTreeChanged` only.
+- `mainWorkTreeChangedInTurn` stays report-only: the runtime cannot attribute the edit to one run.
 - A root-level `_tmp_<pid>_<8 or 32 hex characters>` file, the probe file that pnpm writes and removes, is left out when it is absent both before and after the turn. One that the turn creates and leaves in place appears in `mainWorkTreeChanged`.
+
+## `mainWorkTreeFastForward`
+
+- For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in the finish summary with no stop. The `mainWorkTreeFastForward` field names the old and new head SHAs, and never content.
+- The field requires every dirty, untracked, or unignored entry before the turn to be present after it. Each such entry must keep the same status, content hash, staged blob, and owner execute mode. No such entry is a path touched by the fast-forward commit range. The range covers every commit and each merge against its first parent.
+- An unavailable hash is comparable only for an accounted-for deletion. A dirty submodule and any other entry with no content hash keep `mainWorkTreeChanged` and name that path.
+- The field also requires the same checked-out branch and an ancestor old head. The new head must equal the remote-tracking ref of the default branch read after the turn.
+- A failed or timed-out range read keeps the endpoint path report and reports no fast-forward.
+- The user, a `git pull`, or another process can cause the fast-forward, and the report does not prove who moved the head.
+- A dirty or untracked entry that appears, disappears, or changes during the turn keeps the full `mainWorkTreeChanged` report. An entry that is a path touched by the fast-forward commit range keeps that full report.
+- The range includes a change that a later commit reverts. It includes both sides of a local or commit rename and each merge's change against its first parent.
+- A detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the field.
 
 ## `localSourceChangedInTurn`
 
@@ -36,12 +65,15 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
 
 ## `lockfileChanged`
 
-- A worker envelope carries `lockfileChanged` when the turn changed a lockfile at the work tree root or a non-Node dependency file at any depth.
-- Examples are `pnpm-lock.yaml` after a base branch merge and a `requirements.txt` in a subdirectory.
-- When the runtime cannot read the dependency file list, the field names every lockfile and every non-Node path known from the other read.
+- A worker envelope carries `lockfileChanged` when the turn changed a lockfile at the work tree root or a non-Node dependency file at any depth. Examples are `pnpm-lock.yaml` after a base branch merge and a `requirements.txt` in a subdirectory.
+- The field names the lockfiles by path only, and a non-Node dependency file by its root-relative path. A dependency file whose read fails before or after the turn counts as changed.
 - The field covers `requirements*.txt`, `constraints*.txt`, `Pipfile.lock`, `poetry.lock`, `pdm.lock`, `uv.lock`, `Cargo.lock`, `go.sum`, `Gemfile.lock`, and `composer.lock` at any depth.
 - Ignored paths are never read.
+- When the runtime cannot read the dependency file list, the field names every lockfile and every non-Node path known from the other read.
+- When the runtime cannot read the work tree root, the field names every lockfile. That list can include a lockfile that does not exist: reinstall anyway.
 - The field redacts each path like the other path fields, names at most 20 paths, and keeps a fixed root lockfile name byte-identical.
+- When the field appears, run only the dependency setup, such as the Node lockfile install, before the next reviewer dispatch. The dependency setup is the one that the repository documents for the tests in the work tree.
+- For a non-Node file, run only the setup that its toolchain documents for those tests in the work tree before the next reviewer dispatch. A changed dependency file that no test setup reads needs no action: record that judgment under `open`. Never install outside the work tree. A failed worker turn carries the field too. A turn that changed none carries no field.
 
 ## `inheritedTmpdirEntries`
 
