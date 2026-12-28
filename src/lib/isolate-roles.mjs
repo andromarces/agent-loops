@@ -40,15 +40,20 @@ export function parseIsolateRoles(value, { error = (message) => new Error(messag
 }
 
 /**
- * Validates a stored `isolateRoles` value. An absent or null value reads as none; any other value
- * must be a normalized list, or the refusal throws so malformed state is never ignored.
+ * Validates a stored `isolateRoles` value. Only an absent value reads as none; any other value
+ * must be a normalized non-empty list, or the refusal throws so malformed state is never ignored.
  * @param {unknown} value
  * @returns {string[]}
  */
 export function normalizeStoredIsolateRoles(value) {
-  if (value === undefined || value === null) return [];
+  if (value === undefined) return [];
   if (!Array.isArray(value)) {
     throw new Error(`isolateRoles must be a list of role names, got: ${JSON.stringify(value)}.`);
+  }
+  if (value.length === 0) {
+    throw new Error(
+      `isolateRoles must be a normalized non-empty list of role names, got: ${JSON.stringify(value)}.`,
+    );
   }
   const chosen = new Set();
   for (const item of value) {

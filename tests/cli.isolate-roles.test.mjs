@@ -300,10 +300,20 @@ test("--continue-from refuses any different isolation list in both directions", 
   });
 });
 
-// Usefulness: verifies continuation refuses a malformed stored isolate list before any probe turn.
+// Usefulness: verifies continuation refuses each malformed stored isolate list before any probe turn.
 test("--continue-from refuses a malformed stored isolateRoles value", async () => {
   await withContinueRepo(async (repo, _path, errorSpy) => {
-    for (const bad of ["worker", ["bogus"], ["worker", "worker"], ["reviewer", "worker"]]) {
+    const badValues = [
+      "worker",
+      null,
+      [],
+      ["bogus"],
+      ["worker", "worker"],
+      ["reviewer", "worker"],
+      [1],
+      { role: "worker" },
+    ];
+    for (const bad of badValues) {
       const path = join(repo, "bad.json");
       await writeFile(path, probeTranscript(repo, { isolateRoles: bad }));
       errorSpy.mockClear();
@@ -354,7 +364,7 @@ test("--continue-from refuses a named role CLI with no verified isolation form",
 // Usefulness: verifies each model probe carries isolation for named roles only.
 test("a continued run passes isolation to the probe of each named role only", async () => {
   await withContinueRepo(async (repo) => {
-    for (const list of [["worker"], ["reviewer"]]) {
+    for (const list of [["worker"], ["reviewer"], ["orchestrator"]]) {
       const path = join(repo, `probe-${list[0]}.json`);
       await writeFile(path, probeTranscript(repo, { isolateRoles: list }));
       const calls = [];

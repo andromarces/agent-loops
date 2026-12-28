@@ -148,6 +148,10 @@ test("a role run without --isolate-roles stores no field and passes no isolate o
   expect(init.exitCode).toBe(0);
   expect(worker.recorded[0].options.isolate).toBeFalsy();
   expect((await readRepoState(repo)).isolateRoles).toBeUndefined();
+  const later = await executeRoleCommand(call(repo), deps);
+  expect(later.exitCode).toBe(0);
+  expect(worker.recorded[1].options.isolate).toBeFalsy();
+  expect((await readRepoState(repo)).isolateRoles).toBeUndefined();
 });
 
 // Usefulness: verifies role dispatch refuses orchestrator in --isolate-roles and names accepted roles.
@@ -242,26 +246,45 @@ test("a later role call keeps the stored isolation list and refuses another", as
   expect(openChanged.payload.error).toContain("--isolate-roles cannot be changed after init");
 });
 
-// Usefulness: verifies a malformed stored isolate list is refused before any child turn.
+const BAD_STORED_ISOLATE = [
+  "worker",
+  null,
+  [],
+  ["bogus"],
+  ["worker", "worker"],
+  ["reviewer", "worker"],
+  [1],
+  ["orchestrator"],
+  ["orchestrator", "worker"],
+];
+
+// Usefulness: verifies each malformed stored isolate list is refused before any child turn.
 test("a malformed stored isolateRoles field is refused on a later role call", async () => {
   const repo = await newCleanRunRepo(gitDouble);
   const worker = shimClaude();
   const deps = { agents: { claude: worker }, stdin: stdinPrompt };
   const init = await executeRoleCommand(call(repo, INIT_FLAGS), deps);
   expect(init.exitCode).toBe(0);
+  const original = await readRepoState(repo);
   const before = worker.recorded.length;
-  const state = await readRepoState(repo);
-  state.isolateRoles = "worker";
-  await writeState(statePaths({ cwd: repo }).stateFile, state);
-  const result = await executeRoleCommand(call(repo), deps);
-  expect(result.exitCode).toBe(1);
-  expect(result.payload.error).toContain("isolateRoles");
-  expect(worker.recorded.length).toBe(before);
+  for (const bad of BAD_STORED_ISOLATE) {
+    const state = structuredClone(original);
+    state.isolateRoles = bad;
+    await writeState(statePaths({ cwd: repo }).stateFile, state);
+    const result = await executeRoleCommand(call(repo), deps);
+    expect(result.exitCode).toBe(1);
+    expect(result.payload.error).toContain("isolateRoles");
+    expect(worker.recorded.length).toBe(before);
+  }
 });
 
-// Usefulness: verifies abort ends a run with a damaged isolateRoles field, while other calls refuse it.
+// Usefulness: verifies abort ends a run with each damaged isolateRoles value, while other calls refuse it.
 test("abort over a damaged isolateRoles field ends the run and other calls still refuse it", async () => {
-  for (const flags of [[], ["--isolate-roles", "worker"]]) {
+  const cases = [
+    ...BAD_STORED_ISOLATE.map((value) => [value, []]),
+    ["worker", ["--isolate-roles", "worker"]],
+  ];
+  for (const [bad, flags] of cases) {
     const repo = await newCleanRunRepo(gitDouble);
     const worker = shimClaude();
     const deps = { agents: { claude: worker }, stdin: stdinPrompt };
@@ -272,7 +295,7 @@ test("abort over a damaged isolateRoles field ends the run and other calls still
     expect(init.exitCode).toBe(0);
     const before = worker.recorded.length;
     const state = await readRepoState(repo);
-    state.isolateRoles = "worker";
+    state.isolateRoles = bad;
     await writeState(statePaths({ cwd: repo }).stateFile, state);
     const dispatch = await executeRoleCommand(call(repo), deps);
     expect(dispatch.exitCode).toBe(1);

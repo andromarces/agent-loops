@@ -70,6 +70,7 @@ The flag is opt-in because a project can need its MCP servers or skills.
 ## Links
 
 - [Issue #2719](https://github.com/andromarces/agent-loops/issues/2719)
+- [Pull request #2736](https://github.com/andromarces/agent-loops/pull/2736)
 - [ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md)
 - [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
 - [ADR 0244](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md)

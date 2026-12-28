@@ -25,12 +25,25 @@ test("parseIsolateRoles refuses an empty list, empty name, or unknown role", () 
   }
 });
 
-// Usefulness: verifies stored values are validated strictly, so malformed state is never ignored.
+// Usefulness: verifies only an absent stored value reads as none and every malformed shape is refused.
 test("normalizeStoredIsolateRoles reads absent as none and refuses malformed values", () => {
   expect(normalizeStoredIsolateRoles(undefined)).toEqual([]);
-  expect(normalizeStoredIsolateRoles(null)).toEqual([]);
   expect(normalizeStoredIsolateRoles(["worker", "reviewer"])).toEqual(["worker", "reviewer"]);
-  for (const value of ["worker", ["bogus"], ["worker", "worker"], ["reviewer", "worker"], [1]]) {
+  expect(normalizeStoredIsolateRoles(["orchestrator", "worker", "reviewer"])).toEqual([
+    "orchestrator",
+    "worker",
+    "reviewer",
+  ]);
+  for (const value of [
+    null,
+    [],
+    "worker",
+    ["bogus"],
+    ["worker", "worker"],
+    ["reviewer", "worker"],
+    [1],
+    { role: "worker" },
+  ]) {
     expect(() => normalizeStoredIsolateRoles(value)).toThrow(/isolateRoles/);
   }
 });

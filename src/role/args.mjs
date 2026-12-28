@@ -113,7 +113,11 @@ function throwRoleOrchestratorIsolation(isolateRoles) {
  */
 export function heldIsolateRoles(state) {
   try {
-    return normalizeStoredIsolateRoles(state.isolateRoles);
+    const isolateRoles = normalizeStoredIsolateRoles(state.isolateRoles);
+    if (isolateRoles.includes("orchestrator")) {
+      throw new Error("role state does not accept orchestrator");
+    }
+    return isolateRoles;
   } catch {
     throw new RoleError(
       `State file field isolateRoles is invalid: ${JSON.stringify(state.isolateRoles)}.`,

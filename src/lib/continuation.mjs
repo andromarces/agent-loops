@@ -379,7 +379,7 @@ export function resolveWorkerNoBrowser(held, requested) {
  */
 export function earlierIsolateRoles(transcript, path) {
   const held = transcript.options?.isolateRoles;
-  if (held === undefined || held === null) return [];
+  if (held === undefined) return [];
   try {
     return normalizeStoredIsolateRoles(held);
   } catch {
