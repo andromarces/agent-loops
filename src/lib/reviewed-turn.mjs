@@ -1,9 +1,9 @@
 // The reviewed baseline of a reviewer session across turns (ADR 0416). The baseline sits in one
 // record per session, outside the transcript and the run state. The role holds `reviewedMark`,
 // which binds that record to the last reviewer turn of the loaded state or transcript. A baseline
-// needs positive proof: the first turn of a session, or a mark that matches the record. A resumed
-// turn without that proof records an answer, which is a random value, and no baseline. A missing
-// record is the safe state.
+// needs positive proof: a session that starts in the turn, or a mark that matches the record. A
+// resumed turn without that proof records an answer, which is a random value, and no baseline. A
+// missing record is the safe state.
 
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
@@ -13,7 +13,7 @@ import { readableErrorText } from "./error-message.mjs";
 import { sha256 } from "./hash.mjs";
 import { logWarn } from "./log.mjs";
 import { redactAndClean } from "./redact.mjs";
-import { compareReviewedState } from "./reviewed-files.mjs";
+import { compareReviewedState, isBaseline } from "./reviewed-files.mjs";
 import {
   readReviewedRecord,
   removeReviewedRecord,
@@ -52,11 +52,10 @@ const markedRoot = async (cwd) =>
 export function createReviewedTurn(role, cwd) {
   const { kind, sessionId: startId, reviewedMark: mark, sessionPromptBytes: startBytes } = role;
   let current = null;
-  // True after a compare that lists no file, so the record stays as it is.
-  let kept = false;
   // True after the loaded mark matched the record, a baseline or an answer.
   let proven = false;
-  // The session ids whose record a failed turn still has to remove.
+  // The session ids whose record a failed turn still has to remove. The id of the loaded session
+  // stays here after a compare that lists no file, because that record stays as it is.
   const held = new Set(startId ? [startId] : []);
   // The work tree that a record must stay outside of. The guard starts no Git process: it takes the
   // root of the compare, else the `.git` entries. A cleanup after a cancel stays local.
@@ -95,30 +94,35 @@ export function createReviewedTurn(role, cwd) {
           text !== null &&
           sha256(text) === mark.digest;
         const record = matched ? parsed(text) : undefined;
-        proven = record !== undefined;
+        proven = typeof record?.answered === "string" || isBaseline(record, record?.head?.length);
         return record;
       };
       const session = { kind, sessionId: startId };
       const result = await compareReviewedState({ cwd, snap, readBaseline, session, signal });
       current = result.current;
-      kept = result.changes?.changed.length === 0 && result.changes.deleted.length === 0;
-      if (!kept) await remove();
+      const empty = result.changes?.changed.length === 0 && result.changes.deleted.length === 0;
+      if (!empty) await remove();
       return result.changes;
     },
 
     /**
-     * Records an ok turn that reviewed an exact state: a baseline for a first or a proven turn, else
-     * an answer. After an empty list on the same session id, it writes no record, and the mark keeps
-     * the digest of the present one.
+     * Records an ok turn that reviewed an exact state: a baseline for a first, fresh, or proven
+     * turn, else an answer. `fresh` means that the runtime started the session inside this turn, so
+     * the record of the dropped session goes. After an empty list on the same session id, it writes
+     * no record, and the mark keeps the digest of the present one.
      */
-    async complete({ report, compacted, replaced }) {
+    async complete({ report, compacted, replaced, fresh = false }) {
       const id = role.sessionId;
       delete role.reviewedMark;
+      if (fresh) await remove();
       if (report === null || compacted || replaced || !id || current === null) return remove();
-      let digest = kept && id === startId ? mark.digest : null;
+      // Only the loaded id can be held here, and only after a compare that lists no file.
+      let digest = held.has(id) ? mark.digest : null;
       if (digest === null) {
         const text = JSON.stringify(
-          !startId || proven ? { kind, sessionId: id, ...current } : { answered: randomUUID() },
+          fresh || !startId || proven
+            ? { kind, sessionId: id, ...current }
+            : { answered: randomUUID() },
         );
         try {
           await writeReviewedRecord(await root(), kind, id, text);

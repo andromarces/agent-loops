@@ -219,9 +219,11 @@ The reviewer reads the listed files again, and each assessed file that its sessi
 
 The record of the baseline sits in `<tmpdir>/agent-loops/session-records/reviewed-<key>.json`, one file for each CLI and session id. `AGENT_LOOP_SESSION_RECORDS_ROOT` moves that directory, and no age prunes the files. The transcript and the run state hold only `reviewedMark`, which names the record by its digest. The runtime reads, writes, and removes no record inside the work tree, and follows no symbolic link. The guard starts no Git process. It takes that tree from the compare, else the nearest directory with a `.git` entry at or above the real `--cwd`, else `--cwd`.
 
-A turn with an empty list keeps the record. Each other turn removes it before the CLI starts, and a failed removal empties the file. A null report, a failure, a cancel, a compaction, a replaced conversation, and an inexact state leave no record. A canceled turn sets no new mark. An older transcript can still match, when the session last reviewed the same content.
+A turn with an empty list keeps the record, unless it starts a fresh session. Each other turn removes it before the CLI starts, and a failed removal empties the file. A null report, a failure, a cancel, a compaction, a replaced conversation, and an inexact state leave no record. A canceled turn sets no new mark. An older transcript can still match, when the session last reviewed the same content.
 
-A baseline needs positive proof. The first turn of a session that completes with a report on an exact state records one. A resumed turn is proven when its `reviewedMark` matches the record, which holds a baseline or an answer. A proven turn that completes with a report records a baseline, or writes nothing after an empty list. A resumed turn without proof uses the present rule. When it completes with a report on an exact state, it records an answer, a random value that its mark names.
+A baseline needs positive proof. A turn that starts its session and completes with a report on an exact state records one. A resumed turn is proven when its `reviewedMark` matches the record, which holds a baseline or an answer. A proven turn that completes with a report records a baseline, or writes nothing after an empty list. A resumed turn without proof uses the present rule. When it completes with a report on an exact state, it records an answer, a random value that its mark names.
+
+The runtime starts a fresh session inside a turn for a missing session, a context limit, or the prompt-byte bound. Such a turn starts its session, so it records a baseline for the new id. It also removes the record of the dropped session. A conversation that the CLI replaced by itself on a resume is different. That turn leaves no record, and the present rule follows.
 
 So a lost or unreadable record is safe, and no fact has to survive a null report. The cost comes after a break. Two completed turns use the present rule before the list comes back. The first records the answer, and the second records the baseline.
 
@@ -232,11 +234,11 @@ The present rule applies when the runtime has no list. It tells the reviewer to 
 - The record is absent, unreadable, or malformed, holds an answer, or belongs to another session, CLI, or work tree.
 - The mark does not match the record, because a later turn replaced it or another version advanced the session.
 - An earlier reviewer turn failed, timed out, was canceled, returned no report, or ended on a state that is not exact.
-- An earlier reviewer turn detected a compaction or ran in a replaced conversation.
+- An earlier reviewer turn detected a compaction in its session, or ran in a conversation that the CLI replaced.
 - A Git read failed, or the repository has no commit.
 - The list holds more than 100 files.
 - The record path is a symbolic link, or the record sits inside the work tree.
 
-The two cases of an earlier turn end after two later turns complete with a report and save their results.
+The two cases of an earlier turn end after two later turns complete with a report and save their results. A later turn that starts a fresh session ends them at once.
 
 The delta also carries the finding-class rule. When a blocker is one instance of a class, the reviewer checks other instances in the reviewed scope. It reports all of them in one blocker ([ADR 0302](https://github.com/andromarces/agent-loops/blob/main/adr/0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md)). The runtime sets the rule on every turn that resumes a stored session. A replaced conversation gets the full rule set on its next review turn.

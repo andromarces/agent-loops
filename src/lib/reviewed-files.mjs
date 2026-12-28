@@ -33,7 +33,7 @@ const matches = (pattern, value) =>
   value === null || (typeof value === "string" && pattern.test(value));
 
 // The baseline comes from a record file, so it is untrusted.
-const isBaseline = (value, length) => {
+export const isBaseline = (value, length) => {
   const { work, index } = formats(length);
   return (
     isJsonObject(value) &&

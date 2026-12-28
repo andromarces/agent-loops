@@ -53,6 +53,7 @@ afterEach(async () => {
   else process.env.AGENT_LOOP_SESSION_RECORDS_ROOT = recordsRoot;
   // The record of one test must not reach the next one, which reuses the session id.
   await rm(reviewedRecordPath("fake", "sess-1"), { force: true, recursive: true });
+  await rm(reviewedRecordPath("fake", "sess-2"), { force: true });
   await Promise.all(dirs.splice(0).map((dir) => removePath(dir)));
 });
 
@@ -76,11 +77,11 @@ async function committedRepo() {
 function reviewerOn(repo, extra = {}) {
   const prompts = [];
   const role = { kind: "fake", sessionId: null };
-  const harness = { prompts, role, next: null };
+  const harness = { prompts, role, next: null, freshId: "sess-1" };
   const agent = {
     async run(state, prompt) {
       prompts.push(prompt);
-      state.sessionId ??= "sess-1";
+      state.sessionId ??= harness.freshId;
       const next = harness.next;
       harness.next = null;
       return next ? next(state) : ACCEPT;
@@ -102,7 +103,7 @@ function reviewerOn(repo, extra = {}) {
 }
 
 const listedAfter = async (reviewer) => (await reviewer.turn()).prompt;
-const held = () => existsSync(reviewedRecordPath("fake", "sess-1"));
+const held = (id = "sess-1") => existsSync(reviewedRecordPath("fake", id));
 const writes = () => vi.mocked(writeReviewedRecord).mock.calls.length;
 const removes = () => vi.mocked(removeReviewedRecord).mock.calls.length;
 
@@ -283,7 +284,6 @@ test("a resume that takes a new session id keeps the list", async () => {
   await write(repo, "a.txt", "2");
 
   expect(await listedAfter(reviewer)).toContain('- "a.txt"');
-  await rm(reviewedRecordPath("fake", "sess-2"), { force: true });
 });
 
 // Usefulness: requirement #2722 failed removal: the emptied record gives no list, also after a kill.
@@ -577,6 +577,75 @@ test.each(Object.keys(BAD_TURNS))(
     expect(await listedAfter(reviewer)).toContain(NONE);
   },
 );
+
+// Fails the next call with `mark`, so the runtime reruns the turn in a fresh session with `rerun`.
+function failOnce(reviewer, mark, { before = () => {}, rerun = null } = {}) {
+  reviewer.next = (state) => {
+    before(state);
+    reviewer.next = rerun;
+    throw Object.assign(new Error("turn failed"), mark);
+  };
+  return {};
+}
+
+const compacting = (state) => {
+  state.conversationCompacted = true;
+};
+
+// Each way the runtime starts a fresh session inside a turn. A row gives the options of that turn.
+const RESTARTS = {
+  "a missing session": (reviewer) => failOnce(reviewer, { sessionMissing: true }),
+  "a context limit": (reviewer) => failOnce(reviewer, { errorKind: "context-limit" }),
+  "a context limit after a compaction": (reviewer) =>
+    failOnce(reviewer, { errorKind: "context-limit" }, { before: compacting }),
+  "the prompt-byte bound": () => ({ sessionPromptBytes: 1 }),
+};
+
+// Usefulness: requirement #2722 positive proof: the first review of a runtime-fresh session records a baseline.
+test.each(Object.keys(RESTARTS))(
+  "after %s starts a fresh session, the next review lists the edited file",
+  async (name) => {
+    const repo = await committedRepo();
+    const reviewer = reviewerOn(repo);
+    await reviewer.turn();
+    // The resumed session has no proof, so only the fresh one can record a baseline.
+    delete reviewer.role.reviewedMark;
+    reviewer.freshId = "sess-2";
+
+    const { result } = await reviewer.turn(RESTARTS[name](reviewer));
+
+    expect(result.status).toBe("ok");
+    expect(reviewer.role.sessionId).toBe("sess-2");
+    await write(repo, "a.txt", "2");
+    expect(await listedAfter(reviewer)).toContain('- "a.txt"');
+  },
+);
+
+// Usefulness: requirement #2722 positive proof: a fresh session with a null report records nothing.
+test("a null report from a fresh session leaves no record, and the present rule follows", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  reviewer.freshId = "sess-2";
+  failOnce(reviewer, { sessionMissing: true }, { rerun: () => "no record" });
+
+  expect((await reviewer.turn()).result.report).toBeNull();
+
+  expect([held(), held("sess-2")]).toEqual([false, false]);
+  expect(await listedAfter(reviewer)).toContain(PRESENT);
+});
+
+// Usefulness: requirement #2722 positive proof: the record of a dropped session stays as no baseline.
+test("a fresh session on an unchanged tree leaves no record of the dropped one", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  reviewer.freshId = "sess-2";
+
+  await reviewer.turn({ sessionPromptBytes: 1 });
+
+  expect([held(), held("sess-2")]).toEqual([false, true]);
+});
 
 // Usefulness: acceptance #2722 fallbacks: a canceled turn keeps no older baseline.
 test("a canceled turn drops the baseline", async () => {

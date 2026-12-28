@@ -706,6 +706,8 @@ export async function runChild(options) {
   let sessionDropped = false;
   const dropSession = () => {
     lastCallCompacted = false;
+    // A compaction of the dropped session says nothing about the fresh one.
+    sessionCompacted = false;
     sessionDropped = true;
     clearRoleSession(role);
   };
@@ -1067,6 +1069,7 @@ export async function runChild(options) {
         report: parsed.report,
         compacted: sessionCompacted,
         replaced: replacementSeen > 0,
+        fresh: sessionDropped,
       });
     }
     // A cancel can also land after the adapter returned, in the post-turn snapshot. Every result of

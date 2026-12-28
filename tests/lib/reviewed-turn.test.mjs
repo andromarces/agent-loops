@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { execBounded } from "../../src/lib/exec.mjs";
+import { sha256 } from "../../src/lib/hash.mjs";
 import { createReviewedTurn } from "../../src/lib/reviewed-turn.mjs";
 import {
   readReviewedRecord,
@@ -230,6 +231,13 @@ test.each([
   ["an empty record", () => writeFile(record(), "")],
   ["a malformed record", () => writeFile(record(), "{")],
   ["the record of another turn", () => writeFile(record(), JSON.stringify({ answered: "other" }))],
+  [
+    "a matched record of another shape",
+    async (role) => {
+      await writeFile(record(), "{}");
+      role.reviewedMark.digest = sha256("{}");
+    },
+  ],
   ["a mark of another session", (role) => (role.reviewedMark.sessionId = "s-new")],
   ["an older transcript", (role) => (role.sessionPromptBytes -= 1)],
   ["no mark, as in a state that main wrote", (role) => delete role.reviewedMark],
