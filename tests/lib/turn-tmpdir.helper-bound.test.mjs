@@ -236,7 +236,7 @@ test("a delete-by-hand turn directory warning reaches the run warning list", asy
 });
 
 // Usefulness: issue #2437 — a refused or failed removal after the dead-turn checks prints the
-// recorded-pid row in the log only. Not redundant: the only case that also checks the run warnings.
+// recorded-pid row in the log only. Not redundant: it asserts the row lines and the run warnings.
 test("a refused or failed dead-turn removal states the recorded-pid row in the log only", async () => {
   const child = { pid: await deadPid() };
   const failed = { exitCode: 1, timedOut: true };
@@ -279,8 +279,8 @@ test("a refused or failed dead-turn removal states the recorded-pid row in the l
   expect(collected).toEqual([unchanged, unchanged]);
 });
 
-// Usefulness: issue #2437 — a supplied table that is not an array never stops the removal and never
-// rejects. Not redundant: the only case where the row lookup throws past a passed check.
+// Usefulness: issue #2437 — a `Set` table, which is not an array, does not stop the removal or
+// reject. Not redundant: it asserts the fixed reason line when the row lookup throws.
 test("a non-array process table does not stop a dead-turn removal", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const child = { pid: await deadPid() };

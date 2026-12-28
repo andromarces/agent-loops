@@ -329,8 +329,8 @@ export async function recheckKeptTurnTmpdir(record, options) {
 }
 
 // Logs the recorded child row of a kept dead-turn directory on its own line (issue #2437), or why no
-// row was read. `table` is the one that the check already read. Only this guard covers the reads of
-// the record and the table for the line, so the line never throws.
+// row was read. `table` is the one that the check already read. This guard covers the reads of the
+// record and the table for the line, so the line never throws.
 function logRecordedChild(record, table, reason) {
   let text;
   try {

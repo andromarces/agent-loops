@@ -621,7 +621,7 @@ const reusedFields = (pid) =>
   `${ROW}pid ${pid}, parent pid 1, created ${CHILD_SECOND + 60}, recorded child start ${CHILD_SECOND}, name `;
 
 // Usefulness: issue #2437 — the row of the recorded pid follows the kept warning on its own line.
-// Not redundant: earlier warning cases name the found process only.
+// Not redundant: it asserts the two lines and their order.
 test("a kept directory warns, then prints the row of a reused recorded pid", async () => {
   const { lines, pid } = await keptLines(reusedRows("explorer.exe"));
   expect(lines).toEqual([
@@ -631,7 +631,7 @@ test("a kept directory warns, then prints the row of a reused recorded pid", asy
 });
 
 // Usefulness: issue #2437 — the earlier warning keeps its bounded text, line break included, and
-// the row survives beside it. Not redundant: the only case with a warning over the length bound.
+// the row survives beside it. Not redundant: it asserts the exact cut warning and the row line.
 test("a long kept-directory warning stays bounded and the row follows on its own line", async () => {
   const dir = join(tmpdir(), "first\nsecond", "d".repeat(400), "al-abc123");
   const pid = await deadPid();
@@ -651,16 +651,16 @@ test("a long kept-directory warning stays bounded and the row follows on its own
   ]);
 });
 
-// Usefulness: issue #2437 — an image name cannot break or forge a line. Not redundant: no other
-// case puts a line separator or a control character in a name.
+// Usefulness: issue #2437 — an image name cannot break or forge a line. Not redundant: it asserts
+// the row for a name with line separators and control characters.
 test("an image name with line separators and controls stays on one line", async () => {
   const { lines, pid } = await keptLines(reusedRows("a\u2028b\u2029c\nd\re\tf\u0085g\u0007h.exe"));
   expect(lines).toHaveLength(2);
   expect(lines[1]).toBe(`${reusedFields(pid)}a?b?c?de?f?gh.exe`);
 });
 
-// Usefulness: issue #2437 — the length bound cuts the image name only. Not redundant: the only
-// case with a row line over the bound.
+// Usefulness: issue #2437 — the length bound cuts the image name only. Not redundant: it asserts
+// the exact cut row line for a long name.
 test("a long image name is cut and the fields before it stay whole", async () => {
   const { lines, pid } = await keptLines(reusedRows("n".repeat(600)));
   const full = `${reusedFields(pid)}${"n".repeat(600)}`;
@@ -668,7 +668,7 @@ test("a long image name is cut and the fields before it stay whole", async () =>
 });
 
 // Usefulness: issue #2437 — a read table with no row for the recorded pid is a result, not a failed
-// read. Not redundant: the only case with a found process and no row for the pid.
+// read. Not redundant: it asserts the missing-row diagnostic when a descendant keeps the directory.
 test("a kept directory warns that the process table lists no recorded pid", async () => {
   const { lines, pid } = await keptLines((child) => [
     { pid: 4244, ppid: child, created: CHILD_SECOND + 61, name: "node.exe" },
@@ -678,7 +678,7 @@ test("a kept directory warns that the process table lists no recorded pid", asyn
 });
 
 // Usefulness: issue #2437 — an unreadable table states why no row was read and keeps the reason of
-// the read. Not redundant: no other case fails the product table read.
+// the read. Not redundant: it asserts both lines when the table read fails.
 test("a kept directory warns why no row was read for an unreadable process table", async () => {
   const { lines, pid, dir } = await keptLines(new ProcessReadError("timed out after 30 seconds"));
   expect(lines).toEqual([
@@ -688,8 +688,8 @@ test("a kept directory warns why no row was read for an unreadable process table
 });
 
 // Usefulness: issue #2437 — the row prints no command line or executable path, and redacts the
-// image name before a control character is replaced. Not redundant: no other case puts a secret or
-// a command line in a table row.
+// image name before a control character is replaced. Not redundant: it asserts the output for a
+// table row that holds a secret and a command line.
 test("the recorded-pid row is redacted and carries no command line or path", async () => {
   const secret = "kept-row-secret\nvalue-tail";
   vi.stubEnv("AGENT_LOOP_TEST_TOKEN", secret);
@@ -715,8 +715,8 @@ test("the recorded-pid row is redacted and carries no command line or path", asy
   }
 });
 
-// Usefulness: issue #2437 — a malformed row and start stamp never throw and never change the keep
-// decision. Not redundant: earlier cases hold one unreadable field and print no recorded-pid row.
+// Usefulness: issue #2437 — a malformed row and start stamp do not throw or change the keep
+// decision. Not redundant: it asserts the row text for four unreadable fields.
 test("a malformed recorded-pid row is stated field by field and keeps the directory", async () => {
   const { lines, pid } = await keptLines(
     (child) => [
@@ -731,7 +731,7 @@ test("a malformed recorded-pid row is stated field by field and keeps the direct
 });
 
 // Usefulness: issue #2437 — a re-check of a record that cannot be read warns and returns. Not
-// redundant: the only case where the row line itself cannot read the record.
+// redundant: it asserts both lines for an unreadable child property.
 test("a re-check of a record with an unreadable child warns and returns", async () => {
   const lines = await linesOf(() =>
     recheckKeptTurnTmpdir({
@@ -746,8 +746,8 @@ test("a re-check of a record with an unreadable child warns and returns", async 
   ]);
 });
 
-// Usefulness: issue #2437 — each path that holds no process table states why, and reads none. Not
-// redundant: the only case that checks the row line of the live child and process group paths.
+// Usefulness: issue #2437 — a kept path with no process table states why, and reads none. Not
+// redundant: it asserts the reason lines of the paths that it drives, with no table read.
 test("a kept directory with no process table states why no row was read", async () => {
   await withRoot(async (root) => {
     const readTable = vi.fn(async () => []);

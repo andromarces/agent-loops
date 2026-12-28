@@ -12,7 +12,7 @@ Partially supersedes [ADR 0309: Leave out a Windows descendant of a reused child
 
 ## Context
 
-A warning that keeps the turn directory of a dead turn names the pid that the check used. It does not show the process table row of the recorded child pid. Issue #2437 needs that row on the next test failure, to test whether the operating system reused the pid.
+A warning that keeps the turn directory of a dead turn can name a pid. It does not show the process table row of the recorded child pid. Issue #2437 needs that row on the next test failure, to test whether the operating system reused the pid.
 
 ## Decision
 
@@ -22,7 +22,7 @@ A warning that keeps the turn directory of a dead turn names the pid that the ch
 4. **Image name.** The name is redacted, and its control characters and line separators are removed or replaced. It comes last, so the bound can cut only the name.
 5. **Same snapshot.** The row comes from the table that the check already read. The check adds no table read, no wait, and no longer bound.
 6. **Reasons.** No row is read for no recorded pid, no table read, an unreadable table or record, or a failed re-check. A read table with no row for the pid is a result, and the line states it.
-7. **Never fails.** One guard covers the reads of the record and the table, so the line never throws and never changes the result.
+7. **Never fails.** One guard covers the reads that build the line, so the line never throws and never changes the result.
 8. **No behavior change.** The keep decision, the exit code, the envelope, and the run warnings stay the same. A normal turn records no dead child, so its removal warnings stay unchanged.
 
 ## Consequences
