@@ -9249,7 +9249,7 @@ test.each([
 
 // Requirement: an interrupted loop whose tree the gate refuses stays recoverable and starts no
 // attempt. It never reads succeeded from a merged pull request. It reaches the owner once fixed.
-// Usefulness: not redundant, because only this case holds a stop across resumes (issue #2761).
+// Usefulness: not redundant, because only this case holds a refused stop past a merge (issue #2761).
 test("an interrupted stop with a refused gate waits for the fix, also after a merge", async () => {
   const batch = await stopBatch();
   const err = vi.spyOn(process.stderr, "write");
@@ -9283,7 +9283,7 @@ test("an interrupted stop with a refused gate waits for the fix, also after a me
 
 // Requirement: a stop whose supervisor ended before the settlement stays recoverable when the gate
 // refuses it.
-// Usefulness: not redundant, because only this case resumes a record that still reads running.
+// Usefulness: not redundant, because only this case resumes an unsettled stop with no pending request.
 test("a stop that no supervisor settled stays resumable with a refused gate", async () => {
   const batch = await stopBatch();
   try {
@@ -9331,7 +9331,7 @@ test("an interrupted loop with no stop mark continues with a refused gate", asyn
 });
 
 // Requirement: a later attempt answers the stop, also when that attempt ends before it finishes.
-// Usefulness: not redundant, because only this case resumes a transcript with a later segment.
+// Usefulness: not redundant, because only this case ends the answered attempt with an interrupt.
 test("a resumed attempt that is interrupted leaves the old stop answered", async () => {
   const batch = await stopBatch();
   try {
