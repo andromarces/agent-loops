@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { execa } from "execa";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { runMuse } from "../../src/agents/muse.mjs";
 import { exec } from "../../src/lib/exec.mjs";
@@ -283,6 +284,164 @@ test.skipIf(process.platform !== "win32")(
     await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+async function gitRepo(path) {
+  await mkdir(path, { recursive: true });
+  await execa("git", ["init", "--quiet"], { cwd: path });
+  await execa(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+      "--quiet",
+    ],
+    { cwd: path },
+  );
+}
+
+function stubHome(home) {
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+}
+
+// Usefulness: verifies a subdirectory invocation directory checks the Git work tree root, not the
+// subdirectory, so sibling temp and runs-root folders inside the repository are rejected.
+test("muse rejects sibling in-repository temp and runs-root folders from a subdirectory cwd", async () => {
+  const dir = await promptDir();
+  const repo = join(dir, "repo");
+  await gitRepo(repo);
+  const sub = join(repo, "sub");
+  const turnDir = join(repo, "tmp");
+  const runsRoot = join(repo, "runs");
+  const home = join(dir, "home");
+  await mkdir(sub, { recursive: true });
+  await mkdir(turnDir, { recursive: true });
+  await mkdir(runsRoot, { recursive: true });
+  await mkdir(home, { recursive: true });
+  stubHome(home);
+  vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+  let promptFile = null;
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+    promptFile = lastPromptFile(args);
+    expect(await readFile(promptFile, "utf8")).toBe("p");
+    return { stdout: completedOutput({ text: "ok" }), stderr: "" };
+  });
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  await runMuse(state, "p", {
+    cwd: sub,
+    env: { TMPDIR: turnDir, TEMP: turnDir, TMP: turnDir },
+    role: "worker",
+  });
+  expect(promptFile.startsWith(repo)).toBe(false);
+  expect(promptFile.startsWith(home)).toBe(true);
+  expect(await readdir(turnDir)).toEqual([]);
+  expect(await readdir(runsRoot)).toEqual([]);
+  await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: verifies an outside runs root is used when a subdirectory cwd has a sibling temp
+// directory inside the repository, and the prompt never lands in the repository.
+test("muse uses an outside runs root when a subdirectory cwd has an in-repository sibling temp dir", async () => {
+  const dir = await promptDir();
+  const repo = join(dir, "repo");
+  await gitRepo(repo);
+  const sub = join(repo, "sub");
+  const turnDir = join(repo, "tmp");
+  const runsRoot = join(dir, "runs");
+  const home = join(dir, "home");
+  await mkdir(sub, { recursive: true });
+  await mkdir(turnDir, { recursive: true });
+  await mkdir(runsRoot, { recursive: true });
+  await mkdir(home, { recursive: true });
+  stubHome(home);
+  vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+  let promptFile = null;
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+    promptFile = lastPromptFile(args);
+    expect(promptFile.startsWith(runsRoot)).toBe(true);
+    return { stdout: completedOutput({ text: "ok" }), stderr: "" };
+  });
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  await runMuse(state, "p", {
+    cwd: sub,
+    env: { TMPDIR: turnDir, TEMP: turnDir, TMP: turnDir },
+    role: "worker",
+  });
+  expect(promptFile.startsWith(repo)).toBe(false);
+  expect(await readdir(turnDir)).toEqual([]);
+  await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: verifies the turn fails before any Muse call and writes no prompt file when every
+// candidate (turn temp, runs root, and home) lies inside the Git work tree.
+test("muse fails before Muse starts when every prompt candidate is inside the work tree", async () => {
+  const dir = await promptDir();
+  const repo = join(dir, "repo");
+  await gitRepo(repo);
+  const sub = join(repo, "sub");
+  const turnDir = join(repo, "tmp");
+  const runsRoot = join(repo, "runs");
+  const home = join(repo, "home");
+  await mkdir(sub, { recursive: true });
+  await mkdir(turnDir, { recursive: true });
+  await mkdir(runsRoot, { recursive: true });
+  await mkdir(home, { recursive: true });
+  stubHome(home);
+  vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+  const state = { kind: "muse", sessionId: null, model: MODEL, effort: null };
+  const error = await runMuse(state, "p", {
+    cwd: sub,
+    env: { TMPDIR: turnDir, TEMP: turnDir, TMP: turnDir },
+    role: "worker",
+  }).catch((err) => err);
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message).toMatch(/outside the work tree/i);
+  expect(exec).not.toHaveBeenCalled();
+  expect(await readdir(turnDir)).toEqual([]);
+  expect(await readdir(runsRoot)).toEqual([]);
+  expect(await readdir(home)).toEqual([]);
+});
+
+// Usefulness: verifies a subdirectory cwd in a linked Git work tree uses that linked work tree root
+// and keeps the prompt out of a sibling temp directory inside the linked work tree.
+test("muse uses the linked work tree root when the cwd is a subdirectory of a linked work tree", async () => {
+  const dir = await promptDir();
+  const main = join(dir, "main");
+  await gitRepo(main);
+  const linked = join(dir, "linked");
+  await execa("git", ["worktree", "add", "--quiet", "-b", "linked-test", linked], { cwd: main });
+  const sub = join(linked, "sub");
+  const turnDir = join(linked, "tmp");
+  const runsRoot = join(dir, "runs");
+  const home = join(dir, "home");
+  await mkdir(sub, { recursive: true });
+  await mkdir(turnDir, { recursive: true });
+  await mkdir(runsRoot, { recursive: true });
+  await mkdir(home, { recursive: true });
+  stubHome(home);
+  vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+  let promptFile = null;
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+    promptFile = lastPromptFile(args);
+    return { stdout: completedOutput({ text: "ok" }), stderr: "" };
+  });
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  await runMuse(state, "p", {
+    cwd: join(linked, "sub"),
+    env: { TMPDIR: join(linked, "tmp"), TEMP: join(linked, "tmp"), TMP: join(linked, "tmp") },
+    role: "worker",
+  });
+  expect(promptFile.startsWith(runsRoot)).toBe(true);
+  expect(promptFile.startsWith(linked)).toBe(false);
+  expect(await readdir(turnDir)).toEqual([]);
+  await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 // Usefulness: verifies a read-only Muse turn adds --disable-write, resumes with --session-id, and
 // passes the requested model and reasoning effort.

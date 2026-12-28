@@ -28,6 +28,7 @@ import { sha256 } from "../lib/hash.mjs";
 import { HARNESS_ORDER } from "../lib/harnesses.mjs";
 import { buildTargets, opencodeRootRefusal } from "./targets.mjs";
 import { installRefusal } from "./package-root.mjs";
+import { sameTargetPath, targetPathKey } from "./path-identity.mjs";
 import { isVersionNamedPnpmStoreEntry } from "./stable-root.mjs";
 import {
   manifestLockFile,
@@ -267,16 +268,12 @@ function report(harness, plan) {
  * install leaves the bytes those targets held before, so uninstall must keep
  * owning them.
  */
-function sameInstallPath(left, right) {
-  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
-}
-
 function keepPriorRecords(records, targets, priorRecords) {
   for (const target of targets) {
-    if (records.some((record) => sameInstallPath(record.path, target.path))) {
+    if (records.some((record) => sameTargetPath(record.path, target.path))) {
       continue;
     }
-    const prior = priorRecords?.find((record) => sameInstallPath(record.path, target.path));
+    const prior = priorRecords?.find((record) => sameTargetPath(record.path, target.path));
     if (prior) {
       records.push(prior);
     }
@@ -340,13 +337,12 @@ async function planHarness(harness, previous, { home, packageRoot, copilotHome, 
     notes: targets.notes,
   };
   for (const file of targets.files) {
-    const prior =
-      previous?.files?.find((record) => sameInstallPath(record.path, file.path)) ?? null;
+    const prior = previous?.files?.find((record) => sameTargetPath(record.path, file.path)) ?? null;
     entry.files.push({ path: file.path, prior, plan: await planFileWrite(file, prior) });
   }
   for (const target of targets.settings) {
     const prior =
-      previous?.settings?.find((record) => sameInstallPath(record.path, target.path)) ?? null;
+      previous?.settings?.find((record) => sameTargetPath(record.path, target.path)) ?? null;
     const plan = await planSettingsWrite(target, prior);
     entry.settings.push({ path: target.path, prior, plan });
   }
@@ -354,10 +350,10 @@ async function planHarness(harness, previous, { home, packageRoot, copilotHome, 
   // XDG_CONFIG_HOME or COPILOT_HOME, stays recorded so uninstall still restores or removes it.
   entry.carry = {
     files: (previous?.files ?? []).filter(
-      (record) => !entry.files.some(({ path }) => sameInstallPath(path, record.path)),
+      (record) => !entry.files.some(({ path }) => sameTargetPath(path, record.path)),
     ),
     settings: (previous?.settings ?? []).filter(
-      (record) => !entry.settings.some(({ path }) => sameInstallPath(path, record.path)),
+      (record) => !entry.settings.some(({ path }) => sameTargetPath(path, record.path)),
     ),
   };
 
@@ -661,16 +657,16 @@ async function runUninstall({ harnesses, home, dryRun = false } = {}) {
     const ownerOf = new Map();
     for (const { harness, record } of selectedRecords) {
       for (const dir of record.dirs ?? []) {
-        if (!ownerOf.has(dir)) ownerOf.set(dir, harness);
+        const key = targetPathKey(dir);
+        if (!ownerOf.has(key)) ownerOf.set(key, { dir, harness });
       }
     }
     const prunedByHarness = new Map(
       selectedRecords.map(({ harness }) => [harness, { removed: [], notDirs: [] }]),
     );
     const failedByHarness = new Map();
-    const dirs = [...ownerOf.keys()].sort((a, b) => b.length - a.length);
-    for (const dir of dirs) {
-      const harness = ownerOf.get(dir);
+    const dirs = [...ownerOf.entries()].sort(([a], [b]) => b.length - a.length);
+    for (const [, { dir, harness }] of dirs) {
       if (failedByHarness.has(harness)) continue;
       try {
         const pruned = await pruneEmptyDirs([dir]);

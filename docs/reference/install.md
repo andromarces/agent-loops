@@ -82,9 +82,18 @@ first-open dialog on screen.
 entry point and guard for each selected harness. It is interactive; pass
 `--harness <list> --yes` for scripts, and `--dry-run` to print the planned
 writes without changing anything. A second run with the same package makes no
-change. `agent-loop uninstall` removes only the files and settings entries the
-install recorded, and restores a file that install changed when the file is
-otherwise unchanged.
+change. Install matches each new target to the manifest's recorded targets by
+canonical identity: the native real path of the nearest existing ancestor with
+the remaining segments appended, folded to lower case on Windows. A symlink,
+junction, or case-only spelling of the same existing directory matches its
+recorded target, keeps the original backup and user-edit protection, and
+replaces one settings entry instead of adding a second. Hard links, separate
+mounts of one volume under two names, and a link retargeted between two installs
+are outside that identity. A recorded target that a new install no longer
+includes, such as after a changed `XDG_CONFIG_HOME` or `COPILOT_HOME`, stays
+recorded for uninstall. `agent-loop uninstall` removes only the files and
+settings entries the install recorded, and restores a file that install changed
+when the file is otherwise unchanged.
 
 Probe record of the `PATH` detection, 2026-12-25: macOS 26.7.3 build 25G342 on
 GitHub Actions `macos-latest`, Node v26.15.1, commit `fb722f48`, 23 `PATH`

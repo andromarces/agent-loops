@@ -8,6 +8,7 @@ import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { readProp, redactedText } from "../lib/error-message.mjs";
 import { rootPath } from "../lib/root-pins.mjs";
+import { workTreeRoot } from "../lib/snapshot.mjs";
 import {
   assertResumedSession,
   boundedDetail,
@@ -189,26 +190,47 @@ function promptRunsRoot(options) {
   return override ? resolve(override) : rootPath("runs");
 }
 
+async function promptBoundaryRoot(options, invocationDir) {
+  try {
+    const root = await workTreeRoot(invocationDir, { signal: options.signal });
+    return root === "" ? invocationDir : root;
+  } catch (err) {
+    if (err?.isCanceled) throw err;
+    return invocationDir;
+  }
+}
+
 async function createPromptFile(prompt, options) {
+  const invocationDir = options.cwd ?? process.cwd();
+  const workTree = await promptBoundaryRoot(options, invocationDir);
   const turnDir = options.env?.TMPDIR ?? tmpdir();
-  const workTree = options.cwd;
-  if (!workTree || !isInsideCanonical(workTree, turnDir)) {
+  const candidates = [
+    { kind: "turn", path: turnDir },
+    { kind: "runs", path: promptRunsRoot(options), create: true },
+    { kind: "home", path: homedir() },
+  ];
+  const outside = candidates.filter((candidate) => !isInsideCanonical(workTree, candidate.path));
+  if (outside.length === 0) {
+    throw new Error(
+      `Muse prompt file cannot be written outside the work tree: the turn temporary directory, ` +
+        `runs root, and home directory are all inside ${canonicalPath(workTree)}.`,
+    );
+  }
+
+  if (outside[0].kind === "turn") {
     const path = join(turnDir, `${PROMPT_PREFIX}${randomUUID()}.txt`);
     await writeFile(path, String(prompt), { encoding: "utf8", mode: 0o600, flag: "wx" });
     return { path, tempDir: null };
   }
 
-  const bases = [
-    { path: promptRunsRoot(options), prefix: `${PROMPT_PREFIX}dir-`, create: true },
-    { path: homedir(), prefix: ".agent-loops-muse-", create: false },
-  ];
   let privateDir = null;
   let lastError = null;
-  for (const candidate of bases) {
-    if (isInsideCanonical(workTree, candidate.path)) continue;
+  for (const candidate of outside) {
+    if (candidate.kind === "turn") continue;
+    const prefix = candidate.kind === "runs" ? `${PROMPT_PREFIX}dir-` : ".agent-loops-muse-";
     try {
       if (candidate.create) await mkdir(candidate.path, { recursive: true, mode: 0o700 });
-      privateDir = await mkdtemp(join(candidate.path, candidate.prefix));
+      privateDir = await mkdtemp(join(candidate.path, prefix));
       break;
     } catch (err) {
       lastError = err;
@@ -278,18 +300,16 @@ function failureMessage(err, events, timeout) {
  */
 export async function runMuse(state, prompt, options = {}) {
   const { readOnly } = options;
-  await ensureModelListed(state, options);
-
-  const requestedSessionId = state.sessionId;
-  const args = ["exec", "--json", "--permission-profile", ":unrestricted"];
-  if (readOnly) args.push("--disable-write");
-  if (state.model) args.push("--model", state.model);
-  if (state.effort) args.push("--reasoning-effort", state.effort);
-  if (requestedSessionId) args.push("--session-id", requestedSessionId);
-
   let promptFile = null;
   try {
     promptFile = await createPromptFile(prompt, options);
+    await ensureModelListed(state, options);
+    const requestedSessionId = state.sessionId;
+    const args = ["exec", "--json", "--permission-profile", ":unrestricted"];
+    if (readOnly) args.push("--disable-write");
+    if (state.model) args.push("--model", state.model);
+    if (state.effort) args.push("--reasoning-effort", state.effort);
+    if (requestedSessionId) args.push("--session-id", requestedSessionId);
     args.push("--prompt-file", promptFile.path);
     const execOptions = { ...turnExecOptions(options, prompt), turnEnd: true };
     delete execOptions.input;
