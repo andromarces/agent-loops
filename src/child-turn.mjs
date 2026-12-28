@@ -1018,6 +1018,7 @@ export async function runChild(options) {
                     task: turnTask,
                     taskNamesIssue: trackingGate,
                     scratchDir,
+                    reviewerKind: role.kind,
                     requiredCheckSourceUnreadable,
                     checkpoint,
                     checkpointTrigger,

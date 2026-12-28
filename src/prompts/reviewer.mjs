@@ -262,6 +262,13 @@ const scratchWriteRule = (scratchDir, platform) =>
     ...toolCacheItems(scratchDir).map((item) => `- ${item}`),
   ].join("\n");
 
+// The Claude adapter passes `--permission-mode plan` as a write guard, and a model can read plan
+// mode as a ban on each command that writes. No other reviewer CLI gets the line (ADR 0403).
+const planModeLine = (reviewerKind) =>
+  reviewerKind === "claude"
+    ? "Plan mode only guards the reviewed files against edits: still run commands and tests, and write ignored or scratch files, as your rules allow."
+    : null;
+
 // The sandbox note states the actual mode of a Codex reviewer turn (ADR 0019, ADR 0038). A reviewer
 // that is not Codex gets none, because no adapter applies a mode for it. Each note fits any
 // repository: it names no tool or path, only what the mode allows.
@@ -307,8 +314,8 @@ const REVIEWER_READ_ONLY_RULE =
   "Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.";
 
 /**
- * Builds a reviewer prompt from `pr`, `prChecks`, `testRun`, `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, and `requiredCheckSourceUnreadable`.
- * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, and `requiredCheckSourceUnreadable` the no-source text.
+ * Builds a reviewer prompt from `pr`, `prChecks`, `testRun`, `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, `reviewerKind`, and `requiredCheckSourceUnreadable`.
+ * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, `reviewerKind` its CLI line, and `requiredCheckSourceUnreadable` the no-source text.
  * `full` defaults to `!resumed` and sends the full rule set, and a resumed turn includes the re-read rule in either form.
  * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part, and `sandboxMode` adds a full note or one delta mode line.
  * `task` adds the init block, `scratchDir` names the scratch folder, and `taskNamesIssue` overrides the init-task test.
@@ -325,6 +332,7 @@ export function reviewerPrompt({
   task = null,
   taskNamesIssue = null,
   scratchDir = null,
+  reviewerKind = null,
   requiredCheckSourceUnreadable = false,
   checkpoint = null,
   checkpointTrigger = null,
@@ -348,6 +356,7 @@ export function reviewerPrompt({
         ? `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`
         : `\n\nThe sandbox mode of this turn is ${sandboxMode}.`;
   const output = outputRule({ canWriteFile: sandboxMode !== "read-only" });
+  const guard = planModeLine(reviewerKind);
   if (!full) {
     const gateBlock = `${trackingGate ? `\n- ${TRACKING_CHECK_RULE}` : ""}\n- ${FINDING_CLASS_RULE}\n${requiredCheckRules(noReadableChecks, prWork, named?.number ?? null, namedPr, knownStatus)}${supplied}`;
     const testsBlock = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
@@ -357,7 +366,7 @@ export function reviewerPrompt({
 
 The first-turn rules still hold.
 
-- ${output}${gateBlock}${testsBlock}${scratchBlock}${sandbox}
+- ${output}${guard === null ? "" : `\n- ${guard}`}${gateBlock}${testsBlock}${scratchBlock}${sandbox}
 
 ${reviewerReportLead()}
 
@@ -369,7 +378,7 @@ ${prompt}`.trim(),
   }
   return escapeLineSeparators(
     `
-${REVIEWER_READ_ONLY_RULE}
+${REVIEWER_READ_ONLY_RULE}${guard === null ? "" : `\n${guard}`}
 
 ${scratchWriteRule(scratchDir, platform)}
 
@@ -395,13 +404,19 @@ ${prompt}
  * Builds an audit reviewer prompt with the read-only, scratch, sandbox, and safety rules only.
  * It carries no report block and no PR review rule: the findings document is the reply (ADR 0261 decision 9).
  */
-export function auditReviewerPrompt({ prompt, sandboxMode = null, scratchDir = null }) {
+export function auditReviewerPrompt({
+  prompt,
+  sandboxMode = null,
+  scratchDir = null,
+  reviewerKind = null,
+}) {
+  const guard = planModeLine(reviewerKind);
   const sandbox =
     sandboxMode === null
       ? ""
       : `\n\n${[sandboxHeader, ...auditSandboxNotes[sandboxMode], noEditLine].join("\n")}`;
   return escapeLineSeparators(
-    `${REVIEWER_READ_ONLY_RULE}
+    `${REVIEWER_READ_ONLY_RULE}${guard === null ? "" : `\n${guard}`}
 
 ${scratchWriteRule(scratchDir)}
 
