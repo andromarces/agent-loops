@@ -159,7 +159,7 @@ describe("copies of one attempt", () => {
     ];
     const later = [
       { type: "continued", earlier: { exitCode: 1, error: "aborted", maxSteps: 10 }, at: at(30) },
-      ...accept(2, 31).slice(1),
+      ...accept(2, 31),
       action("finish", 2, 40),
       gate(41),
     ];
@@ -298,24 +298,18 @@ describe("refunded interactive calls", () => {
     expect(built.loops[0].switches).toMatchObject([{ stepsBefore: 0, stepsAfter: 1 }]);
   });
 
-  // Requirement "exclude a refunded call from switch positions", in a headless loop, whose turn
-  // count comes from the invocations.
-  // Writer: the refused first turn of the runtime, and the operator, in the experiment log.
-  test("places a headless logged switch after a refunded call", () => {
-    const refusal = { status: "error", refusedModel: "claude-opus-5-6", report: null, error: "no" };
-    const data = run([
-      action("run_worker", 0, 1),
-      invocation("worker", 1, 2, claude({ input: 10 }, { input: 10 }), { status: "error" }),
-      result("worker", 0, 3, refusal),
-      ...childTurn("worker", 1, 10, claude({ input: 25 }, { input: 25 })),
-      action("finish", 1, 20),
-      gate(21),
-    ]);
-    const label = report([source(data)]).loops[0].run;
-    const switches = [{ atStep: 0, toModel: "claude-fable-5-2" }];
-    const built = report([source(data)], logLines({ type: "run", run: label, switches }));
-    expect(knownInput(built.consumption.loops.byModel)).toBe(35);
-    expect(built.context.replacements.modelOrCliChange).toBe(1);
+  // Requirement "exclude a refunded call from switch positions", when no later call takes its step.
+  // Writer: `role dispatch`, with a refused first reviewer turn as the last dispatch.
+  test("counts no turn after a switch for a refunded last call", () => {
+    const calls = [
+      invocation("worker", 1, 1, claude({ input: 1 })),
+      result("worker", 1, 2),
+      ...refused("reviewer", 2, 3, claude({ input: 7 }, undefined, "claude-opus-5-6")),
+    ];
+    const { run: label } = report([source(calls)]).loops[0];
+    const switches = [{ atStep: 1, role: "reviewer", toModel: "claude-fable-5-2" }];
+    const built = report([source(calls)], logLines({ type: "run", run: label, switches }));
+    expect(built.loops[0].switches).toMatchObject([{ stepsBefore: 1, stepsAfter: 0 }]);
   });
 });
 
