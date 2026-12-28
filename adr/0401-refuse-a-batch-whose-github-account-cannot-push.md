@@ -49,5 +49,6 @@ accepted
 ## Links
 
 - Issue: [#2753](https://github.com/andromarces/agent-loops/issues/2753)
+- Pull request: [#2765](https://github.com/andromarces/agent-loops/pull/2765)
 - Code: [`src/batch/supervisor.mjs`](../src/batch/supervisor.mjs), [`src/batch/adr-numbers.mjs`](../src/batch/adr-numbers.mjs)
 - Reference: [`docs/reference/batch.md`](../docs/reference/batch.md)
