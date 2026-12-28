@@ -715,6 +715,25 @@ test("wait-checks --outcome-rules separates a source refusal from another read e
   expect(rulesOf(other)).not.toContain("Run the --all command");
 });
 
+// Usefulness: verifies #2720: a canceled wait read no outcome, so its envelope carries no rule.
+test("a canceled wait-checks --outcome-rules carries no rule", async () => {
+  const repo = await newRunRepo();
+  const controller = new AbortController();
+  const args = ["wait-checks", "--cwd", repo, "--pr", "42", "--outcome-rules", "gate:1:all"];
+  const result = await executeRoleCommand(parseRoleArgs(args), {
+    gh: scriptedGh([PENDING]),
+    ...fakeClock(),
+    sleep: async () => {
+      controller.abort();
+      throw new Error("aborted");
+    },
+    signal: controller.signal,
+  });
+
+  expect(result.exitCode).toBe(130);
+  expect(result.payload).not.toHaveProperty("outcomeRules");
+});
+
 // Usefulness: verifies #2720: a flag value that names no prompt form is refused, and so is the flag
 // on another operation. No result silently drops its rules.
 test("wait-checks refuses an unknown or misplaced --outcome-rules value", async () => {
