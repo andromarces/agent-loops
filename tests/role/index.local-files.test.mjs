@@ -803,9 +803,9 @@ test("a failed read of one existing file keeps a copied hash", async () => {
   expect(state.localFilesCopiedSha256).not.toHaveProperty(".env");
 });
 
-// Usefulness: verifies more than 20 `unknown` paths all appear on the init envelope, with no cap.
-// Not redundant: the 20-entry cap is asserted on a later dispatch elsewhere.
-test("more than 20 unknown paths all appear on the init envelope", async () => {
+// Usefulness: verifies more than 20 existing and unknown paths at init are capped with counts.
+// Not redundant: it covers the init envelope cap and the unknown-priority order (ADR 0391).
+test("more than 20 unknown paths at init are capped with counts", async () => {
   await setup();
   const { base, main, linked } = await createLinkedWorkTree({ ignore: [".claude/"] });
   repos.push(base);
@@ -820,8 +820,10 @@ test("more than 20 unknown paths all appear on the init envelope", async () => {
   const result = await initAgain(linked);
 
   expect(result.exitCode).toBe(0);
-  expect(result.payload.localFiles.existing).toHaveLength(21);
-  expect(result.payload.localFilesDiffer).toHaveLength(21);
+  expect(result.payload.localFiles.existing).toHaveLength(20);
+  expect(result.payload.localFiles.existingCount).toBe(21);
+  expect(result.payload.localFilesDiffer).toHaveLength(20);
+  expect(result.payload.localFilesDifferCount).toBe(21);
   expect(result.payload.localFilesDiffer.every((entry) => entry.changed === "unknown")).toBe(true);
 });
 

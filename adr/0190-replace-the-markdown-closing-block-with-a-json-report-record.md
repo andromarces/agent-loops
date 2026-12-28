@@ -12,6 +12,8 @@ Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). T
 
 Partially superseded by [ADR 0304: Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md). The replaced part of decision 1 is its exact opening line: the sentence that the opening line is exactly ` ```agent-loop-report ` at column 0. ADR 0304 projects one backslash directly before the fence at column 0, then runs the present parser unchanged. The other rules of decision 1 stay in force: one JSON object in the block, whitespace only after the closing fence, prose and quoted text before the record, the outside-every-fence rule, and no other unfenced tagged opening line. The replaced part of decision 7 is its selection sentence that the last message with an attempt governs, for one case only: an earlier exact attempt and a later escaped attempt. The earlier exact attempt governs. Decision 7's other rules, including the OpenCode join and its interleaved-message and unidentified-parts guards, stay in force.
 
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). The replaced part of decision 10 puts the whole report or `raw` text in the result prompt and each envelope. Over 16,384 bytes, the payload is redacted. A redacted payload over 16,384 bytes carries an excerpt and a file path. The state and transcript keep the full text, and every other rule stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes these ADRs for runs that use the `json` report format. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.

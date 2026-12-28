@@ -1,9 +1,10 @@
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { runClaude } from "../../src/agents/claude.mjs";
-import { exec } from "../../src/lib/exec.mjs";
+import { claudeIsolationArgs, runClaude } from "../../src/agents/claude.mjs";
+import { exec, ExecError } from "../../src/lib/exec.mjs";
+import { redactJsonReplacer } from "../../src/lib/redact.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { runChild } from "../../src/child-turn.mjs";
 import { cleanRepoGit } from "../git-helpers.mjs";
@@ -1678,4 +1679,979 @@ test("claude leaves contextTokens unset when no assistant message names usage", 
   await runClaude(state, "p", { cwd: "/path", readOnly: false });
 
   expect(state.contextTokens).toBeUndefined();
+});
+
+// Usefulness: a compact_boundary event of the role session sets the compaction signal for the turn.
+test("claude sets conversationCompacted for a matching compact_boundary event", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify([
+      { type: "system", subtype: "init", session_id: "s1", model: "haiku" },
+      { type: "system", subtype: "compact_boundary", session_id: "s1" },
+      { type: "result", session_id: "s1", result: "ok" },
+    ]),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path" });
+
+  expect(state.conversationCompacted).toBe(true);
+});
+
+// Usefulness: another session id, a parent tool use, and a sidechain mark each exclude a compaction event.
+test.each([
+  ["another session id", { session_id: "other" }],
+  ["a parent tool use", { session_id: "s1", parent_tool_use_id: "tool-1" }],
+  ["a sidechain mark", { session_id: "s1", isSidechain: true }],
+])("claude ignores a compact_boundary event with %s", async (_name, extra) => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify([
+      { type: "result", session_id: "s1", result: "ok" },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        ...extra,
+      },
+    ]),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path" });
+
+  expect(state.conversationCompacted).toBeUndefined();
+});
+
+// Usefulness: a timed-out turn with empty stdout reads the saved role session file for a new compaction boundary.
+test("claude detects a compaction from the saved session file after a timeout with no stdout", async () => {
+  vi.mocked(exec).mockImplementationOnce(async (_cmd, args) => {
+    const id = args[args.indexOf("--session-id") + 1];
+    const projects = join(process.env.CLAUDE_CONFIG_DIR, "projects", "-p");
+    await mkdir(projects, { recursive: true });
+    await writeFile(
+      join(projects, `${id}.jsonl`),
+      JSON.stringify({
+        type: "system",
+        subtype: "compact_boundary",
+        isSidechain: false,
+        sessionId: id,
+        timestamp: new Date().toISOString(),
+      }),
+    );
+    throw Object.assign(new Error("timed out"), { stdout: "", stderr: "", timedOut: true });
+  });
+
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+  await expect(runClaude(state, "p", { cwd: "/path" })).rejects.toThrow("timed out");
+
+  expect(state.sessionId).toBeTruthy();
+  expect(state.conversationCompacted).toBe(true);
+});
+
+// Usefulness: a session file boundary older than the turn does not count as a new compaction.
+test("claude ignores a saved session file boundary from an earlier turn", async () => {
+  vi.mocked(exec).mockImplementationOnce(async (_cmd, args) => {
+    const id = args[args.indexOf("--session-id") + 1];
+    const projects = join(process.env.CLAUDE_CONFIG_DIR, "projects", "-p");
+    await mkdir(projects, { recursive: true });
+    await writeFile(
+      join(projects, `${id}.jsonl`),
+      JSON.stringify({
+        type: "system",
+        subtype: "compact_boundary",
+        isSidechain: false,
+        sessionId: id,
+        timestamp: "2000-01-01T00:00:00.000Z",
+      }),
+    );
+    throw Object.assign(new Error("timed out"), { stdout: "", stderr: "", timedOut: true });
+  });
+
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+  await expect(runClaude(state, "p", { cwd: "/path" })).rejects.toThrow("timed out");
+
+  expect(state.conversationCompacted).toBeUndefined();
+});
+
+const BOUNDED_OUTPUT_BYTES = 300 * 1024;
+const CLAUDE_FILLER = "CLAUDE-STDOUT-FILLER-2714";
+const CLAUDE_STDERR_FILLER = "CLAUDE-STDERR-FILLER-2714";
+const CLAUDE_NO_DETAIL = "no Claude error event in the output";
+
+const boundedClaudeStdout = (events = [], filler = CLAUDE_FILLER) =>
+  JSON.stringify([
+    { type: "system", subtype: "init", session_id: "s-bounded" },
+    {
+      type: "assistant",
+      session_id: "s-bounded",
+      message: { content: filler + "x".repeat(BOUNDED_OUTPUT_BYTES) },
+    },
+    {
+      type: "user",
+      session_id: "s-bounded",
+      message: { content: [{ type: "tool_result", content: filler }] },
+    },
+    ...events,
+  ]);
+
+const boundedClaudeFailure = (overrides = {}) =>
+  new ExecError("claude exited with code 1.\n\nfull stream", {
+    command: "claude",
+    exitCode: 1,
+    stdout: "",
+    stderr: "",
+    ...overrides,
+  });
+
+const runFailedClaude = async (failure, options = {}) => {
+  vi.mocked(exec).mockRejectedValueOnce(failure);
+  return runClaude(claudeState(), "p", { cwd: "/path", ...options }).catch((e) => e);
+};
+
+// Usefulness: verifies the base acceptance for 300 KB stdout, a gap no other Claude adapter test covers.
+test("claude bounds a failed turn with 300 KB of stdout and keeps the terminal result", async () => {
+  const stdout = boundedClaudeStdout([
+    {
+      type: "result",
+      is_error: true,
+      session_id: "s-bounded",
+      result: "API Error: 401 authentication failed",
+    },
+  ]);
+  const failure = boundedClaudeFailure({ stdout });
+
+  const caught = await runFailedClaude(failure);
+
+  expect(caught).toBe(failure);
+  expect(caught.message).toContain("claude exited with code 1:");
+  expect(caught.message).toContain("API Error: 401 authentication failed");
+  expect(caught.message).toContain(`${Buffer.byteLength(stdout)} stdout bytes, 0 stderr bytes`);
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.message).not.toContain(CLAUDE_FILLER);
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe("");
+  expect(caught.refusedModel).toBeUndefined();
+});
+
+// Usefulness: verifies 300 KB stderr yields a bounded start and end detail, which other tests do not check.
+test("claude bounds a failed turn with 300 KB of stderr", async () => {
+  const stderr = `${CLAUDE_STDERR_FILLER}${"s".repeat(BOUNDED_OUTPUT_BYTES)}\nError: Invalid API key\n`;
+  const failure = boundedClaudeFailure({ stderr });
+
+  const caught = await runFailedClaude(failure);
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail).toContain(CLAUDE_STDERR_FILLER);
+  expect(detail).toContain("Error: Invalid API key");
+  expect(detail).toContain(" ... ");
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message).toContain(`${Buffer.byteLength(stderr)} stderr bytes`);
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.stdout).toBe("");
+  expect(caught.stderr).toBe(stderr);
+});
+
+// Usefulness: verifies a multiline secret in stderr is redacted before splitting, which single-line secret tests cannot show.
+test("claude redacts a multiline stderr secret before splitting lines", async () => {
+  const value = "CLAUDE-FIRST-SECRET-LINE\nCLAUDE-SECOND-SECRET-LINE";
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
+  try {
+    const stderr = `Error: ${value}\n`;
+    const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+
+    expect(caught.message).not.toContain("CLAUDE-FIRST-SECRET-LINE");
+    expect(caught.message).not.toContain("CLAUDE-SECOND-SECRET-LINE");
+    expect(caught.message).toContain("[redacted:AGENT_LOOP_TEST_SECRET]");
+    expect(caught.stderr).toBe(stderr);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies whole-stderr detail keeps panic, login, and missing-session causes, which label choice loses.
+test.each([
+  [
+    "a Go-style panic with a long stack",
+    `panic: runtime error: invalid memory address ${Array.from(
+      { length: 20 },
+      (_, i) => `\ngoroutine ${i} [running]:\nmain.func${i}()\n\t/app/main.go:${i + 1} +0x123`,
+    ).join("")}`,
+    "panic: runtime error: invalid memory address",
+  ],
+  [
+    "an unlabeled login failure before a telemetry warning",
+    "Invalid API key. Run login.\nwarning: telemetry upload failed\n",
+    "Invalid API key. Run login.",
+  ],
+  [
+    "a cache error before the terminal missing-session line",
+    "error: cache read failed\nNo conversation found with session ID: gone\n",
+    "No conversation found with session ID: gone",
+  ],
+])("claude keeps the cause for %s", async (_name, stderr, cause) => {
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+
+  expect(caught.message).toContain(cause);
+  expect(caught.message.length).toBeLessThan(700);
+});
+
+// Usefulness: verifies a long stderr keeps its start and its end inside the 500-character detail limit.
+test("claude keeps the start and end of a long stderr", async () => {
+  const stderr = `START-CAUSE-2714 ${"m".repeat(1000)} END-CAUSE-2714`;
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail).toContain("START-CAUSE-2714");
+  expect(detail).toContain("END-CAUSE-2714");
+  expect(detail).toContain(" ... ");
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message.length).toBeLessThan(700);
+});
+
+// Usefulness: verifies stderr cause wins over an error-naming subtype while empty stderr falls back to the subtype.
+test("claude prefers a stderr cause over error_during_execution", async () => {
+  const stdout = boundedClaudeStdout([
+    {
+      type: "result",
+      is_error: true,
+      session_id: "s-bounded",
+      subtype: "error_during_execution",
+    },
+  ]);
+  const withStderr = await runFailedClaude(
+    boundedClaudeFailure({ stdout, stderr: "Error: real execution failure\n" }),
+  );
+  const withoutStderr = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(withStderr.message).toContain("Error: real execution failure");
+  expect(withStderr.message).not.toContain("error_during_execution");
+  expect(withoutStderr.message).toContain("error_during_execution");
+});
+
+// Usefulness: verifies the detail stops at the 500-character limit with ellipsis, which smaller messages do not prove.
+test("claude cuts terminal result text longer than 500 characters", async () => {
+  const stdout = boundedClaudeStdout([
+    { type: "result", is_error: true, session_id: "s-bounded", result: "E".repeat(2000) },
+  ]);
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail).toBe(`${"E".repeat(497)}...`);
+  expect(detail).toHaveLength(500);
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.message).not.toContain(CLAUDE_FILLER);
+});
+
+// Usefulness: verifies an output with no terminal failure text names the fixed no-detail text, not stdout content.
+test("claude names the no-detail text when the output holds no terminal failure", async () => {
+  const stdout = boundedClaudeStdout([]);
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).toBe(
+    `claude exited with code 1: ${CLAUDE_NO_DETAIL} (${Buffer.byteLength(stdout)} stdout bytes, 0 stderr bytes)`,
+  );
+  expect(caught.message).not.toContain(CLAUDE_FILLER);
+});
+
+// Usefulness: verifies the last complete result event decides, so an earlier result cannot name a later failure.
+test("claude reads the last error result event and ignores an earlier one", async () => {
+  const stdout = boundedClaudeStdout([
+    { type: "result", is_error: true, session_id: "s-bounded", result: "earlier provider error" },
+    { type: "result", is_error: true, session_id: "s-bounded", result: "terminal provider error" },
+  ]);
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).toContain("terminal provider error");
+  expect(caught.message).not.toContain("earlier provider error");
+});
+
+// Usefulness: verifies an error result before a truncated tail stays decisive, so the shared read keeps the event.
+test("claude keeps an earlier error result before a truncated tail", async () => {
+  const complete = JSON.stringify([
+    { type: "system", subtype: "init", session_id: "s-bounded" },
+    { type: "result", is_error: true, session_id: "s-bounded", result: "error before truncation" },
+  ]);
+  const stdout = `${complete}{"type":"result"`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).toContain("error before truncation");
+  expect(caught.message.length).toBeLessThan(700);
+});
+
+// Usefulness: verifies a final successful result event never contributes model text, even after an error result.
+test("claude ignores a final result event with is_error false", async () => {
+  const stdout = boundedClaudeStdout([
+    { type: "result", is_error: true, session_id: "s-bounded", result: "earlier provider error" },
+    { type: "result", is_error: false, session_id: "s-bounded", result: "model answer text" },
+  ]);
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).toBe(
+    `claude exited with code 1: ${CLAUDE_NO_DETAIL} (${Buffer.byteLength(stdout)} stdout bytes, 0 stderr bytes)`,
+  );
+  expect(caught.message).not.toContain("earlier provider error");
+  expect(caught.message).not.toContain("model answer text");
+});
+
+// Usefulness: verifies string errors entries supply the detail when result is absent, which other cases do not cover.
+test("claude reads the string errors entries when result is absent", async () => {
+  const stdout = boundedClaudeStdout([
+    {
+      type: "result",
+      is_error: true,
+      session_id: "s-bounded",
+      errors: ["first provider error", 7, null, "second provider error"],
+    },
+  ]);
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).toContain("first provider error second provider error");
+});
+
+// Usefulness: verifies an error-naming subtype supplies the detail and a success subtype never does.
+test.each([
+  ["error_during_execution", "error_during_execution"],
+  ["success", CLAUDE_NO_DETAIL],
+])("claude reads subtype %s as %s", async (subtype, expected) => {
+  const stdout = boundedClaudeStdout([
+    { type: "result", is_error: true, session_id: "s-bounded", subtype },
+  ]);
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).toContain(`claude exited with code 1: ${expected} `);
+});
+
+// Usefulness: verifies malformed result fields never throw or hide the original error, which a happy-path test cannot.
+test.each([
+  ["a number result", { result: 42, errors: "not an array", subtype: {} }, CLAUDE_NO_DETAIL],
+  [
+    "null and mixed values",
+    { result: null, errors: [1, null, { x: 1 }, []], subtype: ["error"] },
+    CLAUDE_NO_DETAIL,
+  ],
+  ["an empty list", { result: "", errors: [], subtype: 200 }, CLAUDE_NO_DETAIL],
+  [
+    "one valid errors entry",
+    { result: { text: "bad" }, errors: [{ x: 1 }, "valid provider error"], subtype: "success" },
+    "valid provider error",
+  ],
+])("claude ignores malformed result fields: %s", async (_name, fields, expected) => {
+  const stdout = boundedClaudeStdout([
+    { type: "result", is_error: true, session_id: "s-bounded", ...fields },
+  ]);
+  const failure = boundedClaudeFailure({ stdout });
+
+  const caught = await runFailedClaude(failure);
+
+  expect(caught).toBe(failure);
+  expect(caught.message).toContain(`claude exited with code 1: ${expected} `);
+  expect(caught.message).not.toContain("[object Object]");
+  expect(caught.message).not.toContain("undefined");
+  expect(caught.stdout).toBe(stdout);
+});
+
+// Usefulness: verifies a timeout, cancel, signal, overflow, or start failure reports its cause alone, hiding 300 KB output.
+test.each([
+  ["a timeout", { timedOut: true, exitCode: undefined }, "claude timed out after 30 seconds."],
+  ["a cancel", { isCanceled: true, exitCode: undefined }, "claude was canceled."],
+  [
+    "a signal",
+    { isTerminated: true, signal: "SIGTERM", exitCode: undefined },
+    "claude was killed by SIGTERM.",
+  ],
+  [
+    "an overflow",
+    { isMaxBuffer: true, exitCode: 0 },
+    "claude output exceeded the buffer limit and was cut.",
+  ],
+  ["a start failure", { exitCode: undefined }, "claude failed to start."],
+])("claude reports only the cause for %s with 300 KB of output", async (_name, flags, expected) => {
+  const stdout = boundedClaudeStdout([
+    {
+      type: "result",
+      is_error: true,
+      session_id: "s-bounded",
+      result: "ignored failure detail",
+    },
+  ]);
+  const stderr = `${CLAUDE_STDERR_FILLER}${"s".repeat(BOUNDED_OUTPUT_BYTES)}`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout, stderr, ...flags }), {
+    timeout: 30,
+  });
+
+  expect(caught.message).toBe(expected);
+  expect(caught.message).not.toContain(CLAUDE_FILLER);
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe(stderr);
+});
+
+// Usefulness: verifies a secret crossing the 500-character cut is redacted first, so no prefix leaks.
+test("claude redacts a secret that crosses the 500-character cut", async () => {
+  const value = "SYNTHETIC-VALUE-2714";
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", value);
+  try {
+    const stdout = boundedClaudeStdout([
+      {
+        type: "result",
+        is_error: true,
+        session_id: "s-bounded",
+        result: `${"x".repeat(487)}${value} tail`,
+      },
+    ]);
+
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+    expect(caught.message).toContain("x".repeat(400));
+    expect(caught.message).not.toContain(value);
+    expect(caught.message).not.toContain(value.slice(0, 6));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies local paths and the resolved Claude config root become [path], which the copilot test cannot prove.
+test("claude replaces local paths and its config root in terminal text", async () => {
+  vi.stubEnv("CLAUDE_CONFIG_DIR", "/home/example user/.claude");
+  try {
+    const cwd = "/home/user/project";
+    const configRoot = resolve(cwd, "/home/example user/.claude");
+    for (const [text, expected] of [
+      [
+        "cannot read /home/user/project/a.json because access is denied",
+        "cannot read [path] because access is denied",
+      ],
+      ["open /opt/example/lib/index.js failed", "open [path] failed"],
+      ["open ~/x/y now", "open [path] now"],
+      ["open file:///home/user/a.js:3 failed", "open [path] failed"],
+      [`open "${configRoot}/Client Records/config.json" failed`, 'open "[path]" failed'],
+    ]) {
+      const stdout = boundedClaudeStdout([
+        { type: "result", is_error: true, session_id: "s-bounded", result: text },
+      ]);
+
+      const caught = await runFailedClaude(boundedClaudeFailure({ stdout }), { cwd });
+
+      expect(caught.message).toContain(`claude exited with code 1: ${expected} `);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies a non-ExecError keeps its message, so only the exec failure message is bounded.
+test("claude leaves a non-ExecError message unchanged", async () => {
+  const stdout = boundedClaudeStdout([
+    { type: "result", is_error: true, session_id: "s-bounded", result: "provider failed" },
+  ]);
+  const failure = Object.assign(new Error("custom claude failure\n\nstream"), {
+    stdout,
+    stderr: "stderr text",
+  });
+
+  const caught = await runFailedClaude(failure);
+
+  expect(caught).toBe(failure);
+  expect(caught.message).toBe("custom claude failure\n\nstream");
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe("stderr text");
+});
+
+// Usefulness: verifies a missing-session ExecError keeps its mark while the message is bounded.
+test("claude keeps the missing-session mark on a bounded ExecError", async () => {
+  const failure = new ExecError("claude exited with code 1.\n\nfull stream", {
+    command: "claude",
+    exitCode: 1,
+    stdout: "",
+    stderr: `${MISSING}\n`,
+  });
+  vi.mocked(exec).mockRejectedValueOnce(failure);
+  const state = { kind: "claude", sessionId: "gone", model: null, effort: null };
+
+  const caught = await runClaude(state, "p", { cwd: "/path" }).catch((e) => e);
+
+  expect(caught).toBe(failure);
+  expect(caught.sessionMissing).toBe(true);
+  expect(caught.message).toContain("claude exited with code 1:");
+  expect(caught.message).toContain(MISSING);
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.refusedModel).toBeUndefined();
+  expect(caught.stdout).toBe("");
+  expect(caught.stderr).toBe(`${MISSING}\n`);
+});
+
+// Usefulness: verifies an in-use ExecError keeps its collision mark and cleared id while the message is bounded.
+test("claude keeps the session-in-use mark on a bounded ExecError", async () => {
+  const calls = [];
+  vi.mocked(exec).mockImplementationOnce(async (_cmd, args) => {
+    const id = args[args.indexOf("--session-id") + 1];
+    throw new ExecError(`claude exited with code 1.\n\n${IN_USE(id)}`, {
+      command: "claude",
+      exitCode: 1,
+      stdout: "",
+      stderr: IN_USE(id),
+    });
+  });
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+
+  const caught = await runClaude(state, "p", {
+    cwd: "/path",
+    onSessionAssigned: async (id) => calls.push(id),
+  }).catch((e) => e);
+
+  const rejected = preassignedId();
+  expect(caught.message).toContain("claude exited with code 1:");
+  expect(caught.message).toContain(IN_USE(rejected));
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.refusedModel).toBeUndefined();
+  expect(calls).toEqual([rejected, null]);
+  expect(state.sessionId).toBeNull();
+});
+
+// Usefulness: verifies a capacity ExecError keeps its transient mark while the message is bounded.
+test("claude keeps the capacity mark on a bounded ExecError", async () => {
+  const stdout = JSON.stringify([capacityInitEvent, CAPACITY_RESULT]);
+  const failure = new ExecError("claude exited with code 1.\n\nfull stream", {
+    command: "claude",
+    exitCode: 1,
+    stdout,
+    stderr: "stderr note",
+  });
+  vi.mocked(exec).mockRejectedValueOnce(failure);
+
+  const caught = await runClaude(claudeState(), "p", { cwd: "/path" }).catch((e) => e);
+
+  expect(caught).toBe(failure);
+  expect(caught.transient).toBe("capacity");
+  expect(caught.quotaExhausted).toBeUndefined();
+  expect(caught.refusedModel).toBeUndefined();
+  expect(caught.message).toContain("claude exited with code 1:");
+  expect(caught.message).toContain("API Error: Repeated 529 Overloaded errors.");
+  expect(caught.message).toContain("stderr bytes");
+  expect(caught.message).not.toContain("stderr note");
+  expect(caught.message.length).toBeLessThan(700);
+  expect(caught.stdout).toBe(stdout);
+  expect(caught.stderr).toBe("stderr note");
+});
+const DOWNLOAD_TOKEN = "SYNTHETIC-DOWNLOAD-TOKEN-2714";
+const downloadUrl = (separator) =>
+  `https://raw.githubusercontent.com/acme/repo/main/${"p".repeat(300)}/file.txt?a=1${separator}token=${DOWNLOAD_TOKEN}`;
+const structuredDownloadUrl = (separator) =>
+  `https://raw.githubusercontent.com/acme/repo/main?a=1${separator}token=${DOWNLOAD_TOKEN}&file:///home/user/project/secret.txt`;
+
+// Usefulness: verifies download-token redaction happens before the stderr cut, which plain secret tests cannot show.
+test.each([
+  ["raw ampersand", "&"],
+  ["JSON-escaped separator", "\\u0026"],
+])("claude redacts a download token at the kept stderr end for %s", async (_name, separator) => {
+  const stderr = `${"w".repeat(320)} ${downloadUrl(separator)}`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+
+  expect(caught.message).not.toContain("SYNTHETIC-DOWNLOAD");
+  expect(caught.message).not.toContain("TOKEN-2714");
+  expect(caught.message).toContain("[redacted:token]");
+});
+
+// Usefulness: verifies a structured field near the cut masks its download token before path replacement and cut.
+test.each([
+  ["raw ampersand", "&", 417],
+  ["JSON-escaped separator", "\\u0026", 412],
+])(
+  "claude masks a download token in a structured field near the cut for %s",
+  async (_name, separator, prefixLength) => {
+    const stdout = boundedClaudeStdout([
+      {
+        type: "result",
+        is_error: true,
+        session_id: "s-bounded",
+        result: `${"z".repeat(prefixLength)} ${structuredDownloadUrl(separator)}`,
+      },
+    ]);
+
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+    const serialized = JSON.stringify(
+      { status: "error", error: caught.message },
+      redactJsonReplacer,
+    );
+
+    expect(caught.message).toContain("raw.githubusercontent.com");
+    expect(caught.message).toContain("[redacted:token]");
+    expect(caught.message).toContain("[path]");
+    expect(caught.message).not.toContain("SYNTHETIC-DOWNLOAD");
+    expect(serialized).not.toContain("SYNTHETIC-DOWNLOAD");
+    expect(serialized).not.toContain("TOKEN-2714");
+  },
+);
+
+// Usefulness: verifies a surrogate pair split at the head stderr cut becomes well formed within the limit.
+test("claude keeps stderr well formed when the head cut splits a surrogate pair", async () => {
+  const stderr = `${"a".repeat(247)}😀${"b".repeat(300)}`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail.isWellFormed()).toBe(true);
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message.isWellFormed()).toBe(true);
+});
+
+// Usefulness: verifies a surrogate pair split at the tail stderr cut becomes well formed within the limit.
+test("claude keeps stderr well formed when the tail cut splits a surrogate pair", async () => {
+  const stderr = `${"a".repeat(300)}😀${"b".repeat(246)}`;
+
+  const caught = await runFailedClaude(boundedClaudeFailure({ stderr }));
+  const detail = caught.message.match(/^claude exited with code 1: (.*) \(\d+ stdout bytes/)?.[1];
+
+  expect(detail.isWellFormed()).toBe(true);
+  expect(detail.length).toBeLessThanOrEqual(500);
+  expect(caught.message.isWellFormed()).toBe(true);
+});
+// Usefulness: verifies JSON-text structured fields redact literal backslash-n secrets before parsing.
+test.each([
+  [
+    "result",
+    (secret) => [{ type: "result", is_error: true, session_id: "s-bounded", result: secret }],
+  ],
+  [
+    "errors",
+    (secret) => [
+      {
+        type: "result",
+        is_error: true,
+        session_id: "s-bounded",
+        errors: [secret, "other error"],
+      },
+    ],
+  ],
+  [
+    "subtype",
+    (secret) => [
+      { type: "result", is_error: true, session_id: "s-bounded", subtype: `error_${secret}` },
+    ],
+  ],
+])("claude redacts a JSON-text literal backslash-n secret in %s", async (_name, events) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "PEM-A\\nPEM-B");
+  try {
+    const stdout = boundedClaudeStdout(events("PEM-A\nPEM-B"));
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+    expect(caught.message).not.toContain("PEM-A");
+    expect(caught.message).not.toContain("PEM-B");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies JSON-text structured fields mask URL tokens joined across line breaks and hidden hosts.
+test.each([
+  [
+    "line-break join",
+    "UNRELATED-SECRET-2714",
+    "https://raw.githubusercontent.com/acme/repo\nhttps://example.com/file?token=SYNTHETIC-URL-TOKEN-2714",
+    "SYNTHETIC-URL-TOKEN-2714",
+  ],
+  [
+    "hidden host",
+    "raw.githubusercontent.com",
+    "raw.githubusercontent.com/acme/repo\nhttps://example.com/file?token=SYNTHETIC-HIDDEN-TOKEN-2714",
+    "SYNTHETIC-HIDDEN-TOKEN-2714",
+  ],
+])("claude redacts a JSON-text structured URL case: %s", async (_name, envValue, text, token) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
+  try {
+    const stdout = boundedClaudeStdout([
+      { type: "result", is_error: true, session_id: "s-bounded", result: text },
+    ]);
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+    expect(caught.message).not.toContain(token);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies Go-spelled original streams redact before parsing across Claude structured fields.
+test.each([
+  [
+    "result bracket URL join",
+    "UNRELATED-SECRET-2714",
+    `[{"type":"result","is_error":true,"result":"https://raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-GO-TOKEN-2714\\u003e"}]`,
+    ["SYNTHETIC-GO-TOKEN-2714"],
+  ],
+  [
+    "result hidden host",
+    "raw.githubusercontent.com",
+    `[{"type":"result","is_error":true,"result":"raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-HIDDEN-TOKEN-2714\\u003e"}]`,
+    ["SYNTHETIC-HIDDEN-TOKEN-2714"],
+  ],
+  [
+    "errors literal ampersand secret",
+    "LITERAL-\\u0026-SECRET-2714",
+    `[{"type":"result","is_error":true,"errors":["LITERAL-\\u0026-SECRET-2714"]}]`,
+    ["LITERAL-", "SECRET-2714"],
+  ],
+  [
+    "subtype bracket URL join",
+    "UNRELATED-SECRET-2714",
+    `[{"type":"result","is_error":true,"subtype":"error_https://raw.githubusercontent.com/acme/repo\\u003c\\nhttps://example.com/file?token=SYNTHETIC-SUB-TOKEN-2714\\u003e"}]`,
+    ["SYNTHETIC-SUB-TOKEN-2714"],
+  ],
+  [
+    "result decoded-only ampersand secret",
+    "SYNTH-&-SECRET-2714",
+    `[{"type":"result","is_error":true,"result":"SYNTH-\\u0026-SECRET-2714"}]`,
+    ["SYNTH-", "SECRET-2714"],
+  ],
+  [
+    "result decoded-only token query",
+    "UNRELATED-SECRET-2714",
+    `[{"type":"result","is_error":true,"result":"https://raw.githubusercontent.com/acme/repo\\u003ftoken=SYNTHETIC-QUERY-TOKEN-2714"}]`,
+    ["SYNTHETIC-QUERY-TOKEN-2714"],
+  ],
+])("claude redacts a Go-spelled structured field: %s", async (_name, envValue, stdout, parts) => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", envValue);
+  try {
+    const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+    for (const part of parts) {
+      expect(caught.message).not.toContain(part);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies a dropped result event returns [*] without an earlier event or stderr cause.
+test("claude returns [*] when stream redaction drops a result event", async () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "AAAAAAA\\");
+  try {
+    const stdout =
+      '[{"type":"result","is_error":true,"session_id":"s","result":"AAAAAAA\\"EARLIER-EVENT-2714"},{"type":"result","is_error":true,"session_id":"s","result":"REAL-CAUSE-2714"}]';
+    const caught = await runFailedClaude(
+      boundedClaudeFailure({ stdout, stderr: "Error: STDERR-CAUSE-2714\n" }),
+    );
+
+    expect(caught.message).toContain("[*]");
+    expect(caught.message).not.toContain("EARLIER-EVENT-2714");
+    expect(caught.message).not.toContain("REAL-CAUSE-2714");
+    expect(caught.message).not.toContain("STDERR-CAUSE-2714");
+    expect(caught.message).not.toContain("AAAAAAA");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies ordinary Go-spelled diagnostics keep their cause without a [*] fallback.
+test.each([
+  ["canonical", (text) => JSON.stringify(text)],
+  [
+    "go",
+    (text) =>
+      JSON.stringify(text)
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026")
+        .replace(/\u2028/g, "\\u2028"),
+  ],
+  [
+    "ascii",
+    (text) =>
+      JSON.stringify(text).replace(
+        /[^\u0020-\u007E]/g,
+        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      ),
+  ],
+  ["slash", (text) => JSON.stringify(text).replaceAll("/", "\\/")],
+])("claude keeps an ordinary diagnostic cause for %s spelling", async (_name, encode) => {
+  const diagnostic =
+    'quote " backslash \\ line\nbreak 日本語 😀 C:\\Users\\Example\\file.txt CAUSE-2714 <tag>&';
+  const stdout = `[{"type":"result","is_error":true,"result":${encode(diagnostic)}}]`;
+  const caught = await runFailedClaude(boundedClaudeFailure({ stdout }));
+
+  expect(caught.message).not.toContain("[*]");
+  expect(caught.message).toContain("CAUSE-2714");
+});
+
+// Usefulness: acceptance (ADR 0391) — excerpt grant uses Claude's double-slash absolute path.
+test("claude adds a read allow rule for the excerpt directory only", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path", readOnly: false, excerptDir: "/x/y" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//x/y/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const win = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(win, "p", { cwd: "C:\\w", readOnly: false, excerptDir: "C:\\x\\y" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//C:/x/y/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const plain = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(plain, "p", { cwd: "/path", readOnly: false });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).not.toContain("--allowedTools");
+});
+
+// Usefulness: acceptance (ADR 0391) — Claude escapes glob characters and keeps ordinary path chars.
+test("claude escapes glob characters in the excerpt rule and keeps spaces and parentheses", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  await runClaude({ kind: "claude", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/path",
+    readOnly: false,
+    excerptDir: "/x/star*dir",
+  });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//x/star\\*dir/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  await runClaude({ kind: "claude", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/path",
+    readOnly: false,
+    excerptDir: "/Program Files (x86)/sub",
+  });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//Program Files (x86)/sub/**)");
+});
+
+const ISOLATED_TOOLS = ["Bash", "Read", "Grep", "Glob"];
+
+// Usefulness: verifies a turn without isolate keeps the exact arguments for worker and reviewer roles.
+test("claude keeps its exact arguments without isolate on first and resumed turns", async () => {
+  for (const role of ["worker", "reviewer"]) {
+    for (const sessionId of [null, "sess-resumed"]) {
+      vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+        const first = argv.indexOf("--session-id");
+        return {
+          stdout: JSON.stringify({
+            session_id: first === -1 ? "sess-resumed" : argv[first + 1],
+            result: "ok",
+          }),
+          stderr: "",
+        };
+      });
+      const state = { kind: "claude", sessionId, model: null, effort: null };
+      await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, role });
+      const args = vi.mocked(exec).mock.calls.at(-1)[1];
+      if (sessionId === null) {
+        expect(args[1]).toBe("--session-id");
+        expect(args[3]).toBe("--output-format");
+        expect([args[0], args[1], args[3], args[4], args[5]]).toEqual([
+          "-p",
+          "--session-id",
+          "--output-format",
+          "json",
+          "--verbose",
+        ]);
+        expect(args).toHaveLength(6);
+      } else {
+        expect(args).toEqual([
+          "-p",
+          "--resume",
+          "sess-resumed",
+          "--output-format",
+          "json",
+          "--verbose",
+        ]);
+      }
+    }
+  }
+});
+
+// Usefulness: verifies isolated Claude roles receive the shared flags on first and resumed turns.
+test("claude passes isolation flags for every role on first and resumed turns", async () => {
+  const expectedTools =
+    process.platform === "win32" ? [...ISOLATED_TOOLS, "PowerShell"] : ISOLATED_TOOLS;
+  for (const role of ["orchestrator", "worker", "reviewer"]) {
+    for (const sessionId of [null, "sess-resumed"]) {
+      vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+        const first = argv.indexOf("--session-id");
+        return {
+          stdout: JSON.stringify({
+            session_id: first === -1 ? "sess-resumed" : argv[first + 1],
+            result: "ok",
+          }),
+          stderr: "",
+        };
+      });
+      const state = { kind: "claude", sessionId, model: null, effort: null };
+      await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, role, isolate: true });
+      const args = vi.mocked(exec).mock.calls.at(-1)[1];
+      expect(args).toContain("--strict-mcp-config");
+      expect(args).toContain("--disable-slash-commands");
+      if (role === "worker") {
+        expect(args).not.toContain("--tools");
+      } else {
+        const index = args.indexOf("--tools");
+        expect(index).toBeGreaterThan(-1);
+        expect(args[index + 1].split(",")).toEqual(expectedTools);
+      }
+      if (args.includes("--tools")) expect(args).toContain("--strict-mcp-config");
+    }
+  }
+});
+
+// Usefulness: verifies the tools value includes PowerShell only on Windows and never without strict config.
+test("claude builds the isolated tool list for each platform", () => {
+  expect(claudeIsolationArgs({ role: "reviewer", platform: "win32" })).toEqual([
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--tools",
+    "Bash,Read,Grep,Glob,PowerShell",
+  ]);
+  expect(claudeIsolationArgs({ role: "orchestrator", platform: "linux" })).toEqual([
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--tools",
+    "Bash,Read,Grep,Glob",
+  ]);
+  expect(claudeIsolationArgs({ role: "worker", platform: "win32" })).toEqual([
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+  ]);
+  for (const role of ["orchestrator", "worker", "reviewer"]) {
+    const args = claudeIsolationArgs({ role, platform: "win32" });
+    if (args.includes("--tools")) expect(args).toContain("--strict-mcp-config");
+  }
+});
+
+// Usefulness: verifies isolation combines with the shell and browser denials without losing a denied tool.
+test("claude combines isolation with the shell and browser denials", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "test prompt", {
+    cwd: "/path",
+    readOnly: false,
+    role: "worker",
+    isolate: true,
+    noShell: true,
+    noBrowser: true,
+  });
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  const deny = args[args.indexOf("--disallowedTools") + 1];
+  expect(deny.split(",")).toEqual([...DENIED_TOOLS, ...BROWSER_DENIED_TOOLS]);
+  expect(args).toContain("--no-chrome");
+  expect(args).toContain("--strict-mcp-config");
+  expect(args).toContain("--disable-slash-commands");
+  expect(args).not.toContain("--tools");
 });

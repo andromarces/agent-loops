@@ -200,7 +200,8 @@ const CLAUDE_PROJECT_EXEC_KEYS = [
 const CLAUDE_SYNCED_SKIP_NAMES = new Set([".last-complete-round", ".marketplaces.json"]);
 
 // Single data table of documented startup locations across Copilot, Claude Code, and OpenCode.
-// All three CLIs are always covered because set-model or a fallback can switch CLI mid-run.
+// Codex, Antigravity, and Muse Code have no path list (ADR 0317).
+// All three listed CLIs are always covered because set-model or a fallback can switch CLI mid-run.
 export const STARTUP_PATH_SPECS = [
   // GitHub Copilot CLI — project (cwd up to repo root)
   {
@@ -1115,7 +1116,7 @@ function collectMarketplacesFromJson(
 
 /**
  * Returns the startup files and directories for Copilot, Claude Code, and OpenCode.
- * `codex` and `agy` have no path list (ADR 0317).
+ * `codex`, `agy`, and `muse` have no path list (ADR 0317).
  * @param {{ cwd: string, root?: string, env?: NodeJS.ProcessEnv, platform?: string }} options
  */
 export function startupFilePaths({ cwd, root, env = process.env, platform = process.platform }) {

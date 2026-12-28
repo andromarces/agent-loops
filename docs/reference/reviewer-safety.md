@@ -45,7 +45,7 @@ The flag needs `--reviewer codex`. The adapter uses the same `-c sandbox_mode` f
 | `workspace-write`  | `--reviewer-sandbox workspace-write`, or the alias `--reviewer-workspace-write` | `-c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=false` |
 
 The mode is fixed at init on the interactive path, and a headless `--continue-from` run keeps the earlier mode. A run from before ADR 0038 keeps its sandbox: `workspace-write` if it held `--reviewer-workspace-write`, `read-only` otherwise.
-The reviewer prompt gains one note that states the actual mode:
+A full reviewer turn gains one note that states the actual mode, and a resumed delta turn carries one line that names the mode:
 
 - The turn has no sandbox, or the read-only sandbox, or the workspace-write sandbox.
 - In a sandboxed mode, its shell commands have no network, and a user execpolicy rule is an exception.
@@ -124,14 +124,15 @@ On Windows 11 a child `node` spawn returned an error, and `pnpm test --version` 
 
 #### Read-only subagent fan-out
 
-Every adapter can fan out from a read-only turn to child subagents. The per-adapter probe and its versions are in issue #90.
+Every probed adapter can fan out from a read-only turn to child subagents. Muse Code is not probed (ADR 0400). The per-adapter probe and its versions are in issue #90.
 
-- `claude`: Plan mode delegates research to the built-in Explore and Plan subagents, which inherit the role model. The adapter sets `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1` on read-only turns only, so plan mode reads files directly. Worker turns stay unchanged. The variable disables only the built-in Explore and Plan subagents. The general-purpose and custom subagents stay available, and a Claude Code version before 2.1.198 ignores the variable.
+- `claude`: Plan mode delegates research to the built-in Explore and Plan subagents, which inherit the role model. The adapter sets `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1` on read-only turns only, so plan mode reads files directly, and a Claude Code version before 2.1.198 ignores the variable. Worker turns stay unchanged. The variable disables only the built-in Explore and Plan subagents. The general-purpose and custom subagents stay available, except in an isolated orchestrator or reviewer turn, whose tool allowlist leaves them out ([ADR 0392](https://github.com/andromarces/agent-loops/blob/main/adr/0392-isolate-named-claude-roles-from-mcp-servers-and-skills.md)). Isolated workers keep their built-in tools.
 - `codex`: A read-only `exec` turn keeps the collaboration tools. `spawn_agent` subagents inherit the parent model and reasoning effort. No tested switch disables it, so a read-only turn can cost the parent model a multiple of what the transcript suggests.
 - `agy`: A plan-mode turn runs a `research` subagent through `invoke_subagent`. A subagent defaults to `inherit`, the parent model. No CLI flag or setting disables it.
 - `opencode`: A plan turn runs an `explore` subagent through the `subagent` tool. The `explore` and `general` agents set no model, so they inherit the session model. The adapter sets `OPENCODE_CONFIG_CONTENT` with an `agent.plan.permission` map that denies `subagent` and `edit` on read-only turns only. OpenCode applies that agent entry after the user config, so a global, project, or per-agent allow cannot cancel either deny; an administrator-managed OpenCode configuration is assembled after that entry, where a per-agent allow for the same agent can restore either action and a top-level `permission` allow cannot (issue #107, [ADR 0245](https://github.com/andromarces/agent-loops/blob/main/adr/0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)). The `edit` deny removes the edit and write tools under those operator layers. A read-only worker probe of a `--worker-no-browser` run, with or without `--worker-no-shell`, adds the browser and delegation denies to the `plan` entry in the same runtime layer ([ADR 0250](https://github.com/andromarces/agent-loops/blob/main/adr/0250-enforce-the-browser-policy-on-opencode-workers.md)).
   - Under the operator layers the tools are absent entirely, so a read-only turn cannot save plan files under `~/.opencode/plan/*` either; a managed per-agent `edit` allow on `plan` is assembled after the runtime entry and can restore writes. Shell stays available for read-only commands such as `git diff`. The adapter does not deny `shell`, so a read-only turn can still write through shell. A user-set `OPENCODE_CONFIG_CONTENT` is replaced on read-only turns, so permission rules belong in `opencode.json`. Worker turns stay unchanged.
 - `copilot`: A read-only turn runs an `explore` subagent through `task` and a `search-subagent` through `search_code_subagent`. Copilot subagents do not inherit the role model, so a read-only turn does not multiply the role-model budget. The subagent still runs and still costs money on its own model. No switch is reliable: `--excluded-tools task` removed `task`, and the model then used `search_code_subagent`.
+- `muse`: Fan-out from a read-only turn is not probed (ADR 0400).
 
 Per-model usage cannot separate parent tokens from subagent tokens on the same model (#47). Fan-out above rests on tool-call traces and the controlled A/B probe, not on token totals.
 

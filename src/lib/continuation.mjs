@@ -18,6 +18,7 @@ import {
   reviewerSandboxError,
 } from "./args.mjs";
 import { sha256 } from "./hash.mjs";
+import { normalizeStoredIsolateRoles } from "./isolate-roles.mjs";
 import { validateStartupFileGuard } from "./startup-file-guard.mjs";
 import { readSessionRecord } from "./session-record.mjs";
 
@@ -61,6 +62,8 @@ export async function readContinuation(path) {
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
       (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
+      (earlier.compactedInstructionsPending !== undefined &&
+        typeof earlier.compactedInstructionsPending !== "boolean") ||
       (earlier.bodyEditRulesPending !== undefined &&
         typeof earlier.bodyEditRulesPending !== "boolean") ||
       (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
@@ -370,6 +373,41 @@ export function resolveWorkerNoBrowser(held, requested) {
 }
 
 /**
+ * The isolation list that the earlier run recorded in the transcript `options`. A transcript from
+ * before the option reads as none; a malformed stored value throws (ADR 0392).
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {string[]}
+ */
+export function earlierIsolateRoles(transcript, path) {
+  const held = transcript.options?.isolateRoles;
+  if (held === undefined) return [];
+  try {
+    return normalizeStoredIsolateRoles(held);
+  } catch {
+    throw new Error(
+      `--continue-from ${path} has an invalid isolateRoles option: ${JSON.stringify(held)}.`,
+    );
+  }
+}
+
+/**
+ * The isolation list of a continued run. An omitted flag keeps the stored list, an equal normalized
+ * list is accepted, and any other list is refused in both directions (ADR 0392).
+ * @param {string[]} held the normalized list that the earlier run recorded
+ * @param {string[]} requested the normalized list that the new call named, empty when omitted
+ * @returns {string[]}
+ */
+export function resolveIsolateRoles(held, requested) {
+  if (requested.length > 0 && JSON.stringify(requested) !== JSON.stringify(held)) {
+    throw new Error(
+      `--isolate-roles cannot be changed by --continue-from (the earlier run held: ${JSON.stringify(held)}).`,
+    );
+  }
+  return held;
+}
+
+/**
  * The startup file guard state that the earlier run recorded in its transcript (ADR 0317).
  * Absent or null returns null; a malformed field throws so a recorded refusal is never dropped.
  * @param {{ startupFileGuard?: unknown }} transcript
@@ -468,6 +506,9 @@ async function applySessionRecord(path, bytes, transcript) {
       sessionId: record.sessionId,
       sessionUnconfirmed: true,
       ...(record.pendingFullRules === true ? { pendingFullRules: true } : {}),
+      ...(record.compactedInstructionsPending === true
+        ? { compactedInstructionsPending: true }
+        : {}),
       ...(record.sessionPromptBytes === undefined
         ? {}
         : { sessionPromptBytes: record.sessionPromptBytes }),
@@ -485,6 +526,7 @@ export function clearChangedRoleSession(role) {
   delete role.sessionUnconfirmed;
   delete role.conversationReplaced;
   delete role.pendingFullRules;
+  delete role.compactedInstructionsPending;
   delete role.bodyEditRulesPending;
   delete role.timeoutWorkerNotePending;
   delete role.taskSentTo;
@@ -578,13 +620,19 @@ export function restoreSessions(roles, earlier, cwd) {
       if (earlier.roles[role].conversationReplaced === true && roles[role].sessionId !== null) {
         roles[role].conversationReplaced = true;
       }
-    } else if (
-      (earlier.roles[role].conversationReplaced === true ||
-        earlier.roles[role].pendingFullRules === true) &&
-      roles[role].sessionId !== null
-    ) {
-      roles[role].conversationReplaced = true;
-      roles[role].pendingFullRules = true;
+      if (
+        earlier.roles[role].compactedInstructionsPending === true &&
+        roles[role].sessionId !== null
+      ) {
+        roles[role].compactedInstructionsPending = true;
+      }
+    } else if (roles[role].sessionId !== null) {
+      if (earlier.roles[role].conversationReplaced === true) {
+        roles[role].conversationReplaced = true;
+      }
+      if (earlier.roles[role].pendingFullRules === true) {
+        roles[role].pendingFullRules = true;
+      }
     }
     // The worker body-edit mark belongs to the session it names, so it carries over only with
     // that session id. The reviewer and orchestrator never carry it.

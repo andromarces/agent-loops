@@ -18,6 +18,8 @@ import {
   TASK_SOURCE_CONFLICT,
 } from "./lib/args.mjs";
 import { checkpointReport } from "./lib/checkpoint.mjs";
+import { mutationPathsForRecord } from "./lib/snapshot.mjs";
+import { assertOperatorSize } from "./lib/limits.mjs";
 import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
@@ -26,6 +28,7 @@ import { protectProgramLookup } from "./lib/program-lookup.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
 import { workerNoBrowserRefusal } from "./lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "./lib/worker-no-shell.mjs";
+import { isolateRolesRefusal, parseIsolateRoles } from "./lib/isolate-roles.mjs";
 import { recordModelChange } from "./lib/change-records.mjs";
 import { sendWorkerTimeoutReport } from "./lib/worker-timeout-report.mjs";
 import { printHelp } from "./help.mjs";
@@ -65,6 +68,7 @@ export function parseArgs(argv) {
     fallbackWorkerModel: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    isolateRoles: [],
     sessionPromptBytes: null,
   };
   for (const role of ROLES) {
@@ -100,6 +104,10 @@ export function parseArgs(argv) {
 
         case "--worker-no-browser":
           options.workerNoBrowser = true;
+          return true;
+
+        case "--isolate-roles":
+          options.isolateRoles = parseIsolateRoles(readInline(arg, false, true));
           return true;
 
         case "--help":
@@ -147,6 +155,14 @@ export function parseArgs(argv) {
   if (options.workerNoBrowser) {
     const noBrowserRefusal = workerNoBrowserRefusal(options.worker);
     if (noBrowserRefusal) throw new Error(noBrowserRefusal);
+  }
+  if (options.isolateRoles.length > 0) {
+    const isolateRefusal = isolateRolesRefusal(options.isolateRoles, {
+      orchestrator: options.orchestrator,
+      worker: options.worker,
+      reviewer: options.reviewer,
+    });
+    if (isolateRefusal) throw new Error(isolateRefusal);
   }
 
   // The batch passes this statement only on a resumed run, and a review-only run dispatches no
@@ -261,12 +277,14 @@ async function loadContinuation({
     {
       carryEarlierEvents,
       earlierReportFormat,
+      earlierIsolateRoles,
       earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
       latestWorkerReportFromTranscript,
       earlierWorkerNoShell,
+      resolveIsolateRoles,
       resolveReportFormat,
       resolveReviewerSandbox,
       resolveSessionPromptBytes,
@@ -325,6 +343,22 @@ async function loadContinuation({
         throw Object.assign(new Error(noBrowserRefusal), { usage: true });
       }
     }
+    // The stored isolation list governs the continuation too, and every named role CLI must still
+    // have a verified isolation form (ADR 0392). This check runs before any probe turn.
+    options.isolateRoles = resolveIsolateRoles(
+      earlierIsolateRoles(earlier, options.continueFrom),
+      options.isolateRoles,
+    );
+    if (options.isolateRoles.length > 0) {
+      const isolateRefusal = isolateRolesRefusal(options.isolateRoles, {
+        orchestrator: roles.orchestrator.kind,
+        worker: roles.worker.kind,
+        reviewer: roles.reviewer.kind,
+      });
+      if (isolateRefusal) {
+        throw Object.assign(new Error(isolateRefusal), { usage: true });
+      }
+    }
     options.sessionPromptBytes = resolveSessionPromptBytes(
       earlierSessionPromptBytes(earlier, options.continueFrom),
       options.sessionPromptBytes,
@@ -372,6 +406,7 @@ async function loadContinuation({
           signal,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          isolateRoles: options.isolateRoles,
           startupGuard: loadedStartupFileGuard
             ? {
                 baseline: loadedStartupFileGuard,
@@ -557,6 +592,8 @@ export async function main(
   let options;
   try {
     options = parseArgs(argv);
+    if (options.task !== null) assertOperatorSize("--task", options.task);
+    if (options.workerNote !== null) assertOperatorSize("--worker-note", options.workerNote);
     // A continuation whose explicit review-only mode already refuses a flag settles that
     // refusal before the task read, so a stdin producer cannot mask it. Every other
     // continuation reads the task first, then the transcript once in `loadContinuation`.
@@ -565,6 +602,7 @@ export async function main(
     }
     if (options.taskFile !== null) {
       options.task = await readTaskFile(options.taskFile, stdin);
+      assertOperatorSize("--task-file", options.task);
       assertTask(options.task);
     }
   } catch (err) {
@@ -662,6 +700,9 @@ export async function main(
         : null;
       transcriptData.exitCode = exitCode;
       transcriptData.error = errorText;
+      const mutationPaths = failed ? mutationPathsForRecord(error) : null;
+      if (mutationPaths !== null) transcriptData.errorPaths = mutationPaths;
+      else delete transcriptData.errorPaths;
       await writeTranscript();
       if (failed) {
         console.error(`\n${errorText}`);
@@ -719,6 +760,7 @@ export async function main(
           reportFormat: options.reportFormat,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          isolateRoles: options.isolateRoles,
           startupFileGuard: earlierStartupFileGuard,
           onStartupFileGuardInit: async (baseline) => {
             setStartupFileGuard(baseline);
@@ -740,6 +782,7 @@ export async function main(
             ? { onSessionAssigned, onWorkerBoundary: writeAtWorkerBoundary }
             : {}),
           signal: controller.signal,
+          transcript: options.transcript ?? null,
           roles: transcriptData.roles,
           agents,
           onEvent,
@@ -786,10 +829,20 @@ export async function main(
 
 if (isEntryPoint(import.meta.filename)) {
   protectProgramLookup();
-  main().catch((error) => {
-    console.error(
-      `\n${redactedText(readProp(error, "stack") ?? readProp(error, "message") ?? error)}`,
-    );
-    process.exitCode = 1;
-  });
+  main()
+    .then(() => {
+      if (
+        process.argv[2] === "body-lock" &&
+        (process.exitCode === 130 || process.exitCode === 143) &&
+        process.stdout.writableLength > 0
+      ) {
+        process.exit(process.exitCode);
+      }
+    })
+    .catch((error) => {
+      console.error(
+        `\n${redactedText(readProp(error, "stack") ?? readProp(error, "message") ?? error)}`,
+      );
+      process.exitCode = 1;
+    });
 }

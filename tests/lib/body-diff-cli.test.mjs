@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
-import { runBodyDiff } from "../../src/lib/body-diff-cli.mjs";
+import { compareBodyTexts, runBodyDiff } from "../../src/lib/body-diff-cli.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 
@@ -187,6 +187,28 @@ test("the body-diff subcommand prints non-ASCII lines above the line bound as th
     Buffer.from([...printed("-", firstLines), ...printed("+", editedLines)].join("")),
   );
   expect(result.code).toBe(1);
+});
+
+// Usefulness: acceptance #2723 — a signal-ended print wait resolves printed false and leaks no listener.
+test("compareBodyTexts reports printed false when a signal ends the wait", async () => {
+  const controller = new AbortController();
+  let writeCallback = null;
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk, encoding, callback) => {
+    writeCallback = typeof encoding === "function" ? encoding : callback;
+    return false;
+  });
+  const listeners = process.stdout.listenerCount("error");
+  const pending = compareBodyTexts("a\n", "b\n", controller.signal);
+  controller.abort();
+  const result = await pending;
+  expect(result).toEqual({ code: 1, printed: false });
+  const failure = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+  expect(() => {
+    writeCallback?.(failure);
+    process.stdout.emit("error", failure);
+  }).not.toThrow();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(process.stdout.listenerCount("error")).toBe(listeners);
 });
 
 // Usefulness: issue #2581 — a failed write keeps the exit code, throws nothing, and leaves no stdout listener; a process run cannot observe the listener.

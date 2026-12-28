@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). The replaced part is decision 4's uncapped init envelope. Each list caps at 20 entries with a count when cut, and `unknown` entries come first. Every other decision stays in force.
 
 ## Supersedes
 

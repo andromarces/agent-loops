@@ -1287,6 +1287,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         reportFormat: prepared.reportFormat,
         workerNoShell: prepared.workerNoShell === true,
         workerNoBrowser: prepared.workerNoBrowser === true,
+        ...(prepared.isolateRoles?.length > 0 ? { isolateRoles: prepared.isolateRoles } : {}),
         noCopyLocalFiles: prepared.noCopyLocalFiles === true,
         roles: prepared.roles,
         ...(prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined

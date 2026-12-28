@@ -1,8 +1,11 @@
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+import { main } from "../../src/cli.mjs";
+import { bodyLockFile } from "../../src/lib/body-lock.mjs";
 import { isEntryPoint, runnableEntry } from "../../src/lib/entrypoint.mjs";
+import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 async function withArgv1(value, run) {
@@ -71,4 +74,56 @@ test("a runnable entry is the bootstrap only for a POSIX path with a backslash",
   expect(runnableEntry("/opt/a\\b/src/cli.mjs", "darwin")).toBe("/opt/a\\b/src/cli.bootstrap.cjs");
   expect(runnableEntry("/opt/ab/src/cli.mjs", "linux")).toBe("/opt/ab/src/cli.mjs");
   expect(runnableEntry("C:\\a\\src\\cli.mjs", "win32")).toBe("C:\\a\\src\\cli.mjs");
+});
+
+// Usefulness: acceptance #2723 — an in-process main() caller continues after a body-lock signal exit.
+test("main returns to its caller after a canceled body-lock wait", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "entrypoint-body-lock-"));
+  const root = join(dir, "locks");
+  await mkdir(root, { recursive: true });
+  const savedRoot = process.env.AGENT_LOOP_BODY_LOCKS_ROOT;
+  const savedExitCode = process.exitCode;
+  const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => {
+    throw new Error("process.exit called");
+  });
+  let emitted = false;
+  const errors = [];
+  vi.spyOn(console, "error").mockImplementation((...args) => {
+    const line = args.join(" ");
+    errors.push(line);
+    if (!emitted && /waiting for the body lock/i.test(line)) {
+      emitted = true;
+      process.emit("SIGINT", "SIGINT");
+    }
+  });
+  try {
+    process.env.AGENT_LOOP_BODY_LOCKS_ROOT = root;
+    await writeFile(
+      bodyLockFile("owner/repo", 7),
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), nonce: "live" }),
+      "utf8",
+    );
+    await main([
+      "body-lock",
+      "--repo",
+      "owner/repo",
+      "--number",
+      "7",
+      "--wait",
+      "30",
+      "--append",
+      "line",
+    ]);
+    expect(emitted).toBe(true);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(130);
+  } finally {
+    exitSpy.mockRestore();
+    vi.restoreAllMocks();
+    setLogsToStderr(false);
+    if (savedRoot === undefined) delete process.env.AGENT_LOOP_BODY_LOCKS_ROOT;
+    else process.env.AGENT_LOOP_BODY_LOCKS_ROOT = savedRoot;
+    process.exitCode = savedExitCode;
+    await removePath(dir);
+  }
 });

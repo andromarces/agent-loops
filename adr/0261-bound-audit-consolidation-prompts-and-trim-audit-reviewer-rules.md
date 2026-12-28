@@ -2,7 +2,16 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). Decision 8 accepts a 66,000-byte focus file and keeps the full focus in the audit reviewer prompt. Operator focus input now stops at 65,536 UTF-8 bytes before any turn, and a 66,000-byte focus is refused. Every other decision stays in force.
+
+[adr/0386-plan-audit-consolidation-calls-by-bytes-and-cap-clips-and-merge-groups.md](0386-plan-audit-consolidation-calls-by-bytes-and-cap-clips-and-merge-groups.md) partially supersedes this ADR. These parts are replaced:
+
+- Decision 5's grouping rule, clip size, and clip order.
+- Decision 6's count limit of a merge call only.
+
+Every other decision, consequence, and acceptance check stays in force.
 
 ## Supersedes
 

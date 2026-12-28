@@ -32,12 +32,19 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, exec: vi.fn(actual.exec) };
+});
+
 import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { recordedStartTime } from "../../src/lib/process-identity.mjs";
 import { reviewedState, snapshot } from "../../src/lib/snapshot.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
-import { ExecError } from "../../src/lib/exec.mjs";
+import { exec, ExecError } from "../../src/lib/exec.mjs";
+import { runClaude } from "../../src/agents/claude.mjs";
+import { runAgy } from "../../src/agents/agy.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import {
   basicDeps,
@@ -160,10 +167,10 @@ test("the interactive worker preamble keeps and reports the hook output", async 
   expect(result.exitCode).toBe(0);
   const prompt = worker.recorded[0].prompt.replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`.",
+    "Write the output of `git commit` or `git push` into a file, then print the exit code and the failing and summary lines.",
   );
   expect(prompt).toContain(
-    "Keep the full output of a commit or push hook, or at least its failing and summary lines.",
+    "Do not pipe `git commit` or `git push` through a filter that cuts the hook output or hides its exit code.",
   );
   expect(prompt).toContain("Report the hook result in Checks.");
 });
@@ -1252,4 +1259,95 @@ test("the recorded turn child holds the writer stamp", async () => {
     // Restores the pass-through, also when the queued value was not read.
     vi.mocked(recordedStartTime).mockReset();
   }
+});
+
+const SURFACE_FILLER = "DISPATCH-SURFACE-FILLER-2714";
+const SURFACE_BYTES = 300 * 1024;
+
+const dispatchClaudeStdout = () =>
+  JSON.stringify([
+    { type: "system", subtype: "init", session_id: "s-dispatch" },
+    {
+      type: "assistant",
+      session_id: "s-dispatch",
+      message: { content: SURFACE_FILLER + "x".repeat(SURFACE_BYTES) },
+    },
+    {
+      type: "result",
+      is_error: true,
+      session_id: "s-dispatch",
+      result: "API Error: 401 authentication failed",
+    },
+  ]);
+
+const dispatchAgyStdout = () =>
+  JSON.stringify({
+    conversation_id: "conv-dispatch",
+    status: "ERROR",
+    response: SURFACE_FILLER + "x".repeat(SURFACE_BYTES),
+    error: "backend request failed",
+  });
+
+// Usefulness: verifies the dispatch envelope bounds a failed Claude turn, which the headless prompt test does not cover.
+test("role dispatch bounds a failed Claude turn with 300 KB of stdout", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const stdout = dispatchClaudeStdout();
+  vi.mocked(exec).mockRejectedValueOnce(
+    new ExecError(`claude exited with code 1.\n\n${stdout}`, {
+      command: "claude",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+    }),
+  );
+
+  const result = await executeRoleCommand(
+    withRepo(
+      dispatchArgv(INIT_OVERRIDES.map((value) => (value === "fake1" ? "claude" : value))),
+      repo,
+    ),
+    {
+      agents: { claude: { run: runClaude }, fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    },
+  );
+
+  expect(result.exitCode).toBe(1);
+  expect(result.payload).toMatchObject({ role: "worker", status: "error" });
+  expect(result.payload.error).toContain("claude exited with code 1:");
+  expect(result.payload.error).toContain("API Error: 401 authentication failed");
+  expect(result.payload.error).not.toContain(SURFACE_FILLER);
+  expect(Buffer.byteLength(JSON.stringify(result.payload))).toBeLessThan(4_000);
+});
+
+// Usefulness: verifies the dispatch envelope bounds a failed Antigravity turn, which the headless prompt test does not cover.
+test("role dispatch bounds a failed Antigravity turn with 300 KB of stdout", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const stdout = dispatchAgyStdout();
+  vi.mocked(exec).mockRejectedValueOnce(
+    new ExecError(`agy exited with code 1.\n\n${stdout}`, {
+      command: "agy",
+      exitCode: 1,
+      stdout,
+      stderr: "",
+    }),
+  );
+
+  const result = await executeRoleCommand(
+    withRepo(
+      dispatchArgv(INIT_OVERRIDES.map((value) => (value === "fake1" ? "agy" : value))),
+      repo,
+    ),
+    {
+      agents: { agy: { run: runAgy }, fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    },
+  );
+
+  expect(result.exitCode).toBe(1);
+  expect(result.payload).toMatchObject({ role: "worker", status: "error" });
+  expect(result.payload.error).toContain("agy exited with code 1:");
+  expect(result.payload.error).toContain("backend request failed");
+  expect(result.payload.error).not.toContain(SURFACE_FILLER);
+  expect(Buffer.byteLength(JSON.stringify(result.payload))).toBeLessThan(4_000);
 });

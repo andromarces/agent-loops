@@ -1,6 +1,7 @@
 import { escapeLineSeparators } from "./escape.mjs";
 import {
   bodyDiffCommandForms,
+  bodyLockCommandForms,
   bodyLockRule,
   checkpointBlock,
   fullSuiteRule,
@@ -9,6 +10,7 @@ import {
   jsonReportBlock,
   jsonReportKeys,
   localBrowserRule,
+  outputRule,
   PR_BODY_SCOPE,
   PR_BODY_WHOLE_CHANGE,
   privateRepoFileRule,
@@ -36,8 +38,8 @@ const commitMessageRule =
 
 const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body and the pull request title in place. ${PR_BODY_WHOLE_CHANGE} Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
 
-// The resumed delta holds one short form of the body rule. It renders on every resumed turn whose
-// run can hold an open pull request, not only while the body-edit mark is set.
+// The resumed delta holds one short form of the body rule. It renders on every resumed delta turn
+// with an open body-edit gate, not only while the body-edit mark is set.
 const resumedPrBodyRule =
   "After each push, keep the pull request body and title describing the whole change against the base branch, never only the fix.";
 
@@ -70,6 +72,11 @@ const bodyEditRule =
 // The fallback uses stock byte tools: the POSIX `diff | cat -v` form shows `^M`. The Windows
 // `fc.exe /b` form prints byte rows for aligned mismatches, and only a longer-file message
 // for a length-only difference (issue #2099, ADR 0260).
+export const BODY_DIFF_CHECK = "Check that only the target lines differ before the write.";
+
+const NO_SHELL_BODY_EDIT_RULE =
+  "This turn takes no body lock. Read the shared body right before the write and again after it. Restore only a line that the first read held and a valid re-read lacks. On a failed re-read, write nothing more and report it.";
+
 const bodyDiffRule = (options) => {
   const forms = bodyDiffCommandForms(options);
   const lead =
@@ -78,14 +85,13 @@ const bodyDiffRule = (options) => {
     "The command prints the changed lines as `-` and `+` JSON-quoted lines with `\\r` visible and exits 0 only when the files are equal.";
   const fallback =
     "This run cannot render `body-diff` for its paths. In sh or Git Bash, run `cmp <first file> <edited file>` and `diff <first file> <edited file> | cat -v` to show `^M` carriage returns. In cmd or PowerShell, run `fc.exe /b <first file> <edited file>`, and both byte tools exit nonzero on any byte difference.";
-  const check = "Check that only the target lines differ before the write.";
   if (forms === null) {
-    return lead + " " + fallback + " " + check;
+    return lead + " " + fallback + " " + BODY_DIFF_CHECK;
   }
   const commands = forms
     .map(({ shell, command }) => "Run the `body-diff` command as " + shell + ": " + command + ".")
     .join(" ");
-  return lead + " " + commands + " " + behavior + " " + check;
+  return lead + " " + commands + " " + behavior + " " + BODY_DIFF_CHECK;
 };
 
 // A closing keyword inside a code span records no link, so the body must be read back.
@@ -101,31 +107,37 @@ const stageOnlyNeededPathsRule =
 // branch with the main checkout. A named refspec keeps the push on the PR branch.
 const namedPushRule =
   "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.";
-const matchingPushNote =
-  "Under `push.default=matching`, a plain `git push` also pushes each local branch with a same-name remote branch, such as the default branch.";
 
-// A filter that cuts the hook output hides its warning or phase result, so the result never reaches
-// Checks.
+// A filter that cuts the hook output hides its warning or phase result, and a pipe can hide the
+// exit code, so the result never reaches Checks.
 const hookOutputRule =
-  "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`. Keep the full output of a commit or push hook, or at least its failing and summary lines. Report the hook result in Checks.";
+  "Write the output of `git commit` or `git push` into a file, then print the exit code and the failing and summary lines. Do not pipe `git commit` or `git push` through a filter that cuts the hook output or hides its exit code. Report the hook result in Checks.";
 
-// The body-edit rules render only for a run with a PR or an issue task. The body lock and diff
-// rules render the CLI command, so they take the same path options as the test slot rule.
+// The body-edit rules render only for a run with a PR or an issue task.
+// The locked path prints the diff during replace.
+// The shell fallback carries the body-diff rule, which gives text instructions when the command cannot render.
+// The shell worker body-lock and diff rules take the same path options as the test slot rule.
 // The owner can edit the task issue during the run, so a worker edit that replaces text it does
-// not own loses the new requirement. A fresh read before a non-append edit catches the difference.
+// not own loses the new requirement. A fresh read before a non-append edit catches the difference,
+// and a no-shell worker omits the body-lock and diff rules.
 const taskIssueProtectionRule =
   "Before an edit that is not append-only of the issue that the task addresses, read the issue again and compare it with the issue text that you worked from. When lines that your edit does not own differ, write nothing and report the difference in `blockers`.";
 
-const bodyEditRules = (options) => {
+const bodyEditRules = (options, workerNoShell = false) => {
+  if (workerNoShell) return [BODY_DIFF_CHECK, NO_SHELL_BODY_EDIT_RULE, taskIssueProtectionRule];
   const platform = options?.platform ?? process.platform;
-  return [
-    bodyLockRule(options),
-    bodyReadRule(platform),
-    bodyWriteRule(platform),
-    bodyEditRule,
-    bodyDiffRule(options),
-    taskIssueProtectionRule,
-  ];
+  const forms = bodyLockCommandForms(options);
+  if (forms.read === null || forms.replace === null || forms.append === null) {
+    return [
+      bodyLockRule(options),
+      bodyReadRule(platform),
+      bodyWriteRule(platform),
+      bodyEditRule,
+      bodyDiffRule(options),
+      taskIssueProtectionRule,
+    ];
+  }
+  return [bodyLockRule(options), taskIssueProtectionRule];
 };
 
 const ISSUE_HASH = /(?<![A-Za-z0-9_])#\d+\b/;
@@ -144,23 +156,16 @@ export function bodyEditRulesNeeded({ pr = null, task = null } = {}) {
   return ISSUE_HASH.test(task) || ISSUE_URL.test(task);
 }
 
-// The PR rules that the first turn carries, in the order that it prints them.
-const prTurnRules = (options, bodyEdit) => [
-  namedPushRule,
-  matchingPushNote,
-  hookOutputRule,
+// The PR rules that the first turn carries, in the order that it prints them. A
+// `--worker-no-shell` worker keeps only the content rules.
+const prTurnRules = (options, bodyEdit, workerNoShell) => [
+  ...(workerNoShell ? [] : [namedPushRule, hookOutputRule]),
   prBodyRule,
-  ...(bodyEdit ? bodyEditRules(options) : []),
-  closingIssuesRule,
+  ...(bodyEdit ? bodyEditRules(options, workerNoShell) : []),
+  ...(bodyEdit && !workerNoShell ? [closingIssuesRule] : []),
   commitLinkRule,
-  commitMessageRule,
-  stageOnlyNeededPathsRule,
+  ...(workerNoShell ? [] : [commitMessageRule, stageOnlyNeededPathsRule]),
 ];
-
-// The pnpm dependency check also defaults to install in the run work tree.
-// A worker command there can run the project lifecycle scripts.
-const pnpmRunRule =
-  "A `pnpm run` or `pnpm exec` in the run work tree must not install. Set `PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn` for the command, or call the installed binary directly.";
 
 // A junction to another checkout's `node_modules` lets `vp` rewrite that checkout's links.
 const ownNodeModulesRule =
@@ -203,9 +208,9 @@ const longSuiteRule =
 const ciWaitRule =
   "Never wait for CI with an unbounded command, such as `gh pr checks --watch`. The run waits for the required checks outside the worker turn with `role wait-checks`, where the run permits it. A worker that must read CI, for example for a flaky check, uses a bounded read.";
 
-// A later turn resumes the same session and gets no preamble, so it never learns which temporary
-// directory is current. Creation can fail and leave the inherited directory, so the directory can
-// change between turns, and a reused temporary path can name one that is already gone.
+// A resumed delta turn gets no preamble, so it never learns which temporary directory is current.
+// Creation can fail and leave the inherited directory, so the directory can change between turns.
+// A reused temporary path can name one that is already gone.
 const laterTurnTmpdirRule =
   "The temporary directory that `TMPDIR`, `TEMP`, or `TMP` names can change between turns, so read it again on each turn, and never reuse a temporary path from an earlier turn.";
 
@@ -215,9 +220,9 @@ const laterTurnTmpdirRule =
 const turnArtifactRule =
   "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the report record.";
 
-// A resumed turn restates the keys and their order in one sentence before the record, because a
-// child can drop `conclusion` and `why` even when the long block follows (issue #2156). The
-// order comes from the first-turn template, so the sentence adds no second copy of the rule.
+// A resumed delta turn restates the report keys and order in one sentence before the record.
+// A child can drop `conclusion` and `why` even when the full block follows (issue #2156).
+// The order comes from the first-turn template, so the sentence adds no second copy of the rule.
 const listWithAnd = (items) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 
@@ -229,13 +234,12 @@ const resumedReportLead = () => {
 };
 
 /**
- * `firstTurn` adds the full preamble and rule set. A later turn gets a delta with the report
- * record restatement and one line that the first-turn rules still hold. `task` adds the init task
- * block, and `slotOptions` overrides the Node and CLI paths as `testSlotRule` accepts.
- * `run` holds the run `pr`, the init `task`, and the `bodyEditRulesPending` mark. The body-edit
- * rules render for a PR run or for an init task that names an issue as `#<digits>` or a GitHub
- * issue URL. A resumed turn renders them only when the mark is set and that gate is open. A resumed
- * turn with that gate open also renders the short whole-change rule for the PR body and title.
+ * `firstTurn` adds the full preamble and rules, and a delta restates the report and first-turn rules line.
+ * `task` adds the init task block on a full turn, and `slotOptions` sets the `testSlotRule` Node and CLI paths.
+ * A PR, or an init task that names an issue as #<digits> or a GitHub issue URL, opens the body-edit gate.
+ * An open gate adds the short PR-body rule to every delta, and a full turn renders the body-edit rules when the gate is open.
+ * A pending mark also adds the body-edit rules and, with a shell, the closing-issues rule.
+ * A `workerNoShell` run omits shell rules and keeps the file, content, and report rules.
  */
 export function workerPrompt(
   prompt,
@@ -249,20 +253,32 @@ export function workerPrompt(
   checkpointTrigger = null,
 ) {
   const bodyEdit = bodyEditRulesNeeded({ pr: run?.pr ?? null, task: run?.task ?? task });
+  const workerNoShell = run?.workerNoShell === true;
   const turnLimit = workerTurnLimitRule(run?.timeout);
   const resumedTurnLimit = workerTurnLimitRule(run?.timeout, { resumed: true });
   const platform = slotOptions?.platform ?? process.platform;
   const reportRules = jsonReportBlock;
   if (!firstTurn) {
-    // The resumed conversation holds the first-turn rules. The delta restates the report record
+    // A resumed delta conversation holds the first-turn rules. The delta restates the report record
     // because a worker drifts from it as the conversation grows. The lead also names the
-    // record keys in order (issue #2156). A resumed turn that carries the pending mark with the
-    // gate open also carries the body-edit rules, from the same builder as a full turn.
+    // record keys in order (issue #2156). A resumed delta turn with the pending mark and open gate
+    // carries the body-edit rules from the full-turn builder. A shell turn also carries the
+    // closing-issues rule.
     const pendingBodyEditRules =
-      bodyEdit && run?.bodyEditRulesPending === true ? bodyEditRules(slotOptions) : null;
+      bodyEdit && run?.bodyEditRulesPending === true
+        ? [
+            ...bodyEditRules(slotOptions, workerNoShell),
+            ...(workerNoShell ? [] : [closingIssuesRule]),
+          ]
+        : null;
+    const resumedBlock = workerNoShell
+      ? `- ${outputRule({ lineRangeOnly: true })}`
+      : `${laterTurnTmpdirRule}\n\n- ${outputRule()}`;
+    const pendingBlock =
+      pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`;
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${resumedTurnLimit === null ? "" : `\n\n- ${resumedTurnLimit}`}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
+${checkpointBlock(checkpoint, checkpointTrigger)}${resumedBlock}${resumedTurnLimit === null ? "" : `\n\n- ${resumedTurnLimit}`}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBlock}
 
 The first-turn rules still hold.
 
@@ -271,55 +287,75 @@ ${resumedReportLead()}
 ${reportRules}`);
   }
 
-  return escapeLineSeparators(
-    `
-You are the implementation agent (worker) in an automated loop.
-Your role:
-- Implement the requested changes.
-- Run tests, checks, and verifications to confirm correctness.
-  If the CLI refuses a command, never report it as run. Name the refusal in Checks and Blockers.
-- ${testSlotRule(slotOptions)}
-- ${redRunRule(slotOptions)}
-- ${hookTestSlotRule(slotOptions)}
-- ${longSuiteRule}
-- ${ciWaitRule}
-${turnLimit === null ? "" : `- ${turnLimit}\n`}- ${unnamedHostRule({ namesHost: true })}
-${run?.workerNoBrowser === true ? "" : `- ${localBrowserRule}\n`}- ${ownNodeModulesRule}
-- ${probeCopyRule("work tree", { platform })}
-- ${pnpmRunRule}
-- For PR work, the dispatcher names the PR branch. Commit your change on that
-  branch and push it, so the reviewer sees a committed head and the PR head
-  matches that commit. A task is PR work when its change is delivered on a pull
-  request.
-- ${prTurnRules(slotOptions, bodyEdit).join("\n- ")}
-- For PR work, before the report record, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.
-
-- The work tree this turn runs in belongs to the parent. Never remove, move, or
-  switch it, and leave it in place after the push. Every later turn of
-  this run targets the same \`--cwd\`.
-- ${workTreeEditRule}
-- ${programTargetRule}
-- ${foreignCheckoutEditRule}
-- Report what changed, what was verified, and state any disagreements with evidence.
-- State every result the parent needs, such as findings, drafts, decisions, and open questions in \`notes\`, inside the report record, in full in its field. The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it. Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.
-- Start no background watcher, Monitor, or poller. Wait for each result in the foreground.
-- ${tmpdirRule({ platform })}
-- ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}
-- ${turnArtifactRule}
-- ${processRule}
-- ${secretFileRule}
-- ${privateRepoFileRule}
-- If a late event arrives after the report record, end again with the report record for the whole turn. The parent reads only your last message.
-- You do NOT decide when the loop ends.
-
-${reportRules}
-
-${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
+  const lines = [
+    "You are the implementation agent (worker) in an automated loop.",
+    "Your role:",
+    "- Implement the requested changes.",
+    ...(workerNoShell
+      ? ["- Verify by reading, and report each check that needs a shell as not run in `checks`."]
+      : [
+          "- Run tests, checks, and verifications to confirm correctness.",
+          "  If the CLI refuses a command, never report it as run. Name the refusal in Checks and Blockers.",
+        ]),
+    `- ${outputRule({ lineRangeOnly: workerNoShell })}`,
+    ...(workerNoShell
+      ? []
+      : [
+          `- ${testSlotRule(slotOptions)}`,
+          `- ${redRunRule(slotOptions)}`,
+          `- ${hookTestSlotRule(slotOptions)}`,
+          `- ${longSuiteRule}`,
+          `- ${ciWaitRule}`,
+        ]),
+    ...(turnLimit === null ? [] : [`- ${turnLimit}`]),
+    `- ${unnamedHostRule({ namesHost: true })}`,
+    ...(!workerNoShell && run?.workerNoBrowser !== true ? [`- ${localBrowserRule}`] : []),
+    ...(workerNoShell
+      ? []
+      : [
+          `- ${ownNodeModulesRule}`,
+          `- ${probeCopyRule("work tree", { platform })}`,
+          "- For PR work, the dispatcher names the PR branch or tells you to find it. Commit your change on that\n  branch and push it, so the reviewer sees a committed head and the PR head\n  matches that commit. A task is PR work when its change is delivered on a pull\n  request.",
+        ]),
+    ...prTurnRules(slotOptions, bodyEdit, workerNoShell).map((rule) => `- ${rule}`),
+    ...(workerNoShell
+      ? []
+      : [
+          "- For PR work, before the report record, `git status --porcelain` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.",
+        ]),
+    "",
+    "- The work tree this turn runs in belongs to the parent. Never remove, move, or\n  switch it, and leave it in place after the push. Every later turn of\n  this run targets the same `--cwd`.",
+    `- ${workTreeEditRule}`,
+    ...(workerNoShell ? [] : [`- ${programTargetRule}`]),
+    `- ${foreignCheckoutEditRule}`,
+    "- Report what changed, what was verified, and state any disagreements with evidence.",
+    '- State every result the parent needs, such as findings, drafts, decisions, and open questions in `notes`, inside the report record, in full in its field. The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it. Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.',
+    "- Start no background watcher, Monitor, or poller. Wait for each result in the foreground.",
+    ...(workerNoShell
+      ? []
+      : [
+          `- ${tmpdirRule({ platform })}`,
+          `- ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}`,
+        ]),
+    `- ${turnArtifactRule}`,
+    ...(workerNoShell ? [] : [`- ${processRule}`]),
+    `- ${secretFileRule}`,
+    ...(workerNoShell ? [] : [`- ${privateRepoFileRule}`]),
+    "- If a late event arrives after the report record, end again with the report record for the whole turn. The parent reads only your last message.",
+    "- You do NOT decide when the loop ends.",
+    "",
+    reportRules,
+    "",
+    `${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}${workerNote === null ? "" : `\n${workerNote}\n`}${
+      workerNoShell
+        ? ""
+        : `${targetedRunRule(slotOptions)}
 
 ${fullSuiteRule(slotOptions)}
 
-Instructions:
-${prompt}
-`.trim(),
-  );
+`
+    }Instructions:
+${prompt}`,
+  ];
+  return escapeLineSeparators(lines.join("\n").trim());
 }

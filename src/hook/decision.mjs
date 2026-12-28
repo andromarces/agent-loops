@@ -41,16 +41,15 @@ async function readHookInput() {
 }
 
 /**
- * The one deny payload for a hook input, or null when the call is allowed. Fails open on a missing
- * session id, a tool that the harness does not guard, and a lookup error.
- * @param {unknown} input the parsed hook payload
- * @param {(reason: string) => object} formatDeny builds the harness's deny payload
+ * The one deny payload for a hook input, or null when the call is allowed.
+ * It fails open on a missing session id, an unguarded tool, and a lookup error.
+ * @param {unknown} input the parsed hook payload.
+ * @param {(reason: string) => object} formatDeny builds the harness's deny payload.
  * @param {{
  *   readSessionId?: (input: unknown) => string | null,
  *   isGuarded?: (input: unknown) => boolean,
- * }} [options] maps the harness input; defaults to the Claude/Codex/Copilot
- *   `session_id` field and every tool
- * @returns {Promise<object | null>}
+ * }} [options] maps the harness input.
+ * Defaults to the Claude/Codex/Copilot/Muse `session_id` field and every tool.
  */
 export async function hookDecision(
   input,

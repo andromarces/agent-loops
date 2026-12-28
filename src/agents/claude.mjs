@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   isJsonObject,
   parseJson,
@@ -11,17 +11,24 @@ import {
 } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
+import { claudeSessionCompactedSince } from "./compaction.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
   asSessionId,
+  byteLength,
   CAPACITY_STATUS,
   assertResumedSession,
   childRan,
+  failureMessage as sharedFailureMessage,
+  redactDetailText,
+  stderrDetail,
+  structuredDetail,
   recordResolvedModel,
   failedWithLine,
   flagMissingSession,
   isModelId,
+  isNonEmptyString,
   keepFailedSessionId,
   markCapacityFailure,
   readSessionHead,
@@ -42,6 +49,29 @@ const missingSession = (id) => `No conversation found with session ID: ${id}`;
  * `--chrome`, so the adapter switches it off with `--no-chrome` instead of naming its 20 tools.
  */
 export const CLAUDE_NO_BROWSER_DENY_TOOLS = ["WebFetch", "WebSearch"];
+
+/**
+ * The built-in tools that an isolated orchestrator or reviewer turn keeps (ADR 0392). Windows also
+ * keeps `PowerShell`, the platform command tool.
+ */
+export const CLAUDE_ISOLATED_TOOLS = ["Bash", "Read", "Grep", "Glob"];
+
+/**
+ * The isolation flags of a named Claude role turn (ADR 0392). One branch derives
+ * `--strict-mcp-config` together with `--disable-slash-commands` and the optional `--tools` list,
+ * so no path emits `--tools` without `--strict-mcp-config`. The worker keeps every built-in tool.
+ * @param {{ role?: string, platform?: string }} options
+ * @returns {string[]}
+ */
+export function claudeIsolationArgs({ role, platform = process.platform } = {}) {
+  const args = ["--strict-mcp-config", "--disable-slash-commands"];
+  if (role === "orchestrator" || role === "reviewer") {
+    const tools =
+      platform === "win32" ? [...CLAUDE_ISOLATED_TOOLS, "PowerShell"] : CLAUDE_ISOLATED_TOOLS;
+    args.push("--tools", tools.join(","));
+  }
+  return args;
+}
 
 /**
  * The built-in tools of the installed Claude Code that start a local process, directly or through
@@ -79,6 +109,22 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
   "RemoteTrigger",
 ];
 
+/** Returns every complete `result` event of a failed turn's stdout, in order. */
+function resultEvents(stdout) {
+  return parseJsonObjects(typeof stdout === "string" ? stdout : "")
+    .filter(isJsonObject)
+    .filter((event) => event.type === "result");
+}
+
+/**
+ * Returns the last complete `result` event of a failed turn's stdout, or undefined. A truncated
+ * tail loses only the events it cut, so an earlier result stays decisive.
+ * @param {unknown} stdout failed turn output, a JSON array or object, possibly truncated
+ */
+function terminalResultEvent(stdout) {
+  return resultEvents(stdout).at(-1);
+}
+
 // Claude Code 2.1.316 writes `api_error_status: 529` on the result event of a provider overload.
 // The `result` text carries an environment suffix, so only the structured status is matched.
 /**
@@ -89,12 +135,79 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
  * @param {string} stdout the failed turn's output, a JSON array or object, possibly truncated
  */
 function flagCapacityFailure(err, stdout) {
-  const terminal = parseJsonObjects(stdout ?? "")
-    .filter(isJsonObject)
-    .findLast((event) => event.type === "result");
+  const terminal = terminalResultEvent(stdout);
   if (terminal?.is_error === true && terminal.api_error_status === CAPACITY_STATUS) {
     markCapacityFailure(err);
   }
+}
+
+const NO_DETAIL = "no Claude error event in the output";
+
+/**
+ * Returns the raw structured error fields of one result event. A non-error result supplies no
+ * fields. The fields are `result`, `errors`, and `subtype`.
+ * @param {unknown} event the last complete result event
+ */
+function resultErrorFields(event) {
+  if (event?.is_error !== true) return { result: "", errors: "", subtype: "" };
+  return {
+    result: isNonEmptyString(event.result) ? event.result : "",
+    errors: Array.isArray(event.errors) ? event.errors.filter(isNonEmptyString).join("\n") : "",
+    subtype: isNonEmptyString(event.subtype) && /error/i.test(event.subtype) ? event.subtype : "",
+  };
+}
+
+function claudeRoots(cwd) {
+  const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  return [cwd, homedir(), resolve(cwd ?? process.cwd(), configDir)].filter(
+    (root) => typeof root === "string" && root !== "",
+  );
+}
+
+/**
+ * Builds the message for a failed turn from the result text, errors entries, stderr detail,
+ * error-naming subtype, or fixed text, in that order. Source text comes from the redacted
+ * original stream, then a decoded redaction, path replacement, and end cut. The detail is `[*]`
+ * when redaction breaks the result event count.
+ * @param {unknown} err the error `exec` threw
+ * @param {number | undefined} timeout timeout of the turn
+ * @param {string | undefined} cwd role cwd
+ */
+function failureMessage(err, timeout, cwd) {
+  const roots = claudeRoots(cwd);
+  const stdout = typeof err?.stdout === "string" ? err.stdout : "";
+  const fields = resultErrorFields(terminalResultEvent(stdout));
+  const stderr = stderrDetail(err?.stderr, roots);
+  const redactedResultDetail = (field) => {
+    const redactedStdout = redactDetailText(stdout);
+    if (resultEvents(stdout).length !== resultEvents(redactedStdout).length) {
+      return "[*]";
+    }
+    const redactedEvent = terminalResultEvent(redactedStdout);
+    return structuredDetail(resultErrorFields(redactedEvent)[field], roots);
+  };
+  let detail;
+  if (fields.result) {
+    detail = redactedResultDetail("result");
+  } else if (fields.errors) {
+    detail = redactedResultDetail("errors");
+  } else if (stderr) {
+    detail = stderr;
+  } else if (fields.subtype) {
+    detail = redactedResultDetail("subtype");
+  } else {
+    detail = NO_DETAIL;
+  }
+  const stdoutBytes = byteLength(err?.stdout);
+  const stderrBytes = byteLength(err?.stderr);
+  return sharedFailureMessage({
+    agent: "claude",
+    err,
+    timeout,
+    detail,
+    noDetail: NO_DETAIL,
+    note: ` (${stdoutBytes} stdout bytes, ${stderrBytes} stderr bytes)`,
+  });
 }
 
 // Claude Code prints exactly this on stderr, exit 1, when `--session-id` names an existing session.
@@ -148,6 +261,16 @@ async function ownsSession(id, cwd, role) {
   return false;
 }
 
+const compactBoundary = (event, sessionId) =>
+  isJsonObject(event) &&
+  event.type === "system" &&
+  event.subtype === "compact_boundary" &&
+  asSessionId(event.session_id ?? event.sessionId) === sessionId &&
+  (event.parent_tool_use_id === undefined || event.parent_tool_use_id === null) &&
+  event.isSidechain !== true;
+
+const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+
 /**
  * Runs one Claude turn. A first turn pre-assigns its session id and reports it through
  * `options.onSessionAssigned` before the CLI starts, so a dispatcher can persist the id ahead of a
@@ -159,7 +282,19 @@ async function ownsSession(id, cwd, role) {
  * `sessionMissing` error before any CLI starts, so the runtime reruns the turn as a first turn.
  */
 export async function runClaude(state, prompt, options = {}) {
-  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell, noBrowser } = options;
+  const {
+    cwd,
+    readOnly,
+    role,
+    onSessionAssigned,
+    onInitModel,
+    env,
+    noShell,
+    noBrowser,
+    excerptDir,
+    isolate,
+  } = options;
+  const turnStartedAt = Date.now();
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
   const requestedSessionId = state.sessionId;
@@ -196,10 +331,21 @@ export async function runClaude(state, prompt, options = {}) {
   if (deniedTools.length > 0) {
     args.push("--disallowedTools", deniedTools.join(","));
   }
+  if (excerptDir) {
+    // Claude Code absolute paths use a double leading slash, including Windows drive paths.
+    const slashPath = /^[A-Za-z]:[\\/]/.test(excerptDir)
+      ? excerptDir.replaceAll("\\", "/")
+      : String(excerptDir);
+    const rulePath = slashPath.replace(/^\/+/, "").replace(/[*?[\]{}\\]/g, (char) => `\\${char}`);
+    args.push("--allowedTools", `Read(//${rulePath}/**)`);
+  }
   if (noBrowser) {
     // Claude in Chrome is a dynamic MCP server the CLI loads only with `--chrome`; the live probe
     // recorded its 20 browser tools with that flag and none without it (ADR 0244).
     args.push("--no-chrome");
+  }
+  if (isolate) {
+    args.push(...claudeIsolationArgs({ role }));
   }
 
   if (state.model) {
@@ -256,8 +402,26 @@ export async function runClaude(state, prompt, options = {}) {
         logWarn(`Claude Code: could not clear the rejected session id: ${writeError?.message}`);
       }
     }
+    const failedEvents = Array.isArray(failed)
+      ? failed
+      : failed && typeof failed === "object"
+        ? [failed]
+        : parseJsonObjects(typeof err?.stdout === "string" ? err.stdout : "");
+    if (state.sessionId && failedEvents.some((event) => compactBoundary(event, state.sessionId))) {
+      state.conversationCompacted = true;
+    } else if (!err?.stdout && state.sessionId) {
+      const compacted = await claudeSessionCompactedSince({
+        configDir: claudeConfigDir(),
+        sessionId: state.sessionId,
+        turnStartedAt,
+      });
+      if (compacted) state.conversationCompacted = true;
+    }
     flagMissingSession(err, requestedSessionId, missingSession);
     flagCapacityFailure(err, err?.stdout);
+    if (err instanceof Error && err.name === "ExecError") {
+      err.message = failureMessage(err, options.timeout, cwd);
+    }
     throw err;
   }
   let parsed;
@@ -285,6 +449,11 @@ export async function runClaude(state, prompt, options = {}) {
 
   state.sessionId = sessionId;
   delete state.sessionUnconfirmed;
+  if (
+    (Array.isArray(parsed) ? parsed : [parsed]).some((event) => compactBoundary(event, sessionId))
+  ) {
+    state.conversationCompacted = true;
+  }
   setUsage(state, resultEvent, parsed);
 
   return reportText(resultEvent?.result ?? "");

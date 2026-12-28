@@ -7,6 +7,7 @@ import {
   throwIfCanceled,
 } from "./agents/shared.mjs";
 import { readCheckpoint } from "./lib/checkpoint.mjs";
+import { directoryHasEntries, writeExcerptFile } from "./lib/limits.mjs";
 import { settleInOrder } from "./lib/map-in-batches.mjs";
 import { errorLine, firstErrorLine, readableErrorText, readProp } from "./lib/error-message.mjs";
 import { readRequiredChecks } from "./lib/checks/ci-gate.mjs";
@@ -46,7 +47,7 @@ import {
 } from "./lib/evidence/hook-outside-slot.mjs";
 import { beginEvidenceRead, forceCancelSignal } from "./lib/sigint.mjs";
 import { addKeptPids, checkKeptPids } from "./lib/turn-end-kept.mjs";
-import { reviewerPrompt } from "./prompts/reviewer.mjs";
+import { reviewerPrompt, taskNamesTrackingIssue } from "./prompts/reviewer.mjs";
 import { bodyEditRulesNeeded, workerPrompt } from "./prompts/worker.mjs";
 
 // Default time bound of the whole post-turn shared Git read, which takes no turn signal.
@@ -105,6 +106,7 @@ const SESSION_FIELDS = [
   "bodyEditRulesPending",
   "taskSentTo",
   "pendingFullRules",
+  "compactedInstructionsPending",
   "sessionPromptBytes",
 ];
 
@@ -136,11 +138,13 @@ export async function invoke({
   onReturn,
   onSend,
   onAdapterCall,
+  onCompacted,
 }) {
   delete state.usage;
   delete state.assistantMessages;
   delete state.shellDenied;
   delete state.contextTokens;
+  delete state.conversationCompacted;
   const promptBytes = byteLength(prompt);
   const emit = (status, err) => {
     const contextTokens =
@@ -148,6 +152,8 @@ export async function invoke({
         ? state.contextTokens
         : null;
     delete state.contextTokens;
+    const conversationCompacted = state.conversationCompacted === true;
+    delete state.conversationCompacted;
     // Only the orchestrator has no result event to carry its quota marks.
     const orchestratorError = roleName === "orchestrator" && status === "error";
     const quotaExhausted = orchestratorError && readProp(err, "quotaExhausted") === true;
@@ -159,6 +165,7 @@ export async function invoke({
       stepsUsed,
       promptBytes,
       contextTokens,
+      ...(conversationCompacted ? { conversationCompacted: true } : {}),
       ...(quotaExhausted ? { quotaExhausted: true } : {}),
       ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
         ? { quotaResetAt }
@@ -171,6 +178,7 @@ export async function invoke({
     logInfo(
       `${roleName}: invocation ${status} stepsUsed=${stepsUsed} promptBytes=${promptBytes} contextTokens=${contextTokens ?? "null"}`,
     );
+    onCompacted?.(conversationCompacted);
     onEvent(event);
   };
   const { startupGuard, ...agentOpts } = opts ?? {};
@@ -274,8 +282,9 @@ export async function invoke({
  * snapshot throws `SnapshotError`, and `signal` cancels the CLI call. Every error is thrown, never
  * returned as a result, because the caller refuses the continuation on any failure.
  * A probe of the worker role is a worker turn, so it carries the run's shell and browser
- * policies; a probe of any other role carries none (ADR 0247, ADR 0249).
- * @param {{ agents?: object, state: object, roleName: string, cwd: string, timeout?: number | null, signal?: AbortSignal, workerNoShell?: boolean, workerNoBrowser?: boolean }} options
+ * policies; a probe of any other role carries none (ADR 0247, ADR 0249). A probe of a named
+ * isolated role carries the isolation flags (ADR 0392).
+ * @param {{ agents?: object, state: object, roleName: string, cwd: string, timeout?: number | null, signal?: AbortSignal, workerNoShell?: boolean, workerNoBrowser?: boolean, isolateRoles?: string[] }} options
  */
 export async function runProbeTurn({
   agents = defaultAgents,
@@ -286,6 +295,7 @@ export async function runProbeTurn({
   signal,
   workerNoShell = false,
   workerNoBrowser = false,
+  isolateRoles = [],
   startupGuard = null,
 }) {
   await withMutationCheck(
@@ -302,6 +312,7 @@ export async function runProbeTurn({
           readOnly: true,
           ...(roleName === "worker" && workerNoShell === true ? { noShell: true } : {}),
           ...(roleName === "worker" && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(isolateRoles.includes(roleName) ? { isolate: true } : {}),
           ...(startupGuard ? { startupGuard } : {}),
           timeout,
           signal,
@@ -369,7 +380,7 @@ export async function runChild(options) {
     roleName,
     prompt,
     // The init task of the run. A first turn of the role, or a rerun as a first turn, shows it
-    // under its own label. A later turn does not repeat it.
+    // under its own label. A later turn also shows it after a detected compaction.
     task = null,
     // A statement for the first worker turn of this run, independent of the init task. The batch
     // passes the uncommitted state of a work tree that a task replacement stopped.
@@ -395,6 +406,8 @@ export async function runChild(options) {
     // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
     // through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // The normalized roles that receive the isolation flags of ADR 0392.
+    isolateRoles = [],
     // Context object passed to `invoke()` so every agent CLI spawn compares startup files against
     // the immutable run baseline directly before launch (ADR 0317).
     startupGuard = null,
@@ -402,6 +415,7 @@ export async function runChild(options) {
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
     localFilesCopied = [],
+    excerptDir = null,
     // The role's last parsed report, for a fresh-session checkpoint.
     lastReport = null,
     // The run's step budget, for the same checkpoint.
@@ -422,6 +436,8 @@ export async function runChild(options) {
     // Called once the CLI has started, so the dispatcher can record which process the directory
     // belongs to. A rejection warns and never changes the turn.
     onTurnChild,
+    // One run-level latch shared by every Codex role, so a rollout read warns once per run.
+    runWarningLatch = null,
     // A test uses onMainWatch, mainWatchDeadlineMs, and mainReadDeadlineMs to bound the watch and
     // the main work tree read, tmpdirReadBoundMs to bound the worker inherited temporary directory
     // read, and tmpdirLiteralRoots to keep the host's `/tmp` out of the report.
@@ -451,8 +467,10 @@ export async function runChild(options) {
   // The body-edit gate for every turn of this call: the known PR and the init task never change
   // inside one call. A full worker turn sets or removes the pending mark from this gate.
   const bodyEditGateOpen = bodyEditRulesNeeded({ pr: bodyEditPr, task });
+  // A resumed reviewer delta gets no task text, so the tracking gate uses the init task.
+  const trackingGate = taskNamesTrackingIssue(task);
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
-  // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
+  // set it. A successful full main turn or worker preamble turn without another detected compaction clears it without a new replacement.
   // A saved-prompt signal on a failed or canceled turn also clears it, and a later cancel does not
   // restore it. Any other cancel keeps pending full rules.
   const carriedReplaced = role.conversationReplaced === true;
@@ -465,7 +483,7 @@ export async function runChild(options) {
   };
   const firstTurn = role.sessionId === null || role.pendingFullRules;
   let fullRulesCarried = firstTurn;
-  // True once a resumed turn of this call really sent the body-edit rules in its delta. Only an
+  // True once a resumed delta turn of this call really sent the body-edit rules. Only an
   // ok settlement clears the mark for that turn, so a failed or canceled turn keeps it.
   let bodyEditRulesCarried = false;
   let savedPromptDelivered = false;
@@ -474,11 +492,9 @@ export async function runChild(options) {
   let promptSent = false;
   // Whether the prompt of the latest `invokeWithTask` call reached the adapter call.
   let taskPromptReachedAdapter = false;
-  // The init task goes to each conversation once, except after a plain failure that saved the
-  // prompt without a signal, such as a Codex failure. Recovery can resend the task after that
-  // exception. `taskSentTo` names only a conversation that a task-carrying prompt ran in. One
-  // comparison with the current session id covers a first turn, a rerun, a resume, and a
-  // replacement.
+  // Whether the latest adapter call compacted the role conversation.
+  let lastCallCompacted = false;
+  // `taskNeeded` compares the session id that last carried the task with the current session id.
   const taskNeeded = () =>
     task !== null && (role.sessionId === null || role.taskSentTo !== role.sessionId);
   // The worker task rides in the first-turn preamble. The reviewer prompt carries it on any turn.
@@ -494,8 +510,14 @@ export async function runChild(options) {
   // full rules nor task delivery.
   const settleFailedTurn = (canceled) => {
     if (failedTurn === null) return;
-    const { turnTask, savedPrompt, sessionId, reachedAdapter } = failedTurn;
+    const { turnTask, savedPrompt, sessionId, reachedAdapter, compacted } = failedTurn;
     delete role.failedTurnSavedPrompt;
+    // A detected compaction wins over the saved-prompt clear and over task delivery.
+    if (compacted) {
+      role.pendingFullRules = true;
+      delete role.taskSentTo;
+      return;
+    }
     const sameSession = role.sessionId === sessionId;
     if (savedPrompt) {
       if (turnTask !== null) recordTaskSent(sessionId);
@@ -516,9 +538,15 @@ export async function runChild(options) {
   // store read. One call with no usable record makes the set unknown.
   const turnDirs = [];
   let turnDirUnknown = false;
+  let grantExcerptDir = null;
 
   const invokeRole = async (finalPrompt) => {
     let recorded = false;
+    let compacted = false;
+    lastCallCompacted = false;
+    if (grantExcerptDir === null && excerptDir !== null) {
+      grantExcerptDir = (await directoryHasEntries(excerptDir)) ? excerptDir : "";
+    }
     const tmpdirCallback = isReviewer
       ? async (record) => {
           // The directory is gone by the time of the read, so its path comes from the record.
@@ -538,8 +566,10 @@ export async function runChild(options) {
         opts: {
           cwd,
           readOnly,
+          ...(grantExcerptDir ? { excerptDir: grantExcerptDir } : {}),
           ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
           ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(isolateRoles.includes(roleName) ? { isolate: true } : {}),
           ...(startupGuard ? { startupGuard } : {}),
           ...(sandbox ? { sandbox } : {}),
           ...(onSessionAssigned
@@ -555,6 +585,7 @@ export async function runChild(options) {
           ...(tmpdirCallback ? { onTurnTmpdir: tmpdirCallback } : {}),
           ...(onTurnChild ? { onTurnChild } : {}),
           ...(onTurnEvidence ? { onTurnEvidence } : {}),
+          ...(runWarningLatch ? { runWarningLatch } : {}),
           ...(keepsTurnEndPids
             ? { onTurnEndSurvivors: (survivors) => addKeptPids(role, survivors, { roleName }) }
             : {}),
@@ -569,9 +600,18 @@ export async function runChild(options) {
         onAdapterCall: () => {
           taskPromptReachedAdapter = true;
         },
+        onCompacted: (value) => {
+          compacted = value;
+        },
       });
     } finally {
       if (!recorded) turnDirUnknown = true;
+      lastCallCompacted = compacted;
+      // A detected compaction keeps the full rules and init task pending for the same conversation.
+      if (compacted) {
+        role.pendingFullRules = true;
+        delete role.taskSentTo;
+      }
       if (role.conversationReplaced === true) {
         markPendingFullRules();
         onResumeMissed?.();
@@ -603,6 +643,7 @@ export async function runChild(options) {
     savedPromptDelivered = false;
     failedTurn = null;
     taskPromptReachedAdapter = false;
+    lastCallCompacted = false;
     delete role.failedTurnSavedPrompt;
     const turnTask = taskFor(first);
     try {
@@ -613,7 +654,7 @@ export async function runChild(options) {
       const response = await invokeRole(finalPrompt);
       failedTurn = null;
       delete role.failedTurnSavedPrompt;
-      if (turnTask !== null) recordTaskSent();
+      if (turnTask !== null && !lastCallCompacted) recordTaskSent();
       return response;
     } catch (err) {
       failedTurn = {
@@ -621,13 +662,28 @@ export async function runChild(options) {
         savedPrompt: role.failedTurnSavedPrompt === true,
         sessionId: role.sessionId ?? null,
         reachedAdapter: taskPromptReachedAdapter,
+        compacted: lastCallCompacted,
       };
       throw err;
     }
   };
 
-  const freshCheckpoint = () =>
-    readCheckpoint({ cwd, signal, report: lastReport, stepsUsed, maxSteps, roleName });
+  const freshCheckpoint = async () => {
+    const checkpoint = await readCheckpoint({
+      cwd,
+      signal,
+      report: lastReport,
+      stepsUsed,
+      maxSteps,
+      roleName,
+      writeExcerpt:
+        excerptDir === null
+          ? null
+          : (kind, text) => writeExcerptFile({ dir: excerptDir, role: roleName, kind, text }),
+    });
+    if (checkpoint.lastReportExcerpt?.path) grantExcerptDir = excerptDir;
+    return checkpoint;
+  };
 
   const assertReviewerUnchanged = async (before) => {
     if (!isReviewer || before === null) {
@@ -640,6 +696,13 @@ export async function runChild(options) {
     }
   };
 
+  // Set when the runtime drops the session of this turn for a fresh start.
+  let sessionDropped = false;
+  const dropSession = () => {
+    lastCallCompacted = false;
+    sessionDropped = true;
+    clearRoleSession(role);
+  };
   const runTurn = async (buildPrompt, before = null) => {
     let boundCheckpoint = null;
     // The session fields from before the byte bound cleared them. An absent field stays absent.
@@ -650,9 +713,11 @@ export async function runChild(options) {
       for (const field of SESSION_FIELDS) delete role[field];
       Object.assign(role, boundCleared);
       failedTurn = null;
+      lastCallCompacted = false;
+      sessionDropped = false;
     };
     if (sessionPromptBytes !== null && role.sessionId !== null) {
-      const candidate = buildPrompt(false, taskFor(false), null);
+      const candidate = buildPrompt(firstTurn, taskFor(firstTurn), null);
       const sum = Number.isSafeInteger(role.sessionPromptBytes) ? role.sessionPromptBytes : 0;
       const bytes = byteLength(candidate);
       if (sum + bytes > sessionPromptBytes) {
@@ -663,7 +728,7 @@ export async function runChild(options) {
           SESSION_FIELDS.filter((field) => field in role).map((field) => [field, role[field]]),
         );
         promptSent = false;
-        clearRoleSession(role);
+        dropSession();
         boundCheckpoint = await freshCheckpoint().catch((err) => {
           restoreUnsent();
           throw err;
@@ -672,7 +737,7 @@ export async function runChild(options) {
     }
     const resumedId = role.sessionId;
     let rerunUsed = false;
-    // A fresh session carries the full rules, so a successful attempt clears pending full rules.
+    // A fresh session carries the full rules, so a successful attempt without another detected compaction clears pending full rules.
     const invokeAttempt = async (first, checkpoint, checkpointTrigger, fresh) => {
       if (fresh) fullRulesCarried = true;
       return invokeWithTask(first, buildPrompt, { checkpoint, checkpointTrigger });
@@ -690,7 +755,7 @@ export async function runChild(options) {
         await assertReviewerUnchanged(before);
         rerunUsed = true;
         logWarn(`${roleName}: context limit reached. Rerunning the turn once in a fresh session.`);
-        clearRoleSession(role);
+        dropSession();
         const checkpoint = await freshCheckpoint();
         return invokeAttempt(true, checkpoint, "context-limit", true);
       }
@@ -700,7 +765,7 @@ export async function runChild(options) {
       rerunUsed = true;
       logWarn(`${roleName}: session ${resumedId} is missing; rerunning the turn as a first turn`);
       onResumeMissed?.();
-      clearRoleSession(role);
+      dropSession();
       return invokeAttempt(true, null, null, true);
     }
   };
@@ -720,9 +785,10 @@ export async function runChild(options) {
             bodyEditRulesPending: role.bodyEditRulesPending === true,
             timeout,
             workerNoBrowser,
+            workerNoShell,
           }),
         );
-        if (replacementSeen === beforePreamble) {
+        if (replacementSeen === beforePreamble && !lastCallCompacted) {
           role.pendingFullRules = false;
           delete role.conversationReplaced;
         }
@@ -762,6 +828,7 @@ export async function runChild(options) {
               pr: reviewerPr ?? pr,
               sandboxMode: sandbox,
               task: turnTask,
+              taskNamesIssue: trackingGate,
               requiredCheckSourceUnreadable,
             }),
           ),
@@ -804,6 +871,7 @@ export async function runChild(options) {
         bodyEditRulesPending: role.bodyEditRulesPending === true,
         timeout,
         workerNoBrowser,
+        workerNoShell,
       },
       checkpoint,
       checkpointTrigger,
@@ -948,6 +1016,7 @@ export async function runChild(options) {
                     full: first,
                     sandboxMode: sandbox,
                     task: turnTask,
+                    taskNamesIssue: trackingGate,
                     scratchDir,
                     requiredCheckSourceUnreadable,
                     checkpoint,
@@ -1046,6 +1115,9 @@ export async function runChild(options) {
     }
     if (role.pendingFullRules !== true) {
       delete role.conversationReplaced;
+    } else if (lastCallCompacted && replacementSeen === 0) {
+      // A detected compaction keeps the full rules pending without marking a replacement.
+      delete role.conversationReplaced;
     } else if (fullRulesCarried && replacementSeen === 0) {
       role.pendingFullRules = false;
       delete role.conversationReplaced;
@@ -1065,7 +1137,7 @@ export async function runChild(options) {
       ...(report === null ? { reportRepairOutcome: "not-run" } : {}),
       // The field holds label names only, never response text.
       ...(outsideBlockLabels.length > 0 ? { reportOutsideBlockLabels: outsideBlockLabels } : {}),
-      // The worker outside-block exception sends the full response as `raw`.
+      // The worker outside-block exception sends the response as `raw`, or an excerpt when still over the limit.
       ...(outsideBlock.exception ? { reportOutsideBlockException: true } : {}),
       // The field holds label names only, never task or response text.
       ...(copiedTaskLabels.length > 0 ? { reportCopiedTaskLabels: copiedTaskLabels } : {}),
@@ -1089,15 +1161,23 @@ export async function runChild(options) {
     };
   } catch (err) {
     const isCanceled = readProp(err, "isCanceled");
-    if (isFatalTurnError(err)) {
+    const fatal = isFatalTurnError(err);
+    const replacementEvidence = () =>
+      (replacementSeen > 0 && (fatal || lastCallCompacted)) ||
+      (fatal && sessionDropped && !lastCallCompacted) ||
+      (!(sessionDropped && lastCallCompacted) && carriedReplaced);
+    if (fatal) {
       settleFailedTurn(Boolean(isCanceled));
       if (isCanceled) {
         logError(`${roleName} canceled by signal`);
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
       }
-      if (role.pendingFullRules === true) role.conversationReplaced = true;
-      else delete role.conversationReplaced;
+      if (role.pendingFullRules === true && replacementEvidence()) {
+        role.conversationReplaced = true;
+      } else {
+        delete role.conversationReplaced;
+      }
       // A fatal error ends the turn, and the caller records it, so the result rides on it.
       // A cancel of the command itself already carries its own result.
       testRun ??= failedTurnEvidence(err).testRun ?? null;
@@ -1147,7 +1227,7 @@ export async function runChild(options) {
       throw canceled;
     }
     settleFailedTurn(false);
-    if (role.pendingFullRules === true && carriedReplaced) role.conversationReplaced = true;
+    if (role.pendingFullRules === true && replacementEvidence()) role.conversationReplaced = true;
     else delete role.conversationReplaced;
     return {
       role: roleName,
@@ -1164,7 +1244,12 @@ export async function runChild(options) {
     settleSessionPromptBytes(role);
     // A role with no session id has no mark: a first turn that failed keeping no id, or a
     // withdrawn id, leaves none for the final write.
-    if (!role.sessionId) delete role.bodyEditRulesPending;
+    if (!role.sessionId) {
+      delete role.bodyEditRulesPending;
+      delete role.pendingFullRules;
+      delete role.taskSentTo;
+      delete role.conversationReplaced;
+    }
     delete role.shellDenied;
     delete role.multiPartUnidentified;
   }

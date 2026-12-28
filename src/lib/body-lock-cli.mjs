@@ -1,9 +1,10 @@
-// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335). It parses one repository and number,
-// waits for the machine-wide lock of that body, and either runs one command while it holds the
-// lock or appends the given lines to the body itself.
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335, ADR 0388).
+// It parses one repository and number and takes the machine-wide body lock.
+// It runs a command, appends lines, reads the body, or replaces the body itself.
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import { compareBodyTexts } from "./body-diff-cli.mjs";
 import { runGh } from "./checks/gh-api.mjs";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
@@ -23,6 +24,8 @@ Usage:
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] -- <executable> <argument> [<argument>...]
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append-file <path> [--append <line> ...] [--kind issue|pr]
+  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] --read <file>
+  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] --replace <first file> <edited file>
 
 Runs a command only while this process holds the machine-wide exclusive lock of
 one issue or pull request body. Workers of concurrent loops on this machine
@@ -48,6 +51,29 @@ not expand its rows.
 In that file, an empty row is a separator: one blank line. It is written only
 with the next non-empty row, and it adds no second blank line. The re-read check
 compares the non-empty appended rows, so a restore can leave out a separator.
+
+Use the read form to write the live body as UTF-8 to <file>, with no added line
+break. It replaces an existing file, as a shell redirect does. A failed, empty, or
+unparseable read exits 1 and writes no file. A failed file write exits 1 with a
+message. The read, replace, append, and command forms are mutually exclusive. The
+read and replace forms are separate calls, and each takes the lock for itself.
+
+Use the replace form to write an edited body under the lock. Read both files before
+the lock, and refuse two paths to one file with equal device and inode when both
+inodes are nonzero. A bad path, invalid UTF-8, an empty first file, or an empty or
+whitespace-only edited file exits 64. The command reads the live body and exits 1 without writing
+when it differs from <first file>. It writes nothing and exits 0 when the live body
+and <edited file> both equal <first file>. It prints the changed lines in body-diff
+format, writes with --body-file, and reads back.
+
+A failed diff print writes nothing and exits 1. A read-back equal to the edited body
+exits 0. A failed, empty, or unparseable read-back exits 1 and restores nothing.
+
+A valid different read-back exits 1 and writes nothing when it equals the first body. It
+writes the first body back only when CRLF and final line breaks normalize equal. That
+write is not read again, so read the body again. A failed restore write is reported and
+never claims a restore. Otherwise it restores nothing and tells you to read the body
+again.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -82,9 +108,19 @@ Options:
                          empty file, invalid UTF-8, a bare carriage return, and
                          an empty row with no non-empty row directly after it
                          are usage errors before any lock or read.
-  --kind issue|pr        Body kind for --append and --append-file. Defaults to
-                         issue. A pull request uses gh pr view and gh pr edit.
-                         The command form accepts the flag and does not use it.
+  --read <file>          Write the live body as UTF-8 to <file> and exit. It replaces
+                         an existing file with no added line break. The read form
+                         takes no command after -- and no append flag.
+  --replace <first file> <edited file>
+                         Replace the live body with <edited file> under the lock. It
+                         refuses when <first file> differs from the live body, and it
+                         prints the changed lines in body-diff format. Two paths to
+                         one file with equal device and inode are refused when both
+                         inodes are nonzero.
+  --kind issue|pr        Body kind for the read, replace, append, and append-file
+                         forms. Defaults to issue. A pull request uses gh pr view and
+                         gh pr edit. The command form accepts the flag and does not
+                         use it.
   --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
                          __WAIT_DEFAULT__. 0 is one attempt: run if the lock is free
                          now, else exit 75 at once. Env: AGENT_LOOP_BODY_LOCK_WAIT.
@@ -148,26 +184,24 @@ Exit codes:
   64                   Usage error. The command did not run.
   75                   No lock was won within the wait bound. The command did not run.
   130, 143             SIGINT or SIGTERM reached the wrapper.
-  1                    An append read, write, or re-read failed, or any other wrapper
-                       failure, such as a lock directory that cannot be written.
+  1                    An append, read, or replace read, write, or re-read failed, or
+                       any other wrapper failure, such as an unwritable lock directory.
 `
   .trim()
   .replace("__WAIT_DEFAULT__", String(DEFAULT_BODY_LOCK_WAIT_SECONDS));
 
-// A value of --append that names another option of this command, or the empty value, is a usage
-// error before any read. A line that starts with a dash and a space, such as a checklist item,
-// stays a line.
-const APPEND_FLAG_VALUE = /^(?:--(?:repo|number|wait|append-file|append|kind|help)(?:=.*)?|-h|--)$/;
+// A value of --append, --read, or --replace that names another option of this command is a
+// usage error before any read. The same applies to an empty value. A line such as a checklist item stays a line.
+const BODY_LOCK_OPTION_VALUE =
+  /^(?:--(?:repo|number|wait|append-file|append|kind|help|read|replace)(?:=.*)?|-h|--)$/;
 
 /**
- * Parses the `body-lock` argv. Two or more arguments after `--` form an argument vector, returned
- * as `command` plus `args`; one argument keeps the shell-string form, returned as `command`
- * alone. Repeated `--append` values and one `--append-file` path select the append form.
- * It returns `append` plus `kind` and `appendFile` when given; the file is read after parsing.
- * A flag wins over its environment value, which is read only when the flag is absent; an empty
- * environment value counts as unset. Throws an error with `usage: true` on an invalid value that
- * applies.
- * @returns {{ help: true } | { repo: string, number: number, waitSeconds: number, command: string, args?: string[] } | { repo: string, number: number, waitSeconds: number, append: string[], appendFile?: string, kind: "issue" | "pr" }}
+ * Two or more arguments after `--` form an argument vector, returned as `command` and `args`, and one argument keeps the shell-string form as `command` alone.
+ * Repeated `--append` values and one `--append-file` path select the append form.
+ * `--read <path>` and `--replace <first> <edited>` select their forms, and the four forms are mutually exclusive.
+ * A flag wins over its env, which is read only when absent, and an empty env counts as unset.
+ * Throws an error with `usage: true` on an invalid value that applies.
+ * @returns {{ help: true } | { repo: string, number: number, waitSeconds: number, command: string, args?: string[] } | { repo: string, number: number, waitSeconds: number, append: string[], appendFile?: string, kind: "issue" | "pr" } | { repo: string, number: number, waitSeconds: number, read: string, kind: "issue" | "pr" } | { repo: string, number: number, waitSeconds: number, replace: { first: string, edited: string }, kind: "issue" | "pr" }}
  */
 export function parseBodyLockArgs(argv, env = process.env) {
   let repo = null;
@@ -175,6 +209,8 @@ export function parseBodyLockArgs(argv, env = process.env) {
   let wait = null;
   let append = null;
   let appendFile = null;
+  let read = null;
+  let replace = null;
   let kind = null;
   let rest = [];
   let afterSeparator = false;
@@ -185,6 +221,41 @@ export function parseBodyLockArgs(argv, env = process.env) {
     }
     const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
     const flag = eq === -1 ? arg : arg.slice(0, eq);
+    if (flag === "--replace") {
+      if (eq !== -1) {
+        throw usageError("--replace takes two separate paths, not an inline value.");
+      }
+      if (replace !== null) {
+        throw usageError("--replace is accepted once.");
+      }
+      const first = argv[++i];
+      const edited = argv[++i];
+      if (first === undefined || edited === undefined) {
+        throw usageError("--replace needs two paths: <first file> <edited file>.");
+      }
+      if (first === "" || edited === "") {
+        throw usageError("--replace needs two non-empty paths.");
+      }
+      if (BODY_LOCK_OPTION_VALUE.test(first) || BODY_LOCK_OPTION_VALUE.test(edited)) {
+        throw usageError("--replace paths must not name a body-lock option.");
+      }
+      replace = { first, edited };
+      continue;
+    }
+    if (flag === "--read") {
+      const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
+      if (value === undefined || value === "") {
+        throw usageError("--read needs a non-empty path.");
+      }
+      if (BODY_LOCK_OPTION_VALUE.test(value)) {
+        throw usageError("--read path must not name a body-lock option.");
+      }
+      if (read !== null) {
+        throw usageError("--read is accepted once.");
+      }
+      read = value;
+      continue;
+    }
     if (
       flag === "--repo" ||
       flag === "--number" ||
@@ -212,7 +283,7 @@ export function parseBodyLockArgs(argv, env = process.env) {
         if (/[\r\n]/.test(value)) {
           throw usageError("--append takes one line with no line break.");
         }
-        if (value === "" || APPEND_FLAG_VALUE.test(value)) {
+        if (value === "" || BODY_LOCK_OPTION_VALUE.test(value)) {
           throw usageError(`${flag} needs one line that is not a command flag or an empty value.`);
         }
         (append ??= []).push(value);
@@ -241,6 +312,15 @@ export function parseBodyLockArgs(argv, env = process.env) {
     rest = argv.slice(afterSeparator ? i + 1 : i);
     break;
   }
+  const forms = [
+    append !== null || appendFile !== null ? "append" : null,
+    read !== null ? "read" : null,
+    replace !== null ? "replace" : null,
+    rest.length > 0 || afterSeparator ? "command" : null,
+  ].filter(Boolean);
+  if (forms.length > 1) {
+    throw usageError("The read, replace, append, and command forms are mutually exclusive.");
+  }
   if (append !== null || appendFile !== null) {
     if (repo === null) {
       throw usageError("--repo is required.");
@@ -257,6 +337,21 @@ export function parseBodyLockArgs(argv, env = process.env) {
       number,
       append: append ?? [],
       ...(appendFile !== null ? { appendFile } : {}),
+      kind: kind ?? "issue",
+    };
+  }
+  if (read !== null || replace !== null) {
+    if (repo === null) {
+      throw usageError("--repo is required.");
+    }
+    if (number === null) {
+      throw usageError("--number is required.");
+    }
+    return {
+      ...bodyLockOptions(env, wait),
+      repo,
+      number,
+      ...(read !== null ? { read } : { replace }),
       kind: kind ?? "issue",
     };
   }
@@ -382,17 +477,16 @@ function survivingSeparators(written, firstAdded, reread) {
   return Math.ceil(top / weight) * weight - top;
 }
 
-// Every gh call of the append path passes here, so a cancel that arrives during a preceding await,
-// such as the body-file write, starts no child.
-async function appendGh(gh, args, cwd, signal) {
+// Every body-edit gh call passes here. A cancel during a preceding await starts no child.
+async function sharedGh(gh, args, cwd, signal) {
   if (signal?.aborted) return { canceled: true };
   return gh(args, cwd, { signal });
 }
 
 // Reads one issue or pull request body as JSON. The reply body text never reaches a log line.
-async function readAppendBody({ repo, number, kind, gh, signal, cwd }) {
+async function readSharedBody({ repo, number, kind, gh, signal, cwd }) {
   const verb = kind === "pr" ? "pr" : "issue";
-  const result = await appendGh(
+  const result = await sharedGh(
     gh,
     [verb, "view", String(number), "--repo", repo, "--json", "body"],
     cwd,
@@ -412,14 +506,15 @@ async function readAppendBody({ repo, number, kind, gh, signal, cwd }) {
   return { body: parsed.body };
 }
 
-// Writes one body through a temporary --body-file. The file is removed before the call returns.
-async function writeAppendBody({ repo, number, kind, body, gh, signal, cwd }) {
+// Writes one body through a temporary --body-file and removes the temporary folder.
+// A cleanup failure warns and keeps the edit result.
+async function writeSharedBody({ repo, number, kind, body, gh, signal, cwd }) {
   const dir = await mkdtemp(join(tmpdir(), "agent-loop-body-append-"));
   try {
     const file = join(dir, "body.txt");
     await writeFile(file, body, "utf8");
     const verb = kind === "pr" ? "pr" : "issue";
-    const result = await appendGh(
+    const result = await sharedGh(
       gh,
       [verb, "edit", String(number), "--repo", repo, "--body-file", file],
       cwd,
@@ -428,7 +523,11 @@ async function writeAppendBody({ repo, number, kind, body, gh, signal, cwd }) {
     if (result.canceled) return { canceled: true };
     return { ok: result.status === 0, status: result.status };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    try {
+      await rm(dir, { recursive: true, force: true });
+    } catch (err) {
+      logWarn(`body temp cleanup failed for ${repo}#${number}: ${err?.message ?? err}`);
+    }
   }
 }
 
@@ -458,7 +557,7 @@ export async function appendSharedBody({
     logInfo(`body append canceled for ${repo}#${number}; no further step`);
     return { ok: false, canceled: true, missing: [], restored: false };
   };
-  const first = await readAppendBody({ repo, number, kind, gh, signal, cwd });
+  const first = await readSharedBody({ repo, number, kind, gh, signal, cwd });
   if (signal?.aborted || first.canceled) return canceled();
   if (first.error) {
     logError(`append read failed for ${repo}#${number}: ${first.error}; wrote nothing`);
@@ -494,7 +593,7 @@ export async function appendSharedBody({
   let write;
   if (signal?.aborted) return canceled();
   try {
-    write = await writeAppendBody({ repo, number, kind, body: next, gh, signal, cwd });
+    write = await writeSharedBody({ repo, number, kind, body: next, gh, signal, cwd });
   } catch (err) {
     if (signal?.aborted) return canceled();
     logError(`append write failed for ${repo}#${number}: ${err?.message ?? err}; wrote nothing`);
@@ -509,7 +608,7 @@ export async function appendSharedBody({
   }
   logInfo(`body append wrote ${missing.length} line(s) to ${repo}#${number}; re-reading`);
 
-  const second = await readAppendBody({ repo, number, kind, gh, signal, cwd });
+  const second = await readSharedBody({ repo, number, kind, gh, signal, cwd });
   if (signal?.aborted || second.canceled) return canceled();
   if (second.error) {
     logError(
@@ -563,7 +662,7 @@ export async function appendSharedBody({
     restored = restored.slice(0, -restoreEol.length);
   }
   try {
-    write = await writeAppendBody({ repo, number, kind, body: restored, gh, signal, cwd });
+    write = await writeSharedBody({ repo, number, kind, body: restored, gh, signal, cwd });
   } catch (err) {
     if (signal?.aborted) return canceled();
     logError(
@@ -582,6 +681,220 @@ export async function appendSharedBody({
     `body append finished for ${repo}#${number}: restored ${toRestore.length} missing line(s)`,
   );
   return { ok: true, missing, restored: true };
+}
+
+// Decodes one replace input file as UTF-8 without dropping a leading byte order mark. A read
+// failure or invalid UTF-8 is a usage error before any lock or gh call.
+async function readReplaceInputFile(path) {
+  let bytes;
+  try {
+    bytes = await readFile(path);
+  } catch {
+    throw usageError(`--replace path "${path}" cannot be read.`);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw usageError(`--replace file "${path}" is not valid UTF-8.`);
+  }
+}
+
+/**
+ * Reads both replace files before the lock.
+ * The first body is the body that the worker read, and the edited body is the intended new body.
+ * An empty first file and an empty or whitespace-only edited file are usage errors.
+ * Same-file detection uses `stat` with `bigint: true` on `dev` and `ino`, refusing only when both `ino` values are nonzero and `dev` and `ino` match.
+ * Throws an error with `usage: true`; a message names no body text.
+ */
+export async function readReplaceInputs({ first, edited }) {
+  const firstBody = await readReplaceInputFile(first);
+  if (firstBody === "") {
+    throw usageError(`--replace first file "${first}" is empty.`);
+  }
+  const editedBody = await readReplaceInputFile(edited);
+  if (editedBody.trim() === "") {
+    throw usageError(`--replace edited file "${edited}" is empty or whitespace-only.`);
+  }
+  let firstStat;
+  let editedStat;
+  try {
+    [firstStat, editedStat] = await Promise.all([
+      stat(first, { bigint: true }),
+      stat(edited, { bigint: true }),
+    ]);
+  } catch {
+    throw usageError(`--replace paths "${first}" and "${edited}" cannot be read.`);
+  }
+  // Either ino 0 refuses nothing. With one file twice, the live body either equals it and nothing is written, or differs and replace refuses.
+  const sameFile =
+    firstStat.ino !== 0n &&
+    editedStat.ino !== 0n &&
+    firstStat.dev === editedStat.dev &&
+    firstStat.ino === editedStat.ino;
+  if (sameFile) {
+    throw usageError("--replace needs two different files; an edit in place loses the first read.");
+  }
+  return { firstBody, editedBody };
+}
+
+// Compares two body texts after CRLF becomes LF and final line breaks go.
+function normalizeForRestore(body) {
+  return body.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+}
+
+/**
+ * Reads one issue or pull request body under the lock and writes its exact text as UTF-8 to a
+ * file, with no added line break. It replaces an existing file. A failed, empty, or unparseable
+ * read exits 1, writes no file, and leaves an existing file unchanged. A failed file write exits 1.
+ * @returns {Promise<{ ok: boolean, canceled?: boolean }>}
+ */
+export async function readSharedBodyToFile({
+  repo,
+  number,
+  kind = "issue",
+  file,
+  gh = runGh,
+  signal = null,
+  cwd = process.cwd(),
+}) {
+  logInfo(`body read started for ${repo}#${number}`);
+  const canceled = () => {
+    logInfo(`body read canceled for ${repo}#${number}; no further step`);
+    return { ok: false, canceled: true };
+  };
+  const first = await readSharedBody({ repo, number, kind, gh, signal, cwd });
+  if (signal?.aborted || first.canceled) return canceled();
+  if (first.error) {
+    logError(`read failed for ${repo}#${number}: ${first.error}; wrote no file`);
+    return { ok: false };
+  }
+  if (signal?.aborted) return canceled();
+  try {
+    await writeFile(file, first.body, "utf8");
+  } catch (err) {
+    logError(`body read write failed for ${repo}#${number}: ${err?.message ?? err}`);
+    return { ok: false };
+  }
+  if (signal?.aborted) return canceled();
+  logInfo(`body read finished for ${repo}#${number}`);
+  return { ok: true };
+}
+
+/**
+ * Replaces one issue or pull request body with `edited` under the caller's body lock.
+ * Writes `edited` only when the live body equals `first`, and prints the changed lines before that write.
+ * `ok` is true when the read-back equals `edited`, or with no write when all three bodies are equal.
+ * A failed, empty, or unparseable read-back restores nothing.
+ * A read-back that equals `edited` apart from CRLF and final line breaks attempts to send `first` back unless it already equals `first` or is canceled.
+ * Every other read-back that differs restores nothing.
+ * @returns {Promise<{ ok: boolean, restored?: boolean, canceled?: boolean }>}
+ */
+export async function replaceSharedBody({
+  repo,
+  number,
+  kind = "issue",
+  first,
+  edited,
+  gh = runGh,
+  signal = null,
+  cwd = process.cwd(),
+}) {
+  logInfo(`body replace started for ${repo}#${number}`);
+  const canceled = () => {
+    logInfo(`body replace canceled for ${repo}#${number}; no further step`);
+    return { ok: false, canceled: true };
+  };
+  const firstRead = await readSharedBody({ repo, number, kind, gh, signal, cwd });
+  if (signal?.aborted || firstRead.canceled) return canceled();
+  if (firstRead.error) {
+    logError(`replace read failed for ${repo}#${number}: ${firstRead.error}; wrote nothing`);
+    return { ok: false };
+  }
+  if (firstRead.body !== first) {
+    logError(
+      `body replace refused for ${repo}#${number}: the live body differs from the first file; read the body again and apply the edit again; wrote nothing`,
+    );
+    return { ok: false };
+  }
+  if (edited === first) {
+    logInfo(
+      `body replace for ${repo}#${number}: the edited body equals the live body; wrote nothing`,
+    );
+    return { ok: true };
+  }
+  if (signal?.aborted) return canceled();
+  const firstLatin1 = Buffer.from(first, "utf8").toString("latin1");
+  const editedLatin1 = Buffer.from(edited, "utf8").toString("latin1");
+  const diff = await compareBodyTexts(firstLatin1, editedLatin1, signal);
+  if (signal?.aborted) return canceled();
+  if (!diff.printed) {
+    logError(`replace diff print failed for ${repo}#${number}; wrote nothing`);
+    return { ok: false };
+  }
+  let write;
+  try {
+    write = await writeSharedBody({ repo, number, kind, body: edited, gh, signal, cwd });
+  } catch (err) {
+    if (signal?.aborted) return canceled();
+    logError(`replace write failed for ${repo}#${number}: ${err?.message ?? err}; wrote nothing`);
+    return { ok: false };
+  }
+  if (signal?.aborted || write.canceled) return canceled();
+  if (!write.ok) {
+    logError(
+      `replace write failed for ${repo}#${number}: edit exited ${write.status}; wrote nothing more`,
+    );
+    return { ok: false };
+  }
+  logInfo(`body replace wrote the edited body to ${repo}#${number}; re-reading`);
+
+  const second = await readSharedBody({ repo, number, kind, gh, signal, cwd });
+  if (signal?.aborted || second.canceled) return canceled();
+  if (second.error) {
+    logError(
+      `replace re-read failed for ${repo}#${number}: ${second.error}; restored nothing and wrote nothing more`,
+    );
+    return { ok: false };
+  }
+  const reread = second.body;
+  if (reread === edited) {
+    logInfo(`body replace finished for ${repo}#${number}`);
+    return { ok: true };
+  }
+  if (reread === first) {
+    logWarn(
+      `body replace re-read for ${repo}#${number}: the first body is already live; wrote nothing more`,
+    );
+    return { ok: false };
+  }
+  if (normalizeForRestore(reread) === normalizeForRestore(edited)) {
+    if (signal?.aborted) return canceled();
+    let restore;
+    try {
+      restore = await writeSharedBody({ repo, number, kind, body: first, gh, signal, cwd });
+    } catch (err) {
+      if (signal?.aborted) return canceled();
+      logError(
+        `replace restore write failed for ${repo}#${number}: ${err?.message ?? err}; restored nothing`,
+      );
+      return { ok: false };
+    }
+    if (signal?.aborted || restore.canceled) return canceled();
+    if (!restore.ok) {
+      logError(
+        `replace restore write failed for ${repo}#${number}: edit exited ${restore.status}; restored nothing`,
+      );
+      return { ok: false };
+    }
+    logWarn(
+      `body replace restore sent the first body for ${repo}#${number}; the body was not read again; read the body again`,
+    );
+    return { ok: false, restored: true };
+  }
+  logWarn(
+    `body replace re-read for ${repo}#${number} differs from the edited body; restored nothing; read the body again`,
+  );
+  return { ok: false };
 }
 
 const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
@@ -658,6 +971,18 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
       return BODY_LOCK_USAGE_EXIT;
     }
   }
+  if (options.replace !== undefined) {
+    try {
+      const { firstBody, editedBody } = await readReplaceInputs(options.replace);
+      options = { ...options, replaceFirst: firstBody, replaceEdited: editedBody };
+    } catch (err) {
+      if (!err.usage) {
+        throw err;
+      }
+      logError(err.message);
+      return BODY_LOCK_USAGE_EXIT;
+    }
+  }
   const controller = new AbortController();
   let received = null;
   const onSignal = (name) => {
@@ -666,13 +991,36 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
     killLiveTrees();
   };
   const run = async (env, ownGroup) => {
-    if (received) return null;
+    if (received) return signalExit(received);
     if (options.append) {
       const result = await appendSharedBody({
         repo: options.repo,
         number: options.number,
         kind: options.kind,
         lines: options.append,
+        gh,
+        signal: controller.signal,
+      });
+      return received ? signalExit(received) : result.ok ? 0 : 1;
+    }
+    if (options.read !== undefined) {
+      const result = await readSharedBodyToFile({
+        repo: options.repo,
+        number: options.number,
+        kind: options.kind,
+        file: options.read,
+        gh,
+        signal: controller.signal,
+      });
+      return received ? signalExit(received) : result.ok ? 0 : 1;
+    }
+    if (options.replace !== undefined) {
+      const result = await replaceSharedBody({
+        repo: options.repo,
+        number: options.number,
+        kind: options.kind,
+        first: options.replaceFirst,
+        edited: options.replaceEdited,
         gh,
         signal: controller.signal,
       });
@@ -688,6 +1036,7 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
     try {
       lock = await holdBodyLock({ ...options, signal: controller.signal });
     } catch (err) {
+      if (received) return signalExit(received);
       logError(`body lock acquisition failed; the command did not run: ${err?.message ?? err}`);
       return 1;
     }

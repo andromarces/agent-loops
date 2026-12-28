@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 3's rule that every worker and reviewer prompt carries the targeted-run bound. Full turns keep the rule, and every other decision stays in force.
 
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 3's rule for a worker prompt. A `--worker-no-shell` worker prompt omits the targeted-run bound. Every other part stays in force.
+
 ## Supersedes
 
 Partially supersedes [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md), decision 7. The superseded part is decision 7's scope: the mirror test files, the test files that import a changed source file directly, and the test files of its direct importers. This ADR keeps those three tiers and adds a fourth tier, the test files that name the path or file name of a changed file that is not an importable module. ADR 0044's 10-file bound, decision 7's order of the first three tiers, and every other decision of ADR 0044 remain in force.

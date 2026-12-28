@@ -29,3 +29,11 @@ export function withRunWarnings(list, fn) {
 export function recordRunWarning(message) {
   storage.getStore()?.push(redactAndClean(message));
 }
+
+/** True when the warning list of the current run already holds `message`. */
+export function runWarningRecorded(message) {
+  const store = storage.getStore();
+  if (!store) return false;
+  const clean = redactAndClean(message);
+  return store.some((entry) => redactAndClean(entry) === clean);
+}

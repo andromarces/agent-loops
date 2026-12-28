@@ -15,6 +15,8 @@ Partially superseded by [ADR 0277: Adopt an existing local copy into the compari
 
 The rest remains in force:
 
+Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). Decision 4's later-dispatch cap now adds a count when cut, and the init dispatch carries the same cap and count. The rest of decision 4 stays in force.
+
 - Decision 1's init hash write for a file that init copied.
 - Decision 3, except the init-hash comparison and the init report of an existing copy.
 - Decision 4's redaction and sort, and the 20-entry cap of a later dispatch.

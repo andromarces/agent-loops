@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 5's rule that both worker and reviewer prompts render `testSlotRule`. A `--worker-no-shell` worker prompt omits it. Every other part stays in force.
 
 This ADR partially supersedes [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md). The superseded part is decision 6's bar list. ADR 0138 adds a bar on concurrent copies and a background test run, and names the `--if-held` form for a single-test run. Every other part of decision 6 remains in force.
 

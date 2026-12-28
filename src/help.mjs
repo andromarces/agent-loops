@@ -75,21 +75,19 @@ Subcommands:
                                 exits with the command's code, 75 on a wait timeout, 64
                                 on a usage error, or 130 or 143 on a signal. See
                                 agent-loop test-slot --help.
-  agent-loop body-lock          Run one command only while it holds the machine-wide exclusive
-                                lock of one issue or pull request body. Requires --repo
-                                <owner>/<repo>, matched case-insensitively, and --number <n>;
-                                --wait <seconds> (env AGENT_LOOP_BODY_LOCK_WAIT, default 300)
-                                bounds the wait: no attempt starts at or after the bound, and
-                                the command never runs after a timeout. Its append mode
-                                (--append <line>, repeatable) reads, appends, writes, and
-                                re-reads the body in the same lock. For a line with shell
-                                characters, --append-file <path> is the safe input: its rows
-                                pass through no shell. One quoted argument runs through
-                                the platform shell, and two or more arguments after --
-                                (-- <executable> <arg> [<arg>...]) run without a shell. It
-                                exits with the command's code, 75 on a wait timeout, 64 on a
-                                usage error, or 130 or 143 on a signal. See
-                                agent-loop body-lock --help.
+  agent-loop body-lock          Run one command or body edit under the machine-wide exclusive
+                                lock of one issue or pull request body, and see agent-loop
+                                body-lock --help. Requires --repo <owner>/<repo>,
+                                case-insensitive, and --number <n>, with --wait <seconds> (env
+                                AGENT_LOOP_BODY_LOCK_WAIT, default 300), and no attempt starts
+                                at or after the bound. The command never runs after a timeout,
+                                and exits are command code, 75, 64, 1, 130, or 143. The read form
+                                --read <file> writes the body, and the replace form --replace
+                                <first file> <edited file> checks, prints, writes, and reads
+                                back. Append mode reads, appends, writes, and re-reads using
+                                repeatable --append <line> or --append-file <path>, which is the
+                                safe input for a line with shell characters. A quoted argument
+                                runs in the shell, and two or more after -- run without a shell.
   agent-loop body-diff          Compare two files as latin1 bytes with line endings included. It
                                 prints each changed line as a - or + JSON-quoted line, with \\r
                                 visible. It exits 0 only for equal files, 64 on a wrong argument
@@ -184,10 +182,14 @@ Subcommands:
                                 audit, an unreconciled audit write, an unknown task placeholder,
                                 or a work-tree root inside a Git work tree is refused with
                                 exit 2 before any claim, work tree, checkpoint, or child exists.
-  agent-loop batch status       Read a batch and write nothing. --batch <id> names one
-                                batch; with no id it lists the local batches, newest first.
-                                A loop entry names a pending decision, its options, its
-                                recommendation, and a required merge.
+  agent-loop batch status       Read a batch and write nothing. --batch <id> prints compact
+                                one-line JSON without task text or items. --full prints the full
+                                indented JSON, with items, task text, and whole path lists. With
+                                no id it lists one compact entry per batch, newest first, with
+                                loop status counts. The compact form bounds path lists to 20
+                                entries with a total field, and start and resume summaries use
+                                the compact loop entry. A loop entry names a pending decision,
+                                its options, its recommendation, and a required merge.
   agent-loop batch resume       Continue an interrupted batch with the remaining step
                                 budget. Requires --batch <id>. A live owner is never
                                 restarted. A pending decision stays pending until answered.
@@ -367,11 +369,13 @@ Role flags:
   --parent-session <id>         ${wrapHelp(`Required on the init call, on extend, declare-pr, refresh-local, and set-model. The harness session id is the value that the parent-edit guard matches. Later calls reject a changed value. Extend, declare-pr, refresh-local, and set-model refuse a mismatch. The headless form (no subcommand) is the explicit unguarded path.`)}
   --task / --task-file / --mode / --max-steps / --timeout
   --worker / --worker-model / --worker-effort / --worker-no-shell / --worker-no-browser
+  --isolate-roles <list>
   --reviewer / --reviewer-model / --reviewer-effort / --reviewer-sandbox / --reviewer-workspace-write
   --no-copy-local-files
                                 ${wrapHelp(`First (init) call only. Later calls read these from the state file and reject any attempt to change them. Only extend takes --max-steps after init, and only set-model takes a role model.`)}
   --worker-no-shell             ${wrapHelp(`Init only: deny process-launch tools on worker turns through the CLI's own flag or config, while file, connector, and fixed-program tools keep access. Accepted for --worker are claude, copilot, and opencode; codex, agy, muse, and any other worker CLI and a run with no --worker are refused at init before state. Copilot CLI denies shell and excludes lsp, extensions_manage, extensions_reload, dynamic_workflows_manage, run_dynamic_workflow, and computer-use-exec_js. OpenCode pins build and denies bash, subagent, opencode_session_create, opencode_session_prompt, automation_create, automation_update, and automation_resume. Other automation actions such as automation.list stay allowed, and a managed allow for the same agent can restore a denied action. On runs with this flag, the runtime also captures one immutable baseline of CLI startup files after any copy of ignored local files and before the first agent process (headless: written to the transcript only with --transcript; otherwise kept in memory and not continuable), and refuses later processes until changed paths are restored (ADR 0317; a refusal, read error, or parse error found before the turn charges no step, while one found at the spawn keeps the step charged, whatever caused it; a plugin named by a settings file, marketplace, install record, or OpenCode config entry that covers the work tree root or an ancestor refuses start until you uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory; for an OpenCode config entry, remove the plugin entry from that file instead). The state records the policy, headless and batch accept the flag, and a reviewer turn keeps its guard.`)}
   --worker-no-browser           ${wrapHelp(`Init only. Deny the browser access of every worker turn through the worker CLI's own flag or config: a built-in tool that fetches a URL or searches the web, and a browser automation tool that the CLI ships or enables. The file read and edit tools and the MCP connector tools keep their access, and a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, muse, and any other worker CLI are refused at init before any state is written, because the runtime cannot prove their denial, and so is a command with no --worker. For Claude Code it denies WebFetch and WebSearch and switches off Claude in Chrome; for Copilot CLI it excludes web_fetch, web_search, fetch_copilot_cli_documentation, the 7 tools of the built-in Browser Use and Computer Use plugins, and extensions_manage, extensions_reload, dynamic_workflows_manage, and run_dynamic_workflow; an operator MCP server keeps its other tools, but a tool whose model-facing name equals one of the excluded built-in names is excluded too, because the CLI cannot tell them apart. For OpenCode it pins the build agent on a worker turn and the plan agent on a read-only worker probe, and denies the webfetch, websearch, and browser actions together with the opencode_session_create, opencode_session_prompt, automation_create, automation_update, automation_resume, and subagent delegation actions in a runtime agent entry that the CLI applies after every operator permission layer, though a managed per-agent allow in the administrator-managed OpenCode configuration is assembled after that entry and can restore the action. On runs with this flag, the runtime also captures one immutable baseline of CLI startup files after any copy of ignored local files and before the first agent process (headless: written to the transcript only with --transcript; otherwise kept in memory and not continuable), and refuses later processes until changed paths are restored (ADR 0317; a refusal, read error, or parse error found before the turn charges no step, while one found at the spawn keeps the step charged, whatever caused it; a plugin named by a settings file, marketplace, install record, or OpenCode config entry that covers the work tree root or an ancestor refuses start until you uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory; for an OpenCode config entry, remove the plugin entry from that file instead). It combines with --worker-no-shell. Each flag denies only its own set. A shell command can still fetch a URL, and an operator-configured MCP connector stays available with its network access, so neither flag alone makes a run offline. The state file records the policy, an omitted flag keeps the stored value, and a later call cannot turn it on. The headless agent-loop command and batch start accept the same flag. A review-only batch item runs no worker turn, so its child receives no flag.`)}
+  --isolate-roles <list>        ${wrapHelp(`Init only: deny MCP servers, skills, and slash commands on each named Claude role turn. A named reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also PowerShell. A named worker keeps every built-in tool, and CLAUDE.md files still load. The list names worker and reviewer; orchestrator is refused for role dispatch. Each named role must run the claude CLI, and a named role without its CLI is refused. The state records the list, and a later call keeps it or refuses another. A named role on muse is refused, because no isolation form for Muse Code is verified (ADR 0400).`)}
   --copy-local-path <path>      ${wrapHelp(`Role init only. Repeatable. Add one ignored path of the main work tree to the local-file copy, for example a downloaded specification directory. The path is relative to the main work tree. An absolute path, or a path that leaves the tree or passes through a symlink or junction, is refused. A path that holds a tracked file or a file that is not ignored is refused.`)}
 
                                 ${wrapHelp(`So is use with --no-copy-local-files. The refusal happens before any state is written. Every copy rule applies. The init envelope lists the copied and already existing files in localFiles.`)}
@@ -463,6 +467,7 @@ Options:
                                 ${wrapHelp("It also names the fallback for a batch loop after a worker turn with quotaResetAt.")}
   --worker-no-shell             ${wrapHelp(`Deny the built-in tools of every worker turn that let the model run a program or command of its choice, or that trigger an operator-configured command, through the worker CLI's own flag or config. A tool whose only helper is a fixed program the CLI chooses keeps its access, and so do the file read and edit tools and the MCP connector tools; a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, muse, and any other worker CLI are refused before any turn, because the runtime cannot prove their denial. The transcript records the policy, a --continue-from run keeps the stored value, and a continuation that names the flag on a run that stored none is refused.`)}
   --worker-no-browser           ${wrapHelp(`Deny the browser access of every worker turn through the worker CLI's own flag or config: a built-in tool that fetches a URL or searches the web, and a browser automation tool that the CLI ships or enables. The file read and edit tools and the MCP connector tools keep their access, and a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, muse, and any other worker CLI are refused before any turn, because the runtime cannot prove their denial. For Claude Code it denies WebFetch and WebSearch and switches off Claude in Chrome; for Copilot CLI it excludes web_fetch, web_search, fetch_copilot_cli_documentation, the 7 tools of the built-in Browser Use and Computer Use plugins, and extensions_manage, extensions_reload, dynamic_workflows_manage, and run_dynamic_workflow; an operator MCP server keeps its other tools, but a tool whose model-facing name equals one of the excluded built-in names is excluded too, because the CLI cannot tell them apart. It combines with --worker-no-shell. The transcript records the policy, a --continue-from run keeps the stored value, and a continuation that names the flag on a run that stored none is refused.`)}
+  --isolate-roles <list>        ${wrapHelp(`Deny MCP servers, skills, and slash commands on each named Claude role turn. A named orchestrator or reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also PowerShell. A named worker keeps every built-in tool, and CLAUDE.md files still load. The list names orchestrator, worker, and reviewer, and defaults off. Each named role must run the claude CLI, and another CLI is refused before any turn. A --continue-from run keeps the stored list or refuses another. A named role on muse is refused, because no isolation form for Muse Code is verified (ADR 0400).`)}
   --reviewer-model <model>      Model passed to the reviewer CLI. Optional.
   --reviewer-effort <level>     Thinking effort passed to the reviewer CLI. Optional.
 

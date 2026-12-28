@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { rm, rmdir } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { defaultAgents } from "./agents/index.mjs";
 import { sameModel } from "./lib/agent-kinds.mjs";
 import { clearChangedRoleSession } from "./lib/continuation.mjs";
@@ -26,7 +29,10 @@ import {
   refuseDeclaredPrConflict,
   resetGate,
 } from "./lib/gate.mjs";
-import { withMutationCheck } from "./lib/snapshot.mjs";
+import { limitChildRaw, limitChildReport, writeExcerptFile } from "./lib/limits.mjs";
+import { stateRoot } from "./lib/runstate.mjs";
+import { isInsideByIdentity } from "./lib/session-record.mjs";
+import { withMutationCheck, workTreeRoot } from "./lib/snapshot.mjs";
 import { readTopLevel } from "./lib/git-read.mjs";
 import {
   captureStartupBaseline,
@@ -130,6 +136,7 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * reviewer turn keeps its own guard. The CLI must enforce the denial, which the parser checks.
  * `workerNoBrowser`: deny the built-in browser tools of every worker turn through the worker CLI's
  * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option.
+ * `isolateRoles`: the normalized roles that receive the isolation flags of ADR 0392 on each turn.
  * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.
  * `fallbackWorkerModel`: the worker model selected after two timed-out worker turns in a row.
@@ -152,6 +159,22 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * @returns {Promise<({ exitCode: 0, summary: object, unresolvedCompare: boolean, headCompare?: "verified" } | { exitCode: 1 | 2, reason: string }) & { gate: object }>}
  */
 export async function runLoop(options) {
+  const excerptState = { privateDir: null };
+  try {
+    return await runLoopBody(options, excerptState);
+  } finally {
+    if (excerptState.privateDir !== null) {
+      await rm(excerptState.privateDir, { recursive: true, force: true }).catch((err) => {
+        logWarn(
+          `orchestrator: the private excerpt directory could not be removed (${err?.code ?? "error"})`,
+        );
+      });
+      await rmdir(dirname(excerptState.privateDir)).catch(() => {});
+    }
+  }
+}
+
+async function runLoopBody(options, excerptState) {
   const {
     task,
     cwd,
@@ -173,6 +196,8 @@ export async function runLoop(options) {
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
     // browser tools through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // The normalized roles that receive the isolation flags of ADR 0392 on each turn.
+    isolateRoles = [],
     // Immutable startup-file baseline loaded from `--continue-from` or captured before start (ADR 0317).
     startupFileGuard = null,
     onStartupFileGuardInit = null,
@@ -196,6 +221,7 @@ export async function runLoop(options) {
     // Awaited before each worker CLI starts, after each worker result, and after a pull request
     // declaration of that turn, so the caller can record the boundary (ADR 0370).
     onWorkerBoundary = null,
+    transcript = null,
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
     // A test replaces the bounded OS read on a timed-out orchestrator turn.
@@ -204,6 +230,8 @@ export async function runLoop(options) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
+  // One run-level latch shared by every Codex role, the orchestrator included.
+  const runWarningLatch = { warned: false };
   const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
   if (continued && guardPolicyActive && !startupFileGuard) {
     throw new Error(
@@ -409,6 +437,7 @@ export async function runLoop(options) {
       compareHead,
       reviewerSandbox: sandboxMode,
       mode,
+      workerNoShell,
       continued,
       startRead: readAtStart,
       gateRestored: restoredGate !== null,
@@ -419,8 +448,44 @@ export async function runLoop(options) {
     });
   const instructions = buildInstructions();
 
-  const readOrchestratorCheckpoint = (report) =>
-    readCheckpoint({ cwd, signal, report, stepsUsed, maxSteps, roleName: "orchestrator" });
+  let excerptDir = null;
+  if (transcript !== null && transcript !== undefined) {
+    const transcriptPath = resolve(transcript);
+    let inside = true;
+    try {
+      const root = await workTreeRoot(cwd, { signal });
+      inside = await isInsideByIdentity(root, transcriptPath);
+    } catch (err) {
+      if (readProp(err, "isCanceled")) throw err;
+      inside = true;
+    }
+    if (!inside) {
+      excerptDir = join(dirname(transcriptPath), `${basename(transcriptPath)}.excerpts`);
+    }
+  }
+  if (excerptDir === null) {
+    excerptState.privateDir = join(stateRoot(), "excerpts", randomUUID());
+    excerptDir = excerptState.privateDir;
+  }
+  let excerptWritten = false;
+  const writeExcerptFor = async (role, kind, text) => {
+    const written = await writeExcerptFile({ dir: excerptDir, role, kind, text });
+    if (written !== null) excerptWritten = true;
+    return written;
+  };
+  const currentExcerptDir = () => (excerptWritten ? excerptDir : null);
+
+  const readOrchestratorCheckpoint = (report, { omitReport = false } = {}) =>
+    readCheckpoint({
+      cwd,
+      signal,
+      report,
+      stepsUsed,
+      maxSteps,
+      roleName: "orchestrator",
+      writeExcerpt: (kind, text) => writeExcerptFor("orchestrator", kind, text),
+      omitReport,
+    });
 
   const orchAdapter = createOrchestratorAdapter({
     agents,
@@ -428,17 +493,22 @@ export async function runLoop(options) {
     buildInstructions,
     assignedHook,
     startupGuard,
+    runWarningLatch,
+    isolate: isolateRoles.includes("orchestrator"),
     onEvent,
     getStepsUsed: () => stepsUsed,
-    getCheckpoint: () => readOrchestratorCheckpoint(latestChildReport),
+    getCheckpoint: (options = {}) => readOrchestratorCheckpoint(latestChildReport, options),
     hasWorkerReport: () => latestWorkerReport !== null,
     getWorkerCheckpoint: () =>
       latestWorkerReport === null ? null : readOrchestratorCheckpoint(latestWorkerReport),
+    getExcerptDir: currentExcerptDir,
   });
 
   let prompt = instructions;
   // True when `prompt` carries the result of a worker turn (ADR 0325).
   let promptHoldsWorkerResult = false;
+  // True when `prompt` holds the same report that the context checkpoint omits (ADR 0391).
+  let promptHoldsReport = false;
 
   while (true) {
     let action;
@@ -448,7 +518,8 @@ export async function runLoop(options) {
         state: orchestrator,
         prompt,
         holdsWorkerResult: promptHoldsWorkerResult,
-        options: { cwd, timeout, signal, mode },
+        holdsPromptReport: promptHoldsReport,
+        options: { cwd, timeout, signal, mode, getExcerptDir: currentExcerptDir },
       });
     } catch (err) {
       if (readProp(err, "name") !== "MutationError") {
@@ -487,6 +558,7 @@ export async function runLoop(options) {
       finishRefused = true;
       prompt = outcome.prompt;
       promptHoldsWorkerResult = false;
+      promptHoldsReport = false;
       continue;
     }
 
@@ -502,6 +574,7 @@ export async function runLoop(options) {
         );
         prompt = planModeRetryPrompt(action.reason, mode);
         promptHoldsWorkerResult = false;
+        promptHoldsReport = false;
         continue;
       }
       return stopLoop(1, { reason: action.reason });
@@ -595,8 +668,11 @@ export async function runLoop(options) {
         reviewerSandbox: sandboxMode,
         workerNoShell,
         workerNoBrowser,
+        isolateRoles,
         startupGuard,
+        runWarningLatch,
         localFilesCopied: copiedLocalFiles,
+        excerptDir,
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
         sessionPromptBytes,
@@ -718,8 +794,36 @@ export async function runLoop(options) {
 
     // The disk keeps the pull request number that the lookup added.
     if (newlyDeclared !== null || newlyUndeclared !== null) await onWorkerBoundary?.();
+    let preparedResult = result;
+    let excerpts = {};
+    if (result.status === "ok") {
+      const limitedReport =
+        "report" in result
+          ? await limitChildReport({
+              report: result.report,
+              writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+            })
+          : { report: result.report, excerpt: null };
+      const needsRaw = !result.report || result.reportOutsideBlockException;
+      const limitedRaw = needsRaw
+        ? await limitChildRaw({
+            text: result.response,
+            writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+          })
+        : null;
+      preparedResult = {
+        ...result,
+        ...("report" in result ? { report: limitedReport.report } : {}),
+        ...(limitedRaw === null ? {} : { response: limitedRaw.text }),
+      };
+      excerpts = {
+        ...(limitedReport.excerpt === null ? {} : { report: limitedReport.excerpt }),
+        ...(limitedRaw?.excerpt ? { raw: limitedRaw.excerpt } : {}),
+      };
+    }
     prompt = resultPrompt({
-      result,
+      result: preparedResult,
+      excerpts,
       stepsUsed,
       maxSteps,
       workerModelSwitched,
@@ -732,6 +836,8 @@ export async function runLoop(options) {
       cwd,
     });
     promptHoldsWorkerResult = isWorkerDispatch;
+    promptHoldsReport =
+      result.status === "ok" && result.report !== null && result.report !== undefined;
     // The hash moves only after the result prompt carried the field or the unchanged read.
     issueTracker?.commit();
   }
@@ -771,11 +877,14 @@ function createOrchestratorAdapter({
   buildInstructions,
   assignedHook,
   startupGuard = null,
+  runWarningLatch,
+  isolate = false,
   onEvent,
   getStepsUsed,
   getCheckpoint,
   hasWorkerReport,
   getWorkerCheckpoint,
+  getExcerptDir = () => null,
 }) {
   // A failed read costs the report and never the run.
   const workerCheckpoint = async () => {
@@ -788,12 +897,15 @@ function createOrchestratorAdapter({
     }
   };
   return {
-    async run(state, p, { holdsWorkerResult = false, ...opts }) {
+    async run(state, p, { holdsWorkerResult = false, holdsPromptReport = false, ...opts }) {
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
+      let lastCallCompacted = false;
       const call = (text, onReturn) => {
         const resumedUnconfirmed = state.sessionId !== null && state.sessionUnconfirmed === true;
+        let compacted = false;
+        lastCallCompacted = false;
         return withMutationCheck(
           cwd,
           "orchestrator",
@@ -802,6 +914,11 @@ function createOrchestratorAdapter({
               const invokeOpts = assignedHook
                 ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
                 : { ...opts };
+              invokeOpts.runWarningLatch = runWarningLatch;
+              delete invokeOpts.excerptDir;
+              const grantDir = getExcerptDir();
+              if (grantDir) invokeOpts.excerptDir = grantDir;
+              if (isolate) invokeOpts.isolate = true;
               if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,
@@ -812,6 +929,9 @@ function createOrchestratorAdapter({
                 onEvent,
                 stepsUsed: getStepsUsed(),
                 onReturn,
+                onCompacted: (value) => {
+                  compacted = value;
+                },
               });
             } catch (err) {
               // A refused ownership check clears the mark, and the orchestrator has no first-turn
@@ -830,18 +950,25 @@ function createOrchestratorAdapter({
             }
           },
           { signal: opts.signal },
-        ).finally(() => settleSessionPromptBytes(state));
+        ).finally(() => {
+          lastCallCompacted = compacted;
+          if (compacted) state.compactedInstructionsPending = true;
+          settleSessionPromptBytes(state);
+        });
       };
       // A mark from an earlier run names a conversation that never received its replacement text.
       // It is read before the call, because an adapter clears it at the start of a turn.
       const carriedReplaced = state.conversationReplaced === true;
       delete state.conversationReplaced;
+      // A compaction mark names a conversation that needs the instructions again.
+      const carriedCompacted = state.compactedInstructionsPending === true;
       // For a conversation known to be new, the first prompt is the replacement text.
       const knownNew = p === instructions && (carriedReplaced || !state.sessionId);
       // True while a replaced conversation has not received its replacement text.
       let pending = carriedReplaced || (knownNew && hasWorkerReport());
       // True when the last call landed in another conversation.
       let landed = false;
+      const includesInstructions = (text) => text === instructions || text.startsWith(instructions);
       // The one place that reads the outcome of a call for the mark. `invoke()` settles the byte sum.
       const send = async (text) => {
         let returned = false;
@@ -854,6 +981,9 @@ function createOrchestratorAdapter({
           delete state.conversationReplaced;
           if (returned) pending = landed && text === p && !knownNew;
           else pending ||= landed;
+          if (returned && includesInstructions(text) && !lastCallCompacted) {
+            delete state.compactedInstructionsPending;
+          }
         }
       };
       const firstPrompt = (checkpoint, trigger) =>
@@ -867,7 +997,7 @@ function createOrchestratorAdapter({
         logWarn("orchestrator: context limit reached. Starting a fresh conversation.");
         clearRoleSession(state);
         pending = true;
-        const checkpoint = await getCheckpoint?.();
+        const checkpoint = await getCheckpoint?.({ omitReport: holdsPromptReport });
         return send(
           p === instructions
             ? firstPrompt(checkpoint, "context-limit")
@@ -884,10 +1014,18 @@ function createOrchestratorAdapter({
         }
       };
       try {
-        const direct = knownNew ? await workerCheckpoint() : null;
-        let response = await sendWithRecovery(
-          direct === null ? p : firstPrompt(direct, "conversation-replaced"),
-        );
+        let initial;
+        if (knownNew) {
+          const direct = await workerCheckpoint();
+          initial = direct === null ? p : firstPrompt(direct, "conversation-replaced");
+        } else if (carriedReplaced && carriedCompacted) {
+          initial = replacedConversationPrompt(instructions, p);
+        } else if (carriedCompacted) {
+          initial = compactedConversationPrompt(instructions, p);
+        } else {
+          initial = p;
+        }
+        let response = await sendWithRecovery(initial);
         // A cancel can land in the post-turn snapshot, after the adapter returned.
         throwIfCanceled(opts.signal, "orchestrator");
         if (landed && !contextLimitRetryUsed && !knownNew) {
@@ -919,6 +1057,12 @@ function createOrchestratorAdapter({
 function replacedConversationPrompt(instructions, p, checkpoint = null, trigger = null) {
   const suffix = checkpoint === null ? "" : `\n\n${checkpointBlock(checkpoint, trigger).trim()}`;
   return `${instructions}\n\nThe conversation restarted and earlier turns are lost. Ignore the request above to choose a first action. Answer the prompt below.${suffix}\n\n${p}`;
+}
+
+/** Builds the prompt of an orchestrator conversation that a CLI compacted. */
+function compactedConversationPrompt(instructions, p) {
+  if (p === instructions) return `${instructions}\n\nThe conversation was compacted.`;
+  return `${instructions}\n\nThe conversation was compacted. Ignore the request above to choose a first action. Answer the prompt below.\n\n${p}`;
 }
 
 /**

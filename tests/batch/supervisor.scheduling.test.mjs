@@ -1,8 +1,19 @@
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
-import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
+import { createControlRequest } from "../../src/batch/controls.mjs";
+import {
+  batchPaths,
+  readLoop,
+  readManifest,
+  updateLoop,
+  writeBatchTaskFile,
+} from "../../src/batch/store.mjs";
+import { parseBatchArgs, prepareBatch } from "../../src/batch/args.mjs";
+import { newBatchId } from "../../src/batch/loop-records.mjs";
+import { utf8Bytes } from "../../src/lib/limits.mjs";
 import { resumeBatch } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
@@ -19,6 +30,20 @@ import {
   waitForLaunch,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
+
+// Lets one case cancel during the final readLoop of flushControl.
+const flushReadHook = vi.hoisted(() => ({ current: null }));
+vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    readLoop: async (...args) => {
+      const result = await actual.readLoop(...args);
+      await flushReadHook.current?.(...args);
+      return result;
+    },
+  };
+});
 
 /** The complete arguments of a fresh default launch of an issue loop with these stored paths. */
 function defaultArgs(loop, task) {
@@ -624,6 +649,841 @@ test("a review-only item of a --worker-no-shell --worker-no-browser start gets n
     expect(work.args).toContain("--worker-no-browser");
     expect(reviewOnly.args).toContain("--no-copy-local-files");
     expect(work.args).toContain("--no-copy-local-files");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+async function childTask(call) {
+  const fileIndex = call.args.indexOf("--task-file");
+  if (fileIndex !== -1) return await readFile(call.args[fileIndex + 1], "utf8");
+  return call.args[call.args.indexOf("--task") + 1];
+}
+
+async function preparedFromItems(repo, items, id = newBatchId()) {
+  const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
+  const file = join(dir, "items.json");
+  await writeFile(file, JSON.stringify(items));
+  const options = parseBatchArgs([
+    "--repo",
+    repo.main,
+    "--base",
+    repo.base,
+    "--items-file",
+    file,
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "1",
+    "--max-steps",
+    "10",
+  ]);
+  return prepareBatch({ ...options, id }, { gh: fakeGh() });
+}
+
+// Usefulness: acceptance (ADR 0391) — a rendered task over the limit fails that loop before child.
+test("a rendered task over the limit fails the loop and keeps its work tree", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    taskTemplate: `${"x".repeat(65_528)}{branch}`,
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(1);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "task-too-large" });
+    expect(summary.loops[0].reason).toContain("task-too-large");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("failed");
+    expect(stored.reason).toBe("task-too-large");
+    expect(stored.workTree).not.toBeNull();
+    expect(stored.remainingSteps).toBe(10);
+    expect(stored.report.state).toBe("no-attempt");
+    expect(stored.report.error).toContain("65");
+    expect(stored.report.error).toContain("limit");
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — batch item task and text accept 65,536 bytes and start.
+test("batch item task and text at 65,536 bytes start a child through a real start", async () => {
+  const repo = await batchRepo();
+  const taskText = "a".repeat(65_536);
+  const id = newBatchId();
+  const branch = `batch/${id}/task-t1`;
+  const delivery = `Commit the change on branch ${branch}, push it with \`git push -u origin ${branch}\`, and open one pull request against the base branch whose body states the task and holds no closing keyword.`;
+  const itemText = "b".repeat(65_536 - utf8Bytes(`\n\n${delivery}`));
+  const expectedTextTask = `${itemText}\n\n${delivery}`;
+  expect(Buffer.byteLength(expectedTextTask, "utf8")).toBe(65_536);
+  const prepared = await preparedFromItems(
+    repo,
+    [
+      { kind: "issue", number: 1, task: taskText },
+      { kind: "task", id: "t1", text: itemText },
+    ],
+    id,
+  );
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-${branch.replaceAll("/", "-")}`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(child.calls).toHaveLength(2);
+    const tasks = await Promise.all(child.calls.map(childTask));
+    expect(tasks).toContain(taskText);
+    expect(tasks).toContain(expectedTextTask);
+    for (const call of child.calls) {
+      const filePath = call.args[call.args.indexOf("--task-file") + 1];
+      expect(filePath.startsWith(join(runsRoot, "batches", id, "tasks"))).toBe(true);
+    }
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — batch item text at 65,536 bytes parses at intake.
+test("batch item text at 65,536 bytes parses at intake", async () => {
+  const repo = await batchRepo();
+  const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
+  const file = join(dir, "items.json");
+  await writeFile(file, JSON.stringify([{ kind: "task", id: "t1", text: "b".repeat(65_536) }]));
+  const options = parseBatchArgs([
+    "--repo",
+    repo.main,
+    "--base",
+    repo.base,
+    "--items-file",
+    file,
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "1",
+    "--max-steps",
+    "10",
+  ]);
+  expect(options.items[0].text).toHaveLength(65_536);
+});
+
+// Usefulness: acceptance (ADR 0391) — batch item task and text over the limit refuse at intake.
+test("batch item task and text at 65,537 bytes refuse before any state", async () => {
+  const repo = await batchRepo();
+  for (const item of [
+    { kind: "issue", number: 1, task: "a".repeat(65_537) },
+    { kind: "task", id: "t1", text: "b".repeat(65_537) },
+  ]) {
+    const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
+    const file = join(dir, "items.json");
+    await writeFile(file, JSON.stringify([item]));
+    expect(() =>
+      parseBatchArgs([
+        "--repo",
+        repo.main,
+        "--base",
+        repo.base,
+        "--items-file",
+        file,
+        "--orchestrator",
+        "codex",
+        "--worker",
+        "claude",
+        "--reviewer",
+        "agy",
+        "--loops",
+        "1",
+        "--max-steps",
+        "10",
+      ]),
+    ).toThrow(/65537/);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — rendered 65,536-byte tasks start and 65,537 are refused.
+test("rendered task limit boundary accepts 65,536 bytes and refuses 65,537 bytes", async () => {
+  const repo = await batchRepo();
+  const atLimit = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "c".repeat(65_536) },
+  ]);
+  const child = childDouble();
+  const runsRoot = join(atLimit.workTreeRoot, "runs");
+  try {
+    const { exitCode } = await runBatch({
+      prepared: atLimit,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async ({ branch }) => {
+          const path = join(atLimit.workTreeRoot, `${atLimit.id}-start`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(child.calls).toHaveLength(1);
+    const task = await childTask(child.calls[0]);
+    expect(task).toHaveLength(65_536);
+    expect(child.calls[0].args).toContain("--task-file");
+  } finally {
+    await cleanupRepo(repo);
+  }
+  const overId = newBatchId();
+  const branch = `batch/${overId}/1`;
+  const overTemplate = `${"e".repeat(65_537 + "{branch}".length - branch.length)}{branch}`;
+  expect(overTemplate.length).toBeLessThanOrEqual(65_536);
+  const over = await preparedFromItems(
+    repo,
+    [{ kind: "issue", number: 1, task: overTemplate }],
+    overId,
+  );
+  const childOver = childDouble();
+  const overRoot = join(over.workTreeRoot, "runs");
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared: over,
+      runsRoot: overRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: childOver.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(1);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "task-too-large" });
+    expect(childOver.calls).toHaveLength(0);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a failed task file write fails only that loop.
+test("a failed task file write fails the loop through the launch failure path", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "t".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async ({ branch }) => {
+          const tasksDir = join(runsRoot, "batches", prepared.id, "tasks");
+          await mkdir(join(runsRoot, "batches", prepared.id), { recursive: true });
+          await writeFile(tasksDir, "blocker");
+          const path = join(prepared.workTreeRoot, `${prepared.id}-blocked`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(1);
+    expect(summary.loops[0].status).toBe("failed");
+    expect(summary.loops[0].reason).toContain("task-file-failed");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("failed");
+    expect(stored.reason).toContain("task-file-failed");
+    expect(stored.attempts).toBe(0);
+    expect(stored.workTree).not.toBeNull();
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a cancel during the task-file write charges no attempt.
+test("a cancel during the task-file write starts no child and charges no attempt", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "t".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const controller = new AbortController();
+  let writes = 0;
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        writeTaskFile: async (file, text) => {
+          writes += 1;
+          await writeBatchTaskFile(file, text);
+          controller.abort();
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-cancel`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(writes).toBe(1);
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.attempts).toBe(0);
+    expect(stored.status).not.toBe("running");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a stop during the task-file write starts no child.
+test("a stop during the task-file write starts no child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "s".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let writes = 0;
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        writeTaskFile: async (file, text) => {
+          writes += 1;
+          await writeBatchTaskFile(file, text);
+          const created = await createControlRequest({
+            paths: batchPaths(runsRoot),
+            batchId: prepared.id,
+            record: {
+              kind: "stop",
+              batchId: prepared.id,
+              item: 1,
+              reason: "stop during write",
+              keepClaim: true,
+              createdAt: new Date().toISOString(),
+            },
+          });
+          expect(created.created).toBe(true);
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-stop`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(writes).toBe(1);
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "stopped", attempts: 0 });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a set-task during the task-file write starts no stale child.
+test("a set-task during the task-file write starts a child with the new task", async () => {
+  const repo = await batchRepo();
+  const oldTask = "o".repeat(9000);
+  const newTask = "n".repeat(9000);
+  const prepared = await preparedFromItems(repo, [{ kind: "issue", number: 1, task: oldTask }]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const writes = [];
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        writeTaskFile: async (file, text) => {
+          writes.push(text);
+          await writeBatchTaskFile(file, text);
+          if (writes.length === 1) {
+            const created = await createControlRequest({
+              paths: batchPaths(runsRoot),
+              batchId: prepared.id,
+              record: {
+                kind: "set-task",
+                batchId: prepared.id,
+                item: 1,
+                task: newTask,
+                source: { kind: "inline", name: null, at: new Date().toISOString() },
+                createdAt: new Date().toISOString(),
+              },
+            });
+            expect(created.created).toBe(true);
+          }
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-replace`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(writes).toEqual([oldTask, newTask]);
+    expect(child.calls).toHaveLength(1);
+    expect(await childTask(child.calls[0])).toBe(newTask);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — task item text at 65,536 bytes renders exactly through {title}.
+test("batch item text at 65,536 bytes with {title} reaches the child whole", async () => {
+  const repo = await batchRepo();
+  const itemText = "x".repeat(65_536);
+  const prepared = await preparedFromItems(repo, [
+    { kind: "task", id: "t1", text: itemText, task: "{title}" },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-${branch.replaceAll("/", "-")}`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(child.calls).toHaveLength(1);
+    expect(await childTask(child.calls[0])).toBe(itemText);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a 65,536-byte task template reaches the child whole.
+test("a 65,536-byte task template reaches the child", async () => {
+  const repo = await batchRepo();
+  const template = "q".repeat(65_536);
+  const prepared = await preparedFor(repo, [1], { taskTemplate: template });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-template`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(child.calls).toHaveLength(1);
+    expect(await childTask(child.calls[0])).toBe(template);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a cancel during a failed write leaves the loop queued.
+test("a cancel during a failed task-file write leaves the loop resumable", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "t".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const controller = new AbortController();
+  let writes = 0;
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        writeTaskFile: async () => {
+          writes += 1;
+          controller.abort();
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-cancel-fail`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(writes).toBe(1);
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("queued");
+    expect(stored.attempts).toBe(0);
+    expect(stored.reason ?? "").not.toContain("task-file-failed");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a stop during a failed write ends stopped.
+test("a stop during a failed task-file write ends stopped and releases the claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "s".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let writes = 0;
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        writeTaskFile: async () => {
+          writes += 1;
+          const created = await createControlRequest({
+            paths: batchPaths(runsRoot),
+            batchId: prepared.id,
+            record: {
+              kind: "stop",
+              batchId: prepared.id,
+              item: 1,
+              reason: "stop during failed write",
+              keepClaim: false,
+              createdAt: new Date().toISOString(),
+            },
+          });
+          expect(created.created).toBe(true);
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-stop-fail`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(writes).toBe(1);
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({
+      status: "stopped",
+      reason: "stop during failed write",
+      attempts: 0,
+    });
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored).toMatchObject({
+      status: "stopped",
+      claimState: "released",
+      attempts: 0,
+    });
+    const claim = batchPaths(runsRoot).claim(prepared.repoKey, 1);
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a set-task during a failed write starts the new task.
+test("a set-task during a failed task-file write starts the new short task", async () => {
+  const repo = await batchRepo();
+  const oldTask = "o".repeat(9000);
+  const newTask = "new short task";
+  const prepared = await preparedFromItems(repo, [{ kind: "issue", number: 1, task: oldTask }]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let writes = 0;
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        writeTaskFile: async () => {
+          writes += 1;
+          const created = await createControlRequest({
+            paths: batchPaths(runsRoot),
+            batchId: prepared.id,
+            record: {
+              kind: "set-task",
+              batchId: prepared.id,
+              item: 1,
+              task: newTask,
+              source: { kind: "inline", name: null, at: new Date().toISOString() },
+              createdAt: new Date().toISOString(),
+            },
+          });
+          expect(created.created).toBe(true);
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-set-task-fail`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(writes).toBe(1);
+    expect(child.calls).toHaveLength(1);
+    expect(await childTask(child.calls[0])).toBe(newTask);
+    expect(child.calls[0].args).not.toContain("--task-file");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a cancel during the task-too-large check leaves the loop resumable.
+test("a cancel during the control read leaves an oversized task resumable", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    taskTemplate: `${"x".repeat(65_528)}{branch}`,
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const controller = new AbortController();
+  let armed = false;
+  flushReadHook.current = async () => {
+    if (!armed) return;
+    armed = false;
+    flushReadHook.current = null;
+    controller.abort();
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-oversized`);
+          await mkdir(path, { recursive: true });
+          armed = true;
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    flushReadHook.current = null;
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("queued");
+    expect(stored.reason ?? "").not.toContain("task-too-large");
+
+    const resumed = childDouble();
+    const { summary: resumedSummary } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(resumed.calls).toHaveLength(0);
+    expect(resumedSummary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "task-too-large",
+    });
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toBe("task-too-large");
+  } finally {
+    flushReadHook.current = null;
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a cancel during the control read leaves a failed write resumable.
+test("a cancel during the control read leaves a failed task-file write resumable", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFromItems(repo, [
+    { kind: "issue", number: 1, task: "t".repeat(9000) },
+  ]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const controller = new AbortController();
+  let armed = false;
+  flushReadHook.current = async () => {
+    if (!armed) return;
+    armed = false;
+    flushReadHook.current = null;
+    controller.abort();
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        writeTaskFile: async () => {
+          armed = true;
+          throw new Error("disk full");
+        },
+        createWorkTree: async ({ branch }) => {
+          const path = join(prepared.workTreeRoot, `${prepared.id}-failed-write`);
+          await mkdir(path, { recursive: true });
+          return { path, canonicalPath: path, dev: "1", ino: "1", branch };
+        },
+      },
+    });
+    flushReadHook.current = null;
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(child.calls).toHaveLength(0);
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(stored.status).toBe("queued");
+    expect(stored.reason ?? "").not.toContain("task-file-failed");
+
+    const resumed = childDouble();
+    const { exitCode: resumedExit } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(resumedExit).toBe(0);
+    expect(resumed.calls).toHaveLength(1);
+    expect(resumed.calls[0].args).toContain("--task-file");
+  } finally {
+    flushReadHook.current = null;
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: verifies the batch isolation list is stored and passed to children on start and resume.
+test("a batch start and resume pass the stored isolation list to every child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    orchestrator: "claude",
+    worker: "claude",
+    reviewer: "claude",
+    isolateRoles: ["worker", "reviewer"],
+    items: [
+      { key: 1, kind: "issue", number: 1, mode: "review-only", task: null },
+      { key: 2, kind: "issue", number: 2, mode: "work-first", task: null },
+    ],
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    await run;
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.settings.isolateRoles).toEqual(["worker", "reviewer"]);
+    for (const call of first.calls) {
+      expect(call.args[call.args.indexOf("--isolate-roles") + 1]).toBe("worker,reviewer");
+    }
+    const resumed = childDouble();
+    const { exitCode } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    expect(resumed.calls.length).toBeGreaterThan(0);
+    for (const call of resumed.calls) {
+      expect(call.args[call.args.indexOf("--isolate-roles") + 1]).toBe("worker,reviewer");
+    }
   } finally {
     await cleanupRepo();
   }

@@ -1,5 +1,5 @@
-// The `agent-loop body-diff` command (ADR 0260). It compares two files as latin1 bytes with line
-// endings included, and prints each changed line as a JSON-quoted `-` or `+` line.
+// The `agent-loop body-diff` command (ADR 0260). It compares two files as latin1 bytes.
+// Line endings stay in the compared lines, and each changed line prints with a JSON-quoted sign.
 import { readFileSync } from "node:fs";
 import { diff } from "node:util";
 import { logError } from "./log.mjs";
@@ -19,26 +19,93 @@ function lines(text) {
   return value;
 }
 
-// Writes the lines to stdout in one latin1 write, one byte per character. A failed write is
-// ignored: the exit code already reports a difference.
-async function print(lines) {
-  // A failed write also raises a stream 'error' event, which crashes the process when unheard.
-  const ignore = () => {};
-  process.stdout.on("error", ignore);
-  const text = lines.map((line) => `${line}\n`).join("");
-  await new Promise((resolve) => process.stdout.write(text, "latin1", resolve));
-  await new Promise((resolve) => setImmediate(resolve));
-  process.stdout.off("error", ignore);
+// Writes lines to stdout as one latin1 write and returns false on a failed write.
+// An aborted signal ends the wait so the caller can exit.
+// The error listener stays until the pending write settles, so a late EPIPE cannot crash the process.
+async function print(lines, signal) {
+  if (signal?.aborted) return false;
+  let failed = false;
+  let aborted = false;
+  let writeSettled = false;
+  let removeScheduled = false;
+  const onError = () => {
+    failed = true;
+  };
+  process.stdout.on("error", onError);
+  const remove = () => process.stdout.off("error", onError);
+  const scheduleRemove = () => {
+    if (removeScheduled) return;
+    removeScheduled = true;
+    setImmediate(remove);
+  };
+  let onAbort = null;
+  try {
+    const text = lines.map((line) => `${line}\n`).join("");
+    await new Promise((resolve) => {
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        if (error) failed = true;
+        resolve();
+      };
+      if (signal) {
+        onAbort = () => {
+          aborted = true;
+          finish();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      process.stdout.write(text, "latin1", (error) => {
+        writeSettled = true;
+        if (error) failed = true;
+        scheduleRemove();
+        finish(error);
+      });
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    return !failed && !aborted;
+  } finally {
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    if (writeSettled) scheduleRemove();
+  }
 }
 
 /**
- * Compares the two files of the argument vector and prints each changed line in file order, with
- * removed lines before added lines within one change. After the common first and last lines are
- * trimmed, a span of more than 4096 removed and added lines prints every removed line and then
- * every added line, including equal lines, to bound the diff memory. The output shows a carriage
- * return as `\r`. Apart from the JSON escapes, the printed bytes of a line are the bytes that the
- * file holds. Resolves to 0 only for equal files, 64 for a wrong argument count, and 1 when a
- * file cannot be read or the files differ, also when stdout is closed.
+ * Compares two latin1 texts and prints each changed line in file order.
+ * Removed lines come before added lines within one change.
+ * The output shows a carriage return as `\r`, and bytes match the file bytes.
+ * A span over 4096 removed and added lines prints every removed line, then every added line.
+ * Resolves to `{ code, printed }`, where `code` is 0 for equal texts and 1 for different texts.
+ * `printed` is false when stdout rejected the write or a signal ended the wait.
+ */
+export async function compareBodyTexts(firstText, editedText, signal = null) {
+  const x = lines(firstText);
+  const y = lines(editedText);
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  let j = 0;
+  while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
+  const removed = x.slice(i, x.length - j);
+  const added = y.slice(i, y.length - j);
+  if (removed.length === 0 && added.length === 0) return { code: 0, printed: true };
+  // util.diff marks an entry 1 for a removed line, -1 for an added line, and 0 for an equal one.
+  const changes =
+    removed.length + added.length > BODY_DIFF_SPAN_LINE_LIMIT
+      ? [...removed.map((line) => [1, line]), ...added.map((line) => [-1, line])]
+      : diff(removed, added).filter(([code]) => code !== 0);
+  const printed = await print(
+    changes.map(([code, line]) => (code === 1 ? "-" : "+") + JSON.stringify(line)),
+    signal,
+  );
+  return { code: 1, printed };
+}
+
+/**
+ * Compares the two files of the argument vector and prints changed lines in file order.
+ * The output shows a carriage return as `\r`.
+ * Resolves to 0 for equal files, 64 for a wrong argument count, and 1 on a read failure or difference.
+ * A closed stdout stays ignored, so the exit code still reports the difference.
  */
 export async function runBodyDiff(argv) {
   if (argv.length !== 2) {
@@ -60,20 +127,5 @@ export async function runBodyDiff(argv) {
     logError(`body-diff cannot read "${edited}": ${err?.message ?? err}`);
     return BODY_DIFF_FAILURE_EXIT;
   }
-  const x = lines(firstText);
-  const y = lines(editedText);
-  let i = 0;
-  while (i < x.length && i < y.length && x[i] === y[i]) i++;
-  let j = 0;
-  while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
-  const removed = x.slice(i, x.length - j);
-  const added = y.slice(i, y.length - j);
-  if (removed.length === 0 && added.length === 0) return 0;
-  // util.diff marks an entry 1 for a removed line, -1 for an added line, and 0 for an equal one.
-  const changes =
-    removed.length + added.length > BODY_DIFF_SPAN_LINE_LIMIT
-      ? [...removed.map((line) => [1, line]), ...added.map((line) => [-1, line])]
-      : diff(removed, added).filter(([code]) => code !== 0);
-  await print(changes.map(([code, line]) => (code === 1 ? "-" : "+") + JSON.stringify(line)));
-  return 1;
+  return (await compareBodyTexts(firstText, editedText)).code;
 }

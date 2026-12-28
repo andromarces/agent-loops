@@ -13,9 +13,19 @@ const defaultError = (message) => new Error(message);
  * except a lone `-` where `allowDash` is set (stdin for `--task-file`).
  * `error` builds the missing-value refusal.
  */
-function readArgValue(argv, flag, index, allowDash = false, error = defaultError) {
+function readArgValue(
+  argv,
+  flag,
+  index,
+  allowDash = false,
+  error = defaultError,
+  allowEmpty = false,
+) {
   const value = argv[index];
-  if (!value || (value.startsWith("-") && !(allowDash && value === "-"))) {
+  if (
+    (!value && !(allowEmpty && value === "")) ||
+    (value?.startsWith("-") && !(allowDash && value === "-"))
+  ) {
     throw error(`Missing value for ${flag}.`);
   }
   return value;
@@ -26,8 +36,8 @@ function readArgValue(argv, flag, index, allowDash = false, error = defaultError
  * when the value is empty, so every CLI parser reports the same message.
  * `error` builds the refusal.
  */
-function readInlineValue(inline, flag, error = defaultError) {
-  if (inline.value === "") {
+function readInlineValue(inline, flag, error = defaultError, allowEmpty = false) {
+  if (inline.value === "" && !allowEmpty) {
     throw error(`Missing value for ${flag}.`);
   }
   return inline.value;
@@ -413,12 +423,12 @@ export function walkFlags(
     const inline = splitInlineFlag(raw);
     const arg = inline ? inline.flag : raw;
     let inlineUsed = false;
-    const readInline = (flag, allowDash) => {
+    const readInline = (flag, allowDash, allowEmpty = false) => {
       if (!inline) {
-        return readArgValue(argv, flag, ++i, allowDash, error);
+        return readArgValue(argv, flag, ++i, allowDash, error, allowEmpty);
       }
       inlineUsed = true;
-      return readInlineValue(inline, flag, error);
+      return readInlineValue(inline, flag, error, allowEmpty);
     };
 
     const consumed = onFlag(arg, readInline, inline);

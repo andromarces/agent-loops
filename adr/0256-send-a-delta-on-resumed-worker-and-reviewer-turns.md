@@ -18,6 +18,13 @@ Partially superseded by [ADR 0343](0343-keep-the-session-when-the-bound-started-
 
 Partially superseded by [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) in part: decisions 5 and 9, as far as any cancel counts a carried task delivered. Only a cancel of a turn whose prompt reached the adapter call does. The saved-prompt order of decision 9, the rest of decisions 5 and 9, and every other decision stay in force.
 
+Partially superseded by [ADR 0383](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md) in part.
+The replaced parts are decision 1's turn list, decision 5's pending clear rule, and decision 6's init task rule.
+The fourth replaced part is the Consequence that the runtime sees no compaction.
+A compacted conversation gets the full rules and init task again on its next turn.
+The rest of each decision, the delta content rules, and every other decision stay in force.
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 2 and decision 3's delta content rules. A resumed worker turn carries the output rule, and a carrying resumed turn also carries the closing-issues rule. A resumed reviewer turn carries the output rule, the gated tracking rule, and one line that names the sandbox mode. Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes the ADRs listed below for resumed worker and reviewer turns. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.
@@ -62,7 +69,7 @@ ADR 0199 keeps the closing block restatement on a resumed worker turn. ADR 0193 
 ## Consequences
 
 - A resumed turn sends a smaller prompt. The delta drops the repeated test-slot, temporary-path, process, and body-lock rules. _The body-lock part is superseded for a carrying resumed turn (mark set, gate open) by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)._
-- A CLI compaction that keeps the stored session id can lose the first-turn rules. The runtime sees no replacement or missing session in that case.
+- A CLI compaction that keeps the stored session id can lose the first-turn rules. The runtime sees no replacement or missing session in that case. _This bullet is superseded in part by [ADR 0383](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md). A compaction sets pending full rules and clears the init task mark while the session id stays._
 - A replaced reviewer conversation gets the full rule set on its next review turn. The task-only turn still delivers the init task first.
 - The ADR 0040 and ADR 0044 safety rules stay in force through the first-turn rules line and the conversation history.
 

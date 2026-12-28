@@ -1896,7 +1896,7 @@ test("--continue-from resumed worker delta carries the pending body-edit rules",
     const start = prompt.indexOf("The temporary directory that");
     const end = prompt.indexOf("The first-turn rules still hold.");
     expect(prompt.slice(start, end)).toContain("Run the whole edit of a shared issue");
-    expect(prompt.slice(start, end)).toContain("body-diff");
+    expect(prompt.slice(start, end)).toContain("--replace <first file> <edited file>");
     const continued = JSON.parse(await readFile(transcriptPath, "utf8"));
     expect(continued.roles.worker.bodyEditRulesPending).toBeUndefined();
   });
@@ -2025,5 +2025,90 @@ test("a continuation with no earlier worker report writes no worker-report event
     await main(continueWith(repo, transcriptPath, transcriptPath), continueAgents([FINISH]));
     expect(process.exitCode).toBe(0);
     expect(await carriedEvents(transcriptPath)).toEqual([]);
+  });
+});
+// Usefulness: --continue-from restores child pending rules and the orchestrator compaction mark with the session id.
+test("a continuation restores the compaction marks of all roles", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const data = earlierWithWorkerReport(repo);
+    data.roles.orchestrator.sessionId = "orch-0";
+    data.roles.orchestrator.compactedInstructionsPending = true;
+    data.roles.worker.sessionId = "worker-0";
+    data.roles.worker.pendingFullRules = true;
+    data.roles.reviewer.sessionId = "rev-0";
+    data.roles.reviewer.pendingFullRules = true;
+    await writeFile(transcriptPath, JSON.stringify(data));
+    const prompts = { orch: [], worker: [], reviewer: [] };
+    const workerReport = jsonRecord({ conclusion: "w", why: "ok", blockers: "none" });
+    const reviewerReport = jsonRecord({
+      conclusion: "r",
+      why: "ok",
+      blockers: "none",
+      checks: "t",
+      verdict: "accept",
+    });
+    const agents = {
+      codex: {
+        async run(state, prompt) {
+          prompts.orch.push(prompt);
+          state.sessionId ??= "orch-0";
+          if (prompts.orch.length === 1) {
+            return JSON.stringify({ action: "run_worker", prompt: "do the work" });
+          }
+          if (prompts.orch.length === 2) {
+            return JSON.stringify({ action: "run_reviewer", prompt: "review it" });
+          }
+          return FINISH;
+        },
+      },
+      claude: {
+        async run(state, prompt) {
+          prompts.worker.push(prompt);
+          state.sessionId ??= "worker-0";
+          return workerReport;
+        },
+      },
+      agy: {
+        async run(state, prompt) {
+          prompts.reviewer.push(prompt);
+          state.sessionId ??= "rev-0";
+          return reviewerReport;
+        },
+      },
+    };
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "3",
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      agents,
+    );
+    expect(process.exitCode).toBe(0);
+    expect(prompts.orch[0]).toContain(
+      "You are the orchestrator in an automated multi-agent coding loop.",
+    );
+    expect(prompts.orch[0]).toContain("The conversation was compacted.");
+    expect(prompts.orch[0]).not.toContain("earlier turns are lost");
+    expect(prompts.orch[1]).not.toContain(
+      "You are the orchestrator in an automated multi-agent coding loop.",
+    );
+    expect(prompts.worker[0]).toContain("You are the implementation agent (worker)");
+    expect(prompts.worker[0]).toContain("Init task:");
+    expect(prompts.worker[0]).toContain("long task");
+    expect(prompts.reviewer[0]).toContain("Review scope, in addition to the task below:");
+    expect(prompts.reviewer[0]).toContain("Init task:");
+    expect(prompts.reviewer[0]).toContain("long task");
+    expect(prompts.reviewer[0]).not.toContain("The first-turn rules still hold.");
+    const continued = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(continued.roles.orchestrator.compactedInstructionsPending).toBeUndefined();
+    expect(continued.roles.worker.pendingFullRules).toBeFalsy();
+    expect(continued.roles.reviewer.pendingFullRules).toBeFalsy();
   });
 });

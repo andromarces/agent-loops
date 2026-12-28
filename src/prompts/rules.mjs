@@ -17,7 +17,7 @@ The record must hold every result the parent needs. Keep each finding, decision,
 
 /**
  * The keys of the JSON record in the order that `jsonReportBlock` states them.
- * A resumed turn restates that order from this list, so the keys have one source.
+ * A resumed delta turn restates that order from this list, so the keys have one source.
  */
 export const jsonReportKeys = Object.freeze(
   [
@@ -30,9 +30,10 @@ export const jsonReportKeys = Object.freeze(
 );
 
 /**
- * Process rule for every worker and reviewer turn. The dispatcher and the CLI of the
- * run carry the work tree path in their command lines. A kill by name or by match can end the
- * run itself.
+ * Process rule for each full worker turn with a shell, each full reviewer turn, and each audit
+ * reviewer turn (ADR 0037, ADR 0389). The dispatcher and the CLI of the run carry the work tree
+ * path in their command lines. A kill by name or by match can end the run itself. A resumed delta
+ * and a no-shell worker omit it.
  */
 export const processRule =
   "Never stop, kill, or signal a process that your own commands did not start, and never select processes by name or by a command-line match. End only the exact PIDs your own commands started.";
@@ -45,9 +46,26 @@ export const processRule =
 export const secretFileRule =
   "Never read, print, or quote `.env`, `.dev.vars`, or another ignored secret file. Check a configuration value by name and presence only. Keep a content search to tracked files, for example `git grep`, or `rg` without `--no-ignore` and `-u`.";
 
+const OUTPUT_FILE_SENTENCE =
+  "Send long command output to a temporary or scratch file, and print only the lines that you need.";
+const OUTPUT_PRINT_SENTENCE = "Print only the lines that you need from long command output.";
+const OUTPUT_LINE_RANGE_SENTENCE = "Read line ranges, not whole files.";
+
 /**
- * Private-repository file rule for every full worker, reviewer, and headless orchestrator turn
- * (issue #2403, ADR 0275). A resumed turn sends a delta and does not repeat it.
+ * Tool-output rule for every full and resumed worker and reviewer turn (issue #2721). The worker
+ * and reviewer forms send long output to a file and print only the needed lines. A read-only
+ * reviewer sandbox cannot write a file, so its form carries only the print and line-range parts.
+ * A `--worker-no-shell` worker gets only the line-range part.
+ */
+export function outputRule({ canWriteFile = true, lineRangeOnly = false } = {}) {
+  if (lineRangeOnly) return OUTPUT_LINE_RANGE_SENTENCE;
+  return `${canWriteFile ? OUTPUT_FILE_SENTENCE : OUTPUT_PRINT_SENTENCE} ${OUTPUT_LINE_RANGE_SENTENCE}`;
+}
+
+/**
+ * Private-repository file rule for each full worker turn with a shell, each full reviewer turn,
+ * and each audit reviewer turn (ADR 0275, ADR 0389). The headless orchestrator prompt and a
+ * no-shell worker omit it (ADR 0390). A resumed delta turn does not repeat it.
  */
 export const privateRepoFileRule =
   'For a file of a private repository, read it with local Git (`git show <ref>:<path>`) first. If the API is necessary, use `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter that leaves out `download_url`.';
@@ -78,10 +96,10 @@ export function unnamedHostRule({ namesHost = false } = {}) {
 }
 
 /**
- * Local-browser rule for the worker first turn, the full reviewer prompt, and the audit reviewer
- * prompt (issue #2676). The `--worker-no-browser` run denies the browser tools of the worker CLI,
- * so the prompt omits it. An operator browser connector and a shell start stay the known limits of
- * ADR 0244. The resumed delta sends no copy. The runtime does not see or control a browser that a
+ * Local-browser rule for the full reviewer prompt, the audit reviewer prompt, and the full worker
+ * prompt (issue #2676, ADR 0389). The worker prompt carries it only with a shell and without
+ * `--worker-no-browser`. A resumed delta sends no copy. An operator browser connector and a shell
+ * start stay the known limits of ADR 0244. The runtime does not see or control a browser that a
  * shell command starts.
  */
 export const localBrowserRule =
@@ -206,13 +224,12 @@ const slotCommandForms = (options) =>
 // the Windows executable limit. The one-string form stays, and the rule names the platform shell
 // that runs it.
 /**
- * The test-run rule for every worker and reviewer turn (ADR 0040).
- * It runs a targeted test file through the `test-slot` wrapper with `--if-held`, directly while
- * all slots are free. While any slot is held, the wrapper waits for a slot. Any broader run is a
- * full suite and runs only through the plain wrapper, or the required CI checks stand in for it.
- * A path that cannot be quoted leaves a direct targeted run, and a broader run relies on the CI
- * checks. It also runs one test command at a time, with no concurrent copy and no background test
- * run.
+ * The test-run rule for full shell worker turns, full reviewer turns, and audit reviewer turns.
+ * A resumed delta omits it (ADR 0040, ADR 0389). A targeted test file runs through the
+ * `test-slot` wrapper with `--if-held`, directly when all slots are free. A held slot waits within
+ * the wrapper, and an unquotable path leaves a direct targeted run. Any broader run is a full suite
+ * and uses the plain wrapper, or the required CI checks stand in. It also runs one test command at
+ * a time, with no concurrent copy and no background test run.
  */
 export function testSlotRule(options = {}) {
   const forms = slotCommandForms(options);
@@ -248,32 +265,37 @@ ${windowsBullets}  - One argument after -- keeps the shell-string form.
   - ${NO_LOAD_GENERATORS}`;
 }
 
-// The two body-lock command forms. The worker prompt renders them through `bodyLockCommandForms`,
-// so both name the Node binary and CLI script of the run.
+// The three body-lock command forms. A shell worker prompt renders them through
+// `bodyLockCommandForms` when its body-edit gate is open. Each names the Node binary and CLI script of the run.
+// A list is null when a path cannot be quoted, and `bodyLockRule` then gives the fallback.
+export const BODY_LOCK_READ_COMMAND = () =>
+  "body-lock --repo <owner>/<repo> --number <n> --read <file> [--kind issue|pr]";
+export const BODY_LOCK_REPLACE_COMMAND = () =>
+  "body-lock --repo <owner>/<repo> --number <n> --replace <first file> <edited file> [--kind issue|pr]";
 export const BODY_LOCK_APPEND_COMMAND = () =>
   "body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]";
-export const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
 
 /**
- * The body-lock command forms of one run: the append form and the script form, each a list per
+ * The body-lock command forms of one run: the read, replace, and append forms, each a list per
  * shell form. A list is null when a path cannot be quoted the same way in every shell
- * (`cliCommandForms`). The worker prompt renders its body-lock command from here. The headless
- * parent prompt points to the worker prompt without carrying a command.
- * @returns {{ append: Array<{ shell: string, command: string }> | null, script: Array<{ shell: string, command: string }> | null }}
+ * (`cliCommandForms`), and `bodyLockRule` then gives the fallback. A shell worker prompt renders
+ * its body-lock commands from here when its body-edit gate is open. The headless parent prompt points to the worker prompt without carrying a command.
  */
 export function bodyLockCommandForms(options) {
   return {
+    read: cliCommandForms(BODY_LOCK_READ_COMMAND, options),
+    replace: cliCommandForms(BODY_LOCK_REPLACE_COMMAND, options),
     append: cliCommandForms(BODY_LOCK_APPEND_COMMAND, options),
-    script: cliCommandForms(BODY_LOCK_COMMAND, options),
   };
 }
 
 export const BODY_DIFF_COMMAND = () => "body-diff <first file> <edited file>";
 
 /**
- * The body-diff command forms of one run, each a list per shell form. A list is null when a path
- * cannot be quoted the same way in every shell (`cliCommandForms`). The worker prompt names the
- * Node binary and CLI script through these forms, with the body-lock path options.
+ * The body-diff command forms of one run are lists per shell form and null when a path cannot be quoted in
+ * every shell (`cliCommandForms`). A shell worker prompt whose paths render these forms names the
+ * Node binary and CLI script, with the body-lock path options. A no-shell worker omits the body-diff rule.
+ * The locked path prints the diff during replace. The shell fallback carries the body-diff rule, which gives text instructions when the command cannot render.
  * @returns {Array<{ shell: string, command: string }> | null}
  */
 export function bodyDiffCommandForms(options) {
@@ -281,42 +303,46 @@ export function bodyDiffCommandForms(options) {
 }
 
 /**
- * The shared-body edit rule of a PR or issue-task worker turn (ADR 0208, ADR 0238, ADR 0260, ADR 0271, ADR 0321). The whole edit runs inside
- * one body-lock call, which holds a machine-wide exclusive lock for one repository and number. An
- * append-only edit uses the append form, which reads, appends only the missing lines, writes,
- * re-reads, verifies, and restores a missing line in the CLI. Any other edit runs its read to a
- * file, edit, line compare, write, and re-read in a scratch script outside the repository. It names
- * the run's Node binary and CLI script, never a bare command that needs `agent-loop` on PATH. A
- * path that cannot be quoted leaves the read-write-read rule with the restore, and states that no
- * lock is taken.
+ * Returns the shared-body edit rule for a PR or issue-task worker turn.
+ * The rendered path names the read, replace, and append CLI forms and their locks.
+ * A path that cannot be quoted leaves the read-write-read rule with the restore.
+ * That fallback states that no lock is taken.
+ * It implements ADR 0208, ADR 0238, ADR 0260, ADR 0271, ADR 0321, and ADR 0388.
  */
 export function bodyLockRule(options) {
-  const lead =
-    "Run the whole edit of a shared issue or pull request body inside one body-lock call for that repository and number. So no other loop on this machine writes the same body between your read and your write.";
-  const append =
-    "For an append-only edit, use the append form. It reads the body. It appends only the lines that the body lacks. It writes with --body-file. It re-reads. It verifies every line of the first read and each appended line. It restores only a missing line from a valid re-read. When every line is present it writes nothing.";
-  const script =
-    "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.";
-  const limit =
-    "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races. For an edit that is not append-only, restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.";
-  const { append: appendForms, script: forms } = bodyLockCommandForms(options);
-  if (appendForms === null || forms === null) {
+  const forms = bodyLockCommandForms(options);
+  if (forms.read === null || forms.replace === null || forms.append === null) {
     return `Run the body edit as a read-write-read. Read the body to a file right before the write. Compare the edited file with the first read. Write it. Re-read it. Then restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks. This run cannot render the body-lock command for its paths. So no lock is taken. An append-only edit takes the same read-write-read path. A concurrent writer can still drop a line.`;
   }
-  const appendCommands = appendForms
-    .map(({ shell, command }) => `${shell}: ${command}`)
-    .join(" ; ");
-  const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
-  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of the run. For an append-only edit: ${appendCommands}. Write UTF-8 lines, one per row, with one empty row where a blank line goes, to <path> outside the repository with your file-edit tool or a quoted heredoc: a shell can expand an argument. --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+  const commandLines = (label, list) =>
+    list.map(({ shell, command }) => `  - ${label} form: ${shell}: ${command}`);
+  return [
+    "Run the whole edit of a shared issue or pull request body with body-lock for that repository and number.",
+    "Each body-lock call takes the machine-wide lock for itself, and another body-lock call on this machine waits for it.",
+    "Each command names the Node binary and CLI script of the run.",
+    "  - The read form writes the live body to <file>. Keep the first read file unchanged, and edit a copy outside the repository.",
+    ...commandLines("Read", forms.read),
+    "  - Change only the target lines in the edited file.",
+    "  - The replace form checks the live body against the first read, prints changed lines, writes, and reads back. `--replace` refuses when the live body differs from the first file. It exits 1 without writing. It exits 0 without writing when the live body and the edited file both equal the first file. A read-back equal to the edited body exits 0.",
+    ...commandLines("Replace", forms.replace),
+    "  - Check the printed lines after the command. When a line outside the target changed, read the body again and correct it with a new replace call.",
+    "  - A nonzero exit leaves the edit unconfirmed.",
+    "  - For an append-only edit, use the append form. It appends only lines that the body lacks, writes with --body-file, and re-reads.",
+    "  - It verifies the first-read and appended lines and restores only a missing line from a valid re-read. When they are present it writes nothing.",
+    ...commandLines("Append", forms.append),
+    "  - Write UTF-8 lines, one per row, with one empty row where a blank line goes. Write them to <path> outside the repository with your file-edit tool or a quoted heredoc.",
+    "  - A shell can expand an argument. --kind issue|pr names the body kind.",
+    "  - The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.",
+  ].join("\n");
 }
 
 // The targeted-run restatement sits beside the task text, where a task names its own test command
 // (ADR 0223).
 /**
- * The targeted-run restatement of the worker prompt (ADR 0223). It names the `--if-held` wrapper
- * form for a targeted test file, a single test, and a test command that the task names. A path that
- * cannot be quoted renders no wrapper, so the line keeps the direct targeted run and its 10-file
- * bound.
+ * The targeted-run restatement of a full shell worker prompt (ADR 0223, ADR 0389). It names the
+ * `--if-held` wrapper form for a targeted test file, a single test, and a test command that the task names.
+ * A path that cannot be quoted renders no wrapper, so the line keeps the direct targeted run and its 10-file bound.
+ * A resumed delta and a no-shell worker omit it.
  */
 export function targetedRunRule(options) {
   if (slotCommandForms(options) === null) {
@@ -328,9 +354,10 @@ export function targetedRunRule(options) {
 // The line sits beside the task text, where a task, a repository doc, or a script names its own test
 // command (ADR 0166).
 /**
- * The full-suite restatement of the worker prompt (ADR 0166). It names the test slot wrapper as the
+ * The full-suite restatement of a full shell worker prompt (ADR 0166, ADR 0389). It names the test slot wrapper as the
  * only form of a full suite when this run can render it. A path that cannot be quoted renders no
  * wrapper, so the line bars a full suite in this turn and names the required CI checks.
+ * A resumed delta and a no-shell worker omit it.
  */
 export function fullSuiteRule(options) {
   if (slotCommandForms(options) === null) {
@@ -343,12 +370,12 @@ export function fullSuiteRule(options) {
 // turn, and a run that did not start reaches `Checks` (ADR 0096).
 
 /**
- * The TDD red-run rule of the worker first turn (ADR 0096). A red run of one or a few
- * test files is a targeted run under ADR 0044, so a held slot makes it wait. The rule bounds that
- * wait below the shell tool bound, reports a red run that did not start as not run with the reason,
- * and bars implementing the fix first with the old source restored to stand in for the red run.
- * When the wrapper command cannot be quoted, the red run follows the same direct fallback as
- * `testSlotRule`: it runs directly, keeps the 10-file bound, and reports the same way.
+ * The TDD red-run rule of a full shell worker turn covers one or a few test files (ADR 0096, ADR 0389).
+ * That targeted run under ADR 0044 waits within the shell tool bound when a slot is held.
+ * A red run that did not start is reported as not run, with its reason.
+ * Never implement the fix first or restore the old source to stand in for it.
+ * An unquotable wrapper command leaves a direct run with the 10-file bound.
+ * A resumed delta and a no-shell worker omit it.
  */
 export function redRunRule(options) {
   const noWrapper = slotCommandForms(options) === null;
@@ -364,10 +391,11 @@ export function redRunRule(options) {
 const HOOK_TEST_COMMAND = () => 'test-slot -- "<git command>"';
 
 /**
- * The push and commit rule of a worker turn. A `pre-push` or `pre-commit` hook under
- * `core.hooksPath` or `.git/hooks` that starts a test command runs outside the test slot. The push
- * or commit goes through the plain wrapper of this process. The wrapper names the Node binary and
- * the CLI script of this process.
+ * The push and commit rule of a full worker turn with a shell (ADR 0389). A `pre-push` or
+ * `pre-commit` hook under `core.hooksPath` or `.git/hooks` that starts a test command runs
+ * outside the test slot. The push or commit goes through the plain wrapper of this process. The
+ * wrapper names the Node binary and the CLI script of this process. A resumed delta and a
+ * no-shell worker omit it.
  */
 export function hookTestSlotRule(options) {
   const forms = cliCommandForms(HOOK_TEST_COMMAND, options);
@@ -381,8 +409,9 @@ export function hookTestSlotRule(options) {
 
 /**
  * The init task as its own block of a first-turn preamble, with the blank line that separates it
- * from the next block. A null task gives no block, so a later turn never repeats the task. The rule
- * above the block keeps the task values out of the child report.
+ * from the next block. A null task gives no block. A later turn repeats the task after a detected
+ * compaction, because the role clears its task mark. The rule above the block keeps the task values
+ * out of the child report.
  */
 export function initTaskBlock(task) {
   if (task === null || task === undefined) return "";
@@ -400,9 +429,13 @@ const CHECKPOINT_CAUSES = {
 export function checkpointBlock(checkpoint, trigger = null) {
   if (checkpoint === null || checkpoint === undefined) return "";
   const cause = CHECKPOINT_CAUSES[trigger] ?? "The previous session reached its context limit.";
+  const contents =
+    typeof checkpoint === "object" && "lastReport" in checkpoint
+      ? "Its last report, step counts, and work tree state are below."
+      : "Its step counts and work tree state are below.";
   return `Context checkpoint, supplied by the runtime:
 ${cause}
-Its last report, step counts, and work tree state are below.
+${contents}
 Continue the task in this new session.
 ${JSON.stringify(checkpoint)}
 
@@ -410,10 +443,10 @@ ${JSON.stringify(checkpoint)}
 }
 
 /**
- * The discarded-output and probe-placement sentences of the temporary-path rule. The first-turn
- * worker prompt and the reviewer prompt carry them through `tempPathRule`. The resumed worker
- * prompt carries them on its own (ADR 0068, ADR 0108). The `platform` option selects the Windows
- * shell names and defaults to `process.platform`.
+ * The discarded-output and probe-placement sentences of the temporary-path rule.
+ * The full shell worker prompt, full reviewer prompt, and audit reviewer prompt carry them through
+ * `tempPathRule` (ADR 0068, ADR 0108, ADR 0389). The `platform` option selects the Windows shell
+ * names and defaults to `process.platform`.
  */
 export function nullDeviceAndProbePlacementRule({ platform = process.platform } = {}) {
   const nullDevices =
@@ -451,7 +484,6 @@ export const tempRemovalRule = (place, example = "", { turnDirectory = false } =
 
 // Shared clauses of the probe-copy rule. Each clause appears once, and both variants interpolate it.
 const PROBE_UNRESOLVED = "report the probe as unresolved in Checks.";
-const INSTALLED_BINARY = "call the installed binary directly";
 const NO_DEPENDENCY_INSTALL = "dependency install, repair, or update";
 const SHARED_PACKAGE_STORE = "the shared package store";
 
@@ -481,7 +513,7 @@ const PROBE_LINK_SAFE_REMOVAL = (platform) =>
 const probeCopyText = {
   "work tree": (platform) =>
     `${PROBE_IS_GIT_WORK_TREE} A probe copy with no dependencies of its own runs only commands that need none. ${PROBE_INSTALL_BAN} ${PROBE_REMOVE_WORK_TREE} ${PROBE_LINK_SAFE_REMOVAL(platform)}
-  - A tool like \`vp\` installs into ${SHARED_PACKAGE_STORE} when it finds no usable \`node_modules\`. Every work tree that links the store sees that write. Before \`pnpm run\` or \`pnpm exec\` in a probe copy, set \`PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn\` in the environment of that command, or ${INSTALLED_BINARY}. pnpm installs from its dependency check by default.`,
+  - A tool like \`vp\` installs into ${SHARED_PACKAGE_STORE} when it finds no usable \`node_modules\`. Every work tree that links the store sees that write.`,
   repository: (platform) =>
     `Run no ${NO_DEPENDENCY_INSTALL} in this turn. Start no command that installs. Examples are a package manager install, add, update, or repair command, and a test runner that installs when it finds no usable installed dependencies. An install writes to ${SHARED_PACKAGE_STORE} outside the repository. It reaches every work tree that links it. The runtime mutation check does not see those writes. ${PROBE_REVIEWER_NO_LINK} ${PROBE_LINK_SAFE_REMOVAL(platform)} The runtime sets the environment. In that environment, the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary instead of a package manager run or exec command, or ${PROBE_UNRESOLVED}`,
 };

@@ -13,14 +13,30 @@ import {
   SnapshotError,
 } from "./git-read.mjs";
 import { sha256 } from "./hash.mjs";
+import { redactAndClean } from "./redact.mjs";
 import { logDebug, logError } from "./log.mjs";
+import { MAX_LIST_ENTRIES } from "./limits.mjs";
 import { beginEvidenceRead, forceCancelSignal } from "./sigint.mjs";
 
 export { SnapshotError };
 
+/**
+ * The complete mutation paths when their message is cut, else null. Records add the list only when
+ * the capped message omits paths, so a short list leaves each record byte-identical.
+ */
+export function mutationPathsForRecord(err) {
+  if (readProp(err, "name") !== "MutationError") return null;
+  const paths = readProp(err, "paths");
+  return Array.isArray(paths) && paths.length > MAX_LIST_ENTRIES
+    ? paths.map((path) => redactAndClean(String(path)))
+    : null;
+}
+
 export class MutationError extends Error {
   constructor(role, paths) {
-    super(`Mutation detected during ${role} turn: ${paths.join(", ")}`);
+    const shown = paths.slice(0, MAX_LIST_ENTRIES);
+    const suffix = paths.length > MAX_LIST_ENTRIES ? ` (${paths.length} paths total)` : "";
+    super(`Mutation detected during ${role} turn: ${shown.join(", ")}${suffix}`);
     this.name = "MutationError";
     this.role = role;
     this.paths = paths;

@@ -186,6 +186,29 @@ test.each([
   expect(events.some((e) => e.type === "refusal")).toBe(true);
 });
 
+// Usefulness: verifies a continuation without --compare-head after an undeclared-PR result gives the parent the compare line.
+test("a continuation without --compare-head after an undeclared-PR result gives the parent the compare line", async () => {
+  const gh = declareGh([MATCH], [], [PASSING_RUN], freePlanGh(CLEAN_REPO_HEAD));
+  const abort = JSON.stringify({ action: "abort", reason: "stop" });
+  const first = await runWorkerPrRun({
+    gh,
+    orchReplies: [work, abort],
+  });
+  expect(first.orch.recorded[1].prompt).toContain(
+    "The runtime compares the PR head of PR #42 at finish.",
+  );
+  expect(first.orch.recorded[1].prompt).not.toMatch(/you do not compare the pr head/i);
+  const second = await runWorkerPrRun({
+    gh,
+    orchReplies: [abort],
+    extra: { continued: true, earlierPr: null },
+  });
+  expect(second.orch.recorded[0].prompt).toContain(
+    "- Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.",
+  );
+  expect(second.orch.recorded[0].prompt).not.toContain("You do not compare the PR head.");
+});
+
 // Usefulness: verifies a continued run keeps the finish gate for the PR that the earlier run
 // declared, so a continuation ends through the same gate and not through an unreachable refusal.
 test("a continued run gates its finish on the restored declared PR", async () => {

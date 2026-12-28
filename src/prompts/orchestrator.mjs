@@ -10,9 +10,9 @@ import {
   SHELL_ONLY_LIMIT_SENTENCE,
   bodyLockCommandForms,
   cliCommandForms,
-  privateRepoFileRule,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
+import { capSharedGitField } from "../lib/limits.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
 import { DEFAULT_TIMEOUT } from "../lib/args.mjs";
@@ -138,9 +138,16 @@ export function waitChecksCommand({
 }
 
 // The shared-body edit rule of the headless prompt. The rule matches the worker prompt's locked or
-// no-lock branch and carries no shell command (ADR 0208, ADR 0238, ADR 0257).
-function sharedBodyEditBlock(bodyLock) {
-  if (bodyLock?.append == null || bodyLock?.script == null) {
+// no-lock branch and carries no shell command (ADR 0208, ADR 0238, ADR 0257, and ADR 0388).
+function sharedBodyEditBlock(bodyLock, workerNoShell = false) {
+  if (workerNoShell) {
+    return [
+      "- A worker that edits the body of a shared issue or pull request takes no body lock in this run.",
+      "  - It reads the body before the write and again after the write.",
+      "  - A concurrent writer can still drop a line.",
+    ].join("\n");
+  }
+  if (bodyLock?.read == null || bodyLock?.replace == null || bodyLock?.append == null) {
     return [
       "- A worker that edits the body of a shared issue or pull request runs the edit as a read-write-read.",
       "  - This run cannot render the body-lock command for its paths, so no lock is taken.",
@@ -149,10 +156,11 @@ function sharedBodyEditBlock(bodyLock) {
     ].join("\n");
   }
   return [
-    "- A worker that edits the body of a shared issue or pull request runs the edit inside one body-lock call for that repository and number.",
-    "  - The worker prompt carries the body-lock commands and the append form.",
-    "  - It also carries the read, compare, write, re-read, and restore steps.",
-    "  - Put that rule in the worker prompt, and keep the restore and the same-machine limit.",
+    "- A worker that edits a shared issue or pull request body uses body-lock for each read, replace, or append call.",
+    "  - Each body-lock call takes the lock for that repository and number for itself.",
+    "  - The worker prompt carries the body-lock read, replace, and append forms.",
+    "  - `--replace` refuses when the live body differs from the first file.",
+    "  - Put that rule in the worker prompt, and keep the same-machine limit.",
   ].join("\n");
 }
 
@@ -226,10 +234,22 @@ const PACKAGE_STORE_RULE = [
   "- Report packageStoreEntries in the finish summary under open, and do not treat it as a reason to reject.",
 ].join("\n");
 
-// The task issue body changed during the run. The headless parent cannot read it itself, so it
-// sends a child for the current requirements before it decides on scope.
-const TASK_ISSUE_CHANGED_RULE =
+// The task issue body changed during the run. A CLI whose read-only turn keeps shell network reads
+// the live issue itself; every other CLI sends a child for the current requirements.
+const TASK_ISSUE_CHANGED_READ_RULE =
+  "- The task issue body changed (taskIssueChanged). Before your next decision on scope, and before the reviewer turn, read the live issue body yourself and decide from the changed requirement.";
+
+const TASK_ISSUE_CHANGED_DISPATCH_RULE =
   "- The task issue body changed (taskIssueChanged). Before your next decision on scope, and before the reviewer turn, get the current requirements from the live issue. You cannot read the issue body yourself here: dispatch a child to read the live issue body and report the changed requirement, and decide from that report.";
+
+// The read limit of the headless parent, and init task delivery.
+const READ_LIMIT_BLOCK = [
+  "You read only issues, pull request metadata (commit messages and closing issue links included), check status, and the results that the runtime sends you.",
+  "Take every other fact from the child reports. Take one of these from them too when your shell cannot fetch it.",
+  "You read no source file, diff, test log, or child transcript.",
+  "",
+  "The runtime sends the init task to each child conversation. So a child prompt holds only the decisions and facts that the task lacks.",
+].join("\n");
 
 const HOOK_OUTSIDE_SLOT_RULE = [
   "- A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot interval. Advisory: report it under `notes`, with no `open` item and no reject.",
@@ -515,7 +535,7 @@ function prGateLines({
             `- ${SHELL_ONLY_LIMIT}`,
             "- Do not run gh pr checks.",
           ]),
-      `- The reviewer of this run is ${reviewerKind}. Its ${reviewerSandbox === "none" ? "turn runs with no sandbox and keeps" : "read-only turn keeps"} shell network. Every reviewer turn reads the required checks, as the reviewer scope states. The reviewer turn is where the wait happens. Before you dispatch the reviewer on a new PR head, name the required checks in the reviewer prompt. That turn reads and reports them.`,
+      `- The reviewer of this run is ${reviewerKind}. Its ${reviewerSandbox === "none" ? "turn runs with no sandbox and keeps" : "read-only turn keeps"} shell network. Every reviewer turn reads the required checks, as the reviewer scope states. The reviewer turn is where the wait happens. Before you dispatch the reviewer on a new PR head, tell the reviewer to read and report the required checks.`,
       FLAKY_CHECK_RULE,
       "  - After that turn, dispatch the reviewer on the same head, whose turn reads the required checks again.",
       "- When a reviewer turn reports a pending required check, wait for it through another reviewer turn. Dispatch the reviewer again until it reports the check complete, or abort with the pending check named in the reason. A required check still pending after a reviewer turn is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Each of those reviewer dispatches costs a step. The step budget has to cover them.",
@@ -888,6 +908,7 @@ export function initialPrompt({
   compareHead = null,
   reviewerSandbox = null,
   mode = null,
+  workerNoShell = false,
   continued = false,
   startRead = !continued,
   gateRestored = false,
@@ -911,7 +932,20 @@ export function initialPrompt({
   const droppedParentRules = reviewOnly
     ? ""
     : "\n- A worker result carries workTree, the runtime-owned head and clean state read after the turn. A failed worker turn carries workTree too, because the turn can commit before it fails. For PR work, when workTree shows clean: false, dispatch a worker to commit or discard the leftover change, not a reviewer.\n- When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under `open` in the finish summary.\n" +
-      sharedBodyEditBlock(bodyLock);
+      sharedBodyEditBlock(bodyLock, workerNoShell);
+  const noShellWorkerRule =
+    workerNoShell && !reviewOnly
+      ? "\n\nThe worker has no shell, so it runs no command, commit, or push. Do not dispatch a worker for an action that needs a shell. Record that action under `notDone` and `open`. This rule wins over each worker rule that needs a shell, such as the commit of a leftover change."
+      : "";
+  const findingClassRule = reviewOnly
+    ? ""
+    : "\n\nAfter a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change. Except for those four items, the bound is never wider than the task, its acceptance, and its constraints. When a finding needs a wider bound, record it in `deferred`, or ask the maintainer. Before you state a bound or change a rule of the task, compare the text with the original task text.";
+  // Omit the parent compare line when this invocation compares the PR head at finish.
+  // A later or replaced runtime compare keeps the line, so the parent makes one redundant safe compare.
+  const compareRule =
+    requireCi !== null || compareHead !== null
+      ? ""
+      : "- Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.\n";
   return escapeLineSeparators(
     `
 You are the orchestrator in an automated multi-agent coding loop.
@@ -919,7 +953,7 @@ Your role is to direct the workflow to complete the user task.
 You must NOT edit files, and you must NOT run agent CLIs or background processes directly.${reviewOnly ? "" : " The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it."}${planModeBlock(orchestratorKind)}
 ${remoteWriteRule(mode)}
 
-${privateRepoFileRule}
+${READ_LIMIT_BLOCK}${noShellWorkerRule}
 
 You have ${reviewOnly ? "one child role" : "two child roles"}:
 ${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and reports findings and progress.\n"}- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state. Writes only to ignored paths or temporary files outside the repository are allowed.
@@ -941,7 +975,11 @@ A finish that holds any other key in either object is refused. The refusal names
 
 ${mode === "review-only" ? "The run_reviewer action allows only action and prompt." : "The run_worker and run_reviewer actions allow only action and prompt."} The abort action allows only action and reason. An action that holds any other key is refused, and the refusal names each unknown key. A refused action dispatches no child and charges no step. Resend it with only the allowed keys.
 
-When you dispatch the reviewer, name the guards and contracts that the change puts at risk. The reviewer then traces each changed input through them. Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it. After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.${reviewOnly ? "" : " After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn. If the class has no fixed bound, state its bound in one sentence (what counts, what does not, and why) in that worker prompt, give the same sentence in the next reviewer prompt, and have each worker report before that review repeat it in `conclusion`. The bound never leaves out an acceptance item, a weakened guard, a regression on an input in normal use, or a false statement in the change."}
+When you dispatch the reviewer, tell the reviewer to find the guards and contracts that the change puts at risk. Tell the reviewer to trace each changed input through them.
+
+Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it.
+
+After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.${findingClassRule}
 
 When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are \`conclusion\`, \`why\`, \`blockers\`, \`checks\`, \`notes\`, \`deferred\`, and \`verdict\` last.
 
@@ -966,11 +1004,10 @@ ${reportFormatBlock(mode)}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 
-A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning."} The run supplies the PR number, and the head commit comes from that PR.
+A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly || workerNoShell ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. Otherwise tell the worker to find it. The worker prompt carries the named-refspec push rule."} The run supplies the PR number, and the head commit comes from that PR.
 
 In a headless run, the task names the PR number.${reviewOnly ? "" : ` After each push, when the branch has an open PR, the worker updates the PR body and title in place. ${PR_BODY_WHOLE_CHANGE} It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE}`} Apply these parent rules:
-- Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.
-- Require reviewed.clean: true for PR work.
+${compareRule}- Require reviewed.clean: true for PR work.
 ${closingBullet}
 ${missingBullet}${droppedParentRules}
 - Treat an accept without a non-empty checks value as not accepted.
@@ -987,7 +1024,7 @@ Name a durable path for a kept artifact, such as the operator's scratch path or 
 
 The work tree arrives with its dependencies installed. Before the first dispatch, the operator that created it ran the dependency setup that the repository documents for its tests. For a Node project, that is the lockfile install, for example \`pnpm install --frozen-lockfile\`. For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file.${reviewOnly ? " The reviewer installs none." : " No worker or reviewer installs them. Never tell a worker to link or junction the `node_modules` of another checkout into the work tree, or to run an install in another checkout."}
 
-A linked work tree with \`extensions.worktreeConfig\` on can inherit the sparse checkout of the main work tree. The work tree then lacks every tracked file that the main work tree excludes. The operator disables it with \`git sparse-checkout disable\` in the work tree before the run. When the exclusion stays, ${reviewOnly ? "state the affected paths in the reviewer prompt, so the reviewer does not report them as deleted" : "state the affected paths in the worker prompt, so the worker does not restore them"}.
+A linked work tree with \`extensions.worktreeConfig\` on can inherit the sparse checkout of the main work tree. The work tree then lacks every tracked file that the main work tree excludes. The operator disables it with \`git sparse-checkout disable\` in the work tree before the run. When the exclusion stays, ${reviewOnly ? "tell the reviewer to find the excluded paths, so the reviewer does not report them as deleted" : "tell the worker to find the excluded paths, so the worker does not restore them"}.
 
 Map the report fields into the finish summary:
 - Carry each Deferred item forward from every ${reviewOnly ? "reviewer turn." : "worker or reviewer turn. An item leaves the list when a later worker turn reports it done and a later reviewer accept covers that state; record it in changed."} The items that remain at finish go into deferred.
@@ -1033,7 +1070,7 @@ function undeclaredPrNote(
   const waitRule = checkWaitRule({ pr, orchestratorKind, timeout, waitCommand });
   return `The worker turn opened PR #${pr}. The runtime did not declare it. It failed to read the required-check sources of the repository. The runtime compares the PR head of PR #${pr} at finish. It refuses the finish until ${PR_HEAD_COMPARE}. A closed or merged PR refuses it.
 
-${NO_CHECK_CLAIM} You did not choose the PR, and you do not compare the PR head yourself. A finish with "unresolvedCompare": true is refused. The compare resolves that head. Dispatch the reviewer on the current state before you finish.${waitRule}`;
+${NO_CHECK_CLAIM} You did not choose the PR. A finish with "unresolvedCompare": true is refused. The compare resolves that head. Dispatch the reviewer on the current state before you finish.${waitRule}`;
 }
 
 export function resultPrompt({
@@ -1049,24 +1086,36 @@ export function resultPrompt({
   waitCommand = waitChecksCommand({ cwd }),
   workerModelSwitched = false,
   taskIssueChanged = null,
+  excerpts = {},
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
     undeclaredPr ?? (typeof result.undeclaredPr === "number" ? result.undeclaredPr : null);
   const fieldRules = resultFieldRules(result, mode);
   if (workerModelSwitched) fieldRules.push(WORKER_MODEL_SWITCH_RULE);
-  if (carriesField(taskIssueChanged)) fieldRules.push(TASK_ISSUE_CHANGED_RULE);
-  const payload = {
+  const hasReport = result.status === "ok" && "report" in result;
+  const hasRaw = result.status === "ok" && (!result.report || result.reportOutsideBlockException);
+  const reportValue = result.report;
+  const rawValue = result.response;
+  const reportExcerpt = excerpts.report ?? null;
+  const rawExcerpt = excerpts.raw ?? null;
+  if (carriesField(taskIssueChanged))
+    fieldRules.push(
+      agentHas(orchestratorKind, "networkedReadOnly")
+        ? TASK_ISSUE_CHANGED_READ_RULE
+        : TASK_ISSUE_CHANGED_DISPATCH_RULE,
+    );
+  const payload = capSharedGitField({
     role: result.role,
     status: result.status,
     ...(result.status === "ok" ? {} : { error: result.error }),
-    // Both envelopes carry the parsed report. The headless parent keys the closing-block-only
-    // turn on `report: null` instead of the response text (issue #2156).
-    ...(result.status === "ok" && "report" in result ? { report: result.report } : {}),
-    // A null report or worker outside-block exception sends the response once as `raw` (issue #2332).
-    ...(result.status === "ok" && (!result.report || result.reportOutsideBlockException)
-      ? { raw: result.response }
-      : {}),
+    // Both envelopes carry the report, or its excerpt over the limit. The headless parent keys
+    // the closing-block-only turn on `report: null` instead of the response text (issue #2156).
+    ...(hasReport ? { report: reportValue } : {}),
+    ...(reportExcerpt === null ? {} : { reportExcerpt }),
+    // A null report or worker outside-block exception sends the response once as `raw`, or an excerpt when still over the limit (issue #2332).
+    ...(hasRaw ? { raw: rawValue } : {}),
+    ...(rawExcerpt === null ? {} : { rawExcerpt }),
     // A reviewer result carries the verdict from the validated record or the response line.
     ...(result.status === "ok" && result.role === "reviewer"
       ? { verdict: result.verdict ?? null }
@@ -1099,7 +1148,7 @@ export function resultPrompt({
     ...(carriesField(taskIssueChanged) ? { taskIssueChanged } : {}),
     stepsUsed,
     stepsRemaining,
-  };
+  });
 
   return escapeLineSeparators(
     `

@@ -10,6 +10,8 @@ Superseded by [ADR 0044: Route a targeted run through the test slot while any sl
 
 Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 6's rule that every worker preamble and every reviewer turn states the test slot rule. Full turns keep the rule, and every other part stays in force.
 
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 6's rule that every worker preamble states the test slot rule. A `--worker-no-shell` worker preamble omits it. Every other part stays in force.
+
 ## Date
 
 2026-10-15

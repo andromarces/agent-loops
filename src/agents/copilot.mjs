@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
-import { redactEnvSecrets } from "../lib/redact.mjs";
 import { isUuid } from "../lib/session-record.mjs";
 import {
   asSessionId,
@@ -13,6 +12,7 @@ import {
   boundedDetail,
   byteLength,
   childRan,
+  cleanTerminalText,
   closingText,
   DETAIL_LIMIT,
   failureMessage as sharedFailureMessage,
@@ -115,30 +115,6 @@ function terminalErrorMessage(events) {
   return typeof message === "string" ? message : "";
 }
 
-function escapeRegExp(text) {
-  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-const PATH_START =
-  "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
-const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
-const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
-
-// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
-function cleanTerminalText(text, roots) {
-  let out = redactEnvSecrets(text);
-  out = out.replace(QUOTED_PATH, "$1[path]$1");
-  const spaced = roots.filter((root) => /[\s"'`]/.test(root)).sort((a, b) => b.length - a.length);
-  for (const root of spaced) {
-    const body = root
-      .split(/[\\/]+/)
-      .map(escapeRegExp)
-      .join("[\\\\/]{1,2}");
-    out = out.replace(new RegExp(body + "(?![\\w-])[^\\s\"'`]*", "gi"), () => "[path]");
-  }
-  return out.replace(BARE_PATH, "[path]");
-}
-
 /**
  * Marks a failed turn whose terminal failure refuses the model. Only the last
  * session.error counts, so an earlier refusal followed by another cause is never marked.
@@ -236,7 +212,7 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  * A turn that is not read-only passes `--allow-all` (ADR 0316).
  */
 export async function runCopilot(state, prompt, options = {}) {
-  const { cwd, readOnly, noShell, noBrowser } = options;
+  const { cwd, readOnly, noShell, noBrowser, excerptDir } = options;
   delete state.failedTurnSavedPrompt;
   const requestedSessionId = state.sessionId;
   // A missing saved turn raises `sessionMissing` before any CLI starts, so the turn reruns as a
@@ -275,6 +251,11 @@ export async function runCopilot(state, prompt, options = {}) {
   }
   if (excludedTools.length > 0) {
     args.push("--excluded-tools", ...excludedTools);
+  }
+  if (excerptDir && readOnly) {
+    // Copilot read(<path>) does not pass file path verification outside the work tree.
+    // --add-dir grants the private excerpt directory only; a worker turn already has --allow-all.
+    args.push("--add-dir", excerptDir);
   }
 
   if (state.model) {

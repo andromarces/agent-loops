@@ -129,6 +129,38 @@ test("a change before a reviewer turn reaches it and is reported", async () => {
   }
 });
 
+// Usefulness: verifies a gh-capable orchestrator CLI gets the rule to read the live issue itself.
+test("a gh-capable orchestrator gets the rule to read the live issue itself", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const bodyRef = { body: "owner text" };
+    const orch = scripted([
+      JSON.stringify({ action: "run_worker", prompt: "go" }),
+      () => {
+        bodyRef.body = "owner changed the requirement";
+        return JSON.stringify({ action: "run_reviewer", prompt: "review" });
+      },
+      finish,
+    ]);
+    const work = scripted([REPORT]);
+    await runLoop({
+      task: "Address #2485.",
+      cwd: repo,
+      maxSteps: 5,
+      copyLocalFiles: false,
+      gh: issueGh(bodyRef),
+      roles: { ...roles(), orchestrator: { kind: "claude", sessionId: null } },
+      agents: { claude: orch, work, rev: scripted([ACCEPT]) },
+    });
+    expect(orch.recorded[2].prompt).toContain("read the live issue body yourself");
+    expect(orch.recorded[2].prompt).not.toContain("dispatch a child to read the live issue body");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
 // Usefulness: verifies a worker turn that edits the issue body reports the change, with no change
 // line in its own prompt.
 test("a change in a worker turn is reported with no child line", async () => {

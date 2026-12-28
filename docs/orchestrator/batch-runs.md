@@ -6,6 +6,40 @@ When the user asks to work several items as one batch, the skill resolves the re
 
 The last settings are the trial-merge opt-ins, the setup command, the test command, the timeout, the reviewer sandbox, `--no-copy-local-files`, and the fallback reviewer with its model and effort. A stored reader sandbox of `read-only` or `workspace-write` with a non-Codex fallback is refused. Pass `--trial-merge-all` when the user asks to trial-merge every pull request of the batch. Pass `--trial-merge` for the overlap groups only. Both flags mean `--trial-merge-all`. It shows the resolved settings and item identities before it starts. The runtime prompts for nothing and reads no request.
 
+A complete `batch start` command with the usual flags:
+
+```bash
+agent-loop batch start --repo . \
+  --issue 123 --issue 124 \
+  --orchestrator claude --worker claude --reviewer codex \
+  --worker-model "<model>" --worker-effort "<level>" \
+  --reviewer-model "<model>" --reviewer-effort "<level>" \
+  --loops 2 --max-steps 40 \
+  --base main --work-tree-root ../worktrees \
+  --task-template "Work on issue {issue} of {repoSlug} in {repo} on branch {branch}." \
+  --setup-cmd "pnpm install --frozen-lockfile" \
+  --test-cmd "pnpm test" --test-cmd-timeout 900 --timeout 3600
+```
+
+Other `batch start` flags, with value forms:
+
+- `--items-file <path>` replaces `--issue` with a JSON list.
+- `--from-audit <audit id>` replaces `--issue` with a finished audit's issue set.
+- `--skip-adr <n>` is repeatable and skips listed reserved ADR numbers.
+- `--require-specification` takes no value.
+- `--trial-merge` takes no value and trial-merges overlap groups.
+- `--trial-merge-all` takes no value and trial-merges every pull request.
+- `--setup-timeout <seconds>` bounds the setup command.
+- `--orchestrator-model <model>` and `--orchestrator-effort <level>` set the orchestrator.
+- `--reviewer-sandbox <read-only|workspace-write>` sets the Codex reviewer sandbox.
+- `--reviewer-workspace-write` takes no value and is the workspace-write shorthand.
+- `--worker-no-shell` and `--worker-no-browser` take no value and turn off worker access.
+- `--no-copy-local-files` takes no value and turns off the local file copy.
+- `--fallback-worker-model <model>` sets the worker timeout fallback model for codex, opencode, copilot, or muse workers.
+- `--fallback-reviewer <cli>`, `--fallback-reviewer-model <model>`, and `--fallback-reviewer-effort <level>` set the reviewer fallback.
+- `--report-format json` sets the only report format.
+- `--help` or `-h` prints the usage and starts no batch.
+
 A batch item is a GitHub issue, a GitHub pull request, or a free-text task. The selection is explicit `--issue <n>` entries in launch order. It is also one `--from-audit <audit id>` for the frozen issue set of a finished audit, or one `--items-file <path>` JSON list. The runtime adds no selector such as "all open pull requests". The skill lists the pull requests itself and turns each one into a `pr` item. Each item carries `work-first`, `review-first`, or `review-only`.
 
 The default is `work-first` for an issue and a task, and `review-first` for a pull request. An item carries its own `task` text when it has one, which replaces the template for that item only and renders the template placeholders. The placeholders are `{issue}`, `{title}`, `{branch}`, `{repo}`, and `{repoSlug}`. `{issue}` is the item number, or the identity `task-<id>` for a free-text task. `{title}` is the loop title, or the item text for a free-text task. `{branch}` is the loop branch. `{repo}` is the canonical path of the main work tree named by `--repo`, so `--repo .` renders an absolute path. `{repoSlug}` is the GitHub `OWNER/NAME` of the `origin` remote, so pass `{repoSlug}` to a `gh ... --repo` argument. The batch parses the origin URL to a `[HOST/]OWNER/NAME` selector before any `gh` read, so its userinfo, which can hold a credential, stays out of every `gh` argument, error, log line, and task. A doubled brace in the template or in a task text renders one literal brace, so write `{{mg}}` for a literal `{mg}`, and an escaped `{{issue}}` does not satisfy the template's `{issue}` requirement.
@@ -23,6 +57,8 @@ In `review-only` the child gets none of `--pr`, `--require-ci`, and `--require-a
 Do not dispatch one `role` turn per item for a batch. The batch command owns the loops, the claims, the checkpoints, and the recovery. Use [Selecting issues for a batch](../orchestrator-instructions.md#selecting-issues-for-a-batch) to choose the issues. The runtime never selects one.
 
 Read a batch with `agent-loop batch status --batch <id>`. Continue an interrupted batch with `agent-loop batch resume --batch <id>`. A `needs-owner` loop is not a failure and is not retried. Before `resume`, do the `step` of the decision, or resolve the named local or remote state when it has none. Answer `abandon` where the decision recommends it.
+
+`batch status --batch <id>` prints compact JSON without task text. Add `--full` for task text or full path lists. Each path list holds its first 20 entries and a total: `pathsTotal`, `conflictsTotal`, or `overlappingPathsTotal`. With no id, `batch status` lists each batch's id, stored status, creation time, and loop status counts. The final `batch start` and `batch resume` summaries omit task text.
 
 `batch resume` retries one failed loop: a loop that failed at `--setup-cmd` before any attempt. The retry takes the claim again through the normal path and accepts its own kept work tree. It also accepts a branch absence that a successful remote read confirms. It then reruns the setup in that work tree.
 

@@ -35,7 +35,7 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
   tools of the parent for every path. That includes a scratch path outside the work
   tree. `dispatch` refuses an empty stdin:
   `Prompt on stdin is empty. Pipe a prompt or use --prompt-file.`
-- The init task (`--task` or `--task-file`) reaches each child conversation once, as
+- The init task reaches each new child conversation, and it reaches a conversation again after a detected compaction, as
   [Init task delivery](task-delivery.md) states.
   - The `Instructions:` text is still the prompt of the dispatch, so write it to
     state the work of that turn.

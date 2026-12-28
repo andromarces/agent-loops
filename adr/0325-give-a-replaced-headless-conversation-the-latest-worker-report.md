@@ -2,7 +2,12 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0383](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md) in part.
+The replaced part is decision 5's continuation rule: a continuation restores only the replaced mark for the orchestrator, which has no pending full rules.
+The continuation also restores `compactedInstructionsPending` with the session id.
+The rest of decision 5 and every other decision stay in force.
 
 Partially supersedes [ADR 0323: State the bound of an open-ended finding class at its first valid reject](0323-state-the-bound-of-an-open-ended-finding-class.md): the list in decision 2 of the ways a report reaches a restarted parent, and the third Consequences bullet.
 

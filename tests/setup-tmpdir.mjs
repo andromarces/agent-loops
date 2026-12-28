@@ -35,7 +35,8 @@ const UNSET_VARS = [
   TRACE2_BRIEF_VAR,
   TRACE2_MAX_FILES_VAR,
 ];
-const ISOLATED_VARS = [...TMP_VARS, ...CONFIG_HOME_VARS, ...UNSET_VARS];
+const CLI_HOME_VARS = ["CODEX_HOME", "CLAUDE_CONFIG_DIR"];
+const ISOLATED_VARS = [...TMP_VARS, ...CONFIG_HOME_VARS, ...UNSET_VARS, ...CLI_HOME_VARS];
 
 /**
  * Points `os.tmpdir()` at a per-file directory, so that anything `src` creates
@@ -62,6 +63,8 @@ export function createTmpdirIsolation({ makeDir = mkdtemp, removeDir = removePat
       for (const name of UNSET_VARS) {
         delete process.env[name];
       }
+      process.env.CODEX_HOME = join(frame.root, "codex-home");
+      process.env.CLAUDE_CONFIG_DIR = join(frame.root, "claude-home");
     },
     async exit() {
       const frame = frames.pop();

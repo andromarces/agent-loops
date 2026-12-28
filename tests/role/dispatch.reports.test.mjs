@@ -1216,3 +1216,58 @@ test("worker dispatch reports a hooked commit outside a test slot", async () => 
   });
   expect(next.payload).not.toHaveProperty("hookOutsideSlot");
 });
+
+// Usefulness: acceptance (ADR 0391) — an oversized role report gets a capped excerpt and full file.
+test("role envelope caps an oversized report and writes the full redacted text", async () => {
+  const repo = await newCleanRepo();
+  const secret = "T".repeat(40);
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET_VALUE", secret);
+  const bigReport =
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "done",
+      why: `${"w".repeat(20_000)}${secret}`,
+      blockers: "none",
+      checks: "ran",
+      notes: "n",
+      deferred: "later",
+    }) +
+    "\n```";
+  const worker = recordingAdapter([bigReport]);
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.reportExcerpt.path).toBeTruthy();
+  expect(result.payload.reportExcerpt.bytes).toBeGreaterThan(16_384);
+  expect(Buffer.byteLength(JSON.stringify(result.payload.report), "utf8")).toBeLessThanOrEqual(
+    16_384,
+  );
+  expect(result.payload.report.why).toContain("excerpt cut");
+  const full = await readFile(result.payload.reportExcerpt.path, "utf8");
+  expect(full).toContain("[redacted:AGENT_LOOP_TEST_SECRET_VALUE]");
+  expect(full).not.toContain(secret);
+  expect((await readRepoState(repo)).lastResult.report.why).toContain(secret);
+});
+
+// Usefulness: acceptance (ADR 0391) — an oversized raw role response is cut and filed redacted.
+test("role envelope caps oversized raw text and writes the full redacted text", async () => {
+  const repo = await newCleanRepo();
+  const secret = "R".repeat(40);
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET_VALUE", secret);
+  const raw = `${"r".repeat(20_000)}${secret}`;
+  const worker = recordingAdapter([raw]);
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.report).toBeNull();
+  expect(result.payload.rawExcerpt.path).toBeTruthy();
+  expect(Buffer.byteLength(result.payload.raw, "utf8")).toBeLessThanOrEqual(16_384);
+  const full = await readFile(result.payload.rawExcerpt.path, "utf8");
+  expect(full).toContain("[redacted:AGENT_LOOP_TEST_SECRET_VALUE]");
+  expect(full).not.toContain(secret);
+  expect((await readRepoState(repo)).lastResult.response).toContain(secret);
+});

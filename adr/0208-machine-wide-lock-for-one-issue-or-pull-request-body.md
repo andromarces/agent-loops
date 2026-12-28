@@ -4,19 +4,22 @@
 
 partially-superseded
 
-Decision 7's prompt rule for the line compare and the shared-body prompt is superseded by
-[ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md). The body edit now names
-the `body-diff` CLI subcommand and renders only for a PR run or an issue task. Decision 8's
-restore rule is superseded by
-[ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md). The restore now runs only after
-a re-read that passes the same exit-status and non-empty check as the first read. Every other
-decision, consequence, and alternative stays in force.
+Decision 7's prompt rule for the line compare and shared-body prompt is superseded by [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md).
+The body edit names the `body-diff` CLI subcommand and renders only for a PR run or an issue task.
+Decision 8's restore rule is superseded by [ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md).
+The restore runs only after a re-read that passes the same exit-status and non-empty check as the first read.
+Decision 7's scratch-script and rendered read-write-read rule is superseded by [ADR 0388](0388-add-read-and-replace-forms-to-body-lock.md).
+The fallback read-write-read rule stays in force, and every other decision, consequence, and alternative stays in force.
+
+Superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 1 and decision 7. A `--worker-no-shell` worker takes no body lock. Its prompt and parent prompt carry the short no-lock form in place of the lock steps. Every other part stays in force.
 
 ## Superseded by
 
 [ADR 0237: Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md) partially supersedes this ADR. The replaced part is decision 8's restore rule. Every other decision, consequence, and alternative stays in force.
 
 [ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) partially supersedes this ADR. The replaced part is decision 7's prompt rule for the line compare and the shared-body prompt. Every other decision, consequence, and alternative stays in force.
+
+[ADR 0388: Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) partially supersedes this ADR. The replaced part is decision 7's scratch-script and rendered read-write-read rule. The lock, the fallback read-write-read rule, and every other decision stay in force.
 
 ## Date
 

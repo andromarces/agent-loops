@@ -19,6 +19,8 @@ export { normalizeAgent };
  *
  * Other fields an adapter sets on `state`, which the runtime reads:
  * - `conversationReplaced`: a resume ran the turn in a new conversation.
+ * - `conversationCompacted`: the turn compacted the role's own conversation. The runtime reads
+ *   and clears it, and records it on the `invocation` event.
  * - `failedTurnSavedPrompt`: a failed full turn saved the prompt in the kept session.
  * - `sessionUnconfirmed`: the session id is not yet confirmed by CLI output.
  * - `shellDenied`: the turn reported a refused shell call or the denial text.
@@ -73,6 +75,12 @@ export const noShellAgents = new Set(["claude", "copilot", "opencode"]);
  * (ADR 0244, ADR 0250). Init refuses the flag for any other worker CLI.
  */
 export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
+
+/**
+ * The CLIs whose adapter has a verified form of the per-role isolation flags of a `--isolate-roles`
+ * run (ADR 0392). A named role on any other CLI is refused before any turn.
+ */
+export const isolateAgents = new Set(["claude"]);
 
 /** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onStart` runs right before the adapter, after every check of this function. `onReturn` runs when the adapter has returned, before the cancel check. */
 export async function runAgent(

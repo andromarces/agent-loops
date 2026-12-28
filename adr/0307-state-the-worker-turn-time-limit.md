@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 3's description of the resumed delta content. The delta also carries the shared output rule and the other gated rules. The limit clause still carries the limit value only. Every other decision stays in force.
 
 ## Supersedes
 

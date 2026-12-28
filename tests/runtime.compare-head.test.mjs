@@ -103,7 +103,7 @@ test("a headless compare-head run renders the worker body-edit rules", async () 
     workReplies: ["worker did task"],
   });
   expect(work.recorded[0].prompt).toContain("Run the whole edit of a shared issue");
-  expect(work.recorded[0].prompt).toContain("body-diff");
+  expect(work.recorded[0].prompt).toContain("--replace <first file> <edited file>");
 });
 
 // Usefulness: verifies #2090: a compare-head run names its PR in the reviewer prompt.

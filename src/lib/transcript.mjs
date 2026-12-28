@@ -42,6 +42,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
       ...(options.mode === null ? {} : { mode: options.mode }),
       ...(options.workerNoShell ? { workerNoShell: true } : {}),
       ...(options.workerNoBrowser ? { workerNoBrowser: true } : {}),
+      ...(options.isolateRoles?.length ? { isolateRoles: options.isolateRoles } : {}),
       ...(options.sessionPromptBytes === null
         ? {}
         : { sessionPromptBytes: options.sessionPromptBytes }),
@@ -117,6 +118,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
     if (!options.transcript) return;
     transcriptData.exitCode = 130;
     transcriptData.error = SIGINT_MESSAGE;
+    delete transcriptData.errorPaths;
     forced = true;
     writeFileAtomicSync(options.transcript, transcriptText());
   };
@@ -163,6 +165,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
           role,
           sessionId: id,
           pendingFullRules: roles[role]?.pendingFullRules === true,
+          compactedInstructionsPending: roles[role]?.compactedInstructionsPending === true,
           sessionPromptBytes: roles[role]?.sessionPromptBytes,
         });
         return;

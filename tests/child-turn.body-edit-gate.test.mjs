@@ -94,7 +94,7 @@ function deltaBlock(prompt) {
 }
 function expectDelta(prompt) {
   expect(prompt).not.toContain(BODY_MARKER);
-  expect(prompt).not.toContain("body-diff");
+  expect(prompt).not.toContain("--replace <first file> <edited file>");
   expect(prompt).toContain("The first-turn rules still hold.");
 }
 
@@ -102,7 +102,7 @@ function expectDelta(prompt) {
 test("runChild omits body-edit rules with no PR and no issue task", async () => {
   const [first, resumed] = await workerPrompts({});
   expect(first).not.toContain(BODY_MARKER);
-  expect(first).not.toContain("body-diff");
+  expect(first).not.toContain("--replace <first file> <edited file>");
   expect(first).not.toContain("node -e");
   expect(first).toContain("Push only with `git push -u origin <branch>`");
   expectDelta(resumed);
@@ -118,7 +118,7 @@ test("runChild renders body-edit rules for a PR or an issue task on the first tu
   for (const runOptions of runs) {
     const [first, resumed] = await workerPrompts(runOptions);
     expect(fullBlock(first)).toContain(BODY_MARKER);
-    expect(fullBlock(first)).toContain("body-diff");
+    expect(fullBlock(first)).toContain("--replace <first file> <edited file>");
     expect(first).not.toContain("node -e");
     expectDelta(resumed);
   }
@@ -135,12 +135,12 @@ test("runChild sends body-edit rules on the resumed turn after the gate opens", 
   expect(role.bodyEditRulesPending).toBeUndefined();
   const block = deltaBlock(p2);
   expect(block).toContain(BODY_MARKER);
-  expect(block).toContain("body-diff");
+  expect(block).toContain("--replace <first file> <edited file>");
   expect(deltaBlock(p3)).not.toContain(BODY_MARKER);
-  expect(deltaBlock(p3)).not.toContain("body-diff");
+  expect(deltaBlock(p3)).not.toContain("--replace <first file> <edited file>");
   expect(new Set(agent.recorded.map((e) => e.sessionId)).size).toBe(1);
-  // The delta grows by exactly the shared rule block: its bullets are string-equal to the same
-  // bullets in a full gate-open prompt rendered with the host default command paths.
+  // The delta grows by the shared rule block and the closing-issues rule: its bullets equal the
+  // same bullets in a full gate-open prompt rendered with the host default command paths.
   const fullAgent = scripted([REPORT]);
   const fullRole = { kind: "fake", sessionId: null };
   const fullResult = await runChild({
@@ -152,7 +152,13 @@ test("runChild sends body-edit rules on the resumed turn after the gate opens", 
     pr: 42,
   });
   expect(fullResult.status).toBe("ok");
-  expect(deltaBullets(p2)).toBe(fullBlock(fullAgent.recorded[0].prompt));
+  const fullPrompt = fullAgent.recorded[0].prompt;
+  const closingStart = fullPrompt.indexOf("\n- After you set or edit a pull request body");
+  const closingEnd = fullPrompt.indexOf("\n- Link an issue only", closingStart);
+  expect(closingStart).toBeGreaterThan(-1);
+  expect(closingEnd).toBeGreaterThan(closingStart);
+  expect(deltaBullets(p2)).toBe(fullBlock(fullPrompt) + fullPrompt.slice(closingStart, closingEnd));
+  expect(block).toContain("closingIssuesReferences");
 });
 
 // Usefulness: a session whose first turn had the gate open carries no rules in a resumed delta while the gate stays open, because the full turn removed the mark.
@@ -289,7 +295,7 @@ test("runChild removes the mark on a full turn whose gate is open", async () => 
   expect(full.status).toBe("ok");
   // The full prompt holds the rules inside their block, between the neighbor rules.
   expect(fullBlock(agent.recorded[1].prompt)).toContain(BODY_MARKER);
-  expect(fullBlock(agent.recorded[1].prompt)).toContain("body-diff");
+  expect(fullBlock(agent.recorded[1].prompt)).toContain("--replace <first file> <edited file>");
   expect(role.bodyEditRulesPending).toBeUndefined();
   const resumed = await runChild({
     agents: { fake: agent },
@@ -301,7 +307,7 @@ test("runChild removes the mark on a full turn whose gate is open", async () => 
   });
   expect(resumed.status).toBe("ok");
   expect(agent.recorded[2].prompt).not.toContain(BODY_MARKER);
-  expect(agent.recorded[2].prompt).not.toContain("body-diff");
+  expect(agent.recorded[2].prompt).not.toContain("--replace <first file> <edited file>");
   expect(deltaBlock(agent.recorded[2].prompt)).not.toContain(BODY_MARKER);
 });
 

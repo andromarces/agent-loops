@@ -9,6 +9,8 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { stateRoot } from "../lib/runstate.mjs";
 import { holdSleepAssertion } from "../lib/sleep-assertion.mjs";
 import { cancelOnSigInt } from "../lib/sigint.mjs";
+import { assertOperatorSize } from "../lib/limits.mjs";
+import { normalizeStoredIsolateRoles } from "../lib/isolate-roles.mjs";
 import { parseBatchArgs, prepareBatch, refuseRootInGitWorkTree, usage } from "./args.mjs";
 import { parseAuditArgs, prepareAudit } from "./audit-args.mjs";
 import {
@@ -23,7 +25,12 @@ import { runAudit } from "./audit.mjs";
 import { removeBatch } from "./remove.mjs";
 import { runGh } from "../lib/checks/gh-api.mjs";
 import { answerDecision } from "./decisions.mjs";
-import { readBatchStatus } from "./status.mjs";
+import {
+  compactBatchStatus,
+  compactSummary,
+  listBatchStatuses,
+  readBatchStatus,
+} from "./status.mjs";
 import { newBatchId, queuedLoop } from "./loop-records.mjs";
 import { runBatch } from "./supervisor.mjs";
 import {
@@ -61,7 +68,7 @@ Usage:
     --orchestrator <cli> --worker <cli> --reviewer <cli> \\
     --loops <n> --max-steps <n> [settings]
 
-  agent-loop batch status [--batch <id>]
+  agent-loop batch status [--batch <id>] [--full]
   agent-loop batch resume --batch <id>
   agent-loop batch answer --batch <id> --decision <decision id> --option <key>
   agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
@@ -113,7 +120,8 @@ Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template
 --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format json (default json),
---worker-no-shell, --worker-no-browser, --no-copy-local-files, the --<role>-model and
+--worker-no-shell, --worker-no-browser, --isolate-roles <list>, --no-copy-local-files,
+the --<role>-model and
 --<role>-effort flags,
 --fallback-worker-model <model>, and
 --fallback-reviewer <cli> with
@@ -177,6 +185,13 @@ opencode, and refused before any state write for codex, agy, muse, and any other
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
 
+--isolate-roles <list> denies MCP servers, skills, and slash commands on each named Claude role turn.
+A named orchestrator or reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also
+PowerShell. A named worker keeps every built-in tool, and CLAUDE.md files still load. The list names
+orchestrator, worker, and reviewer, and each named role must run the claude CLI. A named role on muse is refused, because no isolation form for Muse Code is verified (ADR 0400). A named reviewer with
+an unverified --fallback-reviewer CLI is refused at start. The batch stores the list and passes it to
+every child in every mode, including resume.
+
 --no-copy-local-files turns off the copy of untracked local files into the work tree of each item,
 in every mode. The batch settings store the value, and batch resume keeps it; a state without the
 setting reads as copy on.
@@ -188,6 +203,15 @@ flags means --trial-merge-all. The step runs --setup-cmd and --test-cmd when eve
 clean, and pushes nothing. It is off by default, and batch status shows the stored result. With
 no --test-cmd, no setup runs and tests are skipped. When no trial merge result is recorded, the
 summary holds trialMergeNotRun with the reason, and batch status shows it for a stored batch.
+
+\`batch status\` prints one-line JSON without task text by default. It omits \`items\`, \`task\`,
+\`taskText\`, \`taskOverride\`, \`text\`, and \`settings.taskTemplate\`, and keeps \`taskSource\`.
+--full prints the full indented JSON, with \`items\`, task text, and whole path lists, for both
+status forms. With no id, \`batch status\` prints one entry per batch with \`id\`, \`status\`,
+\`createdAt\`, and loop status counts. A compact path list keeps its first 20 entries and adds
+\`pathsTotal\`, \`conflictsTotal\`, or
+\`overlappingPathsTotal\`. The final \`batch start\` and \`batch resume\` summaries use the
+compact loop entry and omit task text.
 
 \`batch stop\` stops one item of a running batch, leaves every other loop running, and keeps the
 stopped loop's work tree, branch, and pull request. --item is the identity that \`batch status\`
@@ -283,22 +307,27 @@ Ctrl+Break, or a console close unless Windows ends the runtime first.
 // The readers scan by hand rather than through `walkFlags`: `--help` wins over every later flag, and
 // a value flag accepts a dash argument, which are the orders that `batch status` and `batch answer`
 // document.
-function readIdFlag(argv, name) {
+function readIdFlag(argv, name, { allowFull = false } = {}) {
   let id = null;
+  let full = false;
   for (let i = 0; i < argv.length; i += 1) {
     const raw = argv[i];
     const eq = raw.startsWith("--") ? raw.indexOf("=") : -1;
     const flag = eq === -1 ? raw : raw.slice(0, eq);
+    if (allowFull && raw === "--full") {
+      full = true;
+      continue;
+    }
     if (flag === name) {
       const value = eq === -1 ? argv[++i] : raw.slice(eq + 1);
       if (!value) throw usage(`Missing value for ${name}.`);
       id = value;
       continue;
     }
-    if (flag === "--help" || flag === "-h") return { help: true, id };
+    if (flag === "--help" || flag === "-h") return { help: true, id, full };
     throw usage(`Unknown argument: ${raw}`);
   }
-  return { help: false, id };
+  return { help: false, id, full };
 }
 
 function readAnswerArgs(argv) {
@@ -631,6 +660,7 @@ async function runSetTaskCommand(argv, runsRoot) {
   if (typeof text !== "string" || text.trim() === "") {
     throw usage("The replaced task text is blank.");
   }
+  assertOperatorSize(values.taskFile !== null ? "--task-file" : "--task", text, usage);
   const request = {
     kind: "set-task",
     batchId: manifest.id,
@@ -662,6 +692,7 @@ async function runSetTaskCommand(argv, runsRoot) {
   return 0;
 }
 const readBatchFlag = (argv) => readIdFlag(argv, "--batch");
+const readStatusFlag = (argv) => readIdFlag(argv, "--batch", { allowFull: true });
 
 /**
  * The stored settings that a `batch resume` rebuilds from its manifest. A state written before a
@@ -687,6 +718,7 @@ export function storedBatchSettings(manifest) {
     reportFormat: settings.reportFormat ?? "json",
     workerNoShell: settings.workerNoShell === true,
     workerNoBrowser: settings.workerNoBrowser === true,
+    isolateRoles: normalizeStoredIsolateRoles(settings.isolateRoles),
     noCopyLocalFiles: settings.noCopyLocalFiles === true,
     fallbackWorkerModel: settings.fallbackWorkerModel ?? null,
   };
@@ -893,20 +925,24 @@ export async function runBatchMain(argv, { holdSleep = false, deps = {} } = {}) 
         runsRoot,
         gh: runGh,
       });
-      console.log(JSON.stringify(summary, null, 2));
+      console.log(JSON.stringify(compactSummary(summary), null, 2));
       return exitCode;
     }
     if (command === "status") {
-      const { help, id } = readBatchFlag(argv.slice(1));
+      const { help, id, full } = readStatusFlag(argv.slice(1));
       if (help) {
         console.log(BATCH_USAGE);
         return 0;
       }
       if (id === null) {
-        console.log(JSON.stringify(await listBatches(runsRoot), null, 2));
+        const value = full ? await listBatches(runsRoot) : await listBatchStatuses(runsRoot);
+        console.log(JSON.stringify(value, null, full ? 2 : undefined));
         return 0;
       }
-      console.log(JSON.stringify(await readBatchStatus({ runsRoot, id, gh: runGh }), null, 2));
+      const view = await readBatchStatus({ runsRoot, id, gh: runGh });
+      console.log(
+        JSON.stringify(full ? view : compactBatchStatus(view), null, full ? 2 : undefined),
+      );
       return 0;
     }
     if (command === "answer") {
@@ -973,7 +1009,7 @@ export async function runBatchMain(argv, { holdSleep = false, deps = {} } = {}) 
         throw usage("Missing required --batch.");
       }
       const { exitCode, summary } = await resumeBatch({ runsRoot, id, holdSleep });
-      console.log(JSON.stringify(summary, null, 2));
+      console.log(JSON.stringify(compactSummary(summary), null, 2));
       return exitCode;
     }
     throw usage(`Unknown batch command: ${command}`);
