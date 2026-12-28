@@ -47,6 +47,7 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2749](https://github.com/andromarces/agent-loops/pull/2749)
 - [Issue #2714: Bound the error text of a failed Claude or Antigravity turn](https://github.com/andromarces/agent-loops/issues/2714)
 - [ADR 0372: Mark an unavailable Copilot model and bound the failed turn error](0372-mark-an-unavailable-copilot-model-and-bound-the-error.md)
 - [ADR 0275: Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md)
