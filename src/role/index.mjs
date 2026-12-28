@@ -669,19 +669,11 @@ async function overlap(args, { warn, signal } = {}) {
 }
 
 /**
- * `remove-state`: removes the state directory of a `finished`, `aborted`, or `halted` run.
- * It takes only `--cwd`, `--verbose`, and `--help`. The work tree need not exist, and the call
- * passes the `--cwd` spelling that init used. A non-terminal lifecycle, a missing or unreadable
- * state file, a held state lock, a link or non-directory at the path, a recorded live child
- * process, a live Claude session holder, and a process-table read failure of that holder check
- * keep the directory and name the reason. A `--cwd` with no state directory exits 0 and removes
- * nothing, and the lock acquire never creates it. The command renames the directory aside before
- * the delete, so a failed delete leaves a tombstone that a retry removes.
- *
- * After the directory is moved aside, it removes the session entry of each parent session that the
- * current or an archived state file names, under a per-session entry lock. It also removes each
- * empty session directory. A missing entry or directory is not a failure, and a failed cleanup
- * leaves the tombstone for a retry.
+ * `remove-state`: removes the state directory of a `finished`, `aborted`, or `halted` run, and the
+ * session entries that its state files name. It takes only `--cwd`, `--verbose`, and `--help`. The
+ * work tree need not exist, and `--cwd` uses the spelling that init hashed. A `--cwd` with no state
+ * directory exits 0. A kept directory exits 1, and the envelope names the reason. The keep and retry
+ * rules are in `docs/reference/role.md`.
  */
 async function removeState(args, deps) {
   rejectMisplacedFlags(args, "remove-state");

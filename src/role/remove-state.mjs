@@ -55,11 +55,21 @@ const tombstoneExtras = (removed) => (removed.length === 0 ? {} : { tombstones: 
 const tombstoneNameFor = (key) =>
   `${TOMBSTONE_PREFIX}${key}-${randomBytes(TOMBSTONE_RANDOM_BYTES).toString("hex")}`;
 
+// Takes the one claim of a tombstone, or returns null while another call holds it. The first removal
+// and each retry hold it while they work on the tombstone. A claim of a dead process is stale.
+const claimTombstone = (root, name, tryClaim) =>
+  tryClaim(join(root, `${name}${CLAIM_SUFFIX}`), {
+    label: "State",
+    noun: "state",
+    createParent: false,
+  });
+
 /**
  * Removes the state directory of the run at `args.cwd` when its lifecycle is terminal.
  * `deps.paths` injects the state paths, and `deps.lstat`, `deps.readdir`, `deps.rename`,
  * `deps.remove`, `deps.readFile`, `deps.unlink`, `deps.rmdir`, `deps.tryLock`, and
  * `deps.sessionEntryWaitMs` inject filesystem or lock failures for a test.
+ * `deps.tryClaim` injects a failure of the tombstone claim.
  * `deps.readProcessCommands` injects the process table of the Claude session holder check.
  * @returns {Promise<{ exitCode: number, payload: object }>}
  */
@@ -74,6 +84,7 @@ export async function removeState(args, deps = {}) {
     unlink: unlinkFile = unlink,
     rmdir: removeDir = rmdir,
     tryLock: acquireLock = tryStateLock,
+    tryClaim = tryStateLock,
     sessionEntryWaitMs,
     readProcessCommands,
     signal,
@@ -91,6 +102,7 @@ export async function removeState(args, deps = {}) {
       unlinkFile,
       removeDir,
       acquireLock,
+      tryClaim,
       sessionEntryWaitMs,
     });
   }
@@ -118,6 +130,7 @@ export async function removeState(args, deps = {}) {
         unlinkFile,
         removeDir,
         acquireLock,
+        tryClaim,
         sessionEntryWaitMs,
       });
     }
@@ -153,6 +166,7 @@ export async function removeState(args, deps = {}) {
       unlinkFile,
       removeDir,
       acquireLock,
+      tryClaim,
       sessionEntryWaitMs,
       readProcessCommands,
       signal,
@@ -181,6 +195,7 @@ async function removeLocked(
     unlinkFile,
     removeDir,
     acquireLock,
+    tryClaim,
     sessionEntryWaitMs,
     readProcessCommands,
     signal,
@@ -195,6 +210,7 @@ async function removeLocked(
     unlinkFile,
     removeDir,
     acquireLock,
+    tryClaim,
     sessionEntryWaitMs,
   });
   if (!leftovers.ok) {
@@ -266,53 +282,64 @@ async function removeLocked(
   // lock at the original path, and this call deletes only its tombstone.
   const tombstoneName = tombstoneNameFor(basename(paths.stateDir));
   const tombstone = join(paths.root, tombstoneName);
+  let releaseClaim = null;
   try {
+    // The claim comes before the rename, so no retry ever finds this tombstone without an owner.
+    releaseClaim = await claimTombstone(paths.root, tombstoneName, tryClaim);
+    if (releaseClaim === null) {
+      throw Object.assign(new Error("The tombstone claim is held."), { code: "EEXIST" });
+    }
     await renamePath(paths.stateDir, tombstone);
   } catch (err) {
+    await releaseClaim?.().catch(() => {});
     const reason = `the state directory could not be moved aside (${err?.code ?? "unknown error"}); a retry removes it`;
     logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
     return keep(reason, lifecycle, tombstoneExtras(leftovers.removed));
   }
   onLockConsumed();
-  // The entry cleanup runs after the state directory left its path and before the tombstone goes,
-  // so a failure leaves the tombstone for the retry path to finish from.
-  const entry = await removeSessionEntries(paths, tombstone, state.parentSession, [], {
-    listDir,
-    statPath,
-    readText,
-    unlinkFile,
-    removeDir,
-    acquireLock,
-    sessionEntryWaitMs,
-  });
-  if (!entry.ok) {
-    const reason = `the state directory was moved aside and left at ${tombstoneName}: ${entry.reason}; a retry removes it`;
-    logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
-    return keep(reason, lifecycle, {
-      ...tombstoneExtras(leftovers.removed),
-      tombstone: tombstoneName,
-    });
-  }
-  // `fs.rm` unlinks a symbolic link or a junction inside the directory as an entry and never
-  // follows it.
   try {
-    await removePath(tombstone, { recursive: true, force: true });
-  } catch (err) {
-    // The lock moved into the tombstone with the directory. Drop it so a retry can claim the
-    // tombstone, including a retry in this process.
-    await removePath(join(tombstone, "state.lock"), { force: true }).catch(() => {});
-    const reason = `the state directory was moved aside and left at ${tombstoneName} (${err?.code ?? "unknown error"}); a retry removes it`;
-    logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
-    return keep(reason, lifecycle, {
-      ...tombstoneExtras(leftovers.removed),
-      tombstone: tombstoneName,
+    // The entry cleanup runs after the state directory left its path and before the tombstone goes.
+    // A failure leaves the tombstone for the retry path.
+    const entry = await removeSessionEntries(paths, tombstone, state.parentSession, [], {
+      listDir,
+      statPath,
+      readText,
+      unlinkFile,
+      removeDir,
+      acquireLock,
+      sessionEntryWaitMs,
     });
+    if (!entry.ok) {
+      const reason = `the state directory was moved aside and left at ${tombstoneName}: ${entry.reason}; a retry removes it`;
+      logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
+      return keep(reason, lifecycle, {
+        ...tombstoneExtras(leftovers.removed),
+        tombstone: tombstoneName,
+      });
+    }
+    // `fs.rm` unlinks a symbolic link or a junction inside the directory as an entry and never
+    // follows it.
+    try {
+      await removePath(tombstone, { recursive: true, force: true });
+    } catch (err) {
+      // The lock moved into the tombstone with the directory. Drop it so a retry can claim the
+      // tombstone, including a retry in this process.
+      await removePath(join(tombstone, "state.lock"), { force: true }).catch(() => {});
+      const reason = `the state directory was moved aside and left at ${tombstoneName} (${err?.code ?? "unknown error"}); a retry removes it`;
+      logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
+      return keep(reason, lifecycle, {
+        ...tombstoneExtras(leftovers.removed),
+        tombstone: tombstoneName,
+      });
+    }
+    logInfo(`state directory removed (run ${lifecycle}): ${paths.stateDir}`);
+    return {
+      exitCode: 0,
+      payload: { status: "ok", removed: true, lifecycle, ...tombstoneExtras(leftovers.removed) },
+    };
+  } finally {
+    await releaseClaim().catch(() => {});
   }
-  logInfo(`state directory removed (run ${lifecycle}): ${paths.stateDir}`);
-  return {
-    exitCode: 0,
-    payload: { status: "ok", removed: true, lifecycle, ...tombstoneExtras(leftovers.removed) },
-  };
 }
 
 // Removes the entries of every parent session that the moved directory records: the current run,
@@ -331,12 +358,13 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
   const parents = new Set([currentParent, ...pending]);
   for (const name of names.filter((name) => STATE_FILE_NAME.test(name))) {
     const file = join(directory, name);
-    try {
-      parents.add((await readState(file))?.parentSession);
-    } catch {
+    // A listed file that is gone or dangling reads as null, like one that cannot be parsed.
+    const state = await readState(file).catch(() => null);
+    if (state === null) {
       // The warning names the path only and never file content.
       logWarn(`archived state file skipped for entry cleanup: it is unreadable: ${file}`);
     }
+    parents.add(state?.parentSession);
   }
   const options = {
     ...deps,
@@ -353,11 +381,10 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
   return failure ?? { ok: true };
 }
 
-// Removes the entry of one parent session, then the entry directory when no other run keeps an entry
-// there. The session entry lock covers the check, the unlink, and the directory removal, while init
-// covers its state write and entry publication with the same lock, so the two never interleave. A
-// missing entry or directory is already clean and writes nothing; any other failure is named for the
-// retry.
+// Removes the entry of one parent session, then the entry directory when it is empty. The session
+// entry lock covers the check, the unlink, and the directory removal. Init takes the same lock for
+// its state write and entry publication, so the two never interleave. A missing entry or directory
+// writes nothing. Any other failure is named for the retry.
 // @returns {Promise<{ ok: true, removed: boolean } | { ok: false, reason: string }>}
 async function removeSessionEntry(paths, parentSession, deps) {
   const { statPath, readText, pendingSessions } = deps;
@@ -445,7 +472,10 @@ async function removeSessionEntryLocked(
     logWarn(`session entry kept: the state at its path is not valid JSON: ${paths.stateFile}`);
     return { ok: true, removed: false };
   }
-  if (state !== null && state.parentSession === parentSession) {
+  if (
+    state !== null &&
+    (await resolvesToEntry(paths, state.parentSession, current.identity, statPath))
+  ) {
     return { ok: true, removed: false };
   }
 
@@ -477,6 +507,27 @@ async function removeSessionEntryLocked(
     }
   }
   return removeSessionDir(sessionDir, removeDir);
+}
+
+// True when the entry path of `parentSession` resolves to the file of `identity`. Two spellings of a
+// session name can be one entry on a case-insensitive or Unicode-normalizing file system. A read
+// failure other than absence throws, so the caller keeps the entry.
+async function resolvesToEntry(paths, parentSession, identity, statPath) {
+  try {
+    sessionEntryLockFile(paths.root, parentSession);
+  } catch {
+    // No parent session, or an invalid one, owns no entry.
+    return false;
+  }
+  const entryFile = join(paths.root, "session-runs", parentSession, basename(paths.stateDir));
+  try {
+    return fileIdentity(await statPath(entryFile, { bigint: true })) === identity;
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return false;
+    }
+    throw err;
+  }
 }
 
 // Removes the entry directory only when it is empty. A leftover entry of another run keeps it.
@@ -529,7 +580,7 @@ async function inspectSessionEntry(entryFile, { statPath, readText, stateFile })
     logWarn(`session entry kept: it names another state file: ${entryFile}`);
     return { kind: "foreign" };
   }
-  return { kind: "entry" };
+  return { kind: "entry", identity: fileIdentity(entry) };
 }
 
 // True when the entry names this run's state file. A runs root reached through another spelling
@@ -662,11 +713,7 @@ async function removeLeftovers(paths, deps) {
     }
     let claim;
     try {
-      claim = await tryStateLock(join(paths.root, `${name}.claim`), {
-        label: "State",
-        noun: "state",
-        createParent: false,
-      });
+      claim = await claimTombstone(paths.root, name, deps.tryClaim);
     } catch (err) {
       if (err?.code === "ENOENT") {
         continue;
@@ -677,7 +724,7 @@ async function removeLeftovers(paths, deps) {
         removed,
       };
     }
-    // A live claim belongs to another retry that is deleting this tombstone.
+    // A live claim belongs to another call that works on this tombstone.
     if (claim === null) {
       continue;
     }

@@ -357,8 +357,9 @@ Role operations:
                                 delete names the leftover and a retry removes it. The
                                 delete follows no link or junction. The command also removes
                                 the session entry of each parent session that a state file
-                                names, and each empty session directory, under a per-session
-                                entry lock. A failed cleanup leaves the retry tombstone.
+                                names. It removes each empty session directory. A
+                                per-session entry lock covers both. A failed cleanup
+                                leaves the retry tombstone.
 
 Role flags:
 

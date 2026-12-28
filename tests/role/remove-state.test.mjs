@@ -7,6 +7,7 @@ import {
   readdir,
   rename,
   rm,
+  rmdir,
   unlink,
   utimes,
   writeFile,
@@ -16,6 +17,7 @@ import { basename, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cwdHash, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { exists, removePath, symlinkOrSkip } from "../fs-helpers.mjs";
 import { restoreRunsRoot } from "../env-helpers.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
@@ -304,7 +306,7 @@ async function writeThreeRuns(cwd) {
   return { paths, entries };
 }
 
-// Usefulness: each run of one --cwd can have another parent session, so the removal must clean the
+// Usefulness: each run of one --cwd can have another parent session. The removal must clean the
 // entry of every archived parent, not only of the current run.
 test("the entries of every archived parent session are removed", async () => {
   const cwd = await newRunsRoot();
@@ -316,8 +318,8 @@ test("the entries of every archived parent session are removed", async () => {
   expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
 });
 
-// Usefulness: an archived parent must pass the same entry checks as the current one, or the cleanup
-// takes an entry of another run, or follows a file that is not a state file.
+// Usefulness: an archived parent must pass the same entry checks as the current one. Otherwise the
+// cleanup takes an entry of another run, or follows a file that is not a state file.
 test("an archived parent session keeps the entries that the removed run does not own", async () => {
   const cwd = await newRunsRoot();
   const { paths, entries } = await writeThreeRuns(cwd);
@@ -338,7 +340,7 @@ test("an archived parent session keeps the entries that the removed run does not
   expect(await exists(unrelated.sessionEntryFile)).toBe(true);
 });
 
-// Usefulness: one damaged archive must not block the removal or leak its content, and a readable
+// Usefulness: one damaged archive must not block the removal or leak its content. A readable
 // archive with no parent session is normal and must not warn.
 test("an unreadable archived state file warns once and does not stop the removal", async () => {
   const cwd = await newRunsRoot();
@@ -383,26 +385,22 @@ test("an invalid parent session in an archive builds no entry path", async () =>
   expect(await exists(outside)).toBe(true);
 });
 
-// Usefulness: one failed entry removal must not skip the other parents, and the retry needs the
-// archives to find the entry that is left.
+// Usefulness: a retry must find an archived parent from the kept archives, because no marker names a
+// session that failed before its removal. One failure also must not skip the other parents.
 test("a failed removal of one archived entry is retried from the kept archives", async () => {
   const cwd = await newRunsRoot();
   const { paths, entries } = await writeThreeRuns(cwd);
-  const [first, second, current] = entries;
-  const failingUnlink = async (file) => {
-    if (file === current.sessionEntryFile) {
-      throw Object.assign(new Error("denied"), { code: "EACCES" });
-    }
-    return unlink(file);
-  };
+  const [archived, second, current] = entries;
+  const busyArchived = async (lockFile, options) =>
+    lockFile === archived.sessionEntryLockFile ? null : tryStateLock(lockFile, options);
 
-  const kept = await removeState(cwd, { unlink: failingUnlink });
+  const kept = await removeState(cwd, { tryLock: busyArchived, sessionEntryWaitMs: 0 });
 
   expect(kept.exitCode).not.toBe(0);
   expect(kept.payload).toMatchObject({ status: "kept", removed: false });
-  expect(await exists(first.sessionEntryFile)).toBe(false);
+  expect(await exists(archived.sessionEntryFile)).toBe(true);
   expect(await exists(second.sessionEntryFile)).toBe(false);
-  expect(await exists(current.sessionEntryFile)).toBe(true);
+  expect(await exists(current.sessionEntryFile)).toBe(false);
   const tombstone = join(paths.root, kept.payload.tombstone);
   expect(await exists(join(tombstone, archiveName(1)))).toBe(true);
 
@@ -431,8 +429,8 @@ test("every pending session directory removal is retried", async () => {
   expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
 });
 
-// Usefulness: a tombstone of an earlier version holds a one-session marker, which must still finish
-// its directory removal and still refuse a state that names another session.
+// Usefulness: a tombstone of an earlier version holds a one-session marker. It must still finish its
+// directory removal, and still refuse a state that names another session.
 test("a one-session pending marker is still read", async () => {
   for (const [marked, exitCode] of [
     ["p1", 0],
@@ -456,8 +454,8 @@ test("a one-session pending marker is still read", async () => {
   }
 });
 
-// Usefulness: the marker list is file content, and it can be the only record of a session, so a bad
-// value keeps the tombstone and a good one finishes the removal.
+// Usefulness: the marker list is file content, and it can be the only record of a session. A bad
+// value keeps the tombstone, and a good one finishes the removal.
 test("a list pending marker finishes a listed session and refuses a bad value", async () => {
   for (const [listed, exitCode] of [
     [["p2"], 0],
@@ -480,6 +478,203 @@ test("a list pending marker finishes a listed session and refuses a bad value", 
     expect(await exists(tombstone), String(listed)).toBe(exitCode !== 0);
     expect(await exists(paths.sessionRunsDir), String(listed)).toBe(exitCode !== 0);
   }
+});
+
+/** The names in the runs root that belong to a moved state directory or to its claim. */
+const movedNames = async (root) =>
+  (await readdir(root)).filter((name) => name.startsWith(".removing-"));
+
+// Usefulness: a retry must not take the tombstone of a removal that still runs. That removal would
+// then fail on a directory that is gone.
+test("a call during a removal leaves its tombstone alone and both exit 0", async () => {
+  const cwd = await newRunsRoot();
+  const { paths } = await writeThreeRuns(cwd);
+  let second;
+  const renameThenCall = async (from, to) => {
+    await rename(from, to);
+    second = await removeState(cwd);
+  };
+  const { warnings, restore } = captureWarnings();
+
+  const first = await removeState(cwd, { rename: renameThenCall });
+  restore();
+
+  expect(first.exitCode).toBe(0);
+  expect(second.exitCode).toBe(0);
+  expect(second.payload.removed).toBe(false);
+  expect(warnings.filter((line) => line.includes("unreadable"))).toEqual([]);
+  expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
+  expect(await movedNames(paths.root)).toEqual([]);
+});
+
+// Usefulness: two owners would overwrite each other's pending record. A later retry would then
+// leave one session directory behind.
+test("a call during a removal cannot drop a pending session directory", async () => {
+  const cwd = await newRunsRoot();
+  const { paths, entries } = await writeThreeRuns(cwd);
+  const [, second, current] = entries;
+  const failingRmdir = async () => {
+    throw Object.assign(new Error("denied"), { code: "EACCES" });
+  };
+  const failingSecondUnlink = async (file) => {
+    if (file === second.sessionEntryFile) {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    }
+    return unlink(file);
+  };
+  let overlapping;
+  const unlinkThenCall = async (file) => {
+    await unlink(file);
+    if (file === current.sessionEntryFile) {
+      overlapping = await removeState(cwd, { rmdir: failingRmdir, unlink: failingSecondUnlink });
+    }
+  };
+
+  const first = await removeState(cwd, { rmdir: failingRmdir, unlink: unlinkThenCall });
+  const third = await removeState(cwd, { rmdir });
+
+  expect(third.exitCode).toBe(0);
+  expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
+  expect(overlapping.exitCode).toBe(0);
+  expect(first.exitCode).not.toBe(0);
+  expect(await movedNames(paths.root)).toEqual([]);
+});
+
+// Usefulness: a removal with no claim would expose a tombstone that any retry can take, so the
+// state directory must stay.
+test("a removal that cannot take the tombstone claim keeps the state directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished", { parentSession: "p1" });
+  const entry = await writeSessionEntry(cwd, "p1");
+
+  const result = await removeState(cwd, { tryClaim: async () => null });
+
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload).toMatchObject({ status: "kept", removed: false });
+  expect(await exists(paths.stateFile)).toBe(true);
+  expect(await exists(entry.sessionEntryFile)).toBe(true);
+  expect(await movedNames(paths.root)).toEqual([]);
+});
+
+/** Writes the state and the entry of a newer active run of `parentSession` on `cwd`. */
+async function writeNewerRun(cwd, parentSession) {
+  await writeRunState(cwd, "active", { parentSession });
+  return writeSessionEntry(cwd, parentSession);
+}
+
+// Usefulness: two spellings of a session name are one entry on a case-insensitive file system. An
+// archived spelling must not remove the entry of the newer run.
+test("another spelling of an archived parent keeps the entry of a newer run", async () => {
+  for (const phase of ["first removal", "retry"]) {
+    const cwd = await newRunsRoot();
+    const paths = await writeRunState(cwd, "finished", { parentSession: "parent-case" });
+    const old = await writeSessionEntry(cwd, "parent-case");
+    // True only on a file system that resolves both spellings to one entry. A case-sensitive one
+    // holds the old spelling as its own entry, which the command removes.
+    const oneEntry = await exists(
+      statePaths({ cwd, parentSession: "PARENT-CASE" }).sessionEntryFile,
+    );
+    let newer;
+    const startNewer = async () => {
+      newer = await writeNewerRun(cwd, "PARENT-CASE");
+    };
+
+    if (phase === "retry") {
+      await rename(
+        paths.stateDir,
+        join(paths.root, `.removing-${basename(paths.stateDir)}-0123456789abcdef`),
+      );
+      await startNewer();
+      await removeState(cwd);
+    } else {
+      await removeState(cwd, {
+        rename: async (from, to) => {
+          await rename(from, to);
+          await startNewer();
+        },
+      });
+    }
+
+    expect(await exists(newer.sessionEntryFile), phase).toBe(true);
+    expect(await exists(old.sessionEntryFile), phase).toBe(oneEntry);
+  }
+});
+
+// Usefulness: an owner that cannot be checked must keep the entry, or a newer run loses its guard.
+test("an unreadable identity of the newer run's entry keeps the old entry", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished", { parentSession: "old-parent" });
+  const old = await writeSessionEntry(cwd, "old-parent");
+  const newerEntry = statePaths({ cwd, parentSession: "new-parent" }).sessionEntryFile;
+  const denied = async (file, options) => {
+    if (file === newerEntry) {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    }
+    return lstat(file, options);
+  };
+
+  const result = await removeState(cwd, {
+    lstat: denied,
+    rename: async (from, to) => {
+      await rename(from, to);
+      await writeNewerRun(cwd, "new-parent");
+    },
+  });
+
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.reason).toContain("EACCES");
+  expect(await exists(old.sessionEntryFile)).toBe(true);
+  expect(await exists(join(paths.root, result.payload.tombstone))).toBe(true);
+});
+
+// Usefulness: a newer run can own no entry: no parent, an invalid one, or one with no entry file.
+// The old entry then goes, and no path is built from a bad value.
+test("a newer run that owns no entry does not keep the old entry", async () => {
+  for (const parentSession of [undefined, "../escape", "parent-with-no-entry"]) {
+    const cwd = await newRunsRoot();
+    const paths = await writeRunState(cwd, "finished", { parentSession: "old-parent" });
+    const old = await writeSessionEntry(cwd, "old-parent");
+    const read = [];
+    const result = await removeState(cwd, {
+      lstat: (file, options) => {
+        read.push(file);
+        return lstat(file, options);
+      },
+      rename: async (from, to) => {
+        await rename(from, to);
+        await writeRunState(cwd, "active", { parentSession });
+      },
+    });
+
+    expect(result.exitCode, String(parentSession)).toBe(0);
+    expect(await exists(old.sessionEntryFile), String(parentSession)).toBe(false);
+    expect(read, String(parentSession)).not.toContain(
+      join(paths.root, "escape", basename(paths.stateDir)),
+    );
+  }
+});
+
+// Usefulness: a listed archive that resolves to no file hides its parent session, so the operator
+// needs the warning.
+test("a dangling archived state file warns once and does not stop the removal", async (ctx) => {
+  const cwd = await newRunsRoot();
+  const { paths } = await writeThreeRuns(cwd);
+  await symlinkOrSkip(
+    ctx,
+    join(paths.root, "no-such-target"),
+    join(paths.stateDir, archiveName(3)),
+    process.platform === "win32" ? "junction" : "file",
+  );
+  const { warnings, restore } = captureWarnings();
+
+  const result = await removeState(cwd);
+  restore();
+
+  expect(result.exitCode).toBe(0);
+  expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
+  const unreadable = warnings.filter((line) => line.includes("unreadable"));
+  expect(unreadable).toHaveLength(1);
+  expect(unreadable[0]).toContain(archiveName(3));
 });
 
 // Usefulness: /var and /private/var name one runs root, so cleanup must match an entry written
@@ -802,6 +997,7 @@ test("a failed rename keeps the directory and a retry removes it", async () => {
   expect(first.payload.reason).toMatch(/retry/i);
   expect(await exists(paths.stateFile)).toBe(true);
   expect(await exists(paths.lockFile)).toBe(false);
+  expect((await readdir(paths.root)).filter((name) => name.endsWith(".claim"))).toEqual([]);
   const second = await removeState(cwd);
   expect(second.exitCode).toBe(0);
   expect(second.payload.removed).toBe(true);
