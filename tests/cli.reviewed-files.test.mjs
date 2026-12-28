@@ -188,6 +188,30 @@ test.each([
   expect(prompts.at(-1)).toContain(PRESENT);
 });
 
+// Usefulness: requirement #2722 null report: a report-only turn whose result no one saved leaves a proof behind.
+test.each([
+  ["a failed transcript save", "lost"],
+  ["a run with no transcript", null],
+])("after an unsaved report-only turn and %s, a retry records no baseline", async (_name, name) => {
+  const { repo, first, link, prompts } = await chain();
+  await writeFile(join(repo, "a.txt"), "2");
+  const replies = ["no record", ACCEPT];
+  // One run holds the null report and its report-only turn, and it saves neither.
+  await link(name, first, {
+    turns: 2,
+    reply: async (transcript) => {
+      if (transcript && replies.length === 2) await mkdir(transcript);
+      return replies.shift();
+    },
+  });
+
+  // The retry from the older transcript, then the turn after it.
+  await link("retry", first, { turns: 2 });
+
+  expect(prompts.at(-2)).toContain(PRESENT);
+  expect(prompts.at(-1)).toContain(PRESENT);
+});
+
 // Usefulness: ADR 0416: a cancel at the record save of a continuation exits 130 and keeps no mark.
 test("a cancel at the record save of a continuation exits 130 with no record and no mark", async () => {
   const { repo, first, link } = await chain();

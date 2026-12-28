@@ -119,16 +119,19 @@ test("a state that another version advanced uses the present rule", async () => 
 
 // Usefulness: requirement #2722 incomplete review: the null report mark reaches the next dispatch process.
 test("the turn after a null report records nothing across dispatches", async () => {
-  const { turn } = await reviewedRun();
+  const { repo, turn } = await reviewedRun();
   await turn("no record");
 
   const reportOnly = await turn();
   expect(reportOnly.prompt).toContain(PRESENT);
-  expect(reportOnly.recordWrites).toBe(0);
+  // The answer of the marker.
+  expect(reportOnly.recordWrites).toBe(1);
   const next = await turn();
   expect(next.prompt).toContain(PRESENT);
   expect(next.recordWrites).toBe(1);
   expect((await turn()).prompt).toContain(NONE);
+  await writeFile(join(repo, "a.txt"), "2");
+  expect((await turn()).prompt).toContain('- "a.txt"');
 });
 
 // Usefulness: requirement #2722 null report: a failed state save after it still gives no list from a baseline.
@@ -148,6 +151,29 @@ test("a null report with a failed state save records no baseline in the next dis
   expect((await turn(ACCEPT, ["--resume-interrupted"])).prompt).toContain(PRESENT);
   expect((await turn()).prompt).toContain(PRESENT);
   expect((await turn()).prompt).toContain(NONE);
+});
+
+// Usefulness: requirement #2722 null report: a save that keeps failing never lets a report-only turn record a baseline.
+test("a retried report-only dispatch records no baseline while the final save fails", async () => {
+  const { repo, turn } = await reviewedRun();
+  await writeFile(join(repo, "a.txt"), "2");
+  // Each final save of a turn fails. The other state writes pass.
+  vi.mocked(writeState).mockImplementation((file, state) =>
+    state.lifecycle === "active"
+      ? Promise.reject(new Error("denied"))
+      : realState.writeState(file, state),
+  );
+  const resumed = async (reply) => {
+    // The first call after a lost save only marks the run interrupted.
+    await turn();
+    return turn(reply, ["--resume-interrupted"]);
+  };
+  await turn("no record");
+  expect((await resumed()).result.payload).toMatchObject({ error: "denied" });
+  vi.mocked(writeState).mockImplementation(realState.writeState);
+
+  expect((await resumed()).prompt).toContain(PRESENT);
+  expect((await turn()).prompt).toContain(PRESENT);
 });
 
 // Usefulness: ADR 0416: a cancel at the record save ends a dispatch as canceled, with no accept, record, or mark.

@@ -221,7 +221,7 @@ The baseline sits in `<tmpdir>/agent-loops/session-records/reviewed-<key>.json`,
 
 A turn with an empty list keeps the record. Each other turn removes the baseline before the CLI starts. A turn that records nothing removes it too. A canceled turn removes it and sets no baseline mark. A failed removal empties the file. An older transcript can still match, when the session last reviewed the same content.
 
-A turn with a null report writes a marker in the record, in the place of the baseline. Each later turn of that session that finds the marker, or the mark of that report, records no baseline. A failure, a cancel, or a kill keeps the marker. A completed turn with a report clears both. No marker remains when the record write and the state save both fail.
+A turn with a null report writes an open marker in the record, in the place of the baseline. The next completed turn with a report replaces it with an answered marker, and `reviewedMark` names that record. A turn that loads this mark is an ordinary turn. A turn with any other mark records no baseline, so a lost save repeats the present rule. A failure, a cancel, or a kill keeps the marker. A failed record write leaves no marker, so only the saved state of that turn then holds the fact.
 
 ### The present re-read rule
 
@@ -231,7 +231,7 @@ The present rule applies when the runtime has no list. It tells the reviewer to 
 - The mark does not match the record, because a later turn replaced it or another version advanced the session.
 - The previous reviewer turn failed, timed out, was canceled, or ended on a state that is not exact.
 - The previous reviewer turn detected a compaction or ran in a replaced conversation.
-- A reviewer turn returned no report. This case ends one turn after a later turn of that session completes with a report.
+- A reviewer turn returned no report. This case ends one turn after a later turn of that session completes with a report and saves its result.
 - A Git read failed, or the repository has no commit.
 - The list holds more than 100 files.
 - The record path is a symbolic link, or the record sits inside the work tree.

@@ -56,6 +56,7 @@ afterEach(async () => {
   vi.mocked(rm).mockImplementation(realFs.rm);
   vi.mocked(open).mockImplementation(realFs.open);
   if (recordsRoot === undefined) delete process.env.AGENT_LOOP_SESSION_RECORDS_ROOT;
+  else process.env.AGENT_LOOP_SESSION_RECORDS_ROOT = recordsRoot;
   // The record of one test must not reach the next one, which reuses the session id.
   await rm(reviewedRecordPath("fake", "sess-1"), { force: true, recursive: true });
   await Promise.all(dirs.splice(0).map((dir) => removePath(dir)));
@@ -545,10 +546,12 @@ test("a null report turn and the turn after it record no baseline", async () => 
   reviewer.next = () => "no record";
   expect((await reviewer.turn()).result.report).toBeNull();
   // The record holds the marker in the place of the baseline.
-  expect(await readFile(record(), "utf8")).not.toContain("a.txt");
+  const marker = async () => JSON.parse(await readFile(record(), "utf8"));
+  expect(await marker()).toEqual({ nullReport: true });
 
   expect(await listedAfter(reviewer)).toContain(PRESENT);
-  expect(held()).toBe(false);
+  // The turn after it answers the marker, and records no baseline.
+  expect(await marker()).toEqual({ answered: expect.any(String) });
   expect(await listedAfter(reviewer)).toContain(PRESENT);
   expect(await listedAfter(reviewer)).toContain(NONE);
 });

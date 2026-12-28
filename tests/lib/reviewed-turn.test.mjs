@@ -167,6 +167,7 @@ test.each([
   ["a failure", failedAfterCompare],
   ["a kill", kill],
   ["a cancel after the record step", canceledAfterRecordStep],
+  ["a report-only turn that nothing saved", (repo, role) => turnOf(repo, role)],
 ])("after an unsaved null report and %s, no turn lists from a baseline", async (_name, between) => {
   const { repo, unsaved } = await unsavedNullReport();
   await between(repo, structuredClone(unsaved));
@@ -202,6 +203,79 @@ test("a cancel after a null report of a replaced session keeps the mark of the n
   await turn.discard();
 
   expect(role.reviewedMark).toEqual({ sessionId: "s-new", nullReport: true });
+});
+
+// The state after a null report and a report-only turn, both saved, and the older state before them.
+async function answeredNullReport() {
+  const { repo, role, unsaved } = await unsavedNullReport();
+  await turnOf(repo, role);
+  return { repo, role, older: unsaved };
+}
+
+// Usefulness: requirement #2722 null report: the saved answer lets the next full review record a baseline and list again.
+test("after a null report and its answer, a full review records a baseline and the list comes back", async () => {
+  const { repo, role } = await answeredNullReport();
+  expect(await turnOf(repo, role)).toBeNull();
+  await writeFile(join(repo, "a.txt"), "3");
+
+  expect(await turnOf(repo, role)).toEqual({ changed: ["a.txt"], deleted: [] });
+});
+
+// Usefulness: requirement #2722 null report: an answered marker outlives an ordinary turn that does not complete.
+test.each([
+  ["no other turn", async () => {}],
+  ["a kill of the ordinary turn", kill],
+  ["a failure of the ordinary turn", failedAfterCompare],
+])("after a saved answer and %s, an older state records no baseline", async (_name, between) => {
+  const { repo, role, older } = await answeredNullReport();
+  await between(repo, structuredClone(role));
+
+  await expectNoBaselineThenList(repo, older);
+});
+
+// Usefulness: requirement #2722 null report: each answer is unique, so a state with an earlier answer does not match.
+test("a state with the answer of an earlier null report records no baseline", async () => {
+  const { repo, role } = await answeredNullReport();
+  const earlier = structuredClone(role);
+  await turnOf(repo, role, { report: null });
+  await turnOf(repo, structuredClone(role));
+
+  await expectNoBaselineThenList(repo, earlier);
+});
+
+// Usefulness: requirement #2722 null report: a null report puts the open marker in the place of an answered one.
+test("a null report over an answered marker records no baseline from that answer", async () => {
+  const { repo, role } = await answeredNullReport();
+  const answered = structuredClone(role);
+  await turnOf(repo, role, { report: null });
+
+  await expectNoBaselineThenList(repo, answered);
+});
+
+// Usefulness: requirement #2722 null report: a canceled turn that only the mark knows about still writes the marker.
+test("a cancel before the compare writes the marker that a record write missed", async () => {
+  const { repo, role } = await reviewed();
+  const older = structuredClone(role);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  denyWrite();
+  await turnOf(repo, role, { report: null });
+  vi.mocked(writeReviewedRecord).mockReset().mockImplementation(realRecords.writeReviewedRecord);
+
+  await canceledBeforeCompare(repo, role);
+
+  await expectNoBaselineThenList(repo, older);
+});
+
+// Usefulness: requirement #2722 null report: a failed answer write leaves the null-report mark in the state.
+test("a failed answer write keeps the mark of the null report", async () => {
+  const { repo, role } = await reviewed();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(writeReviewedRecord).mockRejectedValue(new Error("denied"));
+  await turnOf(repo, role, { report: null });
+  await turnOf(repo, role);
+  vi.mocked(writeReviewedRecord).mockReset().mockImplementation(realRecords.writeReviewedRecord);
+
+  await expectNoBaselineThenList(repo, role);
 });
 
 // Usefulness: database write discipline: a record that holds the marker takes no second write.
@@ -249,8 +323,10 @@ test("a null report of a replaced session marks both sessions", async () => {
   const { repo, role } = await reviewed();
   const unsaved = structuredClone(role);
   await turnOf(repo, role, { report: null, session: "s-new" });
-  // A report of a third turn that leaves the old session says nothing about it.
+  // A report of a third turn that leaves the old session says nothing about it, and writes nothing.
+  vi.mocked(writeReviewedRecord).mockClear();
   await turnOf(repo, structuredClone(unsaved), { session: "s-new" });
+  expect(vi.mocked(writeReviewedRecord)).not.toHaveBeenCalled();
 
   await expectNoBaselineThenList(repo, { kind: "fake", sessionId: "s-new" });
   await expectNoBaselineThenList(repo, unsaved);
