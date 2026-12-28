@@ -121,6 +121,7 @@ Andro Marces
 ## Links
 
 - [Issue #2723](https://github.com/andromarces/agent-loops/issues/2723)
+- [Pull request #2751](https://github.com/andromarces/agent-loops/pull/2751)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - [ADR 0237: Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md)
 - [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md)
