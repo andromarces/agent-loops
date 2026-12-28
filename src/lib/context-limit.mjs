@@ -57,18 +57,33 @@ export function turnContextLimit(limit) {
 }
 
 /**
- * Warns one time that the limit does not apply to the named roles, and records the warning for the
- * run. A run with no limit, or with no uncovered role, warns nothing.
+ * Warns that the limit does not apply to the named roles, and records the warning for the run. A
+ * run with no limit, or with no uncovered role, warns nothing.
  * @param {{ tokens: number | "off" } | null} limit
  * @param {[string, string | null | undefined][]} roles role name and CLI kind pairs
+ * @returns {boolean} true when it warned
  */
 export function warnUncoveredContextLimit(limit, roles) {
-  if (turnContextLimit(limit) === null) return;
+  if (turnContextLimit(limit) === null) return false;
   const uncovered = roles
     .filter(([, kind]) => kind && !COVERED_KINDS.has(normalizeAgent(kind)))
     .map(([name, kind]) => `${name} (${normalizeAgent(kind)})`);
-  if (uncovered.length === 0) return;
+  if (uncovered.length === 0) return false;
   const message = `The context limit of ${limit.tokens} tokens does not apply to: ${uncovered.join(", ")}. No compaction limit setting is known for that CLI.`;
   logWarn(message);
   recordRunWarning(message);
+  return true;
+}
+
+/**
+ * The warning of a `role` run: one time, at the first call with a role on an uncovered CLI. It sets
+ * `state.contextLimitWarned`, which the caller writes.
+ */
+export function warnRoleRunContextLimit(state, limit) {
+  if (state.contextLimitWarned) return;
+  const warned = warnUncoveredContextLimit(limit, [
+    ["worker", state.mode === "review-only" ? null : state.roles.worker?.kind],
+    ["reviewer", state.roles.reviewer?.kind],
+  ]);
+  if (warned) state.contextLimitWarned = true;
 }

@@ -22,7 +22,7 @@ const TEST_CMD_TEXT =
 const TEST_CMD_TIMEOUT_TEXT =
   "Bound on one --test-cmd run. Defaults to 600. The command's own process group (POSIX) or process tree (Windows) is killed at the bound, and the run reports timed out. A command that no kill ends settles 10 s later. An orphan that left the group, or whose parent exited on Windows, can survive (ADR 0017). Requires --test-cmd.";
 const CONTEXT_LIMIT_TEXT =
-  "Context limit of each role, set through the compaction setting of its CLI: 100000 or more, or off. Default: 200000. An operator CLAUDE_CODE_AUTO_COMPACT_WINDOW wins over the default, but not over this flag. OpenCode keeps a smaller model limit. Copilot CLI, Antigravity, and Muse Code are not covered, and the run warns once.";
+  "Context limit of each role, set through the compaction setting of its CLI: 100000 or more, or off, default 200000. An operator CLAUDE_CODE_AUTO_COMPACT_WINDOW wins over the default, but not over this flag. OpenCode keeps a smaller model limit and an operator limit.input. The limit has no effect when automatic compaction is off in the CLI. Copilot CLI, Antigravity, and Muse Code are not covered, and the run warns once.";
 const REVIEWER_SANDBOX_TEXT =
   'Sandbox of each Codex reviewer turn: read-only or workspace-write. With no flag the reviewer runs with no sandbox (sandbox_mode="danger-full-access"), so it can run the test suite and gh pr checks. Its shell commands can write anywhere the user can write and reach the network, and the mutation check is the only edit guard (ADR 0038). read-only is the earlier default. workspace-write keeps network access off for the shell commands that the sandbox runs. That limit covers shell commands only: model-side tools such as web_search and other channels outside the sandbox are not blocked. A user Codex execpolicy rule that allows bash -c, sh -c, or zsh -c is an exception (ADR 0019). Needs --reviewer codex. The orchestrator turns stay read-only, and the mutation check still halts the run on a change (ADR 0019, ADR 0038).';
 
@@ -616,7 +616,7 @@ Options:
   --report-format json ${wrapHelp("Default: json, which ends each child response with one tagged JSON record. The transcript stores the value, and --continue-from keeps it.")}
   --session-prompt-bytes <n>    ${wrapHelp("The bound is a positive integer that covers a worker or reviewer role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The transcript stores the value, and --continue-from keeps it.")}
   --context-limit-tokens <n|off>
-                                ${wrapHelp(`${CONTEXT_LIMIT_TEXT} --continue-from keeps the stored value, unless the flag is named.`)}
+                                ${wrapHelp(`${CONTEXT_LIMIT_TEXT} --continue-from keeps the stored value and its named mark, and a named flag replaces it.`)}
 
   A value flag also accepts the inline form --flag=value, for example
   --task=-x, which allows a value that starts with a dash. A boolean flag,

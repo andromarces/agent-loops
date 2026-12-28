@@ -13,7 +13,7 @@ import { checkpointReport } from "../lib/checkpoint.mjs";
 import {
   resolveContextLimit,
   turnContextLimit,
-  warnUncoveredContextLimit,
+  warnRoleRunContextLimit,
 } from "../lib/context-limit.mjs";
 import {
   adoptExistingLocalFiles,
@@ -438,19 +438,15 @@ async function dispatchLocked(
       };
     }
   }
-  // One warning at the start of the run. The orchestrator of a role run is the parent harness.
-  if (init) {
-    warnUncoveredContextLimit(contextLimit, [
-      ["worker", state.mode === "review-only" ? null : state.roles.worker?.kind],
-      ["reviewer", state.roles.reviewer?.kind],
-    ]);
-  }
   // Read after the init side effects, before the first child turn, and never change the setting.
   const sparseCheckout = init ? await readSparseCheckout(args.cwd) : null;
 
   // The turn history names a first turn of the role. A refunded first-turn refusal still records
   // its entry, so a later refusal charges a step.
   const firstRoleTurn = isFirstRoleTurn(state, roleName);
+
+  // The orchestrator of a role run is the parent harness, so only the two child roles count.
+  warnRoleRunContextLimit(state, contextLimit);
 
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;

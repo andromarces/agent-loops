@@ -389,10 +389,13 @@ On a worker or reviewer context-limit failure, the runtime clears that role sess
 - The default is 200,000. The value is `off` or an integer of 100,000 or more. Any other value is refused before any turn.
 - `off` passes no setting to any CLI.
 - Claude Code gets `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. An operator value of that variable wins over the default, and loses to a named flag. An older CLI ignores it.
-- Codex gets `-c model_auto_compact_token_limit=<n>`.
-- OpenCode gets `limit.input` for the model, so it compacts below the limit. A smaller model limit stays. A model with no known window keeps its config, and the run warns.
-- Copilot CLI, Antigravity, and Muse Code are not covered. A run that uses one warns once at start.
-- `--continue-from`, `batch resume`, and later `role` calls keep the stored value. A record from an earlier version takes the default.
+- Codex gets `-c model_auto_compact_token_limit=<n>`, which replaces the value of the Codex config.
+- OpenCode loads one runtime plugin that lowers the `limit.input` of a model to the limit. The plugin never raises a value, and a model with no known window keeps its state.
+- An operator `limit.input` in the OpenCode config stays, also against a named flag and for a config-only model. An operator model with `context` and `output` but no `input` is lowered.
+- An inline `OPENCODE_CONFIG_CONTENT` that does not parse as an object, or whose `plugins` is not a list, passes unchanged. That turn has no limit, and the run warns.
+- The limit has no effect when the operator turned automatic compaction off in the CLI. For OpenCode, that is `compaction.auto: false`. For Claude Code, that is `autoCompactEnabled: false`, `DISABLE_AUTO_COMPACT`, or `DISABLE_COMPACT`. No such switch is known for Codex.
+- Copilot CLI, Antigravity, and Muse Code are not covered. A headless run and a batch warn once at the start. A `role` run warns once, at the first call with a role on one of these CLIs.
+- `--continue-from`, `batch resume`, and later `role` calls keep the stored value and its named mark. A flag named on `--continue-from` replaces it. A record from an earlier version takes the default.
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 

@@ -199,8 +199,8 @@ setting reads as copy on.
 
 --context-limit-tokens <n|off> sets the context limit of every role of every loop: 100000 or more,
 or off. Each loop defaults to 200000. A named value reaches each loop, and batch resume keeps it.
-It works through the compaction setting of each CLI. Copilot CLI, Antigravity, and Muse Code are
-not covered, and the start warns once.
+It works through the compaction setting of each CLI, so it has no effect when that compaction is off.
+Copilot CLI, Antigravity, and Muse Code are not covered, and the start warns once.
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree.
 --trial-merge-all instead trial-merges every succeeded loop pull request head as one group in
@@ -734,7 +734,9 @@ export function storedBatchSettings(manifest) {
 // Absent means that the start named no flag. A damaged value stops the resume before any loop.
 function storedContextLimitTokens(value) {
   if (value === undefined) return null;
-  return value === "off" ? value : readContextLimit(String(value), usage);
+  return value === "off"
+    ? value
+    : readContextLimit(typeof value === "number" ? String(value) : JSON.stringify(value), usage);
 }
 
 /**

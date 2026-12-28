@@ -141,31 +141,94 @@ test("role init refuses a bad value, and a later call cannot change it", async (
   expect(worker.recorded).toHaveLength(2);
 });
 
-// Usefulness: verifies role init warns once for a role on copilot or agy, and a later dispatch does
-// not repeat the warning.
-test("role init warns once for a role that takes no limit", async () => {
-  const repo = await newCleanRunRepo(gitDouble);
-  const { worker } = setup();
-  const reviewer = recordingAdapter([]);
-  const deps = { agents: { claude: worker, agy: reviewer }, stdin: stdinPrompt };
+/** The context limit warnings that one command prints. */
+async function warningsOf(command) {
   const lines = [];
   const spy = vi.spyOn(console, "error").mockImplementation((line) => {
     lines.push(String(line));
   });
   try {
-    await executeRoleCommand(
-      call(
-        repo,
-        INIT.map((value) => (value === "codex" ? "agy" : value)),
-      ),
-      deps,
-    );
-    await executeRoleCommand(call(repo, [], "reviewer"), deps);
+    const result = await command();
+    expect(result.payload.error ?? result.exitCode).toBe(0);
   } finally {
     spy.mockRestore();
   }
+  return lines.filter((line) => line.includes("context limit"));
+}
 
-  const warned = lines.filter((line) => line.includes("context limit"));
-  expect(warned).toHaveLength(1);
-  expect(warned[0]).toContain("reviewer (agy)");
+/** A run whose CLIs include two that take no limit, with one dispatch and one switch helper. */
+async function warningRun() {
+  const repo = await newCleanRunRepo(gitDouble);
+  const adapter = recordingAdapter([]);
+  const agents = { claude: adapter, codex: adapter, agy: adapter, copilot: adapter };
+  const deps = { agents, stdin: stdinPrompt };
+  return {
+    repo,
+    dispatched: (flags, role) =>
+      warningsOf(() => executeRoleCommand(call(repo, flags, role), deps)),
+    switched: () =>
+      warningsOf(() =>
+        executeRoleCommand(
+          withRepo(
+            [
+              "set-model",
+              "--cwd",
+              "<repo>",
+              "--parent-session",
+              "parent-sess-1",
+              "--worker",
+              "copilot",
+              "--worker-model",
+              "gpt-5",
+              "--user-approved",
+            ],
+            repo,
+          ),
+          { agents },
+        ),
+      ),
+  };
+}
+
+const AGY_INIT = INIT.map((value) => (value === "codex" ? "agy" : value));
+
+// Usefulness: verifies a run that warned at init does not warn again when another role moves to a
+// CLI with no limit setting, or on a later turn.
+test("a role run that warned at init does not warn on a switch", async () => {
+  const run = await warningRun();
+
+  expect(await run.dispatched(AGY_INIT)).toEqual([expect.stringContaining("reviewer (agy)")]);
+  expect(await run.switched()).toEqual([]);
+  expect(await run.dispatched([])).toEqual([]);
+});
+
+// Usefulness: verifies a run that starts on covered CLIs warns once, at the switch.
+test("a role run warns at the first switch to an uncovered CLI", async () => {
+  const run = await warningRun();
+
+  expect(await run.dispatched(INIT)).toEqual([]);
+  expect(await run.switched()).toEqual([expect.stringContaining("worker (copilot)")]);
+  expect(await run.dispatched([])).toEqual([]);
+});
+
+// Usefulness: verifies a state that main wrote warns on its next turn and not on the turn after it.
+test("a role run from an earlier version warns on its next turn only", async () => {
+  const run = await warningRun();
+  await run.dispatched(AGY_INIT);
+  const state = await readRepoState(run.repo);
+  delete state.contextLimit;
+  delete state.contextLimitWarned;
+  await writeState(statePaths({ cwd: run.repo }).stateFile, state);
+
+  expect(await run.dispatched([])).toEqual([expect.stringContaining("reviewer (agy)")]);
+  expect(await run.dispatched([])).toEqual([]);
+});
+
+// Usefulness: verifies an off run warns at no init, turn, or switch.
+test("an off role run never warns", async () => {
+  const run = await warningRun();
+
+  expect(await run.dispatched([...AGY_INIT, FLAG, "off"])).toEqual([]);
+  expect(await run.switched()).toEqual([]);
+  expect(await run.dispatched([])).toEqual([]);
 });

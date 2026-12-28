@@ -41,7 +41,7 @@ import {
 } from "./args.mjs";
 import { isolateCliRefusal } from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
-import { warnUncoveredContextLimit } from "../lib/context-limit.mjs";
+import { warnRoleRunContextLimit } from "../lib/context-limit.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
 import { RoleError, printEnvelope, errorResult, writeAllSync } from "./envelope.mjs";
@@ -605,13 +605,13 @@ async function setModel(args, { agents = {} } = {}) {
       role.kind = nextKind;
       role.model = model;
       role.effort = nextEffort;
+      warnRoleRunContextLimit(state, contextLimit);
       await writeState(paths.stateFile, state);
       logInfo(
         cliChanged
           ? `${roleName} CLI replaced (${previousKind} -> ${nextKind}) (${state.stepsUsed} steps used)`
           : `${roleName} model replaced (${state.stepsUsed} steps used)`,
       );
-      warnUncoveredContextLimit(contextLimit, [[roleName, nextKind]]);
       return {
         exitCode: 0,
         payload: {

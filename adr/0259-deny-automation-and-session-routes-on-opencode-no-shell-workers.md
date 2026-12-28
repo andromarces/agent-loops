@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: the statement that a worker turn without a policy flag carries no runtime entry, in Context and decision 5, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). In force: decisions 1 to 4, and the rest of decision 5.
 
 Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) for decision 2's worker-turn permission list.
 

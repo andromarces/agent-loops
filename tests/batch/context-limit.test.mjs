@@ -12,6 +12,7 @@ import {
   fakeGitDeps,
   noNotify,
   valueAfter,
+  waitForLaunch,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
 
@@ -102,30 +103,88 @@ test("a loop receives the flag only when the batch names it", () => {
   }
 });
 
-// Usefulness: verifies the manifest keeps a named value and a resume rebuilds it, and a manifest
-// that main wrote, with no field, reads as not named.
-test("a resume keeps the stored limit", async () => {
-  const named = await run({ contextLimitTokens: 150_000 });
+const WITH_FALLBACK = {
+  maxSteps: 9,
+  fallbackWorkerModel: "backup",
+  roles: {
+    orchestrator: { kind: "claude", model: null, effort: null },
+    worker: { kind: "claude", model: "primary", effort: null },
+    reviewer: { kind: "codex", model: null, effort: null },
+  },
+};
 
-  expect(named.manifest.settings.contextLimitTokens).toBe(150_000);
-  expect(valueAfter(named.calls[0].args, FLAG)).toBe("150000");
-  expect(storedBatchSettings(named.manifest).contextLimitTokens).toBe(150_000);
-  const legacy = { settings: { ...named.manifest.settings } };
-  delete legacy.settings.contextLimitTokens;
-  expect(storedBatchSettings(legacy).contextLimitTokens).toBeNull();
-
-  const child = childDouble();
-  await resumeBatch({
-    runsRoot: named.runsRoot,
-    id: named.prepared.id,
+/** Starts one batch and cancels it in the first child turn, which leaves the loop unfinished. */
+async function interrupted(overrides) {
+  const prepared = await waitPrepared([1], { ...WITH_FALLBACK, ...overrides });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  const running = runBatch({
+    prepared,
+    runsRoot,
     gh: fakeGh(),
-    deps: { ...deps(child), installSignal: false },
+    deps: { ...deps(child), installSignal: false, signal: controller.signal },
   });
-  for (const call of child.calls) expect(valueAfter(call.args, FLAG)).toBe("150000");
+  await waitForLaunch(child);
+  controller.abort();
+  await running;
+  return { prepared, runsRoot, manifest: await readManifest(runsRoot, prepared.id) };
+}
 
-  const unnamed = await run({ contextLimitTokens: null });
-  expect(unnamed.manifest.settings).not.toHaveProperty("contextLimitTokens");
-  expect(unnamed.calls[0].args).not.toContain(FLAG);
+/** The arguments of each loop that a resume launches: one refused turn, then the fallback model. */
+async function resumedArguments({ prepared, runsRoot }) {
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 1,
+    workerRefusalModel: "primary",
+    abort: "worker model refused",
+  });
+  const finished = childDouble();
+  let spawned = 0;
+  const spawn = (options) => [refused, finished][Math.min(spawned++, 1)].spawn(options);
+  await resumeBatch({
+    runsRoot,
+    id: prepared.id,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+  });
+  return [...refused.calls, ...finished.calls].map((call) => call.args);
+}
+
+// Usefulness: verifies a resume rebuilds a named value and passes it to each loop that it launches,
+// on the fallback worker model too.
+test("a resume passes the stored limit to each loop that it launches", async () => {
+  const batch = await interrupted({ contextLimitTokens: 150_000 });
+  expect(batch.manifest.settings.contextLimitTokens).toBe(150_000);
+
+  const calls = await resumedArguments(batch);
+  expect(calls.map((args) => valueAfter(args, "--worker-model"))).toEqual(["primary", "backup"]);
+  expect(calls.map((args) => valueAfter(args, FLAG))).toEqual(["150000", "150000"]);
+});
+
+// Usefulness: verifies a resume of a batch that named no flag, as a manifest of main also reads,
+// passes no flag, which would override the operator variable.
+test("a resume of a batch with no named flag passes no flag", async () => {
+  const batch = await interrupted({ contextLimitTokens: null });
+  expect(batch.manifest.settings).not.toHaveProperty("contextLimitTokens");
+  expect(storedBatchSettings(batch.manifest).contextLimitTokens).toBeNull();
+
+  const calls = await resumedArguments(batch);
+  expect(calls.map((args) => valueAfter(args, "--worker-model"))).toEqual(["primary", "backup"]);
+  expect(calls.map((args) => args.includes(FLAG))).toEqual([false, false]);
+});
+
+// Usefulness: verifies a stored value of another type or out of range stops a resume, with no
+// coercion of a string.
+test("a stored limit must be a number in range or off", () => {
+  const stored = (contextLimitTokens) =>
+    storedBatchSettings({ settings: { contextLimitTokens } }).contextLimitTokens;
+
+  for (const value of ["150000", [150_000], null, 99_999, 150_000.5]) {
+    expect(() => stored(value), JSON.stringify(value)).toThrow(FLAG);
+  }
+  expect(stored("off")).toBe("off");
+  expect(stored(100_000)).toBe(100_000);
 });
 
 // Usefulness: verifies batch start warns once and names a role that reaches copilot or agy only

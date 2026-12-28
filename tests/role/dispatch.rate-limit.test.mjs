@@ -40,8 +40,6 @@ test("role dispatch ends a long OpenCode rate limit with quota fields and exit 1
       error: { type: "provider.rate-limit", status: 429, retryAfterMs: 55525000 },
     });
     const bin = await writeFakeOpenCode(dir, [
-      // The model list run of the context limit ends at once (ADR 0414).
-      'if (process.argv.includes("models")) process.exit(0);',
       `process.stdout.write(${JSON.stringify(retryEvent)});`,
       "setTimeout(() => process.stdout.write(String.fromCharCode(10)), 20);",
       "setTimeout(() => {}, 30000);",
