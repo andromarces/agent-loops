@@ -1,9 +1,15 @@
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { statePaths, writeState } from "../../src/lib/runstate.mjs";
-import { removeReviewedRecord, writeReviewedRecord } from "../../src/lib/session-record.mjs";
+import { main as runRoleMain } from "../../src/role/index.mjs";
+import {
+  removeReviewedRecord,
+  reviewedRecordPath,
+  writeReviewedRecord,
+} from "../../src/lib/session-record.mjs";
 import {
   cleanup,
   INIT_OVERRIDES,
@@ -11,6 +17,7 @@ import {
   readRepoState,
   recordingAdapter,
   reviewerTurn,
+  spyStdoutWrite,
 } from "./helpers.mjs";
 import { createBarrierTest } from "../barrier-helpers.mjs";
 
@@ -27,6 +34,7 @@ vi.mock("../../src/lib/session-record.mjs", async (importOriginal) => {
   };
 });
 
+const realRecords = await vi.importActual("../../src/lib/session-record.mjs");
 const test = createBarrierTest();
 
 afterEach(cleanup);
@@ -62,7 +70,7 @@ async function reviewedRun() {
     };
   };
   await turn(ACCEPT, INIT_OVERRIDES);
-  return { repo, turn };
+  return { repo, turn, agents };
 }
 
 // Usefulness: acceptance #2722: the list survives a separate role dispatch process, and an unchanged one adds no write.
@@ -119,4 +127,33 @@ test("the turn after a null report records nothing across dispatches", async () 
   expect(next.prompt).toContain(PRESENT);
   expect(next.recordWrites).toBe(1);
   expect((await turn()).prompt).toContain(NONE);
+});
+
+// Usefulness: ADR 0416: a cancel at the record save ends a dispatch as canceled, with no accept, record, or mark.
+test("a cancel at the record save cancels a reviewer dispatch", async () => {
+  const { repo, agents } = await reviewedRun();
+  await writeFile(join(repo, "a.txt"), "2");
+  const promptFile = join(repo, ".git", "prompt.txt");
+  await writeFile(promptFile, "review");
+  vi.mocked(writeReviewedRecord).mockImplementationOnce(async (...args) => {
+    await realRecords.writeReviewedRecord(...args);
+    process.emit("SIGINT");
+  });
+  const stdout = spyStdoutWrite();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const exitCode = process.exitCode;
+
+  await runRoleMain(
+    ["dispatch", "--role", "reviewer", "--cwd", repo, "--prompt-file", promptFile],
+    { agents },
+  );
+
+  const envelope = JSON.parse(stdout.mock.calls.at(-1)[0]);
+  expect(process.exitCode).toBe(130);
+  process.exitCode = exitCode;
+  vi.restoreAllMocks();
+  expect(envelope).toMatchObject({ status: "error", error: "reviewer was canceled." });
+  expect(JSON.stringify(envelope)).not.toContain("accept");
+  expect(existsSync(reviewedRecordPath("fake2", "sess-r"))).toBe(false);
+  expect((await readRepoState(repo)).roles.reviewer.reviewedMark).toBeUndefined();
 });

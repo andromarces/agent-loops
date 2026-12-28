@@ -1,14 +1,21 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { main } from "../src/cli.mjs";
+import { reviewedRecordPath, writeReviewedRecord } from "../src/lib/session-record.mjs";
 import { createBarrierTest } from "./barrier-helpers.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import { createTempRepo } from "./git-helpers.mjs";
 
+vi.mock("../src/lib/session-record.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, writeReviewedRecord: vi.fn(real.writeReviewedRecord) };
+});
+
+const realRecords = await vi.importActual("../src/lib/session-record.mjs");
 const test = createBarrierTest();
 const dirs = [];
 const exitCode = process.exitCode;
@@ -49,7 +56,7 @@ async function chain() {
   // Whether the transcript of the link existed during its reviewer turn.
   const written = [];
   // Each link runs one reviewer turn, then finishes. A null name runs with no transcript.
-  const link = async (name, from) => {
+  const link = async (name, from, exit = 0) => {
     const replies = [REVIEW, FINISH];
     const adapter = (reply) => ({
       async run(state, prompt) {
@@ -85,7 +92,7 @@ async function chain() {
         }),
       },
     );
-    expect(process.exitCode).toBe(0);
+    expect(process.exitCode).toBe(exit);
     return transcript;
   };
   return { repo, link, prompts, written };
@@ -118,4 +125,21 @@ test("a continuation from before a run with no transcript gets no list", async (
 
   expect(prompts.at(-1)).toContain(PRESENT);
   expect(written).not.toContain(true);
+});
+
+// Usefulness: ADR 0416: a cancel at the record save of a continuation exits 130 and keeps no mark.
+test("a cancel at the record save of a continuation exits 130 with no record and no mark", async () => {
+  const { repo, link } = await chain();
+  const first = await link("first");
+  await writeFile(join(repo, "a.txt"), "2");
+  vi.mocked(writeReviewedRecord).mockImplementationOnce(async (...args) => {
+    await realRecords.writeReviewedRecord(...args);
+    process.emit("SIGINT");
+  });
+
+  const second = await link("second", first, 130);
+
+  const transcript = JSON.parse(await readFile(second, "utf8"));
+  expect(transcript.roles.reviewer.reviewedMark).toBeUndefined();
+  expect(existsSync(reviewedRecordPath("agy", "session"))).toBe(false);
 });

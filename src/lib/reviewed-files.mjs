@@ -11,6 +11,7 @@ import { isFullSha } from "./git-sha.mjs";
 import { isJsonObject } from "./json.mjs";
 import { logWarn } from "./log.mjs";
 import { redactAndClean } from "./redact.mjs";
+import { canceledError } from "./sigint.mjs";
 import { sha256File, workTreeRoot } from "./snapshot.mjs";
 
 const MAX_CHANGED_FILES = 100;
@@ -185,37 +186,44 @@ async function changesSince(baseline, current, snap, git) {
 const warn = (what, err) => logWarn(`reviewer: ${what}: ${redactAndClean(readableErrorText(err))}`);
 
 /**
- * Reads the state that a reviewer turn reviews, and compares it with `baseline`. `current` is null
- * when the state is not exact or a read fails. `changes` is null when no list exists, so the present
- * re-read rule applies. A canceled read throws. `read` is the `gitRead`-shaped function to call.
- * `root` is the work tree root of `cwd`, where the caller read it.
- * @param {{ cwd: string, root?: string, snap: object, baseline?: unknown, session: { kind: string, sessionId: string | null }, signal?: AbortSignal, read?: typeof gitRead }} input
+ * Reads the state that a reviewer turn reviews, and compares it with the baseline that `readBaseline`
+ * returns for the work tree root. `current` is null when the state is not exact or a read fails.
+ * `changes` is null when no list exists, so the present re-read rule applies. A canceled read throws,
+ * and no Git process starts after a cancel. `read` is the `gitRead`-shaped function to call.
+ * @param {{ cwd: string, snap: object, readBaseline?: (root: string) => unknown, session: { kind: string, sessionId: string | null }, signal?: AbortSignal, read?: typeof gitRead }} input
  * @returns {Promise<{ current: { root: string, head: string, files: Array<[string, string | null, string | null, string | null]> } | null, changes: { changed: string[], deleted: string[] } | null }>}
  */
 export async function compareReviewedState({
   cwd,
   snap,
-  baseline,
-  root: knownRoot,
+  readBaseline = () => undefined,
   session,
   signal,
   read = gitRead,
 }) {
   let root;
-  const git = async (args, options) =>
-    (await read(root, args, { ...options, signal, allowExit: [0] })).stdout;
+  // The process library starts Git also for an aborted signal, so each start follows this check.
+  const refuseAfterCancel = () => {
+    if (signal?.aborted) throw canceledError("reviewer was canceled.");
+  };
+  const git = async (args, options) => {
+    refuseAfterCancel();
+    return (await read(root, args, { ...options, signal, allowExit: [0] })).stdout;
+  };
   let current = null;
   let changes = null;
   try {
     const exact = snap.workTree.every((e) => e.hash !== null || e.status.includes("D"));
     if (exact && isFullSha(snap.head)) {
-      root = knownRoot ?? (await workTreeRoot(cwd, { signal }));
+      refuseAfterCancel();
+      root = await workTreeRoot(cwd, { signal });
       current = { root, head: snap.head, files: await dirtyFiles(root, snap, git) };
     }
   } catch (err) {
     if (readProp(err, "isCanceled")) throw err;
     warn("the reviewed state is not recorded", err);
   }
+  const baseline = current === null ? undefined : await readBaseline(current.root);
   const usable =
     current !== null &&
     isBaseline(baseline, current.head.length) &&

@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { runChild } from "../src/child-turn.mjs";
+import { removeReviewerScratch } from "../src/lib/reviewer-scratch.mjs";
 import {
   removeReviewedRecord,
   reviewedRecordPath,
@@ -23,6 +24,11 @@ import {
 import { createBarrierTest } from "./barrier-helpers.mjs";
 import { removePath, symlinkOrSkip } from "./fs-helpers.mjs";
 import { createTempRepo } from "./git-helpers.mjs";
+
+vi.mock("../src/lib/reviewer-scratch.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, removeReviewerScratch: vi.fn(real.removeReviewerScratch) };
+});
 
 vi.mock("../src/lib/session-record.mjs", async (importOriginal) => {
   const real = await importOriginal();
@@ -40,6 +46,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const realFs = await vi.importActual("node:fs/promises");
+const realRecords = await vi.importActual("../src/lib/session-record.mjs");
 const test = createBarrierTest();
 const dirs = [];
 const recordsRoot = process.env.AGENT_LOOP_SESSION_RECORDS_ROOT;
@@ -449,6 +456,51 @@ test("a turn that was killed after a stage does not state that no file changed",
 
   expect(later).toContain(PRESENT);
   expect(reviewer.prompts.at(-1)).toContain('- "a.txt"');
+});
+
+// Usefulness: ADR 0416: a cancel during the last record step ends the turn as canceled, with no record and no mark.
+test.each([
+  ["the record save", writeReviewedRecord, ACCEPT, "2"],
+  ["the record removal of a null report", removeReviewedRecord, "no record", "1"],
+])("a cancel during %s cancels the turn", async (_name, call, reply, text) => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  await write(repo, "a.txt", text);
+  const controller = new AbortController();
+  const real = call === writeReviewedRecord ? "writeReviewedRecord" : "removeReviewedRecord";
+  vi.mocked(call).mockImplementationOnce(async (...args) => {
+    const result = await realRecords[real](...args);
+    controller.abort();
+    return result;
+  });
+  reviewer.next = () => reply;
+
+  await expect(reviewer.turn({ signal: controller.signal })).rejects.toMatchObject({
+    isCanceled: true,
+    message: "reviewer was canceled.",
+  });
+
+  expect(held()).toBe(false);
+  expect(reviewer.role.reviewedMark).toBeUndefined();
+});
+
+// Usefulness: requirement #2722 incomplete review: a canceled report-only turn leaves the null-report mark in place.
+test("a canceled report-only turn keeps the mark of the null report", async () => {
+  const repo = await committedRepo();
+  const reviewer = reviewerOn(repo);
+  await reviewer.turn();
+  reviewer.next = () => "no record";
+  await reviewer.turn();
+  const controller = new AbortController();
+  // The scratch removal runs after the adapter returned and before the record step.
+  vi.mocked(removeReviewerScratch).mockImplementationOnce(async () => controller.abort());
+
+  await expect(reviewer.turn({ signal: controller.signal })).rejects.toMatchObject({
+    isCanceled: true,
+  });
+
+  expect(reviewer.role.reviewedMark).toEqual({ sessionId: "sess-1", nullReport: true });
 });
 
 // Usefulness: requirement #2722 other versions: a turn that raised the prompt bytes without the record gives no list.

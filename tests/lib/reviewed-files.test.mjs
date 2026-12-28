@@ -41,7 +41,13 @@ async function commitAll(repo) {
 
 async function compare(repo, baseline, options = {}) {
   const snap = await snapshot(repo);
-  return compareReviewedState({ cwd: repo, snap, baseline, session, ...options });
+  return compareReviewedState({
+    cwd: repo,
+    snap,
+    readBaseline: () => baseline,
+    session,
+    ...options,
+  });
 }
 
 // The baseline that a completed review of the current state records.
@@ -347,7 +353,8 @@ test("gives no list for an absent, malformed, or foreign baseline", async () => 
   ];
 
   for (const variant of variants) {
-    const result = await compareReviewedState({ cwd: repo, snap, baseline: variant, session });
+    const readBaseline = () => variant;
+    const result = await compareReviewedState({ cwd: repo, snap, readBaseline, session });
     expect(result.changes, JSON.stringify(variant)).toBeNull();
     expect(result.current).not.toBeNull();
   }
@@ -386,10 +393,11 @@ test("gives no list outside a repository or for a state that is not exact", asyn
   const plain = await mkdtemp(join(tmpdir(), "not-a-repo-"));
   dirs.push(plain);
   const snap = await snapshot(repo);
-  const outside = await compareReviewedState({ cwd: plain, snap, baseline, session });
+  const readBaseline = () => baseline;
+  const outside = await compareReviewedState({ cwd: plain, snap, readBaseline, session });
   expect(outside).toEqual({ current: null, changes: null });
   const unborn = { ...snap, head: "unborn" };
-  expect(await compareReviewedState({ cwd: repo, snap: unborn, baseline, session })).toEqual({
+  expect(await compareReviewedState({ cwd: repo, snap: unborn, readBaseline, session })).toEqual({
     current: null,
     changes: null,
   });

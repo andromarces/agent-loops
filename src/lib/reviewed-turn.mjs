@@ -15,7 +15,6 @@ import {
   removeReviewedRecord,
   writeReviewedRecord,
 } from "./session-record.mjs";
-import { workTreeRoot } from "./snapshot.mjs";
 
 function parsed(text) {
   try {
@@ -39,12 +38,10 @@ const markedRoot = async (cwd) =>
 
 /**
  * Tracks one reviewer turn of `role` in `cwd`. Call it before the turn sends a prompt. `compare`
- * runs before the CLI starts, `complete` runs after an ok turn, and `discard` after any other end.
- *
- * `role.reviewedMark` is `{ sessionId, digest, promptBytes }`, or
+ * runs before the CLI starts, `complete` before the last cancel check of an ok turn, and `discard`
+ * after any other end. `role.reviewedMark` is `{ sessionId, digest, promptBytes }`, or
  * `{ sessionId, nullReport: true }` after a turn with a null report. A record counts only with its
- * digest and while `promptBytes` equals the prompt byte sum of the role. A reviewer turn of any
- * version raises that sum.
+ * digest and while `promptBytes` equals the prompt byte sum of the role, which each reviewer turn raises.
  * @param {object} role role state that this turn updates
  * @param {string} cwd
  */
@@ -55,50 +52,48 @@ export function createReviewedTurn(role, cwd) {
   let current = null;
   // True after a compare that lists no file, so the record stays as it is.
   let kept = false;
-  let removed = false;
-  let rootRead;
-  // The work tree that a record must stay outside of. One root read serves the guard and the
-  // compare. The compared state holds the root after that. A failed read leaves the `.git` entries.
-  const topLevel = () => (rootRead ??= workTreeRoot(cwd).catch(() => null));
-  const root = async () => current?.root ?? (await topLevel()) ?? (await markedRoot(cwd));
+  // The session ids whose record a failed turn still has to remove.
+  const held = new Set(startId ? [startId] : []);
+  // The work tree that a record must stay outside of. The guard starts no Git process: it takes the
+  // root of the compare, else the `.git` entries. A cleanup after a cancel stays local.
+  const root = async () => current?.root ?? (await markedRoot(cwd));
 
-  // Only the session that the turn started with can hold a record.
-  const discard = async () => {
-    if (!startId || removed) return;
-    removed = true;
-    try {
-      const failure = await removeReviewedRecord(await root(), kind, startId);
-      if (failure) warn("delete", failure);
-    } catch (err) {
-      warn("delete", err);
+  const remove = async () => {
+    for (const id of held) {
+      held.delete(id);
+      try {
+        const failure = await removeReviewedRecord(await root(), kind, id);
+        if (failure) warn("delete", failure);
+      } catch (err) {
+        warn("delete", err);
+      }
     }
   };
 
   return {
-    discard,
+    /** Removes the record. A cancel can follow `complete`, so a mark that it set goes too. */
+    async discard() {
+      if (role.reviewedMark !== mark) delete role.reviewedMark;
+      await remove();
+    },
 
     /**
      * Returns the files that changed since the record, or null when the present rule applies. It
      * removes the record unless the list is empty, so a killed turn on a change leaves none.
      */
     async compare({ snap, signal }) {
-      let baseline;
-      if (mark?.sessionId === startId && mark?.promptBytes === startBytes) {
-        const text = startId ? await readReviewedRecord(await root(), kind, startId) : null;
-        if (text !== null && sha256(text) === mark.digest) baseline = parsed(text);
-      }
+      const readBaseline = async (tree) => {
+        if (!startId || mark?.sessionId !== startId || mark.promptBytes !== startBytes) {
+          return undefined;
+        }
+        const text = await readReviewedRecord(tree, kind, startId);
+        return text !== null && sha256(text) === mark.digest ? parsed(text) : undefined;
+      };
       const session = { kind, sessionId: startId };
-      const result = await compareReviewedState({
-        cwd,
-        snap,
-        baseline,
-        root: (await rootRead) ?? undefined,
-        session,
-        signal,
-      });
+      const result = await compareReviewedState({ cwd, snap, readBaseline, session, signal });
       current = result.current;
       kept = result.changes?.changed.length === 0 && result.changes.deleted.length === 0;
-      if (!kept) await discard();
+      if (!kept) await remove();
       return result.changes;
     },
 
@@ -111,7 +106,7 @@ export function createReviewedTurn(role, cwd) {
       const reviewed = !reportOnly && report !== null && !compacted && !replaced && Boolean(id);
       delete role.reviewedMark;
       if (!reviewed || current === null) {
-        await discard();
+        await remove();
         if (report === null && id) role.reviewedMark = { sessionId: id, nullReport: true };
         return;
       }
@@ -124,6 +119,7 @@ export function createReviewedTurn(role, cwd) {
           warn("write", err);
           return;
         }
+        held.add(id);
         digest = sha256(text);
       }
       role.reviewedMark = { sessionId: id, digest, promptBytes: role.sessionPromptBytes };

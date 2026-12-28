@@ -1058,6 +1058,17 @@ export async function runChild(options) {
       evidence.advisory,
     ]);
     const { inheritedTmpdirEntries, packageStoreEntries } = advisory;
+    const parsed =
+      typeof response === "string" ? parseReportRecord(response, { reviewer: isReviewer }) : null;
+    // The record step runs before the cancel check below, so a cancel during it ends the turn. A
+    // turn that is already canceled records nothing (ADR 0416).
+    if (parsed && !signal?.aborted) {
+      await reviewedTurn?.complete({
+        report: parsed.report,
+        compacted: sessionCompacted,
+        replaced: replacementSeen > 0,
+      });
+    }
     // A cancel can also land after the adapter returned, in the post-turn snapshot. Every result of
     // this function passes here, so no caller records a canceled turn as ok.
     throwIfCanceled(signal, roleName);
@@ -1077,7 +1088,6 @@ export async function runChild(options) {
     }
     let report;
     // The reviewer verdict is stored beside the report, so a reader takes the validated value.
-    const parsed = parseReportRecord(response, { reviewer: isReviewer });
     report = parsed.report;
     const verdict = isReviewer ? parsed.verdict : null;
     const reportMissingLabels = parsed.missingLabels;
@@ -1132,11 +1142,6 @@ export async function runChild(options) {
     } else {
       role.conversationReplaced = true;
     }
-    await reviewedTurn?.complete({
-      report,
-      compacted: sessionCompacted,
-      replaced: replacementSeen > 0,
-    });
     return {
       role: roleName,
       status: "ok",
