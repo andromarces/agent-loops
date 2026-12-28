@@ -426,10 +426,10 @@ async function hasLiveWriter(file) {
 }
 
 /**
- * Removes the temp files with a token that a dead process left beside `lockFile`, and at depth 0 the
- * orphaned stale-removal claims. An acquisition calls it for the lock that it took. `remove-state`
- * also calls it for the claim names that its sweep finds. The caller need not hold the lock. A
- * failed directory listing leaves every file.
+ * Best-effort cleanup beside `lockFile`: orphaned temp files, and at depth 0 orphaned stale-removal
+ * claims. An acquisition calls it for the lock that it took. `remove-state` also calls it for the
+ * claim names that its sweep finds. The caller need not hold the lock. A temp file is checked by
+ * pid alone.
  */
 export async function pruneLockDirectory(lockFile, label = "State", depth = 0) {
   let entries;
@@ -447,10 +447,8 @@ export async function pruneLockDirectory(lockFile, label = "State", depth = 0) {
 // Matches the name of a claim file beside the lock.
 const CLAIM_SUFFIX = /^\.reap\.[0-9a-f]{64}$/;
 
-// Removes the orphaned claims beside `lockFile`. A claim is orphaned when its owner reads as dead,
-// or when it is unparseable and `ownerless`. Each removal is the claimed removal of a takeover, so
-// one process acts on each claim, with or without the lock. A claim that is live,
-// busy, or unreadable is kept. A failure leaves the claim for a later scan and never fails the
+// Tries to remove the orphaned claims beside `lockFile` through the claimed removal of a takeover.
+// The owner rules of ADR 0020 and its amendments decide which claims go. A failure never fails the
 // caller.
 async function pruneOrphanClaims(lockFile, label, entries) {
   try {
@@ -527,9 +525,8 @@ async function createLock(lockFile, command) {
 // is removed: its path belongs to one process, so once that process is dead no
 // other process can write it. A marker without a token (the `<pid>.<n>.tmp` name
 // of an older version) is shared by every process that reuses the pid, so a pid
-// query cannot prove it orphaned and it is never removed here. A live contender's
-// temp is never touched. Failures are ignored because cleanup is best-effort and
-// must not fail the caller.
+// query cannot prove it orphaned and it is never removed here. Failures are ignored
+// because cleanup is best-effort and must not fail the caller.
 async function pruneStaleLockTemps(lockFile, entries) {
   try {
     const dir = dirname(lockFile);

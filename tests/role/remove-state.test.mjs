@@ -308,8 +308,8 @@ async function writeThreeRuns(cwd) {
   return { paths, entries };
 }
 
-// Usefulness: each run of one --cwd can have another parent session. The removal must clean the
-// owned entry of each archived parent, not only of the current run.
+// Usefulness: each run of one --cwd can have another parent session, so the removal covers the
+// archived parents too.
 test("the owned entries of archived parent sessions are removed", async () => {
   const cwd = await newRunsRoot();
   const { paths } = await writeThreeRuns(cwd);
@@ -321,7 +321,7 @@ test("the owned entries of archived parent sessions are removed", async () => {
 });
 
 // Usefulness: an archived parent must pass the same entry checks as the current one. Otherwise the
-// cleanup takes an entry of another run, or reads a parent from a file that is not a state file.
+// cleanup can take an entry of another run, or read a parent from a file that is not a state file.
 test("an archived parent session keeps the entries that the removed run does not own", async () => {
   const cwd = await newRunsRoot();
   const { paths, entries } = await writeThreeRuns(cwd);
@@ -413,8 +413,7 @@ test("a failed removal of one archived entry is retried from the kept archives",
   expect(await exists(tombstone)).toBe(false);
 });
 
-// Usefulness: each parent can leave a pending empty directory, so the marker must keep all of them
-// and not only the last one.
+// Usefulness: each parent can leave a pending empty directory, so the marker holds a list.
 test("pending session directory removals of several parents are retried", async () => {
   const cwd = await newRunsRoot();
   const { paths } = await writeThreeRuns(cwd);
@@ -431,8 +430,8 @@ test("pending session directory removals of several parents are retried", async 
   expect(await readdir(join(paths.root, "session-runs"))).toEqual([]);
 });
 
-// Usefulness: a tombstone of an earlier version can hold a one-session marker. It must finish its
-// directory removal and refuse a state that names another session.
+// Usefulness: a tombstone of an earlier version can hold a one-session marker. The
+// retry must read it and refuse a state that names another session.
 test("a one-session pending marker is still read", async () => {
   for (const [marked, exitCode] of [
     ["p1", 0],
@@ -456,8 +455,7 @@ test("a one-session pending marker is still read", async () => {
   }
 });
 
-// Usefulness: the marker list is file content, and it can be the only record of a session. A bad
-// value keeps the tombstone, and a good one finishes the removal.
+// Usefulness: the marker list is file content, and it can be the only record of a session.
 test("a list pending marker finishes a listed session and refuses a bad value", async () => {
   for (const [listed, exitCode] of [
     [["p2"], 0],
@@ -632,7 +630,7 @@ test("an unreadable identity of the newer run's entry keeps the old entry", asyn
 });
 
 // Usefulness: a newer run can own no entry: no parent, an invalid one, or one with no entry file.
-// The old entry then goes, and no path is built from a bad value.
+// Such a run must not keep the old entry, and no path is built from a bad value.
 test("a newer run that owns no entry does not keep the old entry", async () => {
   for (const parentSession of [undefined, "../escape", "parent-with-no-entry"]) {
     const cwd = await newRunsRoot();
@@ -725,8 +723,7 @@ test("a later call removes the claim files that a dead process left", async () =
   expect(await movedNames(paths.root)).toEqual([]);
 });
 
-// Usefulness: a live call can hold claim files before it has a tombstone, so they must stay.
-// Unrelated names must also stay.
+// Usefulness: a sweep must keep a claim file whose owner reads as alive, and unrelated names.
 test("the claim files of a live process and unrelated names stay", async () => {
   const cwd = await newRunsRoot();
   const paths = statePaths({ cwd });
