@@ -83,7 +83,7 @@ Operations: `dispatch` (default), `finish`, `abort`, `extend`, `declare-pr`, `re
 
 - `--pr <pr>` on the init call declares that the run's work is delivered on that pull request, so the run can only end through the `--require-ci <pr>` gate for the same PR. A private GitHub Free-plan repository still refuses a declared run, so it must omit `--pr`. `--pr` is an init field that a later call cannot change, except `declare-pr`. The refusals, the base branch with no required check, and the accepted gap of a run with no declared PR (issues #286, #302) are in [Declaring a PR run](../orchestrator/pr-declaration.md).
 
-- `--test-cmd <command>` and `--test-cmd-timeout <seconds>` on the init call make the runtime run the command in `--cwd` before each reviewer dispatch, outside the reviewer sandbox, and put the result in the reviewer prompt, in the envelope as `testRun`, and in `lastResult` in the state file. Pass the same `--test-cmd` on every reviewer dispatch: a changed or missing value is refused before a step is charged. The command runs inside a machine-wide test slot ([ADR 0040](https://github.com/andromarces/agent-loops/blob/main/adr/0040-run-the-test-command-in-a-test-slot.md)), and a `slot-timeout` is neither a pass nor a failure. The approved orphan-process limit is in [ADR 0017](https://github.com/andromarces/agent-loops/blob/main/adr/0017-run-a-test-command-before-each-reviewer-turn.md). The result fields, timeouts, cancel handling, redaction, and work-tree reporting are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md#the-runtime-supplies-a-test-command-result).
+- `--test-cmd <command>` and `--test-cmd-timeout <seconds>` on the init call make the runtime run the command in `--cwd` before each reviewer dispatch, outside the reviewer sandbox, and put the result in the reviewer prompt, in the envelope as `testRun`, and in `lastResult` in the state file. Pass the same `--test-cmd` on every reviewer dispatch: a changed or missing value is refused before a step is charged. The command runs inside a machine-wide test slot ([ADR 0040](https://github.com/andromarces/agent-loops/blob/main/adr/0040-run-the-test-command-in-a-test-slot.md)), and a `slot-timeout` is neither a pass nor a failure. The approved orphan-process limit is in [ADR 0017](https://github.com/andromarces/agent-loops/blob/main/adr/0017-run-a-test-command-before-each-reviewer-turn.md). The result fields, timeouts, cancel handling, redaction, and work-tree reporting are in [Test command evidence](../orchestrator/test-command-evidence.md#the-runtime-supplies-a-test-command-result).
 
 - `--reviewer-sandbox read-only|workspace-write` on the init call sets the sandbox of each Codex reviewer dispatch ([ADR 0038](https://github.com/andromarces/agent-loops/blob/main/adr/0038-run-the-codex-reviewer-with-no-sandbox-by-default.md), which partially supersedes [ADR 0019](https://github.com/andromarces/agent-loops/blob/main/adr/0019-opt-in-workspace-write-sandbox-for-the-codex-reviewer.md)). `--reviewer-workspace-write` stays as an alias of `--reviewer-sandbox workspace-write`. The flag needs `--reviewer codex`, and any other reviewer is refused at init before a state file is written. The modes, the stored `reviewerSandbox` field, and its refusals are in [Codex reviewer sandbox mode](../orchestrator/reviewer-sandbox.md) and [Turn history and the step budget](../orchestrator/run-history.md).
 - Two opt-in finish gates apply to `work-first` and `review-first`: `--require-accept` and `--require-ci <pr>`. Each refusal names the failed condition. In `review-only`, a flagless `finish` keeps the current behavior and each gate fails with a clear error. The conditions, their refusal order, the absence rule, and the no-required-check pass (`noRequiredChecks`, issue #336) are in [Finish gates](../orchestrator/finish-gates.md#finish-gates). The classes of source replies are in [ADR 0012](https://github.com/andromarces/agent-loops/blob/main/adr/0012-establish-the-absence-of-a-required-check.md).
@@ -102,7 +102,7 @@ Operations: `dispatch` (default), `finish`, `abort`, `extend`, `declare-pr`, `re
 - The wait is a status read that changes nothing.
   - A status read is not a review, not a test, and not an edit.
   - It is one exception to the orchestrator role rule, and `agent-loop role wait-checks` is the only command it covers (issue #348).
-- The rules are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md) and [Waiting for required checks](../orchestrator/waiting-for-checks.md).
+- The rules are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md), [Test command evidence](../orchestrator/test-command-evidence.md), and [Waiting for required checks](../orchestrator/waiting-for-checks.md).
   - The headless wait command and its limits are in [ADR 0013](https://github.com/andromarces/agent-loops/blob/main/adr/0013-bound-the-headless-required-check-wait.md).
 
 - The reviewer record tells the reviewer to state each blocker concretely in `blockers` and never to point at text outside the record, for example "the defects above". The parent reads only the record, so a pointer leaves the worker without the defect (issue #434).
@@ -196,7 +196,43 @@ An OpenCode long rate-limit stop also sets `quotaResetAt` with the ISO reset tim
 
 A context-limit failure carries `"errorKind": "context-limit"` in a child error envelope and in its turn record. On that failure, the runtime clears the role session and reruns the turn once in a fresh session with the init task and a checkpoint. The checkpoint holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn.
 
-A reviewer envelope carries `reviewed`: `{ head, clean, exact, digest }` from the snapshot the runtime takes before the reviewer turn, so the child cannot misreport it. A reviewer turn in a run that named a PR also carries the advisory `prChecks` status that the runtime read for that PR head, and the state file keeps it in `lastResult`. The fields, the `unresolved` cases, and the rule that a run with no PR carries none are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md#the-runtime-supplies-the-required-check-status) (issues #320 and #350).
+A reviewer envelope carries `reviewed`: `{ head, clean, exact, digest }` from the snapshot the runtime takes before the reviewer turn, so the child cannot misreport it. A reviewer turn in a run that named a PR also carries the advisory `prChecks` status that the runtime read for that PR head, and the state file keeps it in `lastResult`. The fields, the `unresolved` cases, and the rule that a run with no PR carries none are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md#the-runtime-supplies-the-required-check-status) (issues #320 and #350). The runtime reads the PR head and compares it with the local reviewed head. A read whose PR head differs from the local head, and a read with no local head to compare, are unresolved.
+
+The read follows the PR that the run names before its first turn: `--pr`, or `--require-ci <pr>` when the run declares no `--pr`. The interactive path receives `--require-ci` only at `finish`, so only `--pr` supplies the status there, declared at init or with `role declare-pr` (see [Declaring a PR run](../orchestrator/pr-declaration.md)).
+
+Example reviewer envelope:
+
+```json
+{
+  "role": "reviewer",
+  "status": "ok",
+  "stepsUsed": 3,
+  "maxSteps": 40,
+  "report": {
+    "conclusion": "...",
+    "why": "...",
+    "blockers": "...",
+    "checks": "...",
+    "notes": "...",
+    "deferred": "..."
+  },
+  "verdict": "accept",
+  "reviewed": {
+    "head": "...",
+    "clean": true,
+    "exact": true,
+    "digest": "..."
+  }
+}
+```
+
+- A worker can open a PR that the run does not declare, for example on a repository whose required-check sources are unreadable (#1987).
+  - The full prompt names the PR number in its own sentence.
+  - The resumed delta names it too, so both rules hold when the task names only an issue.
+  - The prompt names `host/owner/repo` and gives the `--repo` value for its `gh pr` reads when the repository is known.
+  - A value with no host keeps its current rendering, and a value without a repository names the bare number.
+  - The run declares nothing, and a `--compare-head` run names its PR too ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
+  - The `--pr` refusal and every finish gate keep their behavior.
 
 `head` is the commit, `clean` is true when the work tree has no uncommitted entries, `exact` is true when every entry has a content hash or is a deletion, and `digest` identifies the uncommitted state. A symlink hashes its link target text with a tag, so two links with different targets have different digests, dangling included, and a link never collides with a regular file that holds the same bytes.
 

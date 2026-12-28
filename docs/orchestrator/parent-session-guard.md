@@ -2,8 +2,6 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a new session resumes a run, and before a call that passes `--parent-session` after init.
 
-The calls include `extend`, `declare-pr`, `refresh-local`, and `set-model`.
-
 A run stores the `--parent-session` of the session that started it. The
 parent-edit guard and `extend` match that id, and no later call changes it. After init,
 each subcommand treats `--parent-session` as follows:
@@ -19,10 +17,10 @@ each subcommand treats `--parent-session` as follows:
 - `wait-checks`: reads no run state and ignores the flag.
 
 A run that a new session resumes is therefore unguarded for that session. No
-call moves the stored id to the new session. The new session can run `dispatch`,
-`finish`, and `abort` by omitting `--parent-session`. It can run `extend`,
-`declare-pr`, `refresh-local`, and `set-model` only by passing the stored id. All four compare the id only, so that call succeeds for
-any parent-side caller that holds the id, and it gives no guard coverage.
+call moves the stored id. The new session can run `dispatch`, `finish`, and
+`abort` without `--parent-session`. It can run `extend`, `declare-pr`,
+`refresh-local`, and `set-model` only with the stored id. Those four compare the
+id only, so any parent-side caller with the id succeeds, with no guard coverage.
 
 A child
 role never runs `extend`, `declare-pr`, `refresh-local`, or `set-model`: the spawn-time marker refuses it. To get a guard, call `abort` and start a new run with

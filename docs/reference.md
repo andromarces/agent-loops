@@ -43,6 +43,7 @@ version.
   - [Transcript](reference/usage.md#transcript)
   - [Exit codes](reference/usage.md#exit-codes)
 - [Test slot](reference/test-slot.md)
+- [Check wait internals](reference/check-waits.md)
 - [Body lock](reference/body-lock.md)
 - [Batch runs](reference/batch.md)
   - [Commands and settings](reference/batch.md#commands-and-settings)
