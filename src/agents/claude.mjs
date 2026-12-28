@@ -117,8 +117,9 @@ const MARKER_VARIABLE = "AGENT_LOOP_CLAUDE_COMPACT_WINDOW";
 
 /**
  * The window and marker changes of one turn environment, where `undefined` removes a variable. An
- * operator window wins over a limit that no flag named. A window that an outer run set counts as
- * unset. Windows reads each name in any case.
+ * operator window wins over a limit that no flag named. A window equal to the one in the marker
+ * counts as the value of the outer run, also when the operator exported it. Windows reads each name
+ * in any case.
  */
 function windowChanges(env, contextLimit, platform) {
   const merged = { ...process.env, ...env };

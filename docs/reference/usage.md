@@ -389,7 +389,8 @@ On a worker or reviewer context-limit failure, the runtime clears that role sess
 - The default is 200,000. The value is `off` or an integer of 100,000 or more. Any other value is refused before any turn.
 - `off` passes no setting to any CLI.
 - Claude Code gets `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. An operator value of that variable wins over the default, and loses to a named flag. An older CLI ignores it.
-- A run that starts inside a Claude Code or OpenCode turn of an outer run ignores the limit of that outer run. An operator value passes through both runs.
+- A run that starts inside a Claude Code or OpenCode turn of an outer run ignores the limit of that outer run. An operator value passes through both runs, with one exception.
+  - In a nested run, a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` equal to the value that the outer run set counts as the value of the outer run. Name the flag on the nested run to set a limit.
 - Codex gets `-c model_auto_compact_token_limit=<n>`, which replaces the value of the Codex config.
 - OpenCode loads one runtime plugin that lowers the `limit.input` of a model to the limit. The plugin never raises a value, and a model with no known window keeps its state.
 - The OpenCode limit covers each model whose final window comes from the catalog, or from the value that the plugin transforms see. It does not cover a value that OpenCode applies from the operator config after those transforms.
