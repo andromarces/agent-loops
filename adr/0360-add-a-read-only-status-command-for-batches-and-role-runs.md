@@ -59,6 +59,7 @@ Andro Marces
 - [Issue #708](https://github.com/andromarces/agent-loops/issues/708): the macOS live check
 - [Pull request #2658](https://github.com/andromarces/agent-loops/pull/2658)
 - [Pull request #2659](https://github.com/andromarces/agent-loops/pull/2659): decision 9 and the live check
+- [Pull request #2780](https://github.com/andromarces/agent-loops/pull/2780): the macOS live check
 - [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0106](0106-foreground-batch-scheduling.md)
 - [ADR 0110](0110-release-batch-slots-on-owner-decisions.md)
