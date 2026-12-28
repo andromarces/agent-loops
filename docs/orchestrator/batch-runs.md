@@ -12,8 +12,8 @@ A complete `batch start` command with the usual flags:
 agent-loop batch start --repo . \
   --issue 123 --issue 124 \
   --orchestrator claude --worker claude --reviewer codex \
-  --worker-model <model> --worker-effort high \
-  --reviewer-model <model> --reviewer-effort high \
+  --worker-model "<model>" --worker-effort "<level>" \
+  --reviewer-model "<model>" --reviewer-effort "<level>" \
   --loops 2 --max-steps 40 \
   --base main --work-tree-root ../worktrees \
   --task-template "Work on issue {issue} of {repoSlug} in {repo} on branch {branch}." \
@@ -38,7 +38,6 @@ Other `batch start` flags, with value forms:
 - `--fallback-worker-model <model>` sets the worker timeout fallback model for codex, opencode, or copilot workers.
 - `--fallback-reviewer <cli>`, `--fallback-reviewer-model <model>`, and `--fallback-reviewer-effort <level>` set the reviewer fallback.
 - `--report-format json` sets the only report format.
-- `--help` or `-h` prints this help.
 
 A batch item is a GitHub issue, a GitHub pull request, or a free-text task. The selection is explicit `--issue <n>` entries in launch order. It is also one `--from-audit <audit id>` for the frozen issue set of a finished audit, or one `--items-file <path>` JSON list. The runtime adds no selector such as "all open pull requests". The skill lists the pull requests itself and turns each one into a `pr` item. Each item carries `work-first`, `review-first`, or `review-only`.
 

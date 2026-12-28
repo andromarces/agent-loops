@@ -64,17 +64,6 @@ the flag is unchanged.
     in an error still carries it, in the envelope and `lastResult`. Compare it with the
     reviewer `Checks` line and act on a disagreement. A turn with no command
     carries no `testRun`.
-- Every worker and reviewer turn states the test-run rule: run a
-  targeted test file through the test slot wrapper with `--if-held`, and run a full
-  suite only through the plain wrapper, or rely on the required CI checks.
-  - Exit code 75 from the wrapper means that the suite did not run, which a child
-    reports as unresolved. The rule also bars a CPU or memory load generator, a busy
-    loop, and a detached or background process that can outlive the turn. The
-    required CI checks are the evidence under load.
-  - The rule also runs one test command at a time. It starts no concurrent copy of
-    a test run and no test run in the background, also when it ends inside the same
-    command. A single-test run is a targeted run and takes the `--if-held` wrapper
-    form.
 - A reviewer in a sandboxed mode sees the result of the whole command only. It
   cannot run a targeted test, unless the run set `--reviewer-sandbox
   workspace-write` or runs with no sandbox ([Codex reviewer sandbox mode](reviewer-sandbox.md)).

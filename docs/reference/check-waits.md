@@ -1,8 +1,16 @@
 # Check wait internals
 
-Runtime internals for [Waiting for required checks](../orchestrator/waiting-for-checks.md). The role file holds the commands, outcomes, actions, and stop rules.
+Runtime internals for [Waiting for required checks](../orchestrator/waiting-for-checks.md).
 
-## Envelope examples
+## Commands and envelope examples
+
+```bash
+agent-loop role wait-checks --cwd <dir> --pr <n> --head <sha> --timeout <seconds>
+```
+
+The command returns inside its own bound, before the command timeout your harness
+applies to a shell command, and prints one JSON envelope on stdout. `--cwd` must
+be inside a Git work tree, as it is for `dispatch`:
 
 ```json
 {
@@ -34,6 +42,14 @@ Runtime internals for [Waiting for required checks](../orchestrator/waiting-for-
   "head": "0123456789abcdef0123456789abcdef01234567",
   "checks": []
 }
+```
+
+```bash
+agent-loop role wait-checks --all --cwd <dir> --pr <n> --head <sha> --timeout <seconds>
+```
+
+```bash
+agent-loop role wait-checks --all --expect "<check name>" --cwd <dir> --pr <n> --head <sha> --timeout <seconds>
 ```
 
 ## How a poll judges the checks
@@ -78,50 +94,6 @@ answers that the branch has no required check. A listed
 failure still settles the wait in that case, as `prFailures`. The `--all` wait reads no
 source. A commit read that fails, or that returns a reply the wait fails to parse or order,
 is an error too, with one exception. No read of the wait or the gate uses `gh --paginate` or follows the `Link` header.
-
-## Retries, paging, Link headers, and body classes
-
-The read does look at the `Link` header of every reply, a retryable 5xx included and before its status is judged, only to reject it: a target on a host other than the request host (`GH_HOST`, else the default host of `gh`, and its API host) or a target that is not a URL ends the read with an error, never a pass, and is never requested. Such a reply is terminal even when its status is 500, 502, 503, or 504: it is never retried. Each `gh` output then holds exactly one exchange, and `gh` writes the status line of that request first, followed by the headers, a blank line, and the body. The default host of `gh` is the one host of its configuration, or github.com for none or several. The read takes it from `gh auth status --json hosts`, run once per read for a reply that carries a `Link` target, with `GH_TOKEN` and `GITHUB_TOKEN` removed from that one call. A failed call and a reply of another shape name no host, so every target is then refused.
-
-The wait takes the status only from that first line and never reads the error text. A successful page needs a 2xx first line and a remainder that is exactly one JSON value, checked on the whole remainder, so trailing bytes make the read an error. For an endpoint that reports `total_count`, such as the check runs, the read ends only when the collected count equals it: an empty or short page while the count is unmet, a `total_count` that changes or disappears between pages, and a collected count above it are each an error, never a pass. For an endpoint with no `total_count`, the first page of fewer than 100 items ends the read.
-
-A failed read is retried on the next poll, inside the bound, only when the first-line status is exactly 500, 502, 503, or 504. A pass on a later poll settles the wait. The retried body classes are empty, JSON, and truncated JSON.
-
-A failed 5xx read names its body class in the error: empty, JSON, truncated JSON, unparseable JSON, or other text. The error carries only the status and the class, never the server-supplied text and never a body byte. A 5xx with a truncated JSON body is retried inside the bound. An unparseable or other-text body stays terminal.
-
-The read stops with an error after 100 pages. Each page read stays inside the wait bound. A real 5xx whose body is HTML or plain text, as a proxy sends, stays terminal. The `--require-ci` gate reads and the ruleset read page the same way, so no read follows a reply-supplied `Link` URL, and no request goes to a target that a reply named. A `Link` target on another host is an error for the gate reads, the ruleset read, and the wait alike.
-
-A gate read that cannot be accounted for page by page is an error, and a ruleset read that cannot is an unknown source, never a pass. The pager hands the ruleset classifier every page it received, empty pages included: a full page of 100 rules followed by an empty page is unknown and refuses. Any other failure also ends the wait at once. That covers another first-line status, such as 501 or a 4xx, whatever its body says. It also covers a failure with no status line, and a body that is unparseable JSON or other text.
-
-A later poll that completes replaces the error of an earlier one, whether it settles, skips its reads because the PR head is another commit than `--head`, or reads the commit. A wait that reaches the bound while the latest completed poll failed with a retryable status exits 1 with `status: "error"` and that error, with no `timedOut: true` and no pass, unless `gh pr checks` listed a failure in that poll, which `prFailures` reports with the bound as before.
-
-The retry covers `wait-checks` only: the `--require-ci` finish gate keeps failing closed on every read failure. `childExitUnconfirmed: true` covers every `gh` child of the poll, including a source
-read that the first failure of the poll left running to the ceiling, and it rides on every
-envelope, settled, timed out, or error. A required check that no
-read of the PR lists yet is absent.
-
-The `gh pr` reads of a poll are retried on the next poll, inside the bound, when `gh` names
-a server error (HTTP 500, 502, 503, or 504) as the opening of its error text, as in
-`HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)`. These reads are the
-head read (`gh pr view`) and the check list read (`gh pr checks`, with or without `--required`).
-In the required wait the reply of the check list read also supplies the required names, so a poll
-makes one `gh pr checks --required` call. A server error that lasts to the bound
-exits 1 with `status: "error"` that names it, never `timedOut: true` and never a pass.
-
-A read that fails with any other status, such as a 4xx, a failure whose text names no HTTP
-status, a status that appears only after the opening of the text, and a failure that wrote
-output the wait cannot parse, still ends the wait at once. The error that ends the wait at the
-bound carries the `gh` error text, so it names the server status. This retry belongs to `wait-checks`: the `--require-ci`
-finish gate reads the same names once and still fails closed.
-
-A read that fails with no HTTP status and names a known transport failure is retried on the next
-poll. Examples are `dial tcp ...: connect: operation timed out`, `connection reset by peer`, and
-the bare `EOF` after a quoted URL. A bare `EOF` counts only at the end of the text, after a quoted
-URL. A failure that lasts to the bound exits 1 with `status: "error"` that names it, never
-`timedOut: true`. A 4xx, a status line, a foreign-host `Link` refusal, a reply body, and an unknown
-text stay terminal.
-
-## Head, bound, and exit-code details
 
 The PR head is the one read at the start of the poll. Compare `head` with the commit
 you expect before you record the checks as passed.
@@ -199,7 +171,74 @@ envelope is never a pass. The `--require-ci` gate still decides the finish. It
 reads the same sources, so it does not refuse a `noRequiredChecks` branch for an
 unreadable source.
 
-## All-checks details and the noCheckSource proof
+## Retries, paging, Link headers, and body classes
+
+The read does look at the `Link` header of every reply, a retryable 5xx included and before its status is judged, only to reject it: a target on a host other than the request host (`GH_HOST`, else the default host of `gh`, and its API host) or a target that is not a URL ends the read with an error, never a pass, and is never requested. Such a reply is terminal even when its status is 500, 502, 503, or 504: it is never retried. Each `gh` output then holds exactly one exchange, and `gh` writes the status line of that request first, followed by the headers, a blank line, and the body. The default host of `gh` is the one host of its configuration, or github.com for none or several. The read takes it from `gh auth status --json hosts`, run once per read for a reply that carries a `Link` target, with `GH_TOKEN` and `GITHUB_TOKEN` removed from that one call. A failed call and a reply of another shape name no host, so every target is then refused.
+
+The wait takes the status only from that first line and never reads the error text. A successful page needs a 2xx first line and a remainder that is exactly one JSON value, checked on the whole remainder, so trailing bytes make the read an error. For an endpoint that reports `total_count`, such as the check runs, the read ends only when the collected count equals it: an empty or short page while the count is unmet, a `total_count` that changes or disappears between pages, and a collected count above it are each an error, never a pass. For an endpoint with no `total_count`, the first page of fewer than 100 items ends the read.
+
+A failed read is retried on the next poll, inside the bound, only when the first-line status is exactly 500, 502, 503, or 504. A pass on a later poll settles the wait. The retried body classes are empty, JSON, and truncated JSON.
+
+A failed 5xx read names its body class in the error: empty, JSON, truncated JSON, unparseable JSON, or other text. The error carries only the status and the class, never the server-supplied text and never a body byte. A 5xx with a truncated JSON body is retried inside the bound. An unparseable or other-text body stays terminal.
+
+The read stops with an error after 100 pages. Each page read stays inside the wait bound. A real 5xx whose body is HTML or plain text, as a proxy sends, stays terminal. The `--require-ci` gate reads and the ruleset read page the same way, so no read follows a reply-supplied `Link` URL, and no request goes to a target that a reply named. A `Link` target on another host is an error for the gate reads, the ruleset read, and the wait alike.
+
+A gate read that cannot be accounted for page by page is an error, and a ruleset read that cannot is an unknown source, never a pass. The pager hands the ruleset classifier every page it received, empty pages included: a full page of 100 rules followed by an empty page is unknown and refuses. Any other failure also ends the wait at once. That covers another first-line status, such as 501 or a 4xx, whatever its body says. It also covers a failure with no status line, and a body that is unparseable JSON or other text.
+
+A later poll that completes replaces the error of an earlier one, whether it settles, skips its reads because the PR head is another commit than `--head`, or reads the commit. A wait that reaches the bound while the latest completed poll failed with a retryable status exits 1 with `status: "error"` and that error, with no `timedOut: true` and no pass, unless `gh pr checks` listed a failure in that poll, which `prFailures` reports with the bound as before.
+
+The retry covers `wait-checks` only: the `--require-ci` finish gate keeps failing closed on every read failure. `childExitUnconfirmed: true` covers every `gh` child of the poll, including a source
+read that the first failure of the poll left running to the ceiling, and it rides on every
+envelope, settled, timed out, or error. A required check that no
+read of the PR lists yet is absent.
+
+The `gh pr` reads of a poll are retried on the next poll, inside the bound, when `gh` names
+a server error (HTTP 500, 502, 503, or 504) as the opening of its error text, as in
+`HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)`. These reads are the
+head read (`gh pr view`) and the check list read (`gh pr checks`, with or without `--required`).
+In the required wait the reply of the check list read also supplies the required names, so a poll
+makes one `gh pr checks --required` call. A server error that lasts to the bound
+exits 1 with `status: "error"` that names it, never `timedOut: true` and never a pass.
+
+A read that fails with any other status, such as a 4xx, a failure whose text names no HTTP
+status, a status that appears only after the opening of the text, and a failure that wrote
+output the wait cannot parse, still ends the wait at once. The error that ends the wait at the
+bound carries the `gh` error text, so it names the server status. This retry belongs to `wait-checks`: the `--require-ci`
+finish gate reads the same names once and still fails closed.
+
+A read that fails with no HTTP status and names a known transport failure is retried on the next
+poll. Examples are `dial tcp ...: connect: operation timed out`, `connection reset by peer`, and
+the bare `EOF` after a quoted URL. A bare `EOF` counts only at the end of the text, after a quoted
+URL. A failure that lasts to the bound exits 1 with `status: "error"` that names it, never
+`timedOut: true`. A 4xx, a status line, a foreign-host `Link` refusal, a reply body, and an unknown
+text stay terminal.
+
+## Outcomes, all-checks details, and the noCheckSource proof
+
+It is not a read error and not a pass. Do not run the required wait again. On
+`noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer,
+and never record the CI status as passed from the `noRequiredChecks` envelope. A
+headless turn runs that `--all` wait only when its prompt gives that command, and
+repeats it on `timedOut: true` under the rule below.
+
+When no source can state the required checks, the required wait cannot say whether the
+PR holds a required check. It refuses with exit 1 and `status: "error"`. The error
+names one of three source outcomes: `settled nothing`, `could not be read`, or
+`did not state that it holds no required check`. It also says that the required checks
+of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
+that case.
+
+Do not run the required wait again. Run the `--all` wait below, as after
+`noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
+head itself. A headless turn runs that `--all` wait only when its prompt gives that
+command, and repeats it on `timedOut: true` under the rule below.
+
+- An `--all` pass is never a required-check pass. Never record the CI status as
+  passed from it, from this refusal, or from a `noRequiredChecks` envelope. The
+  `--require-ci` gate still decides the finish, and it
+  refuses a declared run there. Any other `status: "error"` stays an unresolved read.
+  That includes a reply that `could not be parsed` and a failed read of the required check names.
+  Do not run `--all` for it.
 
 `--all` waits on every check of the commit `head` names, not only the required
 ones. A check that a third-party app registers late is absent until it starts, so
@@ -215,6 +254,8 @@ never registers ends the wait at the bound with `timedOut: true` and the name in
 `awaiting`, which is never a pass. A failing check still settles the wait at
 once.
 
+`--expect` needs `--all` and is refused on every other operation.
+
 It runs `gh pr checks <pr>` without `--required`, so it keeps the bound and
 the exit-code rules above, and the states of the commit only make them stricter: exit 0 with no pending check listed is settled, exit 8 is pending, a
 listed failing check is settled, and every other exit 1 is unresolved with
@@ -224,6 +265,12 @@ reported yet, so the wait continues. At the bound with only that reply, `--all`
 returns `timedOut: true` and an empty `checks`, which is never a pass. A
 repository with no CI workflow waits the full `--timeout` before it
 returns, unless `noCheckSource` ends the wait.
+
+Every poll of both waits reads the head and the merge state in one `gh pr view` reply.
+When GitHub reports that head as conflicting, the wait returns at once with
+`"conflicting": true` and `"timedOut": false`. Its `checks` list is empty, and `head`
+names the head from that same reply. That envelope is never a pass. Dispatch a worker to
+merge the base branch, then run the wait again on the new head.
 
 Without `--head`, a conflict names the head from that reply. With `--head`, a conflict
 settles the wait only when that reply names the `--head` commit. A conflict on another
@@ -241,6 +288,16 @@ A headless turn does so only when its prompt gives that command.
 When the required wait reads a required check, it stays the one to run. `--all` is
 refused on every other role operation, and so is `--head`. `--all` takes `--head`
 as the required wait does.
+
+The `--all` wait holds a pass while a `pull_request` workflow of the base branch can run for the PR. It holds while a `github-actions` check suite on the head is not completed. It also holds while the head has no `github-actions` suite. A dependent job of that workflow then needs no `--expect`.
+
+The hold skips a workflow only when its text proves that no run starts for the PR. One proof is enough. The text names no `pull_request` trigger, or a `paths` list matches no PR file. A `paths-ignore` list can match every PR file, or a `branches` list can omit the base branch. A `branches-ignore` list can name the base branch.
+
+A `types` filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed. The hold ends at the bound with `timedOut: true`, never a pass.
+
+A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait. The suite read is pinned to the head SHA, like the check-run and status reads. Only a `github-actions` suite holds the pass, so a suite of another app never holds it. `--expect` stays needed for a check of a third-party app.
+
+The hold covers no workflow that runs only on `push`. That workflow never holds the pass, whatever its `branches` or `paths` filters say. `--expect` stays needed for its check.
 
 The command reads the files of the PR and the workflow files of the base branch. It reads them once per head, as for `noCheckSource` below, and you read none of them. A `pull_request` trigger with no filter holds, whether it is a bare key, an empty map, a string, or a list entry.
 
@@ -276,6 +333,13 @@ When all three conditions hold, the wait returns at once with `noCheckSource: tr
   and no commit status from any source, including a GitHub App or third-party CI with
   no workflow file.
 
+`noCheckSource` is never a pass. On it, dispatch the reviewer at once, record in
+`verified` that the CI status is not verified, and never record the CI status as
+passed. Act only on the field: never read a workflow file, a PR file list, or a check
+source yourself to decide it. A read that fails, cannot be parsed, is incomplete, or is
+not settled keeps the normal wait, so an envelope without the field keeps every rule
+above.
+
 A list at its API cap (3,000 PR files, 1,000 workflow files) is incomplete, and
 a base branch or PR head that moves during the reads keeps the wait, and so does a merged PR entry that
 is malformed. A
@@ -283,6 +347,24 @@ repository with a `pull_request` workflow keeps the wait, unless a `paths` filte
 one merged PR head are two commits, so a provider that skipped both stays unseen, and
 only the wait covers it. `noCheckSource` never comes from the required
 wait.
+
+A `bucket` of `pending` marks a pending check, and `fail` or `cancel` marks a
+failed one. A check that has not started is absent from `checks`, so an empty list means no
+required check has reported yet and
+the wait continues.
+
+A required check still pending after a wait, whether it failed or the bound
+elapsed, is not a finish condition. The `--require-ci` gate refuses a finish
+while a required check is pending, so a finish summary cannot carry it.
+
+## Repeat, stop, and wait-count details
+
+On `timedOut: true`, run the same command again. The result is never a pass,
+whatever its `checks` list holds. Stop at a pass, a failing check, a conflict, an
+error, another head, or the last allowed wait. Stop too at
+`childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. Stop
+when a result names a non-null `head` that differs from the target head. The target
+head is the latest worker result head, or the reviewed head before any worker turn.
 
 A headless turn's wait count is the number of waits that fit in half its
 `--timeout`. Each wait costs its bound plus the five-second child-exit ceiling. At
@@ -293,38 +375,6 @@ Its bound is at most the required one, so both waits and both exit windows take 
 most three quarters of the turn. When no positive bound fits, the prompt gives no
 `--all` command: a gated run dispatches the reviewer, and a compare-head or
 undeclared-PR run requires a read of every check on the reviewed head.
-
-## Original wording of reworded role paragraphs
-
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before a run that ends with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check. Read it when `wait-checks` returns an error, `noRequiredChecks`, or `noCheckSource`.
-
-When a run will end with `--require-ci`, wait for the required checks on the new
-PR head to complete before you dispatch the reviewer. When a reviewer turn
-reports a pending required check in `Checks`, wait for those checks to complete
-before you call `finish`.
-
-The command returns inside its own bound, before the command timeout your harness
-applies to a shell command, and prints one JSON envelope on stdout. `--cwd` must
-be inside a Git work tree, as it is for `dispatch`:
-
-It is not a read error and not a pass. Do not run the required wait again. On
-`noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer,
-and never record the CI status as passed from the `noRequiredChecks` envelope. A
-headless turn runs that `--all` wait only when its prompt gives that command, and
-repeats it on `timedOut: true` under the rule below.
-
-Every poll of both waits reads the head and the merge state in one `gh pr view` reply.
-When GitHub reports that head as conflicting, the wait returns at once with
-`"conflicting": true` and `"timedOut": false`. Its `checks` list is empty, and `head`
-names the head from that same reply. That envelope is never a pass. Dispatch a worker to
-merge the base branch, then run the wait again on the new head.
-
-On `timedOut: true`, run the same command again. The result is never a pass,
-whatever its `checks` list holds. Stop at a pass, a failing check, a conflict, an
-error, another head, or the last allowed wait. Stop too at
-`childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. Stop
-when a result names a non-null `head` that differs from the target head. The target
-head is the latest worker result head, or the reviewed head before any worker turn.
 
 After the last allowed wait, dispatch the reviewer again, wait again on a later
 turn, or `abort` with the pending check named in the reason. A finish names

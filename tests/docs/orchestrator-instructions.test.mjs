@@ -1008,17 +1008,14 @@ test("the noCheckSource rule names the merged PR head read and its limit on ever
     reviewerKind: "claude",
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
-  const instructions = await readInstructions();
-  const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
+  const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
   expect(prompt).toContain(
     "The base head and one merged PR head are two commits. A provider that skipped both stays unseen.",
   );
-  for (const text of [prompt, instructions, waitDoc]) {
+  for (const text of [prompt, reference]) {
     expectRule(text, /merged PR/i, /latest/i);
   }
-  for (const text of [instructions, waitDoc]) {
-    expectRule(text, /base head and one merged PR head are two commits/i, /stays unseen/i);
-  }
+  expectRule(reference, /base head and one merged PR head are two commits/i, /stays unseen/i);
 });
 
 // Usefulness: verifies the interactive instructions state the three conditions of the
@@ -1026,11 +1023,11 @@ test("the noCheckSource rule names the merged PR head read and its limit on ever
 // (issue #1054). A reworded rule that drops the workflow-file, trigger, or external-provider
 // condition would let a skip start the reviewer before CI reports.
 test("the instructions state the conditions of a noCheckSource wait", async () => {
-  const instructions = await readInstructions();
-  expectRule(instructions, /no `--expect` name is set/);
-  expectRule(instructions, /changes no file under `\.github\/workflows\/`/);
+  const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
+  expectRule(reference, /no `--expect` name is set/);
+  expectRule(reference, /changes no file under `\.github\/workflows\/`/);
   expectRule(
-    instructions,
+    reference,
     /`pull_request`/,
     /`pull_request_target`/,
     /`push`/,
@@ -1038,15 +1035,15 @@ test("the instructions state the conditions of a noCheckSource wait", async () =
     /`workflow_run`/,
     /`check_suite`/,
   );
-  expectRule(instructions, /reusable workflow/i, /caller/i);
-  expectRule(instructions, /no check run and no commit status from any source/i);
-  expectRule(instructions, /GitHub App or third-party CI/i, /no workflow file/i);
-  expectRule(instructions, /never read a workflow file/i, /yourself/i);
-  expectRule(instructions, /keeps the normal wait/i, /fails|cannot be parsed|not settled/i);
-  expectRule(instructions, /repository with a `pull_request` workflow keeps the wait/i);
-  expectRule(instructions, /limit/i, /base head and one merged PR head are two commits/i);
-  expectRule(instructions, /latest merged PR/i);
-  expectRule(instructions, /never comes from the required wait/i);
+  expectRule(reference, /reusable workflow/i, /caller/i);
+  expectRule(reference, /no check run and no commit status from any source/i);
+  expectRule(reference, /GitHub App or third-party CI/i, /no workflow file/i);
+  expectRule(reference, /never read a workflow file/i, /yourself/i);
+  expectRule(reference, /keeps the normal wait/i, /fails|cannot be parsed|not settled/i);
+  expectRule(reference, /repository with a `pull_request` workflow keeps the wait/i);
+  expectRule(reference, /limit/i, /base head and one merged PR head are two commits/i);
+  expectRule(reference, /latest merged PR/i);
+  expectRule(reference, /never comes from the required wait/i);
 });
 
 /** The words of a text in order, so case, whitespace, Markdown marks, and punctuation never decide a match. */
@@ -1144,8 +1141,8 @@ test("the parent surfaces state the refusal of a no-checks-yet reply with no rea
     reviewerKind: "claude",
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
-  const instructions = await readInstructions();
-  for (const text of [prompt, instructions]) {
+  const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
+  for (const text of [prompt, reference]) {
     expectRule(text, /refuses? at once/i, /first poll/i, /unresolved-source/i);
     expectRule(text, /readable source/i, /keeps? the (?:required )?wait/i);
   }
@@ -1630,6 +1627,7 @@ test("out-of-tree rule bounds a remote command and proves ownership after a kill
     ["out-of-tree-change.md", lead],
   ]) {
     for (const condition of conditions) expect(text, name).toContain(condition);
+    expect(text, name).toContain("A commit, push, or pull request edit does not count.");
   }
   const remote = outOfTree.split("## Remote host")[1].split(" ## ")[0];
   const rules = [
@@ -1973,9 +1971,12 @@ test("the supplied-status rule states the same conditions in both surfaces", asy
   expect(instructions.indexOf("supplies it to every reviewer prompt")).toBeLessThan(
     instructions.indexOf("keeps its own read as the fallback"),
   );
-  // The commit binding is stated once, so the two surfaces cannot drift into two
-  // versions of the same statement (issue #349).
-  const bound = instructions.match(/check runs and commit statuses by SHA, every page of each/g);
+  // The commit binding is stated once, in the reference role file (issue #349).
+  const roleReference = (await readFile(join(docsRoot, "docs/reference/role.md"), "utf8")).replace(
+    /\s+/g,
+    " ",
+  );
+  const bound = roleReference.match(/check runs and commit statuses by SHA, every page of each/g);
   expect(bound).toHaveLength(1);
 });
 
@@ -2149,7 +2150,9 @@ test("the core instructions stay within one read of the read tool", async () => 
   expect(size).toBeLessThanOrEqual(40_000);
 });
 
-// The instruction files that a plain work-first run reads, from the core triggers.
+// Path conditions for a plain run: work-first mode, no pull request, and no linked work tree.
+// It has no --test-cmd, no Codex reviewer, no concurrent run, and only inheritedTmpdirEntries or hookOutsideSlot advisory fields.
+// Every turn ends ok, and the reviewer runs its tests.
 const PLAIN_RUN_INSTRUCTION_FILES = [
   "docs/orchestrator-instructions.md",
   "docs/orchestrator/starting-a-run.md",
@@ -2160,7 +2163,8 @@ const PLAIN_RUN_INSTRUCTION_FILES = [
   "docs/orchestrator/work-tree-removal.md",
 ];
 
-// The plain run files plus the files a linked pull request run with required checks reads.
+// Path conditions for a PR run: the plain run plus a linked work tree, --pr at init, and --require-ci.
+// The reviewer runs its tests.
 const PR_RUN_INSTRUCTION_FILES = [
   ...PLAIN_RUN_INSTRUCTION_FILES,
   "docs/orchestrator/waiting-for-checks.md",
@@ -2263,7 +2267,11 @@ test("the batch runs example is accepted by the batch parser", async () => {
     .split("\n")
     .map((line) => line.replace(/\\$/, "").trim())
     .join(" ");
-  const argv = command.match(/"[^"]*"|\S+/g).slice(3);
+  expect(command.replace(/"[^"]*"|'[^']*'/g, ""), "unquoted shell redirect").not.toMatch(/[<>]/);
+  const argv = command
+    .match(/"[^"]*"|\S+/g)
+    .slice(3)
+    .map((token) => (token.startsWith('"') ? token.slice(1, -1) : token));
   const options = parseBatchArgs(argv);
   expect(options.repo).toBeTruthy();
   expect(options.issues.length).toBeGreaterThan(0);
@@ -2703,84 +2711,386 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["waiting-for-checks.md", "The hold covers no workflow that runs only on push"],
   ["reviewer-evidence.md", "It reads the checks itself when the supplied status is unresolved"],
   ["waiting-for-checks.md", "The gate refuses a finish while a required check is pending"],
+  ["waiting-for-checks.md", "The command does not claim an exit it did not observe"],
+  ["finish-output.md", "Name a durable path for a kept artifact"],
+  ["finish-output.md", "Never name a path under the directory"],
+  ["reviewer-evidence.md", "Name the guards and contracts that the change puts at risk"],
+  [
+    "runtime-advisory-fields.md",
+    "There are none on Windows, where a Git Bash /tmp resolves to the inherited directory",
+  ],
+  ["runtime-advisory-fields.md", "A turn that reports its own leftover makes it actionable"],
+  ["runtime-advisory-fields.md", "A reviewer Notes line never makes an entry safe to delete"],
+  [
+    "runtime-advisory-fields.md",
+    "Every reviewer or worker turn that read the directories before it started carries the field",
+  ],
 ];
 
 /**
  * Sentences moved out of the core that the headless prompt also states.
- * Each entry is the reference file, the sentence start, and the field or case of its core trigger.
+ * Each entry is the reference file, its section heading, the sentence start, and the field or case of its core trigger.
  */
 const MOVED_SHARED_SENTENCES = [
   [
     "runtime-advisory-fields.md",
+    "sharedGitChanged",
     "A failed or canceled worker turn carries the field too",
     "sharedGitChanged",
   ],
   [
     "runtime-advisory-fields.md",
+    "sharedGitChanged",
     "A core.worktree change in the linked work tree's own file",
     "sharedGitChanged",
   ],
-  ["runtime-advisory-fields.md", "It does not prove the turn made the change", "sharedGitChanged"],
   [
     "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "It does not prove the turn made the change",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
     "The absent field then does not prove that no change happened",
     "sharedGitChanged",
   ],
   [
     "runtime-advisory-fields.md",
+    "mainWorkTreeChangedInTurn",
+    "A failed or canceled worker turn carries the field too",
+    "mainWorkTreeChangedInTurn",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
     "The dependency setup is the one that the repository",
     "lockfileChanged",
   ],
   [
     "runtime-advisory-fields.md",
+    "lockfileChanged",
     "A changed dependency file that no test setup reads",
     "lockfileChanged",
   ],
-  ["runtime-advisory-fields.md", "Never install outside the work tree", "lockfileChanged"],
-  ["runtime-advisory-fields.md", "A failed worker turn carries the field too", "lockfileChanged"],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "Never install outside the work tree",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "A failed worker turn carries the field too",
+    "lockfileChanged",
+  ],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
     "It holds while a github-actions check suite on the head is not completed",
     "wait-checks --all",
   ],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
     "It also holds while the head has no github-actions suite",
     "wait-checks --all",
   ],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
     "A dependent job of that workflow then needs no --expect",
     "wait-checks --all",
   ],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
     "The text names no pull_request trigger, or a paths list matches no PR file",
     "wait-checks --all",
   ],
-  ["waiting-for-checks.md", "A paths-ignore list can match every PR file", "wait-checks --all"],
-  ["waiting-for-checks.md", "A branches-ignore list can name the base branch", "wait-checks --all"],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "A paths-ignore list can match every PR file",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "A branches-ignore list can name the base branch",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
     "A trigger or filter form that the command cannot settle holds the pass",
     "wait-checks --all",
   ],
-  ["waiting-for-checks.md", "So does a workflow file that the PR changes", "wait-checks --all"],
-  ["waiting-for-checks.md", "So does a read that fails or cannot be parsed", "wait-checks --all"],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "So does a workflow file that the PR changes",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
+    "So does a read that fails or cannot be parsed",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "What an --all wait holds for",
     "The suite read is pinned to the head SHA, like the check-run and status reads",
     "wait-checks --all",
   ],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
     "Only a github-actions suite holds the pass, so a suite of another app never holds it",
     "wait-checks --all",
   ],
   [
     "waiting-for-checks.md",
+    "What an --all wait holds for",
     "That workflow never holds the pass, whatever its branches or paths filters say",
     "wait-checks --all",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A worker envelope carries mainWorkTreeChanged only when the turn changed the main work tree of a linked run",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChangedInTurn",
+    "An edit that the turn restores before it ends appears as mainWorkTreeChangedInTurn",
+    "mainWorkTreeChangedInTurn",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "For a fast-forward to the remote default branch, report mainWorkTreeFastForward under open in the finish summary with no stop",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "A turn that changed none carries no field",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A turn that changed none carries no field",
+    "sharedGitChanged",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Commands",
+    "The wait does not pass until each named check has a check run on head",
+    "wait-checks --all",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Repeat and stop",
+    "Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait",
+    "--require-ci",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Repeat and stop",
+    "The target head is the latest worker result head, or the reviewed head before any worker turn",
+    "--require-ci",
+  ],
+  [
+    "waiting-for-checks.md",
+    "Repeat and stop",
+    "When the timeout holds with no pending check entry, name the timed-out wait in notDone",
+    "--require-ci",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Report it in the finish summary under open.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "It names every other local (shared) config key that the turn added, changed, or removed, including user.*, commit.gpgsign, gpg.*, and includeIf.*.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Two keys that differ only in that userinfo stay two entries with the same redacted name.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A watched key in the main work tree's worktree config names only that key.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "The field reports a change observed between the two reads.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "A sharedGitChanged entry for core.bare, core.worktree, or an identity or signing key needs action before the next dispatch.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Dispatch a worker to read that key in the shared config and report its current state.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "From that report, name the turn whose report says it changed it and ask the user whether to restore it.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Dispatch a worker to restore the key only after the user approves.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "sharedGitChanged",
+    "Concurrent runs whose turns overlap the change all name it, so compare their overlapping turns before you name the run that made the change.",
+    "sharedGitChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "The mainWorkTreeChanged field names dirty, untracked, unignored, and committed paths relative to that work tree, at most 20, and never content.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A failed or canceled worker turn carries mainWorkTreeChanged too, and a turn that changed none carries no field.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "An absent path does not prove that no in-window edit happened.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "A file created and removed before an in-window read sees it stays unseen.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChanged",
+    "The mainWorkTreeChanged field reports a change observed between two reads, and the user or another process can cause it.",
+    "mainWorkTreeChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeChangedInTurn",
+    "Report it under open in the finish summary.",
+    "mainWorkTreeChangedInTurn",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The mainWorkTreeFastForward field names the old and new head SHAs, and never content.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The range covers every commit and each merge against its first parent.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "An unavailable hash is comparable only for an accounted-for deletion.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "A dirty submodule and any other entry with no content hash keep mainWorkTreeChanged and name that path.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The field also requires the same checked-out branch and an ancestor old head.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The new head must equal the remote-tracking ref of the default branch read after the turn.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "A failed or timed-out range read keeps the endpoint path report and reports no fast-forward.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "The user, a git pull, or another process can cause the fast-forward, and the report does not prove who moved the head.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "mainWorkTreeFastForward",
+    "A detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the field.",
+    "mainWorkTreeFastForward",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "The field names the lockfiles by path only, and a non-Node dependency file by its root-relative path.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "A dependency file whose read fails before or after the turn counts as changed.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "When the runtime cannot read the work tree root, the field names every lockfile.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "When the field appears, run only the dependency setup, such as the Node lockfile install, before the next reviewer dispatch.",
+    "lockfileChanged",
+  ],
+  [
+    "runtime-advisory-fields.md",
+    "lockfileChanged",
+    "For a non-Node file, run only the setup that its toolchain documents for those tests in the work tree before the next reviewer dispatch.",
+    "lockfileChanged",
   ],
 ];
 
@@ -2820,27 +3130,51 @@ test("a sentence that the headless prompt shares with the instructions is in the
   const misplaced = [];
   const matched = new Set();
   const movedMatched = new Set();
+  const sectionsOf = (text) => {
+    const sections = [];
+    let heading = null;
+    let lines = [];
+    const flush = () => {
+      if (heading !== null) sections.push({ heading, body: lines.join("\n") });
+    };
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^##\s+(.+)$/.exec(line);
+      if (match) {
+        flush();
+        heading = match[1].replace(/`/g, "").trim();
+        lines = [];
+      } else if (heading !== null) {
+        lines.push(line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, ""));
+      }
+    }
+    flush();
+    return sections;
+  };
   for (const name of await referenceSectionNames()) {
     const text = await readFile(join(referenceSectionsDir, name), "utf8");
-    for (const sentence of flatSentences(text)) {
-      if (coreSentences.has(sentence)) continue;
-      const runs = fiveWordRuns(sentence);
-      const shared =
-        promptSentences.has(sentence) ||
-        (runs.length >= 3 && runs.filter((run) => promptRuns.has(run)).length / runs.length >= 0.9);
-      if (!shared) continue;
-      const allowed = SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.findIndex(
-        ([file, start]) => file === name && sentence.startsWith(start),
-      );
-      if (allowed >= 0) {
-        matched.add(allowed);
-        continue;
+    for (const section of sectionsOf(text)) {
+      for (const sentence of flatSentences(section.body)) {
+        if (coreSentences.has(sentence)) continue;
+        const runs = fiveWordRuns(sentence);
+        const shared =
+          promptSentences.has(sentence) ||
+          (runs.length >= 3 &&
+            runs.filter((run) => promptRuns.has(run)).length / runs.length >= 0.9);
+        if (!shared) continue;
+        const allowed = SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.findIndex(
+          ([file, start]) => file === name && sentence.startsWith(start),
+        );
+        if (allowed >= 0) {
+          matched.add(allowed);
+          continue;
+        }
+        const moved = MOVED_SHARED_SENTENCES.findIndex(
+          ([file, heading, start]) =>
+            file === name && heading === section.heading && sentence.startsWith(start),
+        );
+        if (moved >= 0) movedMatched.add(moved);
+        else misplaced.push(`${name} [${section.heading}]: ${sentence}`);
       }
-      const moved = MOVED_SHARED_SENTENCES.findIndex(
-        ([file, start]) => file === name && sentence.startsWith(start),
-      );
-      if (moved >= 0) movedMatched.add(moved);
-      else misplaced.push(`${name}: ${sentence}`);
     }
   }
   expect(misplaced, "shared sentences that only a reference file holds").toEqual([]);
@@ -2850,13 +3184,14 @@ test("a sentence that the headless prompt shares with the instructions is in the
   ).toEqual([]);
   expect(
     MOVED_SHARED_SENTENCES.filter((_, index) => !movedMatched.has(index)),
-    "moved sentence entries that match no reference sentence",
+    "moved sentence entries that match no reference sentence in their section",
   ).toEqual([]);
   const listing = core.slice(core.indexOf("## Reference sections"));
-  for (const [file, , field] of MOVED_SHARED_SENTENCES) {
+  for (const [file, heading, , field] of MOVED_SHARED_SENTENCES) {
     const entry = listing.split("\n- [").find((part) => part.includes(`(orchestrator/${file})`));
     expect(entry, `${file} has no Reference sections entry`).toBeDefined();
     expect(entry, `${file} trigger does not name ${field}`).toContain(field);
+    expect(heading.length, `${file} entry needs a section heading`).toBeGreaterThan(0);
   }
 });
 

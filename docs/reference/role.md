@@ -198,7 +198,11 @@ A context-limit failure carries `"errorKind": "context-limit"` in a child error 
 
 A reviewer envelope carries `reviewed`: `{ head, clean, exact, digest }` from the snapshot the runtime takes before the reviewer turn, so the child cannot misreport it. A reviewer turn in a run that named a PR also carries the advisory `prChecks` status that the runtime read for that PR head, and the state file keeps it in `lastResult`. The fields, the `unresolved` cases, and the rule that a run with no PR carries none are in [Reviewer prompts and runtime evidence](../orchestrator/reviewer-evidence.md#the-runtime-supplies-the-required-check-status) (issues #320 and #350).
 
-`head` is the commit, `clean` is true when the work tree has no uncommitted entries, `exact` is true when every entry has a content hash or is a deletion, and `digest` identifies the uncommitted state.
+`head` is the commit, `clean` is true when the work tree has no uncommitted entries, `exact` is true when every entry has a content hash or is a deletion, and `digest` identifies the uncommitted state. A symlink hashes its link target text with a tag, so two links with different targets have different digests, dangling included, and a link never collides with a regular file that holds the same bytes.
+
+The runtime reads the check runs and commit statuses by SHA, every page of each, for the commit the gate evaluates (the test merge commit when it carries a check, otherwise the head). The required checks come from the same resolution the `--require-ci` gate uses, and a status never passes a state the gate refuses.
+
+A status is unresolved for a ruleset source that cannot be read. It is unresolved for a reply or an entry that cannot be parsed or ordered, an empty name included. It is unresolved for a protection reply that cannot be interpreted or a failed read of the required names. It is unresolved for a base branch with no required check or a stalled read. It is unresolved for a pass withheld for a reviewed work tree that is not clean. It is also unresolved for a merge state the gate refuses (blocked, behind, conflicting, or unknown).
 
 The runtime reads the PR head and compares it with the local reviewed head. A read whose PR head differs from the local head, and a read with no local head to compare, are unresolved.
 
@@ -236,7 +240,7 @@ Example reviewer envelope:
   - The prompt names `host/owner/repo` and gives the `--repo` value for its `gh pr` reads when the repository is known.
   - A value with no host keeps its current rendering, and a value without a repository names the bare number.
   - The run declares nothing, and a `--compare-head` run names its PR too ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
-  - The `--pr` refusal and every finish gate keep their behavior. A symlink hashes its link target text with a tag, so two links with different targets have different digests, dangling included, and a link never collides with a regular file that holds the same bytes.
+  - The `--pr` refusal and every finish gate keep their behavior.
 
 The `finish` envelope is `{ "status": "ok", "lifecycle": "finished" }`, and the command exits 0. A finish that recorded an unresolved PR-head compare adds `"unresolvedCompare": true`, and a verified `finish --compare-head <pr>` adds `"headCompare": "verified"` (#1098, #1021). The summary keys, the marker, and the `--compare-head` guards are in [Finish output](../orchestrator/finish-output.md).
 
@@ -246,7 +250,7 @@ The `finish` envelope is `{ "status": "ok", "lifecycle": "finished" }`, and the 
 
 ## `wait-checks`
 
-Part of [Child dispatch](#interactive-child-dispatch-agent-loop-role). The orchestrator rules for the command are in [Waiting for required checks](../orchestrator/waiting-for-checks.md), which also holds the retry, paging, and `Link` host rules of its reads.
+Part of [Child dispatch](#interactive-child-dispatch-agent-loop-role). The orchestrator rules for the command are in [Waiting for required checks](../orchestrator/waiting-for-checks.md). The retry, paging, and `Link` host rules of its reads are in [Check wait internals](check-waits.md).
 
 Usage: `agent-loop role wait-checks --pr <pr> [--all [--expect <check name>]...] [--head <sha>] [--cwd <dir>] [--timeout <seconds>]`. It prints `{"status": "ok", "pr": 42, "timedOut": false, "head": "<sha>", "checks": [{"name": "ci", "state": "SUCCESS", "bucket": "pass"}]}`.
 

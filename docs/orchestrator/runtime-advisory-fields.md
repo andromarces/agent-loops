@@ -1,6 +1,6 @@
 # Runtime advisory fields of a reviewer or worker envelope
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when an envelope carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`, `mainWorkTreeFastForward`, `lockfileChanged`, or a reviewer envelope carries `packageStoreEntries`. Read it too when `taskIssueChanged` needs its detail.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when an envelope carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`, `mainWorkTreeFastForward`, `lockfileChanged`, or a reviewer envelope carries `packageStoreEntries`. Read it too when `taskIssueChanged` needs detail. Read it before you prepare a new run as another waits for review. Read it before any reviewer dispatch while another run's dependency setup has not finished.
 
 ## `taskIssueChanged`
 

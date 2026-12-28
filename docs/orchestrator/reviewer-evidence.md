@@ -47,6 +47,20 @@ blocker, and so is a body or a title that leaves out the main change of the pull
 request. A missing minor detail goes in `Notes`, as a wording or style finding
 does.
 
+## The test-run rule
+
+- Every worker and reviewer turn states the test-run rule: run a
+  targeted test file through the test slot wrapper with `--if-held`, and run a full
+  suite only through the plain wrapper, or rely on the required CI checks.
+  - Exit code 75 from the wrapper means that the suite did not run, which a child
+    reports as unresolved. The rule also bars a CPU or memory load generator, a busy
+    loop, and a detached or background process that can outlive the turn. The
+    required CI checks are the evidence under load.
+  - The rule also runs one test command at a time. It starts no concurrent copy of
+    a test run and no test run in the background, also when it ends inside the same
+    command. A single-test run is a targeted run and takes the `--if-held` wrapper
+    form.
+
 ## The runtime supplies the required-check status
 
 A run that names its PR with `--pr <pr>`, or gates it with `--require-ci <pr>`,
@@ -61,25 +75,16 @@ beside the reviewer result, so compare it with the reviewer checks value.
 
 The reviewer's own read is never removed. A supplied status
 is evidence for that turn, not a gate: a failed read is an
-unresolved status rather than a turn failure. The runtime reports the
-status it read beside the reviewer result, in the dispatch envelope and in the
-state file, so compare it with the reviewer checks value and act on a
-disagreement. A turn that made no read carries no `prChecks` field.
+unresolved status rather than a turn failure. Compare it with the reviewer
+checks value and act on a disagreement. A turn that made no read carries no
+`prChecks` field.
 
 A turn whose CLI refuses a shell call (a deny rule or managed policy on Copilot,
 or `--no-ask-user` on a read-only turn) can carry `"shellDenied": true`.
-The stream holds a refused command, or a message holds the denial text as a
-fallback, so a claimed check may not have run. Run the check yourself or drop
-the deny. A turn with neither source carries no field. Orchestrator turns never
-carry it.
+A claimed check can go unrun. Run the check yourself or drop the deny. A
+turn with no refusal carries no field. Orchestrator turns never carry it.
 
 The prompt never reports a pass for a head the reviewer is not looking at, and every supplied status states the head it describes.
-
-The runtime reads the check runs and commit statuses by SHA, every page of each, for
-the commit the gate evaluates (the test merge commit when it carries a check,
-otherwise the head). The required checks come from the
-same resolution the `--require-ci` gate uses, and a status never passes a state the
-gate refuses.
 
 The envelope field is `prChecks`:
 `{ pr, head, status, checks, summary, advisory }`, where `status` is `pass`,
@@ -89,15 +94,11 @@ gate re-reads GitHub and enforces the condition. The status is a snapshot taken
 before the turn, so a check that starts or finishes later is not in it. The reviewer
 treats the status as evidence. A status never replaces the gate.
 
-The status is `failing` when a required check failed, `pending` when a required
-check or commit status is pending or has no run or status on the commit, and
-`pass` when every required check passed. A failure among entries that share a
-required name wins over pending. These are unresolved: a ruleset source that cannot
-be read, a reply or an entry that cannot be parsed or ordered (an empty name
-included), a protection reply that cannot be interpreted, a failed read of the
-required names, a base branch with no required check, a stalled read, and a pass withheld for a
-reviewed work tree that is not clean or a merge state the gate refuses (blocked,
-behind, conflicting, or unknown).
+The status is `failing` when a required check failed. It is `pending` when a
+required check or commit status is pending or missing. It is `pass` when every
+required check passed. A failure among entries that share a required name wins
+over pending. It is `unresolved` when a source or reply cannot be read, parsed,
+or ordered, or when the gate withholds a pass.
 
 A run that names no PR reads no status, and the reviewer keeps its own read.
 An undeclared worker-opened PR supplies no status, so its reviewer turn reads the
