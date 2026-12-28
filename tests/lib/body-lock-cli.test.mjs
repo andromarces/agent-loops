@@ -1,19 +1,14 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { bodyLockFile } from "../../src/lib/body-lock.mjs";
 import { bodyLockLogFile } from "../../src/lib/body-lock-log.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
-import {
-  appendSharedBody,
-  parseBodyLockArgs,
-  readReplaceInputs,
-  runBodyLock,
-} from "../../src/lib/body-lock-cli.mjs";
+import { appendSharedBody, parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
 import { runBodyDiff } from "../../src/lib/body-diff-cli.mjs";
 
 // Gates body-file writes and temporary removals, so tests can model a cancel or cleanup failure.
@@ -1633,15 +1628,121 @@ test("a replace form refuses the same file through a symbolic link", async () =>
   expect(errors.join(" ")).toMatch(/different files/i);
 });
 
-// Usefulness: acceptance #2723 — a zero inode keeps the resolved-path refusal for replace files.
-test("a zero inode keeps the resolved-path refusal for replace files", async () => {
+// Usefulness: acceptance #2723 — a zero-inode repeat path passes the compare and writes nothing.
+test("a zero-inode repeat path is not refused and writes nothing", async () => {
   const ctx = await setup();
   const first = join(ctx.cwd, "first.txt");
   await writeFile(first, "kept\n", "utf8");
   fsGate.stat = async () => ({ dev: 0n, ino: 0n });
-  await expect(
-    readReplaceInputs({ first, edited: join(ctx.cwd, ".", "first.txt") }),
-  ).rejects.toMatchObject({ usage: true });
+  const { gh, calls, editCalls } = fakeGh("kept\n");
+  captureErrors();
+  const code = await runBodyLock(
+    ["--repo", "o/r", "--number", "7", "--replace", first, join(ctx.cwd, ".", "first.txt")],
+    { gh },
+  );
+  expect(code).toBe(0);
+  expect(calls).toHaveLength(1);
+  expect(editCalls()).toHaveLength(0);
+});
+
+// Usefulness: acceptance #2723 — two different files behind a directory link and dot-dot are distinct.
+test("a replace form accepts two different files behind a directory link and dot-dot", async () => {
+  const ctx = await setup();
+  const dirA = join(ctx.cwd, "a");
+  const dirB = join(ctx.cwd, "b");
+  await mkdir(dirA);
+  await mkdir(dirB);
+  const first = join(dirA, "target.txt");
+  await writeFile(first, "first\n", "utf8");
+  await writeFile(join(ctx.cwd, "target.txt"), "edited\n", "utf8");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await symlink(dirB, join(dirA, "link"), linkType);
+  const second = join(dirA, "link") + sep + ".." + sep + "target.txt";
+  expect(resolve(second)).toBe(resolve(first));
+  const { gh, body, editCalls } = fakeGh("first\n");
+  captureErrors();
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, second], {
+    gh,
+  });
+  expect(code).toBe(0);
+  expect(editCalls()).toHaveLength(1);
+  expect(body()).toBe("edited\n");
+});
+
+// Usefulness: acceptance #2723 — a late write error after cancel keeps the listener for lock release.
+test("a late stdout error after a cancel cannot interrupt the lock release", async () => {
+  const ctx = await setup();
+  const first = join(ctx.cwd, "first.txt");
+  const edited = join(ctx.cwd, "edited.txt");
+  await writeFile(first, "kept\n", "utf8");
+  await writeFile(edited, "kept\nadded\n", "utf8");
+  let start;
+  const started = new Promise((value) => {
+    start = value;
+  });
+  let writeCallback = null;
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk, encoding, callback) => {
+    writeCallback = typeof encoding === "function" ? encoding : callback;
+    start();
+    return false;
+  });
+  const before = process.stdout.listenerCount("error");
+  const { gh, calls, editCalls } = fakeGh("kept\n");
+  const errors = captureErrors();
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh });
+  await started;
+  process.emit("SIGINT", "SIGINT");
+  expect(await run).toBe(130);
+  expect(calls).toHaveLength(1);
+  expect(editCalls()).toHaveLength(0);
+  expect(process.stdout.listenerCount("error")).toBe(before + 1);
+  const failure = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+  expect(() => {
+    writeCallback?.(failure);
+    process.stdout.emit("error", failure);
+  }).not.toThrow();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(process.stdout.listenerCount("error")).toBe(before);
+  expect(errors.join(" ")).not.toMatch(/replace finished/i);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — a signal just after lock acquisition returns 130 and releases the lock.
+test("a signal after lock acquisition returns 130 and releases the lock", async () => {
+  await setup();
+  let emitted = false;
+  vi.spyOn(console, "error").mockImplementation((...args) => {
+    if (!emitted && /acquired/i.test(args.join(" "))) {
+      emitted = true;
+      process.emit("SIGINT", "SIGINT");
+    }
+  });
+  const calls = [];
+  const gh = async (...args) => {
+    calls.push(args);
+    return { status: 0, stdout: JSON.stringify({ body: "kept\n" }), stderr: "" };
+  };
+  const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--append", "line"], { gh });
+  expect(emitted).toBe(true);
+  expect(code).toBe(130);
+  expect(calls).toEqual([]);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2723 — a signal during a failed lock acquisition returns 130.
+test("a signal during a failed lock acquisition returns 130", async () => {
+  const ctx = await setup();
+  const badRoot = join(ctx.cwd, "not-a-dir");
+  await writeFile(badRoot, "x", "utf8");
+  process.env.AGENT_LOOP_BODY_LOCKS_ROOT = badRoot;
+  captureErrors();
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--append", "line"], {
+    gh: async () => {
+      throw new Error("gh must not run");
+    },
+  });
+  process.emit("SIGINT", "SIGINT");
+  expect(await run).toBe(130);
 });
 
 // Usefulness: acceptance #2723 — the replace form refuses a case-only alias where the filesystem ignores case.
@@ -1729,6 +1830,15 @@ test("the real CLI exits 130 during a blocked diff print and starts no edit", as
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
+  let closed = false;
+  let closeCode = null;
+  const closedPromise = new Promise((resolve) => {
+    child.on("close", (code) => {
+      closed = true;
+      closeCode = code;
+      resolve(code);
+    });
+  });
   const waitFor = async (predicate, timeoutMs = 10_000) => {
     const started = Date.now();
     while (!predicate()) {
@@ -1736,25 +1846,32 @@ test("the real CLI exits 130 during a blocked diff print and starts no edit", as
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   };
-  await waitFor(() => existsSync(viewMarker));
-  await waitFor(() => child.stdout.readableLength > 0);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(child.exitCode).toBeNull();
-  child.kill("SIGINT");
-  const code = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error("child did not exit"));
-    }, 5000);
-    child.on("close", (value) => {
-      clearTimeout(timer);
-      resolve(value);
+  const waitClose = (timeoutMs) => {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("child did not exit")), timeoutMs);
     });
-  });
-  expect(code, stderr).toBe(130);
-  expect(existsSync(editMarker)).toBe(false);
-  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
-  child.stdout.destroy();
+    return Promise.race([closedPromise, timeout]).finally(() => clearTimeout(timer));
+  };
+  try {
+    await waitFor(() => existsSync(viewMarker));
+    await waitFor(() => child.stdout.readableLength > 0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(child.exitCode).toBeNull();
+    child.kill("SIGINT");
+    const code = await waitClose(5000);
+    expect(code, stderr).toBe(130);
+    expect(closeCode).toBe(130);
+    expect(existsSync(editMarker)).toBe(false);
+    expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+  } finally {
+    if (!closed) {
+      child.kill("SIGKILL");
+      await closedPromise;
+    }
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
 }, 30_000);
 
 // Usefulness: acceptance #2723 — the parser selects the read form and the replace form with their paths and kind.
@@ -1806,7 +1923,6 @@ test("each bad read or replace argument is exit 64 with no gh call and no lock",
     ["--repo", "o/r", "--number", "7", "--replace", first, ""],
     ["--repo", "o/r", "--number", "7", "--replace", first, "--kind", "issue"],
     ["--repo", "o/r", "--number", "7", "--replace", "--kind", "issue"],
-    ["--repo", "o/r", "--number", "7", "--replace", first, join(ctx.cwd, ".", "first.txt")],
     ["--repo", "o/r", "--number", "7", "--read", first, "--read", edited],
     ["--repo", "o/r", "--number", "7", "--replace", first, edited, "--replace", first, edited],
     ["--repo", "o/r", "--number", "7", "--read", first, "--append", "line"],

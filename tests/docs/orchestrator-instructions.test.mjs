@@ -2428,13 +2428,10 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
   expectRule(section, /body-lock for each read, replace, or append call/i, /shared issue body/i);
   expectRule(section, /machine-wide exclusive lock/i, /repository and number/i);
-  expectRule(section, /every loop of a batch on this machine takes the same lock/i);
-  expectRule(
-    section,
-    /write between the read call and the replace call/i,
-    /refuse without writing/i,
-  );
-  expectRule(section, /worker then reads the body again/i);
+  expectRule(section, /loops of a batch on this machine share the same lock/i);
+  expectRule(section, /`--replace` refuses when the live body differs from the first file/i);
+  expectRule(section, /writes nothing with exit 0/i, /equal to both files/i);
+  expectRule(section, /refusal tells the worker to read the body again/i);
   expectRule(section, /first read file unchanged/i, /copy outside the repository/i);
   expectRule(section, /read form/i, /worker prompt/i);
   expectRule(section, /--read <file>/i, /live body as UTF-8/i);
@@ -2480,11 +2477,7 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   );
   expectRule(runsAtOnce, /keep the restore/i, /only same-machine writers/i);
   expectRule(runsAtOnce, /read form/i, /replace form/i, /append form/i);
-  expectRule(
-    runsAtOnce,
-    /write between the read call and the replace call/i,
-    /refuse without writing/i,
-  );
+  expectRule(runsAtOnce, /`--replace` refuses when the live body differs from the first file/i);
 });
 
 /** Sentences of at least 30 characters, with code spans and whitespace flattened. */
@@ -2656,7 +2649,8 @@ test("the body-lock reference names the append mode", async () => {
   expectRule(text, /not append-only/i, /fallback rule/i);
   expectRule(text, /read-write-read/i);
   expectRule(text, /restores any item/i, /first read/i, /re-read/i);
-  expectRule(text, /cancel at any phase/i, /exits 130/i);
+  expectRule(text, /cancel in a read, replace, or append call/i, /exits 130/i);
+  expectRule(text, /lock release keeps the chosen result/i);
   expectRule(text, /write that already ran can stay/i);
 });
 

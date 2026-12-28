@@ -889,7 +889,7 @@ test("the first worker prompt runs a shared body edit under body-lock", () => {
       pr: 42,
     }).replace(/\s+/g, " ");
     expectRule(prompt, /each body-lock call takes the machine-wide lock/i, /for itself/i);
-    expectRule(prompt, /no other loop on this machine writes the body during that call/i);
+    expectRule(prompt, /another body-lock call on this machine waits for it/i);
     expect(prompt).toContain(
       "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.",
     );

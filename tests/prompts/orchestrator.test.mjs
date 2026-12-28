@@ -2232,11 +2232,7 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
   );
   expectRule(locked, /each body-lock call takes the lock/i, /repository and number/i);
   expectRule(locked, /each body-lock call takes the lock/i, /for itself/i);
-  expectRule(
-    locked,
-    /write between the read call and the replace call/i,
-    /refuse without writing/i,
-  );
+  expectRule(locked, /`--replace` refuses when the live body differs from the first file/i);
   expectRule(locked, /worker prompt/i, /body-lock read, replace, and append forms/i);
   expectRule(locked, /same-machine limit/i);
   expect(locked).not.toMatch(/read-write-read/i);

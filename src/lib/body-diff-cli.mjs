@@ -21,13 +21,22 @@ function lines(text) {
 
 // Writes lines to stdout as one latin1 write and returns false on a failed write.
 // An aborted signal ends the wait so the caller can exit.
+// The error listener stays until the pending write settles, so a late EPIPE cannot crash the process.
 async function print(lines, signal) {
   if (signal?.aborted) return false;
   let failed = false;
+  let writeSettled = false;
+  let removeScheduled = false;
   const onError = () => {
     failed = true;
   };
   process.stdout.on("error", onError);
+  const remove = () => process.stdout.off("error", onError);
+  const scheduleRemove = () => {
+    if (removeScheduled) return;
+    removeScheduled = true;
+    setImmediate(remove);
+  };
   let onAbort = null;
   try {
     const text = lines.map((line) => `${line}\n`).join("");
@@ -40,22 +49,25 @@ async function print(lines, signal) {
         resolve();
       };
       if (signal) {
-        onAbort = () => {
-          finish();
-        };
+        onAbort = () => finish();
         if (signal.aborted) {
           onAbort();
           return;
         }
         signal.addEventListener("abort", onAbort, { once: true });
       }
-      process.stdout.write(text, "latin1", finish);
+      process.stdout.write(text, "latin1", (error) => {
+        writeSettled = true;
+        if (error) failed = true;
+        scheduleRemove();
+        finish(error);
+      });
     });
     await new Promise((resolve) => setImmediate(resolve));
     return !failed;
   } finally {
     if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-    process.stdout.off("error", onError);
+    if (writeSettled) scheduleRemove();
   }
 }
 

@@ -3,7 +3,7 @@
 // lock or appends the given lines to the body itself.
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { compareBodyTexts } from "./body-diff-cli.mjs";
 import { runGh } from "./checks/gh-api.mjs";
 import { killLiveTrees } from "./exec-tree.mjs";
@@ -59,12 +59,12 @@ message. The read, replace, append, and command forms are mutually exclusive. Th
 read and replace forms are separate calls, and each takes the lock for itself.
 
 Use the replace form to write an edited body under the lock. Read both files before
-the lock, and refuse an edit in place or the same file twice with exit 64. A bad
-path, invalid UTF-8, an empty first file, or a whitespace-only edited file also exits
-64. The command reads the live body and exits 1 without writing when it differs from
-<first file>. It writes nothing and exits 0 when <edited file> equals the live body.
-It prints the changed lines in body-diff format, writes with --body-file, and reads
-back.
+the lock, and refuse two paths to one file with a nonzero matching inode and device
+with exit 64. A bad path, invalid UTF-8, an empty first file, or a whitespace-only
+edited file exits 64. The command reads the live body and exits 1 without writing
+when it differs from <first file>. It writes nothing and exits 0 when the live body
+equals <first file> and <edited file>. It prints the changed lines in body-diff
+format, writes with --body-file, and reads back.
 
 A failed diff print writes nothing and exits 1, and a failed, empty, or unparseable
 read-back exits 1 and restores nothing. A valid different read-back exits 1 and writes
@@ -112,8 +112,8 @@ Options:
   --replace <first file> <edited file>
                          Replace the live body with <edited file> under the lock. It
                          refuses when <first file> differs from the live body, and it
-                         prints the changed lines in body-diff format. The two paths
-                         are separate arguments, and the paths must differ.
+                         prints the changed lines in body-diff format. Two paths to
+                         one file with matching nonzero inode and device are refused.
   --kind issue|pr        Body kind for the read, replace, append, and append-file
                          forms. Defaults to issue. A pull request uses gh pr view and
                          gh pr edit. The command form accepts the flag and does not
@@ -235,11 +235,6 @@ export function parseBodyLockArgs(argv, env = process.env) {
       }
       if (BODY_LOCK_OPTION_VALUE.test(first) || BODY_LOCK_OPTION_VALUE.test(edited)) {
         throw usageError("--replace paths must not name a body-lock option.");
-      }
-      if (resolve(first) === resolve(edited)) {
-        throw usageError(
-          "--replace needs two different paths; an edit in place loses the first read.",
-        );
       }
       replace = { first, edited };
       continue;
@@ -702,11 +697,11 @@ async function readReplaceInputFile(path) {
 }
 
 /**
- * Reads both replace files before the lock and refuses the same file twice.
+ * Reads both replace files before the lock.
  * The first body is the body that the worker read, and the edited body is the intended new body.
  * An empty first file and an empty or whitespace-only edited file are usage errors.
  * Same-file detection uses `stat` with `bigint: true` on `dev` and `ino`, with a path fallback.
- * Throws an error with `usage: true`; a message names a path only, never body text.
+ * Throws an error with `usage: true`; a message names no body text.
  */
 export async function readReplaceInputs({ first, edited }) {
   const firstBody = await readReplaceInputFile(first);
@@ -727,13 +722,13 @@ export async function readReplaceInputs({ first, edited }) {
   } catch {
     throw usageError(`--replace paths "${first}" and "${edited}" cannot be read.`);
   }
-  const samePath = resolve(first) === resolve(edited);
+  // A zero ino refuses nothing. With one file twice, the live body either equals it and nothing is written, or differs and replace refuses.
   const sameFile =
     firstStat.ino !== 0n &&
     editedStat.ino !== 0n &&
     firstStat.dev === editedStat.dev &&
     firstStat.ino === editedStat.ino;
-  if (sameFile || (samePath && (firstStat.ino === 0n || editedStat.ino === 0n))) {
+  if (sameFile) {
     throw usageError("--replace needs two different files; an edit in place loses the first read.");
   }
   return { firstBody, editedBody };
@@ -992,7 +987,7 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
     killLiveTrees();
   };
   const run = async (env, ownGroup) => {
-    if (received) return null;
+    if (received) return signalExit(received);
     if (options.append) {
       const result = await appendSharedBody({
         repo: options.repo,
@@ -1037,6 +1032,7 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
     try {
       lock = await holdBodyLock({ ...options, signal: controller.signal });
     } catch (err) {
+      if (received) return signalExit(received);
       logError(`body lock acquisition failed; the command did not run: ${err?.message ?? err}`);
       return 1;
     }

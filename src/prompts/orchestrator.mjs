@@ -152,7 +152,7 @@ function sharedBodyEditBlock(bodyLock) {
     "- A worker that edits a shared issue or pull request body uses body-lock for each read, replace, or append call.",
     "  - Each body-lock call takes the lock for that repository and number for itself.",
     "  - The worker prompt carries the body-lock read, replace, and append forms.",
-    "  - A write between the read call and the replace call makes the replace refuse without writing.",
+    "  - `--replace` refuses when the live body differs from the first file.",
     "  - Put that rule in the worker prompt, and keep the same-machine limit.",
   ].join("\n");
 }

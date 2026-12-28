@@ -40,7 +40,7 @@ One worker edit of a shared issue or pull request body needs a lock, read, compa
 The rendered worker prompt carried those steps as shell commands before ADR 0238 added only the append form.
 The first worker turn still holds about 3.4 KB of body-edit rules for one edit.
 Workers then run each step as a shell call.
-The CLI can perform the whole edit under the lock for any body text, not only appended lines.
+The CLI can perform the whole edit under the lock for existing body text, not only appended lines.
 
 ## Decision
 
@@ -50,9 +50,9 @@ The CLI can perform the whole edit under the lock for any body text, not only ap
    The four forms are mutually exclusive, and each new flag is accepted once.
    The append and command forms keep their present behavior.
 2. **Parser refusals.** An empty path, a missing second replace path, and a replace path that names a body-lock option exit 64.
-   The same resolved path for both replace files exits 64.
-   The replace form also compares `stat` with `bigint: true` on `dev` and `ino`.
-   Same-file aliases exit 64 before the lock and before any `gh` call.
+   The replace form compares `stat` with `bigint: true` on `dev` and `ino`.
+   Two paths to one file with equal nonzero `dev` and `ino` exit 64 before the lock and before a `gh` call.
+   With an ino of 0, the replace form refuses nothing.
    `--append --read` and `--append --replace` are refused by the option-name check.
 3. **Read form.** The read form takes the same lock and reads the body as JSON with the existing read.
    It writes the exact body text as UTF-8 to the file, with no added line break.
@@ -62,13 +62,13 @@ The CLI can perform the whole edit under the lock for any body text, not only ap
 4. **Replace inputs.** Both input files are read before the lock and decoded as UTF-8, with a fatal decoder and a kept byte order mark.
    A missing or unreadable file and invalid UTF-8 are usage errors.
    An empty first file and an empty or whitespace-only edited file are usage errors.
-   Same-file identity uses `stat` with `bigint: true` on `dev` and `ino`, with a path fallback for zero inode values.
-   Each usage error exits 64 before the lock and before any `gh` call.
+   Same-file identity uses `stat` with `bigint: true` on `dev` and `ino`, and zero ino refuses nothing.
+   Each usage error exits 64 before the lock and before a `gh` call.
 5. **Replace order.** Under the lock, the command reads the live body as JSON.
    A failed read writes nothing and exits 1.
    When the live body differs from the first file, the command writes nothing and exits 1, also when it equals the edited file.
    Its message tells the worker to read the body again and apply the edit again.
-   When the edited body equals the live body, the command writes nothing and exits 0.
+   When the live body equals the first file and the edited body equals it, the command writes nothing and exits 0.
 6. **Diff, write, and read-back.** The command prints changed lines on stdout in the exact `body-diff` format.
    The replace form and `body-diff` share one exported function in `src/lib/body-diff-cli.mjs`.
    A failed diff print writes nothing and exits 1, and the command writes with `--body-file` and reads back.
@@ -84,13 +84,13 @@ The CLI can perform the whole edit under the lock for any body text, not only ap
    That message tells the worker to read the body again.
    When the texts do not match, the command restores nothing, cannot attribute the difference, and tells the worker to read the body again.
    A whitespace-only difference is normalized only for CRLF and final line breaks.
-9. **Cancel and logs.** A cancel at any phase exits 130 or 143, starts no further `gh` call, and logs no success.
+9. **Cancel and logs.** A cancel in a read, replace, or append call exits 130 or 143, except lock release keeps the chosen result.
+   It starts no further `gh` call, logs no success, and prints only the diff on stdout.
    A cancel during a diff print on a full pipe or body-file preparation ends the command and frees the lock.
    Start, success, failure, and each unexpected state go to stderr with the existing logger.
-   No log line holds body text.
-   The diff on stdout is the only body output.
+   The read and replace forms log no body text, and the append form logs a caller-supplied row that the re-read lost.
 10. **Prompts and docs.** A rendered command names the read, replace, and append forms, drops shell steps, and takes the lock for itself on each call.
-    A write between read and replace makes replace refuse, and the rendered path keeps the first read unchanged.
+    `--replace` refuses when the live body differs from the first file, and the rendered path keeps the first read unchanged.
     The worker edits a copy outside the repository, changes only target lines, and treats a nonzero exit as an unconfirmed edit.
     The worker checks printed lines after the command, and reads the body again with a new replace call on an unexpected line.
     A path that cannot render the command keeps every shell fallback step, and task-issue protection stays in both paths.
@@ -109,7 +109,7 @@ The CLI can perform the whole edit under the lock for any body text, not only ap
 
 ## Alternatives
 
-1. **Keep every body edit in a worker script.** Not taken. The CLI holds the lock and can perform the edit, read-back, and restore for any body text.
+1. **Keep body edits in a worker script.** Not taken. The CLI holds the lock and can perform the edit, read-back, and restore for nonempty body text.
 2. **Run `body-diff` as a separate worker command.** Not taken. The replace form prints the changed lines under the lock through one shared function.
 3. **Skip the restore.** Not taken. A store change after the write needs a restore when the read-back matches this command's text after normalization.
 

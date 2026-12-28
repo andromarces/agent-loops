@@ -523,9 +523,7 @@ export async function main(
 
   if (argv[0] === "body-lock") {
     const { runBodyLock } = await import("./lib/body-lock-cli.mjs");
-    const code = await runBodyLock(argv.slice(1));
-    process.exitCode = code;
-    if (code === 130 || code === 143) process.exit(code);
+    process.exitCode = await runBodyLock(argv.slice(1));
     return;
   }
 
@@ -788,10 +786,20 @@ export async function main(
 
 if (isEntryPoint(import.meta.filename)) {
   protectProgramLookup();
-  main().catch((error) => {
-    console.error(
-      `\n${redactedText(readProp(error, "stack") ?? readProp(error, "message") ?? error)}`,
-    );
-    process.exitCode = 1;
-  });
+  main()
+    .then(() => {
+      if (
+        process.argv[2] === "body-lock" &&
+        (process.exitCode === 130 || process.exitCode === 143) &&
+        process.stdout.writableLength > 0
+      ) {
+        process.exit(process.exitCode);
+      }
+    })
+    .catch((error) => {
+      console.error(
+        `\n${redactedText(readProp(error, "stack") ?? readProp(error, "message") ?? error)}`,
+      );
+      process.exitCode = 1;
+    });
 }

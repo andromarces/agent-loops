@@ -442,7 +442,7 @@ excludes issues with open pull requests or issues that a pull request closes.
 
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
-- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers. A write between the read call and the replace call makes the replace refuse without writing. The worker uses the read form, the replace form, or the append form of that rule.
+- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers. `--replace` refuses when the live body differs from the first file. The worker uses the read form, the replace form, or the append form of that rule.
 - When the worker prompt cannot render the body-lock command for its paths, the worker runs the read-write-read path with the restore. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
