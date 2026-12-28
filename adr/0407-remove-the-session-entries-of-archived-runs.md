@@ -32,6 +32,7 @@ A state directory keeps an archived `state.<timestamp>.json` file for each earli
 ## Links
 
 - [Issue #2759](https://github.com/andromarces/agent-loops/issues/2759)
+- [PR #2770](https://github.com/andromarces/agent-loops/pull/2770)
 - [ADR 0209](0209-remove-the-state-directory-of-a-terminal-role-run.md)
 - [ADR 0241](0241-serialize-session-entry-publication-and-removal.md)
 - Code: [removal](../src/role/remove-state.mjs) and [tests](../tests/role/remove-state.test.mjs).
