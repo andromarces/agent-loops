@@ -140,7 +140,15 @@ For manual `--continue-from`, the latest worker invocation decides. When its res
 
 The orchestrator role, the other worker fields, and the cwd check keep the exact equality rule.
 
-Every refusal happens before a claim, work tree, checkpoint, or child exists, and exits 2.
+Every refusal of a setting happens before a claim, work tree, checkpoint, or child exists, and exits 2.
+
+## Push permission
+
+`batch start` and `batch resume` read the push permission of the active `gh` account once, from the `origin` repository on its host. The read runs before any claim, work tree, or child. When `permissions.push` is `false`, the command names the repository and the missing permission and exits 2. A refused resume leaves the stored batch unchanged, so an account that can push can resume it.
+
+A failed read is not a refusal. A spawn error, a nonzero exit, a timeout, empty output, or a non-boolean value logs one warning, and the batch continues. A canceled read exits 130.
+
+A `review-only` item pushes nothing, so a command with only such items skips the read. A resume with no loop left to launch also skips it. An `origin` that names no `host/owner/name` repository reads nothing. [ADR 0401](https://github.com/andromarces/agent-loops/blob/main/adr/0401-refuse-a-batch-whose-github-account-cannot-push.md) holds the rule.
 
 ## Host sleep
 

@@ -76,7 +76,7 @@ function throwIfAborted(signal) {
 // rewrites applied; it is the first URL, the one `git fetch origin` reads. A local path, a missing
 // remote, or any other value that names no GitHub slug is a failed read; the URL itself never
 // reaches the message.
-async function originLocation(repo, gitRun, signal) {
+export async function originLocation(repo, gitRun, signal) {
   throwIfAborted(signal);
   const remote = await gitRun(["remote", "get-url", "origin"], repo, { signal });
   if (remote?.isCanceled === true) throw canceledResult(remote);

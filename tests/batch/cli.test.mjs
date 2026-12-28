@@ -69,6 +69,7 @@ vi.mock("../../src/batch/audit.mjs", async (importOriginal) => {
 });
 
 const slugRead = vi.hoisted(() => ({ fail: false }));
+const pushRead = vi.hoisted(() => ({ denied: false }));
 vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -76,6 +77,9 @@ vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
     runGh: async (args, cwd, options) => {
       ghApi.calls.push(args);
       if (ghApi.fail) return { status: 1, stdout: "", stderr: "gh blocked in test" };
+      if (pushRead.denied && args.includes(".permissions.push")) {
+        return { status: 0, stdout: "false\n", stderr: "" };
+      }
       if (slugRead.fail && args[0] === "repo" && args[1] === "view") {
         return { status: 1, stdout: "", stderr: "not found" };
       }
@@ -2577,5 +2581,45 @@ test("an audit on Windows cancels on SIGBREAK and listens for SIGHUP", async () 
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;
     await removePath(runsRoot);
+  }
+});
+
+// Usefulness: acceptance — a read-only account ends `batch start` with exit 2 at the command entry.
+// Not redundant: the supervisor cases assert the thrown error, not the exit code.
+test("a start with no push permission exits 2", async () => {
+  const repo = await createTempRepo();
+  try {
+    await execa("git", ["remote", "add", "origin", "https://github.com/owner/name.git"], {
+      cwd: repo,
+    });
+    // No case may reach the network.
+    await execa("git", ["config", "protocol.https.allow", "never"], { cwd: repo });
+    await execa("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+    await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], {
+      cwd: repo,
+    });
+    pushRead.denied = true;
+    const { code, out, err } = await runQuiet([
+      "start",
+      "--repo",
+      repo,
+      "--issue",
+      "1",
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "1",
+    ]);
+    expect(code).toBe(2);
+    expect(out).toBe("");
+    expect(err.flat().join("\n")).toContain("no push permission on github.com/owner/name");
+  } finally {
+    pushRead.denied = false;
   }
 });

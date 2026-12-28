@@ -20,7 +20,7 @@ import {
 import { logError, logWarn } from "../lib/log.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import { ownForceCancel } from "../lib/sigint.mjs";
-import { reserveAdrNumbers } from "./adr-numbers.mjs";
+import { originLocation, reserveAdrNumbers } from "./adr-numbers.mjs";
 import { removeEmptyDirectory } from "./audit-store.mjs";
 import { cleanupLoop } from "./cleanup.mjs";
 import { readGhJson } from "./gh-read.mjs";
@@ -48,7 +48,7 @@ import {
   workerModelLabel,
   workerRateLimitsFrom,
 } from "./loop-records.mjs";
-import { overlapReportOf } from "./overlap.mjs";
+import { apiRunner, overlapReportOf } from "./overlap.mjs";
 import {
   trialMergeGroupsOf,
   trialMergeNotRunOf,
@@ -326,6 +326,44 @@ async function freezePullRequestItems(items, { gh, repo }) {
       return { ...item, head: null, headRefName: null, foreign: false };
     }
   });
+}
+
+/**
+ * Refuses when the `gh` account has no push permission on the origin repository
+ * (adr/0401-refuse-a-batch-whose-github-account-cannot-push.md). An origin that names no repository
+ * reads nothing. A failed or non-boolean read warns once. A canceled read throws an `AbortError`.
+ */
+async function requirePushPermission({ gh, repo, gitRun, signal }) {
+  let location;
+  try {
+    location = await originLocation(repo, gitRun, signal);
+  } catch (err) {
+    if (err?.usage) return;
+    throw err;
+  }
+  const name = `${location.host}/${location.slug}`;
+  let push;
+  try {
+    push = await readGhJson(
+      apiRunner(gh, location.host),
+      ["api", `repos/${location.slug}`, "--jq", ".permissions.push"],
+      repo,
+    );
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
+    // The error text can hold a token or an account name, so it is not repeated.
+  }
+  if (push === false) {
+    throw Object.assign(
+      new Error(
+        `The GitHub account of gh has no push permission on ${name}. Use an account that can push.`,
+      ),
+      { usage: true },
+    );
+  }
+  if (push !== true) {
+    logWarn(`the push permission on ${name} could not be read, so the batch continues`);
+  }
 }
 
 /**
@@ -1071,6 +1109,44 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
 
+  // A cancel before a state write of this command keeps the interrupt result and writes nothing.
+  const interruptBeforeWrite = (entries) => {
+    progress(`batch ${id}: interrupted before any state write`);
+    const trialMergeNotRun = trialMergeNotRunOf({
+      settings: {
+        trialMerge: prepared.trialMerge === true,
+        trialMergeAll: prepared.trialMergeAll === true,
+      },
+      status: "interrupted",
+    });
+    return {
+      exitCode: 130,
+      summary: {
+        batchId: id,
+        status: "interrupted",
+        ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
+        loops: entries.map((loop) => loopEntry(loop)),
+      },
+    };
+  };
+  // One push permission read per command, before any claim, work tree, or child. A review-only
+  // item pushes nothing. True means that the read was canceled. An earlier interrupt reads nothing.
+  const pushReadCanceled = async (items) => {
+    if (interrupted || items.every((item) => item.mode === "review-only")) return false;
+    try {
+      await requirePushPermission({
+        gh,
+        repo: prepared.repo,
+        gitRun: deps.gitRun ?? gitRead,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err?.name !== "AbortError") throw err;
+      return true;
+    }
+    return false;
+  };
+
   if (prepared.resume) {
     manifest = await readManifest(runsRoot, id);
     if (manifest === null) throw Object.assign(new Error(`No batch ${id}.`), { usage: true });
@@ -1142,6 +1218,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       });
       if (outcome !== null) return outcome;
     }
+    // A succeeded loop holds cleanup work only and launches no child. Which other open loop
+    // launches is not known yet, so each one counts.
+    const launches = actionable.some((issue) => loops.get(issue).status !== "succeeded");
+    const open = [...loops.values()].filter(
+      (loop) => resumeActsOn(loop) && loop.status !== "succeeded",
+    );
+    if (await pushReadCanceled(launches ? open : [])) {
+      return interruptBeforeWrite([...loops.values()]);
+    }
     await run.createLease(controller.signal);
     // A pass whose only work is a setup retry writes no manifest until the retry takes its claim.
     // A blocked retry then leaves the failed batch exactly as it was, and a started retry marks the
@@ -1154,27 +1239,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const freezeItems = deps.freezeItems ?? freezePullRequestItems;
     const startItems = preparedItems(prepared);
     const reserveAdr = deps.reserveAdrNumbers ?? reserveAdrNumbers;
+    if (await pushReadCanceled(startItems)) return interruptBeforeWrite([]);
     // A cancel keeps the interrupt result instead of a usage refusal, so SIGINT during the
     // reservation still exits 130 before any state write.
-    const interruptBeforeWrite = (skippedLoops) => {
-      progress(`batch ${id}: interrupted before any state write`);
-      const trialMergeNotRun = trialMergeNotRunOf({
-        settings: {
-          trialMerge: prepared.trialMerge === true,
-          trialMergeAll: prepared.trialMergeAll === true,
-        },
-        status: "interrupted",
-      });
-      return {
-        exitCode: 130,
-        summary: {
-          batchId: id,
-          status: "interrupted",
-          ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
-          loops: skippedLoops.map((loop) => loopEntry(loop)),
-        },
-      };
-    };
     let reserved;
     try {
       reserved = await reserveAdr({

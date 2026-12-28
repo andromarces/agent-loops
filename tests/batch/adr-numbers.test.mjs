@@ -116,6 +116,10 @@ function pullsGh(reads, slug = "o/r") {
   const calls = [];
   let read = -1;
   const gh = async (args) => {
+    // The push permission read of a start is not a list read, so it stays out of `calls`.
+    if (args[0] === "api" && args.includes(".permissions.push")) {
+      return { status: 0, stdout: "true\n", stderr: "" };
+    }
     calls.push(args);
     if (!(
       args[0] === "api" &&
