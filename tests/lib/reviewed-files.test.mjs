@@ -2,7 +2,7 @@ import { chmod, mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
-import { afterEach, expect } from "vite-plus/test";
+import { afterEach, expect, vi } from "vite-plus/test";
 import { compareReviewedState } from "../../src/lib/reviewed-files.mjs";
 import { snapshot } from "../../src/lib/snapshot.mjs";
 import { createBarrierTest } from "../barrier-helpers.mjs";
@@ -82,7 +82,8 @@ test("lists nothing after a commit of the reviewed content", async () => {
   const baseline = await review(repo);
   expect(await changes(repo, baseline)).toEqual(listed());
   await git(repo, "add", "-A");
-  expect(await changes(repo, baseline)).toEqual(listed());
+  // The deletion that this adds to the index is new staged content.
+  expect(await changes(repo, baseline)).toEqual(listed([], ["gone.txt"]));
   await git(repo, "commit", "-qm", "reviewed");
 
   expect(await changes(repo, baseline)).toEqual(listed());
@@ -229,6 +230,63 @@ test("keeps a path with unusual characters whole", async () => {
   expect((await changes(repo, baseline)).changed.sort()).toEqual([...names].sort());
 });
 
+// Usefulness: requirement #2722 disk content: new bytes are listed when a clean filter gives the reviewed blob id.
+test("lists new bytes that a clean filter maps to the reviewed blob", async () => {
+  const repo = await repoWith({ "a.dat": "1\n" });
+  await git(repo, "config", "filter.strip.clean", "sed s/noise//g");
+  await write(repo, { ".gitattributes": "*.dat filter=strip\n" });
+  await commitAll(repo);
+  await write(repo, { "a.dat": "2noise\n" });
+  const baseline = await review(repo);
+  await write(repo, { "a.dat": "2noisenoise\n" });
+
+  expect(await changes(repo, baseline)).toEqual(listed(["a.dat"]));
+});
+
+// Usefulness: requirement #2722 staged content: a changed staged entry is listed, also when it then matches the work tree.
+test("lists a staged replacement and a new staged deletion", async () => {
+  const repo = await repoWith({ "a.txt": "1", "b.txt": "1", "c.txt": "1", "d.txt": "moved\n" });
+  await rm(join(repo, "d.txt"));
+  await write(repo, { "d2.txt": "moved\n", "a.txt": "staged", "b.txt": "staged" });
+  await git(repo, "add", "a.txt", "b.txt");
+  await write(repo, { "a.txt": "work" });
+  await rm(join(repo, "b.txt"));
+  await rm(join(repo, "c.txt"));
+  const baseline = await review(repo);
+  expect(await changes(repo, baseline)).toEqual(listed());
+
+  await git(repo, "add", "-A", "a.txt", "b.txt", "d.txt", "d2.txt");
+  await git(repo, "rm", "--cached", "-q", "c.txt");
+
+  // The staged rename deletes `d.txt` from the index, which the review saw as unstaged only.
+  expect(await changes(repo, baseline)).toEqual(listed(["a.txt"], ["b.txt", "c.txt", "d.txt"]));
+});
+
+// Usefulness: requirement #2722 deletions: a path that a new ignore rule hides stays on the disk, so it is never named deleted.
+test("compares a newly ignored path by its bytes and names no deletion", async () => {
+  const repo = await repoWith();
+  await write(repo, { "same.log": "1", "edit.log": "1" });
+  const baseline = await review(repo);
+  await write(repo, { ".gitignore": "*.log\n", "edit.log": "2" });
+
+  expect(await changes(repo, baseline)).toEqual(listed([".gitignore", "edit.log"]));
+});
+
+// Usefulness: requirement #2722 deletions: a file that a directory replaced is deleted.
+test("names a file that a directory replaced as deleted", async () => {
+  const repo = await repoWith({ "a.txt": "1" });
+  const baseline = await review(repo);
+  await rm(join(repo, "a.txt"));
+  await mkdir(join(repo, "a.txt"));
+  await write(repo, { "a.txt/x": "1" });
+
+  expect(await changes(repo, baseline)).toEqual(listed(["a.txt/x"], ["a.txt"]));
+
+  await commitAll(repo);
+
+  expect(await changes(repo, baseline)).toEqual(listed(["a.txt/x"], ["a.txt"]));
+});
+
 // Usefulness: requirement #2722 list bound: 100 files are listed and 101 files give no list.
 test("gives no list above 100 files", async () => {
   const repo = await repoWith();
@@ -248,7 +306,7 @@ test("gives no list for an absent, malformed, or foreign baseline", async () => 
   await write(repo, { "a.txt": "2" });
   const baseline = await review(repo);
   const snap = await snapshot(repo);
-  const [path, work, index, raw] = baseline.files[0];
+  const [path, work, index, raw, split] = baseline.files[0];
   const variants = [
     undefined,
     null,
@@ -261,9 +319,13 @@ test("gives no list for an absent, malformed, or foreign baseline", async () => 
     { ...baseline, head: "--output=x" },
     { ...baseline, files: "a.txt" },
     { ...baseline, files: [[path, work, index]] },
-    { ...baseline, files: [[path, "not a hash", index, raw]] },
-    { ...baseline, files: [[path, work, 1, raw]] },
-    { ...baseline, files: [[path, work, index, "short"]] },
+    { ...baseline, head: "a".repeat(41) },
+    { ...baseline, files: [[path, "not a hash", index, raw, split]] },
+    { ...baseline, files: [[path, `100644 ${"a".repeat(41)}`, index, raw, split]] },
+    { ...baseline, files: [[path, work, `100644 ${"a".repeat(64)}`, raw, split]] },
+    { ...baseline, files: [[path, work, 1, raw, split]] },
+    { ...baseline, files: [[path, work, index, "a".repeat(65), split]] },
+    { ...baseline, files: [[path, work, index, raw, "no"]] },
   ];
 
   for (const variant of variants) {
@@ -271,6 +333,12 @@ test("gives no list for an absent, malformed, or foreign baseline", async () => 
     expect(result.changes, JSON.stringify(variant)).toBeNull();
     expect(result.current).not.toBeNull();
   }
+
+  // A head of the other object format is malformed, so no Git read of it fails with a warning.
+  const warned = vi.spyOn(console, "error");
+  await compare(repo, { ...baseline, head: "a".repeat(64), files: [] });
+  expect(warned).not.toHaveBeenCalled();
+  warned.mockRestore();
 });
 
 // Usefulness: requirement #2722 fallbacks: a missing head object or a failed Git read gives no list.

@@ -1,5 +1,6 @@
-// The files that differ from the state that a reviewer session last reviewed (ADR 0416). A file
-// state is a Git mode and blob id, so a line-ending conversion or a clean filter adds no change.
+// The files that differ from the state that a reviewer session last reviewed (ADR 0416). The list
+// follows the changes that Git reports, so a clean filter or a sparse checkout can hide a change of
+// a clean tracked file.
 
 import { createHash } from "node:crypto";
 import { lstat, readlink } from "node:fs/promises";
@@ -14,31 +15,44 @@ import { sha256File, workTreeRoot } from "./snapshot.mjs";
 
 const MAX_CHANGED_FILES = 100;
 
-const WORK = /^\d{6} [0-9a-f]{40,64}$/;
 // The hash that `snapshot` takes of the bytes on disk.
 const RAW = /^[0-9a-f]{64}$/;
-// A stage-0 index entry reads as `WORK`. An unmerged path holds `mode id stage` records.
-const INDEX = /^\d{6} [0-9a-f]{40,64}( [1-3](,\d{6} [0-9a-f]{40,64} [1-3])*)?$/;
+
+// The forms of a state at the object id length of the repository, 40 or 64.
+const formats = (length) => {
+  const id = `[0-9a-f]{${length}}`;
+  return {
+    work: new RegExp(`^\\d{6} ${id}$`),
+    // A stage-0 index entry reads as `work`. An unmerged path holds `mode id stage` records.
+    index: new RegExp(`^\\d{6} ${id}( [1-3](,\\d{6} ${id} [1-3])*)?$`),
+  };
+};
 
 const matches = (pattern, value) =>
   value === null || (typeof value === "string" && pattern.test(value));
 
-// The baseline comes from a state file or a transcript, so it is untrusted.
-const isBaseline = (value) =>
-  isJsonObject(value) &&
-  typeof value.kind === "string" &&
-  typeof value.sessionId === "string" &&
-  typeof value.root === "string" &&
-  isFullSha(value.head) &&
-  Array.isArray(value.files) &&
-  value.files.every(
-    (file) =>
-      Array.isArray(file) &&
-      typeof file[0] === "string" &&
-      matches(WORK, file[1]) &&
-      matches(INDEX, file[2]) &&
-      matches(RAW, file[3]),
+// The baseline comes from a record file, so it is untrusted.
+const isBaseline = (value, length) => {
+  const { work, index } = formats(length);
+  return (
+    isJsonObject(value) &&
+    typeof value.kind === "string" &&
+    typeof value.sessionId === "string" &&
+    typeof value.root === "string" &&
+    isFullSha(value.head) &&
+    value.head.length === length &&
+    Array.isArray(value.files) &&
+    value.files.every(
+      (file) =>
+        Array.isArray(file) &&
+        typeof file[0] === "string" &&
+        matches(work, file[1]) &&
+        matches(index, file[2]) &&
+        matches(RAW, file[3]) &&
+        typeof file[4] === "boolean",
+    )
   );
+};
 
 const indexState = (records) => {
   if (records === undefined) return null;
@@ -80,10 +94,38 @@ async function statOrNull(path) {
 }
 
 /**
- * The `[path, work, index, raw]` state of each dirty path of `snap`, both rename paths included. It
- * starts at most two Git processes: one for the work tree modes, one for the blob ids.
+ * `split` tells whether a path has a staged change and also differs from the index in the work tree.
+ * `removed` holds the paths whose staged change is a deletion, the source of a rename included.
+ */
+function statusPaths(entries) {
+  const staged = new Set();
+  const unstaged = new Set();
+  const removed = new Set();
+  for (const { path, status, from } of entries) {
+    const [index, work] = status;
+    if (index !== " " && index !== "?") staged.add(path);
+    if (work !== " ") unstaged.add(path);
+    if (index === "D") removed.add(path);
+    if (from && index === "R") {
+      staged.add(from);
+      removed.add(from);
+    }
+    if (from && work === "R") unstaged.add(from);
+  }
+  return { split: (path) => staged.has(path) && unstaged.has(path), removed };
+}
+
+const diskMode = (stats) =>
+  stats.isSymbolicLink() ? "120000" : stats.mode & 0o100 ? "100755" : "100644";
+
+/**
+ * The `[path, work, index, raw, split]` state of each dirty path of `snap`, both rename paths
+ * included. `split` marks a staged version that differs from the work tree. It starts at most two
+ * Git processes: one for the work tree modes, one for the blob ids.
  */
 async function dirtyFiles(root, snap, git) {
+  const { work: WORK } = formats(snap.head.length);
+  const { split } = statusPaths(snap.workTree);
   const raw = new Map(snap.workTree.map(({ path, hash }) => [path, hash]));
   const paths = [
     ...new Set(snap.workTree.flatMap(({ path, from }) => (from ? [path, from] : [path]))),
@@ -105,59 +147,64 @@ async function dirtyFiles(root, snap, git) {
       const index = indexState(snap.index.get(path));
       let work = null;
       if (ids.has(path)) {
-        const own = stats[i].mode & 0o100 ? "100755" : "100644";
-        const mode = modes.get(path) ?? (WORK.test(index ?? "") ? index.slice(0, 6) : own);
+        const mode =
+          modes.get(path) ?? (WORK.test(index ?? "") ? index.slice(0, 6) : diskMode(stats[i]));
         work = `${mode} ${ids.get(path)}`;
       } else if (stats[i]?.isSymbolicLink()) {
         const target = await readlink(join(root, path));
         work = `120000 ${blobId(target, snap.head.length)}`;
       }
       if (!matches(WORK, work)) throw new Error(`no blob id for ${path}`);
-      return [path, work, index, raw.get(path) ?? null];
+      return [path, work, index, raw.get(path) ?? null, split(path)];
     }),
   );
 }
 
 /**
- * True when the bytes on disk and the mode equal the reviewed ones. A filter can give the same
- * bytes another blob id, as for a CRLF blob under `core.autocrlf`.
+ * True when the disk content of `path` equals the reviewed one. Where both states have a byte hash,
+ * the bytes decide, so no filter hides a change. Without one, the blob id decides.
  */
-async function sameBytes(root, path, [work, , raw], currentWork, currentRaw) {
-  if (raw === null || currentWork === null || work?.slice(0, 6) !== currentWork.slice(0, 6)) {
-    return false;
-  }
-  return raw === (currentRaw ?? (await sha256File(join(root, path))));
+async function sameWork(root, path, [work, , raw], current, currentRaw) {
+  if (work === null || current === null) return work === current;
+  if (work.slice(0, 6) !== current.slice(0, 6)) return false;
+  const bytes = raw === null ? null : (currentRaw ?? (await sha256File(join(root, path))));
+  return bytes === null ? work === current : bytes === raw;
 }
 
 /**
- * Compares the reviewed `[path, work, index, raw]` states with the current ones. A clean path holds
- * its index state in both places. A path with no current work tree file is a deletion.
+ * Compares the reviewed states with the current ones. A changed staged entry is listed, except for
+ * a stage or commit of the reviewed work tree content with no separate staged version. A new staged
+ * deletion is always listed. A path is named deleted only when the disk does not hold it.
  */
 async function changesSince(baseline, current, snap, git) {
-  const clean = (path) => {
-    const state = indexState(snap.index.get(path));
-    return [state, state];
-  };
   const states = (files) => new Map(files.map(([path, ...state]) => [path, state]));
   const reviewed = states(baseline.files);
   const now = states(current.files);
+  const { removed } = statusPaths(snap.workTree);
   if (baseline.head !== current.head) {
     const args = ["diff-tree", "-r", "-z", "--no-renames", baseline.head, current.head];
     for (const { path, oldMode, oldId } of rawDiff(await git(args))) {
       const state = oldMode === "000000" ? null : `${oldMode} ${oldId}`;
-      if (!reviewed.has(path)) reviewed.set(path, [state, state, null]);
+      if (!reviewed.has(path)) reviewed.set(path, [state, state, null, false]);
     }
   }
   const changed = [];
   const deleted = [];
   for (const path of [...new Set([...reviewed.keys(), ...now.keys()])].sort()) {
-    const [work, index, raw] = now.get(path) ?? clean(path);
+    let [work, index, raw] = now.get(path) ?? [];
+    if (!now.has(path)) {
+      index = indexState(snap.index.get(path));
+      // A path that an ignore rule hides stays on the disk, with no index entry and no blob id.
+      const stats = index === null ? await statOrNull(join(current.root, path)) : null;
+      work = index ?? (stats && !stats.isDirectory() ? `${diskMode(stats)} ?` : null);
+    }
     // A path with no reviewed state was clean at the reviewed head, and it is dirty now.
     const before = reviewed.get(path);
     const same =
       before !== undefined &&
-      (work === before[0] || (await sameBytes(current.root, path, before, work, raw))) &&
-      (index === before[1] || index === work);
+      (await sameWork(current.root, path, before, work, raw)) &&
+      (index === before[1] ||
+        (index === work && !before[3] && !(index === null && removed.has(path))));
     if (!same) (work === null ? deleted : changed).push(path);
   }
   return changed.length + deleted.length > MAX_CHANGED_FILES ? null : { changed, deleted };
@@ -170,7 +217,7 @@ const warn = (what, err) => logWarn(`reviewer: ${what}: ${redactAndClean(readabl
  * when the state is not exact or a read fails. `changes` is null when no list exists, so the present
  * re-read rule applies. A canceled read throws. `read` is the `gitRead`-shaped function to call.
  * @param {{ cwd: string, snap: object, baseline?: unknown, session: { kind: string, sessionId: string | null }, signal?: AbortSignal, read?: typeof gitRead }} input
- * @returns {Promise<{ current: { root: string, head: string, files: Array<[string, string | null, string | null, string | null]> } | null, changes: { changed: string[], deleted: string[] } | null }>}
+ * @returns {Promise<{ current: { root: string, head: string, files: Array<[string, string | null, string | null, string | null, boolean]> } | null, changes: { changed: string[], deleted: string[] } | null }>}
  */
 export async function compareReviewedState({
   cwd,
@@ -197,7 +244,7 @@ export async function compareReviewedState({
   }
   const usable =
     current !== null &&
-    isBaseline(baseline) &&
+    isBaseline(baseline, current.head.length) &&
     baseline.kind === session.kind &&
     baseline.sessionId === session.sessionId &&
     baseline.root === current.root;

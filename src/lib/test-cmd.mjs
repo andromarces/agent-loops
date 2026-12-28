@@ -32,13 +32,23 @@ export function testRunForModel(testRun) {
   return rest;
 }
 
+// Results whose reviewer baseline holds another file mode than the tree before the command. The
+// reviewed digest and the changed paths hold no mode of a dirty file.
+const modeChanged = new WeakSet();
+
+const sameModes = (before, after) => {
+  const modes = new Map(before.workTree.map(({ path, mode }) => [path, mode]));
+  return after.workTree.every(({ path, mode }) => !modes.has(path) || modes.get(path) === mode);
+};
+
 /**
  * True for a passing run on the state the reviewer turn starts on. The command changed no work
- * tree file, and `reportLateChangedPaths` found no later change.
+ * tree file or file mode, and `reportLateChangedPaths` found no later change.
  */
 export function testRunCoversState(testRun) {
   return (
     testRun?.status === "pass" &&
+    !modeChanged.has(testRun) &&
     testRun.workTreeChanged === false &&
     testRun.lateChangedPaths?.length === 0
   );
@@ -51,8 +61,8 @@ const MAX_CHANGED_PATHS = 20;
 // The bound and the redaction that every reported path list gets, as the output text gets them.
 const boundedPaths = (paths) => paths.slice(0, MAX_CHANGED_PATHS).map(redactAndClean);
 
-// The after-command snapshot of each result, kept off the result so it never reaches an output.
-const finalSnapshots = new WeakMap();
+// The snapshots around each command, kept off the result so they never reach an output.
+const snapshots = new WeakMap();
 // Results of a command that never ran, which have no late change to report.
 const notRun = new WeakSet();
 
@@ -67,12 +77,13 @@ const notRun = new WeakSet();
  */
 export function reportLateChangedPaths(testRun, baseline) {
   if (notRun.has(testRun)) return;
-  const final = finalSnapshots.get(testRun);
+  const { before, final } = snapshots.get(testRun) ?? {};
   if (!final) {
     testRun.lateChangedPaths = null;
     testRun.lateChangedCount = null;
     return;
   }
+  if (!sameModes(before, baseline)) modeChanged.add(testRun);
   const changed = diffSnapshots(final, baseline);
   testRun.lateChangedPaths = boundedPaths(changed);
   testRun.lateChangedCount = changed.length;
@@ -385,7 +396,7 @@ async function runInSlot({
     changedCount: changed?.length ?? null,
   };
   if (finalSnapshot) {
-    finalSnapshots.set(testRun, finalSnapshot);
+    snapshots.set(testRun, { before, final: finalSnapshot });
   }
   if (canceled) {
     throw canceledError("test command canceled", { testRun });

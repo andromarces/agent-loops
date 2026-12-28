@@ -1,13 +1,17 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { symlinkOrSkip } from "../fs-helpers.mjs";
 import {
   isInsideByIdentity,
+  readReviewedRecord,
   readSessionRecord,
+  removeReviewedRecord,
   removeSessionRecord,
+  reviewedRecordPath,
   sessionRecordPath,
+  writeReviewedRecord,
   writeSessionRecord,
 } from "../../src/lib/session-record.mjs";
 
@@ -203,4 +207,22 @@ test("a session record carries the orchestrator compaction mark and refuses a no
   } finally {
     warn.mockRestore();
   }
+});
+
+// Usefulness: requirement #2722 record reads: only a private regular file in the size bound is used.
+test("a reviewed record is private, and a symlink or an oversized file is ignored", async (ctx) => {
+  await writeReviewedRecord("fake", ID, "text");
+  const file = reviewedRecordPath("fake", ID);
+  expect(await readReviewedRecord("fake", ID)).toBe("text");
+  if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
+
+  await writeFile(file, "x".repeat(16 * 1024 * 1024 + 1));
+  expect(await readReviewedRecord("fake", ID)).toBeNull();
+
+  await removeReviewedRecord("fake", ID);
+  expect(await readReviewedRecord("fake", ID)).toBeNull();
+  await writeFile(join(dir, "other"), "text");
+  await symlinkOrSkip(ctx, join(dir, "other"), file);
+  expect(await readReviewedRecord("fake", ID)).toBeNull();
+  await removeReviewedRecord("fake", ID);
 });

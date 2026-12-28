@@ -154,8 +154,7 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * the CLI rejected the id. It does not change the role state. The caller records
  * the id and its unconfirmed mark (ADR 0016).
  * `onWorkerBoundary()`: awaited before each worker CLI starts, after each worker result, and after a
- * pull request declaration of that turn (ADR 0370). It is also awaited before a reviewer turn whose
- * state differs from the reviewed baseline, so the written role holds none (ADR 0416).
+ * pull request declaration of that turn (ADR 0370).
  * @param {object} options
  * @returns {Promise<({ exitCode: 0, summary: object, unresolvedCompare: boolean, headCompare?: "verified" } | { exitCode: 1 | 2, reason: string }) & { gate: object }>}
  */
@@ -678,8 +677,6 @@ async function runLoopBody(options, excerptState) {
         maxSteps,
         sessionPromptBytes,
         requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
-        // The transcript drops a stale reviewed baseline before the reviewer reads newer content.
-        onBaselineStale: onWorkerBoundary,
         ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),
         gh,
         readTimeoutMs,

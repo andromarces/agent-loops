@@ -1651,7 +1651,7 @@ test("a first turn and a turn with no list keep the present text", () => {
 test("only a passing test run of the current state replaces a second run", () => {
   const list = { changed: [], deleted: [] };
   const replaced =
-    "The test command below passed on this exact state. Do not run those tests again.";
+    "The test command below passed on this exact state, so those tests need no second run.";
   const present = "Run the covering tests again, or name them as not run in Checks.";
   expect(listedPrompt(list, { testRun: PASSING_RUN })).toContain(
     `${replaced} Run each other covering test, or name it as not run in Checks.`,
@@ -1671,3 +1671,23 @@ test("only a passing test run of the current state replaces a second run", () =>
     expect(prompt, name).not.toContain(replaced);
   }
 });
+
+// Usefulness: requirement #2722 rule conflict: no sentence that drops a run joins a rule that orders a full suite or every check.
+test.each(["linux", "win32"])(
+  "a required-check source that is unreadable keeps the test run on %s",
+  (platform) => {
+    const replaced = "those tests need no second run";
+    const ordered = "Run a full test suite through the test slot wrapper, or read every check";
+    const list = { changed: [], deleted: [] };
+    const unresolved = { pr: 7, status: "unresolved", summary: "no status" };
+    for (const extra of [{ requiredCheckSourceUnreadable: true }, { prChecks: unresolved }]) {
+      for (const full of [false, true]) {
+        const prompt = listedPrompt(list, { testRun: PASSING_RUN, platform, full, ...extra });
+        expect(prompt).toContain(ordered);
+        expect(prompt).toContain("Run the covering tests again, or name them as not run");
+        expect(prompt).not.toContain(replaced);
+      }
+    }
+    expect(listedPrompt(list, { testRun: PASSING_RUN, platform })).toContain(replaced);
+  },
+);

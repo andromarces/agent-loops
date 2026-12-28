@@ -67,19 +67,10 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
   // Set by the forced write. It ends every asynchronous write of the file that has not renamed.
   let forced = false;
 
-  // A transcript inside the work tree takes no write during a run, so a killed run can leave an
-  // earlier one. It therefore holds no reviewed baseline (ADR 0416).
-  const savedRoles = () => {
-    if (saveMode === "file" || !roles.reviewer?.reviewedBaseline) return roles;
-    const { reviewedBaseline: _baseline, ...reviewer } = roles.reviewer;
-    return { ...roles, reviewer };
-  };
-
   const transcriptText = () => {
     const bounded = boundedWarnings(transcriptData.warnings);
     const base = {
       ...transcriptData,
-      roles: savedRoles(),
       warnings: bounded.warnings,
       warningsOverflow: bounded.warningsOverflow,
     };
@@ -88,8 +79,8 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
       ? {
           ...base,
           roles: {
-            ...base.roles,
-            [role]: { ...base.roles[role], sessionId: id, sessionUnconfirmed: true },
+            ...roles,
+            [role]: { ...roles[role], sessionId: id, sessionUnconfirmed: true },
           },
         }
       : base;
@@ -187,7 +178,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
     );
   };
 
-  // A turn boundary: a worker turn, or a reviewer turn that drops a stale baseline. Only a transcript outside the work tree takes a write here, so no
+  // A worker turn boundary. Only a transcript outside the work tree takes a write here, so no
   // mutation check or reviewed state sees one (ADR 0027, ADR 0370).
   const writeAtWorkerBoundary = async () => {
     if (saveMode === "file") await writeTranscript();

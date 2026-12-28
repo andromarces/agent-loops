@@ -29,8 +29,6 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
-Partially superseded by [ADR 0416](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md): alternative 10, owner decision 3, and the matching consequence. The replaced part is the rejection of a transcript write between steps, only before a reviewer turn whose state differs from its reviewed baseline.
-
 ## Superseded by
 
 [adr/0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) partially supersedes this ADR. The replaced parts are decision 16's entry that reviewer audit coordination and consolidated issue creation are deferred to milestone 2, and the Context sentence that lists reviewer audit coordination as out of scope. Decisions 1 to 15 stay in force, and milestone 1 stays standalone.

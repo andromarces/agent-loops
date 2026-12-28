@@ -203,6 +203,41 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
     : null;
 }
 
+// A reviewed record holds the baseline of one reviewer session (ADR 0416). It shares the directory
+// of the session records. A turn that records no baseline removes it, and no age prunes it.
+const MAX_REVIEWED_BYTES = 16 * 1024 * 1024;
+
+/** The path of the reviewed record of one session. */
+export const reviewedRecordPath = (kind, sessionId) =>
+  join(sessionRecordsRoot(), `reviewed-${sha256(`${kind}\0${sessionId}`).slice(0, 32)}.json`);
+
+/** The text of the reviewed record of one session, or null when none is readable. */
+export async function readReviewedRecord(kind, sessionId) {
+  const file = reviewedRecordPath(kind, sessionId);
+  try {
+    const info = await lstat(file);
+    if (!info.isFile() || info.size > MAX_REVIEWED_BYTES) {
+      return refuse(file, "not a regular file in the size bound");
+    }
+    if (process.getuid && info.uid !== process.getuid())
+      return refuse(file, "not owned by the user");
+    return await readFile(file, "utf8");
+  } catch (err) {
+    return err?.code === "ENOENT" ? null : refuse(file, "unreadable");
+  }
+}
+
+/** Replaces the reviewed record of one session. */
+export async function writeReviewedRecord(kind, sessionId, text) {
+  const file = reviewedRecordPath(kind, sessionId);
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(file, text, { mode: 0o600 });
+}
+
+/** Removes the reviewed record of one session. A missing record is no failure. */
+export const removeReviewedRecord = (kind, sessionId) =>
+  rm(reviewedRecordPath(kind, sessionId), { force: true });
+
 function refuse(file, reason) {
   logWarn(`The session record ${file} is ignored: it is ${reason}.`);
   return null;

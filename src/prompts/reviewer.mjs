@@ -40,8 +40,9 @@ const RESUMED_SESSION_RULE =
   "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
 
 // With a list of changed files, the resumed turn reads those files again in place of every assessed
-// file (ADR 0416). JSON encoding keeps each untrusted path on one line.
-const changedFilesRule = ({ changed, deleted }, testRun) => {
+// file (ADR 0416). JSON encoding keeps each untrusted path on one line. `covered` marks a passing
+// test run that replaces a second one, and no sentence forbids a run that another text asks for.
+const changedFilesRule = ({ changed, deleted }, covered) => {
   const list = (title, paths) =>
     paths.length === 0 ? [] : [title, ...paths.map((path) => `- ${JSON.stringify(path)}`)];
   const lines = [
@@ -52,8 +53,8 @@ const changedFilesRule = ({ changed, deleted }, testRun) => {
   const read = listed
     ? "Read each changed file again from disk, and each assessed file that your session no longer holds."
     : "Read again from disk each assessed file that your session no longer holds.";
-  const tests = testRunCoversState(testRun)
-    ? "The test command below passed on this exact state. Do not run those tests again. Run each other covering test, or name it as not run in Checks."
+  const tests = covered
+    ? "The test command below passed on this exact state, so those tests need no second run. Run each other covering test, or name it as not run in Checks."
     : "Run the covering tests again, or name them as not run in Checks.";
   return `This turn continues an earlier review session.${listed ? `\n${lines.join("\n")}` : " No file changed since your last review."}
 
@@ -362,8 +363,11 @@ export function reviewerPrompt({
   const prWork = named !== null || prChecks !== null;
   const namedPr = named !== null && prChecks === null ? namedPrLine(named) : null;
   const tests = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
+  // The rule for unreadable checks orders a full suite or every check, so no pass replaces a run.
   const reread =
-    changedFiles === null ? RESUMED_SESSION_RULE : changedFilesRule(changedFiles, testRun);
+    changedFiles === null
+      ? RESUMED_SESSION_RULE
+      : changedFilesRule(changedFiles, testRunCoversState(testRun) && !noReadableChecks);
   const resumedRule = resumed ? `${reread}\n\n` : "";
   const sandbox =
     sandboxMode === null

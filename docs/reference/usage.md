@@ -299,9 +299,9 @@ The transcript records each validated orchestrator action, each child result, an
 
 - A `--transcript` outside the work tree has no removal command. Its excerpt files sit in a sibling `.excerpts` directory, which the user deletes with it. A transcript inside the work tree uses a private directory under `stateRoot()`, which the run removes.
 
-A headless run also writes a transcript outside the work tree before and after each worker turn (ADR 0370). It writes again after a pull request declaration of that turn. It also writes before a reviewer turn whose state differs from the reviewed baseline (ADR 0416). A failed write only warns.
+A headless run also writes a transcript outside the work tree before and after each worker turn (ADR 0370). It writes again after a pull request declaration of that turn. A failed write only warns.
 
-The reviewer role can hold `reviewedBaseline`, the state that its session last reviewed. It holds paths, Git modes, hashes, the head, and the session identity, and no file content. A transcript inside the work tree holds none ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)).
+The reviewer role can hold `reviewedMark`, which binds the reviewed record of its session to the last reviewer turn. That record sits outside the transcript and holds no file content ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)).
 
 It records a top-level `runNonce`, a random UUID of the run (ADR 0027). The nonce binds the session record of [ADR 0027](https://github.com/andromarces/agent-loops/blob/main/adr/0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) to that run, because no transcript field before the first turn is unique to a run. The transcript records `mode` only when the run named one (issue #337), so a mode-free run writes the same file shape as before, except for that `runNonce`.
 

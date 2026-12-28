@@ -19,7 +19,7 @@ import {
   StartupFileGuardError,
 } from "./lib/startup-file-guard.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
-import { compareReviewedState } from "./lib/reviewed-files.mjs";
+import { createReviewedTurn } from "./lib/reviewed-turn.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
   copiedTaskReportRecordLabels,
@@ -437,8 +437,6 @@ export async function runChild(options) {
     // Called once the CLI has started, so the dispatcher can record which process the directory
     // belongs to. A rejection warns and never changes the turn.
     onTurnChild,
-    // Awaited before the reviewer CLI starts, when the current state differs from the baseline of the role.
-    onBaselineStale,
     // One run-level latch shared by every Codex role, so a rollout read warns once per run.
     runWarningLatch = null,
     // A test uses onMainWatch, mainWatchDeadlineMs, and mainReadDeadlineMs to bound the watch and
@@ -467,12 +465,8 @@ export async function runChild(options) {
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
   const bodyEditPr = knownPr ?? pr;
-  // A reviewer turn takes the baseline (ADR 0416). Only an ok turn of an exact state, with one
-  // uncompacted conversation, sets a new one. Another turn can leave newer content in the session.
-  const priorBaseline = role.reviewedBaseline;
-  delete role.reviewedBaseline;
-  // The state that this reviewer turn reviews, and the files that changed since the baseline.
-  let reviewedFiles = { current: null, changes: null };
+  // Created before any prompt, so it reads the prompt byte sum of the last turn (ADR 0416).
+  const reviewedTurn = isReviewer ? createReviewedTurn(role) : null;
   // Whether a call of this turn compacted the role conversation.
   let sessionCompacted = false;
   // The body-edit gate for every turn of this call: the known PR and the init task never change
@@ -1016,16 +1010,7 @@ export async function runChild(options) {
               reviewed = reviewedState(before);
               if (testRun) reportLateChangedPaths(testRun, before);
               prChecks = await readStatus(reviewed);
-              reviewedFiles = await compareReviewedState({
-                cwd,
-                snap: before,
-                baseline: priorBaseline,
-                session: { kind: role.kind, sessionId: role.sessionId },
-                signal,
-              });
-              const { changes } = reviewedFiles;
-              const unchanged = changes?.changed.length === 0 && changes.deleted.length === 0;
-              if (priorBaseline !== undefined && !unchanged) await onBaselineStale?.();
+              const changedFiles = await reviewedTurn?.compare({ cwd, snap: before, signal });
               // Only a turn with a stored session id carries the re-read text (ADR 0193, ADR 0416).
               return runFn(
                 (first, turnTask, checkpoint = null, checkpointTrigger = null) =>
@@ -1035,7 +1020,7 @@ export async function runChild(options) {
                     prChecks,
                     testRun,
                     resumed: role.sessionId !== null,
-                    changedFiles: reviewedFiles.changes,
+                    changedFiles,
                     full: first,
                     sandboxMode: sandbox,
                     task: turnTask,
@@ -1147,18 +1132,11 @@ export async function runChild(options) {
     } else {
       role.conversationReplaced = true;
     }
-    if (
-      reviewedFiles.current &&
-      !sessionCompacted &&
-      replacementSeen === 0 &&
-      role.sessionId !== null
-    ) {
-      role.reviewedBaseline = {
-        kind: role.kind,
-        sessionId: role.sessionId,
-        ...reviewedFiles.current,
-      };
-    }
+    await reviewedTurn?.complete({
+      report,
+      compacted: sessionCompacted,
+      replaced: replacementSeen > 0,
+    });
     return {
       role: roleName,
       status: "ok",
@@ -1195,6 +1173,7 @@ export async function runChild(options) {
       }),
     };
   } catch (err) {
+    await reviewedTurn?.discard();
     const isCanceled = readProp(err, "isCanceled");
     const fatal = isFatalTurnError(err);
     const replacementEvidence = () =>

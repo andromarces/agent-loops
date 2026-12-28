@@ -6,8 +6,6 @@ partially-superseded
 
 Partially superseded by [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md). It replaces decision 4's rule of no write before a resumed turn, and alternative 2. That applies only to a worker turn with a transcript outside the work tree. No write runs between the byte count and the adapter call. Every other part stays in force.
 
-Partially superseded by [ADR 0416](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md): decision 4 and alternative 2, for a reviewer turn whose state differs from its reviewed baseline. The headless run writes the transcript before that turn.
-
 ## Superseded by
 
 [adr/0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) partially supersedes this ADR. It writes the transcript before each worker turn, when the transcript is outside the work tree. Every other decision stays in force.

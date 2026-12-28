@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -32,8 +33,10 @@ const FINISH = JSON.stringify({
   summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
 });
 
-// Usefulness: acceptance #2722: the list survives a chain of two --continue-from links in a review-only run.
-test("a review-only chain of two continuations lists only what changed since the last review", async () => {
+const PRESENT = "Read again from disk each file that you assess.";
+
+// Usefulness: acceptance #2722: the list survives a chain of --continue-from links, and only the latest link lists from the record.
+test("a chain of continuations lists only what changed, and an older transcript gets no list", async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   const repo = await createTempRepo();
@@ -44,10 +47,9 @@ test("a review-only chain of two continuations lists only what changed since the
   await execa("git", ["add", "-A"], { cwd: repo });
   await execa("git", ["commit", "-qm", "files"], { cwd: repo });
   const prompts = [];
-  // The reviewed baseline that the transcript of the link holds during its reviewer turn, or
-  // `no file` when the link wrote none before the turn.
+  // Whether the transcript of the link existed during its reviewer turn.
   const written = [];
-  // Each link runs one reviewer turn, then finishes.
+  // Each link runs one reviewer turn, then finishes. A null name runs with no transcript.
   const link = async (name, from) => {
     const replies = [REVIEW, FINISH];
     const adapter = (reply) => ({
@@ -56,7 +58,7 @@ test("a review-only chain of two continuations lists only what changed since the
         return reply(prompt);
       },
     });
-    const transcript = join(out, `${name}.json`);
+    const transcript = name === null ? null : join(out, `${name}.json`);
     await main(
       [
         "--orchestrator",
@@ -71,8 +73,7 @@ test("a review-only chain of two continuations lists only what changed since the
         "review-only",
         "--cwd",
         repo,
-        "--transcript",
-        transcript,
+        ...(transcript ? ["--transcript", transcript] : []),
         ...(from ? ["--continue-from", from] : []),
       ],
       {
@@ -80,12 +81,7 @@ test("a review-only chain of two continuations lists only what changed since the
         claude: adapter(() => ACCEPT),
         agy: adapter(async (prompt) => {
           prompts.push(prompt);
-          written.push(
-            await readFile(transcript, "utf8").then(
-              (text) => JSON.parse(text).roles.reviewer.reviewedBaseline,
-              () => "no file",
-            ),
-          );
+          written.push(transcript !== null && existsSync(transcript));
           return ACCEPT;
         }),
       },
@@ -97,46 +93,19 @@ test("a review-only chain of two continuations lists only what changed since the
   const first = await link("first");
   await writeFile(join(repo, "a.txt"), "2");
   const second = await link("second", first);
+  expect(prompts.at(-1)).toContain('Files changed since your last review:\n- "a.txt"\n\n');
   await writeFile(join(repo, "b.txt"), "2");
   const third = await link("third", second);
-
-  expect(prompts[1]).toContain('Files changed since your last review:\n- "a.txt"\n\n');
-  expect(prompts[2]).toContain('Files changed since your last review:\n- "b.txt"\n\n');
-  const stored = JSON.parse(await readFile(third, "utf8")).roles.reviewer.reviewedBaseline;
-  expect(stored.files.map(([path]) => path)).toEqual(["a.txt", "b.txt"]);
-  await link("unchanged", third);
-  // A stale baseline leaves the transcript before the turn. An unchanged one takes no write.
-  expect(written).toEqual(["no file", undefined, undefined, "no file"]);
-
-  // A transcript inside the work tree is written at the end only, so a killed run can leave an
-  // earlier one. It holds no baseline.
-  const inside = join(repo, "run.json");
-  await main(
-    [
-      "--orchestrator",
-      "codex",
-      "--worker",
-      "claude",
-      "--reviewer",
-      "agy",
-      "--task",
-      "long task",
-      "--mode",
-      "review-only",
-      "--cwd",
-      repo,
-      "--transcript",
-      inside,
-      "--continue-from",
-      third,
-    ],
-    {
-      codex: { run: async () => FINISH },
-      claude: { run: async () => ACCEPT },
-      agy: { run: async () => ACCEPT },
-    },
-  );
-  expect(
-    JSON.parse(await readFile(inside, "utf8")).roles.reviewer.reviewedBaseline,
-  ).toBeUndefined();
+  expect(prompts.at(-1)).toContain('Files changed since your last review:\n- "b.txt"\n\n');
+  // The session passed the state of the first link.
+  await link("older", first);
+  expect(prompts.at(-1)).toContain(PRESENT);
+  const fourth = await link("fourth", third);
+  // A run with no transcript advances the session.
+  await writeFile(join(repo, "a.txt"), "3");
+  await link(null, fourth);
+  await link("after", fourth);
+  expect(prompts.at(-1)).toContain(PRESENT);
+  // No link writes its transcript before the reviewer turn.
+  expect(written).not.toContain(true);
 });

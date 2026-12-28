@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 import { afterEach, expect, vi } from "vite-plus/test";
-import { writeState } from "../../src/lib/runstate.mjs";
+import { statePaths, writeState } from "../../src/lib/runstate.mjs";
+import { writeReviewedRecord } from "../../src/lib/session-record.mjs";
 import {
   cleanup,
   INIT_OVERRIDES,
@@ -17,66 +18,86 @@ vi.mock("../../src/lib/runstate.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return { ...real, writeState: vi.fn(real.writeState) };
 });
+vi.mock("../../src/lib/session-record.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, writeReviewedRecord: vi.fn(real.writeReviewedRecord) };
+});
 
 const test = createBarrierTest();
 
 afterEach(cleanup);
 
 const PRESENT = "Read again from disk each file that you assess.";
+const NONE = "No file changed since your last review.";
 const ACCEPT = `\`\`\`agent-loop-report\n${JSON.stringify({ conclusion: "done", why: "ok", blockers: "none", checks: "none", verdict: "accept" })}\n\`\`\``;
 
-async function dirtyRepo() {
+async function reviewedRun() {
   const repo = await newRunRepo();
   await writeFile(join(repo, "a.txt"), "1");
   await writeFile(join(repo, "b.txt"), "1");
   await execa("git", ["add", "-A"], { cwd: repo });
   await execa("git", ["commit", "-qm", "files"], { cwd: repo });
-  return repo;
-}
-
-// Usefulness: acceptance #2722: the list survives a separate role dispatch process, an unchanged one adds no state write, and a failed turn drops it.
-test("the baseline lives in the state file across separate reviewer dispatches", async () => {
-  const repo = await dirtyRepo();
-  const heldDuringTurn = [];
-  const readDuringTurn = async (reply) => {
-    heldDuringTurn.push((await readRepoState(repo)).roles.reviewer.reviewedBaseline);
-    return reply;
-  };
   const reviewer = recordingAdapter([]);
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
-  const writes = async (reply = ACCEPT, init = []) => {
+  // One separate dispatch. It returns the prompt and the state and record write counts.
+  const turn = async (reply = ACCEPT, init = []) => {
     reviewer.run = async function (state, prompt) {
       this.recorded.push({ prompt });
       state.sessionId ??= "sess-r";
-      return readDuringTurn(reply);
+      return reply;
     };
     vi.mocked(writeState).mockClear();
+    vi.mocked(writeReviewedRecord).mockClear();
     await reviewerTurn(repo, agents, init);
-    return vi.mocked(writeState).mock.calls.length;
+    return {
+      prompt: reviewer.recorded.at(-1).prompt,
+      stateWrites: vi.mocked(writeState).mock.calls.length,
+      recordWrites: vi.mocked(writeReviewedRecord).mock.calls.length,
+    };
   };
+  await turn(ACCEPT, INIT_OVERRIDES);
+  return { repo, turn };
+}
 
-  await writes(ACCEPT, INIT_OVERRIDES);
-  const recorded = (await readRepoState(repo)).roles.reviewer.reviewedBaseline;
-  expect(recorded).toMatchObject({ sessionId: "sess-r", kind: "fake2", files: [] });
+// Usefulness: acceptance #2722: the list survives a separate role dispatch process, and an unchanged one adds no write.
+test("the list survives separate reviewer dispatches, and an unchanged one writes no record", async () => {
+  const { repo, turn } = await reviewedRun();
   await writeFile(join(repo, "a.txt"), "2");
-  const changedWrites = await writes();
-  expect(reviewer.recorded.at(-1).prompt).toContain('- "a.txt"');
-  expect(reviewer.recorded.at(-1).prompt).not.toContain("b.txt");
-  const changed = JSON.stringify((await readRepoState(repo)).roles.reviewer.reviewedBaseline);
+  const changed = await turn();
+  expect(changed.prompt).toContain('- "a.txt"');
+  expect(changed.prompt).not.toContain("b.txt");
+  expect(changed.recordWrites).toBe(1);
 
-  const unchangedWrites = await writes();
+  const unchanged = await turn();
 
-  expect(unchangedWrites).toBe(changedWrites);
-  expect(JSON.stringify((await readRepoState(repo)).roles.reviewer.reviewedBaseline)).toBe(changed);
-  // A dispatch that dies during a turn leaves no baseline for the resumed session.
-  expect(heldDuringTurn).toEqual([undefined, undefined, undefined]);
+  expect(unchanged.prompt).toContain(NONE);
+  expect(unchanged.recordWrites).toBe(0);
+  expect(unchanged.stateWrites).toBe(changed.stateWrites);
+  // The state holds a digest of the record, and no path of it.
+  expect(JSON.stringify((await readRepoState(repo)).roles.reviewer)).not.toContain("a.txt");
+});
 
-  await writes(() => {});
-  reviewer.run = async () => {
-    throw new Error("turn failed");
-  };
-  await reviewerTurn(repo, agents);
-  expect((await readRepoState(repo)).roles.reviewer.reviewedBaseline).toBeUndefined();
-  await writes();
-  expect(reviewer.recorded.at(-1).prompt).toContain(PRESENT);
+// Usefulness: requirement #2722 other versions: a state that main advanced keeps the unknown mark and uses the present rule.
+test("a state that another version advanced uses the present rule", async () => {
+  const { repo, turn } = await reviewedRun();
+  const state = await readRepoState(repo);
+  // Main raises the prompt byte sum on a turn and keeps the fields that it does not know.
+  state.roles.reviewer.sessionPromptBytes += 100;
+  await writeState(statePaths({ cwd: repo }).stateFile, state);
+
+  expect((await turn()).prompt).toContain(PRESENT);
+});
+
+// Usefulness: requirement #2722 incomplete review: the null report mark reaches the next dispatch process.
+test("the turn after a null report records nothing across dispatches", async () => {
+  const { turn } = await reviewedRun();
+  await turn("no record");
+
+  const reportOnly = await turn();
+  expect(reportOnly.prompt).toContain(PRESENT);
+  expect(reportOnly.recordWrites).toBe(0);
+  const next = await turn();
+  expect(next.prompt).toContain(PRESENT);
+  expect(next.recordWrites).toBe(1);
+  expect((await turn()).prompt).toContain(NONE);
 });
