@@ -53,6 +53,7 @@ Andro Marces
 ## Links
 
 - [Issue #2761: Enforce the main work tree stop in the runtime of a batch loop](https://github.com/andromarces/agent-loops/issues/2761)
+- [PR #2768: Enforce the main work tree stop in the headless runtime](https://github.com/andromarces/agent-loops/pull/2768)
 - [ADR 0242: Report a fast-forward that keeps unchanged local edits as mainWorkTreeFastForward](0242-report-a-fast-forward-that-keeps-unchanged-local-edits.md)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
 - [ADR 0257: Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md)
