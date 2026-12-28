@@ -63,6 +63,7 @@ Andro Marces
 
 - [Issue #2722](https://github.com/andromarces/agent-loops/issues/2722)
 - [Issue #2716](https://github.com/andromarces/agent-loops/issues/2716)
+- [PR #2779](https://github.com/andromarces/agent-loops/pull/2779)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - [ADR Index](README.md)
 - Code: `src/lib/reviewed-files.mjs`, `src/child-turn.mjs`, and `src/prompts/reviewer.mjs`
