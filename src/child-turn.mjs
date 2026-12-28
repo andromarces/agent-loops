@@ -470,7 +470,7 @@ export async function runChild(options) {
   // A resumed reviewer delta gets no task text, so the tracking gate uses the init task.
   const trackingGate = taskNamesTrackingIssue(task);
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
-  // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
+  // set it. A successful full main turn or worker preamble turn without another detected compaction clears it without a new replacement.
   // A saved-prompt signal on a failed or canceled turn also clears it, and a later cancel does not
   // restore it. Any other cancel keeps pending full rules.
   const carriedReplaced = role.conversationReplaced === true;
@@ -737,7 +737,7 @@ export async function runChild(options) {
     }
     const resumedId = role.sessionId;
     let rerunUsed = false;
-    // A fresh session carries the full rules, so a successful attempt clears pending full rules.
+    // A fresh session carries the full rules, so a successful attempt without another detected compaction clears pending full rules.
     const invokeAttempt = async (first, checkpoint, checkpointTrigger, fresh) => {
       if (fresh) fullRulesCarried = true;
       return invokeWithTask(first, buildPrompt, { checkpoint, checkpointTrigger });

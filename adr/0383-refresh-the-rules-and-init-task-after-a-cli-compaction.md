@@ -62,10 +62,10 @@ The issue records the session counts and the probes that found a signal per CLI.
 ## Consequences
 
 - A worker or reviewer conversation with a detected compaction gets the full rules and init task on its next turn.
-- The turn after that sends the ADR 0256 delta again.
-- A headless orchestrator with a detected compaction gets its instructions and task again with one short sentence.
+- A successful refill without another detected compaction allows the next delta.
+- A retained headless session receives a compaction notice with its instructions and task. An ordinary pending prompt also receives directions for answering it.
 - A compaction keeps the session, so edits and review history stay.
-- Copilot, Antigravity, and Muse compactions stay unseen, so their next turns send a delta.
+- Copilot, Antigravity, and Muse schedule no compaction refill, so their next turns send a delta.
 
 ## Alternatives
 

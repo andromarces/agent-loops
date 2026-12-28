@@ -309,7 +309,7 @@ const REVIEWER_READ_ONLY_RULE =
 /**
  * Builds a reviewer prompt from `pr`, `prChecks`, `testRun`, `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, and `requiredCheckSourceUnreadable`.
  * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, and `requiredCheckSourceUnreadable` the no-source text.
- * `full` sends the full rule set, and `resumed` adds the re-read rule and sends the short delta when `full` is false.
+ * `full` defaults to `!resumed` and sends the full rule set, and a resumed turn includes the re-read rule in either form.
  * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part, and `sandboxMode` adds a full note or one delta mode line.
  * `task` adds the init block, `scratchDir` names the scratch folder, and `taskNamesIssue` overrides the init-task test.
  * `platform` selects shell command forms, and an omitted `execPath` or `cliPath` uses the default.

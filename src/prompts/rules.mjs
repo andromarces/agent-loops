@@ -267,6 +267,7 @@ ${windowsBullets}  - One argument after -- keeps the shell-string form.
 
 // The three body-lock command forms. A shell worker prompt renders them through
 // `bodyLockCommandForms` when its body-edit gate is open. Each names the Node binary and CLI script of the run.
+// A list is null when a path cannot be quoted, and `bodyLockRule` then gives the fallback.
 export const BODY_LOCK_READ_COMMAND = () =>
   "body-lock --repo <owner>/<repo> --number <n> --read <file> [--kind issue|pr]";
 export const BODY_LOCK_REPLACE_COMMAND = () =>
@@ -277,8 +278,8 @@ export const BODY_LOCK_APPEND_COMMAND = () =>
 /**
  * The body-lock command forms of one run: the read, replace, and append forms, each a list per
  * shell form. A list is null when a path cannot be quoted the same way in every shell
- * (`cliCommandForms`). A shell worker prompt renders its body-lock commands from here when its
- * body-edit gate is open. The headless parent prompt points to the worker prompt without carrying a command.
+ * (`cliCommandForms`), and `bodyLockRule` then gives the fallback. A shell worker prompt renders
+ * its body-lock commands from here when its body-edit gate is open. The headless parent prompt points to the worker prompt without carrying a command.
  */
 export function bodyLockCommandForms(options) {
   return {
@@ -291,9 +292,10 @@ export function bodyLockCommandForms(options) {
 export const BODY_DIFF_COMMAND = () => "body-diff <first file> <edited file>";
 
 /**
- * The body-diff command forms of one run, each a list per shell form. A list is null when a path
- * cannot be quoted the same way in every shell (`cliCommandForms`). A shell worker prompt whose paths
- * render these forms names the Node binary and CLI script, with the body-lock path options. A no-shell worker omits the body-diff rule.
+ * The body-diff command forms of one run are lists per shell form and null when a path cannot be quoted in
+ * every shell (`cliCommandForms`). A shell worker prompt whose paths render these forms names the
+ * Node binary and CLI script, with the body-lock path options. A no-shell worker omits the body-diff rule.
+ * The locked path prints the diff during replace. The shell fallback carries the body-diff rule, which gives text instructions when the command cannot render.
  * @returns {Array<{ shell: string, command: string }> | null}
  */
 export function bodyDiffCommandForms(options) {

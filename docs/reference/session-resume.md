@@ -79,7 +79,7 @@ A first turn, a replaced conversation, a missing session, and a detected compact
 A detected compaction of a worker or reviewer keeps the session, marks pending full rules, and clears the task mark.
 It starts no preamble-only turn, no task-only turn, and no rerun.
 
-The runtime keeps pending full rules until a full turn succeeds.
+The runtime keeps pending full rules until a full turn succeeds without another detected compaction.
 A repair turn and a failed or canceled child turn keep that state.
 A cancel counts the init task delivered only when its prompt reached the adapter call in a session with a known id.
 A saved-prompt signal counts a carried task delivered and clears pending full rules in the same session.

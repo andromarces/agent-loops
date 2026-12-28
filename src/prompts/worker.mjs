@@ -39,7 +39,7 @@ const commitMessageRule =
 const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body and the pull request title in place. ${PR_BODY_WHOLE_CHANGE} Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
 
 // The resumed delta holds one short form of the body rule. It renders on every resumed delta turn
-// whose run can hold an open pull request, not only while the body-edit mark is set.
+// with an open body-edit gate, not only while the body-edit mark is set.
 const resumedPrBodyRule =
   "After each push, keep the pull request body and title describing the whole change against the base branch, never only the fix.";
 
@@ -114,11 +114,12 @@ const hookOutputRule =
   "Write the output of `git commit` or `git push` into a file, then print the exit code and the failing and summary lines. Do not pipe `git commit` or `git push` through a filter that cuts the hook output or hides its exit code. Report the hook result in Checks.";
 
 // The body-edit rules render only for a run with a PR or an issue task.
-// The shell worker body-lock and diff rules render the CLI command.
-// They take the same path options as the test slot rule.
+// The locked path prints the diff during replace.
+// The shell fallback carries the body-diff rule, which gives text instructions when the command cannot render.
+// The shell worker body-lock and diff rules take the same path options as the test slot rule.
 // The owner can edit the task issue during the run, so a worker edit that replaces text it does
-// not own loses the new requirement. A fresh read before a non-append edit catches the difference.
-// A no-shell worker omits the body-lock and diff rules.
+// not own loses the new requirement. A fresh read before a non-append edit catches the difference,
+// and a no-shell worker omits the body-lock and diff rules.
 const taskIssueProtectionRule =
   "Before an edit that is not append-only of the issue that the task addresses, read the issue again and compare it with the issue text that you worked from. When lines that your edit does not own differ, write nothing and report the difference in `blockers`.";
 
@@ -235,9 +236,9 @@ const resumedReportLead = () => {
 /**
  * `firstTurn` adds the full preamble and rules, and a delta restates the report and first-turn rules line.
  * `task` adds the init task block on a full turn, and `slotOptions` sets the `testSlotRule` Node and CLI paths.
- * `run` holds `pr`, `task`, `bodyEditRulesPending`, `workerNoBrowser`, and `workerNoShell`.
- * Body-edit rules need a PR or issue task and render on a full turn or a delta with pending mark and open gate.
- * That delta with the pending mark and open gate also renders the short PR body rule and, with a shell, closing issues.
+ * A PR, or an init task that names an issue as #<digits> or a GitHub issue URL, opens the body-edit gate.
+ * An open gate adds the short PR-body rule to every delta, and a full turn renders the body-edit rules when the gate is open.
+ * A pending mark also adds the body-edit rules and, with a shell, the closing-issues rule.
  * A `workerNoShell` run omits shell rules and keeps the file, content, and report rules.
  */
 export function workerPrompt(
