@@ -1,4 +1,4 @@
-# 0390. Support Muse Code as a parent harness, worker, and reviewer
+# 0400. Support Muse Code as a parent harness, worker, and reviewer
 
 ## Status
 
