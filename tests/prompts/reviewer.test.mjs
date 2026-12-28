@@ -4,6 +4,7 @@ import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
 import { auditReviewerPrompt, reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { INHERITED_TMPDIR_ENV } from "../../src/lib/inherited-tmpdir.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
+import { CREDENTIAL_RULE } from "./orchestrator-helpers.mjs";
 
 const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
 const WINDOWS_PROMPT_PATHS = { execPath: "C:/node/node.exe", cliPath: "C:/repo/src/cli.mjs" };
@@ -1607,4 +1608,23 @@ test("a passed test run omits failure and timeout guidance and keeps work tree c
   const failed = reviewerPrompt({ prompt: "check", testRun: TEST_RUN });
   expect(failed).toContain("A timed-out result is neither a pass nor a failure.");
   expect(failed).toContain("A failed command is evidence of a failure");
+});
+
+// Usefulness: acceptance of #2754: the full reviewer turn has a shell, so it carries the rule on each platform form.
+test("a full reviewer turn carries the GitHub credential rule", () => {
+  for (const platform of ["linux", "win32"]) {
+    expect(reviewerPrompt({ prompt: "review the fix", platform }), platform).toContain(
+      CREDENTIAL_RULE,
+    );
+  }
+});
+
+// Usefulness: acceptance of #2754: the audit reviewer has a shell and builds its prompt apart from the loop reviewer.
+test("the audit reviewer prompt carries the GitHub credential rule", () => {
+  expect(auditReviewerPrompt({ prompt: "audit the revision" })).toContain(CREDENTIAL_RULE);
+});
+
+// Usefulness: #2754 keeps the first-turn placement of the secret file rule, so a resumed delta sends no copy.
+test("a resumed reviewer delta omits the GitHub credential rule", () => {
+  expect(reviewerPrompt({ prompt: "continue", resumed: true })).not.toContain("GitHub credential");
 });

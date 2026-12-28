@@ -17,6 +17,7 @@ import {
   processRule,
   REQUIRE_CI_GATE_SENTENCE,
   secretFileRule,
+  githubCredentialRule,
   tempPathRule,
   tempRemovalRule,
   testSlotRule,
@@ -378,6 +379,7 @@ ${probeCopyRule("repository", { platform })}
 ${processRule}
 ${output}
 ${secretFileRule}
+${githubCredentialRule}
 ${privateRepoFileRule}
 ${testSlotRule({ platform, execPath, cliPath })}
 
@@ -409,6 +411,7 @@ ${remoteWriteRule}
 ${probeCopyRule("repository")}
 ${processRule}
 ${secretFileRule}
+${githubCredentialRule}
 ${privateRepoFileRule}
 ${testSlotRule()}
 ${unnamedHostRule()}

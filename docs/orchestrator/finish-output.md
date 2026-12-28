@@ -11,11 +11,7 @@ Name a durable path for a kept artifact, such as the operator's scratch path or 
 The gate is on the turn, not on a report. A turn that ended in an error satisfies
 it, so the finish can carry no report. The runtime checks that all five required
 summary keys are non-empty strings, and an optional `notes` key is accepted.
-It refuses a finish that holds any other
-key and names each unknown key. The `role finish`
-stdin object allows the six summary keys and an optional boolean
-`unresolvedCompare`. It never compares the summary content with what the
-reviewer returned.
+It never compares the summary content with what the reviewer returned.
 
 A `review-only` finish needs a reviewer turn that ran, whatever it returned. The
 runtime does not compare the summary with the reviewer result. Record the
@@ -72,27 +68,24 @@ refusal names each unknown key.
 
 The envelope then carries
 `"unresolvedCompare": true` and the state file records the same field beside
-`summary`. A finish with the
+`summary`, with no transcript event. A finish with the
 field absent, or set to `false`, is a verified finish. The marker cannot be
 combined with `--require-ci`. A run that cannot use `--require-ci`, for example one whose base branch requires a check this credential cannot read,
 finishes with `--compare-head <pr>`, or records the marker when it cannot
 read the PR head. A base branch whose required-check sources each state that it
 holds no required check can use the gate.
 
-A run that cannot use `--require-ci` finishes with `--compare-head <pr>`, for a repository
-whose required-check sources are unreadable. The runtime reads the PR head and
+With `--compare-head`, the runtime reads the PR head and
 state and refuses the finish unless the PR is open, its head equals `reviewed.head`, and the
 reviewed tree is clean. A closed or merged PR refuses even when its head is unchanged.
 
-The required wait before that finish, and the `--all` wait when no source can
-state the required checks, are in
-[Finish with --compare-head](finish-compare-head.md).
+The command and the `headCompare` record are in
+[Finish with --compare-head](finish-compare-head.md). So are the required wait before that
+finish and the `--all` wait when no source can state the required checks.
 
 The runtime
 reads no required-check source or check result and claims none, so `verified` still states what
-the checks showed. A finish that also sets `unresolvedCompare` is refused. Dispatch the reviewer again when the PR head moved, then repeat the finish. The
-command and the `headCompare` record are in
-[Finish with --compare-head](finish-compare-head.md).
+the checks showed. A finish that also sets `unresolvedCompare` is refused. Dispatch the reviewer again when the PR head moved, then repeat the finish.
 
 A run that can use the gate finishes with `agent-loop role finish --require-ci <pr>`.
 

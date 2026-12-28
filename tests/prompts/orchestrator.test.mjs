@@ -28,6 +28,7 @@ import {
   resultPrompt,
   waitChecksCommand,
 } from "../../src/prompts/orchestrator.mjs";
+import { PARENT_CREDENTIAL_RULE } from "./orchestrator-helpers.mjs";
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
 import { bodyLockCommandForms, REMOTE_WRITE_ACTIONS } from "../../src/prompts/rules.mjs";
@@ -4008,4 +4009,12 @@ test("resultPrompt keeps the bytes of a timeout result without a switch", () => 
     "The next worker turn is a new session on another model, so its prompt must be self-contained.",
   );
   expect(payloadLine(switched)).toBe(payloadLine(plain));
+});
+
+// Usefulness: acceptance of #2754: the headless orchestrator writes the child prompts, so its full turn carries the rule in each mode.
+test("the first orchestrator turn carries the GitHub credential rule in each mode", () => {
+  for (const mode of [null, "work-first", "review-first", "review-only"]) {
+    const prompt = initialPrompt({ task: "Fix the bug", maxSteps: 4, mode });
+    expect(prompt, String(mode)).toContain(PARENT_CREDENTIAL_RULE);
+  }
 });

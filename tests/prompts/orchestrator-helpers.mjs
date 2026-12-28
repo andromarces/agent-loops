@@ -201,3 +201,10 @@ export function commitTargets(text) {
   const flat = text.replace(/\s+/g, " ");
   return [...flat.matchAll(new RegExp(BRANCH_TARGET.source, "gi"))].map((match) => match[1].trim());
 }
+
+/** The GitHub credential rule as observable prompt text (issue #2754). */
+export const CREDENTIAL_RULE =
+  "Use only the GitHub credential that `gh` and `git` use by default in the run, or one that the task names. After a refused write, stop that write and report the refusal. Do not change to another token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
+
+/** The lines that a parent adds around the credential rule (issue #2754). */
+export const PARENT_CREDENTIAL_RULE = `A child with a shell follows this GitHub credential rule. ${CREDENTIAL_RULE} Never ask a child to work around a refusal.`;

@@ -110,7 +110,7 @@ Avoid the effect:
 - Set `allow_login_shell = false` in the Codex `config.toml`. Codex then starts PowerShell with `-NoProfile`. Without a login shell, the model cannot request one.
 - Change the profile so it keeps an inherited `GH_TOKEN` and `GITHUB_TOKEN`.
 - Store the account in the `gh` keyring (`gh auth login`), so the fallback can read the repository.
-- Pass the token under another name, for example `AGENT_GH_TOKEN`, then set it in the command: `$env:GH_TOKEN = $env:AGENT_GH_TOKEN; gh ...`. A profile that clears only the two standard names leaves it alone.
+- Pass the token under another name, for example `AGENT_GH_TOKEN`, then set it in the command: `$env:GH_TOKEN = $env:AGENT_GH_TOKEN; gh ...`. A profile that clears only the two standard names leaves it alone. The task must name that variable, because a child uses no unnamed credential (ADR 0402).
 
 Not verified: Linux shells, other Codex versions, and a profile that clears other names.
 
