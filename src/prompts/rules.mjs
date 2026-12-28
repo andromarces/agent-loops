@@ -17,7 +17,7 @@ The record must hold every result the parent needs. Keep each finding, decision,
 
 /**
  * The keys of the JSON record in the order that `jsonReportBlock` states them.
- * A resumed turn restates that order from this list, so the keys have one source.
+ * A resumed delta turn restates that order from this list, so the keys have one source.
  */
 export const jsonReportKeys = Object.freeze(
   [
@@ -63,7 +63,7 @@ export function outputRule({ canWriteFile = true, lineRangeOnly = false } = {}) 
 
 /**
  * Private-repository file rule for every full worker, reviewer, and headless orchestrator turn
- * (issue #2403, ADR 0275). A resumed turn sends a delta and does not repeat it.
+ * (issue #2403, ADR 0275). A resumed delta turn does not repeat it.
  */
 export const privateRepoFileRule =
   'For a file of a private repository, read it with local Git (`git show <ref>:<path>`) first. If the API is necessary, use `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter that leaves out `download_url`.';
@@ -405,8 +405,9 @@ export function hookTestSlotRule(options) {
 
 /**
  * The init task as its own block of a first-turn preamble, with the blank line that separates it
- * from the next block. A null task gives no block, so a later turn never repeats the task. The rule
- * above the block keeps the task values out of the child report.
+ * from the next block. A null task gives no block. A later turn repeats the task after a detected
+ * compaction, because the role clears its task mark. The rule above the block keeps the task values
+ * out of the child report.
  */
 export function initTaskBlock(task) {
   if (task === null || task === undefined) return "";
@@ -439,8 +440,8 @@ ${JSON.stringify(checkpoint)}
 
 /**
  * The discarded-output and probe-placement sentences of the temporary-path rule. The first-turn
- * worker prompt and the reviewer prompt carry them through `tempPathRule`. The resumed worker
- * prompt carries them on its own (ADR 0068, ADR 0108). The `platform` option selects the Windows
+ * worker prompt and the reviewer prompt carry them through `tempPathRule`. The worker resumed
+ * delta carries them on its own (ADR 0068, ADR 0108). The `platform` option selects the Windows
  * shell names and defaults to `process.platform`.
  */
 export function nullDeviceAndProbePlacementRule({ platform = process.platform } = {}) {

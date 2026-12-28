@@ -288,7 +288,7 @@ const sandboxNotes = {
 const listWithAnd = (items) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 
-// Restates the report record key order on a resumed reviewer turn, read from the first-turn templates.
+// Restates the report record key order on a resumed reviewer delta turn, read from the first-turn templates.
 const reviewerReportLead = () => {
   const keys = [...jsonReportKeys, "verdict"].map((key) => `\`${key}\``);
   return `End your response with one report record in the tagged fenced block. List the keys in this order: ${listWithAnd(keys)}.`;
@@ -313,10 +313,10 @@ const REVIEWER_READ_ONLY_RULE =
  * `pr` names the run's PR and adds the PR body accuracy check when set.
  * `prChecks` adds the runtime-read status, `testRun` adds the operator test-command result, and
  * `requiredCheckSourceUnreadable` states that no source is readable.
- * `resumed` sends the short delta with the re-read rule, and `full` sends the full rule set.
- * A full turn is the default without `resumed`, and a resumed turn defaults to the delta.
+ * `full` sends the full rule set. `resumed` adds the re-read rule; with `full` false it sends the short delta.
+ * The default is a full turn without `resumed`. A call with `resumed` true and full omitted sends the short delta.
  * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part.
- * `sandboxMode` adds its mode note on a full turn and one mode line on a resumed turn. `task`
+ * `sandboxMode` adds its mode note on a full turn and one mode line on a delta turn. `task`
  * adds the init task block, and `scratchDir` names the turn scratch folder.
  * `taskNamesIssue` states whether the init task names an issue and defaults to the test on
  * `task`. A resumed turn passes the value computed from the init task.

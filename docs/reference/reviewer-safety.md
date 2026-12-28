@@ -45,7 +45,7 @@ The flag needs `--reviewer codex`. The adapter uses the same `-c sandbox_mode` f
 | `workspace-write`  | `--reviewer-sandbox workspace-write`, or the alias `--reviewer-workspace-write` | `-c sandbox_mode="workspace-write" -c sandbox_workspace_write.network_access=false` |
 
 The mode is fixed at init on the interactive path, and a headless `--continue-from` run keeps the earlier mode. A run from before ADR 0038 keeps its sandbox: `workspace-write` if it held `--reviewer-workspace-write`, `read-only` otherwise.
-A full reviewer turn gains one note that states the actual mode, and a resumed turn carries one line that names the mode:
+A full reviewer turn gains one note that states the actual mode, and a resumed delta turn carries one line that names the mode:
 
 - The turn has no sandbox, or the read-only sandbox, or the workspace-write sandbox.
 - In a sandboxed mode, its shell commands have no network, and a user execpolicy rule is an exception.

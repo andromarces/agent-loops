@@ -380,7 +380,7 @@ export async function runChild(options) {
     roleName,
     prompt,
     // The init task of the run. A first turn of the role, or a rerun as a first turn, shows it
-    // under its own label. A later turn does not repeat it.
+    // under its own label. A later turn also shows it after a detected compaction.
     task = null,
     // A statement for the first worker turn of this run, independent of the init task. The batch
     // passes the uncommitted state of a work tree that a task replacement stopped.
@@ -467,7 +467,7 @@ export async function runChild(options) {
   // The body-edit gate for every turn of this call: the known PR and the init task never change
   // inside one call. A full worker turn sets or removes the pending mark from this gate.
   const bodyEditGateOpen = bodyEditRulesNeeded({ pr: bodyEditPr, task });
-  // A resumed reviewer turn gets no task text, so the tracking gate uses the init task.
+  // A resumed reviewer delta gets no task text, so the tracking gate uses the init task.
   const trackingGate = taskNamesTrackingIssue(task);
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
   // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
@@ -483,7 +483,7 @@ export async function runChild(options) {
   };
   const firstTurn = role.sessionId === null || role.pendingFullRules;
   let fullRulesCarried = firstTurn;
-  // True once a resumed turn of this call really sent the body-edit rules in its delta. Only an
+  // True once a resumed delta turn of this call really sent the body-edit rules. Only an
   // ok settlement clears the mark for that turn, so a failed or canceled turn keeps it.
   let bodyEditRulesCarried = false;
   let savedPromptDelivered = false;
@@ -494,11 +494,11 @@ export async function runChild(options) {
   let taskPromptReachedAdapter = false;
   // Whether the latest adapter call compacted the role conversation.
   let lastCallCompacted = false;
-  // The init task goes to each conversation once, except after a plain failure that saved the
-  // prompt without a signal, such as a Codex failure. Recovery can resend the task after that
-  // exception. `taskSentTo` names only a conversation that a task-carrying prompt ran in. One
-  // comparison with the current session id covers a first turn, a rerun, a resume, and a
-  // replacement.
+  // The init task goes to each conversation on its first turn and again after a detected
+  // compaction. A plain failure that saved the prompt without a signal, such as a Codex failure,
+  // is the other case where recovery resends the task. `taskSentTo` names only a conversation that
+  // a task-carrying prompt ran in. One comparison with the current session id covers a first turn,
+  // a rerun, a resume, a compaction, and a replacement.
   const taskNeeded = () =>
     task !== null && (role.sessionId === null || role.taskSentTo !== role.sessionId);
   // The worker task rides in the first-turn preamble. The reviewer prompt carries it on any turn.
