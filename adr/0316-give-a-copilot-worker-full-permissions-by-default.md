@@ -184,6 +184,15 @@ In all three runs, `session.permissions_changed` showed `allowAllPermissions: tr
 - Tool lists: both runs used model `gpt-6.1-terra` (`session.tool_baseline`). The `--worker-no-shell` run listed none of the 6 names in `COPILOT_NO_SHELL_EXCLUDED_TOOLS`.
 - Tool list comparison: the default run listed `extensions_manage`, `extensions_reload`, `dynamic_workflows_manage`, and `run_dynamic_workflow`. The `--worker-no-shell` list equals that list without those 4 names. The two lists come from two CLI builds, so the difference does not isolate the effect of the flag. `lsp` and `computer-use-exec_js` were absent from both lists, so these runs prove nothing about their exclusion.
 
+### macOS `computer-use-exec_js` exclusion probe (2026-12-28)
+
+- Host: macOS 27.4 (build `26D5036l`), Node `v27.0.0-alpha.0.5.0`, Copilot CLI `1.0.130-12` in both `session.start` events, product commit `3cffeff6974ff241a7c04d751a40bd4ec9f01943`.
+- `copilot plugin list` showed the built-in `computer-use` plugin as disabled, so both turns used one disposable `COPILOT_HOME` that enabled it.
+- Both turns set `COPILOT_AUTO_UPDATE=false` and used the child environment and run flags of the 2026-12-27 probes.
+- The default turn listed `computer-use-exec_js` (`session.tool_baseline`), and the `--worker-no-shell` turn did not, so the check passed.
+- The `auto` model resolved to `gpt-6-luna` for the default turn and to `mai-code-2-flash` for the `--worker-no-shell` turn.
+- The `--worker-no-shell` list kept `computer-use-exec_js_reset`, both its `bash` calls were denied, and its envelope held `shellDenied: true`.
+
 ## Security effect
 
 - An unattended Copilot worker runs with no approval: any command, any path, and any URL. Any deny rule (including `--worker-no-shell`, `--worker-no-browser`, or an operator-configured deny rule), organization policy, or managed policy still overrides `--allow-all`.
@@ -209,6 +218,7 @@ Andro Marces
 ## Links
 
 - [Issue #2527: Give a Copilot worker full permissions by default](https://github.com/andromarces/agent-loops/issues/2527)
+- [Issue #708](https://github.com/andromarces/agent-loops/issues/708): the macOS probes
 - [Pull request #2532](https://github.com/andromarces/agent-loops/pull/2532)
 - [Pull request #2679](https://github.com/andromarces/agent-loops/pull/2679)
 - [ADR 0035](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md)

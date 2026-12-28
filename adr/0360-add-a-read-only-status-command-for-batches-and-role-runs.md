@@ -32,6 +32,10 @@ Windows 11 10.0.26320, in-box console host, Node v27.0.0-alpha.0.5.0, `cmd.exe` 
 - **With decision 9.** 12 of 12 runs kept the shell, six with `q` and six with Ctrl+C.
 - **Full sequence.** The list, a batch, a loop, a role run, `r`, and a resize from 100x30 to 57x19 each drew the expected screen. `q` gave exit 0 and Ctrl+C gave exit 130. After each, the input and output modes were equal to the modes before the start, with echo, line input, and wrap on, and the earlier screen text was back. The probe read the cursor as visible also while the view was open, so it does not prove the cursor part.
 
+## Live check on macOS (2026-12-28)
+
+macOS 27.4 (build `26D5036l`), Node `v27.0.0-alpha.0.5.0`, Terminal 2.15, product commit `3cffeff6974ff241a7c04d751a40bd4ec9f01943`. The check stopped before the view opened, because the session could not send keys. `AXIsProcessTrusted()` and `CGPreflightPostEventAccess()` both returned false. Terminal was not running, so the prompt-free Automation query returned -600. The check opened no window, sent no key, and changed no setting. Exit codes 0 and 130, and the restore of echo, cursor, and earlier screen, were not observed.
+
 ## Consequences
 
 - A screen can be old. The owner presses `r`.
@@ -52,6 +56,7 @@ Andro Marces
 ## Links
 
 - [Issue #2647](https://github.com/andromarces/agent-loops/issues/2647)
+- [Issue #708](https://github.com/andromarces/agent-loops/issues/708): the macOS live check
 - [Pull request #2658](https://github.com/andromarces/agent-loops/pull/2658)
 - [Pull request #2659](https://github.com/andromarces/agent-loops/pull/2659): decision 9 and the live check
 - [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
