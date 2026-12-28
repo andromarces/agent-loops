@@ -968,3 +968,59 @@ test("antigravity kind alias passes comparison, model strings do not normalize",
   expect(changedModel.exitCode).toBe(1);
   expect(changedModel.payload.error).toContain("--worker-model cannot be changed after init");
 });
+
+// Usefulness: acceptance (ADR 0391) — a cut mutation message keeps full paths in the role state.
+test("a mutation over 20 paths keeps full paths in the role state", async () => {
+  const repo = await newRealRunRepo();
+  const secret = "S".repeat(40);
+  process.env.AGENT_LOOP_TEST_SECRET_VALUE = secret;
+  try {
+    await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), { ...basicDeps() });
+    const mutatingReviewer = recordingAdapter([]);
+    mutatingReviewer.run = async (state, _prompt, options) => {
+      state.sessionId = "rev-sess";
+      for (let index = 0; index < 20; index += 1) {
+        await writeFile(join(options.cwd, `m${String(index).padStart(2, "0")}.txt`), "x\n");
+      }
+      await writeFile(join(options.cwd, `m20-${secret}.txt`), "x\n");
+      return REPORT;
+    };
+    const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+      agents: { fake1: recordingAdapter([]), fake2: mutatingReviewer },
+      stdin: stdinPrompt,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.payload.error).toContain("21 paths total");
+    expect(result.payload.error).not.toContain("m20-");
+    expect(result.payload).not.toHaveProperty("errorPaths");
+    const state = await readRepoState(repo);
+    expect(state.lastResult.error).toContain("21 paths total");
+    expect(state.lastResult.errorPaths).toHaveLength(21);
+    expect(state.lastResult.errorPaths.at(-1)).toBe(
+      "m20-[redacted:AGENT_LOOP_TEST_SECRET_VALUE].txt",
+    );
+    expect(JSON.stringify(state)).not.toContain(secret);
+  } finally {
+    delete process.env.AGENT_LOOP_TEST_SECRET_VALUE;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a short mutation list keeps the role state record unchanged.
+test("a short mutation list adds no errorPaths to the role state", async () => {
+  const repo = await newRealRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), { ...basicDeps() });
+  const mutatingReviewer = recordingAdapter([]);
+  mutatingReviewer.run = async (state, _prompt, options) => {
+    state.sessionId = "rev-sess";
+    await writeFile(join(options.cwd, "short.txt"), "x\n");
+    return REPORT;
+  };
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: mutatingReviewer },
+    stdin: stdinPrompt,
+  });
+  expect(result.exitCode).toBe(1);
+  const state = await readRepoState(repo);
+  expect(state.lastResult.errorPaths).toBeUndefined();
+  expect(state.lastResult.error).toContain("short.txt");
+});

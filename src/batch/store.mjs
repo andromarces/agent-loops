@@ -48,6 +48,7 @@ export function batchPaths(runsRoot) {
     manifest: (id) => join(batchDir(id), "batch.json"),
     loop: (id, key) => join(batchDir(id), "loops", `${loopSegment(key)}.json`),
     transcript: (id, key) => join(batchDir(id), "transcripts", `${loopSegment(key)}.json`),
+    taskFile: (id, key) => join(batchDir(id), "tasks", `${loopSegment(key)}.txt`),
     log: (id, key, attempt) => join(batchDir(id), "logs", `${loopSegment(key)}.${attempt}.log`),
     cancel: (id, key, attempt) =>
       join(batchDir(id), "cancels", `${loopSegment(key)}.${attempt}.cancel`),
@@ -63,6 +64,18 @@ export function batchPaths(runsRoot) {
     claim: (repoKey, key) => join(root, "claims", repoKey, `${key}.json`),
     claimDir: (repoKey) => join(root, "claims", repoKey),
   };
+}
+
+/**
+ * Writes a batch task file atomically with private permissions. Equal content writes nothing.
+ * @returns {Promise<boolean>} true when this call wrote the file.
+ */
+export async function writeBatchTaskFile(file, text, write = writeFileAtomic) {
+  const current = await readStoreText(file);
+  if (current === text) return false;
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  await write(file, text, { mode: 0o600 });
+  return true;
 }
 
 /**

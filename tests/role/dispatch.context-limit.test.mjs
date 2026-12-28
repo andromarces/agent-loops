@@ -357,3 +357,40 @@ test.each(LATER_CALLS)(
     );
   },
 );
+
+// Usefulness: acceptance (ADR 0391) — an oversized checkpoint report gets an excerpt and file.
+test("role checkpoint caps a large lastReport and writes the full redacted text", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const secret = "K".repeat(40);
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET_VALUE", secret);
+  const bigReport =
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "prior done",
+      why: "ok",
+      blockers: `${"b".repeat(20_000)}${secret}`,
+      deferred: "later",
+    }) +
+    "\n```";
+  const worker = recordingAdapter([bigReport, PRIOR_REPORT]);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  const init = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--session-prompt-bytes", "1"]), repo),
+    { agents, stdin: stdinPrompt },
+  );
+  expect(init.exitCode).toBe(0);
+  const second = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(second.exitCode).toBe(0);
+  const prompt = worker.recorded[1].prompt;
+  expect(prompt).toContain("lastReportExcerpt");
+  const match = prompt.match(/"path":"([^"]+)"/);
+  expect(match?.[1]).toBeTruthy();
+  const full = await readFile(match[1], "utf8");
+  expect(full).toContain("[redacted:AGENT_LOOP_TEST_SECRET_VALUE]");
+  expect(full).not.toContain(secret);
+  expect(Buffer.byteLength(JSON.stringify(JSON.parse(full)), "utf8")).toBeGreaterThan(16_384);
+  vi.unstubAllEnvs();
+});

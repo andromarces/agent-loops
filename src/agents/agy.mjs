@@ -137,12 +137,17 @@ function failureMessage(err, timeout, cwd) {
  * conversation id sets it, because that conversation never received the role preamble.
  */
 export async function runAgy(state, prompt, options = {}) {
-  const { cwd, readOnly } = options;
+  const { cwd, readOnly, excerptDir } = options;
   // --input-format text reads the prompt from stdin; -p is omitted because it consumes the next arg as the prompt value.
   const args = ["--input-format", "text", "--output-format", "json"];
 
   if (readOnly) {
     args.push("--mode", "plan");
+  }
+  if (excerptDir) {
+    // The CLI exposes only a workspace directory grant. In plan mode the turn stays read-only.
+    // On a worker turn this grants workspace access to the excerpt directory only.
+    args.push("--add-dir", excerptDir);
   }
 
   if (state.model) {

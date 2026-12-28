@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { execa } from "execa";
 import { runAudit } from "../../src/batch/audit.mjs";
+import { parseAuditArgs, prepareAudit } from "../../src/batch/audit-args.mjs";
 import {
   auditPaths,
   createAuditWorkTree,
@@ -15,6 +17,7 @@ import { git, pathIdentity } from "../../src/batch/git.mjs";
 import { PROCESS_END_LOG_ENV, recordProcessEnd } from "../../src/lib/process-end-log.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { unnamedHostRule } from "../../src/prompts/rules.mjs";
+import { MutationError } from "../../src/lib/snapshot.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -3071,9 +3074,9 @@ test("an 8 KB finding beside many linked rows runs unclipped", async () => {
   ).toBe(true);
 });
 
-// Usefulness: a 66,000-byte focus with no issues consolidates within the prompt bound.
-test("a 66,000-byte focus with an empty issue list consolidates", async () => {
-  const focus = "f".repeat(66_000);
+// Usefulness: a focus at the 65,536-byte limit with no issues consolidates within the prompt bound.
+test("a 65,536-byte focus with an empty issue list consolidates", async () => {
+  const focus = "f".repeat(65_536);
   const prepared = await preparedAudit({ focus });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const gh = fakeGh();
@@ -3286,4 +3289,238 @@ test("a phase-2b reply over the 100-finding cap pauses", async () => {
   expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
   expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: acceptance (ADR 0391) — audit reviewer mutation records keep full redacted paths.
+test("audit reviewer mutation records keep full redacted paths when cut", async () => {
+  const secret = "A".repeat(40);
+  process.env.AGENT_LOOP_AUDIT_SECRET_VALUE = secret;
+  try {
+    const paths = Array.from({ length: 20 }, (_, index) => `m${index}.txt`);
+    paths.push(`m20-${secret}.txt`);
+    const prepared = await preparedAudit();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const result = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: fakeGh().gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        runTurn: async (request) => {
+          if (request.roleName === "reviewer") throw new MutationError("reviewer", paths);
+          return fenced({ findings: [] });
+        },
+      },
+    });
+    expect(result.summary.pauseReason).toBe("work-tree-changed");
+    const state = await readAudit(runsRoot, prepared.id);
+    expect(state.reviewers[0].error).toContain("21 paths total");
+    expect(state.reviewers[0].errorPaths).toHaveLength(21);
+    expect(state.reviewers[0].errorPaths.at(-1)).toBe(
+      "m20-[redacted:AGENT_LOOP_AUDIT_SECRET_VALUE].txt",
+    );
+    expect(state.errorPaths).toHaveLength(21);
+    expect(state.errorPaths.at(-1)).toBe("m20-[redacted:AGENT_LOOP_AUDIT_SECRET_VALUE].txt");
+    expect(JSON.stringify(state)).not.toContain(secret);
+  } finally {
+    delete process.env.AGENT_LOOP_AUDIT_SECRET_VALUE;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — audit consolidation mutation records keep full redacted paths.
+test("audit consolidation mutation records keep full redacted paths when cut", async () => {
+  const secret = "C".repeat(40);
+  process.env.AGENT_LOOP_AUDIT_SECRET_VALUE = secret;
+  try {
+    const paths = Array.from({ length: 20 }, (_, index) => `c${index}.txt`);
+    paths.push(`c20-${secret}.txt`);
+    const prepared = await preparedAudit();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const result = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: fakeGh().gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        runTurn: async (request) => {
+          if (request.kind === "claude") {
+            return fenced({ findings: [{ title: "Finding", body: "Body", evidence: "e" }] });
+          }
+          if (request.roleName === "reviewer") return fenced({ findings: [] });
+          throw new MutationError("worker", paths);
+        },
+      },
+    });
+    expect(result.summary.status).toBe("paused");
+    const state = await readAudit(runsRoot, prepared.id);
+    expect(state.consolidation.error).toContain("21 paths total");
+    expect(state.consolidation.errorPaths).toHaveLength(21);
+    expect(state.consolidation.errorPaths.at(-1)).toBe(
+      "c20-[redacted:AGENT_LOOP_AUDIT_SECRET_VALUE].txt",
+    );
+    expect(state.errorPaths).toHaveLength(21);
+    expect(JSON.stringify(state)).not.toContain(secret);
+  } finally {
+    delete process.env.AGENT_LOOP_AUDIT_SECRET_VALUE;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — short audit mutation records add no errorPaths field.
+test("short audit mutation records add no errorPaths", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: fakeGh().gh,
+    deps: {
+      ...depsWith(prepared.workTree),
+      runTurn: async (request) => {
+        if (request.roleName === "reviewer") {
+          throw new MutationError("reviewer", ["one.txt"]);
+        }
+        return fenced({ findings: [] });
+      },
+    },
+  });
+  const state = await readAudit(runsRoot, prepared.id);
+  expect(state.reviewers[0].errorPaths).toBeUndefined();
+  expect(state.errorPaths).toBeUndefined();
+});
+
+// Usefulness: acceptance (ADR 0391) — a reviewer retry that succeeds clears earlier errorPaths.
+test("an audit reviewer retry that succeeds clears its errorPaths", async () => {
+  const secret = "R".repeat(40);
+  process.env.AGENT_LOOP_AUDIT_SECRET_VALUE = secret;
+  try {
+    const paths = Array.from({ length: 20 }, (_, index) => `r${index}.txt`);
+    paths.push(`r20-${secret}.txt`);
+    const prepared = await preparedAudit();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    let fail = true;
+    const runTurn = async (request) => {
+      if (request.roleName === "reviewer") {
+        if (fail) {
+          fail = false;
+          throw new MutationError("reviewer", paths);
+        }
+        return fenced({ findings: [] });
+      }
+      return mergeDocument([]);
+    };
+    await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: fakeGh().gh,
+      deps: { ...depsWith(prepared.workTree), runTurn },
+    });
+    const failed = await readAudit(runsRoot, prepared.id);
+    expect(failed.reviewers[0].errorPaths).toHaveLength(21);
+    expect(failed.errorPaths).toHaveLength(21);
+    const retry = await runAuditCaptured({
+      prepared: { ...prepared, mode: "resume" },
+      runsRoot,
+      gh: fakeGh().gh,
+      deps: { ...depsWith(prepared.workTree), runTurn },
+    });
+    expect(retry.exitCode, failureMessage(retry.summary, retry.stderr)).toBe(0);
+    const state = await readAudit(runsRoot, prepared.id);
+    expect(state.reviewers[0].error).toBeNull();
+    expect(state.reviewers[0]).not.toHaveProperty("errorPaths");
+    expect(state).not.toHaveProperty("errorPaths");
+    expect(JSON.stringify(state)).not.toContain(secret);
+  } finally {
+    delete process.env.AGENT_LOOP_AUDIT_SECRET_VALUE;
+  }
+});
+
+// Usefulness: acceptance (ADR 0391) — a consolidation retry with one path clears earlier errorPaths.
+test("an audit consolidation retry with one path clears earlier errorPaths", async () => {
+  const paths = Array.from({ length: 21 }, (_, index) => `c${index}.txt`);
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  let workerCalls = 0;
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: [{ title: "Finding", body: "Body", evidence: "e" }] })
+        : fenced({ findings: [] });
+    }
+    workerCalls += 1;
+    throw new MutationError("worker", workerCalls === 1 ? paths : ["one.txt"]);
+  };
+  await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: fakeGh().gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+  const failed = await readAudit(runsRoot, prepared.id);
+  expect(failed.consolidation.errorPaths).toHaveLength(21);
+  expect(failed.errorPaths).toHaveLength(21);
+  const retry = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: fakeGh().gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+  expect(retry.exitCode).toBe(1);
+  const state = await readAudit(runsRoot, prepared.id);
+  expect(state.consolidation.error).toContain("one.txt");
+  expect(state.consolidation).not.toHaveProperty("errorPaths");
+  expect(state).not.toHaveProperty("errorPaths");
+});
+
+// Usefulness: acceptance (ADR 0391) — an at-limit --focus-file reaches each audit reviewer prompt.
+test("an at-limit focus file reaches each audit reviewer prompt", async () => {
+  const main = await createTempRepo();
+  repos.push(main);
+  const remote = `${main}-remote`;
+  repos.push(remote);
+  const base = (await git(["rev-parse", "--abbrev-ref", "HEAD"], main)).stdout;
+  await execa("git", ["init", "--bare", remote]);
+  await execa("git", ["remote", "add", "origin", remote], { cwd: main });
+  await execa("git", ["push", "-u", "origin", base], { cwd: main });
+  const dir = await mkdtemp(join(tmpdir(), "audit-focus-file-"));
+  roots.push(dir);
+  const focusFile = join(dir, "focus.txt");
+  const focus = "f".repeat(65_536);
+  await writeFile(focusFile, `  ${focus}  `);
+  const options = parseAuditArgs([
+    "--repo",
+    main,
+    "--base",
+    base,
+    "--reviewer",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--worker",
+    "codex",
+    "--focus-file",
+    focusFile,
+  ]);
+  const prepared = await prepareAudit({
+    ...options,
+    id: "20260101-000000-focus-file",
+    workTreeRoot: join(dir, "root"),
+  });
+  prepared.mode = "start";
+  const reviewerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      reviewerPrompts.push(request.prompt);
+      return fenced({ findings: [] });
+    }
+    return mergeDocument([]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot: join(dir, "runs"),
+    gh: fakeGh().gh,
+    deps: { runTurn },
+  });
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(reviewerPrompts).toHaveLength(2);
+  for (const prompt of reviewerPrompts) expect(prompt).toContain(focus);
 });

@@ -9114,3 +9114,31 @@ test("a set-task during the held check replaces the old task before the spawn", 
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: acceptance (ADR 0391) — a recovery launch refuses an oversized stored task before the attempt.
+test("a recovery launch with an oversized stored task fails before the attempt", async () => {
+  const { repo, prepared, runsRoot, resume, killed, claimFile, attempts } = await killedLoop();
+  try {
+    await killed();
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      task: "x".repeat(65_537),
+    }));
+    const child = childDouble();
+    const { summary } = await resume(child);
+    expect(child.calls).toHaveLength(0);
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop).toMatchObject({
+      status: "failed",
+      reason: "task-too-large",
+      attempts,
+      remainingSteps: 10,
+    });
+    expect(loop.workTree).not.toBeNull();
+    expect(loop.report.error).toContain("65537");
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "task-too-large" });
+    await expect(stat(claimFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});

@@ -28,11 +28,13 @@ import {
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
 import {
+  TASK_ARGUMENT_FILE_BYTES,
   childArguments,
   compareHeadFallback,
   runSetup,
   spawnHeadless,
 } from "../../src/batch/worker.mjs";
+import { batchPaths, writeBatchTaskFile } from "../../src/batch/store.mjs";
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
 import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
 import { parseWorkerTimeoutReport } from "../../src/lib/worker-timeout-report.mjs";
@@ -883,4 +885,104 @@ test.each([
   finish(0);
   step.resolve();
   expect(await run).toMatchObject({ ok: false, ...fields });
+});
+
+// Usefulness: acceptance (ADR 0391) — task argument choice, exact bytes, and command-line length.
+test("long batch tasks use --task-file with exact bytes and short tasks keep --task", async () => {
+  expect(TASK_ARGUMENT_FILE_BYTES).toBe(8192);
+  const dir = await mkdtemp(join(tmpdir(), "batch-task-"));
+  try {
+    const paths = batchPaths(dir);
+    const file = paths.taskFile("20260101-000000-abcdef01", 1);
+    const exact = "é\r\n".repeat(3000) + "end";
+    expect(Buffer.byteLength(exact, "utf8")).toBeGreaterThan(8192);
+    const small = "a".repeat(8192);
+    const smallArgs = childArguments({
+      prepared,
+      loop: {
+        remainingSteps: 5,
+        kind: "issue",
+        issue: 1,
+        number: 1,
+        mode: "work-first",
+        task: small,
+      },
+      workTree: "C:/work",
+      transcript: "run.json",
+      maxSteps: 9,
+      resume: { continueFrom: null, pr: null },
+    });
+    expect(smallArgs).toContain("--task");
+    expect(smallArgs).not.toContain("--task-file");
+
+    expect(await writeBatchTaskFile(file, exact)).toBe(true);
+    expect(await readFile(file, "utf8")).toBe(exact);
+    const writes = [];
+    const spyWrite = async (...args) => {
+      writes.push(args);
+      return writeFile(...args);
+    };
+    expect(await writeBatchTaskFile(file, exact, spyWrite)).toBe(false);
+    expect(writes).toEqual([]);
+    expect(await writeBatchTaskFile(file, `${exact}x`, spyWrite)).toBe(true);
+    expect(writes).toHaveLength(1);
+    const base = {
+      prepared,
+      workTree: "C:/work",
+      transcript: "run.json",
+      maxSteps: 9,
+      taskFile: file,
+    };
+    const scenarios = [
+      ["fresh", "é\r\n".repeat(3000) + "end", { continueFrom: null, pr: null }],
+      ["continue", exact, { continueFrom: "run.json", pr: null }],
+      ["replaced", "ñ\r\n".repeat(3000) + "new", { continueFrom: null, pr: null }],
+      ["fallback", exact, { continueFrom: null, pr: null }],
+    ];
+    for (const [, task, resume] of scenarios) {
+      const args = childArguments({
+        ...base,
+        loop: { remainingSteps: 5, kind: "issue", issue: 1, number: 1, mode: "work-first", task },
+        resume,
+        workerModel: "fallback-model",
+        fallbackWorkerModelUsable: true,
+      });
+      expect(args).toContain("--task-file");
+      expect(args[args.indexOf("--task-file") + 1]).toBe(resolve(file));
+      expect(args).not.toContain(task);
+    }
+    const huge = "x".repeat(65_536);
+    expect(() =>
+      childArguments({
+        ...base,
+        taskFile: null,
+        loop: {
+          remainingSteps: 5,
+          kind: "issue",
+          issue: 1,
+          number: 1,
+          mode: "work-first",
+          task: huge,
+        },
+        resume: { continueFrom: null, pr: null },
+      }),
+    ).toThrow("8,192 bytes");
+    const hugeArgs = childArguments({
+      ...base,
+      loop: {
+        remainingSteps: 5,
+        kind: "issue",
+        issue: 1,
+        number: 1,
+        mode: "work-first",
+        task: huge,
+      },
+      resume: { continueFrom: null, pr: null },
+    });
+    const commandLineLength = hugeArgs.reduce((sum, arg) => sum + String(arg).length + 3, 0);
+    expect(commandLineLength).toBeLessThan(32_767);
+    expect(hugeArgs).not.toContain(huge);
+  } finally {
+    await removePath(dir);
+  }
 });

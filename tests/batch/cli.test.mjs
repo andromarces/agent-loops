@@ -948,7 +948,9 @@ test("batch remove deletes the store of a completed batch", async () => {
   const { runsRoot, dir, id, manifest } = await makeBatchStore({
     files: {
       "transcripts/issue-11.json": "{}\n",
+      "transcripts/issue-11.json.excerpts/worker-report-0123456789abcdef.txt": "full\n",
       "logs/issue-11.1.log": "log\n",
+      "tasks/issue-11.txt": "long task\n",
     },
   });
   const claim = batchPaths(runsRoot).claim(manifest.repoKey, 11);
@@ -956,6 +958,12 @@ test("batch remove deletes the store of a completed batch", async () => {
   expect(code).toBe(0);
   expect(summary).toMatchObject({ status: "removed", removed: true, reason: null });
   await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(dir, "transcripts", "issue-11.json.excerpts"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(stat(join(dir, "tasks", "issue-11.txt"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   await expect(stat(join(runsRoot, "batches"))).resolves.toBeDefined();
   // No claim of this batch existed, so the removal writes none: the no-op case of the stale claim
   // keep reason (ADR 0218).

@@ -1007,3 +1007,67 @@ test("a completed work tree list read returns its entries", async () => {
 
   expect(entries.map((entry) => entry.path)).toEqual(["/repo"]);
 });
+
+// Usefulness: acceptance (ADR 0391) — batch items and template refuse over the limit and parse at it.
+test("batch task inputs refuse 65,537 bytes and parse at 65,536 bytes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-limit-"));
+  try {
+    const base = [
+      "--repo",
+      dir,
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "2",
+      "--max-steps",
+      "10",
+    ];
+    const taskKey = () => parseBatchArgs([...base, "--items-file", join(dir, "task.json")]).items;
+    await writeFile(
+      join(dir, "task.json"),
+      JSON.stringify([{ kind: "task", id: "t1", text: "x", task: "y".repeat(65_536) }]),
+    );
+    expect(taskKey()).toHaveLength(1);
+    await writeFile(
+      join(dir, "task.json"),
+      JSON.stringify([{ kind: "task", id: "t1", text: "x", task: "y".repeat(65_537) }]),
+    );
+    expect(() => parseBatchArgs([...base, "--items-file", join(dir, "task.json")])).toThrow(
+      /Item 1 task.*65537/,
+    );
+    await writeFile(
+      join(dir, "task.json"),
+      JSON.stringify([{ kind: "task", id: "t1", text: "z".repeat(65_537) }]),
+    );
+    expect(() => parseBatchArgs([...base, "--items-file", join(dir, "task.json")])).toThrow(
+      /Item 1 text.*65537/,
+    );
+    await writeFile(
+      join(dir, "task.json"),
+      JSON.stringify([{ kind: "task", id: "t1", text: "é".repeat(32_769) }]),
+    );
+    expect(() => parseBatchArgs([...base, "--items-file", join(dir, "task.json")])).toThrow(
+      /65538/,
+    );
+    await writeFile(
+      join(dir, "task.json"),
+      JSON.stringify([{ kind: "task", id: "t1", text: "z".repeat(65_536) }]),
+    );
+    expect(
+      parseBatchArgs([...base, "--items-file", join(dir, "task.json")]).items[0].text,
+    ).toHaveLength(65_536);
+    expect(() =>
+      parseBatchArgs([...base, "--issue", "1", "--task-template", "t".repeat(65_537)]),
+    ).toThrow(/--task-template.*65537/);
+    expect(
+      parseBatchArgs([...base, "--issue", "1", "--task-template", `${"t".repeat(65_529)}{issue}`])
+        .taskTemplate,
+    ).toHaveLength(65_536);
+  } finally {
+    await removePath(dir);
+  }
+});

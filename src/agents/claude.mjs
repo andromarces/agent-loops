@@ -259,7 +259,17 @@ const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), "
  * `sessionMissing` error before any CLI starts, so the runtime reruns the turn as a first turn.
  */
 export async function runClaude(state, prompt, options = {}) {
-  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell, noBrowser } = options;
+  const {
+    cwd,
+    readOnly,
+    role,
+    onSessionAssigned,
+    onInitModel,
+    env,
+    noShell,
+    noBrowser,
+    excerptDir,
+  } = options;
   const turnStartedAt = Date.now();
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
@@ -296,6 +306,14 @@ export async function runClaude(state, prompt, options = {}) {
   ];
   if (deniedTools.length > 0) {
     args.push("--disallowedTools", deniedTools.join(","));
+  }
+  if (excerptDir) {
+    // Claude Code absolute paths use a double leading slash, including Windows drive paths.
+    const slashPath = /^[A-Za-z]:[\\/]/.test(excerptDir)
+      ? excerptDir.replaceAll("\\", "/")
+      : String(excerptDir);
+    const rulePath = slashPath.replace(/^\/+/, "").replace(/[*?[\]{}\\]/g, (char) => `\\${char}`);
+    args.push("--allowedTools", `Read(//${rulePath}/**)`);
   }
   if (noBrowser) {
     // Claude in Chrome is a dynamic MCP server the CLI loads only with `--chrome`; the live probe

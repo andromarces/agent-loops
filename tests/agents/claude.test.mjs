@@ -2478,3 +2478,55 @@ test.each([
   expect(caught.message).not.toContain("[*]");
   expect(caught.message).toContain("CAUSE-2714");
 });
+
+// Usefulness: acceptance (ADR 0391) — excerpt grant uses Claude's double-slash absolute path.
+test("claude adds a read allow rule for the excerpt directory only", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const state = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path", readOnly: false, excerptDir: "/x/y" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//x/y/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const win = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(win, "p", { cwd: "C:\\w", readOnly: false, excerptDir: "C:\\x\\y" });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//C:/x/y/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  const plain = { kind: "claude", sessionId: null, model: null, effort: null };
+  await runClaude(plain, "p", { cwd: "/path", readOnly: false });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).not.toContain("--allowedTools");
+});
+
+// Usefulness: acceptance (ADR 0391) — Claude escapes glob characters and keeps ordinary path chars.
+test("claude escapes glob characters in the excerpt rule and keeps spaces and parentheses", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  await runClaude({ kind: "claude", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/path",
+    readOnly: false,
+    excerptDir: "/x/star*dir",
+  });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//x/star\\*dir/**)");
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+  await runClaude({ kind: "claude", sessionId: null, model: null, effort: null }, "p", {
+    cwd: "/path",
+    readOnly: false,
+    excerptDir: "/Program Files (x86)/sub",
+  });
+  expect(vi.mocked(exec).mock.calls.at(-1)[1]).toContain("Read(//Program Files (x86)/sub/**)");
+});

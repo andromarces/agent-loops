@@ -7,6 +7,7 @@ import { realpathSync } from "node:fs";
 import { groupEntries } from "../batch/overlap.mjs";
 import { gitRead as boundedGitRead } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { capList } from "../lib/limits.mjs";
 
 const GIT_TIMEOUT_MS = 120_000;
 const DEFAULT_BASE_REF = "refs/remotes/origin/HEAD";
@@ -157,9 +158,13 @@ export async function overlapReportOf({ cwds, base = null, warn = logWarn, signa
       entry.failed = true;
     }
   }
-  const groups = groupEntries(groupable).map((group) => ({
-    cwds: group.pulls.map((index) => entries[index].cwd),
-    paths: group.paths,
-  }));
+  const groups = groupEntries(groupable).map((group) => {
+    const capped = capList(group.paths);
+    return {
+      cwds: group.pulls.map((index) => entries[index].cwd),
+      paths: capped.values,
+      ...(capped.count === null ? {} : { pathsCount: capped.count }),
+    };
+  });
   return { groups, unknown: entries.filter((entry) => entry.failed).map((entry) => entry.cwd) };
 }

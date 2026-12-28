@@ -29,6 +29,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { parseWorkTreeList, readWorkTreeList } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { operatorSizeRefusal } from "../lib/limits.mjs";
 import { repoIdentity } from "../lib/worker-pr.mjs";
 import { readRepositoryIdentity } from "./eligibility.mjs";
 import { gitOrThrow } from "./git.mjs";
@@ -406,8 +407,16 @@ export function parseBatchArgs(argv) {
     } catch (err) {
       throw usage(err.message);
     }
-    for (const item of options.items) {
-      if (item.task !== null) validateTemplate(item.task, { requireIssue: false });
+    for (const [index, item] of options.items.entries()) {
+      if (item.task !== null) {
+        const refusal = operatorSizeRefusal(`Item ${index + 1} task`, item.task);
+        if (refusal !== null) throw usage(refusal);
+        validateTemplate(item.task, { requireIssue: false });
+      }
+      if (typeof item.text === "string") {
+        const refusal = operatorSizeRefusal(`Item ${index + 1} text`, item.text);
+        if (refusal !== null) throw usage(refusal);
+      }
     }
     options.issues = options.items.map((item) => item.key);
   }
@@ -469,6 +478,8 @@ export function parseBatchArgs(argv) {
   const needsIssuePlaceholder =
     options.itemsFile === null ||
     (options.items ?? []).some((item) => item.kind === "issue" && item.task === null);
+  const templateRefusal = operatorSizeRefusal("--task-template", options.taskTemplate);
+  if (templateRefusal !== null) throw usage(templateRefusal);
   validateTemplate(options.taskTemplate, { requireIssue: needsIssuePlaceholder });
   return options;
 }

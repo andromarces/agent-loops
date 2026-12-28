@@ -166,3 +166,111 @@ test("--task-file after init is refused wherever --task is refused", async () =>
   expect(state.reason).toBeUndefined();
   expect(state.maxSteps).not.toBe(9);
 });
+
+// Usefulness: acceptance (ADR 0391) — role task inputs refuse over the limit before a turn.
+test("role --task and --task-file refuse over 65,536 bytes and init at it", async () => {
+  const repo = await newRunRepo();
+  const over = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_WITHOUT_TASK, "--task", "a".repeat(65_537)]), repo),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "p",
+    },
+  );
+  expect(over.exitCode).toBe(1);
+  expect(over.payload.error).toContain("--task");
+  expect(over.payload.error).toContain("65537");
+  const overFile = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", await roleTaskFile("a".repeat(65_537))]),
+      repo,
+    ),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "p",
+    },
+  );
+  expect(overFile.exitCode).toBe(1);
+  expect(overFile.payload.error).toContain("--task-file");
+  expect(overFile.payload.error).toContain("65537");
+  const multibyte = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_WITHOUT_TASK, "--task", "é".repeat(32_769)]), repo),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "p",
+    },
+  );
+  expect(multibyte.exitCode).toBe(1);
+  expect(multibyte.payload.error).toContain("65538");
+  const inlineWorker = recordingAdapter([]);
+  const atInline = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_WITHOUT_TASK, "--task", "b".repeat(65_536)]), repo),
+    {
+      agents: { fake1: inlineWorker, fake2: recordingAdapter([]) },
+      stdin: async () => "continue working",
+    },
+  );
+  expect(atInline.exitCode).toBe(0);
+  const inlineState = await readRepoState(repo);
+  expect(inlineState.task).toBe("b".repeat(65_536));
+  expect(inlineWorker.recorded[0].prompt).toContain("b".repeat(65_536));
+
+  const fileRepo = await newRunRepo();
+  const fileText = "f".repeat(65_536);
+  const fileWorker = recordingAdapter([]);
+  const atFile = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", await roleTaskFile(fileText)]),
+      fileRepo,
+    ),
+    {
+      agents: { fake1: fileWorker, fake2: recordingAdapter([]) },
+      stdin: async () => "continue working",
+    },
+  );
+  expect(atFile.exitCode).toBe(0);
+  expect((await readRepoState(fileRepo)).task).toBe(fileText);
+  expect(fileWorker.recorded[0].prompt).toContain(fileText);
+
+  const stdinOverRepo = await newRunRepo();
+  const stdinOverPrompt = join(await createInputDir(), "role-stdin-over-prompt.md");
+  await writeFile(stdinOverPrompt, "Do the work.");
+  const overStdin = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", "-", "--prompt-file", stdinOverPrompt]),
+      stdinOverRepo,
+    ),
+    {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: async () => "o".repeat(65_537),
+    },
+  );
+  expect(overStdin.exitCode).toBe(1);
+  expect(overStdin.payload.error).toContain("--task-file");
+  expect(overStdin.payload.error).toContain("65537");
+
+  const stdinRepo = await newRunRepo();
+  const stdinText = "s".repeat(65_536);
+  const promptPath = join(await createInputDir(), "role-stdin-prompt.md");
+  await writeFile(promptPath, "Do the work.");
+  const stdinWorker = recordingAdapter([]);
+  const atStdin = await executeRoleCommand(
+    withRepo(
+      dispatchArgv([...INIT_WITHOUT_TASK, "--task-file", "-", "--prompt-file", promptPath]),
+      stdinRepo,
+    ),
+    {
+      agents: { fake1: stdinWorker, fake2: recordingAdapter([]) },
+      stdin: async () => stdinText,
+    },
+  );
+  expect(atStdin.exitCode).toBe(0);
+  expect((await readRepoState(stdinRepo)).task).toBe(stdinText);
+  expect(stdinWorker.recorded[0].prompt).toContain(stdinText);
+});
+
+async function roleTaskFile(content) {
+  const path = join(await createInputDir(), "role-task-limit.md");
+  await writeFile(path, content);
+  return path;
+}

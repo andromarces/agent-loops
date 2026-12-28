@@ -145,6 +145,66 @@ const PAYLOAD_TOO_LARGE_PATTERNS = [
 // administrator-managed configuration is assembled after it, where a per-agent allow for the same
 // agent can restore the action, which ADR 0245 records as a known limit. Shell stays available for
 // read-only commands such as `git diff`.
+const OPENCODE_GLOB_CHAR = /[*?[\]{}\\]/;
+let warnedGrantMerge = false;
+let warnedGrantPath = false;
+
+function warnGrantMergeSkipped() {
+  if (warnedGrantMerge) return;
+  warnedGrantMerge = true;
+  logWarn("opencode: excerpt read grant skipped; OPENCODE_CONFIG_CONTENT cannot be merged safely.");
+}
+
+function warnGrantPathSkipped() {
+  if (warnedGrantPath) return;
+  warnedGrantPath = true;
+  logWarn("opencode: excerpt read grant skipped; the excerpt directory holds a pattern character.");
+}
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function mergeGrant(config, agentName, pattern) {
+  config.agent ??= {};
+  config.agent[agentName] ??= {};
+  config.agent[agentName].permission ??= {};
+  config.agent[agentName].permission.external_directory = {
+    ...config.agent[agentName].permission.external_directory,
+    [pattern]: "allow",
+  };
+}
+
+function mergeOperatorGrant(parsed, agentName, pattern) {
+  if (!isPlainObject(parsed)) return "unmergeable";
+  if (parsed.agent !== undefined && !isPlainObject(parsed.agent)) return "unmergeable";
+  parsed.agent ??= {};
+  if (parsed.agent[agentName] !== undefined && !isPlainObject(parsed.agent[agentName])) {
+    return "unmergeable";
+  }
+  parsed.agent[agentName] ??= {};
+  const agent = parsed.agent[agentName];
+  if (agent.permission !== undefined && !isPlainObject(agent.permission)) return "unmergeable";
+  agent.permission ??= {};
+  const permission = agent.permission;
+  if (
+    permission.external_directory !== undefined &&
+    !isPlainObject(permission.external_directory)
+  ) {
+    return "unmergeable";
+  }
+  if (
+    permission.external_directory !== undefined &&
+    Object.hasOwn(permission.external_directory, pattern)
+  ) {
+    return permission.external_directory[pattern] === "allow" ? "already" : "unmergeable";
+  }
+  permission.external_directory = {
+    ...permission.external_directory,
+    [pattern]: "allow",
+  };
+  return "added";
+}
+
 const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
 
 // For a worker turn of a `--worker-no-shell` run, the adapter passes `--agent build`.
@@ -194,7 +254,7 @@ const NO_SHELL_NO_BROWSER_CONFIG =
  * response text. Throws the cancel error when `options.signal` aborts.
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, noShell, noBrowser, timeout, signal, role } = options;
+  const { readOnly, noShell, noBrowser, timeout, signal, role, excerptDir } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -213,9 +273,10 @@ export async function runOpenCode(state, prompt, options = {}) {
     args.push("--session", state.sessionId);
   }
 
+  let configText = null;
   if (readOnly) {
     args.push("--agent", "plan");
-    const config =
+    configText =
       noShell && noBrowser
         ? READONLY_NO_SHELL_NO_BROWSER_CONFIG
         : noShell
@@ -223,18 +284,56 @@ export async function runOpenCode(state, prompt, options = {}) {
           : noBrowser
             ? READONLY_NO_BROWSER_CONFIG
             : READONLY_CONFIG;
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
   } else if (noShell || noBrowser) {
     // A reviewer turn receives no denial (ADR 0243); each worker-only flag reaches a worker turn
     // only, and the two policies merge into one runtime agent entry (ADR 0244, ADR 0250).
     args.push("--agent", "build");
-    const config =
+    configText =
       noShell && noBrowser
         ? NO_SHELL_NO_BROWSER_CONFIG
         : noShell
           ? NO_SHELL_CONFIG
           : NO_BROWSER_CONFIG;
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
+  }
+  if (excerptDir) {
+    const normalizedDir = /^[A-Za-z]:[\\/]/.test(excerptDir)
+      ? excerptDir.replaceAll("\\", "/")
+      : String(excerptDir);
+    const pattern = `${normalizedDir}/**`;
+    if (OPENCODE_GLOB_CHAR.test(normalizedDir)) {
+      warnGrantPathSkipped();
+    } else if (configText !== null) {
+      const config = JSON.parse(configText);
+      mergeGrant(config, readOnly ? "plan" : "build", pattern);
+      configText = JSON.stringify(config);
+    } else {
+      // known-limit: a custom default agent keeps its own policy, which can deny the excerpt read.
+      const operatorText =
+        options.env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT;
+      if (operatorText === undefined) {
+        const config = { agent: {} };
+        mergeGrant(config, "build", pattern);
+        configText = JSON.stringify(config);
+      } else {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(operatorText);
+        } catch {
+          parsed = null;
+        }
+        const merged =
+          parsed === null ? "unmergeable" : mergeOperatorGrant(parsed, "build", pattern);
+        if (merged === "added") configText = JSON.stringify(parsed);
+        else if (merged === "already") configText = null;
+        else {
+          warnGrantMergeSkipped();
+          configText = null;
+        }
+      }
+    }
+  }
+  if (configText !== null) {
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };
   }
 
   // Argument validation rejects an effort without a model; this guards a direct adapter call.

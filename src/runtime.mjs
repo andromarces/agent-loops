@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { rm, rmdir } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { defaultAgents } from "./agents/index.mjs";
 import { sameModel } from "./lib/agent-kinds.mjs";
 import { clearChangedRoleSession } from "./lib/continuation.mjs";
@@ -26,7 +29,10 @@ import {
   refuseDeclaredPrConflict,
   resetGate,
 } from "./lib/gate.mjs";
-import { withMutationCheck } from "./lib/snapshot.mjs";
+import { limitChildRaw, limitChildReport, writeExcerptFile } from "./lib/limits.mjs";
+import { stateRoot } from "./lib/runstate.mjs";
+import { isInsideByIdentity } from "./lib/session-record.mjs";
+import { withMutationCheck, workTreeRoot } from "./lib/snapshot.mjs";
 import { readTopLevel } from "./lib/git-read.mjs";
 import {
   captureStartupBaseline,
@@ -152,6 +158,22 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * @returns {Promise<({ exitCode: 0, summary: object, unresolvedCompare: boolean, headCompare?: "verified" } | { exitCode: 1 | 2, reason: string }) & { gate: object }>}
  */
 export async function runLoop(options) {
+  const excerptState = { privateDir: null };
+  try {
+    return await runLoopBody(options, excerptState);
+  } finally {
+    if (excerptState.privateDir !== null) {
+      await rm(excerptState.privateDir, { recursive: true, force: true }).catch((err) => {
+        logWarn(
+          `orchestrator: the private excerpt directory could not be removed (${err?.code ?? "error"})`,
+        );
+      });
+      await rmdir(dirname(excerptState.privateDir)).catch(() => {});
+    }
+  }
+}
+
+async function runLoopBody(options, excerptState) {
   const {
     task,
     cwd,
@@ -196,6 +218,7 @@ export async function runLoop(options) {
     // Awaited before each worker CLI starts, after each worker result, and after a pull request
     // declaration of that turn, so the caller can record the boundary (ADR 0370).
     onWorkerBoundary = null,
+    transcript = null,
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
     // A test replaces the bounded OS read on a timed-out orchestrator turn.
@@ -421,8 +444,44 @@ export async function runLoop(options) {
     });
   const instructions = buildInstructions();
 
-  const readOrchestratorCheckpoint = (report) =>
-    readCheckpoint({ cwd, signal, report, stepsUsed, maxSteps, roleName: "orchestrator" });
+  let excerptDir = null;
+  if (transcript !== null && transcript !== undefined) {
+    const transcriptPath = resolve(transcript);
+    let inside = true;
+    try {
+      const root = await workTreeRoot(cwd, { signal });
+      inside = await isInsideByIdentity(root, transcriptPath);
+    } catch (err) {
+      if (readProp(err, "isCanceled")) throw err;
+      inside = true;
+    }
+    if (!inside) {
+      excerptDir = join(dirname(transcriptPath), `${basename(transcriptPath)}.excerpts`);
+    }
+  }
+  if (excerptDir === null) {
+    excerptState.privateDir = join(stateRoot(), "excerpts", randomUUID());
+    excerptDir = excerptState.privateDir;
+  }
+  let excerptWritten = false;
+  const writeExcerptFor = async (role, kind, text) => {
+    const written = await writeExcerptFile({ dir: excerptDir, role, kind, text });
+    if (written !== null) excerptWritten = true;
+    return written;
+  };
+  const currentExcerptDir = () => (excerptWritten ? excerptDir : null);
+
+  const readOrchestratorCheckpoint = (report, { omitReport = false } = {}) =>
+    readCheckpoint({
+      cwd,
+      signal,
+      report,
+      stepsUsed,
+      maxSteps,
+      roleName: "orchestrator",
+      writeExcerpt: (kind, text) => writeExcerptFor("orchestrator", kind, text),
+      omitReport,
+    });
 
   const orchAdapter = createOrchestratorAdapter({
     agents,
@@ -433,15 +492,18 @@ export async function runLoop(options) {
     runWarningLatch,
     onEvent,
     getStepsUsed: () => stepsUsed,
-    getCheckpoint: () => readOrchestratorCheckpoint(latestChildReport),
+    getCheckpoint: (options = {}) => readOrchestratorCheckpoint(latestChildReport, options),
     hasWorkerReport: () => latestWorkerReport !== null,
     getWorkerCheckpoint: () =>
       latestWorkerReport === null ? null : readOrchestratorCheckpoint(latestWorkerReport),
+    getExcerptDir: currentExcerptDir,
   });
 
   let prompt = instructions;
   // True when `prompt` carries the result of a worker turn (ADR 0325).
   let promptHoldsWorkerResult = false;
+  // True when `prompt` holds the same report that the context checkpoint omits (ADR 0391).
+  let promptHoldsReport = false;
 
   while (true) {
     let action;
@@ -451,7 +513,8 @@ export async function runLoop(options) {
         state: orchestrator,
         prompt,
         holdsWorkerResult: promptHoldsWorkerResult,
-        options: { cwd, timeout, signal, mode },
+        holdsPromptReport: promptHoldsReport,
+        options: { cwd, timeout, signal, mode, getExcerptDir: currentExcerptDir },
       });
     } catch (err) {
       if (readProp(err, "name") !== "MutationError") {
@@ -490,6 +553,7 @@ export async function runLoop(options) {
       finishRefused = true;
       prompt = outcome.prompt;
       promptHoldsWorkerResult = false;
+      promptHoldsReport = false;
       continue;
     }
 
@@ -505,6 +569,7 @@ export async function runLoop(options) {
         );
         prompt = planModeRetryPrompt(action.reason, mode);
         promptHoldsWorkerResult = false;
+        promptHoldsReport = false;
         continue;
       }
       return stopLoop(1, { reason: action.reason });
@@ -601,6 +666,7 @@ export async function runLoop(options) {
         startupGuard,
         runWarningLatch,
         localFilesCopied: copiedLocalFiles,
+        excerptDir,
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
         sessionPromptBytes,
@@ -722,8 +788,36 @@ export async function runLoop(options) {
 
     // The disk keeps the pull request number that the lookup added.
     if (newlyDeclared !== null || newlyUndeclared !== null) await onWorkerBoundary?.();
+    let preparedResult = result;
+    let excerpts = {};
+    if (result.status === "ok") {
+      const limitedReport =
+        "report" in result
+          ? await limitChildReport({
+              report: result.report,
+              writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+            })
+          : { report: result.report, excerpt: null };
+      const needsRaw = !result.report || result.reportOutsideBlockException;
+      const limitedRaw = needsRaw
+        ? await limitChildRaw({
+            text: result.response,
+            writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+          })
+        : null;
+      preparedResult = {
+        ...result,
+        ...("report" in result ? { report: limitedReport.report } : {}),
+        ...(limitedRaw === null ? {} : { response: limitedRaw.text }),
+      };
+      excerpts = {
+        ...(limitedReport.excerpt === null ? {} : { report: limitedReport.excerpt }),
+        ...(limitedRaw?.excerpt ? { raw: limitedRaw.excerpt } : {}),
+      };
+    }
     prompt = resultPrompt({
-      result,
+      result: preparedResult,
+      excerpts,
       stepsUsed,
       maxSteps,
       workerModelSwitched,
@@ -736,6 +830,8 @@ export async function runLoop(options) {
       cwd,
     });
     promptHoldsWorkerResult = isWorkerDispatch;
+    promptHoldsReport =
+      result.status === "ok" && result.report !== null && result.report !== undefined;
     // The hash moves only after the result prompt carried the field or the unchanged read.
     issueTracker?.commit();
   }
@@ -781,6 +877,7 @@ function createOrchestratorAdapter({
   getCheckpoint,
   hasWorkerReport,
   getWorkerCheckpoint,
+  getExcerptDir = () => null,
 }) {
   // A failed read costs the report and never the run.
   const workerCheckpoint = async () => {
@@ -793,7 +890,7 @@ function createOrchestratorAdapter({
     }
   };
   return {
-    async run(state, p, { holdsWorkerResult = false, ...opts }) {
+    async run(state, p, { holdsWorkerResult = false, holdsPromptReport = false, ...opts }) {
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
@@ -811,6 +908,9 @@ function createOrchestratorAdapter({
                 ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
                 : { ...opts };
               invokeOpts.runWarningLatch = runWarningLatch;
+              delete invokeOpts.excerptDir;
+              const grantDir = getExcerptDir();
+              if (grantDir) invokeOpts.excerptDir = grantDir;
               if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,
@@ -889,7 +989,7 @@ function createOrchestratorAdapter({
         logWarn("orchestrator: context limit reached. Starting a fresh conversation.");
         clearRoleSession(state);
         pending = true;
-        const checkpoint = await getCheckpoint?.();
+        const checkpoint = await getCheckpoint?.({ omitReport: holdsPromptReport });
         return send(
           p === instructions
             ? firstPrompt(checkpoint, "context-limit")

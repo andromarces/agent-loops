@@ -319,3 +319,22 @@ test.each([
   expect(report).toEqual({ groups: [], unknown: ["a", "b"] });
   expect(warnings).toEqual([`work tree a: ${cause}`, `work tree b: ${cause}`]);
 });
+
+// Usefulness: acceptance (ADR 0391) — a role overlap group caps shared paths at 20 with a count.
+test("more than 20 shared paths are capped with pathsCount", async () => {
+  const { base, trees } = await repoWithWorkTrees(["run-a", "run-b"]);
+  const names = Array.from(
+    { length: 21 },
+    (_, index) => `shared-${String(index).padStart(2, "0")}.txt`,
+  );
+  for (const [index, tree] of trees.entries()) {
+    for (const name of names) await writeFile(join(tree, name), `${index}\n`);
+    await execa("git", ["add", "--", ...names], { cwd: tree });
+    await execa("git", ["commit", "-m", "shared paths"], { cwd: tree });
+  }
+  const { exitCode, payload } = await runOverlap(trees, base);
+  expect(exitCode).toBe(0);
+  expect(payload.groups).toHaveLength(1);
+  expect(payload.groups[0].paths).toHaveLength(20);
+  expect(payload.groups[0].pathsCount).toBe(21);
+});

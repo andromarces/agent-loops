@@ -9,6 +9,7 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { stateRoot } from "../lib/runstate.mjs";
 import { holdSleepAssertion } from "../lib/sleep-assertion.mjs";
 import { cancelOnSigInt } from "../lib/sigint.mjs";
+import { assertOperatorSize } from "../lib/limits.mjs";
 import { parseBatchArgs, prepareBatch, refuseRootInGitWorkTree, usage } from "./args.mjs";
 import { parseAuditArgs, prepareAudit } from "./audit-args.mjs";
 import {
@@ -631,6 +632,7 @@ async function runSetTaskCommand(argv, runsRoot) {
   if (typeof text !== "string" || text.trim() === "") {
     throw usage("The replaced task text is blank.");
   }
+  assertOperatorSize(values.taskFile !== null ? "--task-file" : "--task", text, usage);
   const request = {
     kind: "set-task",
     batchId: manifest.id,
