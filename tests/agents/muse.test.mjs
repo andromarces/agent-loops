@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execa } from "execa";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import { runMuse } from "../../src/agents/muse.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 
@@ -25,6 +25,35 @@ vi.mock("../../src/lib/log.mjs", () => ({
 const SESSION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const MODEL = "muse-ember-1.1";
 const DIRS = [];
+let promptCaseRoot = null;
+let promptCaseSkipReason = null;
+
+beforeAll(async () => {
+  if (process.platform !== "win32") {
+    promptCaseSkipReason = "case-sensitive Windows directory test needs Windows";
+    return;
+  }
+  const base = await mkdtemp(join(tmpdir(), "muse-case-sensitive-"));
+  try {
+    execFileSync("fsutil.exe", ["file", "setCaseSensitiveInfo", base, "enable"], {
+      stdio: "pipe",
+    });
+    promptCaseRoot = base;
+  } catch (err) {
+    const detail = (
+      err?.stderr?.toString() ||
+      err?.stdout?.toString() ||
+      err?.message ||
+      String(err)
+    ).trim();
+    promptCaseSkipReason = `host refused fsutil file setCaseSensitiveInfo <dir> enable: ${detail}`;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+afterAll(async () => {
+  if (promptCaseRoot !== null) await rm(promptCaseRoot, { recursive: true, force: true });
+});
 
 afterEach(async () => {
   vi.mocked(exec).mockReset();
@@ -439,6 +468,45 @@ test("muse uses the linked work tree root when the cwd is a subdirectory of a li
   });
   expect(promptFile.startsWith(runsRoot)).toBe(true);
   expect(promptFile.startsWith(linked)).toBe(false);
+  expect(await readdir(turnDir)).toEqual([]);
+  await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: verifies a case-sensitive Windows parent keeps distinct Repo and repo directories
+// distinct in the Muse prompt boundary, so a sibling turn directory outside the work tree is used.
+test("muse keeps case-distinct directories separate on a case-sensitive Windows parent", async (ctx) => {
+  if (promptCaseSkipReason !== null) {
+    ctx.skip(promptCaseSkipReason);
+    return;
+  }
+  const parent = await mkdtemp(join(promptCaseRoot, "prompt-"));
+  const work = join(parent, "Repo");
+  const sub = join(work, "sub");
+  const sibling = join(parent, "repo");
+  const turnDir = join(sibling, "tmp");
+  const runsRoot = join(parent, "runs");
+  const home = join(parent, "home");
+  await mkdir(sub, { recursive: true });
+  await mkdir(turnDir, { recursive: true });
+  await mkdir(runsRoot, { recursive: true });
+  await mkdir(home, { recursive: true });
+  await execa("git", ["init", "--quiet"], { cwd: work });
+  stubHome(home);
+  vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+  let promptFile = null;
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+    promptFile = lastPromptFile(args);
+    return { stdout: completedOutput({ text: "ok" }), stderr: "" };
+  });
+  const state = { kind: "muse", sessionId: null, model: null, effort: null };
+  await runMuse(state, "p", {
+    cwd: sub,
+    env: { TMPDIR: turnDir, TEMP: turnDir, TMP: turnDir },
+    role: "worker",
+  });
+  expect(promptFile.startsWith(turnDir)).toBe(true);
+  expect(promptFile.startsWith(work)).toBe(false);
+  expect(promptFile.startsWith(runsRoot)).toBe(false);
   expect(await readdir(turnDir)).toEqual([]);
   await expect(access(promptFile)).rejects.toMatchObject({ code: "ENOENT" });
 });

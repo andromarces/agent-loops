@@ -84,12 +84,15 @@ entry point and guard for each selected harness. It is interactive; pass
 writes without changing anything. A second run with the same package makes no
 change. Install matches each new target to the manifest's recorded targets by
 canonical identity: the native real path of the nearest existing ancestor with
-the remaining segments appended, folded to lower case on Windows. A symlink,
-junction, or case-only spelling of the same existing directory matches its
-recorded target, keeps the original backup and user-edit protection, and
-replaces one settings entry instead of adding a second. Hard links, separate
-mounts of one volume under two names, and a link retargeted between two installs
-are outside that identity. A recorded target that a new install no longer
+the remaining segments appended as spelled. Native realpath returns the on-disk
+case of existing components, so a symlink, junction, or case-only spelling of
+the same existing directory matches its recorded target, keeps the original
+backup and user-edit protection, and replaces one settings entry instead of
+adding a second. Two distinct directories that differ only in case on a
+case-sensitive Windows directory stay distinct and are installed and removed
+separately; a path whose tail does not exist keeps that tail as spelled. Hard
+links, separate mounts of one volume under two names, and a link retargeted
+between two installs are outside that identity. A recorded target that a new install no longer
 includes, such as after a changed `XDG_CONFIG_HOME` or `COPILOT_HOME`, stays
 recorded for uninstall. `agent-loop uninstall` removes only the files and
 settings entries the install recorded, and restores a file that install changed

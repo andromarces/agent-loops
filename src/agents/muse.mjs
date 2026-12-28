@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { exec } from "../lib/exec.mjs";
 import { isJsonObject, parseJsonLines } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
@@ -177,12 +177,15 @@ function canonicalPath(path) {
   }
 }
 
-// True when the canonical child is the canonical parent or lies below it; Windows compares
-// without case.
+// True when the canonical child is the canonical parent or lies below it. Native realpath returns
+// the on-disk case of existing components, and an exact prefix comparison keeps two distinct
+// directories that differ only in case on a case-sensitive file system separate.
 function isInsideCanonical(parent, child) {
-  const fold = (value) => (process.platform === "win32" ? value.toLowerCase() : value);
-  const rel = relative(fold(canonicalPath(parent)), fold(canonicalPath(child)));
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  const parentPath = canonicalPath(parent);
+  const childPath = canonicalPath(child);
+  if (childPath === parentPath) return true;
+  const prefix = parentPath.endsWith(sep) ? parentPath : `${parentPath}${sep}`;
+  return childPath.startsWith(prefix);
 }
 
 function promptRunsRoot(options) {

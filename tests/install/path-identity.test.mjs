@@ -1,7 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
+import { pruneEmptyDirs } from "../../src/install/fsutil.mjs";
 import { install, uninstall } from "../../src/install/installer.mjs";
 import { manifestPath } from "../../src/install/manifest.mjs";
 import { LINK_TYPE, PACKAGE_ROOT, cleanupHomes, makeHome, readText } from "./install-helpers.mjs";
@@ -10,6 +13,48 @@ afterEach(cleanupHomes);
 afterEach(() => {
   vi.unstubAllEnvs();
 });
+
+let caseRoot = null;
+let caseSkipReason = null;
+
+beforeAll(async () => {
+  if (process.platform !== "win32") {
+    caseSkipReason = "case-sensitive Windows directory test needs Windows";
+    return;
+  }
+  const base = await mkdtemp(join(tmpdir(), "agent-loop-case-sensitive-"));
+  try {
+    execFileSync("fsutil.exe", ["file", "setCaseSensitiveInfo", base, "enable"], {
+      stdio: "pipe",
+    });
+    caseRoot = base;
+  } catch (err) {
+    const detail = (
+      err?.stderr?.toString() ||
+      err?.stdout?.toString() ||
+      err?.message ||
+      String(err)
+    ).trim();
+    caseSkipReason = `host refused fsutil file setCaseSensitiveInfo <dir> enable: ${detail}`;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+afterAll(async () => {
+  if (caseRoot !== null) await rm(caseRoot, { recursive: true, force: true });
+});
+
+function skipCase(ctx) {
+  if (caseSkipReason !== null) {
+    ctx.skip(caseSkipReason);
+    return true;
+  }
+  return false;
+}
+
+function caseHome() {
+  return mkdtemp(join(caseRoot, "home-"));
+}
 
 const ORDERS = [
   ["link then target", true],
@@ -231,3 +276,117 @@ test.each(ORDERS)(
     expect(await readText(hookReal)).toBe("user edit copilot\n");
   },
 );
+
+for (const mode of ["existing", "empty"]) {
+  test(`case-sensitive Windows: Copilot hook Config/config switch with a ${mode} destination`, async (ctx) => {
+    if (skipCase(ctx)) return;
+    const home = await caseHome();
+    const configUpper = join(home, "Config");
+    const configLower = join(home, "config");
+    const hookUpper = join(configUpper, "hooks", "parent-guard.json");
+    const hookLower = join(configLower, "hooks", "parent-guard.json");
+    const priorUpper = "upper prior hook\n";
+    const priorLower = "lower prior hook\n";
+    if (mode === "existing") {
+      await mkdir(dirname(hookUpper), { recursive: true });
+      await mkdir(dirname(hookLower), { recursive: true });
+      await writeFile(hookUpper, priorUpper, "utf8");
+      await writeFile(hookLower, priorLower, "utf8");
+    }
+    expect((await readdir(home)).sort()).toEqual(mode === "existing" ? ["Config", "config"] : []);
+
+    await installCopilot(home, configUpper);
+    expect(await readText(hookUpper)).not.toBe(priorUpper);
+    if (mode === "existing") expect(await readText(hookLower)).toBe(priorLower);
+    else expect(existsSync(hookLower)).toBe(false);
+    await installCopilot(home, configLower);
+    expect(await readText(hookUpper)).not.toBe(priorUpper);
+    expect(await readText(hookLower)).not.toBe(priorLower);
+
+    await uninstall({ home });
+    if (mode === "existing") {
+      expect(await readText(hookUpper)).toBe(priorUpper);
+      expect(await readText(hookLower)).toBe(priorLower);
+    } else {
+      expect(existsSync(hookUpper)).toBe(false);
+      expect(existsSync(hookLower)).toBe(false);
+      expect(existsSync(configUpper)).toBe(false);
+      expect(existsSync(configLower)).toBe(false);
+    }
+  });
+}
+
+for (const mode of ["existing", "empty"]) {
+  test(`case-sensitive Windows: Muse guard and skill Config/config switch with a ${mode} destination`, async (ctx) => {
+    if (skipCase(ctx)) return;
+    const home = await caseHome();
+    const xdgUpper = join(home, "Config");
+    const xdgLower = join(home, "config");
+    const settingsUpper = join(xdgUpper, "muse", "settings.json");
+    const settingsLower = join(xdgLower, "muse", "settings.json");
+    const skillUpper = join(xdgUpper, "muse", "skills", "agent-loop", "SKILL.md");
+    const skillLower = join(xdgLower, "muse", "skills", "agent-loop", "SKILL.md");
+    const priorSettingsUpper = '{\n  "theme": "upper"\n}\n';
+    const priorSettingsLower = '{\n  "theme": "lower"\n}\n';
+    const priorSkillUpper = "upper prior skill\n";
+    const priorSkillLower = "lower prior skill\n";
+    if (mode === "existing") {
+      await mkdir(dirname(settingsUpper), { recursive: true });
+      await mkdir(dirname(settingsLower), { recursive: true });
+      await mkdir(dirname(skillUpper), { recursive: true });
+      await mkdir(dirname(skillLower), { recursive: true });
+      await writeFile(settingsUpper, priorSettingsUpper, "utf8");
+      await writeFile(settingsLower, priorSettingsLower, "utf8");
+      await writeFile(skillUpper, priorSkillUpper, "utf8");
+      await writeFile(skillLower, priorSkillLower, "utf8");
+    }
+    expect((await readdir(home)).sort()).toEqual(mode === "existing" ? ["Config", "config"] : []);
+
+    const runsA = join(home, "runs-a");
+    const runsB = join(home, "runs-b");
+    await installMuse(home, xdgUpper, runsA);
+    expect(JSON.parse(await readText(settingsUpper)).hooks.PreToolUse).toHaveLength(1);
+    const lowerBefore = existsSync(settingsLower) ? JSON.parse(await readText(settingsLower)) : {};
+    expect(lowerBefore.hooks).toBeFalsy();
+    await installMuse(home, xdgLower, runsB);
+    const upperSettings = JSON.parse(await readText(settingsUpper));
+    const lowerSettings = JSON.parse(await readText(settingsLower));
+    expect(guardEntries(upperSettings)).toHaveLength(1);
+    expect(guardEntries(lowerSettings)).toHaveLength(1);
+    expect(showsRoot(guardEntries(upperSettings)[0].hooks[0].command, runsA)).toBe(true);
+    expect(showsRoot(guardEntries(lowerSettings)[0].hooks[0].command, runsB)).toBe(true);
+    expect(await readText(skillUpper)).not.toBe(priorSkillUpper);
+    expect(await readText(skillLower)).not.toBe(priorSkillLower);
+
+    await uninstall({ home });
+    if (mode === "existing") {
+      expect(await readText(settingsUpper)).toBe(priorSettingsUpper);
+      expect(await readText(settingsLower)).toBe(priorSettingsLower);
+      expect(await readText(skillUpper)).toBe(priorSkillUpper);
+      expect(await readText(skillLower)).toBe(priorSkillLower);
+    } else {
+      expect(existsSync(settingsUpper)).toBe(false);
+      expect(existsSync(settingsLower)).toBe(false);
+      expect(existsSync(skillUpper)).toBe(false);
+      expect(existsSync(skillLower)).toBe(false);
+      expect(existsSync(xdgUpper)).toBe(false);
+      expect(existsSync(xdgLower)).toBe(false);
+    }
+  });
+}
+
+test("case-sensitive Windows: empty-directory cleanup removes two distinct empty directories", async (ctx) => {
+  if (skipCase(ctx)) return;
+  const home = await caseHome();
+  const upper = join(home, "Config");
+  const lower = join(home, "config");
+  await mkdir(upper);
+  await mkdir(lower);
+  expect((await readdir(home)).sort()).toEqual(["Config", "config"]);
+
+  const pruned = await pruneEmptyDirs([upper, lower]);
+
+  expect([...pruned.removed].sort()).toEqual([upper, lower].sort());
+  expect(existsSync(upper)).toBe(false);
+  expect(existsSync(lower)).toBe(false);
+});
