@@ -2265,11 +2265,12 @@ test("the instructions and the headless prompt share the repeated-reject rule", 
     `The rest of this paragraph applies to work-first and review-first only. ${rule}`,
   );
   const ceiling =
-    "Except for those four items, the bound is never wider than the task, its acceptance, and its constraints. When a finding needs a wider bound, record it in deferred, or ask the maintainer. Before you state a bound or change a rule of the task, compare the text with the task.";
+    "Except for those four items, the bound is never wider than the task, its acceptance, and its constraints. When a finding needs a wider bound, record it in deferred, or ask the maintainer. Before you state a bound or change a rule of the task, compare the text with the original task text.";
   expect(prompt.replaceAll("`", "")).toContain(ceiling);
   const paragraphs = core.split(/\r?\n\r?\n/);
   const boundParagraph = `The rest of this paragraph applies to work-first and review-first only. ${rule}`;
-  expect(paragraphs[paragraphs.indexOf(boundParagraph) + 1]).toBe(ceiling);
+  const ceilingParagraph = `This paragraph applies to work-first and review-first only. ${ceiling}`;
+  expect(paragraphs[paragraphs.indexOf(boundParagraph) + 1]).toBe(ceilingParagraph);
 });
 
 // Usefulness: verifies the reviewer rule and both parent copies state the same classification bar.

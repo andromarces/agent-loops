@@ -16,16 +16,16 @@ Decision 3 gave the bound a floor and no ceiling. In the interactive `work-first
 ## Decision
 
 1. **Add a ceiling beside the floor.** Except for the four floor items of [ADR 0323](0323-state-the-bound-of-an-open-ended-finding-class.md) decision 3, the bound is never wider than the task, its acceptance, and its constraints. This ADR keeps every decision of ADR 0323 in force and adds to decision 3.
-2. **Send a finding outside the ceiling to `deferred` or the maintainer.** When a finding needs a wider bound, the parent records it in `deferred`, or asks the maintainer.
-3. **Compare the text with the task before a bound or task-rule change.** Before the parent states a bound or changes a rule of the task, it compares the text with the task.
-4. **State the ceiling in both parent surfaces.** The same new paragraph follows the bound rule in `docs/orchestrator-instructions.md` and in `src/prompts/orchestrator.mjs`. The mode gate of [ADR 0323](0323-state-the-bound-of-an-open-ended-finding-class.md) decision 6 stays in force: `work-first`, `review-first`, and a run with no mode render the paragraph, and `review-only` does not. The floor paragraph stays byte-identical.
+2. **Send a finding outside the floor exceptions to `deferred` or the maintainer.** When a finding outside the four floor items needs a wider bound, the parent records it in `deferred`, or asks the maintainer.
+3. **Compare the text with the original task text before a bound or task-rule change.** Before the parent states a bound or changes a rule of the task, it compares the text with the original task text. That source is the task file or the User Task block of the headless prompt.
+4. **State the ceiling in both parent surfaces.** In `docs/orchestrator-instructions.md`, the new paragraph starts with a gate sentence for `work-first` and `review-first`, and the floor paragraph stays byte-identical. In `src/prompts/orchestrator.mjs`, the same ceiling paragraph sits in the non-review-only branch, so `work-first`, `review-first`, and no mode render it and `review-only` does not. The mode gate of [ADR 0323](0323-state-the-bound-of-an-open-ended-finding-class.md) decision 6 stays in force.
 
 ## Consequences
 
-- The parent states a bound inside the task, its acceptance, and its constraints.
-- A finding that needs a wider bound goes to `deferred` or the maintainer.
-- The interactive instructions and each headless prompt that can dispatch a worker grow by 278 bytes. The `review-only` prompt delta is 0 bytes.
-- The width of a bound against the task is a judgment of the parent. No runtime check covers it.
+- Except for the four floor items, the parent states a bound inside the task, its acceptance, and its constraints.
+- Except for the four floor items, a finding that needs a wider bound goes to `deferred` or the maintainer.
+- The interactive core file grows by 356 bytes. The headless prompt for `work-first`, `review-first`, and no mode grows by 292 bytes. The `review-only` prompt delta is 0 bytes.
+- The width of a bound against the original task text is a judgment of the parent. No runtime check covers it.
 - This ADR claims no measured saving. Issue #710 holds one checklist item for the live check.
 
 ## Alternatives
