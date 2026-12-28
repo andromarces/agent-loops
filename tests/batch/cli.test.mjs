@@ -41,6 +41,7 @@ vi.mock("../../src/lib/sleep-assertion.mjs", async (importOriginal) => {
 
 const auditRun = vi.hoisted(() => ({ fake: null }));
 const batchRun = vi.hoisted(() => ({ fake: null }));
+const argsFakes = vi.hoisted(() => ({ prepareBatch: null, refuseRootInGitWorkTree: null }));
 const ghApi = vi.hoisted(() => ({ calls: [], fail: false }));
 
 vi.mock("../../src/batch/supervisor.mjs", async (importOriginal) => {
@@ -48,6 +49,15 @@ vi.mock("../../src/batch/supervisor.mjs", async (importOriginal) => {
   return {
     ...real,
     runBatch: (options) => (batchRun.fake ?? real.runBatch)(options),
+  };
+});
+vi.mock("../../src/batch/args.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    prepareBatch: (...args) => (argsFakes.prepareBatch ?? real.prepareBatch)(...args),
+    refuseRootInGitWorkTree: (...args) =>
+      (argsFakes.refuseRootInGitWorkTree ?? real.refuseRootInGitWorkTree)(...args),
   };
 });
 vi.mock("../../src/batch/audit.mjs", async (importOriginal) => {
@@ -791,140 +801,148 @@ test("no-id status keeps a batch with a corrupt checkpoint beside a healthy batc
 // Usefulness: printed start and resume summaries omit task text and keep other fields and path lists (issue 2725).
 test("printed start and resume summaries omit task text", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-summary-compact-"));
-  const repo = await createTempRepo();
   const marker = `SUMMARY_TASK_MARKER_${"z".repeat(80)}`;
   const source = { kind: "inline", time: "2026-01-01T00:00:00.000Z" };
-  const summaryLoops = [1, 2, 3].map((issue) => ({
-    ...statusLoop(issue),
-    task: `${marker}-task-${issue}`,
-    taskText: `${marker}-taskText-${issue}`,
-    taskOverride: `${marker}-taskOverride-${issue}`,
-    text: `${marker}-text-${issue}`,
-    taskSource: source,
-    decision: {
-      id: `d${issue}`,
-      state: "pending",
-      step: "Run resume now.",
-      recommended: "resume",
+  const overlapGroups = [
+    {
+      pulls: [1, 2],
+      paths: Array.from({ length: 21 }, (_, index) => `p${index}.mjs`),
     },
-    report: {
-      state: "read",
-      summary: { deferred: "", notDone: "", open: "", notes: `keep note ${issue}` },
+  ];
+  const trialMergeGroups = [
+    {
+      pulls: [1, 2],
+      paths: Array.from({ length: 21 }, (_, index) => `t${index}.mjs`),
+      trialMerge: {
+        merges: [
+          {
+            pr: 1,
+            head: "h1",
+            conflicts: Array.from({ length: 21 }, (_, index) => `c${index}.mjs`),
+          },
+        ],
+        tests: "failed",
+      },
     },
-  }));
-  const summary = {
+  ];
+  const buildSummary = (status, loopStatuses) => ({
     batchId: "b-summary",
-    status: "completed",
-    overlapGroups: [
-      {
-        pulls: [1, 2],
-        paths: Array.from({ length: 21 }, (_, index) => `p${index}.mjs`),
-      },
-    ],
-    trialMergeGroups: [
-      {
-        pulls: [1, 2],
-        paths: Array.from({ length: 21 }, (_, index) => `t${index}.mjs`),
-        trialMerge: {
-          merges: [
-            {
-              pr: 1,
-              head: "h1",
-              conflicts: Array.from({ length: 21 }, (_, index) => `c${index}.mjs`),
-            },
-          ],
-          tests: "failed",
+    status,
+    overlapGroups,
+    trialMergeGroups,
+    loops: loopStatuses.map((loopStatus, index) => {
+      const issue = index + 1;
+      return {
+        ...statusLoop(issue),
+        status: loopStatus,
+        ...(loopStatus === "failed"
+          ? { reason: "worker-failed" }
+          : loopStatus === "interrupted"
+            ? { reason: "interrupted" }
+            : loopStatus === "needs-owner"
+              ? { reason: "pr-head-unresolved" }
+              : {}),
+        ...(loopStatus === "skipped" ? { skipReason: "closed" } : {}),
+        ...(loopStatus === "waiting" ? { blockingIssues: [99] } : {}),
+        task: `${marker}-task-${issue}-${loopStatus}`,
+        taskText: `${marker}-taskText-${issue}-${loopStatus}`,
+        taskOverride: `${marker}-taskOverride-${issue}-${loopStatus}`,
+        text: `${marker}-text-${issue}-${loopStatus}`,
+        taskSource: source,
+        decision: {
+          id: `d${issue}`,
+          state: "pending",
+          step: "Run resume now.",
+          recommended: "resume",
         },
+        report: {
+          state: "read",
+          summary: { deferred: "", notDone: "", open: "", notes: `keep note ${issue}` },
+        },
+      };
+    }),
+  });
+  const caseMatrix = [
+    { status: "completed", exitCode: 0, loopStatuses: ["succeeded", "skipped", "succeeded"] },
+    { status: "failed", exitCode: 1, loopStatuses: ["failed", "succeeded", "skipped"] },
+    { status: "waiting", exitCode: 1, loopStatuses: ["waiting", "succeeded", "needs-owner"] },
+    { status: "paused", exitCode: 1, loopStatuses: ["queued", "succeeded", "queued"] },
+    { status: "interrupted", exitCode: 130, loopStatuses: ["interrupted", "succeeded", "queued"] },
+  ];
+  const resumeManifest = statusManifest("b-resume", {
+    issues: [1, 2, 3],
+    items: [1, 2, 3].map((issue) => ({
+      key: issue,
+      kind: "issue",
+      number: issue,
+      mode: "work-first",
+    })),
+    settings: {
+      loops: 2,
+      maxSteps: 1,
+      taskTemplate: "Work {issue}",
+      roles: {
+        orchestrator: { kind: "codex", model: null, effort: null },
+        worker: { kind: "claude", model: null, effort: null },
+        reviewer: { kind: "agy", model: null, effort: null },
       },
-    ],
-    loops: summaryLoops,
-  };
-  const expectedSummary = {
-    ...summary,
-    loops: summary.loops.map(withoutTaskText),
-  };
-  const base = (await git(["rev-parse", "--abbrev-ref", "HEAD"], repo)).stdout;
+    },
+  });
+  const startArgs = [
+    "start",
+    "--repo",
+    "C:/repo",
+    "--base",
+    "main",
+    "--issue",
+    "1",
+    "--issue",
+    "2",
+    "--issue",
+    "3",
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "2",
+    "--max-steps",
+    "1",
+  ];
+  argsFakes.prepareBatch = async () => ({});
+  argsFakes.refuseRootInGitWorkTree = async () => {};
   try {
-    await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: repo });
-    await execa(
-      "git",
-      ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`],
-      { cwd: repo },
-    );
-    const resumeManifest = statusManifest("b-resume", {
-      repo,
-      base,
-      workTreeRoot: join(runsRoot, "resume-root"),
-      issues: [1, 2, 3],
-      items: [1, 2, 3].map((issue) => ({
-        key: issue,
-        kind: "issue",
-        number: issue,
-        mode: "work-first",
-      })),
-      settings: {
-        loops: 2,
-        maxSteps: 1,
-        taskTemplate: "Work {issue}",
-        roles: {
-          orchestrator: { kind: "codex", model: null, effort: null },
-          worker: { kind: "claude", model: null, effort: null },
-          reviewer: { kind: "agy", model: null, effort: null },
-        },
-      },
-    });
     await writeStatusStore(runsRoot, {
       manifest: resumeManifest,
       loops: [statusLoop(1), statusLoop(2), statusLoop(3)],
     });
-    const startArgs = [
-      "start",
-      "--repo",
-      repo,
-      "--base",
-      base,
-      "--issue",
-      "1",
-      "--issue",
-      "2",
-      "--issue",
-      "3",
-      "--orchestrator",
-      "codex",
-      "--worker",
-      "claude",
-      "--reviewer",
-      "agy",
-      "--loops",
-      "2",
-      "--max-steps",
-      "1",
-    ];
-    const cases = [
-      ["start", 0],
-      ["start", 1],
-      ["start", 130],
-      ["resume", 0],
-      ["resume", 1],
-      ["resume", 130],
-    ];
-    for (const [form, exitCode] of cases) {
-      const returned = JSON.parse(JSON.stringify(summary));
-      batchRun.fake = async () => ({ exitCode, summary: returned });
-      const result =
-        form === "start"
-          ? await runWithRoot(runsRoot, startArgs)
-          : await runWithRoot(runsRoot, ["resume", "--batch", "b-resume"]);
-      expect(result.code).toBe(exitCode);
-      expect(result.out).not.toContain(marker);
-      expect(result.out).toContain('\n  "batchId"');
-      const parsed = JSON.parse(result.out);
-      expect(parsed).toEqual(expectedSummary);
-      expect(parsed.loops).toHaveLength(3);
+    for (const entry of caseMatrix) {
+      for (const form of ["start", "resume"]) {
+        const summary = buildSummary(entry.status, entry.loopStatuses);
+        const expectedSummary = {
+          ...summary,
+          loops: summary.loops.map(withoutTaskText),
+        };
+        batchRun.fake = async () => ({ exitCode: entry.exitCode, summary });
+        const result =
+          form === "start"
+            ? await runWithRoot(runsRoot, startArgs)
+            : await runWithRoot(runsRoot, ["resume", "--batch", "b-resume"]);
+        expect(result.code).toBe(entry.exitCode);
+        expect(result.out).not.toContain(marker);
+        expect(result.out).toContain('\n  "batchId"');
+        const parsed = JSON.parse(result.out);
+        expect(parsed).toEqual(expectedSummary);
+        expect(parsed.status).toBe(entry.status);
+        expect(parsed.loops).toHaveLength(3);
+      }
     }
   } finally {
     batchRun.fake = null;
-    await removePath(repo);
+    argsFakes.prepareBatch = null;
+    argsFakes.refuseRootInGitWorkTree = null;
     await removePath(runsRoot);
   }
 });
