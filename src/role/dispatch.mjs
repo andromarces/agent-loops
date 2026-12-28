@@ -446,7 +446,7 @@ async function dispatchLocked(
   const firstRoleTurn = isFirstRoleTurn(state, roleName);
 
   // The orchestrator of a role run is the parent harness, so only the two child roles count.
-  warnRoleRunContextLimit(state, contextLimit);
+  warnRoleRunContextLimit(state);
 
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;
@@ -844,6 +844,7 @@ async function recoverLifecycle(state, args, { paths, signal, readProcessCommand
     // and time come from that turn's `lastDispatch`, because this call's
     // `--role` need not be the role that ended uncertainly.
     await recordUncertainTurn(state, roleName);
+    warnRoleRunContextLimit(state);
     await writeState(paths.stateFile, state);
     throw new RoleError(
       "Previous turn ended uncertainly; state marked interrupted. Use abort, or dispatch --resume-interrupted to continue.",

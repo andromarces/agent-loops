@@ -440,8 +440,8 @@ export function earlierSessionPromptBytes(transcript, path) {
 }
 
 /**
- * The context limit that the earlier run recorded in its transcript options, or null for a
- * transcript from before the flag, which takes the default (ADR 0414).
+ * The context limit that the earlier run recorded in its transcript options (ADR 0414). The result
+ * is null for a transcript from before the flag, which takes the default.
  * @param {{ options?: object }} transcript
  * @param {string} path the transcript path, for the refusal text
  * @returns {{ tokens: number | "off", named: boolean } | null}

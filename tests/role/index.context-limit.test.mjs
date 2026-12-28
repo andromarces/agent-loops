@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
@@ -89,8 +89,8 @@ async function fourTurns(repo, flags, deps) {
   }
 }
 
-// Usefulness: verifies role init stores the value with its source, and each dispatch, first and
-// resumed, passes it to the role adapter, for the default, a named value, and off.
+// Usefulness: verifies role init stores the value with its source, and each dispatch passes it to
+// the adapter. The values are the default, a named value, and off.
 test("a role run stores the limit and passes it on every turn", async () => {
   for (const [flags, stored, passed] of [
     [[], { tokens: 200_000, named: false }, { tokens: 200_000, named: false }],
@@ -107,8 +107,8 @@ test("a role run stores the limit and passes it on every turn", async () => {
   }
 });
 
-// Usefulness: verifies a state file that main wrote, with no field, runs with the default that no
-// flag named, and a damaged field is refused before any turn.
+// Usefulness: verifies a state file of main, with no field, runs with the unnamed default. A
+// damaged field is refused before any turn.
 test("a state without the field uses the default, and a damaged field is refused", async () => {
   const repo = await newCleanRunRepo(gitDouble);
   const { worker, deps } = setup();
@@ -192,8 +192,8 @@ async function warningRun() {
 
 const AGY_INIT = INIT.map((value) => (value === "codex" ? "agy" : value));
 
-// Usefulness: verifies a run that warned at init does not warn again when another role moves to a
-// CLI with no limit setting, or on a later turn.
+// Usefulness: verifies a run that warned at init does not warn again on a later turn. A role that
+// moves to a CLI with no limit setting does not warn either.
 test("a role run that warned at init does not warn on a switch", async () => {
   const run = await warningRun();
 
@@ -231,4 +231,69 @@ test("an off role run never warns", async () => {
   expect(await run.dispatched([...AGY_INIT, FLAG, "off"])).toEqual([]);
   expect(await run.switched()).toEqual([]);
   expect(await run.dispatched([])).toEqual([]);
+});
+
+const COPILOT_INIT = [
+  ...INIT.map((value) => (value === "claude" ? "copilot" : value)),
+  "--worker-model",
+  "gpt-5",
+];
+const PARENT = ["--cwd", "<repo>", "--parent-session", "parent-sess-1"];
+const changeModel = (model) => ["set-model", ...PARENT, "--worker-model", model, "--user-approved"];
+
+/** A run with an uncovered worker whose state main wrote, and a runner for one `role` call. */
+async function legacyRun() {
+  const repo = await newCleanRunRepo(gitDouble);
+  const adapter = recordingAdapter([]);
+  const agents = { copilot: adapter, codex: adapter };
+  const run = (argv) => executeRoleCommand(withRepo(argv, repo), { agents, stdin: stdinPrompt });
+  await executeRoleCommand(call(repo, COPILOT_INIT), { agents, stdin: stdinPrompt });
+  const { stateFile } = statePaths({ cwd: repo });
+  const state = await readRepoState(repo);
+  delete state.contextLimit;
+  delete state.contextLimitWarned;
+  await writeState(stateFile, state);
+  return { repo, run, state, stateFile };
+}
+
+// Usefulness: verifies each call that changes an open run of an earlier version warns once and
+// records it. A model change on the same CLI is one.
+test("a role call that reaches an uncovered role warns once and records it", async () => {
+  for (const argv of [changeModel("gpt-5.5"), ["extend", ...PARENT, "--max-steps", "90"]]) {
+    const { repo, run } = await legacyRun();
+
+    expect(await warningsOf(() => run(argv))).toEqual([
+      expect.stringContaining("worker (copilot)"),
+    ]);
+    expect((await readRepoState(repo)).contextLimitWarned).toBe(true);
+    expect(await warningsOf(() => run(changeModel("gpt-5.6")))).toEqual([]);
+  }
+});
+
+// Usefulness: verifies an unchanged model change writes only to record the first warning.
+test("an unchanged set-model writes only the first warning", async () => {
+  const { run, state, stateFile } = await legacyRun();
+
+  expect(await warningsOf(() => run(changeModel("gpt-5")))).toHaveLength(1);
+  const recorded = await readFile(stateFile, "utf8");
+  expect(JSON.parse(recorded)).toEqual({ ...state, contextLimitWarned: true });
+
+  await utimes(stateFile, 0, 0);
+  expect(await warningsOf(() => run(changeModel("gpt-5")))).toEqual([]);
+  expect((await stat(stateFile)).mtimeMs).toBe(0);
+});
+
+// Usefulness: verifies the call that marks an uncertain turn interrupted also warns and records it.
+test("the interrupted mark of an uncovered role warns once", async () => {
+  const { repo, run, state, stateFile } = await legacyRun();
+  await writeState(stateFile, { ...state, lifecycle: "dispatched" });
+  const lines = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((line) => lines.push(String(line)));
+
+  const refused = await run(dispatchArgv([], "worker"));
+  spy.mockRestore();
+
+  expect(refused.payload.error).toContain("interrupted");
+  expect(lines.filter((line) => line.includes("context limit"))).toHaveLength(1);
+  expect((await readRepoState(repo)).contextLimitWarned).toBe(true);
 });

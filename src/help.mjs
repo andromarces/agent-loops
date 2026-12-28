@@ -457,7 +457,7 @@ Role flags:
   --report-format json ${wrapHelp("init only. Default: json, which ends each child response with one tagged JSON record. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
   --session-prompt-bytes <n>    ${wrapHelp("init only. The bound is a positive integer that covers a role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The state file stores the value, and a later call cannot change it.")}
   --context-limit-tokens <n|off>
-                                ${wrapHelp(`init only. ${CONTEXT_LIMIT_TEXT} A later call cannot change the value.`)}
+                                ${wrapHelp(`init only: a later call cannot change the value. ${CONTEXT_LIMIT_TEXT}`)}
 
 Options:
 

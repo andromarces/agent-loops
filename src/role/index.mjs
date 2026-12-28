@@ -145,6 +145,9 @@ function withOpenRun(args, requireOptions, fn, allowed = [], parentOperation = n
     if (state.lifecycle === "interrupted") {
       await recheckKeptTurnTmpdir(state.lastDispatch?.turnTmpdir);
     }
+    if (warnRoleRunContextLimit(state)) {
+      await writeState(paths.stateFile, state);
+    }
     return fn(state, paths);
   });
 }
@@ -599,13 +602,13 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.resolvedModel;
         delete role.resolvedModelSource;
       }
-      // Read before the write, so a damaged field refuses the change.
-      const contextLimit = cliChanged ? storedContextLimit(state) : null;
+      // A CLI change refuses a damaged stored limit before the write.
+      if (cliChanged) storedContextLimit(state);
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
       role.model = model;
       role.effort = nextEffort;
-      warnRoleRunContextLimit(state, contextLimit);
+      warnRoleRunContextLimit(state);
       await writeState(paths.stateFile, state);
       logInfo(
         cliChanged

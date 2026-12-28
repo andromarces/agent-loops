@@ -44,8 +44,8 @@ async function argsOf(sessionId, options) {
   return vi.mocked(exec).mock.calls[0][1];
 }
 
-// Usefulness: verifies `exec` and `exec resume` both receive the compaction limit as a config
-// override, before the prompt marker, and a turn with no limit receives none.
+// Usefulness: verifies `exec` and `exec resume` receive the compaction limit as a config override,
+// before the prompt marker. A turn with no limit receives none.
 test("codex passes the compaction limit on first and resumed turns", async () => {
   for (const sessionId of [null, "t-1"]) {
     for (const readOnly of [false, true]) {

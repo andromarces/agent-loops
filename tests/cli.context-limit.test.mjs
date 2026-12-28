@@ -100,8 +100,8 @@ function expectEveryTurn(calls, expected) {
   expect(limits(calls)).toEqual(calls.map(() => expected));
 }
 
-// Usefulness: verifies the default limit reaches each role on a first and a resumed turn, and the
-// transcript records the value with the fact that no flag named it (issue #2717).
+// Usefulness: verifies the default limit reaches each role on a first and a resumed turn. The
+// transcript records that no flag named it (issue #2717).
 test("a run with no flag passes the default limit to every role and turn", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const calls = [];
@@ -142,8 +142,8 @@ test("a run with off passes no setting", async () => {
   });
 });
 
-// Usefulness: verifies every refused value stops the command before any child turn and before any
-// transcript, so no run starts with a limit that no CLI accepts.
+// Usefulness: verifies every refused value stops the command before any child turn or transcript.
+// No run then starts with a limit that no CLI accepts.
 test("a refused value starts no child and writes no transcript", async () => {
   await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
     const values = ["99999", "0", "=-1", "150000.5", "2e5", "=", "on", "0x30d40", "  200000"];
@@ -163,8 +163,8 @@ test("a refused value starts no child and writes no transcript", async () => {
   });
 });
 
-// Usefulness: verifies --continue-from keeps the stored value and its source, a named flag replaces
-// it, and a transcript that main wrote, with no field, reads as the default that no flag named.
+// Usefulness: verifies --continue-from keeps the stored value and its source, and a named flag
+// replaces it. A transcript of main reads as the unnamed default.
 test("--continue-from keeps, replaces, or defaults the stored limit", async () => {
   await withContinueRepo(async (repo) => {
     const storedPath = join(repo, "stored.json");
@@ -258,7 +258,7 @@ test("a fallback worker model turn keeps the limit", async () => {
 });
 
 // Usefulness: verifies the run warns one time, at its start, and names each role whose CLI takes no
-// limit, and an off run does not warn.
+// limit. An off run does not warn.
 test("a run warns once for the roles on copilot and agy", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const argv = BASE.map((value) =>

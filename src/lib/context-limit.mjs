@@ -76,14 +76,16 @@ export function warnUncoveredContextLimit(limit, roles) {
 }
 
 /**
- * The warning of a `role` run: one time, at the first call with a role on an uncovered CLI. It sets
- * `state.contextLimitWarned`, which the caller writes.
+ * The warning of a `role` run: one time, at the first call that reaches a state with a role on an
+ * uncovered CLI. It sets `state.contextLimitWarned`.
+ * @returns {boolean} true when it warned, and then the caller writes the state
  */
-export function warnRoleRunContextLimit(state, limit) {
-  if (state.contextLimitWarned) return;
-  const warned = warnUncoveredContextLimit(limit, [
-    ["worker", state.mode === "review-only" ? null : state.roles.worker?.kind],
-    ["reviewer", state.roles.reviewer?.kind],
+export function warnRoleRunContextLimit(state) {
+  if (state.contextLimitWarned) return false;
+  const warned = warnUncoveredContextLimit(resolveContextLimit(null, state.contextLimit), [
+    ["worker", state.mode === "review-only" ? null : state.roles?.worker?.kind],
+    ["reviewer", state.roles?.reviewer?.kind],
   ]);
   if (warned) state.contextLimitWarned = true;
+  return warned;
 }

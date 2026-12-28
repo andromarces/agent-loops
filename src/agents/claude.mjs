@@ -111,14 +111,37 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
 ];
 
 const WINDOW_VARIABLE = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+// The window that a run set, then a colon and the operator value that it replaced. A nested run
+// then reads the window of its outer run as unset.
+const MARKER_VARIABLE = "AGENT_LOOP_CLAUDE_COMPACT_WINDOW";
 
-// True when the operator set the compaction window, in the process or the child environment.
-function operatorSetsWindow(env, platform) {
-  return [env ?? {}, process.env].some((source) =>
-    platform === "win32"
-      ? envSpellings(source, WINDOW_VARIABLE).length > 0
-      : source[WINDOW_VARIABLE] !== undefined,
-  );
+/**
+ * The window and marker changes of one turn environment, where `undefined` removes a variable. An
+ * operator window wins over a limit that no flag named. A window that an outer run set counts as
+ * unset. Windows reads each name in any case.
+ */
+function windowChanges(env, contextLimit, platform) {
+  const merged = { ...process.env, ...env };
+  const read = (name) =>
+    platform === "win32" ? merged[envSpellings(merged, name).sort()[0]] : merged[name];
+  const inherited = read(WINDOW_VARIABLE);
+  const marker = read(MARKER_VARIABLE);
+  const [outer, ...replaced] = marker?.split(":") ?? [];
+  const operator =
+    inherited !== undefined && inherited === outer
+      ? replaced.length > 0
+        ? replaced.join(":")
+        : undefined
+      : inherited;
+  const sets = contextLimit && (contextLimit.named || operator === undefined);
+  const window = sets ? String(contextLimit.tokens) : operator;
+  const nextMarker = sets
+    ? [window, operator].filter((part) => part !== undefined).join(":")
+    : undefined;
+  return {
+    ...(window !== inherited && { [WINDOW_VARIABLE]: window }),
+    ...(nextMarker !== marker && { [MARKER_VARIABLE]: nextMarker }),
+  };
 }
 
 /** Returns every complete `result` event of a failed turn's stdout, in order. */
@@ -334,10 +357,10 @@ export async function runClaude(state, prompt, options = {}) {
     execOptions.env = { ...env, CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1" };
   }
 
-  // The environment variable reaches a CLI version that ignores `--autocompact`. An operator value
-  // stays unless the run names the flag (ADR 0414).
-  if (contextLimit && (contextLimit.named || !operatorSetsWindow(env, platform))) {
-    execOptions.env = { ...execOptions.env, [WINDOW_VARIABLE]: String(contextLimit.tokens) };
+  // The environment variable reaches a CLI version that ignores `--autocompact` (ADR 0414).
+  const windowEnv = windowChanges(env, contextLimit, platform);
+  if (Object.keys(windowEnv).length > 0) {
+    execOptions.env = { ...execOptions.env, ...windowEnv };
   }
 
   // A worker turn of an opt-in run denies the built-in tools of that policy by name (ADR 0243,

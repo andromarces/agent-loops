@@ -65,8 +65,8 @@ async function run(overrides) {
   };
 }
 
-// Usefulness: verifies batch start reads the flag, keeps an unnamed value apart from a named one,
-// and refuses a bad value in argument parsing, before any store, work tree, or loop.
+// Usefulness: verifies batch start reads the flag and keeps an unnamed value apart from a named
+// one. A bad value is refused before any store, work tree, or loop.
 test("batch start parses the flag and refuses a bad value", () => {
   expect(parseBatchArgs(BASE).contextLimitTokens).toBeNull();
   expect(parseBatchArgs([...BASE, FLAG, "150000"]).contextLimitTokens).toBe(150_000);
@@ -76,9 +76,8 @@ test("batch start parses the flag and refuses a bad value", () => {
   }
 });
 
-// Usefulness: verifies a batch with no named flag passes no flag to a loop, which would override the
-// operator variable, and a named value, off included, reaches each loop as named, on a fallback
-// worker model and on a continued loop too.
+// Usefulness: verifies a loop gets no flag when none was named, because a flag overrides the
+// operator variable. A named value reaches each loop, fallback and continued loops included.
 test("a loop receives the flag only when the batch names it", () => {
   const roles = {
     orchestrator: { kind: "claude", model: null, effort: null },
@@ -162,8 +161,8 @@ test("a resume passes the stored limit to each loop that it launches", async () 
   expect(calls.map((args) => valueAfter(args, FLAG))).toEqual(["150000", "150000"]);
 });
 
-// Usefulness: verifies a resume of a batch that named no flag, as a manifest of main also reads,
-// passes no flag, which would override the operator variable.
+// Usefulness: verifies a resume of a batch with no named flag passes no flag, as for a manifest of
+// main. A flag would override the operator variable.
 test("a resume of a batch with no named flag passes no flag", async () => {
   const batch = await interrupted({ contextLimitTokens: null });
   expect(batch.manifest.settings).not.toHaveProperty("contextLimitTokens");
@@ -187,8 +186,8 @@ test("a stored limit must be a number in range or off", () => {
   expect(stored(100_000)).toBe(100_000);
 });
 
-// Usefulness: verifies batch start warns once and names a role that reaches copilot or agy only
-// as the fallback reviewer, and an off batch does not warn.
+// Usefulness: verifies batch start warns once and names a role that reaches copilot or agy only as
+// the fallback reviewer. An off batch does not warn.
 test("batch start warns once for a fallback reviewer that takes no limit", async () => {
   const fallbackReviewer = { kind: "agy", model: "m", effort: null };
   const roles = Object.fromEntries(
