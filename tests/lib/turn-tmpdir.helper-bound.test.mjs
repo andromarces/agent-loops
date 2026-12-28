@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath } from "../fs-helpers.mjs";
-import { processExists } from "../process-helpers.mjs";
+import { deadPid, processExists } from "../process-helpers.mjs";
 import { within } from "../wait-helpers.mjs";
 
 // `helperArgs` replaces the arguments of the removal helper, so the test runs a helper that hangs
@@ -88,7 +88,7 @@ vi.mock("../../src/lib/exec.mjs", async (importActual) => {
   };
 });
 
-const { withTurnTmpdir } = await import("../../src/lib/turn-tmpdir.mjs");
+const { removeAbandonedTurnTmpdir, withTurnTmpdir } = await import("../../src/lib/turn-tmpdir.mjs");
 const { withRunWarnings } = await import("../../src/lib/run-warnings.mjs");
 
 const BOUND_MS = 400;
@@ -233,6 +233,46 @@ test("a delete-by-hand turn directory warning reaches the run warning list", asy
     withTurnTmpdir(async () => "turn result", { removalBoundMs: BOUND_MS }),
   );
   expect(collected.some((line) => line.includes("delete it by hand"))).toBe(true);
+});
+
+// Usefulness: issue #2437 — a refused or failed removal after the dead-turn checks states the
+// recorded-pid row in the log only. Not redundant: the only kept paths past every check.
+test("a refused or failed dead-turn removal states the recorded-pid row in the log only", async () => {
+  const child = { pid: await deadPid() };
+  const failed = { exitCode: 1, timedOut: true };
+  const collected = [];
+  const lines = () => warnings.mock.calls.map(([line]) => String(line));
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  let record;
+
+  await withRunWarnings(collected, async () => {
+    // A normal turn records no dead child, so its warning stays as before.
+    hook.result = failed;
+    await withTurnTmpdir(async () => "turn result", {
+      removalBoundMs: BOUND_MS,
+      onCreated: (made) => {
+        record = { ...made, child };
+      },
+    });
+    expect(lines().at(-1)).toMatch(/passed its bound of 400 ms$/);
+
+    // Only the Windows branch holds a table at the removal. The doubled helper starts no process.
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      const readTable = async () => [];
+      await removeAbandonedTurnTmpdir(record, BOUND_MS, { readTable });
+      hook.result = { exitCode: 3 };
+      await removeAbandonedTurnTmpdir(record, BOUND_MS, { readTable });
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+
+  const note = `recorded child row: none, the process table lists no pid ${child.pid}`;
+  expect(lines().at(-2)).toContain(`passed its bound of 400 ms; ${note}`);
+  expect(lines().at(-1)).toContain(`it is not the directory created: ${record.dir}; ${note}`);
+  const unchanged = `turn temporary directory not removed, delete it by hand: ${record.dir}: the removal helper run passed its bound of 400 ms`;
+  expect(collected).toEqual([unchanged, unchanged]);
 });
 
 // Usefulness: verifies a canceled or timed-out turn does not wait past the bound for the helper

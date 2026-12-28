@@ -20,7 +20,6 @@ import {
 import { INHERITED_TMPDIR_ENV } from "../../src/lib/inherited-tmpdir.mjs";
 import { processStartTime } from "../../src/lib/process-identity.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
-import { withRunWarnings } from "../../src/lib/run-warnings.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { deadPid, processExists } from "../process-helpers.mjs";
 
@@ -731,40 +730,6 @@ test("a kept directory with no process table states why no row was read", async 
     );
     expect(readTable).not.toHaveBeenCalled();
     expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
-  });
-});
-
-// Usefulness: issue #2437 — a refused or failed removal after the dead-turn checks also states the
-// row, and its run warning stays as before. Not redundant: the only kept paths past every check.
-test("a refused or failed dead-turn removal states the recorded-pid row in the log only", async () => {
-  await withRoot(async (root) => {
-    const record = abandonedRecord(root, { pid: await deadPid() });
-    // Only the Windows branch holds a table at the removal. The table read ends the stubbed
-    // platform, so the removal helper spawns as the host spawns it.
-    const host = Object.getOwnPropertyDescriptor(process, "platform");
-    const readTable = async () => {
-      Object.defineProperty(process, "platform", host);
-      return [];
-    };
-    const remove = (kept, boundMs) =>
-      asPlatform("win32", () => removeAbandonedTurnTmpdir(kept, boundMs, { readTable }));
-    const note = `recorded child row: none, the process table lists no pid ${record.child.pid}`;
-    const runWarnings = [];
-    const warnings = await warningsOf(() =>
-      withRunWarnings(runWarnings, async () => {
-        await remove({ ...record, inode: "1" });
-        await remove(record, 1);
-      }),
-    );
-    expect(warnings).toContain(`it is not the directory created: ${record.dir}; ${note}`);
-    expect(warnings).toContain(`passed its bound of 1 ms; ${note}`);
-    expect(runWarnings).toEqual([
-      `turn temporary directory not removed, delete it by hand: ${record.dir}: the removal helper run passed its bound of 1 ms`,
-    ]);
-
-    // A normal turn records no dead child, so its warning stays as before.
-    const normal = await warningsOf(() => withTurnTmpdir(async () => {}, { removalBoundMs: 1 }));
-    expect(normal).toMatch(/the removal helper run passed its bound of 1 ms$/m);
   });
 });
 

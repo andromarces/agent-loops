@@ -47,5 +47,5 @@ Andro Marces
 - Partially supersedes [ADR 0309](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md)
 - Depends on [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md)
 - Implementation: `recordedChildText` and `removeAbandonedTurnTmpdir` in `src/lib/turn-tmpdir.mjs`
-- Tests: `tests/lib/turn-tmpdir.test.mjs` and `tests/role/index.dead-turn-tmpdir.test.mjs`
+- Tests: `tests/lib/turn-tmpdir.test.mjs`, `tests/lib/turn-tmpdir.helper-bound.test.mjs`, and `tests/role/index.dead-turn-tmpdir.test.mjs`
 - [ADR Index](README.md)
