@@ -3261,26 +3261,8 @@ test("the headless result prompt limits repeats of a worker no-route turn", () =
   expect(capacity).not.toContain("no-route failure in the reason");
 });
 
-// Usefulness: verifies a worker no-route result that also carries mainWorkTreeChanged keeps the
-// main work tree stop rule and gets no no-route line, because the stop comes first.
-test("a worker no-route result with a main work tree change keeps the stop rule only", () => {
-  const prompt = resultPrompt({
-    result: {
-      role: "worker",
-      status: "error",
-      error: "opencode exited with code 1.",
-      transient: "no-route",
-      mainWorkTreeChanged: [".mcp.json"],
-    },
-    stepsUsed: 1,
-    maxSteps: 3,
-  });
-  expect(prompt).toContain("stop the run");
-  expect(prompt).not.toContain("no-route failure in the reason");
-});
-
 // Usefulness: verifies issue #2543: a worker or reviewer quota result carries the field and one
-// line not to send the turn again, and a main work tree stop or an unmarked result gets no line.
+// line not to send the turn again, and an unmarked result gets no line.
 test("the headless result prompt states the quota stop action", () => {
   const promptFor = (result) => resultPrompt({ result, stepsUsed: 1, maxSteps: 3 });
   const quota = { status: "error", error: "failed.", quotaExhausted: true };
@@ -3288,9 +3270,6 @@ test("the headless result prompt states the quota stop action", () => {
     const prompt = promptFor({ ...quota, role });
     expect(prompt).toContain('"quotaExhausted":true');
     expectRule(prompt, /quota stop/i, /do not send the turn again/i, /abort/i, /in the reason/i);
-    const stopped = promptFor({ ...quota, role, mainWorkTreeChanged: [".mcp.json"] });
-    expect(stopped).toContain("stop the run");
-    expect(stopped).not.toContain("quota stop");
     const plain = promptFor({ ...quota, role, quotaExhausted: undefined });
     expect(plain).not.toContain("quota");
   }
@@ -3312,7 +3291,6 @@ test("the headless result prompt tells the retry to keep a dirty worker turn's e
   const excluded = [
     ["a clean work tree", { ...dirty, workTree: { ...dirty.workTree, clean: true } }],
     ["an absent work tree", { ...dirty, workTree: undefined }],
-    ["a main work tree change", { ...dirty, mainWorkTreeChanged: [".mcp.json"] }],
     ["a reviewer result", { ...dirty, role: "reviewer" }],
     ["no transient class", { ...dirty, transient: undefined }],
   ];
@@ -3742,7 +3720,6 @@ test("conditional field rules render only in a result prompt that carries the fi
       ["core.hooksPath"],
       /A worker envelope carries sharedGitChanged for shared Git state changed outside the work tree/,
     ],
-    ["mainWorkTreeChanged", ["file.txt"], /For mainWorkTreeChanged, stop the run/],
     [
       "mainWorkTreeFastForward",
       { before: "aaa", after: "bbb" },

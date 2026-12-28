@@ -293,7 +293,7 @@ async function loadContinuation({
       restoreSessions,
       verifyResolvedModels,
     },
-    { gateFromTranscript },
+    { gateFromTranscript, unstoppedMainWorkTreeChange },
     { refuseHeldSessions },
     { runProbeTurn },
     { checkStartupFilesAgainstBaseline },
@@ -442,6 +442,7 @@ async function loadContinuation({
       changes,
       earlierChildReport,
       earlierWorkerReport,
+      earlierMainWorkTreeChange: unstoppedMainWorkTreeChange(earlier),
       earlierStartupFileGuard: loadedStartupFileGuard,
     };
   } catch (err) {
@@ -652,6 +653,7 @@ export async function main(
     let earlierPr = null;
     let earlierChildReport = null;
     let earlierWorkerReport = null;
+    let earlierMainWorkTreeChange = null;
     let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
@@ -667,6 +669,7 @@ export async function main(
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox, earlierStartupFileGuard } = continuation);
       ({ earlierChildReport, earlierWorkerReport } = continuation);
+      ({ earlierMainWorkTreeChange } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
@@ -773,6 +776,7 @@ export async function main(
           earlierPr,
           earlierChildReport,
           earlierWorkerReport,
+          earlierMainWorkTreeChange,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

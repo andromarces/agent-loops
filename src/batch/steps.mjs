@@ -1,6 +1,7 @@
 // Step accounting of one batch loop across attempts (ADR 0106 decision 10).
 import { readFile } from "node:fs/promises";
 import { isJsonObject } from "../lib/json.mjs";
+import { abortingEvent, MAIN_WORK_TREE_STOP_EVENT } from "../lib/refusal.mjs";
 
 const DISPATCH_ACTIONS = new Set(["run_worker", "run_reviewer"]);
 
@@ -108,38 +109,43 @@ export {
 } from "../lib/refusal.mjs";
 
 /**
- * Reads the orchestrator abort that ended a run. An `abort` action stops the loop at exit 1, and the
- * CLI records only a `gate` event after it. The last action before that gate names the decision. A
- * later action, result, or continuation proves the run went past the abort.
+ * Reads the abort that ended a run: the orchestrator `abort` action, or the runtime main work tree
+ * stop (ADR 0405). Both stop the loop at exit 1, and the CLI records only a `gate` event after it.
+ * A later action, result, or continuation proves the run went past the abort.
  * @param {unknown} data the parsed transcript
  * @param {number | null} exitCode the recorded exit code
  * @returns {{ reason: string } | null} the first line of the abort reason, or `null`
  */
 export function transcriptAbortFromData(data, exitCode) {
   if (exitCode !== 1 || !isJsonObject(data) || !Array.isArray(data.events)) return null;
-  let index = data.events.length - 1;
-  while (index >= 0 && isJsonObject(data.events[index]) && data.events[index].type === "gate") {
-    index -= 1;
-  }
-  const last = index < 0 ? null : data.events[index];
-  if (!isJsonObject(last) || last.type !== "action" || last.action?.action !== "abort") {
-    return null;
-  }
-  const text = typeof last.action.reason === "string" ? last.action.reason : "";
+  const last = abortingEvent(data.events);
+  if (last === null) return null;
+  const reason = last.type === "action" ? last.action.reason : last.reason;
+  const text = typeof reason === "string" ? reason : "";
   return { reason: text.split("\n")[0].trim() };
 }
 
+/** The non-empty path strings of a recorded field, or null when it holds none. */
+function namedPaths(paths) {
+  if (!Array.isArray(paths)) return null;
+  const named = paths.filter((path) => typeof path === "string" && path !== "");
+  return named.length > 0 ? named : null;
+}
+
 /**
- * The main work tree paths that the last worker turn of the final attempt reported, or null. Only
- * the runtime-owned `mainWorkTreeChanged` field of the worker envelope counts, and the run must
- * have ended aborted. The final attempt starts after the last `continued` event, so an earlier
- * report, a later worker turn without the field, and a malformed record give null.
+ * The main work tree paths that stopped the final attempt, or null. A runtime stop event holds
+ * them. An orchestrator abort takes them from the last worker result of the final attempt, which
+ * starts after the last `continued` event. Only the runtime-owned `mainWorkTreeChanged` field
+ * counts, so an earlier report, a later worker turn without the field, and a malformed record give
+ * null. The run must have ended aborted.
  * @param {unknown} data the parsed transcript
  * @param {number | null} exitCode the recorded exit code
  * @returns {string[] | null} the reported paths, or null
  */
 export function mainWorkTreeChangedFromData(data, exitCode) {
   if (transcriptAbortFromData(data, exitCode) === null) return null;
+  const last = abortingEvent(data.events);
+  if (last.type === MAIN_WORK_TREE_STOP_EVENT) return namedPaths(last.paths);
   let start = 0;
   for (let index = data.events.length - 1; index >= 0; index -= 1) {
     const event = data.events[index];
@@ -151,10 +157,7 @@ export function mainWorkTreeChangedFromData(data, exitCode) {
   for (let index = data.events.length - 1; index >= start; index -= 1) {
     const event = data.events[index];
     if (!isJsonObject(event) || event.type !== "result" || event.role !== "worker") continue;
-    const paths = event.result?.mainWorkTreeChanged;
-    if (!Array.isArray(paths)) return null;
-    const named = paths.filter((path) => typeof path === "string" && path !== "");
-    return named.length > 0 ? named : null;
+    return namedPaths(event.result?.mainWorkTreeChanged);
   }
   return null;
 }

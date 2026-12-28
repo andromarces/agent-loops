@@ -1,18 +1,29 @@
 // The runtime-owned reviewer refusal class that selects the batch fallback (ADR 0219).
 import { isJsonObject } from "./json.mjs";
 
+/** The transcript event of a run that the runtime stopped for a changed main work tree (ADR 0405). */
+export const MAIN_WORK_TREE_STOP_EVENT = "main-work-tree-stop";
+
 /**
- * Whether the final run ended with the orchestrator abort. Only the last non-gate event counts, so
- * a later action, result, or continuation proves the run went past the abort.
+ * The last non-gate event when it aborted the run: the orchestrator abort or the runtime main work
+ * tree stop. A later action, result, or continuation proves the run went past it.
+ * @param {unknown[]} events the transcript events
+ * @returns {object | null}
  */
-function finalRunAborted(data) {
-  if (data.exitCode !== 1) return false;
-  let index = data.events.length - 1;
-  while (index >= 0 && isJsonObject(data.events[index]) && data.events[index].type === "gate") {
+export function abortingEvent(events) {
+  let index = events.length - 1;
+  while (index >= 0 && isJsonObject(events[index]) && events[index].type === "gate") {
     index -= 1;
   }
-  const last = index < 0 ? null : data.events[index];
-  return isJsonObject(last) && last.type === "action" && last.action?.action === "abort";
+  const last = index < 0 ? null : events[index];
+  if (!isJsonObject(last)) return null;
+  if (last.type === MAIN_WORK_TREE_STOP_EVENT) return last;
+  return last.type === "action" && last.action?.action === "abort" ? last : null;
+}
+
+/** Whether the final run ended aborted. */
+function finalRunAborted(data) {
+  return data.exitCode === 1 && abortingEvent(data.events) !== null;
 }
 
 /**

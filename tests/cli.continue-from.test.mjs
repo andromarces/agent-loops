@@ -19,6 +19,41 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+// Answers the main work tree evidence of each worker turn from `mainTree.turns` for the tests that
+// set it, so no case needs a linked work tree. Every other test reaches the real reads.
+const mainTree = vi.hoisted(() => ({ turns: null, turn: {} }));
+vi.mock("../src/lib/evidence/main-work-tree-change.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    readMainWorkTree: async (cwd, options = {}) => {
+      if (mainTree.turns === null) return real.readMainWorkTree(cwd, options);
+      if (!options.since) return { root: cwd };
+      mainTree.turn = mainTree.turns.shift() ?? {};
+      return { root: cwd, fastForward: null };
+    },
+    diffMainWorkTree: (before, after) =>
+      mainTree.turns === null
+        ? real.diffMainWorkTree(before, after)
+        : (mainTree.turn.changed ?? []),
+    diffMainWorkTreeInTurn: (before, after, candidates, options) =>
+      mainTree.turns === null
+        ? real.diffMainWorkTreeInTurn(before, after, candidates, options)
+        : [],
+  };
+});
+vi.mock("../src/lib/evidence/main-work-tree-watch.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    startMainWorkTreeWatch: async (root, options) =>
+      mainTree.turns === null
+        ? real.startMainWorkTreeWatch(root, options)
+        : { take: async () => ({ failed: false, candidates: [] }), stop: async () => {} },
+  };
+});
+
+import { mainWorkTreeChangedFromData, transcriptAbortFromData } from "../src/batch/steps.mjs";
 import { main, parseArgs } from "../src/cli.mjs";
 import { readProcessCommands } from "../src/lib/process-ancestry.mjs";
 import { continueAgents } from "./agent-doubles.mjs";
@@ -37,6 +72,7 @@ import { within } from "./wait-helpers.mjs";
 // Every case starts with a fresh double, also after a case that fails before its cleanup.
 afterEach(() => {
   gitDouble.answer = null;
+  mainTree.turns = null;
 });
 import { createBarrierTest } from "./barrier-helpers.mjs";
 
@@ -2110,5 +2146,102 @@ test("a continuation restores the compaction marks of all roles", async () => {
     expect(continued.roles.orchestrator.compactedInstructionsPending).toBeUndefined();
     expect(continued.roles.worker.pendingFullRules).toBeFalsy();
     expect(continued.roles.reviewer.pendingFullRules).toBeFalsy();
+  });
+});
+
+/** One headless run on `transcriptPath`, whose worker turns report the changes of `turns`. */
+async function runMainTreeChange({ repo, transcriptPath, turns, replies, resume = true }) {
+  const seen = { codex: [], claude: [], agy: [] };
+  mainTree.turns = turns;
+  await main(
+    [
+      ...CONTINUE_BASE,
+      "--cwd",
+      repo,
+      "--max-steps",
+      "3",
+      "--transcript",
+      transcriptPath,
+      ...(resume ? ["--continue-from", transcriptPath] : []),
+    ],
+    sessionAgents(replies, seen),
+  );
+  const exitCode = process.exitCode;
+  return { exitCode, seen, data: JSON.parse(await readFile(transcriptPath, "utf8")) };
+}
+
+const WORK_ACTION = JSON.stringify({ action: "run_worker", prompt: "w" });
+
+// Requirement: the headless run exits 1 in the form the batch maps, a continuation does not stop on
+// the old change, and a new change stops again (issue #2761).
+// Usefulness: not redundant, because no other test continues a run that the runtime stopped.
+test("a continuation passes an answered main work tree stop and stops on a new change", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const run = (turns, replies, resume) =>
+      runMainTreeChange({ repo, transcriptPath, turns, replies, resume });
+
+    const first = await run([{ changed: ["a.txt"] }], [WORK_ACTION, FINISH], false);
+    expect(first.exitCode).toBe(1);
+    expect(first.seen.codex).toHaveLength(1);
+    expect(first.data.error).toContain("a.txt");
+    expect(first.data.error).toContain("--continue-from");
+    expect(transcriptAbortFromData(first.data, 1)).not.toBeNull();
+    expect(mainWorkTreeChangedFromData(first.data, 1)).toEqual(["a.txt"]);
+
+    const second = await run([{ changed: ["b.txt"] }], [WORK_ACTION, FINISH]);
+    expect(second.seen.claude).toHaveLength(1);
+    expect(second.seen.codex).toHaveLength(1);
+    expect(second.exitCode).toBe(1);
+    expect(mainWorkTreeChangedFromData(second.data, 1)).toEqual(["b.txt"]);
+
+    const third = await run([{}], [WORK_ACTION, FINISH]);
+    expect(third.seen.claude).toHaveLength(1);
+    expect(third.exitCode).toBe(0);
+    expect(mainWorkTreeChangedFromData(third.data, 0)).toBeNull();
+  });
+});
+
+// Requirement: a run that ended between the worker record and the stop record stops before any turn
+// when it continues, and a transcript with no due mark continues as before (issue #2761).
+// Usefulness: not redundant, because it is the only case with a worker record and no stop record.
+test("a continuation stops for a recorded change that no stop followed", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const run = (turns, replies, resume) =>
+      runMainTreeChange({ repo, transcriptPath, turns, replies, resume });
+    const stopped = await run([{ changed: ["a.txt"] }], [WORK_ACTION], false);
+    const recorded = stopped.data.events.filter(
+      (event) => event.type !== "main-work-tree-stop" && event.type !== "gate",
+    );
+    const fatal = [
+      ...recorded.filter((event) => event.type !== "result"),
+      { type: "main-work-tree", role: "worker", paths: ["a.txt"], fatal: true, stepsUsed: 1 },
+    ];
+    const interrupted = (events) =>
+      writeFile(
+        transcriptPath,
+        JSON.stringify({ ...stopped.data, events, exitCode: 1, error: null }),
+      );
+    const marked = (events) =>
+      events.map((event) =>
+        event.type === "main-work-tree" ? { ...event, mainWorkTreeStopDue: true } : event,
+      );
+
+    for (const events of [recorded, marked(fatal)]) {
+      await interrupted(events);
+      const resumed = await run([], [FINISH]);
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.seen.codex).toHaveLength(0);
+      expect(resumed.seen.claude).toHaveLength(0);
+      expect(mainWorkTreeChangedFromData(resumed.data, 1)).toEqual(["a.txt"]);
+    }
+
+    // The same record from an earlier version carries no mark.
+    const unmarked = recorded.map(({ mainWorkTreeStopDue: _due, ...event }) => event);
+    for (const events of [unmarked, fatal]) {
+      await interrupted(events);
+      const resumed = await run([], [FINISH]);
+      expect(resumed.exitCode).toBe(0);
+      expect(resumed.seen.codex).toHaveLength(1);
+    }
   });
 });

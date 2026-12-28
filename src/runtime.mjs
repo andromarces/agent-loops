@@ -15,6 +15,7 @@ import {
   REVIEW_ONLY_WORKER_REFUSAL,
   unreadableGateRefusal,
 } from "./lib/gate-refusal.mjs";
+import { MAIN_WORK_TREE_STOP_EVENT } from "./lib/refusal.mjs";
 import { errorLine, readProp } from "./lib/error-message.mjs";
 import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "./lib/checks/ci-gate.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
@@ -92,8 +93,9 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * Runs the orchestrator loop. Returns `{ exitCode: 0, summary, unresolvedCompare, gate }`, plus
  * `headCompare: "verified"` for a passing `compareHead` finish, when the orchestrator returns
  * `finish`. It returns `{ exitCode: 1 | 2, reason, gate }` on `abort`, a refused finish, a
- * refused `run_worker` in review-only mode, or a step limit reached with work remaining. A
- * first-turn Claude `abort` whose reason names plan mode is retried once instead (ADR 0164).
+ * refused `run_worker` in review-only mode, a changed main work tree, or a step limit reached with
+ * work remaining. A first-turn Claude `abort` whose reason names plan mode is retried once instead
+ * (ADR 0164).
  * `gate` is the completion gate state, which the headless CLI records in the transcript for a
  * later `--continue-from`. Throws on fatal controller errors: orchestrator failure, detected mutation,
  * or cancel. A finish that records `unresolvedCompare` emits an `unresolved-compare` event and
@@ -111,6 +113,10 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * - `requireAccept`: a finish needs a later reviewer accept with a non-empty checks value after a worker
  *   turn, or at least one reviewer report with no worker turn.
  * - `mode: "review-only"`: a finish needs a completed reviewer turn, whatever it returned.
+ *
+ * A worker turn whose result carries `mainWorkTreeChanged` ends the run with no further turn, and a
+ * `main-work-tree-stop` event records the paths (ADR 0405). `earlierMainWorkTreeChange` holds the
+ * paths of an earlier run whose stop was not recorded, and stops this run before its first turn.
  *
  * `mode`: the loop policy, with the values of the interactive `--mode`. `review-only`
  * dispatches no worker, so the CLI refuses `pr`, `requireAccept`, and `requireCi`, and the loop
@@ -210,6 +216,8 @@ async function runLoopBody(options, excerptState) {
     earlierChildReport = null,
     // The latest worker report of the earlier run, for a replaced conversation (ADR 0325).
     earlierWorkerReport = null,
+    // The paths of an earlier main work tree change that no stop followed (ADR 0405).
+    earlierMainWorkTreeChange = null,
     copyLocalFiles = true,
     // A statement for the first worker turn of this run. The batch uses it to carry the
     // uncommitted state of a work tree that a task replacement stopped.
@@ -357,6 +365,13 @@ async function runLoopBody(options, excerptState) {
   }
 
   let stepsUsed = 0;
+
+  // Ends the run for a changed main work tree with no further turn, as data that the batch reads.
+  function stopForMainWorkTree(paths) {
+    const reason = `A worker turn changed the main work tree: ${paths.join(", ")}. The runtime stopped the run. Check the change, then continue the run with --continue-from.`;
+    onEvent({ type: MAIN_WORK_TREE_STOP_EVENT, paths, reason, stepsUsed });
+    return stopLoop(1, { reason });
+  }
   // The latest parsed child report, for a fresh orchestrator checkpoint (ADR 0255).
   let latestChildReport =
     earlierChildReport ?? (continued ? (reviewer?.lastReport ?? worker?.lastReport ?? null) : null);
@@ -503,6 +518,8 @@ async function runLoopBody(options, excerptState) {
       latestWorkerReport === null ? null : readOrchestratorCheckpoint(latestWorkerReport),
     getExcerptDir: currentExcerptDir,
   });
+
+  if (earlierMainWorkTreeChange !== null) return stopForMainWorkTree(earlierMainWorkTreeChange);
 
   let prompt = instructions;
   // True when `prompt` carries the result of a worker turn (ADR 0325).
@@ -689,7 +706,14 @@ async function runLoopBody(options, excerptState) {
       const evidence = pickTurnEvidence(failedTurnEvidence(err));
       for (const { field, type, key } of TURN_EVIDENCE_EVENTS) {
         if (evidence[field]) {
-          onEvent({ type, role: roleName, [key]: evidence[field], fatal: true, stepsUsed });
+          onEvent({
+            type,
+            role: roleName,
+            [key]: evidence[field],
+            fatal: true,
+            stepsUsed,
+            ...(field === "mainWorkTreeChanged" ? { mainWorkTreeStopDue: true } : {}),
+          });
         }
       }
       throw err;
@@ -714,12 +738,16 @@ async function runLoopBody(options, excerptState) {
       canceledAfterRead = Boolean(signal?.aborted);
       taskIssueChanged = canceledAfterRead ? null : issueTracker.field();
     }
+    const changedMain =
+      isWorkerDispatch && result.mainWorkTreeChanged?.length ? result.mainWorkTreeChanged : null;
     onEvent({
       type: "result",
       role: roleName,
       result,
       stepsUsed,
       ...(taskIssueChanged ? { taskIssueChanged } : {}),
+      // Marks a stop as due, so a continuation makes it when this run ends first (ADR 0405).
+      ...(changedMain ? { mainWorkTreeStopDue: true } : {}),
     });
     // Before the pull request lookup, so a kill during the lookup leaves the worker turn ended.
     if (isWorkerDispatch) await onWorkerBoundary?.();
@@ -728,9 +756,6 @@ async function runLoopBody(options, excerptState) {
       if (result.timedOut === true) {
         workerTimeoutStreak += 1;
         const count = workerTimeoutStreak;
-        const mainWorkTreeChanged = Array.isArray(result.mainWorkTreeChanged)
-          ? result.mainWorkTreeChanged.length > 0
-          : Boolean(result.mainWorkTreeChanged);
         const fallback =
           typeof fallbackWorkerModel === "string" && fallbackWorkerModel !== ""
             ? fallbackWorkerModel
@@ -740,7 +765,7 @@ async function runLoopBody(options, excerptState) {
           count >= WORKER_TIMEOUT_LIMIT &&
           fallback !== null &&
           !sameModel(worker.kind, worker.model ?? null, fallback) &&
-          !mainWorkTreeChanged &&
+          changedMain === null &&
           stepsUsed < maxSteps
         ) {
           const from = worker.model ?? null;
@@ -794,6 +819,8 @@ async function runLoopBody(options, excerptState) {
 
     // The disk keeps the pull request number that the lookup added.
     if (newlyDeclared !== null || newlyUndeclared !== null) await onWorkerBoundary?.();
+    // After the lookup, so the transcript names the pull request of the stopped turn.
+    if (changedMain !== null) return stopForMainWorkTree(changedMain);
     let preparedResult = result;
     let excerpts = {};
     if (result.status === "ok") {

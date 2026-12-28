@@ -183,18 +183,14 @@ const SHARED_GIT_RULE = [
   "- Dispatch a worker to read that key in the shared config and report its current state. From that report, name the turn whose report says it changed it and ask the user whether to restore it. Dispatch a worker to restore the key only after the user approves. Concurrent runs whose turns overlap the change all name it, so compare their overlapping turns before you name the run that made the change.",
 ].join("\n");
 
-const MAIN_WORK_TREE_CHANGED_RULE = [
-  "- A worker envelope carries mainWorkTreeChanged only when the turn changed the main work tree of a linked run. The mainWorkTreeChanged field names dirty, untracked, unignored, and committed paths relative to that work tree, at most 20, never content. A failed or canceled worker turn carries mainWorkTreeChanged too, and a turn that changed none carries no field. A mainWorkTreeChanged read that fails or passes its 10 second deadline reports no field and proves nothing. The mainWorkTreeChanged field reports a change observed between two reads, and the user or another process can cause it. For mainWorkTreeChanged, stop the run, and leave the main work tree change to the user.",
-].join("\n");
-
 const MAIN_WORK_TREE_FAST_FORWARD_RULE = [
   "- For a fast-forward to the remote default branch, report mainWorkTreeFastForward under open in the finish summary with no stop. The mainWorkTreeFastForward field names the old and new head SHAs, and never content. The field holds when every dirty, untracked, or unignored entry before the turn is still present after the turn. The fast-forward requires the same status, content hash, staged blob, and owner execute mode for each entry. No entry is a path touched by the fast-forward commit range.",
-  "- The range covers every commit and each merge against its first parent. An unavailable hash is comparable only for an accounted-for deletion. A dirty submodule and any other entry with no content hash keep mainWorkTreeChanged and name that path. The field also requires the same checked-out branch and an ancestor old head. The new head must equal the remote-tracking ref of the default branch read after the turn. A failed or timed-out range read keeps the endpoint path report and reports no fast-forward.",
-  "- The user, a git pull, or another process can cause the fast-forward, and the report does not prove who moved the head. A dirty or untracked entry that appears, disappears, or changes keeps the full mainWorkTreeChanged report. An entry that is a path touched by the fast-forward commit range keeps mainWorkTreeChanged. A dirty or untracked entry on a fast-forward path keeps mainWorkTreeChanged. The range includes a change a later commit reverts, both rename sides, and each merge against its first parent. A detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the field.",
+  "- The range covers every commit and each merge against its first parent. An unavailable hash is comparable only for an accounted-for deletion. The field also requires the same checked-out branch and an ancestor old head. The new head must equal the remote-tracking ref of the default branch read after the turn.",
+  "- The user, a git pull, or another process can cause the fast-forward, and the report does not prove who moved the head.",
 ].join("\n");
 
 const MAIN_WORK_TREE_IN_TURN_RULE = [
-  "- An edit that the turn restores before it ends appears as mainWorkTreeChangedInTurn, by path only, at most 20 paths, and never content. A failed or canceled worker turn carries the field too. Report it under open in the finish summary. The user or another process can cause the change too. A path that still differs at the end appears in mainWorkTreeChanged only. A read-only access of a file moves only the access time, so it appears in neither field.",
+  "- An edit that the turn restores before it ends appears as mainWorkTreeChangedInTurn, by path only, at most 20 paths, and never content. A failed or canceled worker turn carries the field too. Report it under open in the finish summary. The user or another process can cause the change too. A read-only access of a file moves only the access time, so it appears in neither field.",
   "- An absent path does not prove that no in-window edit happened. A file created and removed before an in-window read sees it stays unseen. A watch, read, or bound failure reports no field, so the absent field then proves nothing. `mainWorkTreeChangedInTurn` stays report-only: the runtime cannot attribute the edit to one run.",
 ].join("\n");
 
@@ -322,7 +318,6 @@ function resultFieldRules(result, mode) {
   const rules = [];
   if (carriesField(result.localSourceChangedInTurn)) rules.push(localSourceRule(mode));
   if (carriesField(result.sharedGitChanged)) rules.push(SHARED_GIT_RULE);
-  if (carriesField(result.mainWorkTreeChanged)) rules.push(MAIN_WORK_TREE_CHANGED_RULE);
   if (carriesField(result.mainWorkTreeFastForward)) rules.push(MAIN_WORK_TREE_FAST_FORWARD_RULE);
   if (carriesField(result.mainWorkTreeChangedInTurn)) rules.push(MAIN_WORK_TREE_IN_TURN_RULE);
   if (carriesField(result.lockfileChanged)) rules.push(LOCKFILE_RULE);
@@ -334,19 +329,12 @@ function resultFieldRules(result, mode) {
   if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
   if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
   if (result.role === "worker" && carriesField(result.refusedModel)) rules.push(MODEL_REFUSAL_RULE);
-  if (
-    result.role === "worker" &&
-    result.transient === "no-route" &&
-    !carriesField(result.mainWorkTreeChanged)
-  )
-    rules.push(NO_ROUTE_RULE);
-  if (result.quotaExhausted === true && !carriesField(result.mainWorkTreeChanged))
-    rules.push(QUOTA_RULE);
+  if (result.role === "worker" && result.transient === "no-route") rules.push(NO_ROUTE_RULE);
+  if (result.quotaExhausted === true) rules.push(QUOTA_RULE);
   if (
     result.role === "worker" &&
     carriesField(result.transient) &&
-    result.workTree?.clean === false &&
-    !carriesField(result.mainWorkTreeChanged)
+    result.workTree?.clean === false
   )
     rules.push(TRANSIENT_DIRTY_WORK_TREE_RULE);
   return rules;

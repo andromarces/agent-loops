@@ -9142,3 +9142,101 @@ test("a recovery launch with an oversized stored task fails before the attempt",
     await cleanupRepo(repo);
   }
 });
+
+// Requirement: the runtime stop of a main work tree change offers the same owner decision as the
+// orchestrator abort, and both answers keep their results (issue #2761, ADR 0405).
+// Usefulness: not redundant, because every other case here ends the attempt with an abort action.
+test.each([
+  ["resume", 1, { status: "succeeded" }],
+  ["abandon", 0, { status: "failed", reason: "aborted" }],
+])("a runtime main work tree stop takes the owner answer %s", async (option, launches, ended) => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const run = (child, resume) =>
+    runBatch({
+      prepared: { ...prepared, resume },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+  try {
+    await run(childDouble({ exitCode: 1, steps: 3, runtimeStop: [".mcp.json"] }), false);
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({ status: "needs-owner", reason: "main-work-tree-changed" });
+    const { decision } = await readDecision(runsRoot, prepared.id, stopped.decision);
+    expect(decision.evidence).toContain(".mcp.json");
+    expect(decision.options.map((entry) => entry.key)).toEqual(["resume", "abandon"]);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option,
+    });
+    expect(answered.ok).toBe(true);
+    const next = childDouble({ steps: 1 });
+    await run(next, true);
+    expect(next.calls).toHaveLength(launches);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject(ended);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Requirement: a refused worker model is recorded when the runtime stop ends the attempt, so the
+// resume uses the fallback model (ADR 0282, ADR 0405).
+// Usefulness: not redundant, because the refusal reader must count the runtime stop as an abort.
+test("a runtime main work tree stop keeps the refused worker model record", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const run = (child, resume) =>
+    runBatch({
+      prepared: { ...prepared, resume },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        readProcessCommands: async () => [],
+      },
+    });
+  try {
+    await run(
+      childDouble({
+        exitCode: 1,
+        steps: 2,
+        workerRefusalModel: "p/m1",
+        refusalMainWorkTreeChanged: [".mcp.json"],
+        runtimeStop: [".mcp.json"],
+      }),
+      false,
+    );
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped.reason).toBe("main-work-tree-changed");
+    await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "resume",
+    });
+    const next = childDouble({ steps: 1 });
+    await run(next, true);
+    expect(next.calls).toHaveLength(1);
+    expect(valueAfter(next.calls[0].args, "--worker-model")).toBe("p/m2");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});

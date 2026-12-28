@@ -22,6 +22,40 @@ vi.mock("../src/lib/exec.mjs", async (importOriginal) => {
   return { ...actual, exec: vi.fn(actual.exec) };
 });
 
+// Answers the main work tree evidence of each worker turn from `mainTree.turns` for the tests that
+// set it, so no case needs a linked work tree. Every other test reaches the real reads.
+const mainTree = vi.hoisted(() => ({ turns: null, turn: {} }));
+vi.mock("../src/lib/evidence/main-work-tree-change.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    readMainWorkTree: async (cwd, options = {}) => {
+      if (mainTree.turns === null) return real.readMainWorkTree(cwd, options);
+      if (!options.since) return { root: cwd };
+      mainTree.turn = mainTree.turns.shift() ?? {};
+      return { root: cwd, fastForward: mainTree.turn.fastForward ?? null };
+    },
+    diffMainWorkTree: (before, after) =>
+      mainTree.turns === null
+        ? real.diffMainWorkTree(before, after)
+        : (mainTree.turn.changed ?? []),
+    diffMainWorkTreeInTurn: (before, after, candidates, options) =>
+      mainTree.turns === null
+        ? real.diffMainWorkTreeInTurn(before, after, candidates, options)
+        : (mainTree.turn.inTurn ?? []),
+  };
+});
+vi.mock("../src/lib/evidence/main-work-tree-watch.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    startMainWorkTreeWatch: async (root, options) =>
+      mainTree.turns === null
+        ? real.startMainWorkTreeWatch(root, options)
+        : { take: async () => ({ failed: false, candidates: [] }), stop: async () => {} },
+  };
+});
+
 import { ExecError, exec } from "../src/lib/exec.mjs";
 import { runClaude } from "../src/agents/claude.mjs";
 import { runAgy } from "../src/agents/agy.mjs";
@@ -42,6 +76,7 @@ import {
 
 afterEach(() => {
   gitDouble.answer = null;
+  mainTree.turns = null;
 });
 
 // A parsed closing block, so a case that asserts its own turns takes no repair turn.
@@ -903,15 +938,14 @@ test("a main work tree change on the timed-out result prevents the switch", asyn
       roles,
       agents: { orch: orchestrator, work: worker, rev: scripted([]) },
     });
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(1);
     expect(worker.calls).toBe(2);
     expect(roles.worker.model).toBe("primary");
     expect(roles.worker.sessionId).toBe("worker-session");
     expect(modelChanges).toEqual([]);
     expect(reports).toEqual([{ count: 2, fallbackWorkerModel: null }]);
-    expect(orchestrator.recorded[2].prompt).not.toContain(
-      "next worker turn is a new session on another model",
-    );
+    // The runtime stops the run, so no result prompt can name a model switch (ADR 0405).
+    expect(orchestrator.recorded).toHaveLength(2);
   } finally {
     await removePath(tree.base);
   }
@@ -2552,4 +2586,150 @@ test("headless result prompt bounds a failed Antigravity turn with 300 KB of std
   expect(prompt).toContain("backend request failed");
   expect(prompt).not.toContain(SURFACE_FILLER);
   expect(Buffer.byteLength(prompt)).toBeLessThan(50_000);
+});
+
+/** One run whose worker turns report the main work tree evidence of `turns`, in order. */
+async function runMainTreeCase({ turns, orchestratorReplies, workerReplies, maxSteps = 5 }) {
+  const repo = await cleanRepo();
+  mainTree.turns = [...turns];
+  const events = [];
+  const orchestrator = scripted(orchestratorReplies);
+  const worker = scripted(workerReplies ?? turns.map(() => CHILD_REPORT));
+  const reviewer = scripted([CHILD_REPORT]);
+  try {
+    const result = await runLoop({
+      task: "Task 2761",
+      cwd: repo,
+      maxSteps,
+      timeout: 10,
+      copyLocalFiles: false,
+      onEvent: (event) => events.push(event),
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: { kind: "work", sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      agents: { orch: orchestrator, work: worker, rev: reviewer },
+    });
+    return { result, events, orchestrator, worker, reviewer };
+  } finally {
+    await removePath(repo);
+  }
+}
+
+const stopEvents = (events) => events.filter((event) => event.type === "main-work-tree-stop");
+
+// Requirement: after a worker envelope with a changed main work tree the runtime takes no further
+// orchestrator turn, so neither a reviewer dispatch nor a finish can follow (issue #2761).
+// Usefulness: not redundant, because no other test stops a run from runtime data.
+test("a main work tree change ends the run before a reviewer dispatch or a finish", async () => {
+  for (const next of [reviewAction("inspect"), WORKER_TIMEOUT_FINISH]) {
+    const run = await runMainTreeCase({
+      turns: [{ changed: [".mcp.json"] }],
+      orchestratorReplies: [workAction("one"), next],
+    });
+    expect(run.result.exitCode).toBe(1);
+    expect(run.result.reason).toContain(".mcp.json");
+    expect(run.orchestrator.recorded).toHaveLength(1);
+    expect(run.reviewer.recorded).toHaveLength(0);
+    expect(run.events.at(-1)).toMatchObject({
+      type: "main-work-tree-stop",
+      paths: [".mcp.json"],
+      stepsUsed: 1,
+    });
+    expect(run.events.find((event) => event.type === "result")).toMatchObject({
+      mainWorkTreeStopDue: true,
+    });
+  }
+});
+
+// Requirement: a failed, timed-out, or record-less worker turn that carries the field stops too.
+// Usefulness: not redundant, because each case reaches the stop through another result shape.
+test("a failed, timed-out, or unreported worker turn with a change stops the run", async () => {
+  const failure = () => {
+    throw new Error("provider failed");
+  };
+  for (const reply of [failure, timeoutError, "no report record"]) {
+    const run = await runMainTreeCase({
+      turns: [{ changed: [".mcp.json"] }],
+      workerReplies: [reply],
+      orchestratorReplies: [workAction("one"), WORKER_TIMEOUT_FINISH],
+    });
+    expect(run.result.exitCode).toBe(1);
+    expect(run.orchestrator.recorded).toHaveLength(1);
+    expect(stopEvents(run.events)).toHaveLength(1);
+  }
+});
+
+// Requirement: the stop also wins when the changing turn used the last step of the budget.
+// Usefulness: not redundant, because only this case reaches the stop with no step left.
+test("a main work tree change on the last step stops on exit 1", async () => {
+  const run = await runMainTreeCase({
+    turns: [{ changed: [".mcp.json"] }],
+    maxSteps: 1,
+    orchestratorReplies: [workAction("one"), WORKER_TIMEOUT_FINISH],
+  });
+  expect(run.result.exitCode).toBe(1);
+  expect(run.orchestrator.recorded).toHaveLength(1);
+  expect(stopEvents(run.events)).toHaveLength(1);
+});
+
+// Requirement: a fast-forward alone and an edit restored inside the turn do not stop the run.
+// Usefulness: not redundant, because it guards the two report-only fields against the new stop.
+test("a fast-forward or a restored edit does not stop the run", async () => {
+  for (const turn of [
+    { fastForward: { before: "a".repeat(40), after: "b".repeat(40) } },
+    { inTurn: ["init.txt"] },
+  ]) {
+    const run = await runMainTreeCase({
+      turns: [turn],
+      orchestratorReplies: [workAction("one"), WORKER_TIMEOUT_FINISH],
+    });
+    expect(run.result.exitCode).toBe(0);
+    expect(run.orchestrator.recorded).toHaveLength(2);
+    expect(stopEvents(run.events)).toEqual([]);
+    expect(run.events.find((event) => event.type === "result")).not.toHaveProperty(
+      "mainWorkTreeStopDue",
+    );
+  }
+});
+
+// Requirement: a worker turn that ends the run on a fatal error records that its stop is due.
+// Usefulness: not redundant, because this turn has no result event for a continuation to read.
+test("a fatal worker turn records a due main work tree stop", async () => {
+  const repo = await cleanRepo();
+  mainTree.turns = [{ changed: [".mcp.json"] }];
+  const events = [];
+  try {
+    await expect(
+      runLoop({
+        task: "Task 2761",
+        cwd: repo,
+        maxSteps: 3,
+        copyLocalFiles: false,
+        onEvent: (event) => events.push(event),
+        roles: {
+          orchestrator: { kind: "orch", sessionId: null },
+          worker: { kind: "work", sessionId: null },
+          reviewer: { kind: "rev", sessionId: null },
+        },
+        agents: {
+          orch: scripted([workAction("one")]),
+          work: scripted([
+            () => {
+              throw Object.assign(new Error("snapshot failed"), { name: "SnapshotError" });
+            },
+          ]),
+          rev: scripted([]),
+        },
+      }),
+    ).rejects.toThrow("snapshot failed");
+    expect(events.find((event) => event.type === "main-work-tree")).toMatchObject({
+      fatal: true,
+      paths: [".mcp.json"],
+      mainWorkTreeStopDue: true,
+    });
+  } finally {
+    await removePath(repo);
+  }
 });

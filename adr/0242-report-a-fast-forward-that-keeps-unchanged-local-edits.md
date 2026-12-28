@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0405: Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md). The replaced part is decision 5's clause that the headless prompt states the cases that keep `mainWorkTreeChanged`. Every other part stays in force.
+
+## Superseded by
+
+[adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md](0405-stop-a-headless-run-on-a-main-work-tree-change.md) partially supersedes this ADR. The headless runtime ends a run that reports the field, so the headless prompt no longer states those cases.
 
 ## Date
 

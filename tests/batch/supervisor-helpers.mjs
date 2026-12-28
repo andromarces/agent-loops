@@ -336,6 +336,8 @@ export function childDouble({
   rateLimitMainWorkTreeChanged = null,
   noRouteMainWorkTreeChanged = null,
   mainWorkTreeChanged = null,
+  // Ends an aborted attempt with the runtime stop event of this list in place of the abort action.
+  runtimeStop = null,
   beforeWrite = null,
 } = {}) {
   const calls = [];
@@ -484,6 +486,16 @@ export function childDouble({
           ...(abort === null
             ? []
             : [{ type: "action", action: { action: "abort", reason: abort } }]),
+          ...(runtimeStop === null
+            ? []
+            : [
+                {
+                  type: "main-work-tree-stop",
+                  paths: runtimeStop,
+                  reason: "stopped",
+                  stepsUsed: steps,
+                },
+              ]),
           ...(failedTurnTest === null
             ? []
             : [{ type: "test-run", fatal: true, testRun: failedTurnTest }]),
