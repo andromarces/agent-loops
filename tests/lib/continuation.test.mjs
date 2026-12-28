@@ -7,6 +7,7 @@ import {
   earlierMode,
   earlierReportFormat,
   earlierSessionPromptBytes,
+  followUpsFromTranscript,
   latestChildReportFromTranscript,
   latestWorkerReportFromTranscript,
   readContinuation,
@@ -1654,4 +1655,16 @@ test("readContinuation rejects a compaction instructions mark that is not a bool
   const bad = transcript();
   bad.roles.orchestrator.compactedInstructionsPending = "yes";
   await expect(readJson(bad)).rejects.toThrow("invalid orchestrator role");
+});
+
+// Usefulness: a recorded null follow-up was answered or dropped, so an earlier null report does not
+// start it again (issue #2720).
+test("followUpsFromTranscript keeps a recorded null follow-up", () => {
+  const nullReport = { type: "result", role: "worker", result: { status: "ok", report: null } };
+  const transcript = {
+    task: "Task",
+    roles: { worker: { sessionId: "w-1", followUp: null } },
+    events: [nullReport],
+  };
+  expect(followUpsFromTranscript(transcript)).toEqual({ worker: null });
 });

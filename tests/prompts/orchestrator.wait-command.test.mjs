@@ -605,8 +605,8 @@ test.each([
   );
 });
 
-// Usefulness: verifies #2720: the rules that apply to nearly every outcome sit once in the first
-// prompt, also for a later turn whose wait ends in an error.
+// Usefulness: verifies #2720: the rules of nearly every outcome sit once in the first prompt. A
+// later turn whose wait ends in an error needs them too.
 test("the gate wait prompt states the head rules and the pending-check choices", () => {
   const prompt = waitPrompt(3600);
   expect(prompt).toContain("Record the checks for that commit only.");
@@ -626,3 +626,15 @@ test("the compare wait prompt states the moved-head stop rule and no semicolon",
   );
   expect(prompt).not.toContain(" ; ");
 });
+
+// Usefulness: verifies #2720: an exit before the outcome handler prints no rule. Each prompt that
+// names a wait states how to read such a result.
+test.each(["gate", "compare-head", "undeclared PR"])(
+  "the %s prompt reads a wait result with no outcome rules as unresolved",
+  (name) => {
+    const prompt = SURFACES.find((entry) => entry.name === name).render(3600);
+    expect(prompt).toContain(
+      'A wait result with no "outcomeRules" field is an unresolved read and never a pass. Record no check as passed from it, and do not wait again in this turn.',
+    );
+  },
+);

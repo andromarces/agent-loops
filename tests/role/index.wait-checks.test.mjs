@@ -11,6 +11,7 @@ import {
   blockOf,
   HEAD_A,
   HEAD_B,
+  readOk,
   scriptedGh,
 } from "../lib/checks/check-wait-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -734,8 +735,13 @@ const OUTCOME_RULES = {
   holdPush: "runs only on push",
   conflict: '"conflicting": true means',
   noRequired: '"noRequiredChecks": true means',
-  allLimit:
-    'Repeat that --all command on a "timedOut": true result, for up to 3 waits and 180 seconds in total.',
+  allLimit: "The turn allows 3 waits and 180 seconds in total.",
+  allRemaining: "only when a wait and its time remain",
+  allSpent: "When no wait or no time remains",
+  noSource: '"noCheckSource": true on --all',
+  noSourceRecord: "Record the CI status as not verified. Never record it as passed.",
+  childExit: "A gh process from this wait may still run.",
+  requiredPending: "a required check still pending",
   refusal: "refusal of a required-check source",
   allRecovery: "Run the --all command",
   unresolved: "This error is an unresolved read",
@@ -743,6 +749,36 @@ const OUTCOME_RULES = {
   prFailures: 'A "prFailures" field lists',
 };
 const ALL_HOLDS = ["expect", "holdWorkflow", "holdChangedFile", "holdUnreadable", "holdPush"];
+
+// A PR head with no check, on a base branch with no workflow and no check.
+function noSourceGh() {
+  const inner = scriptedGh(
+    [{ status: 1, stdout: "", checks: [], stderr: "no checks reported on the 'main' branch" }],
+    { all: true },
+  );
+  return (args, cwd) =>
+    args[0] === "api" && args[1].includes(`/commits/${"c".repeat(40)}/pulls`)
+      ? Promise.resolve(readOk([]))
+      : inner(args, cwd);
+}
+
+// One sibling read of the failed poll never exits, so the error reports an unconfirmed child.
+function unconfirmedChild(repo) {
+  const inner = scriptedGh([SETTLED], { commits: { [HEAD_A]: SETTLED.checks } });
+  const args = ["wait-checks", "--cwd", repo, "--pr", "42", "--timeout", "1"];
+  return executeRoleCommand(parseRoleArgs([...args, "--outcome-rules", "gate:3:all"]), {
+    childExitCeilingMs: 100,
+    gh: (ghArgs, cwd, options) => {
+      if (ghArgs[0] === "api" && ghArgs[1].includes("/rules/branches/")) {
+        return Promise.resolve({ status: 1, stdout: "", stderr: "gh: Server Error (HTTP 500)" });
+      }
+      if (ghArgs[0] === "api" && ghArgs[1].includes("/protection")) {
+        return new Promise(() => {});
+      }
+      return inner(ghArgs, cwd, options);
+    },
+  });
+}
 
 // A listed failure whose commit read then runs into the bound, so the result is timed out and
 // holds `prFailures`.
@@ -812,7 +848,12 @@ test("each wait-checks outcome carries the rules of that outcome alone", async (
     [
       "a one-wait timeout",
       waitWith(repo, scriptedGh([PENDING]), "gate:1:all"),
-      ["noWaitAgain", "exit8", "noChecksYet"],
+      ["noWaitAgain", "exit8", "noChecksYet", "requiredPending"],
+    ],
+    [
+      "a one-wait --all timeout",
+      waitWith(repo, scriptedGh([PENDING], { all: true }), "gate:1:all", "--all"),
+      ["noWaitAgain", "exit8", "noChecksYet", ...ALL_HOLDS],
     ],
     [
       "an --all timeout",
@@ -823,17 +864,17 @@ test("each wait-checks outcome carries the rules of that outcome alone", async (
     [
       "no required check",
       waitWith(repo, noRequired(), "gate:3:all"),
-      ["noRequired", "allLimit", ...ALL_HOLDS],
+      ["noRequired", "allLimit", "allRemaining", "allSpent", ...ALL_HOLDS],
     ],
     [
       "a source refusal",
       waitWith(repo, unreadable(), "gate:3:all"),
-      ["refusal", "allRecovery", "allLimit", ...ALL_HOLDS],
+      ["refusal", "allRecovery", "allLimit", "allRemaining", "allSpent", ...ALL_HOLDS],
     ],
     [
       "a compare refusal",
       waitWith(repo, unreadable(), "compare:3:all"),
-      ["refusal", "allRecovery", "allLimit", ...ALL_HOLDS],
+      ["refusal", "allRecovery", "allLimit", "allRemaining", "allSpent", ...ALL_HOLDS],
     ],
     ["another read error", waitWith(repo, broken(), "gate:3:all"), ["unresolved", "stopAtError"]],
     [
@@ -842,6 +883,17 @@ test("each wait-checks outcome carries the rules of that outcome alone", async (
       ["compareFailing", "prFailures"],
     ],
     ["a compare no required check", waitWith(repo, noRequired(), "compare:3:all"), ["noRequired"]],
+    [
+      "no check source",
+      waitWith(repo, noSourceGh(), "gate:3:all", "--all"),
+      ["noSource", "noSourceRecord"],
+    ],
+    [
+      "a compare no check source",
+      waitWith(repo, noSourceGh(), "compare:3:all", "--all"),
+      ["noSource", "noSourceRecord"],
+    ],
+    ["an unconfirmed child", unconfirmedChild(repo), ["unresolved", "stopAtError", "childExit"]],
     ["a pass", waitWith(repo, scriptedGh([SETTLED]), "gate:3:all"), []],
   ];
 
@@ -851,7 +903,17 @@ test("each wait-checks outcome carries the rules of that outcome alone", async (
     const found = Object.keys(OUTCOME_RULES).filter((rule) => text.includes(OUTCOME_RULES[rule]));
     expect.soft(found.sort(), name).toEqual([...expected].sort());
   }
-});
+  // The prompt reads a missing field as unresolved. So a pass carries the field with no rule, and an
+  // exit before the outcome handler carries none.
+  const pass = await waitWith(repo, scriptedGh([SETTLED]), "gate:3:all");
+  expect(pass.payload.outcomeRules).toEqual([]);
+  const args = ["wait-checks", "--cwd", repo, "--pr", "42", "--outcome-rules", "gate:3:all"];
+  const invalid = await executeRoleCommand(parseRoleArgs(args), {
+    assertWorkTree: () => Promise.reject(new Error("validation failed")),
+  });
+  expect(invalid.payload).toMatchObject({ status: "error" });
+  expect(invalid.payload).not.toHaveProperty("outcomeRules");
+}, 20000);
 
 // Usefulness: verifies #2720: a canceled wait read no outcome, so its envelope carries no rule.
 test("a canceled wait-checks --outcome-rules carries no rule", async () => {

@@ -130,11 +130,11 @@ function childReportsFromEvents(events) {
 }
 
 /**
- * The pending follow-up of each child role (issue #2720). The role record holds it, also after runs
- * with no turn of that role. A transcript with no such record yields one for a role whose latest
- * completed turn returned a null report.
- * @param {{ roles?: object, events?: object[] }} transcript
- * @returns {{ worker?: object, reviewer?: object }}
+ * The pending report follow-up of each child role (issue #2720). The role record holds it, also
+ * after runs with no turn of that role. A transcript with no such record yields one for a role
+ * whose latest completed turn returned a null report.
+ * @param {{ task?: string, roles?: object, events?: object[] }} transcript
+ * @returns {{ worker?: object | null, reviewer?: object | null }}
  */
 export function followUpsFromTranscript(transcript) {
   const latest = new Map();
@@ -144,13 +144,14 @@ export function followUpsFromTranscript(transcript) {
   }
   const followUps = {};
   for (const role of ["worker", "reviewer"]) {
-    const recorded = transcript?.roles?.[role]?.followUp;
+    const record = transcript?.roles?.[role];
     const result = latest.get(role);
-    if (Array.isArray(recorded?.fields)) {
-      followUps[role] = recorded;
-    } else if (result !== undefined && !result.report) {
+    if (record?.followUp !== undefined) {
+      followUps[role] = record.followUp;
+    } else if (result !== undefined && !result.report && typeof transcript.task === "string") {
       followUps[role] = {
-        fields: ["report"],
+        task: sha256(transcript.task),
+        sessionId: record?.sessionId ?? null,
         ...(role === "reviewer" ? { reviewed: result.reviewed ?? null } : {}),
       };
     }

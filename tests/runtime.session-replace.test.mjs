@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { workerPrompt } from "../src/prompts/worker.mjs";
 
@@ -53,6 +53,7 @@ import {
   untrackedFilesGit,
 } from "./git-helpers.mjs";
 import { prGateGh } from "./gh-doubles.mjs";
+import { sha256 } from "../src/lib/hash.mjs";
 import { gateRoles, REVIEW_ACCEPT, REVIEW_REJECT, SUMMARY } from "./run-fixtures.mjs";
 
 // Every case starts with a fresh double, also after a case that fails before its cleanup.
@@ -2049,6 +2050,8 @@ async function deliveryRun({ repo, roles, orchReplies, ...options }) {
     maxSteps: 5,
     roles,
     agents: { claude: orch, orch, work, rev: scripted([]) },
+    // Only the CLI writes a transcript. The path states that this run saves one.
+    transcript: join(dirname(repo), "run.json"),
     ...options,
   });
   return { result, prompts: orch.recorded.map((call) => call.prompt) };
@@ -2342,7 +2345,6 @@ test.each([
     ],
     3,
   ],
-  ["a repair after the follow-up result", [DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY], 3],
   ["a repair after another role", [DISPATCH_REVIEW, NOT_AN_ACTION, ABORT_REPLY], 3],
 ])("a pending report follow-up reaches %s", async (_name, orchReplies, index) => {
   await inCleanRepo(async (repo) => {
@@ -2379,9 +2381,9 @@ test("a handled report follow-up leaves later prompts without the rule", async (
   });
 });
 
-// Usefulness: verifies #2720: the other one-turn rules of a result have the same loss as the null
-// report, so a finish refusal states them again.
-test("a pending outside-block follow-up reaches a finish refusal", async () => {
+// Usefulness: verifies #2720: only the null report rule moved from the first prompt to a result,
+// so a label rule starts no pending follow-up.
+test("an outside-block label leaves no pending follow-up", async () => {
   await inCleanRepo(async (repo) => {
     const record = JSON.stringify({
       conclusion: "done",
@@ -2394,23 +2396,49 @@ test("a pending outside-block follow-up reaches a finish refusal", async () => {
       orchReplies: [ORCHESTRATOR_FINISH, ABORT_REPLY],
     });
 
-    expect(prompts[2]).toContain("adds `reportOutsideBlockLabels`");
+    expect(prompts[1]).toContain("adds `reportOutsideBlockLabels`");
+    expect(prompts[2]).not.toContain("follow-up turn is still pending");
   });
 });
 
-// Usefulness: verifies #2720: a refreshed standalone prompt lost the result that it answers, so it
-// states the pending result and its rules again.
-test("a compacted finish refusal carries the pending result", async () => {
+// Usefulness: verifies #2720: a follow-up is bound to the task and the child session of its result.
+// Another task or a new child session drops it.
+test.each([
+  ["another task", { task: sha256("Task 1"), sessionId: "w-1" }],
+  ["a new child session", { task: sha256("Task 2720"), sessionId: "w-0" }],
+])("a report follow-up of %s is dropped", async (_name, followUp) => {
   await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    Object.assign(roles.worker, { sessionId: "w-1", followUp });
+
     const { prompts } = await deliveryRun({
       repo,
-      roles: heldRoles(),
-      orchReplies: [DISPATCH_WORK, compactedReply(ORCHESTRATOR_FINISH), ABORT_REPLY],
-      requireAccept: true,
+      roles,
+      continued: true,
+      orchReplies: [NOT_AN_ACTION, ABORT_REPLY],
     });
 
-    expect(prompts[2]).toContain("Role execution result:");
-    expect(prompts[2]).toContain(QUOTA_RULE_TEXT);
+    expect(prompts.join("\n")).not.toContain(followUpRule("worker"));
+    expect(roles.worker.followUp).toBeNull();
+  });
+});
+
+// Usefulness: verifies #2720: the transcript write of a result carries the follow-up that the
+// result sets or answers. So a kill between two writes neither loses nor revives it.
+test("the result event already holds the follow-up state", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const seen = [];
+    await followUpRun({
+      repo,
+      roles,
+      orchReplies: [DISPATCH_WORK, ABORT_REPLY],
+      onEvent: (event) => {
+        if (event.type === "result") seen.push(roles.worker.followUp);
+      },
+    });
+
+    expect(seen).toEqual([{ task: sha256("Task 2720"), sessionId: "work-sess" }, null]);
   });
 });
 
@@ -2419,7 +2447,7 @@ test("a compacted finish refusal carries the pending result", async () => {
 test("a pending report follow-up reaches a plan-mode retry", async () => {
   await inCleanRepo(async (repo) => {
     const roles = heldRoles();
-    roles.worker.followUp = { fields: ["report"] };
+    roles.worker.followUp = { task: sha256("Task 2720"), sessionId: null };
     const { prompts } = await deliveryRun({
       repo,
       roles,
@@ -2432,7 +2460,7 @@ test("a pending report follow-up reaches a plan-mode retry", async () => {
 });
 
 // Usefulness: verifies #2720: the short continuation prompt names each child role that starts a new
-// session, and claims the same sessions only when both roles keep theirs.
+// session. It claims the same sessions only when both roles keep theirs.
 test.each([
   ["keep their sessions", { worker: "w-1", reviewer: "r-1" }, "with the same role sessions."],
   [
@@ -2489,5 +2517,16 @@ test("a repair to a held conversation does not restate the last result", async (
 
     expect(prompts[1]).toContain("Role execution result:");
     expect(prompts[2]).not.toContain("Role execution result:");
+  });
+});
+
+// Usefulness: verifies #2720: the loop publishes a delivery record only for a run that saves a
+// transcript. Only a transcript carries the record to another run.
+test("a run with no transcript publishes no delivery record", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [ORCHESTRATOR_FINISH], transcript: null });
+
+    expect(roles.orchestrator.delivered).toBeUndefined();
   });
 });

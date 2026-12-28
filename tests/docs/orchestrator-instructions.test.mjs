@@ -1132,7 +1132,7 @@ function passageAcrossParagraphs(text, startMarker, endMarker) {
 const DOCS_REFUSAL_PASSAGE =
   'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `could not be read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait below, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. - An `--all` pass is never a required-check pass. Never record the CI status as passed from it, from this refusal, or from a `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it refuses a declared run there. Any other `status: "error"` stays an unresolved read. That includes a reply that `could not be parsed` and a failed read of the required check names. Do not run `--all` for it.';
 const PROMPT_REFUSAL_PASSAGE =
-  'This error is a refusal of a required-check source. It leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. That refusal is not a read failure. The required wait refuses at once on the first poll with the unresolved-source error when both sources settle nothing and no source names a check. Run the --all command that the prompt names, as for noRequiredChecks. Repeat that --all command on a "timedOut": true result, for up to 5 waits and 1500 seconds in total. That limit covers the required wait too. Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal.';
+  'This error is a refusal of a required-check source. It leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. That refusal is not a read failure. The required wait refuses at once on the first poll with the unresolved-source error when both sources settle nothing and no source names a check. The turn allows 5 waits and 1500 seconds in total. That limit covers every required wait and --all wait. The next step applies only when a wait and its time remain. Run the --all command that the prompt names, as for noRequiredChecks. Repeat that --all command on a "timedOut": true result within that limit. When no wait or no time remains, record the CI status as not verified. Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal.';
 const PROMPT_UNRESOLVED_PASSAGE =
   "This error is an unresolved read, never a pass. Never record its checks as passed. That includes a reply that could not be parsed and a failed read of the required check names. Do not run the --all command for it. Do not run the wait again in this turn.";
 
@@ -1165,9 +1165,12 @@ test("the parent surfaces name the --all wait for a refusal of every required-ch
       { status: "error" },
       { ...parseOutcomeRules(flag), allRun: false, bound: 300, sourceRefusal },
     );
-  const [lead, action] = errorRules(true);
+  // The rules of the --all wait itself follow the passage.
+  const [refusal] = errorRules(true)
+    .join(" ")
+    .split(" A check that a third-party app registers late");
   expect(wordsOf(docsPassage)).toBe(wordsOf(DOCS_REFUSAL_PASSAGE));
-  expect(wordsOf(`${lead} ${action}`)).toBe(wordsOf(PROMPT_REFUSAL_PASSAGE));
+  expect(wordsOf(refusal)).toBe(wordsOf(PROMPT_REFUSAL_PASSAGE));
   expect(wordsOf(errorRules(false).join(" "))).toBe(wordsOf(PROMPT_UNRESOLVED_PASSAGE));
 });
 

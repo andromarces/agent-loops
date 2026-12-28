@@ -89,14 +89,15 @@ export async function findCodexRollout(codexHome, threadId) {
 }
 
 /**
- * Reads a Codex rollout for a compaction record of the current turn. Returns true for one, false
- * when the records of the turn are complete and hold none, and null when that is not proven: no
- * file, no record of this turn, or a line that does not parse. A read error throws.
+ * Reads a Codex rollout for a compaction record of the current turn. Returns true for one. Returns
+ * false when the turn holds its completion record and no such record. Returns null when neither is
+ * proven: no file, no completion record of this turn, or a line that does not parse. A read error
+ * throws.
  * @param {{ path: string | null, turnStartedAt: number, startOffset: number }} options
  */
 export async function rolloutCompactedThisTurn({ path, turnStartedAt, startOffset }) {
   if (path === null) return null;
-  let seen = false;
+  let completed = false;
   let malformed = false;
   const onMalformed = () => {
     malformed = true;
@@ -107,12 +108,12 @@ export async function rolloutCompactedThisTurn({ path, turnStartedAt, startOffse
     (record, { newOnly }) => {
       const timestamp = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
       if (!newOnly && !(timestamp >= turnStartedAt)) return false;
-      seen = true;
+      completed ||= record.type === "event_msg" && record.payload?.type === "task_complete";
       return record.type === "compacted";
     },
   );
   if (compacted) return true;
-  return seen && !malformed ? false : null;
+  return completed && !malformed ? false : null;
 }
 
 /**

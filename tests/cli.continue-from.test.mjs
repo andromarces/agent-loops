@@ -287,7 +287,7 @@ test("a continuation that ends without a transcript spends the delivery record",
 });
 
 // Usefulness: verifies #2720: a later run that replaced the task voids the record of every
-// transcript of the conversation, so no short prompt points to the replaced task.
+// transcript of the conversation. No short prompt then points to the replaced task.
 test("an intervening run that changes the task voids the record of another transcript", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const resume = await continuationRuns(repo, transcriptPath);
@@ -323,7 +323,7 @@ test("a transcript with no recorded follow-up restores it from the latest null r
 });
 
 // Usefulness: verifies #2720: a pending report follow-up stays through a run that takes no child
-// turn and writes a new transcript, which holds no earlier result event.
+// turn. That run writes a new transcript, which holds no earlier result event.
 test("a pending report follow-up survives a continuation with no child turn", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const work = JSON.stringify({ action: "run_worker", prompt: "w" });

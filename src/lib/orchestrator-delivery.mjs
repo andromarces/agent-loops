@@ -2,35 +2,57 @@
 // conversation (issue #2720, ADR 0415).
 //
 // A record is valid once. Its `claim` value must equal the one in the claim file of the
-// conversation. Every run removes that file before its first send, so a second read of a
-// transcript, a run that wrote no transcript, and a later run of the same conversation all leave an
-// earlier record unusable.
+// conversation. Every run removes that file before its first send. So an earlier record is unusable
+// after a second read of a transcript, or after any later run of the conversation. A claim file
+// follows the placement rule of session records: none is written inside the work tree. One small file for each conversation stays, as nothing prunes the
+// session records.
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink } from "node:fs/promises";
+import { mkdir, readFile, truncate, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { agentHas } from "./agent-kinds.mjs";
 import { writeFileAtomic } from "./atomic-write.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isSha256Hex, sha256 } from "./hash.mjs";
 import { logWarn } from "./log.mjs";
-import { sessionRecordsRoot } from "./session-record.mjs";
+import { isInsideByIdentity, sessionRecordsRoot } from "./session-record.mjs";
+import { workTreeRoot } from "./snapshot.mjs";
 
 const claimFile = (sessionId) =>
   join(sessionRecordsRoot(), "delivery", sha256(sessionId).slice(0, 32));
 
-// Removes the claim of one conversation and returns its value. Null means that no record of the
-// conversation can be used.
+const claimWarning = (event, err) =>
+  logWarn(`orchestrator: the delivery claim was not ${event}: ${readableErrorText(err)}`);
+
+// Removes the claim of one conversation and returns its value. A null `claim` means that no record
+// of the conversation can be used. A claim that cannot be removed is emptied, so no record matches
+// it, and `kept` then bars a new record of that conversation.
 async function takeClaim(sessionId) {
   const file = claimFile(sessionId);
+  let claim = null;
   try {
-    const claim = await readFile(file, "utf8");
+    claim = await readFile(file, "utf8");
+  } catch (err) {
+    if (err.code !== "ENOENT") claimWarning("read", err);
+  }
+  try {
     await unlink(file);
-    return claim;
   } catch (err) {
     if (err.code !== "ENOENT") {
-      logWarn(`orchestrator: the delivery claim was not read: ${readableErrorText(err)}`);
+      claimWarning("removed", err);
+      await truncate(file).catch((failure) => claimWarning("emptied", failure));
+      return { claim: null, kept: true };
     }
-    return null;
+  }
+  return { claim, kept: false };
+}
+
+// Whether the claim of a conversation lies outside the work tree. A check that fails reads as inside.
+async function claimOutsideWorkTree(cwd, sessionId) {
+  try {
+    return !(await isInsideByIdentity(await workTreeRoot(cwd), claimFile(sessionId)));
+  } catch (err) {
+    claimWarning("placed", err);
+    return false;
   }
 }
 
@@ -51,14 +73,23 @@ export function isDeliveredState(value) {
  * The delivery state of one run. It holds digests only: of the instructions, of the task, and of
  * the exact text of each field rule. A CLI with no compaction signal proves nothing, so it holds
  * nothing. The call spends the claim of the conversation and removes `orchestrator.delivered`, so a
- * transcript written during the run claims no delivery. `save` writes a new claim and the record.
+ * transcript written during the run claims no delivery. `save` writes a new claim and the record,
+ * only for a run that saves a transcript (`persist`).
  * @param {object | null} earlier the recorded state of the earlier run
  * @param {object} orchestrator the orchestrator role record
+ * @param {{ cwd: string, persist?: boolean }} options
  */
-export async function createDelivery(earlier, orchestrator) {
+export async function createDelivery(earlier, orchestrator, { cwd, persist = false }) {
   const supported = agentHas(orchestrator.kind, "reportsCompaction");
-  const claim = orchestrator.sessionId ? await takeClaim(orchestrator.sessionId) : null;
-  let record = supported && isDeliveredState(earlier) && earlier.claim === claim ? earlier : null;
+  const started = orchestrator.sessionId;
+  const spent = started ? await takeClaim(started) : { claim: null, kept: false };
+  let record =
+    supported &&
+    isDeliveredState(earlier) &&
+    earlier.claim === spent.claim &&
+    (await claimOutsideWorkTree(cwd, started))
+      ? earlier
+      : null;
   delete orchestrator.delivered;
   const held = () =>
     record !== null && record.sessionId === orchestrator.sessionId ? record : null;
@@ -84,7 +115,9 @@ export async function createDelivery(earlier, orchestrator) {
       record = supported && next.sessionId ? next : null;
     },
     async save() {
-      if (record === null) return;
+      if (record === null || !persist) return;
+      if (spent.kept && record.sessionId === started) return;
+      if (!(await claimOutsideWorkTree(cwd, record.sessionId))) return;
       const file = claimFile(record.sessionId);
       const next = { ...record, claim: randomUUID() };
       try {

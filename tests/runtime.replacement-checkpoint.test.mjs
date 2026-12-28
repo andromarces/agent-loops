@@ -169,16 +169,21 @@ test("a replaced repair turn holds the checkpoint of the worker report", async (
   for (const call of calls) expect(call.opts).not.toHaveProperty("holdsWorkerResult");
 });
 
-// Usefulness: verifies #2720: a replaced standalone prompt restates the pending result, and the
-// report stays in the checkpoint alone, so it is sent once.
-test("a replaced repair turn restates the worker result with one copy of the report", async () => {
+// Usefulness: verifies #2720: a recovery loses the conversation that holds the result, so the
+// prompt holds every report field and not only the checkpoint subset.
+test.each([
+  ["replaced", replaced(INVALID)],
+  ["context-limit", fails({ errorKind: "context-limit" })],
+])("a %s repair turn restates every report field", async (_name, lost) => {
+  const fields = { why: "the cause", checks: "ran x", notes: "a note", deferred: "later" };
   const { prompts } = await run({
-    replies: [RUN_WORKER, INVALID, replaced(INVALID), FINISH],
-    worker: [report("worker done")],
+    replies: [RUN_WORKER, INVALID, lost, FINISH],
+    worker: [report("worker done", fields)],
   });
   expect(prompts[3]).toContain("Role execution result:");
-  expect(prompts[3]).toContain(CAUSE);
-  expect(prompts[3].split('"conclusion":"worker done"')).toHaveLength(2);
+  for (const [key, value] of Object.entries({ conclusion: "worker done", ...fields })) {
+    expect(prompts[3]).toContain(`"${key}":${JSON.stringify(value)}`);
+  }
 });
 
 // Usefulness: verifies #2720: the checkpoint holds no reviewer report after a replacement, so the
@@ -192,21 +197,7 @@ test("a replaced refusal restates a reviewer result with its report", async () =
   });
   expect(prompts[4]).toContain('"conclusion":"reviewer done"');
   expect(prompts[4]).toContain('"conclusion":"worker done"');
-});
-
-// Usefulness: verifies #2720: a compacted conversation gets no checkpoint, so the restated result
-// keeps its report.
-test("a compacted repair restates the worker result with its report", async () => {
-  const compacted = (state) => {
-    state.conversationCompacted = true;
-    return INVALID;
-  };
-  const { prompts } = await run({
-    replies: [RUN_WORKER, compacted, FINISH],
-    worker: [report("worker done")],
-  });
-  expect(prompts[2]).toContain("The conversation was compacted.");
-  expect(prompts[2]).toContain('"conclusion":"worker done"');
+  expect(prompts[4]).toContain('"verdict":"reject"');
 });
 
 // Usefulness: verifies a replaced turn after a refused finish gets the worker report.

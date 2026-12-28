@@ -1107,11 +1107,37 @@ test("codex marks the compaction check unknown when the turn adds no rollout rec
   expect(state.conversationCompacted).toBeUndefined();
 });
 
+// Usefulness: verifies #2720: a turn record without the completion record of the turn can stop
+// before the compaction record, so the check is unknown.
+test("codex marks the compaction check unknown when the turn has no completion record", async () => {
+  const id = "th-open";
+  vi.mocked(exec).mockImplementationOnce(async () => {
+    await writeRollout(rolloutFile(id), [
+      {
+        type: "event_msg",
+        timestamp: "2000-01-01T00:00:00.000Z",
+        payload: { type: "task_complete" },
+      },
+      { type: "event_msg", timestamp: new Date().toISOString(), payload: { type: "task_started" } },
+    ]);
+    return { stdout: OK_EVENTS_AT(id), stderr: "" };
+  });
+
+  const state = { kind: "codex", sessionId: id, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir" });
+
+  expect(state.compactionUnknown).toBe(true);
+});
+
 // Usefulness: verifies #2720: a cut-short last line can be the compaction record, so the check is
 // unknown. A complete turn of the same thread stays checked.
 test("codex marks the compaction check unknown when a turn record is cut short", async () => {
   const id = "th-cut";
-  const record = () => ({ type: "event_msg", timestamp: new Date().toISOString() });
+  const record = () => ({
+    type: "event_msg",
+    timestamp: new Date().toISOString(),
+    payload: { type: "task_complete" },
+  });
   const turn = (tail) => async () => {
     await mkdir(join(rolloutFile(id), ".."), { recursive: true });
     await appendFile(rolloutFile(id), JSON.stringify(record()) + "\n" + tail);

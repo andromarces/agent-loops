@@ -30,6 +30,10 @@ export const FLAKY_CHECK_RULE = [
 
 export const PENDING_EXIT_RULE = "Exit 8 is pending.";
 
+// An exit before the outcome handler prints no rule, so the prompt that names the command says so.
+export const NO_OUTCOME_RULE =
+  'A wait result with no "outcomeRules" field is an unresolved read and never a pass. Record no check as passed from it, and do not wait again in this turn.';
+
 const PR_FAILURES_RULE =
   'A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.';
 
@@ -56,10 +60,19 @@ const ALL_WAIT_RULES = [
   "The hold also covers a workflow file that the PR changes, and a read that fails or cannot be parsed.",
 ];
 
-const repeatAll = ({ waits, bound }) =>
-  waits > 1
-    ? ` Repeat that --all command on a "timedOut": true result, for up to ${waits} waits and ${waits * bound} seconds in total. That limit covers the required wait too.`
-    : " Run the --all command once.";
+// Above one wait, the shared limit comes before the --all command, so a spent turn starts no other
+// wait. At one wait, the --all wait follows the required wait (ADR 0326). `spent` is the action
+// when no wait remains.
+function allFallback(command, { waits, bound }, spent) {
+  if (waits === 1) return [...command, "Run the --all command once."];
+  return [
+    `The turn allows ${waits} waits and ${waits * bound} seconds in total. That limit covers every required wait and --all wait.`,
+    "The next step applies only when a wait and its time remain.",
+    ...command,
+    'Repeat that --all command on a "timedOut": true result within that limit.',
+    `When no wait or no time remains, ${spent}`,
+  ];
+}
 
 // Only a run without --all proves that a listed failing check is required.
 function failingRules({ mode, allRun }) {
@@ -72,11 +85,11 @@ function failingRules({ mode, allRun }) {
   ];
 }
 
-function boundRules({ mode, waits, bound }) {
+function boundRules({ mode, waits, bound, allRun }) {
   if (waits === 1) {
     return [
       mode === "gate"
-        ? '"timedOut": true means the bound was reached with a required check still pending, or with no check state read. It is a completed read and not a pass. The pending check is not a finish condition. Do not wait again in the same turn. Dispatch the reviewer, or abort with the pending check named in the reason.'
+        ? `"timedOut": true means the bound was reached with a ${allRun ? "" : "required "}check still pending, or with no check state read. It is a completed read and not a pass. The pending check is not a finish condition. Do not wait again in the same turn. Dispatch the reviewer, or abort with the pending check named in the reason.`
         : '"timedOut": true is a completed read that is never a pass.',
     ];
   }
@@ -99,6 +112,8 @@ function timedOutRules(input) {
   return rules;
 }
 
+const UNVERIFIED = "record the CI status as not verified.";
+
 function noRequiredChecksRules(input) {
   const lead = '"noRequiredChecks": true means the branch has no required check.';
   if (input.mode === "compare") return [`${lead} It is no pass.`];
@@ -108,21 +123,30 @@ function noRequiredChecksRules(input) {
   if (!input.all) return [`${full} ${dispatch}`];
   return [
     full,
-    'On "noRequiredChecks", run the wait-checks --all command, then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope.',
-    `It waits on every check of the PR head inside the bound. The reviewer reads the CI status itself.${repeatAll(input)}`,
+    ...allFallback(
+      [
+        'On "noRequiredChecks", run the wait-checks --all command, then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope.',
+        "It waits on every check of the PR head inside the bound. The reviewer reads the CI status itself.",
+      ],
+      input,
+      "record the CI status as not verified, and dispatch the reviewer.",
+    ),
     ...ALL_WAIT_RULES,
   ];
 }
 
 function noCheckSourceRules({ mode }) {
+  const action = "Dispatch the reviewer. It reads the CI status itself.";
+  const record = "Record the CI status as not verified. Never record it as passed.";
   if (mode === "compare") {
     return [
-      '"noCheckSource": true on --all means no source can report a check for the PR head. It is no pass.',
+      `"noCheckSource": true on --all means no source can report a check for the PR head. It is no pass. ${action}`,
+      record,
     ];
   }
   return [
-    '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself.',
-    "Record the CI status as not verified. Never record it as passed. The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen.",
+    `"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. ${action}`,
+    `${record} The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen.`,
   ];
 }
 
@@ -130,10 +154,18 @@ function refusalRules(input) {
   const lead =
     "This error is a refusal of a required-check source. It leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. That refusal is not a read failure. The required wait refuses at once on the first poll with the unresolved-source error when both sources settle nothing and no source names a check.";
   if (input.mode === "compare") {
+    const everyCheck = "require a read of every check on the reviewed head instead.";
     return input.all
       ? [
           lead,
-          `Run the --all command on the same head, with the same --head value. A pending or failing check goes into notDone or blocks the finish.${repeatAll(input)}`,
+          ...allFallback(
+            [
+              "Run the --all command on the same head, with the same --head value.",
+              "A pending or failing check goes into notDone or blocks the finish.",
+            ],
+            input,
+            everyCheck,
+          ),
           ...ALL_WAIT_RULES,
         ]
       : [lead, "Require a read of every check on the reviewed head instead."];
@@ -141,7 +173,12 @@ function refusalRules(input) {
   return input.all
     ? [
         lead,
-        `Run the --all command that the prompt names, as for noRequiredChecks.${repeatAll(input)} Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal.`,
+        ...allFallback(
+          ["Run the --all command that the prompt names, as for noRequiredChecks."],
+          input,
+          UNVERIFIED,
+        ),
+        "Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal.",
         ...ALL_WAIT_RULES,
       ]
     : [lead, "Dispatch the reviewer. Never record the CI status as passed from the refusal."];

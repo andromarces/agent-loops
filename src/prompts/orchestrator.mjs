@@ -12,7 +12,7 @@ import {
   cliCommandForms,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
-import { CEILING_WORD, FLAKY_CHECK_RULE } from "./wait-outcomes.mjs";
+import { CEILING_WORD, FLAKY_CHECK_RULE, NO_OUTCOME_RULE } from "./wait-outcomes.mjs";
 import { capSharedGitField } from "../lib/limits.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
@@ -263,11 +263,11 @@ const WORKER_MODEL_SWITCH_RULE =
 // The json report intro of the first prompt. The follow-up rule of a null report rides on the result
 // that needs it (issue #2720). The prompt never carries the rules of another format (ADR 0257).
 const REPORT_INTRO =
-  "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required; `checks`, `notes`, and `deferred` are optional, and the record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.";
+  "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required. The `checks`, `notes`, and `deferred` keys are optional. The record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.";
 const REPORT_EXACT_RULE =
   "Both the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.";
 
-function reportFollowUpRule(role) {
+export function reportFollowUpRule(role) {
   const lead = `- A ${role} result with \`report: null\` gets one run_${role} turn of the same role. That turn asks only for the previous turn's report record, with keys in order and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report or read a verdict from it. Key the rule on \`report: null\`, never on the child CLI.`;
   return role === "reviewer"
     ? `${lead}\n  - For a reviewer follow-up, credit the restated verdict only on an exact snapshot. ${REPORT_EXACT_RULE}`
@@ -288,39 +288,20 @@ function reportCopiedTaskLabelsRule(mode) {
 
 const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
 
-// The result fields whose rule asks for one more turn of the same role, so the rule stays pending
-// until that turn is handled (issue #2720).
-const FOLLOW_UP_RULES = {
-  report: (role) => reportFollowUpRule(role),
-  reportOutsideBlockLabels: (_role, mode) => reportOutsideBlockLabelsRule(mode),
-  reportCopiedTaskLabels: (_role, mode) => reportCopiedTaskLabelsRule(mode),
-};
-
-/** The follow-up fields of one child result with a `report` field. */
-export const followUpFields = (result) =>
-  Object.keys(FOLLOW_UP_RULES).filter((field) =>
-    field === "report" ? !result.report : carriesField(result[field]),
-  );
-
-export const followUpRules = (fields, role, mode = null) =>
-  fields.map((field) => FOLLOW_UP_RULES[field](role, mode));
-
 /**
- * The text that carries a pending follow-up into a prompt: the `rules` that the prompt does not
- * state, and the reviewed state that a null-report reviewer follow-up compares. Empty when neither
- * applies.
+ * The text that carries a pending report follow-up into a prompt. It holds the `rule` that the
+ * prompt does not state, and the reviewed state of a reviewer follow-up. Empty when neither applies.
  * @param {"worker" | "reviewer"} role
- * @param {{ fields: string[], reviewed?: object | null }} followUp
- * @param {string[]} rules
+ * @param {{ reviewed?: object | null }} followUp
+ * @param {string | null} rule
  */
-export function followUpNote(role, followUp, rules) {
-  const reviewed =
-    role === "reviewer" && followUp.fields.includes("report")
-      ? [
-          `- The null-report reviewer turn returned this reviewed state: ${JSON.stringify(followUp.reviewed)}.`,
-        ]
-      : [];
-  const lines = [...rules, ...reviewed];
+export function followUpNote(role, followUp, rule) {
+  const lines = rule === null ? [] : [rule];
+  if (role === "reviewer") {
+    lines.push(
+      `- The null-report reviewer turn returned this reviewed state: ${JSON.stringify(followUp.reviewed)}.`,
+    );
+  }
   if (lines.length === 0) return "";
   return escapeLineSeparators([`A ${role} follow-up turn is still pending.`, ...lines].join("\n"));
 }
@@ -478,6 +459,7 @@ function prGateLines({
           ]
         : []),
       `- The command prints a JSON envelope with "timedOut", the last "checks" it read, and "outcomeRules". Follow each rule of "outcomeRules" before you act on the result. The status read changes nothing and spends no step. A step is charged only to run_worker and run_reviewer. This turn is bounded by the turn --timeout (${typeof timeout === "number" ? `${timeout} seconds` : `${DEFAULT_TIMEOUT} seconds by default`}). A turn that outlasts it ends the run on exit 1 before it returns an action.`,
+      `- ${NO_OUTCOME_RULE}`,
       '- The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since.',
       ...(waits > 1
         ? [
@@ -655,7 +637,7 @@ function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitComman
     waits > 1
       ? '\n- Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.'
       : "";
-  return `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${commands("", bound)}${allRule}\n- Follow each rule of "outcomeRules" in a wait result before you act on it.\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${movedHead}`;
+  return `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${commands("", bound)}${allRule}\n- Follow each rule of "outcomeRules" in a wait result before you act on it. ${NO_OUTCOME_RULE}\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${movedHead}`;
 }
 
 /**
@@ -1054,8 +1036,6 @@ export function resultPrompt({
   excerpts = {},
   // True when this result answers the report follow-up of a null report.
   followsNullReport = false,
-  // Leaves the report out of a restated result, for a send whose checkpoint holds that report.
-  omitReport = false,
   // `{ holds(rule), carry(rule) }` of the orchestrator conversation. Null sends every rule in full.
   delivery = null,
 }) {
@@ -1088,8 +1068,8 @@ export function resultPrompt({
     ...(result.status === "ok" ? {} : { error: result.error }),
     // Both envelopes carry the report, or its excerpt over the limit. The headless parent keys
     // the closing-block-only turn on `report: null` instead of the response text (issue #2156).
-    ...(hasReport && !omitReport ? { report: reportValue } : {}),
-    ...(reportExcerpt === null || omitReport ? {} : { reportExcerpt }),
+    ...(hasReport ? { report: reportValue } : {}),
+    ...(reportExcerpt === null ? {} : { reportExcerpt }),
     // A null report or worker outside-block exception sends the response once as `raw`, or an excerpt when still over the limit (issue #2332).
     ...(hasRaw ? { raw: rawValue } : {}),
     ...(rawExcerpt === null ? {} : { rawExcerpt }),
