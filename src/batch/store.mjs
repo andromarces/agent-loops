@@ -165,13 +165,12 @@ export async function createBatchStore(runsRoot, manifest, loops) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-async function rewriteRecord(file, { initial = null, missing, superseded, written }, updater) {
+async function rewriteRecord(file, { initial = null, missing, beforeRename, written }, updater) {
   const current = parseObject(await readStoreText(file), file) ?? initial;
   if (current === null) throw new Error(missing);
   const next = await updater(current);
   if (next === undefined || next === null || same(next, current)) return false;
-  const text = `${JSON.stringify(next, null, 2)}\n`;
-  if ((await writeFileAtomic(file, text, { superseded })) === false) return false;
+  await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, { beforeRename });
   written?.(next, current);
   return true;
 }
@@ -196,7 +195,7 @@ async function updateRecord(file, lockFile, { createParent = true, ...record }, 
  * batch commands cannot interleave a checkpoint change. `beforeWrite` runs under the same lock,
  * only when `updater` returns a record. It gets a function that updates the batch manifest, so the
  * manifest write comes first and a refused checkpoint write changes no manifest. That function takes
- * the `superseded` and `written` options of `updateManifest`. A call of `updateManifest` or
+ * the `beforeRename` and `written` options of `updateManifest`. A call of `updateManifest` or
  * `updateLoop` inside `beforeWrite` never ends, because it waits for the lock that its caller holds.
  */
 export async function updateLoop(
@@ -227,21 +226,21 @@ export async function updateLoop(
 }
 
 /**
- * As `updateLoop`, for the batch manifest. Returns true when a write happened. `superseded` runs
- * under the lock, synchronously before each rename, as in `writeFileAtomic`. A true result writes
- * nothing. `written` gets the new and the former record after the rename, before the lock release.
+ * As `updateLoop`, for the batch manifest. Returns true when a write happened. `beforeRename` runs
+ * under the lock, as in `writeFileAtomic`, and a throw from it writes nothing. `written` gets the
+ * new and the former record after the rename, before the lock release.
  */
 export async function updateManifest(
   runsRoot,
   id,
   updater,
-  { createParent = true, superseded, written } = {},
+  { createParent = true, beforeRename, written } = {},
 ) {
   const paths = batchPaths(runsRoot);
   return updateRecord(
     paths.manifest(id),
     paths.lock(id),
-    { missing: `No batch manifest for ${id}.`, createParent, superseded, written },
+    { missing: `No batch manifest for ${id}.`, createParent, beforeRename, written },
     updater,
   );
 }

@@ -145,8 +145,14 @@ export async function resolveWriteTarget(file) {
  * With `superseded`, each rename attempt is synchronous and runs only while it returns false, in the
  * same tick as that check, so no rename is pending while other code runs. Once it returns true, the
  * call removes the temp on the same best-effort basis and resolves false.
+ * `beforeRename` runs synchronously, directly before each rename attempt. Its throw ends the write,
+ * and the temp is removed as after a failed rename.
  */
-export async function writeFileAtomic(file, text, { mode, exclusive = false, superseded } = {}) {
+export async function writeFileAtomic(
+  file,
+  text,
+  { mode, exclusive = false, superseded, beforeRename } = {},
+) {
   const destination = await resolveWriteTarget(file);
   // `mode` as a function receives the resolved destination, so a caller reads the mode of the
   // replaced file. The mode is not read from a path that a link can retarget, and the function
@@ -167,7 +173,7 @@ export async function writeFileAtomic(file, text, { mode, exclusive = false, sup
     if (targetMode !== undefined && process.platform !== "win32") {
       await chmod(temp, targetMode);
     }
-    if (!(await renameWithRetry(temp, destination, superseded))) {
+    if (!(await renameWithRetry(temp, destination, { superseded, beforeRename }))) {
       await removeTemp(temp);
       return false;
     }
@@ -228,9 +234,10 @@ export function writeFileAtomicSync(file, text) {
 export const RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
 
 /** Resolves false, with no rename, when `superseded` returns true before an attempt. */
-async function renameWithRetry(from, to, superseded) {
+async function renameWithRetry(from, to, { superseded, beforeRename }) {
   for (let attempt = 0; ; attempt += 1) {
     try {
+      beforeRename?.();
       if (!superseded) {
         await rename(from, to);
       } else if (superseded()) {

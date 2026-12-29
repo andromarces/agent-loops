@@ -2,7 +2,7 @@ import { dirname, join, sep } from "node:path";
 import { rmSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { createControlRequest } from "../../src/batch/controls.mjs";
+import { createControlRequest, createSupervisorLease } from "../../src/batch/controls.mjs";
 import { answerDecision, createDecision, newDecisionId } from "../../src/batch/decisions.mjs";
 import {
   acquireClaim,
@@ -28,7 +28,7 @@ import { deadPid } from "../process-helpers.mjs";
 // A test runs one step at a lock. `held` runs under a held lock before its guarded work, and
 // `after` runs under it after that work. `trying` and `tried` run around one attempt to take a
 // lock, and `release` replaces the release of a taken one. `atFile` runs one step after a file
-// write, or before a rename or a removal.
+// write, or before a rename or a removal. `renamingSync` runs before a synchronous rename only.
 const { atLock, atFile } = vi.hoisted(() => ({ atLock: {}, atFile: {} }));
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -37,6 +37,7 @@ vi.mock("node:fs", async (importOriginal) => {
     ...actual,
     renameSync: (from, to) => {
       atFile.renaming?.(String(to));
+      atFile.renamingSync?.(String(to));
       return actual.renameSync(from, to);
     },
   };
@@ -243,7 +244,7 @@ async function setupRetryBesideDecision(patch) {
   return batch;
 }
 
-// A pass with only setup retries: the retry is blocked, and a waiting loop gets its answer
+// A pass with only setup retries, in which the retry is blocked. A waiting loop gets its answer
 // during the push permission check, which follows the choice of the pass.
 async function answeredBesideBlockedRetry() {
   const batch = await stoppedBatch([1, 2]);
@@ -673,9 +674,9 @@ describe("an interrupt of a batch resume", () => {
     expect((await readManifest(batch.runsRoot, batch.id)).status).toBe("interrupted");
   });
 
-  // Usefulness: a setup retry that finds its `running` mark already stored owns the batch. Not
-  // redundant: that record gets no write, so no rename gives the ownership.
-  test("a setup retry with a stored running mark owns the batch", async () => {
+  // Usefulness: a child start from a stored `running` gives the resume the batch. Not redundant:
+  // the retry mark is already stored, so no write gives ownership.
+  test("a setup retry with a stored running mark owns the batch at its child start", async () => {
     const batch = await setupRetryBatch();
     await updateManifest(batch.runsRoot, batch.id, (value) => ({
       ...value,
@@ -693,6 +694,24 @@ describe("an interrupt of a batch resume", () => {
     }
     expectInterrupted(await started);
     expect((await readManifest(batch.runsRoot, batch.id)).status).toBe("interrupted");
+  });
+
+  // Usefulness: a stored retry mark gives no ownership before the child start. Not redundant: it
+  // is the interrupt before the start in the fixture of the test above.
+  test("an interrupt during the setup of a stored retry mark keeps the running status", async () => {
+    const batch = await laterSetupRetry();
+    await updateManifest(batch.runsRoot, batch.id, (value) => ({ ...value, status: "running" }));
+    const controller = new AbortController();
+    const child = childDouble();
+    const execBounded = async () => {
+      controller.abort();
+      return { exitCode: 0, isCanceled: false };
+    };
+    const outcome = await command(batch, { child, signal: controller.signal, execBounded });
+    expect(controller.signal.aborted).toBe(true);
+    expect(outcome.exitCode).toBe(130);
+    expect(child.calls).toHaveLength(0);
+    expect((await readManifest(batch.runsRoot, batch.id)).status).toBe("running");
   });
 
   // Usefulness: an interrupt in the last write of a setup retry pass that started no retry exits
@@ -1015,5 +1034,130 @@ describe("an interrupt of a batch resume", () => {
     });
     expectInterrupted(outcome);
     expect(lines.join("\n")).toContain("EIO: stuck lock");
+  });
+
+  // Usefulness: acceptance — a stored `running` value and a held loop lock give no ownership. Not
+  // redundant: only here another supervisor holds both the lock and a live lease.
+  test("an interrupt at a held loop lock keeps the running status of a peer", async () => {
+    const batch = await storedBatch("a loop to launch", "running");
+    const lockFile = join(batch.paths.batchDir(batch.id), "loops", "issue-1.resume.lock");
+    const release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+    const lease = await createSupervisorLease({ paths: batch.paths, batchId: batch.id });
+    const peerFiles = () =>
+      Promise.all(
+        [batch.paths.manifest(batch.id), lockFile, lease].map((file) => readFile(file, "utf8")),
+      );
+    const before = await peerFiles();
+    const controller = new AbortController();
+    atLock.file = lockFile;
+    atLock.trying = () => controller.abort();
+    try {
+      const outcome = await command(batch, { signal: controller.signal });
+      expect(controller.signal.aborted).toBe(true);
+      expect(outcome.exitCode).toBe(130);
+      expect(await peerFiles()).toEqual(before);
+    } finally {
+      await release();
+    }
+  });
+
+  // Usefulness: a loop that is not a setup retry gives no ownership before its child starts. Not
+  // redundant: only here such a loop ends with no child beside a blocked setup retry.
+  test("an interrupt at the merge check of an answered loop keeps the waiting status", async () => {
+    const { batch, runsRoot, id, answer } = await answeredBesideBlockedRetry();
+    const controller = new AbortController();
+    const child = childDouble({ summary: SUMMARY });
+    const outcome = await command(batch, {
+      child,
+      signal: controller.signal,
+      gitRun: answer.gitRun,
+      ...merged,
+      reconcileLoop: async () => {
+        controller.abort();
+        return merged.reconcileLoop();
+      },
+    });
+    expect(controller.signal.aborted).toBe(true);
+    expectInterrupted(outcome);
+    expect(child.calls.length).toBe(0);
+    expect((await readManifest(runsRoot, id)).status).toBe("waiting");
+  });
+
+  // Usefulness: a landed setup retry mark gives the resume the batch. Not redundant: only here the
+  // mark lands on a stored `running`, so it changes no status.
+  test("a setup retry mark that lands on a stored running status owns the batch", async () => {
+    const batch = await setupRetryBatch();
+    await updateManifest(batch.runsRoot, batch.id, (value) => ({ ...value, status: "running" }));
+    const controller = new AbortController();
+    atFile.renaming = (to) => {
+      if (isManifest(batch, to)) controller.abort();
+    };
+    const outcome = await command(batch, { signal: controller.signal, execBounded: setupOk });
+    expect(controller.signal.aborted).toBe(true);
+    expectInterrupted(outcome);
+    expect((await readManifest(batch.runsRoot, batch.id)).status).toBe("interrupted");
+  });
+
+  // Usefulness: a takeover of a live child gives the resume the batch. Not redundant: only here the
+  // resume starts no child and writes no status.
+  test("an interrupt after the takeover of a live child stores interrupted", async () => {
+    const batch = await storedBatch("a loop to launch", "running");
+    await updateLoop(batch.runsRoot, batch.id, 1, (loop) => ({
+      ...loop,
+      status: "running",
+      pid: process.pid,
+      startTime: "stamp",
+    }));
+    const controller = new AbortController();
+    let lockTaken = false;
+    atLock.file = join(batch.paths.batchDir(batch.id), "loops", "issue-1.resume.lock");
+    atLock.tried = () => {
+      lockTaken = true;
+    };
+    const outcome = await command(batch, {
+      signal: controller.signal,
+      // The abort runs in a later macrotask, after the wait for the child began.
+      processStartTime: async () => {
+        if (lockTaken) setImmediate(() => controller.abort());
+        return "stamp";
+      },
+    });
+    expectInterrupted(outcome);
+    expect((await readManifest(batch.runsRoot, batch.id)).status).toBe("interrupted");
+  });
+
+  // Usefulness: a child start that throws gives no ownership. Not redundant: every other start
+  // test has a child.
+  test("an interrupt at a child start that fails keeps the running status", async () => {
+    const batch = await storedBatch("a loop to launch", "running");
+    const controller = new AbortController();
+    const child = {
+      spawn: async () => {
+        controller.abort();
+        throw new Error("spawn failed");
+      },
+    };
+    const outcome = await command(batch, { child, signal: controller.signal });
+    expect(controller.signal.aborted).toBe(true);
+    expectInterrupted(outcome);
+    expect((await readManifest(batch.runsRoot, batch.id)).status).toBe("running");
+  });
+
+  // Usefulness: an uninterrupted resume keeps the write timing of an owner of the batch. Not
+  // redundant: no other test reads the form of the rename.
+  test("an uninterrupted resume renames the manifest off the event loop", async () => {
+    const batch = await storedBatch("a loop to launch", "completed");
+    const renames = [];
+    const blocking = [];
+    atFile.renaming = (to) => {
+      if (isManifest(batch, to)) renames.push(to);
+    };
+    atFile.renamingSync = (to) => {
+      if (isManifest(batch, to)) blocking.push(to);
+    };
+    const outcome = await command(batch);
+    expect(outcome.exitCode).toBe(0);
+    expect(renames.length).toBeGreaterThan(0);
+    expect(blocking).toEqual([]);
   });
 });

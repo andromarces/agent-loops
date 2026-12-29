@@ -26,14 +26,13 @@ A `batch resume` can run beside a supervisor that owns the same batch. An interr
 
 ## Decision
 
-1. **Ownership.** A resume owns the batch when its `running` write landed. With `running` already stored, reaching that write with no recorded interrupt gives ownership too. So does the launch of a loop that is not a setup retry, with no recorded interrupt. A supervisor that owns the batch stores `interrupted` as before.
-2. **A pass with only setup retries.** That pass writes no `running` status before a retry starts. The `running` write of a retry then gives ownership, as decision 1 states.
-3. **The rename bound.** An interrupt counts as before a status write when it is recorded before the rename call that lands the write starts. Otherwise it counts as after it, because a started rename cannot be recalled.
-4. **One guarded writer.** Every manifest write of a resume goes through one function. That function reads the interrupt synchronously, directly before each rename call, retries included. For a resume that does not own the batch, a recorded interrupt refuses the write and stops the resume. A refused write leaves the stored file unchanged. It tries to remove its temporary file, and a failed removal can leave that file.
-5. **No new work.** After an interrupt is recorded, an unowned resume starts no new batch status write, loop lock, supervisor lease, or child launch. Reads, the step in flight, releases, and cleanup steps do not count.
-6. **Return.** Such a resume exits 130. With no landed status write, it returns the interrupted summary. A landed status write stays, and the summary reports that status. Only a rename that changes the batch status counts as a landed status write.
-7. **The interrupt wins over an error.** An error that would end such a resume is logged as a warning, a held control lock included. The resume then returns the result of decision 6. A removed store is one such error, so that resume exits 130, not 2.
-8. **Release.** Each interrupted, unowned path tries to release every lock and lease that it took. A failed release neither skips another release nor replaces exit 130. A file that stays after its own removal failed keeps its usual liveness rules.
+1. **Ownership.** A resume owns the batch from the first of two events. One event is a landed write of this command that marks the batch or a setup retry as running. The other event is this command starting a child or taking over a live child. A stored `running` value, a held lease, and a held loop lock give no ownership. A supervisor that owns the batch stores `interrupted` as before.
+2. **The rename bound.** An interrupt counts as before a status write when it is recorded before the rename call that lands the write starts. Otherwise it counts as after it, because a started rename cannot be recalled.
+3. **One guarded writer.** Every manifest write of a resume goes through one function. That function reads the interrupt synchronously, directly before each rename call, retries included. For a resume that does not own the batch, a recorded interrupt refuses the write and stops the resume. A refused write leaves the stored file unchanged. It tries to remove its temporary file, and a failed removal can leave that file.
+4. **No new work.** After an interrupt is recorded, an unowned resume lands no batch status write, and it starts no new loop lock, supervisor lease, or child launch. Reads, the step in flight, the temporary file of a refused write, releases, and cleanup steps that main also runs do not count.
+5. **Return.** Such a resume exits 130. With no landed status write, it returns the interrupted summary. A landed status write stays, and the summary reports that status. Only a rename that changes the batch status counts as a landed status write.
+6. **The interrupt wins over an error.** An error that would end such a resume is logged as a warning, a held control lock included. The resume then returns the result of decision 5. A removed store is one such error, so that resume exits 130, not 2.
+7. **Release.** Each interrupted, unowned path tries to release every lock and lease that it took. A failed release neither skips another release nor replaces exit 130. A file that stays after its own removal failed keeps its usual liveness rules.
 
 ## Consequences
 

@@ -102,6 +102,7 @@ import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
 import {
   replacementWorkerModel,
   selectionFromTranscriptData,
+  spawnHeadless,
   taskIdentityDigest,
   taskWasReplaced,
   uncommittedWorkerNote,
@@ -1202,11 +1203,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     stored === null
       ? interruptBeforeWrite([...loops.values()])
       : { exitCode: 130, summary: summaryFrom(stored) };
-  // Only a rename that changes the status lands a status write, and a landed `running` write gives
-  // the resume the batch.
+  // Only a rename that changes the status counts as a landed status write. A rename that changes it
+  // to `running`, or adds a setup retry mark to a `running` batch, gives the resume the batch.
   const landed = (value, previous) => {
     const moved = value.status !== previous.status;
-    if (moved && value.status === "running") owned = true;
+    const retries = (record) => record.setupRetryIssues?.length ?? 0;
+    const marked = moved || retries(value) > retries(previous);
+    if (marked && value.status === "running") owned = true;
     if (moved || stored !== null) stored = storedValue(value);
   };
   // Every manifest write of this command passes here, so no caller checks for an interrupt. `halt`
@@ -1216,7 +1219,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     updater,
     options = {},
     write = (next, merged) => updateManifestReturning(runsRoot, id, next, merged),
-  ) => write(updater, { ...options, superseded: halt, written: landed });
+  ) => write(updater, { ...options, beforeRename: halt, written: landed });
   // An unowned interrupted resume returns its cancel result over an error, a held lock included.
   run.canceledResult = (err) => {
     if (!unownedInterrupt()) return null;
@@ -1318,7 +1321,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     halt();
     if (!onlySetupRetries) await setBatchRunning();
     halt();
-    owned ||= !onlySetupRetries;
   } else {
     const freezeItems = deps.freezeItems ?? freezePullRequestItems;
     const startItems = preparedItems(prepared);
@@ -3297,8 +3299,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         };
       })
     ).manifest;
-    // A mark that is already stored writes nothing, so ownership is decided here.
-    owned ||= !interrupted;
   }
 
   // Records the fallback model that a running child switched to after repeated worker timeouts.
@@ -3318,12 +3318,26 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return changed;
   };
 
+  // A child start gives the resume the batch before the child can run without a record. A start
+  // that throws started no child. An unowned resume has one start at a time, so the restore drops
+  // no other ownership.
+  const spawnOwned = async (options) => {
+    const before = owned;
+    owned = true;
+    try {
+      return await spawnHeadless({ ...options, deps });
+    } catch (err) {
+      owned = before;
+      throw err;
+    }
+  };
+
   const launcher = createLoopLauncher({
     runsRoot,
     batchId: id,
     paths,
     prepared,
-    deps,
+    deps: { ...deps, spawn: spawnOwned },
     gh,
     loops,
     slots,
@@ -3382,6 +3396,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const cache = startTimeCache({ probe: probeStartTime });
       while (await ownerStillLive(loop, cache)) {
         if (interrupted || hard) return;
+        // This wait takes over the live child, which gives the resume the batch.
+        owned = true;
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
       slots.delete(issue);
@@ -3497,8 +3513,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           pendingDecisions.add(issue);
           return;
         }
-        // Another launch in a pass with only setup retries also gives the resume the batch.
-        if (!isSetupRetry(current)) owned ||= !interrupted;
         halt();
         const appliedAnswer = current.decisionAnswer != null;
         if (!start) {
