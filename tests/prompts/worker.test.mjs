@@ -5,6 +5,7 @@ import { bodyLockRule } from "../../src/prompts/rules.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
+  CREDENTIAL_RULE,
   NAMED_TARGET,
   READ_BACK_CLAUSE,
   commitTargets,
@@ -1454,4 +1455,23 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
   expect(resumed).toContain("This turn takes no body lock.");
   expect(resumed).toContain("Read the shared body right before the write and again after it.");
   expect(resumed).not.toContain("The temporary directory that");
+});
+
+// Usefulness: acceptance of #2754: a full shell worker turn states the credential, the stop on a permission denial, and the print ban.
+test("a full shell worker turn carries the GitHub credential rule", () => {
+  for (const platform of ["linux", "win32"]) {
+    expect(workerPrompt("do the task", true, null, { platform }), platform).toContain(
+      `- ${CREDENTIAL_RULE}`,
+    );
+  }
+});
+
+// Usefulness: acceptance of #2754: a no-shell turn omits the rule, and a resumed delta sends no copy.
+test("a no-shell worker turn and a resumed delta omit the GitHub credential rule", () => {
+  const noShell = workerPrompt("do the task", true, null, {}, null, { workerNoShell: true });
+  const resumed = workerPrompt("fix it", false);
+  for (const prompt of [noShell, resumed]) {
+    expect(prompt).not.toContain("GitHub credential");
+    expect(prompt).not.toContain("gh auth token");
+  }
 });

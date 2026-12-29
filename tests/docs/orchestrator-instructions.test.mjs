@@ -13,6 +13,7 @@ import {
   expectReviewerGateRule,
   clauses,
   COMPARE_BEFORE_FINISH,
+  PARENT_CREDENTIAL_RULE,
   RESOLVE_PR_HEAD,
   REQUIRE_CLEAN_TRUE,
   ACCEPT_WITHOUT_CHECKS,
@@ -3677,3 +3678,10 @@ test.each(["orchestrator-instructions.md", "orchestrator/reviewer-evidence.md"])
     );
   },
 );
+
+// Usefulness: acceptance of #2754: the interactive parent states the same rule. The core file is read
+// alone, because a parent reads it before the first dispatch.
+test("the core instructions state the GitHub credential rule", async () => {
+  const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  expect(core).toContain(PARENT_CREDENTIAL_RULE);
+});

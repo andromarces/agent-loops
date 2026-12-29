@@ -10,6 +10,7 @@ import {
   SHELL_ONLY_LIMIT_SENTENCE,
   bodyLockCommandForms,
   cliCommandForms,
+  githubCredentialRule,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
 import { capSharedGitField } from "../lib/limits.mjs";
@@ -952,6 +953,8 @@ You are the orchestrator in an automated multi-agent coding loop.
 Your role is to direct the workflow to complete the user task.
 You must NOT edit files, and you must NOT run agent CLIs or background processes directly.${reviewOnly ? "" : " The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it."}${planModeBlock(orchestratorKind)}
 ${remoteWriteRule(mode)}
+
+A child with a shell follows this GitHub credential rule. ${githubCredentialRule} Never ask a child to bypass that stop.
 
 ${READ_LIMIT_BLOCK}${noShellWorkerRule}
 

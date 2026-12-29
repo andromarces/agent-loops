@@ -209,6 +209,12 @@ Every other rule in this section applies to the files under the path, and its fi
   The same rule covers another ignored secret file.
   The child checks a configuration value by name and presence only.
   The child keeps a content search to tracked files (issue #1248).
+- Each full shell worker, full reviewer, and audit reviewer prompt states one GitHub credential rule (ADR 0402).
+  The first headless orchestrator prompt states it too.
+  A `--worker-no-shell` worker prompt and a resumed delta omit it.
+  `gh` and `git` each keep their own default GitHub credential, unless the task names another.
+  If GitHub denies permission, the child reports it and stops that write.
+  The rule is advisory, and the runtime does not see which credential a command uses.
 - Each full shell worker, full reviewer, and audit reviewer prompt tells the child to read a private-repository file with local Git first.
   The command is `git show <ref>:<path>`.
   The headless orchestrator prompt omits this rule (ADR 0390).

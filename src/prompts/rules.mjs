@@ -46,6 +46,14 @@ export const processRule =
 export const secretFileRule =
   "Never read, print, or quote `.env`, `.dev.vars`, or another ignored secret file. Check a configuration value by name and presence only. Keep a content search to tracked files, for example `git grep`, or `rg` without `--no-ignore` and `-u`.";
 
+/**
+ * GitHub credential rule (ADR 0402). It renders on each full worker turn with a shell, full reviewer
+ * turn, audit reviewer turn, and first headless orchestrator turn. A resumed delta and a no-shell
+ * worker omit it. The rule is advisory, and the runtime does not see which credential a command uses.
+ */
+export const githubCredentialRule =
+  "Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. If GitHub denies permission, report it and stop that write. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
+
 const OUTPUT_FILE_SENTENCE =
   "Send long command output to a temporary or scratch file, and print only the lines that you need.";
 const OUTPUT_PRINT_SENTENCE = "Print only the lines that you need from long command output.";
