@@ -44,7 +44,7 @@ export { normalizeAgent };
  *
  * An adapter with `privateTmpdir` set runs inside `runAgent` with a private temporary directory
  * when the runtime creates one; a turn whose directory creation fails runs in the inherited
- * directory (ADR 0068). It reads the child environment from `options.env`, which sets `TMPDIR`,
+ * directory (ADR 0068), unless the adapter stops it (ADR 0426). It reads the child environment from `options.env`, which sets `TMPDIR`,
  * `TEMP`, and `TMP` to the private directory when creation succeeds, and is undefined when
  * creation fails, unless the caller passed its own `env`, which is kept. A child with no `env`
  * inherits the parent temporary directory. It also passes

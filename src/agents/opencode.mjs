@@ -222,7 +222,7 @@ const READONLY_CONFIG =
 // Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
 // 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420). Worktree removal is
 // not in the entry, because no permission rule denies it and keeps file edits. A private plugin
-// refuses the call on a worker `build` turn (ADR 0426).
+// removes the tool on a worker `build` turn (ADR 0426).
 //
 // `opencode_api` is the action of `fetch` on `opencode:///api/`, so the deny covers its read and
 // write routes. An ordinary web `fetch` asserts `webfetch`, which this deny leaves alone (ADR 0421).

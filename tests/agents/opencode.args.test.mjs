@@ -83,29 +83,40 @@ async function newTurnDir() {
   return dir;
 }
 
-/** The names of `tools` that the `execute.before` hooks of the plugins in `dirs` refuse. */
-async function refusedTools(dirs, tools) {
-  const refused = [];
+/**
+ * Runs the plugins in `dirs` against a tool registry that holds `keys`. Returns the keys that stay
+ * registered, and the names of `calls` that an `execute.before` hook refuses.
+ */
+async function runPlugins(dirs, keys, calls) {
+  const registry = new Set(keys);
+  const transforms = [];
+  const hooks = [];
   for (const dir of dirs) {
     const file = join(dir, "plugin.mjs");
     await writeFile(file, await readFile(join(dir, "index.js"), "utf8"), "utf8");
     const { default: plugin } = await import(/* @vite-ignore */ pathToFileURL(file).href);
-    const hooks = {};
-    await plugin.setup({ tool: { hook: async (name, hook) => (hooks[name] = hook) } });
-    for (const tool of tools) {
-      try {
-        await hooks["execute.before"]({ tool });
-      } catch {
-        refused.push(tool);
-      }
+    await plugin.setup({
+      tool: {
+        transform: async (change) => transforms.push(change),
+        hook: async (name, hook) => hooks.push({ name, hook }),
+      },
+    });
+  }
+  for (const change of transforms) change({ remove: (key) => registry.delete(key) });
+  const refused = [];
+  for (const tool of calls) {
+    try {
+      for (const { name, hook } of hooks) if (name === "execute.before") await hook({ tool });
+    } catch {
+      refused.push(tool);
     }
   }
-  return refused;
+  return { registered: [...registry], refused };
 }
 
 /**
- * Asserts that the last CLI child read `entry` plus one plugin of `turnDir`, and that the plugin
- * refuses the worktree removal tool and no other one.
+ * Asserts that the last CLI child read `entry` plus one plugin of `turnDir`. The plugin must remove
+ * the built-in worktree removal, and refuse each name that OpenCode resolves to it.
  */
 async function expectRemovalDeny(entry, turnDir) {
   const { env } = vi.mocked(exec).mock.calls.at(-1)[2];
@@ -113,15 +124,24 @@ async function expectRemovalDeny(entry, turnDir) {
   expect(plugins).toHaveLength(1);
   expect(plugins[0].startsWith(turnDir)).toBe(true);
   expect(env.OPENCODE_CONFIG_CONTENT).toBe(JSON.stringify({ ...JSON.parse(entry), plugins }));
-  const tools = [
-    "opencode_worktree_remove",
-    "opencode_worktree_list",
-    "execute",
-    "edit",
-    "write",
-    "patch",
-  ];
-  expect(await refusedTools(plugins, tools)).toEqual(["opencode_worktree_remove"]);
+  // `myserver_worktree_remove` is the key of an MCP tool, which has its own registration.
+  const kept = ["opencode_worktree_list", "edit", "write", "patch", "myserver_worktree_remove"];
+  const result = await runPlugins(
+    plugins,
+    ["opencode_worktree_remove", ...kept],
+    [
+      "opencode_worktree_remove",
+      "opencode.worktree_remove",
+      "opencode.worktree_list",
+      "myserver.worktree_remove",
+      "execute",
+      ...kept,
+    ],
+  );
+  expect(result).toEqual({
+    registered: kept,
+    refused: ["opencode_worktree_remove", "opencode.worktree_remove"],
+  });
 }
 
 // Usefulness: verifies a read-only turn pins the plan agent and sends the literal runtime agent

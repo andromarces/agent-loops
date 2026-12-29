@@ -14,13 +14,16 @@ const DIR_NAME = /^agent-loop-opencode-limit-[A-Za-z0-9]{6}$/;
 let warnedMerge = false;
 
 // `worktree_remove` asserts `edit` on the directory path, the form that a file edit asserts, and a
-// deny of its tool name does not stop it. A hook on the tool call is the only deny that keeps file
-// edits. The hook also runs for a call from the code tool.
+// deny of its tool name does not stop it. The plugin therefore removes the built-in registration, so
+// no name resolves to it. The hook refuses the two names that OpenCode resolves to it, in case the
+// built-in registers after this plugin.
 const REMOVAL_DENY_SOURCE = `export default {
   id: "agent-loop.deny-worktree-remove",
   async setup(ctx) {
+    await ctx.tool.transform((tools) => tools.remove("opencode_worktree_remove"));
     await ctx.tool.hook("execute.before", ({ tool }) => {
-      if (tool === "opencode_worktree_remove") {
+      // OpenCode resolves the registry key and the dotted name to one tool.
+      if (tool.replaceAll(".", "_") === "opencode_worktree_remove") {
         throw new Error("The run owns worktree removal. This turn cannot remove a worktree.");
       }
     });
@@ -110,7 +113,7 @@ const withPlugin = (config, dir) =>
   JSON.stringify({ ...config, plugins: [...(config.plugins ?? []), dir] });
 
 /**
- * Adds the plugin that refuses `worktree_remove` to the inline config of a no-shell `build` turn
+ * Adds the plugin that denies `worktree_remove` to the inline config of a no-shell `build` turn
  * (ADR 0426). Throws when the plugin cannot be written, so no such turn runs without the deny.
  * @param {string} configText the inline config that the adapter built
  * @param {string | undefined} turnDir the private temporary directory of the turn
