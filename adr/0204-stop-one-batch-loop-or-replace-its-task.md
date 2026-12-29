@@ -106,7 +106,7 @@ manual step may need the claim. `--release-claim` releases the local claim of th
 both flags is a usage error, and nothing is written. The checkpoint records
 `claimState: "kept"` or `claimState: "released"`, and `batch status` shows it.
 
-Note, 2026-12-29 (issue #2796): `--release-claim` requests the claim release, in Supersedes, in this decision, and in the consequences. A running stop can return `requested`. The release-only command can refuse, as the [stop rules](../docs/reference/batch.md#stopping-one-loop-or-replacing-its-task) state.
+Note, 2026-12-29 (issue #2796): `--release-claim` requests the claim release, in Supersedes, in this decision, and in the consequences. A running stop can return `requested`. The release-only command can refuse, as the [stop rules](../docs/reference/batch.md#stopping-one-loop-or-replacing-its-task) state. `--keep-claim` leaves any existing claim in place. The `stopped` status does not prove ownership, as the [note in ADR 0106](0106-foreground-batch-scheduling.md) states.
 
 ### 3. `batch set-task` replaces the task text
 

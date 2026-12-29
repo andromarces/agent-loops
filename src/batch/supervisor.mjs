@@ -161,7 +161,7 @@ function skippedLoop(paths, id, item, maxSteps, { reason, evidence }) {
 
 const terminal = (status) => TERMINAL.has(status);
 // Whether a resume still acts on this loop: a setup retry, a non-terminal status, or a
-// succeeded loop whose work-tree cleanup and claim release are pending.
+// succeeded loop with no recorded cleanup.
 const resumeActsOn = (loop) =>
   loop !== null &&
   (isSetupRetry(loop) ||
@@ -1539,9 +1539,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
-  // A hard kill can leave the agent CLI alive. The child then refuses the held session, the loop
-  // ends `failed`, and the loop requests the claim release. This check runs before the attempt
-  // (ADR 0370, ADR 0371).
+  // A hard kill can leave the agent CLI alive. A held session or failed check stops a resumed
+  // attempt as `needs-owner` before spawn, with no claim-release request. This check runs before
+  // the attempt (ADR 0370, ADR 0371).
   const heldSessionStop = async (roles) => {
     if (roles === undefined || roles === null) {
       return {

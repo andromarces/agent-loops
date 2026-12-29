@@ -47,6 +47,9 @@ A clean worker-refusal fallback resume also skipped the claim check, so two batc
    - An interrupted worker turn keeps its recorded pid, as ADR 0370 requires.
    - The stop spends no attempt and starts no child.
    - The step of a failed check names the transcript or the process list by its evidence.
+
+   Note, 2026-12-29 (issue #2796): this stop leaves any existing claim in place. The `needs-owner` status does not prove that a claim exists or who owns it, as the [note in ADR 0106](0106-foreground-batch-scheduling.md) states.
+
 4. **Stop and cancel.** A stop or cancel during the check keeps its own outcome. A cancel during the admission claim read also starts no child.
 5. **Worker-refusal fallback.** A worker-refusal fallback resume runs the claim check in `continueLoop` and at `startChild` admission.
    - The transcript records the refusal, so the check needs no new checkpoint state.

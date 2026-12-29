@@ -367,7 +367,7 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
   return { acquired: false, held: true };
 }
 
-/** Releases a claim that this batch owns. A missing, unparseable, foreign, or changed claim is kept. */
+/** Releases a claim that this batch owns. A claim that is missing, invalid JSON, foreign, or changed is kept. */
 export async function releaseClaim(runsRoot, repoKey, issue, { batchId }) {
   const file = batchPaths(runsRoot).claim(repoKey, issue);
   const text = await readStoreText(file);
