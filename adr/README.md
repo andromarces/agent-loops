@@ -305,7 +305,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0407 — [Remove the session entries of archived runs and dead claim files](0407-remove-the-session-entries-of-archived-runs.md) — accepted
 - 0410 — [Keep the claim and work tree that a waiting resumed loop already has](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md) — accepted
 - 0411 — [Print the recorded-pid row after each warning that keeps a dead turn directory](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md) — accepted
-- 0414 — [Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) — accepted
+- 0414 — [Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) — partially-superseded by 0426
 - 0415 — [Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) — accepted
 - 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted
 - 0417 — [Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) — accepted

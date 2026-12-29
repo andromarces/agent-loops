@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0426: Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md):
+
+- Decision 13, one statement: a turn with no private temporary directory runs with no limit. It no longer holds for an OpenCode worker `build` turn under `--worker-no-shell`. That turn stops. It holds for every other turn.
+
+Every other part of this ADR remains in force.
 
 ## Supersedes
 

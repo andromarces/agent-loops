@@ -355,9 +355,11 @@ export async function runOpenCode(state, prompt, options = {}) {
     }
   }
   // A no-shell `build` turn also loads the worktree removal deny (ADR 0426). The `plan` agent of a
-  // read-only turn denies `edit`, which already removes the tool.
+  // read-only turn denies `edit`, which already removes the tool. After a failed directory creation,
+  // `TMPDIR` can name a directory of the caller, which the turn does not own.
   if (noShell && !readOnly) {
-    configText = await addRemovalDeny(configText, execOptions.env?.TMPDIR);
+    const turnDir = options.tmpdirNotCreated ? undefined : execOptions.env?.TMPDIR;
+    configText = await addRemovalDeny(configText, turnDir);
   }
   if (configText !== null) {
     execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };
@@ -399,8 +401,8 @@ export async function runOpenCode(state, prompt, options = {}) {
     }
   };
   execOptions.onStdoutData = onStdoutData;
-  // With a context limit, the turn process loads one plugin from its private temporary directory,
-  // whose removal also removes the plugin (ADR 0414).
+  // With a context limit, the turn process loads one plugin from its turn `TMPDIR`. The removal of
+  // a private directory also removes the plugin (ADR 0414).
   const limited = contextLimit
     ? await addContextLimit(configText ?? inlineText, contextLimit.tokens, execOptions.env?.TMPDIR)
     : null;

@@ -1,6 +1,7 @@
 // The private plugins of an OpenCode turn: the context limit (ADR 0414) and the worktree removal
-// deny (ADR 0426). The plugin text is a value of this module. Each turn writes it into its private
-// temporary directory, so no plugin file lasts longer than that directory.
+// deny (ADR 0426). Each plugin text is a value of this module. A turn writes it into its private
+// temporary directory, whose removal ends the file. Only the limit plugin can go to a caller
+// `TMPDIR`, after a failed creation, and it stays there.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isJsonObject } from "../lib/json.mjs";

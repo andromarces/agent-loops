@@ -10,9 +10,10 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes one ADR. Every part that this list does not name stays in force.
+This ADR partially supersedes two ADRs. Every part that this list does not name stays in force.
 
 - [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md): one consequence. It says that a failed directory creation warns and the turn uses the inherited directory. It no longer holds for an OpenCode worker `build` turn under `--worker-no-shell`, which now stops.
+- [ADR 0414: Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md): one statement of decision 13. It says that a turn with no private temporary directory runs with no limit. It no longer holds for the same turn, which now stops.
 
 ## Context
 
@@ -42,7 +43,7 @@ Three name classes therefore reach the built-in removal: the registry key, the q
 
 1. **A worker `build` turn under `--worker-no-shell` loads a private plugin.** The plugin removes the `opencode_worktree_remove` registration, so no name resolves to the built-in removal. This applies with and without `--worker-no-browser`.
 2. **The plugin also refuses the registry key and the qualified name in an `execute.before` hook.** The hook covers a built-in tool that registers after the plugin. By a code reading, the probed version registers it first.
-3. **The turn does not start without the plugin.** The adapter fails the turn when it has no private temporary directory or cannot write the plugin file.
+3. **The turn does not start without the plugin.** The adapter fails the turn when it has no private temporary directory or cannot write the plugin file. This also holds when a caller passes its own `env`, so no plugin goes into a directory of the caller. `runAgent` reports a failed creation to the adapter.
 4. **The plugin directory has the name prefix of the context limit plugin.** A nested run therefore drops an inherited entry, as [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) sets for that prefix.
 5. **A read-only turn loads no such plugin.** Its `plan` agent denies `edit`, which by a code reading removes the tool.
 6. **`worktree_list` and the entries that keep the shell stay unchanged.**
@@ -100,7 +101,7 @@ One turn without the adapter plugin sent ten near spellings. They varied the cas
 
 - [Issue #2816: Decide whether OpenCode no-shell build turns may remove worktrees](https://github.com/andromarces/agent-loops/issues/2816)
 - [PR #2820](https://github.com/andromarces/agent-loops/pull/2820)
-- Implementation: `src/agents/opencode-context-limit.mjs`, `src/agents/opencode.mjs`, the help text in `src/help.mjs`, `docs/reference/role.md`, and `docs/reference/architecture.md`
+- Implementation: `src/agents/index.mjs`, `src/agents/opencode-context-limit.mjs`, `src/agents/opencode.mjs`, the help text in `src/help.mjs`, `docs/reference/role.md`, and `docs/reference/architecture.md`
 - Tests: `tests/agents/opencode.args.test.mjs` and `tests/agents/opencode.context-limit.test.mjs`
 - [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md)
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)

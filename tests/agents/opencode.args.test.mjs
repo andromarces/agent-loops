@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { runAgent } from "../../src/agents/index.mjs";
 import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { logInfo, logWarn } from "../../src/lib/log.mjs";
@@ -384,6 +385,31 @@ test("opencode starts no no-shell worker turn without the removal deny", async (
     ).rejects.toThrow("worktree removal deny");
   }
   expect(exec).not.toHaveBeenCalled();
+});
+
+// Usefulness: verifies a failed private directory stops a no-shell `build` turn also when the caller
+// gives a usable `TMPDIR`, and that no plugin stays there (issue #2816). Not redundant: only this case
+// runs the directory creation.
+test("opencode starts no no-shell worker turn in the TMPDIR of the caller", async () => {
+  const callerDir = await newTurnDir();
+  const missing = join(callerDir, "missing");
+  onTestFinished(() => vi.unstubAllEnvs());
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, missing);
+
+  for (const noBrowser of [false, true]) {
+    const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+    await expect(
+      runAgent(state, "oc prompt", {
+        cwd: "/dir",
+        noShell: true,
+        noBrowser,
+        contextLimit: { tokens: 200_000, named: false },
+        env: { TMPDIR: callerDir },
+      }),
+    ).rejects.toThrow("worktree removal deny");
+  }
+  expect(exec).not.toHaveBeenCalled();
+  expect(await readdir(callerDir)).toEqual([]);
 });
 
 // Usefulness: verifies the child environment names the turn directory as PWD, so OpenCode opens its

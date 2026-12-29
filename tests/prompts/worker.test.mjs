@@ -581,7 +581,7 @@ test("a resumed worker turn does not repeat the null device and probe placement 
 
 // Usefulness: verifies acceptance #1558 — the worker preamble names `/tmp` as a literal system path
 // and never `%TEMP%`. Windows `cmd` expands `%TEMP%` to the private turn directory when one is
-// created. A turn whose directory creation fails runs in the inherited temporary directory.
+// created. A turn whose directory creation fails can run in the inherited temporary directory.
 test("first worker turn names /tmp as the literal system temporary path", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain("such as `/tmp`");
