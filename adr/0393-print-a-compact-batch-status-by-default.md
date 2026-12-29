@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0422](0422-report-the-trial-merge-command-that-did-not-pass.md).
+The replaced part is decision 2's sentence that compact output keeps every other field.
+It is replaced only for the `notPassed.tail` of a trial merge. Every other part stays in force.
 
 ## Supersedes
 
@@ -23,6 +27,13 @@ This ADR partially supersedes
 The replaced part is decision 4's sentence on `overlappingPaths` output.
 Default `batch status` bounds `baseAdvanced.overlappingPaths` to 20 entries and adds `overlappingPathsTotal`.
 `--full` prints the full indented JSON, with whole stored path lists, as both status forms printed before this ADR.
+
+## Superseded by
+
+[adr/0422-report-the-trial-merge-command-that-did-not-pass.md](0422-report-the-trial-merge-command-that-did-not-pass.md)
+partially supersedes this ADR. The replaced part is decision 2's sentence "It keeps `taskSource` and every other field."
+It is replaced only for `trialMergeGroups[].trialMerge.notPassed.tail`, which compact output cuts.
+Every other decision, consequence, and alternative stays in force.
 
 ## Date
 
@@ -87,4 +98,5 @@ Andro Marces
 - [ADR 0195: Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md)
 - Implementation: `src/batch/status.mjs`, `src/batch/cli.mjs`
 - Tests: `tests/batch/status.test.mjs`, `tests/batch/cli.test.mjs`
+- [ADR 0422: Report the trial merge command that did not pass](0422-report-the-trial-merge-command-that-did-not-pass.md)
 - [ADR Index](README.md)

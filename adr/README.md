@@ -146,7 +146,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded by 0189, 0266, 0273
 - 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — partially-superseded by 0273, 0280
 - 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded by 0194, 0262, 0267, 0304, 0391
-- 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded by 0248, 0401
+- 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded by 0248, 0401, 0422
 - 0192 — [Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md) — partially-superseded by 0326, 0415
 - 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — partially-superseded by 0256, 0416
 - 0194 — [Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md) — accepted
@@ -293,7 +293,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0390 — [Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md) — accepted
 - 0391 — [Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md) — accepted
 - 0392 — [Isolate named Claude roles from MCP servers and skills](0392-isolate-named-claude-roles-from-mcp-servers-and-skills.md) — accepted
-- 0393 — [Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md) — accepted
+- 0393 — [Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md) — partially-superseded by 0422
 - 0394 — [Keep the stated bound of a finding class inside the task](0394-keep-the-stated-bound-inside-the-task.md) — accepted
 - 0400 — [Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) — accepted
 - 0401 — [Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md) — accepted
@@ -310,3 +310,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted
 - 0417 — [Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) — accepted
 - 0419 — [Record unresolved when several modelUsage models omit the init model](0419-record-unresolved-when-modelusage-omits-the-init-model.md) — accepted
+- 0422 — [Report the trial merge command that did not pass](0422-report-the-trial-merge-command-that-did-not-pass.md) — accepted

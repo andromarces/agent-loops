@@ -161,3 +161,31 @@ test("an invalid slot setting runs no command and reports an error", async () =>
   expect(run.summary).toMatch(/did not run/);
   expect(await exists(ctx.ranFile)).toBe(false);
 });
+
+// Usefulness: issue #2793 adds a start observer, so its exception must not release the slot or
+// drop the bound of the running command.
+test("a start observer that throws leaves the bound and the slot hold in force", async () => {
+  const ctx = await setup();
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  // The command ends by itself after 8 s, so no case leaves it behind.
+  const pending = runTestCmd({
+    command: ctx.busy(8000),
+    cwd: ctx.cwd,
+    timeoutSeconds: 3,
+    onStart: () => {
+      throw new Error("simulated observer failure");
+    },
+  }).catch((error) => error);
+  try {
+    while (!(await exists(join(ctx.scratch, "busy")))) {
+      await delay(20);
+    }
+    process.env.AGENT_LOOP_TEST_SLOT_WAIT = "0";
+    const other = await runTestCmd({ command: ctx.mark, cwd: ctx.cwd });
+    expect(other.status).toBe("slot-timeout");
+    expect(await pending).toMatchObject({ status: "timed-out", exitCode: null });
+  } finally {
+    await pending;
+    errors.mockRestore();
+  }
+});

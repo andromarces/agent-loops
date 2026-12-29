@@ -12,6 +12,10 @@ Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cann
 The replaced part is decision 11's sentence "The next resume computes both again."
 It is replaced only for a resume that the push permission check ends. Every other part stays in force.
 
+Partially superseded by [ADR 0422](0422-report-the-trial-merge-command-that-did-not-pass.md).
+The replaced parts are decision 7's clause that a slot refusal reads as failed tests, and decision 9's list of `tests` values.
+Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md).
@@ -29,6 +33,10 @@ decision, consequence, and alternative stays in force.
 [adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
 partially supersedes this ADR. The replaced part is decision 11's sentence "The next resume computes both again."
 It is replaced only for a resume that the push permission check ends. Every other part stays in force.
+
+[adr/0422-report-the-trial-merge-command-that-did-not-pass.md](0422-report-the-trial-merge-command-that-did-not-pass.md)
+partially supersedes this ADR. The replaced parts are decision 7's clause that a slot refusal reads as failed tests, and decision 9's list of `tests` values.
+Every other decision, consequence, and alternative stays in force.
 
 ## Date
 
