@@ -51,6 +51,15 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 - After, the test cancel ended its read 3000 ms after the child exit, so a process held the output open. Its next step did not run. The cause was not determined.
 - The same run passed the table test of the result flags, 17 event orders in `tests/lib/exec.windows-turn-end.test.mjs`.
 
+## Loaded host (2026-12-29)
+
+UTC date. The host, the load, and the run are those of the [loaded host record of ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md#loaded-host-2026-12-29). A `role dispatch` of a reviewer turn ran `--test-cmd`, and `batch audit start` ran `--setup-cmd`. A fake Codex CLI was the agent. Each command held a nested Git Bash shell that waited before a marker write, and each ended at its timeout.
+
+- **Idle control.** The step ended the shell with no marker, in 809 ms (test) and 521 ms (setup).
+- **Loaded test command, 6 runs.** 2 runs ended the shell in 6.2 and 6.6 s, with no marker. 4 runs passed the deadline after 7.0 to 7.1 s, logged the warning, and wrote the marker.
+- **Loaded setup command, 6 runs.** 1 run ended the shell in 6.2 s, with no marker. 5 runs passed the deadline after 7.0 to 7.9 s, logged the warning, and wrote the marker.
+- **Fallback.** In 4 of the 9 runs with the warning, the step had held the shell but had not ended it. The written marker is the known limit of a passed deadline.
+
 ## Consequences
 
 - The step of a canceled or timed-out test or setup command ends the Git Bash commands that ADR 0352 reaches. A trigger that runs the step pays its time, which ADR 0352 measured. A command whose exit Node reports before a trigger starts no helper and reads no process table.
@@ -64,7 +73,6 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 
 Not measured, and held by the Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)):
 
-- A loaded host.
 - A real console event during the step of a test or setup command.
 - A live `batch` setup cancel.
 - A live `role dispatch` with `--test-cmd`.

@@ -114,7 +114,7 @@ UTC date, same host and versions, with Claude Code 2.1.358. Scripts outside the 
 - **Step operations on the same host (2026-12-27), 8 runs, one at a time.** 7 runs took 0.9 to 6.2 s and 1 passed the deadline. In the 4 runs over 3 s, the `Win32_Process` query took 1.9 to 4.2 s, `ps -l` 0.4 to 0.9 s, and `taskkill` 0.9 to 1.7 s.
 - **`taskkill` and the runtime exit (2026-12-27).** A Node runtime exited, or was killed, while an `execFile` child ran: the child was gone 0.5 s later in 3 of 3 runs of each. A detached child stayed in 6 of 6.
 
-The timing table of the probe holds the measures under load. The implementation was not measured under a set load.
+The timing table of the probe holds the measures of the probe script under load. [Loaded host](#loaded-host-2026-12-29) holds measures of the implementation.
 
 ### Design with one read (2026-12-27)
 
@@ -139,6 +139,15 @@ UTC date, same host and versions. Throwaway scripts called the implementation, t
 - **`taskkill` status.** 12 runs of `taskkill /T /F` alone on a `node` root with the loop case: status 0 in 8, 128 in 3, 255 in 1. Each run with 128 or 255 reported `There is no running instance of the task`, the child had exited, and no process of the listed tree was left.
 - **Helper clock.** A helper that got a `pin` 200 ms after its deadline ended with no answer.
 
+### Loaded host (2026-12-29)
+
+UTC date. GitHub `windows-latest`, Windows Server 2025 10.0.26100, Git for Windows 2.56.1.windows.2, Node v26.15.1, 4 logical processors. A fake Codex CLI, a Node script, was the agent. In [run 52497198008](https://github.com/andromarces/agent-loops/actions/runs/52497198008), probe code also logged the duration and the pids of each step.
+
+- **Load.** Outside the tree of the turn, 8 busy processes, one process that filled the memory, and 2 disk writers ran. In each loaded step, median CPU use was 100%. Median disk traffic was 113 to 170 MB/s, and free memory fell to between 0.7 and 2.2 GB. The load covers the runs of this record and of ADR 0367.
+- **Cases.** A `role dispatch` of a worker turn ended at its `--timeout` or by its cancel file. Each turn held a nested Git Bash shell that waited before a marker write.
+- **Idle control.** One run of each case ended the shell, with no marker. The steps took 868 ms (timeout) and 614 ms (cancel).
+- **Loaded.** All 12 runs, 6 of each case, passed the deadline and logged the warning of the tree kill. Their steps took 7.0 to 8.9 s and held no process. Each shell survived the tree kill and wrote its marker, as the known limit of a busy host states.
+
 ## Consequences
 
 - A canceled or timed-out turn ends the Git Bash commands that a chain of Windows or MSYS parent links through held processes reaches, as in the nested-shell cases. A cancel or a timeout takes about 1 s longer on an idle host. A turn with neither pays nothing.
@@ -158,7 +167,11 @@ UTC date, same host and versions. Throwaway scripts called the implementation, t
 - A host with no trusted `ps` logs one warning at each cancel or timeout that runs the step.
 - The hard-kill and forced-exit limits of ADR 0028 and ADR 0339 stay.
 
-Not measured: a live turn of Copilot, OpenCode, or Antigravity; a Codex turn outside its sandbox; a real console second Ctrl+C or console close during the step; a failed `taskkill` that leaves its root running; and the implementation under a set CPU, memory, or disk load. The Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)) holds the live turns, the console case, the failed `taskkill`, and the loaded host.
+Not measured, and held by the Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)):
+
+- A live turn of Copilot, OpenCode, or Antigravity, and a Codex turn outside its sandbox.
+- A real console second Ctrl+C or console close during the step.
+- A failed `taskkill` that leaves its root running.
 
 ## Alternatives
 
