@@ -139,6 +139,15 @@ const SHORT_NAME_SHAPE = /^[^.\s]{1,8}(\.[^.\s]{1,3})?$/;
  * only with the guard's refusal text. The control acted before that same tagged read, and the
  * install refused too. A stable package root was accepted.
  * https://github.com/andromarces/agent-loops/actions/runs/51305674144
+ *
+ * UNC package root (2026-12-29, Windows Server 2025 build 26100, runner image win25-vs2026 version
+ * 20261213.340.1, Node v26.15.1, product commit 861302b8, no agent CLI). The packaged
+ * `install --harness claude --dry-run` refused each `\\127.0.0.1\C$\...` package root on `$`,
+ * before this check. A direct `isEphemeralPackageRoot` call refused a link rename and a layout
+ * delete after the first canonicalization, in bunx and yarn dlx layouts. It refused those layouts
+ * with no change too, so these refusals do not isolate the race. It accepted a stable UNC root, and
+ * a bunx link renamed before the first look.
+ * https://github.com/andromarces/agent-loops/actions/runs/52584557176
  */
 function expandShortSegments(path, related, failures) {
   const { root, segments } = rootAndSegments(path, win32);
