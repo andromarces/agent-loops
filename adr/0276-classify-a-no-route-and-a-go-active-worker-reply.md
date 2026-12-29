@@ -58,7 +58,7 @@ The same issue observed a 429 `provider.go-active` reply with `FreeLimitGoActive
 - A no-route failure charges its step, and a first-turn no-route failure is not refunded, because it is not a model refusal.
 - The `turns` entry gains the optional `transient: "no-route"` field. Older state files without it stay valid.
 - The headless result prompt gains one line only for a worker no-route result with no `mainWorkTreeChanged`.
-- A batch with a fallback can continue the no-route loop, and each fresh item still selects the primary model.
+- A batch with a fallback can continue the no-route loop, and a no-route failure moves no fresh item.
 - A hard kill gives the same result as before: a loop count higher than the transcript accounts for gets no fallback.
 
 ## Alternatives

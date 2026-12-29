@@ -1,7 +1,6 @@
-// The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It starts a
-// headless child for a loop only when `launchIssue` reaches `startChild`. For a continuation,
-// `continueLoop` can end or pause the loop first. The supervisor prints progress on stderr and
-// returns one summary for stdout.
+// The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It can
+// launch one headless child per item. It prints progress on stderr and returns one summary for
+// stdout.
 import { stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -300,7 +299,7 @@ async function pullRequestClosesIssue({ gh, repo, issue, pr, repository }) {
 
 /**
  * Reads the frozen head, branch, and fork flag of every pull request item before the manifest is
- * written. A read that fails freezes no head, so `checkItemEligibility` returns
+ * written. A read that fails freezes no head, so `checkItemEligibility` can return
  * `pr-head-unfrozen` for that item.
  */
 async function freezePullRequestItems(items, { gh, repo }) {
@@ -672,9 +671,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (mainWorkTreeChangedFromData(data, exitCode) !== null) return null;
     return workerFallbackFor(configuredWorkerModelFromData(data));
   };
-  // A no-route worker turn can mean a retired model, but it proves none, so it records no refused
-  // model. Only the loop that saw it continues with the fallback, and a fresh item keeps the
-  // primary model.
+  // No-route can select a usable fallback for this loop. It records no refusal and leaves fresh
+  // model selection unchanged.
   const workerNoRouteFallback = (data, exitCode) =>
     workerAbortedFallback(data, exitCode, workerNoRouteFromData);
   // The one order after a worker model refusal (ADR 0282). The caller records the refused model
@@ -2736,10 +2734,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   /**
    * Continues one loop from its transcript. It reads the transcript once, or takes the `checked`
-   * read of the launch. The main work tree stop gate can end the route. A child starts only when no
-   * check in this function or in `launchIssue` ends or pauses the loop first. That child gets
-   * --continue-from. `childArguments` adds no PR flag in `review-only`, and selects the PR flags of
-   * a work mode.
+   * read of the launch. The main work tree stop gate can end the route. It then applies the
+   * exhaustion check, reconciles GitHub, and can launch with --continue-from. `childArguments`
+   * selects the PR flags.
    */
   const continueLoop = async (
     issue,
@@ -2866,9 +2863,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           ? transcriptAbortFromData(transcriptData, recordedExit.exitCode)
           : null;
       const replacedAbort = abort !== null && taskWasReplaced(loop);
-      // `selectedReviewerFallback` marks a relaunch that this batch selected from the stored
-      // refusal, so the abort stop below does not end it. A replaced task uses no stored fallback
-      // (ADR 0381).
+      // A relaunch that this batch selected from the stored refusal can continue. A replaced task
+      // uses no stored fallback (ADR 0381).
       const selectedReviewerFallback =
         !replacedAbort &&
         fallbackReviewer !== null &&
@@ -2926,8 +2922,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const gated = !live && mainWorkTreeStopEvent(transcriptData) !== null;
       const ready = gated || (accounted ? await workTreeReadyForOwnerDecision(loop) : false);
       // The owner answered the main work tree change decision and both conditions hold, so the
-      // shared abort stop below does not end the loop. It takes the same transcript and
-      // continuation path as the fallback relaunch.
+      // recorded abort can continue on the same transcript and the same continuation path as the
+      // fallback relaunch. Every other aborted loop passes through the shared stop.
       const resumedMainWorkTree = ready && answersThisStop;
       const rateLimitContinues = rateLimitAccounted && (changed === null || resumedMainWorkTree);
       const storedRateLimitAnswered =
@@ -3038,9 +3034,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       const selectedFallback = selectedReviewerFallback || attemptWorkerFallback !== null;
       if (abort && !selectedFallback && !resumedMainWorkTree && !rateLimitContinues) {
-        // A replaced task bypasses this abort failure only when no main work tree change was
-        // reported. A reported change runs its stop first. With no stop recorded, `finishFailure`
-        // runs (ADR 0246, ADR 0381).
+        // A replaced task can continue without the former abort stop or failure. A reported main
+        // work tree change still runs its stop first (ADR 0246, ADR 0381).
         if (!replacedAbort || changed !== null) {
           const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
             stepsUsed,
@@ -3417,7 +3412,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       slots.delete(issue);
     }
     // A control request that outlived its supervisor is applied here, after any recorded child
-    // is proven dead and before the loop continues on its old task or state.
+    // is proven dead and before the loop can continue on its old task or state.
     const control = await readControlRequest({ paths, batchId: id, item: issue });
     if (control !== null && !control.ok) {
       logWarn(`issue ${issue}: the control request is unreadable: ${control.reason}`);
@@ -3530,9 +3525,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         halt();
         const appliedAnswer = current.decisionAnswer != null;
         if (!start) {
-          // A resume reconciles one recovered loop before any child of it starts, so it never
-          // restarts blindly. A counted attempt or a recorded answer never takes the fresh-launch
-          // path.
+          // A resume reconciles one recovered loop before it can launch, so it never restarts
+          // blindly. A counted attempt or a recorded answer never takes the fresh-launch path.
           const hasTranscript =
             current.status !== "queued" ||
             (await stat(current.transcript).then(

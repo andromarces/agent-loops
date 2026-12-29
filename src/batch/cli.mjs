@@ -135,9 +135,9 @@ write. A stored --reviewer-sandbox of read-only or
 workspace-write with a
 non-Codex fallback is also refused, and the refusal names --reviewer-sandbox. The same refusal
 applies to a continuation only after that stored refusal. A reviewer CLI or model change without
-that stored refusal is refused with exit 1. A none mode is cleared on the allowed switch. Each
-batch launch, relaunch, and continuation that this help describes needs the checks of its route in
-docs/reference/batch.md. A loop's final attempt can end aborted, with a reviewer turn as its last
+that stored refusal is refused with exit 1. A none mode is cleared on the allowed switch. The shared
+checks of docs/reference/batch.md can stop each batch launch, relaunch, and continuation that this
+help describes. A loop's final attempt can end aborted, with a reviewer turn as its last
 child turn. When that turn holds "refusal": "provider-safety", live settlement of the proven abort
 can select one relaunch. The relaunch uses a set fallback reviewer, for the same task, on the same
 work tree and branch. It goes through the normal reconcile and resume path. A second refusal,

@@ -12,7 +12,7 @@ The replaced parts are decision 7's rule that a loop whose final attempt aborted
 with `refusedModel` continues with the fallback worker model, and part of decision 9. For a
 refused result that also reports a main work tree change, the owner stop of
 [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) now comes first.
-After an owner `resume`, the loop continues with the fallback model, or fails when no usable
+After an owner `resume`, the loop can continue with the fallback model, or fail when no usable
 fallback exists. A stop gate that refuses keeps `failed` with reason `aborted`, not a reason
 that names the refused model. After an owner `resume` with no usable fallback, decision 9's
 reason that names the refused model still applies.
@@ -60,8 +60,8 @@ owner decision. The no-route path already checked the main work tree change firs
 
 ## Consequences
 
-- A refused worker result that also reports a main work tree change reaches the owner decision.
-- After a resume, the loop runs on the fallback model or ends with a reason that names the
+- A refused worker result that also reports a main work tree change can reach the owner decision.
+- After a resume, the loop can run on the fallback model or end with a reason that names the
   refused model. It never runs the refused model again.
 - A dirty or unpushed loop work tree keeps the aborted failure and its refused-model record.
 - The manifest records the refused model even when the stop gate refuses the owner decision.

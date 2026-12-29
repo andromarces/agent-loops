@@ -54,7 +54,7 @@ A pull request item runs on its head branch in every mode. Before launch the bat
 
 In `review-only` the child gets none of `--pr`, `--require-ci`, and `--require-accept`. The loop finishes after the reviewer turn, and its report records the verdict.
 
-Do not dispatch one `role` turn per item for a batch. The batch command owns the loops, the claims, the checkpoints, and the recovery. Use [Selecting issues for a batch](../orchestrator-instructions.md#selecting-issues-for-a-batch) to choose the issues. The runtime never selects one. Each batch child needs the [checks of its route](../reference/batch.md#launch-and-continuation-checks).
+Do not dispatch one `role` turn per item for a batch. The batch command owns the loops, the claims, the checkpoints, and the recovery. Use [Selecting issues for a batch](../orchestrator-instructions.md#selecting-issues-for-a-batch) to choose the issues. The runtime never selects one. [Shared checks](../reference/batch.md#launch-and-continuation-checks) can block a child start.
 
 Read a batch with `agent-loop batch status --batch <id>`. Continue an interrupted batch with `agent-loop batch resume --batch <id>`. A `needs-owner` loop is not a failure and is not retried. Before `resume`, do the `step` of the decision, or resolve the named local or remote state when it has none. Answer `abandon` where the decision recommends it.
 
@@ -70,11 +70,11 @@ A loop with an attempt and no recorded pull request also resumes on a confirmed 
 
 Three loops can keep uncommitted edits. They are a `batch set-task` stop during a running attempt, an accounted worker model refusal with fallback edits, and a proven interrupted worker turn. The third also keeps local commits and an unfinished merge, with or without a pull request. Every other loop needs a clean work tree.
 
-A proven provider-safety abort can select one fallback reviewer relaunch. A continued loop keeps the reviewer CLI, model, and effort exactly. After that refusal, the reviewer CLI or model can change with its effort, and starts a new session. An effort-only change stays refused. After that refusal, a non-Codex continuation reviewer is refused when the stored reviewer sandbox is `read-only` or `workspace-write`.
+Every other failed loop is not retried, except one that a batch can relaunch once with its fallback reviewer after a provider-safety refusal. A continued loop keeps the reviewer CLI, model, and effort exactly. After that refusal, the reviewer CLI or model can change with its effort, and starts a new session. An effort-only change stays refused. After that refusal, a non-Codex continuation reviewer is refused when the stored reviewer sandbox is `read-only` or `workspace-write`.
 
 A reviewer CLI or model change without that refusal is refused with exit 1. A loop that exits 4 stops with reason `pr-head-unresolved`. Compare its pull request head with the reviewed commit, then merge or resume.
 
-A loop stops with reason `main-work-tree-changed` when its last worker turn changed the main work tree. This stop needs a clean loop work tree and a pushed branch. Check the change in the main work tree, then answer `resume` and run `batch resume`. That can continue the same transcript and work tree, with the fallback worker model after a model refusal. `abandon` ends the loop `failed` with reason `aborted`, keeping its work tree, branch, and pull request.
+An accounted abort that reports a main work tree change can stop with `main-work-tree-changed`. It needs a clean loop work tree and a pushed branch. Check that change, then answer `resume` and run `batch resume`. That can continue the transcript and work tree, with the fallback model after a model refusal. `abandon` ends the loop `failed` with reason `aborted`, keeping its work tree, branch, and PR.
 
 A pending decision releases its slot once no recorded child process is live. `agent-loop batch answer --batch <id> --decision <id> --option <key>` records one listed option. A poll can queue a blocked issue after its blockers close, so no new start command is needed. For a decision, run `batch resume` again after the answer.
 
