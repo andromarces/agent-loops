@@ -58,6 +58,7 @@ Andro Marces
 ## Links
 
 - [Issue #2793: Report the output and the real status of a trial merge test command that does not pass](https://github.com/andromarces/agent-loops/issues/2793)
+- [PR #2800: fix(batch): report the trial merge command that did not pass](https://github.com/andromarces/agent-loops/pull/2800)
 - [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
 - [ADR 0393: Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md)
 - Implementation: `src/batch/trial-merge.mjs`, `src/batch/status.mjs`, `src/lib/test-cmd.mjs`
