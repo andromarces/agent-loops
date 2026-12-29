@@ -956,9 +956,9 @@ test("claude records the one model its result reports as resolvedModel", async (
   expect(state.resolvedModelSource).toBe("modelUsage");
 });
 
-// Usefulness: a false resolved model would refuse or pass a continuation wrongly, so several
-// models (a subagent or helper ran), and every malformed `modelUsage` shape, mark the turn
-// unresolved (null), which differs from "not reported" (the field absent).
+// Usefulness: a false resolved model would refuse or pass a continuation wrongly. With no `init`
+// event, several model keys and every malformed `modelUsage` shape mark the turn unresolved (null).
+// That state differs from "not reported" (the field absent).
 test.each([
   ["several models", { modelUsage: { a: {}, b: {} } }],
   ["no modelUsage", {}],
