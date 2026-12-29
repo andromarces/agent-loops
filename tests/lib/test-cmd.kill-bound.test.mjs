@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { trackedTempDir } from "../fs-helpers.mjs";
 
 // The mocked child never exits after the runtime kill, so only the kill bound can settle the run
@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   command: "stuck-command",
   fixedGit: false,
   drainPipe: null,
+  gitAt: null,
 }));
 
 vi.mock("execa", async () => {
@@ -45,6 +46,7 @@ vi.mock("execa", async () => {
       finally: (...callbacks) => never.finally(...callbacks),
     };
     state.child = child;
+    state.launchedAt = performance.now();
     return child;
   };
   const drain = () => {
@@ -79,6 +81,8 @@ vi.mock("execa", async () => {
         if (state.mode === "drain") return drain();
         return stuck();
       }
+      // The time of the first Git read beside a command child, which is the after-command snapshot.
+      if (command === "git" && state.child) state.gitAt ??= performance.now();
       if (state.fixedGit && command === "git") return settled(0);
       return actual.execa(command, args, options);
     }),
@@ -91,6 +95,7 @@ vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
 }));
 
 import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
+import { withMutationCheck } from "../../src/lib/snapshot.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -135,6 +140,7 @@ async function setup() {
   state.child = null;
   state.fixedGit = false;
   state.drainPipe = null;
+  state.gitAt = null;
   state.command = "stuck-command";
   return cwd;
 }
@@ -319,6 +325,60 @@ test.each([
     expect(kill.mock.calls).toEqual([["SIGKILL"]]);
     expect(endWindowsTurn).toHaveBeenCalledOnce();
     expect(endWindowsTurn.mock.calls[0][0]).toMatchObject({ rootPid: 4242, label: "test command" });
+  },
+  30_000,
+);
+
+// Requirement: a test command waits for no force kill. After a late step it settles at the step
+// end, after its own kill (ADR 0423). A later trigger changes the result only before that time. The
+// times count from the launch, and the step of 10.5 s starts at the first trigger.
+test.each([
+  ["a timeout, then a cancel after the step", 1, 12_000, false, "timed-out", true],
+  ["a timeout, then a cancel just after the step", 1, 11_700, false, "timed-out", true],
+  ["a timeout, then a cancel during the step", 1, 11_200, true, "canceled", true],
+  ["a cancel, then a timeout after the step", 11, 0, true, "canceled", false],
+  ["a cancel, then a timeout during the step", 10.2, 0, true, "canceled", true],
+])(
+  "reports a late step of a surviving Windows test command: %s",
+  async (_name, timeoutSeconds, cancelAtMs, thrown, status, timedOut) => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const cwd = await setup();
+    state.fixedGit = true;
+    endWindowsTurn.mockReset();
+    endWindowsTurn.mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 10_500)));
+    const controller = new AbortController();
+    const { signal } = controller;
+    const outcome = runTestCmd({
+      command: "stuck-command",
+      timeoutSeconds,
+      cwd,
+      signal,
+      platform: "win32",
+    }).then(
+      (run) => ({ thrown: false, run }),
+      (error) => ({ thrown: true, run: error.testRun }),
+    );
+    await waitForChild();
+    await vi.advanceTimersByTimeAsync(
+      Math.max(0, state.launchedAt + cancelAtMs - performance.now()),
+    );
+    const canceledAfter = performance.now() - state.launchedAt;
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await outcome).toMatchObject({ thrown, run: { status, timedOut, exitCode: null } });
+    // The after-command snapshot starts at the settle of the command.
+    const stepEnd = Math.min(timeoutSeconds * 1000, canceledAfter) + 10_500;
+    expect(state.gitAt - state.launchedAt).toBe(stepEnd);
+    if (thrown) return;
+    // The cancel still reaches the caller: the reviewer turn after the command does not start.
+    vi.useRealTimers();
+    state.fixedGit = false;
+    const reviewerTurn = vi.fn();
+    await expect(
+      withMutationCheck(cwd, "reviewer", reviewerTurn, { signal }),
+    ).rejects.toMatchObject({ isCanceled: true });
+    expect(reviewerTurn).not.toHaveBeenCalled();
   },
   30_000,
 );

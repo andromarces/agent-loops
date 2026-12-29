@@ -910,6 +910,25 @@ test("runs no turn end step for a setup command that ends on its own", async () 
   expect(endWindowsTurn).not.toHaveBeenCalled();
 });
 
+// Requirement: a deferred give-up keeps the setup timeout, and a cancel after the late step does not
+// rename it (issue 2807).
+test.each([
+  ["during the late step", 11_200, true],
+  ["after the late step", 12_000, false],
+])("names a timed-out setup command with a cancel %s", async (_name, cancelAt, isCanceled) => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const controller = new AbortController();
+  const step = Promise.withResolvers();
+  vi.mocked(endWindowsTurn).mockReturnValue(step.promise);
+  const { run } = windowsSetup({ timeoutSeconds: 1, signal: controller.signal });
+  // The timeout is at 1 s, the give-up of a call with no deferral at 11 s, the step end at 11.5 s.
+  setTimeout(step.resolve, 11_500);
+  setTimeout(() => controller.abort(), cancelAt);
+  await vi.advanceTimersByTimeAsync(14_000);
+  expect(await run).toMatchObject({ ok: false, timedOut: true, isCanceled });
+});
+
 // Requirement: `runSetup` turns the step on, and its result keeps the trigger when the step ends the shell.
 test.each([
   ["timeout", { timedOut: true, isCanceled: false }],

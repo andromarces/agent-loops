@@ -269,13 +269,13 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0347 — [Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md) — partially-superseded by 0374
 - 0349 — [Find the package store from the Git work tree root](0349-find-the-package-store-from-the-git-work-tree-root.md) — accepted
 - 0350 — [Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md) — accepted
-- 0352 — [End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) — partially-superseded by 0366, 0367
+- 0352 — [End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) — partially-superseded by 0366, 0367, 0423
 - 0354 — [Keep the hook commands and name `cmd.exe` by its system path for user commands](0354-keep-the-hook-commands-and-name-cmd-exe-by-its-system-path.md) — accepted
 - 0355 — [Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) — partially-superseded by 0370
 - 0360 — [Add a read-only status command for batches and role runs](0360-add-a-read-only-status-command-for-batches-and-role-runs.md) — accepted
 - 0361 — [Mask a secret value without its final line break](0361-mask-a-secret-value-without-its-final-line-break.md) — accepted
 - 0366 — [Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md) — accepted
-- 0367 — [End the Git Bash commands of a timed-out or canceled test or setup command on Windows](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md) — accepted
+- 0367 — [End the Git Bash commands of a timed-out or canceled test or setup command on Windows](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md) — partially-superseded by 0423
 - 0369 — [Run the pre-commit hook with no backup stash](0369-run-the-pre-commit-hook-with-no-backup-stash.md) — accepted
 - 0370 — [Resume a killed batch loop with a proven interrupted worker turn](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) — partially-superseded by 0371, 0379
 - 0371 — [Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) — partially-superseded by 0381
@@ -311,3 +311,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0417 — [Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) — accepted
 - 0419 — [Record unresolved when several modelUsage models omit the init model](0419-record-unresolved-when-modelusage-omits-the-init-model.md) — accepted
 - 0422 — [Report the trial merge command that did not pass](0422-report-the-trial-merge-command-that-did-not-pass.md) — accepted
+- 0423 — [Extend the Windows give-up wait for the force kill after a late turn end step](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) — accepted

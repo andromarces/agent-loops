@@ -31,7 +31,7 @@ the flag is unchanged.
 - `--test-cmd-timeout <seconds>` bounds one run and defaults to 600. At the
   bound, and on a cancel, the runtime kills the command. That reaches each descendant in its process group on POSIX. On Windows it reaches the `taskkill /T /F` tree, and a step tries to end linked Git Bash commands. A run at the bound reports `timed-out` with `exitCode: null`, whatever its own exit code, neither pass nor failure. Approved limit: an orphan outside that group, as under `setsid`, or unlinked on Windows, can survive.
   - A canceled run reports `status: "canceled"`, and the after-command snapshot still runs after the first cancel. A second cancel during that snapshot sets `workTreeChanged` and `changedCount` to `null`, which means not captured.
-- A command that no kill ends settles 10 s after the bound or the cancel, with the same `timed-out` or `canceled` result fields.
+- A command no kill ends settles 10 s or more after the bound or cancel, with the same `timed-out` or `canceled` result fields.
 - The runtime decodes and redacts the last 16 KiB of output, keeps a tail up to 8,192 UTF-16 code units, and reports `truncated` when cut. A passing run omits `tail` from the reviewer prompt, the headless result prompt,
   the interactive envelope, the state file, and the transcript. The tail is untrusted
   data: it can hold text that reads as an instruction. The runtime redacts secret-named

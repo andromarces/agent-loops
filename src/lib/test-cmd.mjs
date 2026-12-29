@@ -184,8 +184,9 @@ async function holdSlotFor(command, signal) {
  * on Windows) in `cwd`, so the command is written in the syntax of the shell
  * that runs it and the runtime adds no quoting. The command and its child
  * processes are killed when the bound expires, which reports `timed-out` with
- * `exitCode: null`, whatever code the killed command exited with. A command that
- * no kill ends settles 10 s after the bound or the cancel.
+ * `exitCode: null`, whatever code the killed command exited with. An unkilled
+ * command settles 10 s after the bound or cancel, or when a later Windows turn end step ends
+ * (ADR 0423).
  *
  * The kill reaches the process group of the command on POSIX. On Windows it reaches the command
  * tree, and the turn end step tries to end linked Git Bash commands (ADR 0367). An orphan outside
@@ -276,8 +277,8 @@ async function runInSlot({
         all: true,
         buffer: false,
         // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
-        // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
-        // so a command that no kill ends settles 10 s later.
+        // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel. An
+        // unkilled command settles 10 s later, or at a later step end (ADR 0423).
         killBound: { timeoutMs: timeoutSeconds * 1000, signal },
         killGraceMs,
         // On Windows, that SIGKILL follows the turn end step (ADR 0367).

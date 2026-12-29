@@ -2,7 +2,10 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+- Superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md): decision 5, the settle of a live setup child at the 10 s give-up bound.
+- In force: decisions 1 to 4, the rest of decision 5, and decision 6.
 
 Partially supersedes [ADR 0017](0017-run-a-test-command-before-each-reviewer-turn.md): the Windows part of the approved limit of decision 4, for an orphan that the turn end step reaches.
 
@@ -98,5 +101,6 @@ Andro Marces
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - [ADR 0352: End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md)
 - [ADR 0366: Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md)
+- Partially superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) (the give-up bound of decision 5)
 - Implementation: `execBounded` and `windowsEnd` in `src/lib/exec.mjs`, `runTestCmd` in `src/lib/test-cmd.mjs`, `runSetup` in `src/batch/worker.mjs`, `endWindowsTurn` in `src/lib/windows-turn-end.mjs`, `ownForceCancel` in `src/lib/sigint.mjs`, and `runBatch` in `src/batch/supervisor.mjs`. Tests: `tests/lib/windows-turn-end.test.mjs`, `tests/lib/exec.windows-turn-end.test.mjs`, `tests/lib/test-cmd.kill-bound.test.mjs`, `tests/batch/worker.test.mjs`, and `tests/batch/supervisor.outcomes.test.mjs`
 - [ADR Index](README.md)
