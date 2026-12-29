@@ -60,17 +60,17 @@ test("opencode sends an explicit model#effort", async () => {
 const READONLY_CONFIG =
   '{"agent":{"plan":{"permission":{"edit":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_SHELL_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_SHELL_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_BROWSER_CONFIG =
   '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_BROWSER_CONFIG =
   '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 // Usefulness: verifies a read-only turn pins the plan agent and sends the literal runtime agent
 // entry. That entry denies edit, subagent, and the `opencode:///api/` route. A global or per-agent
@@ -100,7 +100,9 @@ test("opencode sends the read-only agent entry on a read-only turn", async () =>
   );
 });
 
-// Usefulness: verifies the no-shell worker entry denies the session and automation delegation routes, not redundant with the plain no-flag control.
+// Usefulness: verifies the no-shell worker entry denies the delegation routes and worktree creation,
+// which runs the project start command (issue #2790). Not redundant: only this case asserts the
+// exact no-shell-only `build` entry.
 test("opencode sends the no-shell agent entry on a worker turn and none without the flag", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
@@ -142,8 +144,8 @@ test("opencode sends the no-shell agent entry on a worker turn and none without 
 });
 
 // Usefulness: verifies the read-only entry of a no-shell worker probe (ADR 0247, ADR 0404). The
-// probe keeps the plan agent, and its entry holds the shell and delegation denies. Not redundant:
-// only this case asserts the whole read-only no-shell entry.
+// probe keeps the plan agent, and its entry holds the shell, delegation, and worktree creation
+// denies. Not redundant: only this case asserts the whole read-only no-shell entry.
 test("opencode adds the shell and delegation denies to the read-only agent entry of a no-shell worker probe", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 

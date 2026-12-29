@@ -214,25 +214,26 @@ const READONLY_CONFIG =
 
 // For a worker turn of a `--worker-no-shell` run, the adapter passes `--agent build`.
 // The same turn passes a runtime agent entry in `OPENCODE_CONFIG_CONTENT`. It denies `bash`,
-// `subagent`, `opencode_session_create`, `opencode_session_prompt`, `automation_create`,
-// `automation_update`, `automation_resume`, and `opencode_api` (ADR 0245, ADR 0259, ADR 0421).
+// `subagent`, `opencode_session_create`, `opencode_session_prompt`, `opencode_worktree_create`,
+// `automation_create`, `automation_update`, `automation_resume`, and `opencode_api` (ADR 0245, ADR
+// 0259, ADR 0420, ADR 0421).
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
+//
 // Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
-// 0250, ADR 0259).
+// 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420).
 //
 // `opencode_api` is the action of `fetch` on `opencode:///api/`, so the deny covers its read and
 // write routes. An ordinary web `fetch` asserts `webfetch`, which this deny leaves alone (ADR 0421).
-// `opencode.worktree_create` stays open (issue #2790).
 // ADR 0245 records the later rule assembly, and a managed allow for the same agent can restore a
 // denied action.
 //
 // File read and edit tools and connector tools keep access on a worker turn. A read-only worker turn
 // keeps the plan agent and adds the `edit` deny to the same list (ADR 0247, ADR 0404).
 const READONLY_NO_SHELL_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 const NO_SHELL_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 // A `--worker-no-browser` worker turn denies the browser set in the runtime entry of the shell deny
 // (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
@@ -252,9 +253,9 @@ const READONLY_NO_BROWSER_CONFIG =
 const NO_BROWSER_CONFIG =
   '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that

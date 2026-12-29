@@ -52,7 +52,7 @@ After the control, the automation was set back to its old name and paused state.
 - Read routes are denied too. This applies to reviewer and orchestrator turns, which use the read-only entry.
 - A worker turn that is not read-only and has no policy flag keeps the route.
 - An entry that keeps the shell does not deny a shell command such as `opencode api`. No turn ran that command.
-- `opencode.worktree_create` still creates a worktree and runs the project start command ([#2790](https://github.com/andromarces/agent-loops/issues/2790)).
+- [ADR 0420](0420-deny-worktree-creation-on-opencode-no-shell-turns.md) denies `opencode.worktree_create` in the no-shell entries. An entry that keeps the shell leaves that tool open.
 
 ## Alternatives
 
@@ -69,6 +69,7 @@ After the control, the automation was set back to its old name and paused state.
 - [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)
 - [ADR 0250: Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md)
 - [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)
+- [ADR 0420: Deny worktree creation on OpenCode no-shell turns](0420-deny-worktree-creation-on-opencode-no-shell-turns.md)
 
 ## Authors
 
