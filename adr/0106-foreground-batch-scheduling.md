@@ -29,6 +29,8 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 Partially superseded by [ADR 0401: Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps, only for a resume that the push permission check ends. Two parts of decision 9 are also replaced. One is the `interrupted` mark for a cancel during that check. The other is the sentence that the next resume checks process ownership before anything else. Every other decision stays in force.
 
+Partially superseded by [ADR 0417: Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md). The replaced part is decision 9's batch `interrupted` mark, only for a resume that does not own the batch. Every other part stays in force.
+
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
 ## Superseded by
@@ -396,7 +398,9 @@ writes the changed loop checkpoints, marks the loop of each signaled child `inte
 [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) for the claim of a setup retry that the interrupt
 stops before its child starts: the batch can release it. Partially superseded by
 [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md): a cancel during the push
-permission check marks no batch `interrupted`.
+permission check marks no batch `interrupted`. Partially superseded by
+[ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md): an interrupt of a resume that does not own
+the batch stores no batch status.
 
 A second SIGINT ends the batch without waiting, with the same exit code. A child tree may
 then survive, and a checkpoint may lag. A hard kill (SIGKILL, a closed terminal, a lost

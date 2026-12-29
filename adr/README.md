@@ -84,7 +84,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0101 — [Pin the OpenCode launch directory to the turn work tree](0101-pin-the-opencode-launch-directory-to-the-turn-work-tree.md) — accepted
 - 0104 — [Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md) — partially-superseded by 0347
 - 0105 — [Keep probe evidence in the linked issue or ADR](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md) — accepted
-- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381, 0401
+- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381, 0401, 0417
 - 0107 — [Report a restored main work tree edit that preserves the modification time](0107-report-a-restored-main-work-tree-edit-that-preserves-the-modification-time.md) — partially-superseded by 0116
 - 0108 — [Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md) — partially-superseded by 0175, 0225, 0389
 - 0109 — [Coordinate reviewer audits and consolidated issue creation](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) — partially-superseded by 0118, 0119, 0120, 0261
@@ -133,7 +133,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0173 — [Forbid a probe copy from linking a work tree directory](0173-forbid-a-probe-copy-from-linking-a-work-tree-directory.md) — partially-superseded by 0174, 0389
 - 0174 — [Forbid a reviewer probe copy from linking into the work tree](0174-forbid-a-reviewer-probe-copy-from-linking-into-the-work-tree.md) — partially-superseded by 0389
 - 0175 — [Treat the OpenCode pty daemon folder as an expected literal temporary directory entry](0175-treat-the-opencode-pty-daemon-folder-as-an-expected-literal-temporary-directory-entry.md) — accepted
-- 0176 — [Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md) — partially-superseded by 0177, 0191, 0200, 0248, 0393, 0401
+- 0176 — [Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md) — partially-superseded by 0177, 0191, 0200, 0248, 0393, 0401, 0417
 - 0177 — [Read the undeclared pull request in the batch overlap report](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md) — partially-superseded by 0248
 - 0178 — [Mark a succeeded loop that does not deliver its item](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md) — partially-superseded by 0179, 0328
 - 0179 — [Admit an issue whose only open closing reference names another repository](0179-admit-an-issue-whose-only-open-closing-reference-names-another-repository.md) — accepted
@@ -308,3 +308,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0414 — [Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) — accepted
 - 0415 — [Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) — accepted
 - 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted
+- 0417 — [Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) — accepted
