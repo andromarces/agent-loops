@@ -3880,11 +3880,11 @@ async function fakeProcesses(scratch) {
     .filter((pid) => pid !== process.pid);
 }
 
-// Usefulness: verifies issue #1207 review items 1 and 2, that teardown ends the fake `codex` when
-// startup times out after the spawn and before the child writes its pid or its report, the window
-// that no pid file or process group can cover.
+// Usefulness: verifies issue #1207 review items 1 and 2, that teardown ends a running fake `codex`
+// with no pid file after the startup wait rejects. The case does not order the spawn against that
+// rejection, so a child spawned after the rejection also passes.
 // Process: the case proves teardown of a real child that never reports, which no double can show.
-test("teardown ends a fake codex that is delayed before its first statement", async () => {
+test("teardown ends a fake codex that has written no pid file when startup rejects", async () => {
   await expect(
     killedDispatch({ startupMs: 3000, reportDelayMs: 20_000, startDelayMs: 20_000 }),
   ).rejects.toThrow();

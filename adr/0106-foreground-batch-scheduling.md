@@ -35,6 +35,8 @@ Partially superseded by [ADR 0418: Record no eligibility outcome for a read that
 
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
+Partially superseded by [ADR 0200: Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md). The replaced parts are decision 6's skip record and batch-wide pause rules, only for a setup retry of a loop that is still `failed`. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) partially supersedes this ADR. The replaced parts are decision 16's entry that reviewer audit coordination and consolidated issue creation are deferred to milestone 2, and the Context sentence that lists reviewer audit coordination as out of scope. Decisions 1 to 15 stay in force, and milestone 1 stays standalone.
@@ -69,7 +71,9 @@ Partially superseded by [ADR 0381: Run a replaced task after a former task abort
 
 [adr/0210-prove-a-push-from-an-open-pull-request.md](0210-prove-a-push-from-an-open-pull-request.md) partially supersedes this ADR. The replaced part is decision 13's pushed-proof bullet, as amended by ADR 0132. A clean head that equals the full head commit of an open pull request is another proof when the remote base read fails; a readable base keeps the earlier reasons. It also replaces ADR 0132's consequence that an unreadable base keeps every tree, merged pull requests included. Every other decision, consequence, and acceptance check stays in force.
 
-[adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree. The replaced parts also include the claim clause of decision 9 and acceptance check 9, for a setup retry that the interrupt stops before its child starts: that retry can release its claim. Every other decision, consequence, and acceptance check stays in force.
+[adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree.
+
+The replaced parts also include the claim clause of decision 9 and acceptance check 9, for a setup retry that the interrupt stops before its child starts: that retry can release its claim. They also include decision 6's skip record and batch-wide pause rules, for a retry of a loop that is still `failed`. Every other decision, consequence, and acceptance check stays in force.
 
 [adr/0204-stop-one-batch-loop-or-replace-its-task.md](0204-stop-one-batch-loop-or-replace-its-task.md) partially supersedes this ADR. The replaced parts are decision 1's exit-code sentence that the command exits 0 only when every selected issue ended `succeeded` or `skipped`, and decision 7's terminal-claim rule that a terminal loop releases its claim. A batch whose other loops succeed also exits 0 after an owner stops one loop, and a stopped loop keeps its claim by default with `--keep-claim` or releases it with `--release-claim`. The command family in decision 1 gains the `stop` and `set-task` subcommands. Every other decision, consequence, and acceptance check stays in force.
 
@@ -324,6 +328,8 @@ possible, and the loop's worker meets any pull request that appeared; the batch 
 guess what happened.
 
 Note, 2026-12-29 (issue #2796): the eligibility statements of this decision apply to the launch path only. A `batch resume` recovery, for example of an applied `resume` answer, skips `launchEligibility` in `src/batch/launch.mjs`. It can therefore start a child with no eligibility read.
+
+Note, 2026-12-30 (issue #2811): [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) decision 3 replaces part of this decision for one case. The case is a setup retry of a loop that is still `failed`. There, an eligibility refusal or a failed eligibility read records no skip reason and pauses no queue. The retry writes nothing for that loop. This decision stays in force for every other launch.
 
 The skip report is part of the summary and the checkpoint. It is never a silent drop.
 
