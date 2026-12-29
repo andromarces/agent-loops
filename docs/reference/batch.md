@@ -67,7 +67,7 @@ After two worker turns in a row end by `--timeout` in one headless loop, the chi
 
 `--fallback-reviewer` names the CLI that continues a loop whose last reviewer turn ends with `"refusal": "provider-safety"`. `--fallback-reviewer-model` and `--fallback-reviewer-effort` set its model and effort, and they are validated like the primary reviewer flags, including the OpenCode pair rule. A fallback model or effort without `--fallback-reviewer` is refused, and so is a fallback whose CLI and model equal the primary reviewer's. A stored `--reviewer-sandbox` of `read-only` or `workspace-write` with a non-Codex fallback is refused, and the refusal names `--reviewer-sandbox`. The same refusal applies to a continuation only after the provider-safety refusal; a reviewer CLI or model change without that stored refusal is refused with exit 1. A `none` sandbox is not passed to a non-Codex fallback launch and is cleared on the allowed continuation switch. The settings are stored in the batch manifest and shown by `batch status`, and `batch resume` reuses them.
 
-When a loop's final attempt ends with a reviewer turn holding `"refusal": "provider-safety"`, a configured unused fallback can relaunch the loop once. A refusal in an earlier `continued` segment selects nothing. A refusal followed by a later child turn selects nothing. The relaunch keeps the work tree, branch, transcript, and remaining steps. It runs the fallback reviewer in place of the reviewer through the normal reconcile and resume path. It keeps the loop's slot until the fallback child settles.
+When a loop's final attempt ends with a reviewer turn holding `"refusal": "provider-safety"`, a configured unused fallback relaunches the loop once. A refusal in an earlier `continued` segment selects nothing. A refusal followed by a later child turn selects nothing. The relaunch keeps the work tree, branch, transcript, and remaining steps. It runs the fallback reviewer in place of the reviewer through the normal reconcile and resume path. It keeps the loop's slot until the fallback child settles.
 
 When reconcile does not return `resume`, or no steps remain, the loop keeps that result and records no used fallback. The loop records `fallbackUsed` and `fallbackReviewer` only after the fallback child starts. `batch status` shows both fields. A capacity error, another abort, and a run with no reviewer fallback keep the failed loop, except after a replaced task abort (ADR 0381). The headless run itself still aborts on the refusal.
 
@@ -79,13 +79,11 @@ A pending live `set-task` keeps its ordinary relaunch path for those exits. A pe
 
 An OpenCode worker turn that reports a `provider.rate-limit` retry wait above 300000 ms ends at once (ADR 0380). Its error envelope carries `quotaExhausted: true` and `quotaResetAt` with the ISO reset time. The message names the rate limit, model, and reset time and no provider text. A bounded wait keeps the present result, and the turn still charges its step.
 
-A loop whose final aborted attempt ends after a worker turn with `quotaResetAt` records the configured model and reset time in the manifest. The record sits apart from `refusedWorkerModels`. At final admission, a usable `--fallback-worker-model` can continue the loop on the same transcript, work tree, branch, and pull request. It gets the kept-edits note of ADR 0299. A main work tree change takes the owner stop first.
+A loop whose final aborted attempt ends after a worker turn with `quotaResetAt` records the configured model and reset time in the manifest. The record sits apart from `refusedWorkerModels`. At final admission, a usable `--fallback-worker-model` continues the loop on the same transcript, work tree, branch, and pull request. It gets the kept-edits note of ADR 0299. A main work tree change takes the owner stop first.
 
 At final admission, a main work tree change takes the owner stop first, also with no remaining step. After it, no remaining step ends the loop `failed` with `step-budget-exhausted` and asks no rate-limit question. Otherwise an unanswered rate-limit stop without a usable fallback stops `needs-owner` with reason `worker-rate-limited`. The evidence names the model and reset time, and the decision offers `resume` and `abandon`.
 
-A `resume` answer keeps the uncommitted edits and can continue the same loop. At final admission, it uses a usable fallback first and a transcript model not recorded as refused next. Otherwise it fails naming the refused model with no spawn, asks no question, and keeps the work tree and edits.
-
-A `resume` answer acts only on the stop it answers, by decision, attempt, and task digest. An `abandon` answer ends the loop, also after `batch set-task` replaced the task of the open question. A normal return before the spawn keeps it. An unreadable transcript, pull request declaration, decision record, or store can repeat the question.
+A `resume` answer keeps the uncommitted edits and continues the same loop. At final admission, it uses a usable fallback first and a transcript model not recorded as refused next. Otherwise it fails naming the refused model with no spawn, asks no question, and keeps the work tree and edits. A `resume` answer acts only on the stop it answers, by decision, attempt, and task digest. An `abandon` answer ends the loop, also after `batch set-task` replaced the task of the open question. A normal return before the spawn keeps it. An unreadable transcript, pull request declaration, decision record, or store can repeat the question.
 
 The batch prints a rate-limit owner line when final admission records the `worker-rate-limited` decision. It names the loop, model, reset time, and next action. A continuation line prints after the child that continues after the stop spawns. It names that child's model. An abandon answer prints no line.
 
@@ -140,7 +138,7 @@ No fresh queued item launches with a refused model.
 Each such item ends `skipped` with skip reason `worker-model-unavailable` and a reason naming the unavailable model.
 Running loops and loops with earlier attempts are not stopped or skipped by another loop's refusal.
 
-A `review-only` item runs no worker, so this rule does not skip it (ADR 0274, ADR 0276).
+A `review-only` item runs no worker, so it still launches (ADR 0274, ADR 0276).
 
 After a former task's accounted worker refusal, the replacement records the refusal and uses the usable fallback. With no usable fallback, the loop keeps the worker refusal failure. A former no-route failure uses the usable fallback or the same model. A no-route fallback refused before admission falls back to the transcript model. A refused transcript model keeps the failed result when no usable fallback remains. After a main work tree stop, the replacement model rule runs after the owner answer.
 
@@ -194,7 +192,7 @@ The launch path can refresh one item and skip it with one named reason. A `batch
 - a pull request item reads its state, fork flag, and head. A closed or merged pull request is skipped as `pr-closed`. A head in another repository is skipped as `pr-head-foreign` in `work-first` and `review-first`, and runs in `review-only`. A head that differs from the head frozen at start is skipped as `pr-head-moved`, and the reason names both heads. This head check and the fetched-head check below do not run for a loop that has its own work tree and a counted attempt. A live claim of another batch skips it as `claimed`.
 - a task item checks only its claim.
 - `eligibility-unverified`: the read failed, or returned an unreadable value.
-- `worker-model-unavailable`: the worker model selected for a fresh item was refused by the provider in this batch, so a queued item that runs a worker ends `skipped` with the model named. A loop with an earlier attempt continues on its own transcript model, and this reason does not skip a `review-only` item.
+- `worker-model-unavailable`: the worker model selected for a fresh item was refused by the provider in this batch, so a queued item that runs a worker ends `skipped` with the model named. A loop with an earlier attempt continues on its own transcript model, and a `review-only` item still launches.
 
 A pull request item runs in a work tree on its head branch in every mode. The head is fetched through `refs/pull/<n>/head` into a temporary ref unique to the call, whose deletion is attempted on every exit path, so a concurrent fetch in the main work tree cannot change the commit it reads. The delete waits at most 5000 ms for the packed-refs lock; a delete that still fails logs one warning that names the leftover ref and its exit code or the timeout, and the plan keeps its outcome. A fetched commit that differs from the head frozen at start skips the item as `pr-head-moved`. A missing local branch is created at that head. A branch at the head or behind it is used, with a fast-forward in the second case. A branch with commits the frozen head lacks is skipped as `pr-branch-diverged`.
 
@@ -228,13 +226,15 @@ Where no manual step passes a stop, the step says so, and `abandon` is recommend
 
 `agent-loop batch answer` binds one listed option to one decision. The answer file is created with no overwrite, so two answers to one decision have exactly one winner. An unknown batch, an unknown decision, another batch's decision, an answered decision, and an unlisted option exit 2 and write nothing.
 
-An answer of `resume` puts the loop back in the queue, and `batch resume` can continue it with the remaining budget. An answer of `abandon` ends the loop as `failed` with reason `owner-abandoned` and requests the [release of its own claim](#claims-and-checkpoints). An abandon of a `main-work-tree-changed` loop ends it as `failed` with reason `aborted`, the reason its stop recorded. An answer of `skip` ends it as `skipped` with reason `owner-skipped` and requests that release too. A malformed decision or answer fails closed and is reported.
+An answer of `resume` puts the loop back in the queue, and `batch resume` continues it with the remaining budget. An answer of `abandon` ends the loop as `failed` with reason `owner-abandoned` and requests the [release of its own claim](#claims-and-checkpoints). An abandon of a `main-work-tree-changed` loop ends it as `failed` with reason `aborted`, the reason its stop recorded. An answer of `skip` ends it as `skipped` with reason `owner-skipped` and requests that release too. A malformed decision or answer fails closed and is reported.
 
 ## Stopping one loop or replacing its task
 
 `agent-loop batch stop --batch <id> --item <item id>` stops one item of a running batch and leaves every other loop running. `--item` is the identity that `batch status` shows: an issue number, `pr-<n>`, or `task-<id>`. The stopped loop keeps its work tree, branch, transcript, and pull request, and the command records the status `stopped` with a reason. The default reason is `stopped by owner`; `--reason <text>` records another one.
 
-The claim option is `--keep-claim` by default, because the work tree, branch, and pull request remain. `--release-claim` requests the release of the local claim of that item. A running stop can return `requested`, and the release-only command below can refuse. The two flags cannot be combined. The loop checkpoint records `claimState: "kept"` or `claimState: "released"`, and `batch status` shows it.
+The claim option is `--keep-claim` by default, because the work tree, branch, and pull request remain. `--release-claim` requests the release of the local claim of that item. A running stop can return `requested`. The two flags cannot be combined. The loop checkpoint records `claimState: "kept"` or `claimState: "released"`, and `batch status` shows it.
+
+An initial stop with `--release-claim` leaves the checkpoint unchanged if a claim remains. A release-only stop also refuses if the claim changes before removal.
 
 A queued, waiting, or paused loop becomes `stopped` before it launches. A running loop's child receives a cooperative cancel alone (SIGINT on POSIX, or a per-attempt cancel file that the headless runtime observes, with a bounded process-tree end), and the loop records the stop after the child finalizes its transcript.
 
@@ -297,7 +297,9 @@ The local claim of one repository and item is `<runs root>/batches/claims/<repo 
 
 Before it starts a child, the launch path acquires the claim or reuses the claim of this batch. A `batch resume` recovery can start a child with no new acquisition. An `interrupted` or `needs-owner` loop keeps the claim.
 
-A `succeeded`, `failed`, or `skipped` loop requests its release, and `releaseOwnClaim` in `src/batch/store.mjs` decides. That function keeps an unparseable claim, a claim of another batch, a claim of another live process, and a claim that changed after the read. A successful cleanup calls `removeClaimText` directly, after its own claim checks. A `stopped` loop keeps the claim by default. `--release-claim` requests its release under the [stop rules](#stopping-one-loop-or-replacing-its-task).
+Failed and skipped loops request release. A successful loop requests release after recording cleanup. `releaseOwnClaim` in `src/batch/store.mjs` decides each request. That function keeps an unparseable claim, a claim of another batch, a claim of another live process, and a claim that changed after the read. If cleanup read a claim, it requests removal by exact text.
+
+A `stopped` loop keeps the claim by default. `--release-claim` requests its release under the [stop rules](#stopping-one-loop-or-replacing-its-task).
 
 A later batch reclaims a dead claim of another batch when its owner checkpoint is `failed`, as before, or when the recorded batch id passes the batch id validator and an lstat of `<runs root>/batches/<batch id>` fails with ENOENT. The own-batch and failed-checkpoint paths read no manifest.
 
@@ -416,11 +418,13 @@ A pending decision with no answer stays pending and keeps its slot free once no 
 
 The eligibility check ignores the loop's own open pull request that closes its issue. Another branch's pull request still skips the loop. The loop's own recorded pull request, declared or undeclared, is never another branch's pull request. A live answer and a `batch resume` answer share one continuation step. The step applies the `step-budget-exhausted` check before it reconciles and launches.
 
-A loop with reason `setup-failed` and `attempts: 0` is the one failed loop that a resume retries. A queued retry that an interruption left is retried too. The retry takes the claim again through the normal acquisition path. A stale claim that the dead process left is acquired again. A live foreign claim stops the retry before any setup runs.
+A loop with reason `setup-failed` and `attempts: 0` is the one failed loop that a resume retries. A queued retry that an interruption left is retried too. A retry must reacquire the claim under the normal acquisition rules. A stale claim that the dead process left is acquired again. A live foreign claim stops the retry before any setup runs.
 
 The retry accepts the loop's kept work tree, including a pull request item's kept checkout. A checkout of that branch in another work tree is still refused. For the retry, an absent remote branch is accepted only when a successful remote read confirms that the ref does not exist. A failed fetch or remote read therefore keeps the normal error handling. A loop with at least one attempt can also resume on a confirmed absent branch. [GitHub reconciliation](#github-reconciliation) states the conditions.
 
-An eligibility refusal, a live foreign claim, a closed issue, a blocked issue, or a work-tree refusal blocks the retry. The resume then leaves the setup-failed loop untouched, with no manifest or checkpoint write. The loop keeps its stored result. A queued retry left by an exited re-setup follows the handling of any queued loop, including a skip when its issue is closed. A second setup failure leaves the loop `failed` with reason `setup-failed` and requests the [claim release](#claims-and-checkpoints). A cancel during the re-setup writes the loop back as retry-eligible and requests it too.
+An eligibility refusal, a live foreign claim, a closed issue, a blocked issue, or a work-tree refusal blocks the retry. The resume then leaves the setup-failed loop untouched, with no manifest or checkpoint write. The loop keeps its stored result. A queued retry left by an exited re-setup follows the handling of any queued loop, including a skip when its issue is closed.
+
+A second setup failure leaves the loop `failed` with reason `setup-failed` and requests the [claim release](#claims-and-checkpoints). A canceled re-setup can leave the loop retry-eligible. A queued retry requests release only with readable state, no pending request, and an unchanged task.
 
 A retry that succeeds and delivers a pull request clears the stored overlap report and trial result. The next completion then recomputes both from the current pull requests. A retry that succeeds without a pull request keeps the stored overlap and trial, advances the epoch, and resets the notification flag. A terminal completion then sends one notification and runs no trial for the stored group. A needs-owner retry sends the owner-decision notification instead. A retry that fails keeps the stored state.
 
@@ -428,7 +432,7 @@ A `waiting` issue is re-checked on the same 15-second poll, which can queue it a
 
 ### A hard kill during a worker turn
 
-`batch resume` can continue a loop that a hard kill stopped during a worker turn. It keeps staged, unstaged, and untracked edits, local commits, and an unfinished merge. Reconciliation changes no local branch, index, or work tree file. It still fetches into the remote-tracking ref.
+`batch resume` continues a loop that a hard kill stopped during a worker turn. It keeps staged, unstaged, and untracked edits, local commits, and an unfinished merge. Reconciliation changes no local branch, index, or work tree file. It still fetches into the remote-tracking ref.
 
 The resume needs all of these proofs:
 
@@ -445,7 +449,7 @@ With the proof, the local head can be ahead of the open pull request head and th
 
 A proven resume needs a successful status read with `--untracked-files=all`. A failed or timed-out read is `needs-owner`. The resumed worker gets one `--worker-note` about the interrupted turn. The claim must still name this batch before the launch and before the spawn.
 
-A hard kill can leave the agent CLI alive. Before the attempt starts, the resume checks the Claude session ids of the transcript against the process table. A transcript with no such id reads no table. A live holder, or a check that cannot run, is `needs-owner`. The loop keeps its claim and its attempts, so a later `resume` can continue it.
+A hard kill can leave the agent CLI alive. Before the attempt starts, the resume checks the Claude session ids of the transcript against the process table. A transcript with no such id reads no table. A live holder, or a check that cannot run, is `needs-owner`. The loop keeps its claim and its attempts, so a later `resume` continues it.
 
 Without the proof, a resume of a killed attempt with a dirty work tree becomes `needs-owner`, and a `succeeded` result stays. This includes a kill during a reviewer or orchestrator turn. A `review-only` item and a foreign item get no proof, and a clean one keeps its result. A second kill before the resumed attempt starts a worker turn also stops as `needs-owner`.
 
@@ -492,7 +496,7 @@ A `batch resume` retries a `setup-failed` loop that has no attempt. It acquires 
 
 [GitHub reconciliation](#github-reconciliation) states when a loop with an attempt and no pull request resumes on a confirmed absent branch. It also states which loops can keep uncommitted edits.
 
-Every other failed loop is not retried, with these exceptions. A batch can relaunch one loop once with its fallback reviewer after a provider-safety refusal. One loop whose final attempt aborted on a worker turn with `refusedModel`, `transient: "no-route"`, or `quotaResetAt` can continue with `--fallback-worker-model` (above). A replaced task can continue after a proven former abort of each cause (ADR 0381).
+Every other failed loop is not retried, with these exceptions. A batch relaunches one loop once with its fallback reviewer after a provider-safety refusal. One loop whose final attempt aborted on a worker turn with `refusedModel`, `transient: "no-route"`, or `quotaResetAt` continues with `--fallback-worker-model` (above). A replaced task continues after a proven former abort of each cause (ADR 0381).
 
 A loop that exits 4 is `needs-owner` with reason `pr-head-unresolved`. It keeps its claim and work tree. Its decision offers `resume` and `abandon`. `resume` reconciles the pull request, so a merged pull request ends the loop `succeeded`. With no remaining step budget, resume fails with `step-budget-exhausted` before reconciliation.
 
@@ -518,7 +522,7 @@ A merged pull request or a spent step budget still ends an answered loop without
 
 Cleanup removes a work tree only for a `succeeded` loop, and only after every check passes. The path is the recorded path under the batch root and not the main work tree, and `git worktree list` names it. The recorded branch is checked out, the device and inode still match, and the tree is clean. Every local commit is pushed, merged, or on the base branch. When the base branch read fails, an open pull request whose full head commit equals the local head also proves the push. A readable base keeps the earlier reasons, so an open pull request is no proof there. The pull request proof reads the declared pull request, or the undeclared one when no declaration exists. When the base branch read fails, cleanup still reads a pull request if `gh` is available. With no proof it keeps the tree and names the failed remote read, never the work as unpushed. A URL in the Git error becomes `<remote>` before redaction. No other live process holds the claim, and no live run lock names the tree.
 
-A failed, interrupted, `needs-owner`, or live loop keeps its tree, and so does a success whose proof fails. A removal that fails can leave a registered work tree, a directory, or both. When cleanup succeeds, the work tree is removed. The claim is also removed unless it changed after the read. The branch, pull request, transcript, log, and checkpoint stay.
+A failed, interrupted, `needs-owner`, or live loop keeps its tree, and so does a success whose proof fails. A removal that fails can leave a registered work tree, a directory, or both. When cleanup succeeds, the work tree is removed. If cleanup read a claim, it requests removal by exact text. The branch, pull request, transcript, log, and checkpoint stay.
 
 A failure at or after the start of `git worktree add` is reported as `work-tree-failed`, and the report states what can remain before the error:
 

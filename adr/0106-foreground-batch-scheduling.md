@@ -339,7 +339,7 @@ because work may still need to continue. Every release and every stale removal r
 the existing lock and liveness rules of
 [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md).
 
-Note, 2026-12-29 (issue #2796): the release statements in decisions 7, 12, and 13 and in acceptance check 5 are incomplete. A terminal release is a request to `releaseOwnClaim` in `src/batch/store.mjs`. That function keeps an unparseable claim, a claim of another batch, a claim of another live process, and a claim that changed after its read. A successful cleanup calls `removeClaimText` directly, after its own claim checks. That call keeps a changed claim. So a claim can stay after its loop is terminal.
+Note, 2026-12-29 (issue #2796): the release statements in decisions 7, 12, and 13 and in acceptance check 5 are incomplete. Failed and skipped loops request release. A successful loop requests release after recording cleanup. `releaseOwnClaim` in `src/batch/store.mjs` keeps an unparseable claim, a claim of another batch, a claim of another live process, and a changed claim. If cleanup read a claim, it requests removal by exact text. So a claim can stay after its loop is terminal.
 
 A claim whose pid and start stamp no longer name a live process is stale, but it is not
 taken over silently. `batch resume` of the owning batch re-checks the recorded owner and
