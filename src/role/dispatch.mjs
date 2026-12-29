@@ -117,10 +117,10 @@ function initialState(args) {
     workerPr: null,
     copyLocalFiles: !args.noCopyLocalFiles,
     // An operator opt-in that denies the shell of every worker turn from the CLI's own
-    // enforcement (ADR 0243). A run without the flag carries no field.
+    // enforcement (ADR 0243, OpenCode limit: ADR 0404). A run without the flag carries no field.
     ...(args.workerNoShell ? { workerNoShell: true } : {}),
     // An operator opt-in that denies the browser access of every worker turn from the CLI's own
-    // enforcement (ADR 0244). A run without the flag carries no field.
+    // enforcement (ADR 0244, OpenCode limit: ADR 0404). A run without the flag carries no field.
     ...(args.workerNoBrowser ? { workerNoBrowser: true } : {}),
     // The normalized roles that receive the isolation flags of ADR 0392. An unflagged run carries no field.
     ...(args.isolateRoles.length > 0 ? { isolateRoles: args.isolateRoles } : {}),
@@ -492,9 +492,9 @@ async function dispatchLocked(
       // the finish gates stay unchanged (ADR 0185).
       reviewerPr: roleName === "reviewer" ? recordedPr : null,
       reviewerSandbox: storedReviewerSandbox(state),
-      // The worker turns of a `--worker-no-shell` run deny their shell tool, and those of a
-      // `--worker-no-browser` run deny their browser tools. The state file is the only source, and
-      // only `init` writes it.
+      // Worker turns of a `--worker-no-shell` run deny their shell tool, and `--worker-no-browser`
+      // turns deny their browser tools (OpenCode limits: ADR 0404). The state file is the only
+      // source, and only `init` writes it.
       workerNoShell: state.workerNoShell === true,
       workerNoBrowser: state.workerNoBrowser === true,
       isolateRoles: heldIsolateRoles(state),

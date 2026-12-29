@@ -406,10 +406,10 @@ export async function runChild(options) {
     // receives it, and null passes none (ADR 0019, ADR 0038).
     reviewerSandbox = null,
     // The worker shell policy of the run (ADR 0243). A worker turn then denies its shell tool
-    // through the adapter, and no reviewer turn receives the option.
+    // through the adapter (OpenCode limit: ADR 0404), and no reviewer turn receives the option.
     workerNoShell = false,
     // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
-    // through the adapter, and no reviewer turn receives the option.
+    // through the adapter (OpenCode limit: ADR 0404), and no reviewer turn receives the option.
     workerNoBrowser = false,
     // The normalized roles that receive the isolation flags of ADR 0392.
     isolateRoles = [],

@@ -227,8 +227,8 @@ const READONLY_NO_SHELL_CONFIG =
 const NO_SHELL_CONFIG =
   '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 
-// A worker turn of a `--worker-no-browser` run denies the browser set in the same runtime agent
-// entry as the shell deny (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
+// A `--worker-no-browser` worker turn denies the browser set in the runtime entry of the shell deny,
+// but not `fetch` on `opencode:///api/` (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
 // web, and `browser` governs the built-in browser namespace tools. The delegation actions are
 // denied too: a subagent runs with its own permissions (ADR 0245), and a session created or
 // prompted through the opencode session tools runs another agent with its own permissions; the

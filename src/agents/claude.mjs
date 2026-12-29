@@ -568,8 +568,8 @@ function setContextTokens(state, parsed) {
 
 /**
  * Lists the model ids one result event names, the keys of `modelUsage`. More than one key means a
- * subagent or helper model ran too, so the role model is unknown (the gap: such a turn is
- * unresolved). A `modelUsage` that is missing, empty, or not an object, or an entry that is not an
+ * subagent or helper model ran too, so `modelUsage` alone names no role model. With no `init`
+ * event, such a turn is unresolved. A `modelUsage` that is missing, empty, or not an object, or an entry that is not an
  * object, is reported as `null`, which is malformed evidence and is unresolved.
  */
 function reportedModels(resultEvent) {
@@ -615,8 +615,8 @@ function turnModels(inits, results) {
 
 /**
  * Records the resolved model of a turn that ran, from one consistent source. The model is the one
- * `init` event names, or the one key of `modelUsage` when no `init` event exists. A single `init`
- * model that differs from the one `modelUsage` model records the `modelUsage` model.
+ * `init` event names, or the one key of `modelUsage` when no `init` event exists (limit: ADR 0026).
+ * A single `init` model that differs from the one `modelUsage` model records the `modelUsage` model.
  * The record also names the source of a resolved model. The output must name exactly one valid
  * session, and every result and `init` event must name it. Otherwise the turn records unresolved.
  * @param {object} state role state; mutated
