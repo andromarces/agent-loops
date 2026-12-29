@@ -1289,8 +1289,8 @@ test("claude records the modelUsage model when the single init model differs", a
   expect(state.resolvedModelSource).toBe("modelUsage");
 });
 
-// Usefulness: issue #1376 keeps the init rule for every other modelUsage shape, and a failed turn
-// that printed the events follows the same source.
+// Usefulness: issue #1376. In these five rows, `init` names `claude-opus-5-6`. Each successful turn
+// records that model with source `init`.
 test.each([
   ["one key equal to init", { "claude-opus-5-6": {} }],
   ["no modelUsage", null],
@@ -1309,8 +1309,8 @@ test.each([
   expect(state.resolvedModelSource).toBe("init");
 });
 
-// Usefulness: verifies a failed turn follows the several-keys rule of a passed turn. With two
-// distinct keys, the `init` model is recorded when they include it, else unresolved.
+// Usefulness: covers failed turns. In this fixture, `init` names `claude-opus-5-6`. The keys
+// `claude-opus-5-6` and `a` record that model. The keys `a` and `b` record `null`.
 test.each([
   ["include", { "claude-opus-5-6": {}, a: {} }, "claude-opus-5-6"],
   ["omit", { a: {}, b: {} }, null],
@@ -1331,8 +1331,8 @@ test.each([
   },
 );
 
-// Usefulness: issue #2784. A resumed plan-mode turn listed the model of an earlier turn and the model
-// that answered, and omitted the `init` model. No model is recorded as resolved.
+// Usefulness: issue #2784. In this fixture, `init` names `claude-haiku-5-5`, and `modelUsage` names
+// `claude-sonnet-4-6` and `claude-sonnet-5-6`. The successful turn records `null` with no source.
 test("claude records unresolved when several modelUsage keys omit the init model", async () => {
   vi.mocked(exec).mockResolvedValueOnce(
     eventsOf(
@@ -1357,8 +1357,8 @@ test("claude records unresolved when several modelUsage keys omit the init model
   expect(state).not.toHaveProperty("resolvedModelSource");
 });
 
-// Usefulness: issue #2784. The `[1m]` suffix is a context-window form of one model, so a helper turn
-// stays resolved when only one side carries it.
+// Usefulness: issue #2784. In both rows, only one of the `init` model and its `modelUsage` key ends
+// with `[1m]`, beside a `claude-haiku-5-5` key. Each turn records the `init` model.
 test.each([
   ["claude-opus-5-5[1m]", "claude-opus-5-5"],
   ["claude-opus-5-5", "claude-opus-5-5[1m]"],
@@ -1374,8 +1374,8 @@ test.each([
   expect(state.resolvedModel).toBe(init);
 });
 
-// Usefulness: issue #2784. The several-models rule counts distinct models, so one model that two
-// result events repeat keeps the `init` model.
+// Usefulness: issue #2784. In this fixture, `init` names `claude-haiku-5-5`, and two equal result
+// events each name only `claude-sonnet-5-6`. The turn records `claude-haiku-5-5`.
 test("claude keeps the init model when two result events name the same one other model", async () => {
   const result = resultEvent("s-kept", { "claude-sonnet-5-6": {} });
   vi.mocked(exec).mockResolvedValueOnce(
@@ -1386,8 +1386,8 @@ test("claude keeps the init model when two result events name the same one other
   expect(state.resolvedModel).toBe("claude-haiku-5-5");
 });
 
-// Usefulness: a JSON `init` model that cannot turn into a string is malformed evidence. It records
-// unresolved and throws nothing new, with several `modelUsage` keys, on both turn paths.
+// Usefulness: in this fixture, the `init` model is `{"toString": null}`, and `modelUsage` names two
+// Sonnet models. Both rows record `null`. Only the failed row throws, with its `exec` error.
 test.each([
   ["a successful turn", false],
   ["a failed turn", true],
