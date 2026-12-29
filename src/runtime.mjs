@@ -159,8 +159,10 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * `workerNoShell`: deny the built-in process-launch tools of every worker turn through the worker
  * CLI's own flag or config (ADR 0243, ADR 0247). Only a worker turn receives the option, so a
  * reviewer turn keeps its own guard. The CLI must enforce the denial, which the parser checks.
+ * OpenCode leaves routes open (issues #2789 and #2790).
  * `workerNoBrowser`: deny the built-in browser tools of every worker turn through the worker CLI's
- * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option.
+ * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option. OpenCode
+ * leaves a route open (issue #2789).
  * `isolateRoles`: the normalized roles that receive the isolation flags of ADR 0392 on each turn.
  * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.

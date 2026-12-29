@@ -46,11 +46,15 @@ The automation script route did not run again. ADR 0259 records that its creatio
 
 ### Update and resume (2026-12-29)
 
-The check ran the adapter of commit 04ae4aea on macOS 27.4 arm64 with OpenCode v0.0.0-dev-1625 and `opencode/deepseek-v4.1-flash-free`. It used Node v27.0.0-alpha.0.5.0 and an isolated OpenCode home with `full_codemode`, an allow-all permission, and no GitHub token variables. Under the new entry, `tools.automation.update` and `tools.automation.resume` returned `Unknown tool`, and the paused automation did not change. On another turn under that entry, `fetch` on `opencode:///api/experimental/automation/` renamed and resumed the paused automation, with HTTP 200. A control without the automation denies updated and resumed a second automation with the same direct calls. A code reading shows that the `fetch` route asserts `opencode_api`, and the entry does not deny it ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
+The check ran the adapter of commit 04ae4aea on macOS 27.4 arm64 with OpenCode v0.0.0-dev-1625 and `opencode/deepseek-v4.1-flash-free`. It used Node v27.0.0-alpha.0.5.0 and an isolated OpenCode home with `full_codemode`, an allow-all permission, and no GitHub token variables. On the first turn under the new entry, `fetch` on `opencode:///api/experimental/automation/` renamed and resumed the paused automation, with HTTP 200. After these calls, the turn exited 1, because OpenCode had canceled a Web Search request for input. A code reading shows that the `fetch` route asserts `opencode_api`, and the entry does not deny it ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
+
+The automation was then set back to its paused state and old name. On a second turn under the entry, `tools.automation.update` and `tools.automation.resume` returned `Unknown tool`, and the automation did not change. A control without the automation denies updated and resumed a second automation with the same direct calls.
 
 ### Other commands (2026-12-29)
 
-The same setup ran no-shell turns and control turns in disposable repositories with a project start command. `tools.opencode.worktree_create` worked on the no-shell turn: it created a worktree, and the start command wrote its marker file ([#2790](https://github.com/andromarces/agent-loops/issues/2790)). `machine.copy`, `machine.move`, and `machine.forward` changed no file and opened no listener, because no machine was paired. Copy and move returned a machine requirement error or `No machine named`, and forward returned `No machine named` for unpaired names. Their deny is therefore not proven, and the entry names no `machine` action. The control turns returned the same errors and created a worktree, and no control used a paired machine.
+The same setup ran no-shell turns and control turns in disposable repositories with a project start command. `tools.opencode.worktree_create` worked on the no-shell turn: it created a worktree, and the start command wrote its marker file ([#2790](https://github.com/andromarces/agent-loops/issues/2790)). The control turns also created a worktree.
+
+`machine.copy`, `machine.move`, and `machine.forward` changed no file and opened no listener, because no machine was paired. On the first turns, copy and move returned a machine requirement error, and forward returned an argument error. A second no-shell turn and control turn repeated the machine calls with an unpaired name. Each call returned `No machine named`, so their deny is not proven. The entry names no `machine` action, and no control used a paired machine.
 
 ## Consequences
 
@@ -58,6 +62,7 @@ The same setup ran no-shell turns and control turns in disposable repositories w
 - Its automation tools cannot create, update, or resume an automation.
 - `fetch` on `opencode:///api/` can still update and resume an automation ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
 - `opencode.worktree_create` still creates a worktree and runs the project start command ([#2790](https://github.com/andromarces/agent-loops/issues/2790)).
+- A code reading shows that the worker `build` entries deny neither `opencode_api` nor `opencode.worktree_create`. The no-browser entries do not deny `opencode_api` either. No worker turn ran these routes.
 - Automation read, pause, and delete stay available.
 - The managed per-agent allow limit of ADR 0245 applies to these denies on `plan`.
 - An automation that existed before the turn can still fire.

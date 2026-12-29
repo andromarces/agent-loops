@@ -411,8 +411,8 @@ export async function runClaude(state, prompt, options = {}) {
     args.push("--effort", state.effort);
   }
 
-  // `--verbose` makes the `json` output an array of events, so it carries the `init` event that
-  // names the main-loop model.
+  // `--verbose` makes the `json` output an array of events, so it carries the `init` event and
+  // its model.
   args.push("--output-format", "json", "--verbose");
 
   if (preassignedId) {
@@ -579,16 +579,17 @@ function reportedModels(resultEvent) {
 }
 
 /**
- * True for a `system` `init` event. It names the main-loop model, and a helper or subagent model
- * beside it in `modelUsage` does not replace it. An `init` event without a model reports
- * `undefined`, which is malformed evidence and is unresolved.
+ * True for a `system` `init` event. Its model is taken as the main-loop model, and a helper or
+ * subagent model beside it in `modelUsage` does not replace it (known limit: issue #2784). An
+ * `init` event without a model reports `undefined`, which is malformed evidence and is unresolved.
  */
 const isInitEvent = (event) =>
   isJsonObject(event) && event.type === "system" && event.subtype === "init";
 
 /**
- * The model values and source that one Claude output names. An `init` event names the main-loop
- * model, and a helper or subagent model beside it in a multi-key `modelUsage` does not change that.
+ * The model values and source that one Claude output names. The `init` model is taken as the
+ * main-loop model, and a helper or subagent model beside it in a multi-key `modelUsage` does not
+ * change that. A multi-key `modelUsage` can also omit the `init` model, which the record then keeps (issue #2784).
  * When `modelUsage` names exactly one valid model that differs from the single `init` model, that
  * model answered, so it is recorded. An output with no `init` event reads `modelUsage`. The source
  * names the evidence for a resolved model.

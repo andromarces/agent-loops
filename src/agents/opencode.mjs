@@ -213,8 +213,9 @@ const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent
 // `subagent`, `opencode_session_create`, `opencode_session_prompt`, `automation_create`,
 // `automation_update`, and `automation_resume` (ADR 0245, ADR 0259).
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
-// Delegated turns and automations can run outside this entry, so those denies keep the shell out of
-// reach (ADR 0250, ADR 0259).
+// Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
+// 0250, ADR 0259). `opencode.worktree_create` and `fetch` on `opencode:///api/` stay open (issues
+// #2789 and #2790).
 // ADR 0245 records the later rule assembly, and a managed allow for the same agent can restore a
 // denied action.
 //

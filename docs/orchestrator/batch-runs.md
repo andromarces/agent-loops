@@ -33,7 +33,7 @@ Other `batch start` flags, with value forms:
 - `--orchestrator-model <model>` and `--orchestrator-effort <level>` set the orchestrator.
 - `--reviewer-sandbox <read-only|workspace-write>` sets the Codex reviewer sandbox.
 - `--reviewer-workspace-write` takes no value and is the workspace-write shorthand.
-- `--worker-no-shell` and `--worker-no-browser` take no value and turn off worker access.
+- `--worker-no-shell` and `--worker-no-browser` take no value and limit worker access.
 - `--no-copy-local-files` takes no value and turns off the local file copy.
 - `--fallback-worker-model <model>` sets the worker timeout fallback model for codex, opencode, copilot, or muse workers.
 - `--fallback-reviewer <cli>`, `--fallback-reviewer-model <model>`, and `--fallback-reviewer-effort <level>` set the reviewer fallback.
