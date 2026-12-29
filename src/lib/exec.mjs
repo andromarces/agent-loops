@@ -93,17 +93,21 @@ function withPnpmDepsCheckWarn(env) {
 // a slow consumer. A descendant that inherited a pipe and outlived the child keeps the pipe open.
 // The exit event of the child is then the last event that execa sees.
 const STDIO_DRAIN_GRACE_MS = 3000;
-// Bound on the wait for a child to exit after the timeout or the cancel killed it. It exceeds the
-// force-kill delays of `exec` (5 s) and `execBounded` (1 s). A child that no kill ends, for example
-// one stuck in a kernel I/O request, never emits `exit`.
+// Wait for a child to exit, from the first timeout or cancel. A late turn end step extends it
+// (ADR 0423). It exceeds the force-kill delays of `exec` (5 s) and `execBounded` (1 s). A child that
+// no kill ends, for example one stuck in a kernel I/O request, never emits `exit`.
 export const KILL_GRACE_MS = 10_000;
+
+// The time that a child has to exit, after the force kill that follows a turn end step, before the
+// give-up (ADR 0423).
+const FORCE_KILL_MARGIN_MS = 1000;
 
 // The force-kill delay of a `windowsTurnEnd` child after its abort, which follows the turn end step.
 const WINDOWS_FORCE_KILL_MS = 2000;
 
-// The longest wait for a turn end step. A step gives up at `TURN_END_DEADLINE_MS`, but a loaded host
-// can run past it. This wait therefore ends only a step that does not settle.
-const STEP_BACKSTOP_MS = 2 * TURN_END_DEADLINE_MS;
+// The longest wait for a turn end step. A step has the deadline `TURN_END_DEADLINE_MS`, but a loaded
+// host can run past it. This wait therefore ends only a step that does not settle.
+const STEP_BACKSTOP_MS = TURN_END_DEADLINE_MS + 5000;
 
 // The longest delay that a Node timer accepts. A turnEnd child validates its timeout the same way,
 // because execa does not see that value on its own timeout option.
@@ -139,15 +143,15 @@ function drainGraceOf(value) {
  * on its own.
  * - `drainGraceMs` bounds an idle pipe that another process holds open after the child exits.
  *   The call then signals the process group it owns (POSIX) and ends that pipe.
- * - `KILL_GRACE_MS` bounds a child that no exit follows after `timeoutMs` or `signal`. The call
- *   settles as timed out or canceled with empty output, and the parent ends its pipe ends.
+ * - `KILL_GRACE_MS` bounds a child that no exit follows, from the first trigger of `timeoutMs` and
+ *   `signal`. The call settles as timed out or canceled with empty output, and the parent ends its pipe ends.
  *   A child that exited keeps its output. When a pipe is still open at that time, and no open pipe
  *   is paused or holds unread bytes, the open pipes end as above, and the result is marked timed
  *   out or canceled. Otherwise the check repeats after another `KILL_GRACE_MS`. A pipe behind an
  *   execa transform is not checked.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
- * of an exited child (ADR 0017). For a live child with a Windows turn end step, `KILL_GRACE_MS`
- * counts from the kill that follows the step of `turnEnd` (ADR 0423).
+ * of an exited child (ADR 0017). For a live child with a Windows turn end step, the bound lasts at
+ * least `forceKillMs` and `FORCE_KILL_MARGIN_MS` past the kill after the step (ADR 0423).
  */
 function settleWithin(
   subprocess,
@@ -158,6 +162,7 @@ function settleWithin(
     killGraceMs = KILL_GRACE_MS,
     drainGraceMs = STDIO_DRAIN_GRACE_MS,
     turnEnd = null,
+    forceKillMs = 0,
   },
 ) {
   const child = subprocess.nodeChildProcess ?? subprocess;
@@ -195,13 +200,14 @@ function settleWithin(
   };
   const giveUp = (reason) => {
     if (exited) return giveUpExited(reason);
-    // The kill of a live child follows its turn end step, so the wait restarts at that kill.
+    // The kill of a live child follows its turn end step. A late step also leaves no time for the
+    // force kill, so the give-up waits for it.
     if (turnEnd?.step) {
       if (turnEnd.killedAt === undefined) return void turnEnd.step.then(() => giveUp(reason));
-      const left = turnEnd.killedAt + killGraceMs - performance.now();
+      const left = turnEnd.killedAt + forceKillMs + FORCE_KILL_MARGIN_MS - performance.now();
       if (left > 0) return void after(left, () => giveUp(reason));
     }
-    logWarn(`${label}: the child did not exit ${killGraceMs}ms after ${reason}; not waiting`);
+    logWarn(`${label}: the child did not exit after ${reason}; not waiting`);
     endPipes();
     for (const stream of pipes) stream.destroy();
     child.unref?.();
@@ -243,12 +249,19 @@ function settleWithin(
     exited = true;
     armDrain();
   };
-  const onAbort = () => after(killGraceMs, () => giveUp("the cancel"));
+  // The first trigger owns the one give-up timer. A later trigger neither adds nor moves it.
+  let triggered = false;
+  const armGiveUp = (reason) => {
+    if (triggered) return;
+    triggered = true;
+    after(killGraceMs, () => giveUp(reason));
+  };
+  const onAbort = () => armGiveUp("the cancel");
 
   for (const stream of pipes) stream.on("data", onRead);
   if (child.exitCode != null || child.signalCode != null) onExit();
   else child.once?.("exit", onExit);
-  if (timeoutMs > 0) after(timeoutMs + killGraceMs, () => giveUp("the timeout"));
+  if (timeoutMs > 0) after(timeoutMs, () => armGiveUp("the timeout"));
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -586,6 +599,8 @@ export async function exec(command, args = [], options = {}) {
     label,
     drainGraceMs: drainGrace,
     turnEnd: windows,
+    // Execa takes `true` as its 5 s default, and `false` sends no force kill.
+    forceKillMs: killDelay === true ? 5000 : Number(killDelay ?? 0),
   });
 
   // The trigger is disarmed at the child's own end. A spawn hook that outlives the deadline never
@@ -743,10 +758,10 @@ export function execBounded(
     ownsWindowsEnd && !killBound && (timeoutMs > 0 || signal) ? new AbortController() : null;
   if (controller && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
   if (controller && signal) validateTurnEndSignal(signal);
-  if (timeoutMs > 0) {
-    if (!controller) options.timeout = timeoutMs;
-    options.forceKillAfterDelay = 1000;
-  }
+  if (timeoutMs > 0 && !controller) options.timeout = timeoutMs;
+  // A cancel alone takes the delay of the timed path beside a step, not the 5 s default of execa,
+  // so a step within its deadline keeps the give-up time (ADR 0423).
+  if (timeoutMs > 0 || controller) options.forceKillAfterDelay = 1000;
   if (controller) {
     options.cancelSignal = controller.signal;
   } else if (signal) {
@@ -779,6 +794,8 @@ export function execBounded(
     killGraceMs,
     drainGraceMs: drainGrace,
     turnEnd: windows,
+    // A `killBound` caller sends SIGKILL itself, so no force kill follows.
+    forceKillMs: controller ? options.forceKillAfterDelay : 0,
   });
   if (windows) {
     let first;

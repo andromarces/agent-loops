@@ -1,6 +1,7 @@
 import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
+import { Socket } from "node:net";
 import { PassThrough, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -336,32 +337,46 @@ test("runs the bounded kill at once when the forced signal aborts during the ste
   await outcome;
 });
 
-// A call that is canceled or times out at 5 s, on a child that survives each kill. The abort of
-// `cancelSignal` arms the force kill after the delay that the call hands to execa.
-function survivor(shape, step) {
+// A call that is canceled or that times out, on a child that survives each kill. The abort of
+// `cancelSignal` arms the force kill after the delay that the call hands to execa. The shape
+// "bounded without a timeout" has a cancel alone.
+function survivor(shape, step, { timeout = 5, stdout, forceKillAfterDelay: given } = {}) {
   vi.useFakeTimers();
   const events = [];
   const doubles = child();
+  if (stdout) {
+    doubles.node.stdout = stdout;
+    // As execa, the call of a child with no live process settles when its pipe ends.
+    stdout.once("end", () => doubles.finish({ exitCode: 1 }));
+    onTestFinished(() => void stdout.destroy());
+  }
   endWindowsTurn.mockImplementationOnce(() => step(events));
   const controller = new AbortController();
+  const { signal } = controller;
   const call =
     shape === "turn"
-      ? turn({ signal: controller.signal, timeout: 5 })
-      : bounded({ signal: controller.signal, timeoutMs: 5000 });
-  const outcome = call.then((result) => {
+      ? turn({ signal, timeout, forceKillAfterDelay: given })
+      : bounded({ signal, timeoutMs: shape === "bounded" ? timeout * 1000 : 0 });
+  const run = { ...doubles, events };
+  run.outcome = call.then((result) => {
     events.push("settled");
+    run.settledAt = performance.now();
     return result;
   });
   const { cancelSignal, forceKillAfterDelay } = doubles.state.options;
   cancelSignal.addEventListener("abort", () => {
     events.push("kill");
-    setTimeout(() => events.push("force kill"), forceKillAfterDelay);
+    // As execa: an absent delay and `true` are its 5 s default, and `false` sends no force kill.
+    if (forceKillAfterDelay === false) return;
+    const delayMs = forceKillAfterDelay === true ? 5000 : (forceKillAfterDelay ?? 5000);
+    setTimeout(() => events.push("force kill"), delayMs);
   });
-  const trigger = async (kind) => {
+  // Resolves at the time of the trigger.
+  run.trigger = async (kind) => {
     if (kind === "cancel") controller.abort();
-    else await vi.advanceTimersByTimeAsync(5000);
+    else await vi.advanceTimersByTimeAsync(timeout * 1000);
   };
-  return { ...doubles, events, outcome, trigger };
+  return run;
 }
 
 const stepOf = (ms) => async (events) => {
@@ -377,7 +392,7 @@ const FLAGS = {
 // step that overran its deadline, or the whole give-up wait (ADR 0423).
 test.each(
   ["turn", "bounded"].flatMap((shape) =>
-    ["timeout", "cancel"].flatMap((kind) => [9000, 12_000].map((ms) => [shape, kind, ms])),
+    ["timeout", "cancel"].flatMap((kind) => [9000, 11_000].map((ms) => [shape, kind, ms])),
   ),
 )("force-kills a %s before it settles, after a %s and a step of %i ms", async (shape, kind, ms) => {
   const call = survivor(shape, stepOf(ms));
@@ -389,35 +404,129 @@ test.each(
 });
 
 // Requirement: a step that never settles, rejects, or throws still leads to the present kill, the
-// force kill, and a settle within twice the step deadline plus the give-up wait (ADR 0423).
+// force kill, and a settle at the bound of ADR 0423.
 test.each(
-  ["turn", "bounded"].flatMap((shape) => [
-    [shape, "never settles", () => new Promise(() => {})],
-    [shape, "rejects", async () => Promise.reject(new Error("broken step"))],
+  [
+    ["turn", 15_000],
+    ["bounded", 14_000],
+  ].flatMap(([shape, stuckMs]) => [
+    [shape, "never settles", () => new Promise(() => {}), stuckMs],
+    [shape, "rejects", async () => Promise.reject(new Error("broken step")), 10_000],
     [
       shape,
       "throws",
       () => {
         throw new Error("broken step");
       },
+      10_000,
     ],
   ]),
-)("settles a %s within the bound when its step %s", async (shape, _name, step) => {
+)("settles a %s within the bound when its step %s", async (shape, _name, step, boundMs) => {
   const call = survivor(shape, step);
+  const at = performance.now();
   await call.trigger("cancel");
-  await vi.advanceTimersByTimeAsync(2 * TURN_END_DEADLINE_MS + KILL_GRACE_MS);
+  await vi.advanceTimersByTimeAsync(boundMs);
+  expect(call.settledAt - at).toBe(boundMs);
   expect(call.events).toEqual(["kill", "force kill", "settled"]);
   expect(await call.outcome).toMatchObject(FLAGS.cancel);
   expect(vi.getTimerCount()).toBe(0);
 });
 
+// Requirement: the first trigger owns the one give-up, and a step within its deadline keeps the
+// give-up time of a call with no step, also with a later trigger (ADR 0423).
+test.each(
+  ["turn", "bounded"].flatMap((shape) => [
+    [shape, "cancel", "timeout"],
+    [shape, "timeout", "cancel"],
+  ]),
+)("gives up a %s ten seconds after its %s, with a later %s", async (shape, first, later) => {
+  const call = survivor(shape, stepOf(7000));
+  await call.trigger(first);
+  const at = performance.now();
+  await vi.advanceTimersByTimeAsync(1000);
+  await call.trigger(later);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(call.settledAt - at).toBe(KILL_GRACE_MS);
+  expect(call.events).toEqual(["step ended", "kill", "force kill", "settled"]);
+  expect(await call.outcome).toMatchObject(FLAGS[first]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+// Requirement: a child that exits with a held pipe is cut at the one give-up of the first trigger,
+// also after a late step, and a later trigger does not cut it earlier (ADR 0423).
+test.each(
+  [
+    ["turn", 7000, 10_000],
+    ["turn", 10_000, 13_000],
+    ["bounded", 7000, 10_000],
+    ["bounded", 10_000, 12_000],
+  ].flatMap((row) => [
+    [...row, "cancel", "timeout"],
+    [...row, "timeout", "cancel"],
+  ]),
+)(
+  "cuts the held pipe of a %s with a step of %i ms at %i ms after a %s and a %s",
+  async (shape, stepMs, giveUpMs, first, later) => {
+    const call = survivor(shape, stepOf(stepMs), { timeout: 1, stdout: new Socket() });
+    await call.trigger(first);
+    const at = performance.now();
+    if (later === "cancel") await vi.advanceTimersByTimeAsync(1000);
+    await call.trigger(later);
+    await vi.advanceTimersByTimeAsync(at + 10_500 - performance.now());
+    Object.assign(call.node, { exitCode: 1 });
+    call.node.emit("exit", 1, null);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(call.settledAt - at).toBe(giveUpMs);
+    expect(await call.outcome).toMatchObject(FLAGS[first]);
+  },
+);
+
+// Requirement: the give-up of a late step leaves the force kill of the call its delay and one
+// second, so a cancel alone takes the delay of the timed path (ADR 0423).
+test.each([
+  ["bounded without a timeout", undefined, 7000, 10_000],
+  ["turn", true, 9000, 15_000],
+  ["turn", false, 9500, 10_500],
+])(
+  "gives up a %s with force-kill delay %s and a step of %i ms at %i ms",
+  async (shape, forceKillAfterDelay, stepMs, giveUpMs) => {
+    const call = survivor(shape, stepOf(stepMs), { forceKillAfterDelay });
+    const at = performance.now();
+    await call.trigger("cancel");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(call.settledAt - at).toBe(giveUpMs);
+    const forced = forceKillAfterDelay === false ? [] : ["force kill"];
+    expect(call.events).toEqual(["step ended", "kill", ...forced, "settled"]);
+    expect(await call.outcome).toMatchObject(FLAGS.cancel);
+  },
+);
+
+// Requirement: a `killBound` call sends SIGKILL itself, so its give-up adds no force-kill delay (ADR 0423).
+test("gives up a killBound call one second after its kill, after a late step", async () => {
+  vi.useFakeTimers();
+  const { kill } = child();
+  endWindowsTurn.mockImplementationOnce(
+    () => new Promise((resolve) => setTimeout(resolve, 10_000)),
+  );
+  const controller = new AbortController();
+  const call = bounded({ killBound: { signal: controller.signal } });
+  let settledAt;
+  void call.then(() => (settledAt = performance.now()));
+  const at = performance.now();
+  controller.abort();
+  call.killAfterStep("SIGKILL");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(kill.mock.calls).toEqual([["SIGKILL"]]);
+  expect(settledAt - at).toBe(11_000);
+});
+
 // Requirement: a child that ends while the step still runs leaves no timer after the call settles.
 test("arms no give-up timer after a bounded call settled during its step", async () => {
-  const call = survivor("bounded", stepOf(12_000));
+  const call = survivor("bounded", stepOf(11_000));
   await call.trigger("cancel");
-  await vi.advanceTimersByTimeAsync(11_000);
+  await vi.advanceTimersByTimeAsync(10_500);
   call.finish({ exitCode: 1 });
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(500);
   await call.outcome;
   // The force kill of the double stays armed. The double holds no execa controller to disarm it.
   expect(vi.getTimerCount()).toBe(1);

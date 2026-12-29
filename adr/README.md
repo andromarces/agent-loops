@@ -309,4 +309,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0415 — [Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) — accepted
 - 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted
 - 0417 — [Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) — accepted
-- 0423 — [Count the Windows give-up wait from the kill that follows the turn end step](0423-count-the-windows-give-up-wait-from-the-kill-after-the-turn-end-step.md) — accepted
+- 0423 — [Extend the Windows give-up wait for the force kill after a late turn end step](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) — accepted

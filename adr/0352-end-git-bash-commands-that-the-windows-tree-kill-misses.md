@@ -6,8 +6,8 @@ partially-superseded
 
 - Superseded by [ADR 0367](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md): decision 1, the limit of the step to agent turns. `--test-cmd` and `--setup-cmd` run it too.
 - Superseded by [ADR 0366: Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md): decision 13, the statement that `batch audit` does not handle Ctrl+Break.
-- Superseded by [ADR 0423](0423-count-the-windows-give-up-wait-from-the-kill-after-the-turn-end-step.md): decision 11, the count of `KILL_GRACE_MS` from the cancel and the fit of the force kill before that give-up.
-- In force: decision 1 for agent turns and for every other read, decisions 2 to 10, the rest of decision 11, decision 12, and the rest of decision 13.
+- Superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md): decision 11, the fit of the step and the force kill before the give-up at `KILL_GRACE_MS`.
+- In force: decision 1 for agent turns and for every other read, and decisions 2 to 10. Also the rest of decision 11, decision 12, and the rest of decision 13.
 
 Partially supersedes [ADR 0239](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md): decision 9, "Windows behavior is unchanged", for the timeout and the cancel of an agent turn.
 
@@ -187,6 +187,6 @@ Andro Marces
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - [ADR 0342: Leave the current directory out of Windows program lookup](0342-leave-the-current-directory-out-of-windows-program-lookup.md)
 - Partially superseded by [ADR 0366](0366-handle-ctrl-break-and-console-close-in-batch-commands.md) (the `batch audit` statement of decision 13)
-- Partially superseded by [ADR 0423](0423-count-the-windows-give-up-wait-from-the-kill-after-the-turn-end-step.md) (the give-up bound of decision 11)
+- Partially superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) (the give-up bound of decision 11)
 - Implementation: `endWindowsTurn` in `src/lib/windows-turn-end.mjs`, `exec` in `src/lib/exec.mjs`, `turnExecOptions` in `src/agents/shared.mjs`. Tests: `tests/lib/windows-turn-end.test.mjs` and `tests/lib/exec.windows-turn-end.test.mjs`
 - [ADR Index](README.md)
