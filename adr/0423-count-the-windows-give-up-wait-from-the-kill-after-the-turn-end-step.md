@@ -54,6 +54,7 @@ Andro Marces
 ## Links
 
 - [Issue #2807](https://github.com/andromarces/agent-loops/issues/2807)
+- [Pull request #2808](https://github.com/andromarces/agent-loops/pull/2808)
 - [ADR 0352: End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md)
 - [ADR 0367: End the Git Bash commands of a timed-out or canceled test or setup command on Windows](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md)
 - Implementation: `settleWithin` and `windowsEnd` in `src/lib/exec.mjs`. Tests: `tests/lib/exec.windows-turn-end.test.mjs`
