@@ -1,5 +1,5 @@
-// The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It launches
-// one headless child per item, prints progress on stderr, and returns one summary for stdout.
+// The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It can
+// launch one headless child per item, prints progress on stderr, and returns one summary for stdout.
 import { stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -298,7 +298,7 @@ async function pullRequestClosesIssue({ gh, repo, issue, pr, repository }) {
 
 /**
  * Reads the frozen head, branch, and fork flag of every pull request item before the manifest is
- * written. A read that fails freezes no head, so eligibility later reports it unverified.
+ * written. A read that fails freezes no head, so eligibility can later report it unverified.
  */
 async function freezePullRequestItems(items, { gh, repo }) {
   return mapInBatches(items, READ_BATCH_SIZE, async (item) => {
@@ -1539,8 +1539,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
-  // A hard kill can leave the agent CLI alive. The child then refuses the held session, the loop
-  // ends `failed`, and `releaseOwnClaim` decides the claim release. This check runs before the
+  // A hard kill can leave the agent CLI alive. This check returns a stop when a process holds a
+  // role session, or when the check cannot run. Otherwise it returns null. It runs before the
   // attempt (ADR 0370, ADR 0371).
   const heldSessionStop = async (roles) => {
     if (roles === undefined || roles === null) {
@@ -2539,8 +2539,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const recordedUndeclared = (prUndeclared, loop) =>
     prUndeclared === undefined ? (loop.prUndeclared ?? null) : prUndeclared;
 
-  // Writes the success checkpoint, runs the work-tree cleanup, and requests the claim release, which
-  // `releaseOwnClaim` decides. During a launch, the end of the launch requests it. Returns the
+  // Writes the success checkpoint and runs the work-tree cleanup, which can remove the claim. It
+  // then requests the release through `releaseOwnClaim`, unless the end of a launch owes that
+  // request. With `preserveStopped`, a stored stop skips the cleanup and the request. Returns the
   // cleanup result so the caller can report it. `mergedPr` is the pull request that a
   // reconciliation read as merged.
   const finishSuccess = async (
@@ -2628,8 +2629,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return cleanup;
   };
 
-  // Writes the failed checkpoint and requests the claim release, which `releaseOwnClaim` decides.
-  // During a launch, the end of the launch requests it. `pr` is left as stored unless `pr` names it.
+  // Writes the failed checkpoint. It then requests the claim release through `releaseOwnClaim`,
+  // unless the end of a launch owes that request. With `preserveStopped`, a stored stop skips the
+  // request. `pr` is left as stored unless `pr` names it.
   const finishFailure = async (
     issue,
     loop,

@@ -319,6 +319,8 @@ issue that the refresh skips. A remote race with a host that ignores the claims 
 possible, and the loop's worker meets any pull request that appeared; the batch does not
 guess what happened.
 
+Note, 2026-12-29 (issue #2796): the eligibility statements of this decision apply to the launch path only. A `batch resume` recovery, for example of an applied `resume` answer, skips `launchEligibility` in `src/batch/launch.mjs`. It can therefore start a child with no eligibility read.
+
 The skip report is part of the summary and the checkpoint. It is never a silent drop.
 
 ### 7. Atomic local claims, with no GitHub label
@@ -337,7 +339,7 @@ because work may still need to continue. Every release and every stale removal r
 the existing lock and liveness rules of
 [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md).
 
-Note, 2026-12-29 (issue #2796): the release statements in decisions 7 and 12 and in acceptance check 5 are incomplete. A release is a request to `releaseOwnClaim` in `src/batch/store.mjs`. That function keeps an unparseable claim, a claim of another batch, and a claim of another live process. So a claim can stay after its loop is terminal.
+Note, 2026-12-29 (issue #2796): the release statements in decisions 7, 12, and 13 and in acceptance check 5 are incomplete. A terminal release is a request to `releaseOwnClaim` in `src/batch/store.mjs`. That function keeps an unparseable claim, a claim of another batch, a claim of another live process, and a claim that changed after its read. A successful cleanup calls `removeClaimText` directly, after its own claim checks. That call keeps a changed claim. So a claim can stay after its loop is terminal.
 
 A claim whose pid and start stamp no longer name a live process is stale, but it is not
 taken over silently. `batch resume` of the owning batch re-checks the recorded owner and

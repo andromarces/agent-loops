@@ -606,9 +606,9 @@ export async function answerDecision({ runsRoot, batchId, decisionId, option }) 
       };
     });
     if (changed && (option === "abandon" || option === "skip")) {
-      // The guarded release keeps a claim of a live supervisor, and that supervisor releases it
+      // The guarded release keeps a claim of a live supervisor, and that supervisor can release it
       // at its next poll or at its end. If the answer lands after that, the next `batch resume`
-      // releases it. A dead process claim releases at once.
+      // can release it. This call can release a dead process claim at once.
       await releaseOwnClaim(runsRoot, manifest.repoKey, read.decision.issue, batchId);
     }
   } catch (err) {

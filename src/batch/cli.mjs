@@ -501,10 +501,10 @@ async function applyControlOffline({ runsRoot, manifest, item, request }) {
   });
 }
 
-// Releases only the kept claim of an already stopped loop. A live batch owns every transition, so a
-// live supervisor lease refuses. The path creates no control request, never recreates a removed
-// store, and re-reads the checkpoint and claim inside the gate. A store removed before the gate
-// maps the gate's missing-parent error to the unknown-batch usage error.
+// Can release only the kept claim of an already stopped loop. A live batch owns every transition,
+// so a live supervisor lease refuses. The path creates no control request, never recreates a
+// removed store, and re-reads the checkpoint and claim inside the gate. A store removed before the
+// gate maps the gate's missing-parent error to the unknown-batch usage error.
 async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
   const paths = batchPaths(runsRoot);
   await deps.beforeReleaseGate?.();

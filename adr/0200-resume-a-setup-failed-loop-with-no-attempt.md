@@ -106,7 +106,7 @@ the same kept work tree is enough.
    the loop stays `failed` with reason `setup-failed` and releases the claim that the retry took.
    It starts no child and keeps its work tree, branch, transcript path, and log.
 
-   Note, 2026-12-29 (issue #2796): each claim release in decisions 4 and 6 and in the consequences is a request. `releaseOwnClaim` in `src/batch/store.mjs` can keep the claim, as the [note in ADR 0106](0106-foreground-batch-scheduling.md) states.
+   Note, 2026-12-29 (issue #2796): each claim release in Context, in decisions 2, 4, and 6, and in the consequences is a request. `releaseOwnClaim` in `src/batch/store.mjs` can keep the claim, as the [note in ADR 0106](0106-foreground-batch-scheduling.md) states.
 
 7. **Accept the loop's own kept work tree and a confirmed absent branch.** A pull request item
    accepts the branch checkout of this loop's own recorded canonical work-tree path. A checkout of

@@ -313,8 +313,9 @@ export async function removeControlRequest({ paths, batchId, item }) {
 }
 
 /**
- * Records the stopped end state of one loop and, when asked, releases its claim. The work tree,
- * branch, and pull request stay. Returns true when a loop checkpoint changed.
+ * Records the stopped end state of one loop and, when asked, requests the release of its claim. A
+ * claim file that stays makes the call throw before the write. The work tree, branch, and pull
+ * request stay. Returns true when a loop checkpoint changed.
  */
 export async function applyStopControl({
   runsRoot,
