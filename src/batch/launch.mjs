@@ -1,5 +1,5 @@
 // The loop launch of one batch (adr/0106-foreground-batch-scheduling.md decisions 4 to 7). Its launch
-// path checks eligibility, takes the claim, creates or verifies the work tree, and starts the child.
+// path can check eligibility, take the claim, create or verify the work tree, and start the child.
 // Every shared collection and every dependency is a parameter, so a launch holds no supervisor
 // closure. It reads no manifest and writes one loop checkpoint per step, as before.
 import { lstat } from "node:fs/promises";

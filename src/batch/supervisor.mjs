@@ -1539,9 +1539,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
-  // A hard kill can leave the agent CLI alive. A held session or failed check stops a resumed
-  // attempt as `needs-owner` before spawn, with no claim-release request. This check runs before
-  // the attempt (ADR 0370, ADR 0371).
+  // A hard kill can leave the agent CLI alive. A held session or failed check records
+  // `needs-owner` before spawn unless a stop or cancel takes precedence. The held-session outcome
+  // requests no claim release. This check runs before the attempt (ADR 0370, ADR 0371).
   const heldSessionStop = async (roles) => {
     if (roles === undefined || roles === null) {
       return {

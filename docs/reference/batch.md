@@ -226,7 +226,7 @@ Where no manual step passes a stop, the step says so, and `abandon` is recommend
 
 `agent-loop batch answer` binds one listed option to one decision. The answer file is created with no overwrite, so two answers to one decision have exactly one winner. An unknown batch, an unknown decision, another batch's decision, an answered decision, and an unlisted option exit 2 and write nothing.
 
-An answer of `resume` puts the loop back in the queue, and `batch resume` continues it with the remaining budget. An answer of `abandon` ends the loop as `failed` with reason `owner-abandoned` and requests the [release of its own claim](#claims-and-checkpoints). An abandon of a `main-work-tree-changed` loop ends it as `failed` with reason `aborted`, the reason its stop recorded. An answer of `skip` ends it as `skipped` with reason `owner-skipped` and requests that release too. A malformed decision or answer fails closed and is reported.
+An answer of `resume` puts the loop back in the queue, and `batch resume` continues it with the remaining budget. An answer of `abandon` ends the loop as `failed` with reason `owner-abandoned` and can request the [release of its own claim](#claims-and-checkpoints). An abandon of a `main-work-tree-changed` loop ends it as `failed` with reason `aborted`, the reason its stop recorded. An answer of `skip` ends it as `skipped` with reason `owner-skipped` and can request that release too. A malformed decision or answer fails closed and is reported.
 
 ## Stopping one loop or replacing its task
 
@@ -234,9 +234,9 @@ An answer of `resume` puts the loop back in the queue, and `batch resume` contin
 
 The claim option is `--keep-claim` by default, because the work tree, branch, and pull request remain. `--release-claim` requests the release of the local claim of that item. A running stop can return `requested`. The two flags cannot be combined. The loop checkpoint records `claimState: "kept"` or `claimState: "released"`, and `batch status` shows it.
 
-An initial stop with `--release-claim` leaves the checkpoint unchanged if a claim remains. A release-only stop also refuses if the claim changes before removal.
+An initial stop with `--release-claim` leaves the checkpoint unchanged if a claim remains. A release-only stop can also refuse if the claim changes before removal.
 
-A queued, waiting, or paused loop becomes `stopped` before it launches. A running loop's child receives a cooperative cancel alone. The cancel is SIGINT on POSIX, or a per-attempt cancel file that the headless runtime observes, with a bounded process-tree end. The loop records the stop after the child finalizes its transcript.
+A queued, waiting, or paused loop becomes `stopped` before it launches. A running loop's child receives a cooperative cancel. The cancel is SIGINT on POSIX, or a per-attempt cancel file that the headless runtime observes, with a bounded process-tree end. The supervisor records the stop after the child exits and uses whatever transcript evidence is available.
 
 `--release-claim` on a loop that already ended as `stopped` is a release-only command. It creates no control request, runs under the control gate, never recreates a removed store, and changes only `claimState` to `"released"`. It removes this batch's dead claim only if the file still holds the text the liveness check read, and it finishes an interrupted release that left the claim gone and `claimState: "kept"`. A claim of another batch counts as no claim of this batch: it stays untouched, live or dead, and the checkpoint records `claimState: "released"` if it is not recorded yet. It refuses with exit 2 and writes nothing while a live supervisor holds the batch, a malformed control request is present (the message names the read problem and the file path), this batch's claim has a live owner, or a claim is unparseable. Each refusal leaves the claim, checkpoint, and request file in place. A valid leftover control request of kind `stop` or `set-task` cannot change the stopped loop and is consumed after the release; it never changes the outcome, so a `stop` request with `keepClaim: true` does not stop the release and a `set-task` request does not change the task. A repeated release with no request, including when another batch now owns the claim, exits 0 and writes nothing; with a leftover valid request it removes only that file and exits 0. `--reason` on this path does not change the stored reason, and the JSON output reports the stored reason. Another ended status, or `stopped` without `--release-claim`, still refuses with exit 2.
 
@@ -297,7 +297,7 @@ The local claim of one repository and item is `<runs root>/batches/claims/<repo 
 
 Before it starts a child, the launch path acquires the claim or reuses the claim of this batch. A `batch resume` recovery can start a child with no new acquisition. An `interrupted` or `needs-owner` transition leaves any existing claim in place.
 
-The terminal release check covers failed and skipped checkpoints after admission. For a successful loop, that check requires recorded cleanup. `releaseOwnClaim` in `src/batch/store.mjs` decides each release request. That function keeps an unparseable claim, a claim of another batch, a claim of another live process, and a claim that changed after the read. Successful cleanup can separately request exact-text removal of a claim it read.
+The terminal release check covers failed and skipped checkpoints after admission. For a successful loop, that check requires recorded cleanup. `releaseOwnClaim` in `src/batch/store.mjs` decides each release request of that check. That function keeps an unparseable claim, a claim of another batch, a claim of another live process, and a claim that changed after the read. Successful cleanup can separately request exact-text removal of a claim it read.
 
 A stop leaves any existing claim in place by default. `--release-claim` requests its release under the [stop rules](#stopping-one-loop-or-replacing-its-task).
 
@@ -490,7 +490,7 @@ The batch never force-pushes, resets, merges, reopens, or deletes a branch to ma
 
 A loop that ends on headless exit 1 or 2 is `failed` with its reason. A task replaced after a proven abort continues instead (ADR 0381). A pending live `set-task` keeps its ordinary relaunch path for exits without a proven abort. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. A failed setup records its exit code, or its timeout or cancel.
 
-It records the redacted, bounded stderr tail as `report.error`. A failure stops neither another loop nor the queue. It requests the [claim release](#claims-and-checkpoints) and keeps the work tree, branch, transcript, and log. A recorded exit 1 with no abort action keeps its failure on resume and normal child finish. So does a recorded exit 2. A main work tree stop is an exception to both.
+It records the redacted, bounded stderr tail as `report.error`. A failure stops neither another loop nor the queue. It can request the [claim release](#claims-and-checkpoints) and keeps the work tree, branch, transcript, and log. A recorded exit 1 with no abort action keeps its failure on resume and normal child finish. So does a recorded exit 2. A main work tree stop is an exception to both.
 
 A `batch resume` retries a `setup-failed` loop that has no attempt. It acquires the claim again through the normal path. It accepts the kept work tree and a remote branch absence that a successful remote read confirms. It reruns the setup command there and launches the loop. [Interruption and resume](#interruption-and-resume) states the refusals of that retry.
 
