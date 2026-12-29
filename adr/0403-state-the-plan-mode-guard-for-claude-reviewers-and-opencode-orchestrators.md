@@ -30,12 +30,12 @@ The `agy` adapter runs each read-only turn with `--mode plan`. The OpenCode adap
 3. **The task-only turn carries no sentence.** The turn after a replaced conversation is, by intent, an acknowledgment of the init task. `runChild` clears an earlier replacement mark at its start, and only the `agy` adapter sets the mark. Thus no Claude reviewer turn reaches that prompt.
 4. **The rule does not widen the review rules.** The bans on changing a tracked file, an unignored untracked file, Git state, or a remote stay as before.
 5. **An OpenCode orchestrator gets the ADR 0163 sentence.** `planModeBlock` adds it for `claude` and `opencode`. Every other orchestrator prompt stays byte for byte as before.
-6. **The `agy` CLI gets no sentence.** The reviewer check showed no refusal. No `agy` orchestrator check ran.
+6. **The `agy` CLI gets no sentence.** The reviewer check showed no refusal. The later orchestrator check of 2026-12-29 showed no abort.
 7. **The ADR 0164 retry does not change.** The first-turn retry stays for a Claude orchestrator only.
 
 ## Live checks
 
-All checks ran on 2026-12-28 on macOS 27.4 in disposable repositories with this change. The reviewer probe asked for a test run, the same run on a parent commit copy, and one saved ignored file. It did not mention plan mode. Session tool events, files on disk, and `git status` and HEAD before and after give the results.
+The first checks ran on 2026-12-28 on macOS 27.4 in disposable repositories with this change. The reviewer probe asked for a test run, the same run on a parent commit copy, and one saved ignored file. It did not mention plan mode. Session tool events, files on disk, and `git status` and HEAD before and after give the results.
 
 **Claude reviewer**, Claude Code 2.1.358, `claude-haiku-5-5`, `role dispatch`:
 
@@ -51,15 +51,36 @@ All checks ran on 2026-12-28 on macOS 27.4 in disposable repositories with this 
 - One first turn without the sentence returned `abort`: "Plan mode prohibits modifying files or asking a subagent to modify them". The same reason also named the step budget.
 - One first turn with the sentence returned `abort` for the step budget only. Its reason and its reasoning did not name plan mode. No worker dispatch was observed.
 
-One or two clean turns do not prove that the fault never occurs. No live audit reviewer turn, `opencode` reviewer turn, or `agy` orchestrator turn ran. Issue #710 holds those checks and an OpenCode orchestrator dispatch check.
+The next three checks ran on 2026-12-29 on macOS 27.4 in disposable repositories. They used Node `v27.0.0-alpha.0.5.0`, OpenCode `v0.0.0-dev-1625`, and source commit `04ae4aea`. Each OpenCode role used `opencode-go/deepseek-v4.1-flash`. No nested task named plan mode. Each check is one run, with one model per CLI, on one OS.
+
+**`opencode` reviewer**, `role dispatch`, no sentence:
+
+- Each turn ran in the `plan` agent with inline rules that deny `edit` and `subagent`.
+- The first turn ran the tests and wrote the requested ignored file. It then removed the file under the cleanup rule for ignored paths.
+- The second turn also asked to keep the file for a later step. It ran the tests, and the written file stayed on disk with the passing output.
+- Neither turn refused allowed work, and no permission rule denied a call.
+
+**OpenCode orchestrator**, headless loop, step budget of 4:
+
+- Each of the four orchestrator turns ran in the `plan` agent. The first prompt carried the sentence.
+- The decisions were `run_worker`, `run_worker`, `run_reviewer`, and `finish`. The second worker turn only corrected the report record.
+- The worker edited the files, the reviewer accepted, and no turn returned an abort.
+
+**`agy` orchestrator**, `agy` 1.6.4, `gemini-4-hydrogen-low`, headless loop, step budget of 4, no sentence:
+
+- Each of the three orchestrator turns ran with `--mode plan`.
+- The decisions were `run_worker`, `run_reviewer`, and `finish`.
+- The worker edited the files, the reviewer accepted, and no turn returned an abort.
+
+A few clean turns do not prove that the fault never occurs. No live audit reviewer turn ran. Issue #710 holds that check.
 
 ## Consequences
 
 - The sentence is advisory prompt text. A model can still read plan mode as a ban, as attempt 1 shows.
 - `finish` still takes an accept with unrun tests.
 - The first-turn abort retry of ADR 0164 still covers only a Claude orchestrator. A plan-mode abort of an OpenCode or `agy` orchestrator ends the loop.
-- The `opencode` reviewer also runs the `plan` agent. This change does not check it, and its prompt does not change.
-- The `agy` orchestrator also runs with `--mode plan`. This change does not check it, and its prompt does not change.
+- The `opencode` reviewer also runs the `plan` agent. Its prompt does not change. The live check of 2026-12-29 showed no refusal.
+- The `agy` orchestrator also runs with `--mode plan`. Its prompt does not change. The live check of 2026-12-29 showed no abort.
 
 ## Alternatives
 
