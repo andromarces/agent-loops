@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { claudeIsolationArgs, runClaude } from "../../src/agents/claude.mjs";
 import { exec, ExecError } from "../../src/lib/exec.mjs";
 import { redactJsonReplacer } from "../../src/lib/redact.mjs";
@@ -25,6 +25,20 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const COMPACT_VARIABLES = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "AGENT_LOOP_CLAUDE_COMPACT_WINDOW"];
+let saved;
+
+beforeEach(() => {
+  saved = COMPACT_VARIABLES.map((name) => [name, process.env[name]]);
+  for (const name of COMPACT_VARIABLES) delete process.env[name];
+});
+
+afterEach(() => {
+  for (const [name, value] of saved) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
 
 /** Reads the id the adapter pre-assigned on its latest `exec` call. */
 function preassignedId() {

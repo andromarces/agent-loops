@@ -16,12 +16,13 @@ vi.mock("../../src/lib/log.mjs", () => ({
 }));
 
 const NAME = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const MARKER = "AGENT_LOOP_CLAUDE_COMPACT_WINDOW";
 const SESSION = "11111111-2222-4333-8444-555555555555";
 let saved;
 
 beforeEach(() => {
-  saved = process.env[NAME];
-  delete process.env[NAME];
+  saved = [NAME, MARKER].map((name) => [name, process.env[name]]);
+  for (const [name] of saved) delete process.env[name];
   vi.mocked(exec).mockReset();
   vi.mocked(exec).mockResolvedValue({
     stdout: JSON.stringify([{ type: "result", session_id: SESSION, result: "ok" }]),
@@ -30,8 +31,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (saved === undefined) delete process.env[NAME];
-  else process.env[NAME] = saved;
+  for (const [name, value] of saved) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 });
 
 /** The child environment that one turn passes. */
@@ -104,8 +107,6 @@ test("claude passes no window when the run has no limit", async () => {
   expect(await childEnv({})).toBeUndefined();
   expect(await childEnv({ env: { [NAME]: "400000" } })).toEqual({ [NAME]: "400000" });
 });
-
-const MARKER = "AGENT_LOOP_CLAUDE_COMPACT_WINDOW";
 
 /** Makes the environment that a turn gave its child the process environment of the next run. */
 async function inherit(options) {
