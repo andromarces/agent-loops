@@ -242,8 +242,8 @@ export function createLoopLauncher({
         closures = await refreshOpenPr();
       } catch (err) {
         if (preserveFailed) return null;
-        // An interrupt during a queued setup retry keeps its stored setup-failed reason.
-        if (isSetupRetry(loop) && isStopped()) return null;
+        // An interrupt cancels the reads, so a failure proves nothing and the record stays.
+        if (isStopped()) return null;
         await changeLoop(
           issue,
           {
@@ -295,10 +295,8 @@ export function createLoopLauncher({
       // manifest write. A live foreign claim, a closed issue, and a blocked
       // issue all keep that result (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
       if (preserveFailed) return null;
-      // An interrupt during a queued setup retry keeps its stored setup-failed reason.
-      if (isSetupRetry(loop) && isStopped() && eligibility.reason === "eligibility-unverified") {
-        return null;
-      }
+      // An interrupt cancels the reads, so an unverified result proves nothing.
+      if (isStopped() && eligibility.reason === "eligibility-unverified") return null;
       if (eligibility.reason === "blocked") {
         waiting.add(issue);
         const changed = await changeLoop(
