@@ -579,7 +579,7 @@ function reportedModels(resultEvent) {
 }
 
 /**
- * True for a `system` `init` event. Its model is taken as the main-loop model, and a helper or
+ * True for a `system` `init` event. Its model is taken as the main-loop model. A helper or
  * subagent model beside it in `modelUsage` does not replace it (known limit: issue #2784). An
  * `init` event without a model reports `undefined`, which is malformed evidence and is unresolved.
  */

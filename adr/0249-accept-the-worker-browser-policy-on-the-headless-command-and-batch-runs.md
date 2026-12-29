@@ -30,7 +30,7 @@ The refusal of a worker CLI whose browser denial the runtime cannot prove lived 
 
 ## Consequences
 
-- An operator can run a read-only worker with the browser tools denied on a headless run and on a batch item, not only on an interactive dispatch. [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md) lists an OpenCode route left open ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
+- An operator can run a read-only worker with the browser tools denied on a headless run and on a batch item. This is not limited to an interactive dispatch. [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md) lists an OpenCode route left open ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
 - A batch of mixed items applies the policy only to the items that run a worker turn, so a review-only item of the same batch keeps its accepted launch.
 - A batch state written before this change holds no field, reads as off, and keeps that value on resume until a new batch start names the flag.
 - The refusal follows `noBrowserAgents`, so a worker CLI that gains a verified browser denial is accepted by the headless command and `batch start` with no parser change.

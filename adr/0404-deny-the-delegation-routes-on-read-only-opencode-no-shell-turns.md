@@ -52,7 +52,7 @@ The automation was then set back to its paused state and old name. On a second t
 
 ### Other commands (2026-12-29)
 
-The same setup ran no-shell turns and control turns in disposable repositories with a project start command. `tools.opencode.worktree_create` worked on the no-shell turn: it created a worktree, and the start command wrote its marker file ([#2790](https://github.com/andromarces/agent-loops/issues/2790)). The control turns also created a worktree.
+The same setup ran no-shell turns and control turns in disposable repositories with a project start command. `tools.opencode.worktree_create` worked on the first no-shell turn: it created a worktree, and the start command wrote its marker file ([#2790](https://github.com/andromarces/agent-loops/issues/2790)). The first control turn also created a worktree.
 
 `machine.copy`, `machine.move`, and `machine.forward` changed no file and opened no listener, because no machine was paired. On the first turns, copy and move returned a machine requirement error, and forward returned an argument error. A second no-shell turn and control turn repeated the machine calls with an unpaired name. Each call returned `No machine named`, so their deny is not proven. The entry names no `machine` action, and no control used a paired machine.
 

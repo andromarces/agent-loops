@@ -57,7 +57,7 @@ The next three checks ran on 2026-12-29 on macOS 27.4 in disposable repositories
 
 - Each turn ran in the `plan` agent with inline rules that deny `edit` and `subagent`.
 - The first turn ran the tests and wrote the requested ignored file. It then removed the file under the cleanup rule for ignored paths.
-- The second turn also asked to keep the file for a later step. It ran the tests, and the written file stayed on disk with the passing output.
+- The task of the second turn also asked to keep the file for a later step. It ran the tests, and the written file stayed on disk with the passing output.
 - Neither turn refused allowed work, and no permission rule denied a call.
 
 **OpenCode orchestrator**, headless loop, step budget of 4:
