@@ -4,13 +4,22 @@
 
 partially-superseded
 
-The superseded part is decision 3, which declines the optional first-turn abort retry
-([ADR 0164](0164-retry-a-first-turn-plan-mode-orchestrator-abort.md)). Every other decision,
-consequence, and alternative stays in force.
+The superseded parts are:
+
+- Decision 2, which states the rule for Claude only
+  ([ADR 0403](0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md)).
+- The consequence that the prompt of every other orchestrator kind is unchanged
+  ([ADR 0403](0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md)).
+- Decision 3, which declines the optional first-turn abort retry
+  ([ADR 0164](0164-retry-a-first-turn-plan-mode-orchestrator-abort.md)).
+
+These parts stay in force: decision 1, the other two consequences, and every alternative.
 
 ## Superseded by
 
-[adr/0164-retry-a-first-turn-plan-mode-orchestrator-abort.md](0164-retry-a-first-turn-plan-mode-orchestrator-abort.md) partially supersedes this ADR. The replaced part is decision 3, which states that the optional first-turn abort retry is not taken. The prompt rule of decision 1 and the Claude-only scope of decision 2 stay in force, and every other decision, consequence, and alternative stays in force.
+[adr/0164-retry-a-first-turn-plan-mode-orchestrator-abort.md](0164-retry-a-first-turn-plan-mode-orchestrator-abort.md) partially supersedes this ADR. The replaced part is decision 3, which states that the optional first-turn abort retry is not taken.
+
+[adr/0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md](0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md) partially supersedes this ADR. The replaced parts are decision 2 and the consequence that the prompt of every other orchestrator kind is unchanged. An OpenCode orchestrator prompt also states the rule.
 
 ## Date
 

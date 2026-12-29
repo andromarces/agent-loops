@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isContextLimit } from "./context-limit.mjs";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
 import {
@@ -18,6 +19,7 @@ import {
   reviewerSandboxError,
 } from "./args.mjs";
 import { sha256 } from "./hash.mjs";
+import { mainWorkTreeStopEvent } from "./refusal.mjs";
 import { normalizeStoredIsolateRoles } from "./isolate-roles.mjs";
 import { validateStartupFileGuard } from "./startup-file-guard.mjs";
 import { readSessionRecord } from "./session-record.mjs";
@@ -167,6 +169,45 @@ export function latestChildReportFromTranscript(transcript) {
     return ordered.sort((left, right) => left.order - right.order).at(-1).report;
   }
   return candidates[0].report;
+}
+
+/**
+ * The worker turn of a main work tree stop that no orchestrator action followed, or null
+ * (ADR 0405). The answer also holds the pull request records of that turn.
+ * @param {{ events?: object[] }} transcript
+ */
+export function stoppedTurnFromTranscript(transcript) {
+  const event = mainWorkTreeStopEvent(transcript, "action");
+  if (event === null) return null;
+  const after = transcript.events.slice(transcript.events.indexOf(event) + 1);
+  // A restored record names the pull request of an earlier turn.
+  const recorded = (type) =>
+    after.find((entry) => entry?.type === type && entry.restored !== true)?.pr ?? null;
+  return {
+    result: event.result,
+    taskIssueChanged: event.taskIssueChanged ?? null,
+    declaredPr: recorded("pr-declared"),
+    undeclaredPr: recorded("pr-undeclared"),
+  };
+}
+
+/**
+ * The events that carry an undelivered stopped result into another transcript. They end at the
+ * boundary of the earlier run, so the stop reads as answered and the result as due (ADR 0405).
+ * @param {{ events?: object[] }} transcript
+ * @returns {object[]}
+ */
+export function stoppedTurnEvents(transcript) {
+  const event = mainWorkTreeStopEvent(transcript, "action");
+  if (event === null) return [];
+  const after = transcript.events.slice(transcript.events.indexOf(event) + 1);
+  const events = [
+    event,
+    ...after.filter((entry) => ["pr-declared", "pr-undeclared"].includes(entry?.type)),
+  ];
+  const carried = [];
+  carryEarlierEvents(carried, { ...transcript, events });
+  return carried;
 }
 
 /**
@@ -439,6 +480,24 @@ export function earlierSessionPromptBytes(transcript, path) {
 }
 
 /**
+ * The context limit that the earlier run recorded in its transcript options (ADR 0414). The result
+ * is null for a transcript from before the flag, which takes the default.
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {{ tokens: number | "off", named: boolean } | null}
+ */
+export function earlierContextLimit(transcript, path) {
+  const held = transcript.options?.contextLimit;
+  if (held === undefined) return null;
+  if (!isContextLimit(held)) {
+    throw new Error(
+      `--continue-from ${path} has an invalid contextLimit option: ${JSON.stringify(held)}.`,
+    );
+  }
+  return held;
+}
+
+/**
  * The loop mode that the earlier run recorded in the transcript `options`. A transcript from
  * a run that named no mode has none and reads as null.
  * @param {{ options?: object }} transcript
@@ -603,6 +662,8 @@ export function restoreSessions(roles, earlier, cwd) {
   }
   const eventReports = childReportsFromEvents(earlier.events).byRole;
   for (const role of ROLE_KINDS) {
+    // The record of a `report: null` turn, or the explicit null. No key means unknown (issue #2720).
+    roles[role].followUp = earlier.roles[role].followUp;
     // A changed reviewer or worker starts a new session, so no id, mark, task record, or resolved
     // model of the refused CLI reaches it.
     if (changedRoles.has(role)) {
@@ -633,6 +694,10 @@ export function restoreSessions(roles, earlier, cwd) {
       if (earlier.roles[role].pendingFullRules === true) {
         roles[role].pendingFullRules = true;
       }
+    }
+    // The reviewer turn checks the reviewed mark against its session and its record (ADR 0416).
+    if (role === "reviewer" && earlier.roles[role].reviewedMark !== undefined) {
+      roles[role].reviewedMark = earlier.roles[role].reviewedMark;
     }
     // The worker body-edit mark belongs to the session it names, so it carries over only with
     // that session id. The reviewer and orchestrator never carry it.

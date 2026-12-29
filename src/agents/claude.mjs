@@ -11,6 +11,7 @@ import {
 } from "../lib/json.mjs";
 import { exec } from "../lib/exec.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
+import { envSpellings } from "../lib/program-lookup.mjs";
 import { claudeSessionCompactedSince } from "./compaction.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { isUuid } from "../lib/session-record.mjs";
@@ -108,6 +109,41 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
   "DesignSync",
   "RemoteTrigger",
 ];
+
+const WINDOW_VARIABLE = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+// The window that a run set, then a colon and the operator value that it replaced. A nested run
+// then reads the window of its outer run as unset.
+const MARKER_VARIABLE = "AGENT_LOOP_CLAUDE_COMPACT_WINDOW";
+
+/**
+ * The window and marker changes of one turn environment, where `undefined` removes a variable. An
+ * operator window wins over a limit that no flag named. A window equal to the one in the marker
+ * counts as the value of the outer run, also when the operator exported it. Windows reads each name
+ * in any case.
+ */
+function windowChanges(env, contextLimit, platform) {
+  const merged = { ...process.env, ...env };
+  const read = (name) =>
+    platform === "win32" ? merged[envSpellings(merged, name).sort()[0]] : merged[name];
+  const inherited = read(WINDOW_VARIABLE);
+  const marker = read(MARKER_VARIABLE);
+  const [outer, ...replaced] = marker?.split(":") ?? [];
+  const operator =
+    inherited !== undefined && inherited === outer
+      ? replaced.length > 0
+        ? replaced.join(":")
+        : undefined
+      : inherited;
+  const sets = contextLimit && (contextLimit.named || operator === undefined);
+  const window = sets ? String(contextLimit.tokens) : operator;
+  const nextMarker = sets
+    ? [window, operator].filter((part) => part !== undefined).join(":")
+    : undefined;
+  return {
+    ...(window !== inherited && { [WINDOW_VARIABLE]: window }),
+    ...(nextMarker !== marker && { [MARKER_VARIABLE]: nextMarker }),
+  };
+}
 
 /** Returns every complete `result` event of a failed turn's stdout, in order. */
 function resultEvents(stdout) {
@@ -269,6 +305,17 @@ const compactBoundary = (event, sessionId) =>
   (event.parent_tool_use_id === undefined || event.parent_tool_use_id === null) &&
   event.isSidechain !== true;
 
+// Output without the init and result events of the session can miss a boundary event, so it proves
+// no absence of one.
+const isWholeTurn = (events, sessionId) =>
+  events.some((event) => event?.type === "result") &&
+  events.some(
+    (event) =>
+      event?.type === "system" &&
+      event.subtype === "init" &&
+      asSessionId(event.session_id) === sessionId,
+  );
+
 const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 
 /**
@@ -293,6 +340,8 @@ export async function runClaude(state, prompt, options = {}) {
     noBrowser,
     excerptDir,
     isolate,
+    contextLimit,
+    platform = process.platform,
   } = options;
   const turnStartedAt = Date.now();
   const args = ["-p"];
@@ -318,6 +367,12 @@ export async function runClaude(state, prompt, options = {}) {
     // delegates research to the built-in Explore and Plan subagents, which inherit the role
     // model (Explore capped at Opus on the Claude API). Requires Claude Code v2.1.198+.
     execOptions.env = { ...env, CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1" };
+  }
+
+  // The environment variable reaches a CLI version that ignores `--autocompact` (ADR 0414).
+  const windowEnv = windowChanges(env, contextLimit, platform);
+  if (Object.keys(windowEnv).length > 0) {
+    execOptions.env = { ...execOptions.env, ...windowEnv };
   }
 
   // A worker turn of an opt-in run denies the built-in tools of that policy by name (ADR 0243,
@@ -449,10 +504,11 @@ export async function runClaude(state, prompt, options = {}) {
 
   state.sessionId = sessionId;
   delete state.sessionUnconfirmed;
-  if (
-    (Array.isArray(parsed) ? parsed : [parsed]).some((event) => compactBoundary(event, sessionId))
-  ) {
+  const events = Array.isArray(parsed) ? parsed : [parsed];
+  if (events.some((event) => compactBoundary(event, sessionId))) {
     state.conversationCompacted = true;
+  } else if (!isWholeTurn(events, sessionId)) {
+    state.compactionUnknown = true;
   }
   setUsage(state, resultEvent, parsed);
 

@@ -1,4 +1,4 @@
-import { testRunForModel } from "../lib/test-cmd.mjs";
+import { testRunCoversState, testRunForModel } from "../lib/test-cmd.mjs";
 import { escapeLineSeparators } from "./escape.mjs";
 import {
   PR_BODY_SCOPE,
@@ -17,6 +17,7 @@ import {
   processRule,
   REQUIRE_CI_GATE_SENTENCE,
   secretFileRule,
+  githubCredentialRule,
   tempPathRule,
   tempRemovalRule,
   testSlotRule,
@@ -38,6 +39,28 @@ const NO_READABLE_CHECKS_RULE =
 // read each assessed file from disk again, and the work tree can change between turns.
 const RESUMED_SESSION_RULE =
   "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
+// With a list of changed files, the resumed turn reads those files again in place of every assessed
+// file (ADR 0416). JSON encoding keeps each untrusted path on one line. `covered` marks a passing
+// test run that replaces a second one, and no sentence forbids a run that another text asks for.
+const changedFilesRule = ({ changed, deleted }, covered) => {
+  const list = (title, paths) =>
+    paths.length === 0 ? [] : [title, ...paths.map((path) => `- ${JSON.stringify(path)}`)];
+  const lines = [
+    ...list("Files changed since your last review:", changed),
+    ...list("Files deleted since your last review:", deleted),
+  ];
+  const listed = lines.length > 0;
+  const read = listed
+    ? "Read each changed file again from disk, and each assessed file that your session no longer holds."
+    : "Read again from disk each assessed file that your session no longer holds.";
+  const tests = covered
+    ? "The test command below passed on this exact state, so those tests need no second run. Run each other covering test, or name it as not run in Checks."
+    : "Run the covering tests again, or name them as not run in Checks.";
+  return `This turn continues an earlier review session.${listed ? `\n${lines.join("\n")}` : " No file changed since your last review."}
+
+${read} Rely on no diff or test result from an earlier turn. ${tests}`;
+};
 
 // The task prompt can name only an issue. A prompt that names the PR number keeps both PR rules in
 // force, so each rule condition names the prompt too.
@@ -262,6 +285,13 @@ const scratchWriteRule = (scratchDir, platform) =>
     ...toolCacheItems(scratchDir).map((item) => `- ${item}`),
   ].join("\n");
 
+// The Claude adapter passes `--permission-mode plan` as a write guard, and a model can read plan
+// mode as a ban on each command that writes. No other reviewer CLI gets the line (ADR 0403).
+const planModeLine = (reviewerKind) =>
+  reviewerKind === "claude"
+    ? "Plan mode only guards the reviewed files against edits: still run commands and tests, and write ignored or scratch files, as your rules allow."
+    : null;
+
 // The sandbox note states the actual mode of a Codex reviewer turn (ADR 0019, ADR 0038). A reviewer
 // that is not Codex gets none, because no adapter applies a mode for it. Each note fits any
 // repository: it names no tool or path, only what the mode allows.
@@ -307,9 +337,9 @@ const REVIEWER_READ_ONLY_RULE =
   "Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.";
 
 /**
- * Builds a reviewer prompt from `pr`, `prChecks`, `testRun`, `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, and `requiredCheckSourceUnreadable`.
- * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, and `requiredCheckSourceUnreadable` the no-source text.
- * `full` defaults to `!resumed` and sends the full rule set, and a resumed turn includes the re-read rule in either form.
+ * Builds a reviewer prompt from `pr`, `prChecks`, `testRun`, `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, `reviewerKind`, and `requiredCheckSourceUnreadable`.
+ * `pr` adds the PR body check, `prChecks` the runtime status, `testRun` the test-command result, `changedFiles` the changed-file list, `reviewerKind` its CLI line, and `requiredCheckSourceUnreadable` the no-source text.
+ * `full` defaults to `!resumed` and sends the full rule set, and a resumed turn includes the re-read text in either form.
  * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part, and `sandboxMode` adds a full note or one delta mode line.
  * `task` adds the init block, `scratchDir` names the scratch folder, and `taskNamesIssue` overrides the init-task test.
  * `platform` selects shell command forms, and an omitted `execPath` or `cliPath` uses the default.
@@ -320,11 +350,13 @@ export function reviewerPrompt({
   prChecks = null,
   testRun = null,
   resumed = false,
+  changedFiles = null,
   full = !resumed,
   sandboxMode = null,
   task = null,
   taskNamesIssue = null,
   scratchDir = null,
+  reviewerKind = null,
   requiredCheckSourceUnreadable = false,
   checkpoint = null,
   checkpointTrigger = null,
@@ -340,7 +372,12 @@ export function reviewerPrompt({
   const prWork = named !== null || prChecks !== null;
   const namedPr = named !== null && prChecks === null ? namedPrLine(named) : null;
   const tests = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
-  const resumedRule = resumed ? `${RESUMED_SESSION_RULE}\n\n` : "";
+  // The rule for unreadable checks orders a full suite or every check, so no pass replaces a run.
+  const reread =
+    changedFiles === null
+      ? RESUMED_SESSION_RULE
+      : changedFilesRule(changedFiles, testRunCoversState(testRun) && !noReadableChecks);
+  const resumedRule = resumed ? `${reread}\n\n` : "";
   const sandbox =
     sandboxMode === null
       ? ""
@@ -348,16 +385,17 @@ export function reviewerPrompt({
         ? `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`
         : `\n\nThe sandbox mode of this turn is ${sandboxMode}.`;
   const output = outputRule({ canWriteFile: sandboxMode !== "read-only" });
+  const guard = planModeLine(reviewerKind);
   if (!full) {
     const gateBlock = `${trackingGate ? `\n- ${TRACKING_CHECK_RULE}` : ""}\n- ${FINDING_CLASS_RULE}\n${requiredCheckRules(noReadableChecks, prWork, named?.number ?? null, namedPr, knownStatus)}${supplied}`;
     const testsBlock = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
     const scratchBlock = `\n\nScratch folder, supplied by the runtime:\n- ${scratchPlacement(scratchDir)}`;
     return escapeLineSeparators(
-      `${RESUMED_SESSION_RULE}
+      `${reread}
 
 The first-turn rules still hold.
 
-- ${output}${gateBlock}${testsBlock}${scratchBlock}${sandbox}
+- ${output}${guard === null ? "" : `\n- ${guard}`}${gateBlock}${testsBlock}${scratchBlock}${sandbox}
 
 ${reviewerReportLead()}
 
@@ -369,7 +407,7 @@ ${prompt}`.trim(),
   }
   return escapeLineSeparators(
     `
-${REVIEWER_READ_ONLY_RULE}
+${REVIEWER_READ_ONLY_RULE}${guard === null ? "" : `\n${guard}`}
 
 ${scratchWriteRule(scratchDir, platform)}
 
@@ -378,6 +416,7 @@ ${probeCopyRule("repository", { platform })}
 ${processRule}
 ${output}
 ${secretFileRule}
+${githubCredentialRule}
 ${privateRepoFileRule}
 ${testSlotRule({ platform, execPath, cliPath })}
 
@@ -395,13 +434,19 @@ ${prompt}
  * Builds an audit reviewer prompt with the read-only, scratch, sandbox, and safety rules only.
  * It carries no report block and no PR review rule: the findings document is the reply (ADR 0261 decision 9).
  */
-export function auditReviewerPrompt({ prompt, sandboxMode = null, scratchDir = null }) {
+export function auditReviewerPrompt({
+  prompt,
+  sandboxMode = null,
+  scratchDir = null,
+  reviewerKind = null,
+}) {
+  const guard = planModeLine(reviewerKind);
   const sandbox =
     sandboxMode === null
       ? ""
       : `\n\n${[sandboxHeader, ...auditSandboxNotes[sandboxMode], noEditLine].join("\n")}`;
   return escapeLineSeparators(
-    `${REVIEWER_READ_ONLY_RULE}
+    `${REVIEWER_READ_ONLY_RULE}${guard === null ? "" : `\n${guard}`}
 
 ${scratchWriteRule(scratchDir)}
 
@@ -409,6 +454,7 @@ ${remoteWriteRule}
 ${probeCopyRule("repository")}
 ${processRule}
 ${secretFileRule}
+${githubCredentialRule}
 ${privateRepoFileRule}
 ${testSlotRule()}
 ${unnamedHostRule()}

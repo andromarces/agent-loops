@@ -47,6 +47,9 @@ export function fakeGh({
   repositoryIdentity = { nameWithOwner: "o/r", defaultBranch: "main" },
 } = {}) {
   return async (args) => {
+    if (args[0] === "api" && args.some((arg) => arg.startsWith(".permissions.push"))) {
+      return { status: 0, stdout: "true\n", stderr: "" };
+    }
     if (
       rulesetsUnreadable &&
       args[0] === "repo" &&
@@ -336,6 +339,11 @@ export function childDouble({
   rateLimitMainWorkTreeChanged = null,
   noRouteMainWorkTreeChanged = null,
   mainWorkTreeChanged = null,
+  // Marks each worker result that carries `mainWorkTreeChanged` as a runtime stop (ADR 0405).
+  mainWorkTreeStop = false,
+  // Writes no `gate` event, and resolves the child with `childExit`, as a lost process does.
+  noGate = false,
+  childExit = exitCode,
   beforeWrite = null,
 } = {}) {
   const calls = [];
@@ -456,6 +464,11 @@ export function childDouble({
         },
       );
     }
+    if (mainWorkTreeStop) {
+      for (const event of nextEvents) {
+        if (event.result?.mainWorkTreeChanged !== undefined) event.mainWorkTreeStop = true;
+      }
+    }
     if (beforeWrite) await beforeWrite();
     const transcriptRoles =
       roles ??
@@ -487,7 +500,7 @@ export function childDouble({
           ...(failedTurnTest === null
             ? []
             : [{ type: "test-run", fatal: true, testRun: failedTurnTest }]),
-          { type: "gate" },
+          ...(noGate ? [] : [{ type: "gate" }]),
         ],
         exitCode,
         error,
@@ -495,7 +508,7 @@ export function childDouble({
       }),
     );
     written.resolve();
-    const done = gate ? gate.promise : Promise.resolve({ exitCode });
+    const done = gate ? gate.promise : Promise.resolve({ exitCode: childExit });
     let stopPromise = null;
     const stop = () => {
       if (!gate) return Promise.resolve();

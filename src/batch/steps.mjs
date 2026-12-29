@@ -1,6 +1,7 @@
 // Step accounting of one batch loop across attempts (ADR 0106 decision 10).
 import { readFile } from "node:fs/promises";
 import { isJsonObject } from "../lib/json.mjs";
+import { mainWorkTreeStopEvent } from "../lib/refusal.mjs";
 
 const DISPATCH_ACTIONS = new Set(["run_worker", "run_reviewer"]);
 
@@ -108,15 +109,19 @@ export {
 } from "../lib/refusal.mjs";
 
 /**
- * Reads the orchestrator abort that ended a run. An `abort` action stops the loop at exit 1, and the
- * CLI records only a `gate` event after it. The last action before that gate names the decision. A
- * later action, result, or continuation proves the run went past the abort.
+ * Reads the abort that ended a run: the orchestrator `abort` action, or the runtime main work tree
+ * stop (ADR 0405). An `abort` action stops the loop at exit 1, and the CLI records only a `gate`
+ * event after it. The last action before that gate names the decision. A later action, result, or
+ * continuation proves the run went past the abort.
  * @param {unknown} data the parsed transcript
  * @param {number | null} exitCode the recorded exit code
  * @returns {{ reason: string } | null} the first line of the abort reason, or `null`
  */
 export function transcriptAbortFromData(data, exitCode) {
   if (exitCode !== 1 || !isJsonObject(data) || !Array.isArray(data.events)) return null;
+  if (mainWorkTreeStopEvent(data) !== null) {
+    return { reason: "a main work tree change was observed during a worker turn" };
+  }
   let index = data.events.length - 1;
   while (index >= 0 && isJsonObject(data.events[index]) && data.events[index].type === "gate") {
     index -= 1;

@@ -19,6 +19,7 @@ import {
   StartupFileGuardError,
 } from "./lib/startup-file-guard.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
+import { createReviewedTurn } from "./lib/reviewed-turn.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
   copiedTaskReportRecordLabels,
@@ -145,6 +146,7 @@ export async function invoke({
   delete state.shellDenied;
   delete state.contextTokens;
   delete state.conversationCompacted;
+  delete state.compactionUnknown;
   const promptBytes = byteLength(prompt);
   const emit = (status, err) => {
     const contextTokens =
@@ -154,6 +156,8 @@ export async function invoke({
     delete state.contextTokens;
     const conversationCompacted = state.conversationCompacted === true;
     delete state.conversationCompacted;
+    const compactionUnknown = state.compactionUnknown === true;
+    delete state.compactionUnknown;
     // Only the orchestrator has no result event to carry its quota marks.
     const orchestratorError = roleName === "orchestrator" && status === "error";
     const quotaExhausted = orchestratorError && readProp(err, "quotaExhausted") === true;
@@ -166,6 +170,7 @@ export async function invoke({
       promptBytes,
       contextTokens,
       ...(conversationCompacted ? { conversationCompacted: true } : {}),
+      ...(compactionUnknown ? { compactionUnknown: true } : {}),
       ...(quotaExhausted ? { quotaExhausted: true } : {}),
       ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
         ? { quotaResetAt }
@@ -178,7 +183,7 @@ export async function invoke({
     logInfo(
       `${roleName}: invocation ${status} stepsUsed=${stepsUsed} promptBytes=${promptBytes} contextTokens=${contextTokens ?? "null"}`,
     );
-    onCompacted?.(conversationCompacted);
+    onCompacted?.(conversationCompacted, compactionUnknown);
     onEvent(event);
   };
   const { startupGuard, ...agentOpts } = opts ?? {};
@@ -422,6 +427,8 @@ export async function runChild(options) {
     maxSteps = null,
     // The configured session prompt-byte bound (ADR 0255). Null disables it.
     sessionPromptBytes = null,
+    // The context limit `{ tokens, named }` that each adapter call receives (ADR 0414).
+    contextLimit = null,
     // Awaited by the Claude adapter, which pre-assigns a session id, before its CLI starts, and
     // with `null` when the CLI rejected that id. Other adapters never call it. A dispatcher uses it
     // to persist the id ahead of a crash.
@@ -464,6 +471,12 @@ export async function runChild(options) {
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
   const bodyEditPr = knownPr ?? pr;
+  // Created before any prompt, so it reads the prompt byte sum of the last turn (ADR 0416).
+  const reviewedTurn = isReviewer ? createReviewedTurn(role, cwd) : null;
+  // Whether a call of this turn compacted the role conversation.
+  let sessionCompacted = false;
+  // Whether a compaction check of this turn could not complete.
+  let compactionUnproven = false;
   // The body-edit gate for every turn of this call: the known PR and the init task never change
   // inside one call. A full worker turn sets or removes the pending mark from this gate.
   const bodyEditGateOpen = bodyEditRulesNeeded({ pr: bodyEditPr, task });
@@ -586,6 +599,7 @@ export async function runChild(options) {
           ...(onTurnChild ? { onTurnChild } : {}),
           ...(onTurnEvidence ? { onTurnEvidence } : {}),
           ...(runWarningLatch ? { runWarningLatch } : {}),
+          ...(contextLimit ? { contextLimit } : {}),
           ...(keepsTurnEndPids
             ? { onTurnEndSurvivors: (survivors) => addKeptPids(role, survivors, { roleName }) }
             : {}),
@@ -600,8 +614,9 @@ export async function runChild(options) {
         onAdapterCall: () => {
           taskPromptReachedAdapter = true;
         },
-        onCompacted: (value) => {
+        onCompacted: (value, unknown) => {
           compacted = value;
+          if (unknown) compactionUnproven = true;
         },
       });
     } finally {
@@ -609,6 +624,7 @@ export async function runChild(options) {
       lastCallCompacted = compacted;
       // A detected compaction keeps the full rules and init task pending for the same conversation.
       if (compacted) {
+        sessionCompacted = true;
         role.pendingFullRules = true;
         delete role.taskSentTo;
       }
@@ -700,6 +716,9 @@ export async function runChild(options) {
   let sessionDropped = false;
   const dropSession = () => {
     lastCallCompacted = false;
+    // A compaction of the dropped session says nothing about the fresh one.
+    sessionCompacted = false;
+    compactionUnproven = false;
     sessionDropped = true;
     clearRoleSession(role);
   };
@@ -739,7 +758,10 @@ export async function runChild(options) {
     let rerunUsed = false;
     // A fresh session carries the full rules, so a successful attempt without another detected compaction clears pending full rules.
     const invokeAttempt = async (first, checkpoint, checkpointTrigger, fresh) => {
-      if (fresh) fullRulesCarried = true;
+      if (fresh) {
+        fullRulesCarried = true;
+        await reviewedTurn?.restart();
+      }
       return invokeWithTask(first, buildPrompt, { checkpoint, checkpointTrigger });
     };
     try {
@@ -1004,7 +1026,8 @@ export async function runChild(options) {
               reviewed = reviewedState(before);
               if (testRun) reportLateChangedPaths(testRun, before);
               prChecks = await readStatus(reviewed);
-              // Only a turn with a stored session id carries the re-read rule (ADR 0193).
+              const changedFiles = await reviewedTurn?.compare({ snap: before, signal });
+              // Only a turn with a stored session id carries the re-read text (ADR 0193, ADR 0416).
               return runFn(
                 (first, turnTask, checkpoint = null, checkpointTrigger = null) =>
                   reviewerPrompt({
@@ -1013,11 +1036,13 @@ export async function runChild(options) {
                     prChecks,
                     testRun,
                     resumed: role.sessionId !== null,
+                    changedFiles,
                     full: first,
                     sandboxMode: sandbox,
                     task: turnTask,
                     taskNamesIssue: trackingGate,
                     scratchDir,
+                    reviewerKind: role.kind,
                     requiredCheckSourceUnreadable,
                     checkpoint,
                     checkpointTrigger,
@@ -1050,6 +1075,17 @@ export async function runChild(options) {
       evidence.advisory,
     ]);
     const { inheritedTmpdirEntries, packageStoreEntries } = advisory;
+    const parsed =
+      typeof response === "string" ? parseReportRecord(response, { reviewer: isReviewer }) : null;
+    // The record step runs before the cancel check below, so a cancel during it ends the turn. A
+    // turn that is already canceled records nothing (ADR 0416).
+    if (parsed && !signal?.aborted) {
+      await reviewedTurn?.complete({
+        report: parsed.report,
+        compacted: sessionCompacted || compactionUnproven,
+        replaced: replacementSeen > 0,
+      });
+    }
     // A cancel can also land after the adapter returned, in the post-turn snapshot. Every result of
     // this function passes here, so no caller records a canceled turn as ok.
     throwIfCanceled(signal, roleName);
@@ -1069,7 +1105,6 @@ export async function runChild(options) {
     }
     let report;
     // The reviewer verdict is stored beside the report, so a reader takes the validated value.
-    const parsed = parseReportRecord(response, { reviewer: isReviewer });
     report = parsed.report;
     const verdict = isReviewer ? parsed.verdict : null;
     const reportMissingLabels = parsed.missingLabels;
@@ -1160,6 +1195,7 @@ export async function runChild(options) {
       }),
     };
   } catch (err) {
+    await reviewedTurn?.discard();
     const isCanceled = readProp(err, "isCanceled");
     const fatal = isFatalTurnError(err);
     const replacementEvidence = () =>

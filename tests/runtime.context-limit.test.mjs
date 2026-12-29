@@ -454,3 +454,41 @@ test("a headless worker call that sends nothing after the byte bound keeps its s
   expect(worker.sessionId).toBe("kept");
   expect(worker.sessionPromptBytes).toBe(100);
 });
+
+// Usefulness: verifies #2720: the fresh conversation of a context-limit restart receives the full
+// field rule. It gets no pointer to a rule of the lost conversation.
+test("a context-limit restart brings the full field rule again", async () => {
+  const quotaStop = () => {
+    throw Object.assign(new Error("quota"), { quotaExhausted: true });
+  };
+  const held = /^- Apply the rule sent earlier in this conversation for each of these fields:/m;
+  const orchestrator = recordingOrchestrator([
+    RUN_WORKER,
+    RUN_WORKER,
+    () => {
+      throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+    },
+    RUN_WORKER,
+    FINISH,
+  ]);
+  await runLoop({
+    task: "Task 2720",
+    cwd: repo,
+    maxSteps: 5,
+    roles: {
+      orchestrator: { kind: "claude", sessionId: null },
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: {
+      claude: orchestrator,
+      work: { run: async (state) => ((state.sessionId ??= "work-sess"), quotaStop()) },
+    },
+  });
+  const prompts = orchestrator.recorded.map((call) => call.prompt);
+
+  expect(prompts[2]).toMatch(held);
+  expect(prompts[3]).toContain("A quota stop ended this turn");
+  expect(prompts[3]).not.toMatch(held);
+  expect(prompts[4]).toMatch(held);
+});

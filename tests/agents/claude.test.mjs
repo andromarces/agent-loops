@@ -1722,6 +1722,29 @@ test.each([
   expect(state.conversationCompacted).toBeUndefined();
 });
 
+// Usefulness: verifies #2720: output that is missing or cut short cannot prove that no compaction
+// occurred. A complete event list of the session can.
+test.each([
+  ["only a result object", { type: "result", session_id: "s1", result: "ok" }, true],
+  ["no init event", [{ type: "result", session_id: "s1", result: "ok" }], true],
+  ["no result event", [{ type: "system", subtype: "init", session_id: "s1" }], true],
+  [
+    "the init and result events",
+    [
+      { type: "system", subtype: "init", session_id: "s1" },
+      { type: "result", session_id: "s1", result: "ok" },
+    ],
+    undefined,
+  ],
+])("claude reports the compaction check of output with %s", async (_name, output, unknown) => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: JSON.stringify(output), stderr: "" });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path" });
+
+  expect(state.compactionUnknown).toBe(unknown);
+});
+
 // Usefulness: a timed-out turn with empty stdout reads the saved role session file for a new compaction boundary.
 test("claude detects a compaction from the saved session file after a timeout with no stdout", async () => {
   vi.mocked(exec).mockImplementationOnce(async (_cmd, args) => {

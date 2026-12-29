@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decisions 1 and 2's rendering of a resumed reviewer prompt as the full prompt plus one paragraph. The re-read paragraph stays, and the first turn, missing-session rerun, and task-only turn stay in force.
 
+Superseded by [ADR 0416](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) in part: decision 2 and the two Consequences bullets on reading and testing again. They are replaced only on a resumed turn that has a list of changed files. A resumed turn with no list keeps them. Decisions 3, 4, and 5 stay in force.
+
 ## Date
 
 2026-12-03

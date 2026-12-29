@@ -65,6 +65,7 @@ function start(options) {
     input,
     output,
     env: options?.env ?? {},
+    platform: options?.platform,
   });
   return { input, output, pending };
 }
@@ -170,6 +171,30 @@ test("end of input cancels with the end reason and restores the terminal", async
   input.emit("end");
   await expect(pending).resolves.toEqual({ supported: true, canceled: true, reason: "end" });
   assertRestored(input, output);
+});
+
+// Usefulness: acceptance #2757 — on Windows, Ctrl+Z gives the Ctrl+D result, also when Enter
+// arrives in the same chunk. No other prompt case presses the Ctrl+D key.
+test.each([
+  ["Ctrl+D", "linux", "\x04"],
+  ["Ctrl+D then Enter", "win32", "\x04\r"],
+  ["Ctrl+Z", "win32", "\x1a"],
+  ["Ctrl+Z then Enter", "win32", "\x1a\r"],
+])("%s on %s cancels with the end reason", async (_name, platform, chunk) => {
+  const { input, output, pending } = start({ platform });
+  input.emit("data", Buffer.from(chunk));
+  // Raw mode ends at the key itself, so an ignored key fails here and not by timeout.
+  expect(input.rawMode).toBe(false);
+  await expect(pending).resolves.toEqual({ supported: true, canceled: true, reason: "end" });
+  assertRestored(input, output);
+});
+
+// Usefulness: acceptance #2757 — outside Windows, Ctrl+Z stays an ignored key.
+// The list stays open, and Enter then confirms the checked set.
+test.each(["linux", "darwin"])("Ctrl+Z then Enter on %s confirms", async (platform) => {
+  const { input, pending } = start({ platform });
+  input.emit("data", Buffer.from("\x1a\r"));
+  await expect(pending).resolves.toEqual({ supported: true, selected: ["claude"] });
 });
 
 // Usefulness: acceptance #1319 — an asynchronous writable error must restore the terminal.

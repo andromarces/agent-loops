@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: decision 4, the read-only no-shell consequence, and alternative 3, replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the statement that a worker turn without a policy flag carries no runtime entry, in Context and decision 5, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). In force: decisions 1, 2, and 3, the rest of decision 5, and every other consequence and alternative.
 
 Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) for decision 2's worker-turn permission list.
 
@@ -11,6 +13,12 @@ Related ADRs:
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) defines the shell policy.
 - [ADR 0244: Restrict browser access of a worker turn on an opt-in run](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md) defines the browser policy.
 - [ADR 0250: Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md) denies the delegation routes for browser access.
+
+## Superseded by
+
+Partially superseded by [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). The replaced parts are decision 4, the consequence about the read-only no-shell plan entry, and alternative 3.
+
+Partially superseded by [ADR 0414: Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). The replaced part is the statement, in Context and decision 5, that a worker turn without a policy flag carries no runtime entry.
 
 ## Date
 

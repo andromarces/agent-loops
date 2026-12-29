@@ -10,6 +10,7 @@ import { settleSessionPromptBytes } from "../agents/shared.mjs";
 import { CHILD_ROLE_KINDS, openCodeOptionsError, reviewerSandboxError } from "../lib/args.mjs";
 import { recordCliChange, recordModelChange } from "../lib/change-records.mjs";
 import { REVIEW_ONLY_PR_REFUSAL } from "../lib/gate-refusal.mjs";
+import { readProp } from "../lib/error-message.mjs";
 import { DEFAULT_WAIT_SECONDS, waitChecks } from "../lib/checks/check-wait.mjs";
 import { isSpawnedByRun } from "../lib/exec.mjs";
 import { isJsonObject } from "../lib/json.mjs";
@@ -36,11 +37,14 @@ import {
   parseRoleArgsWithOperations,
   rejectInitFlagChanges,
   rejectMisplacedFlags,
+  storedContextLimit,
   storedReviewerSandbox,
 } from "./args.mjs";
 import { isolateCliRefusal } from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
+import { warnRoleRunContextLimit } from "../lib/context-limit.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
+import { waitOutcomeRules } from "../prompts/wait-outcomes.mjs";
 import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
 import { RoleError, printEnvelope, errorResult, writeAllSync } from "./envelope.mjs";
 import { finishRun } from "./finish.mjs";
@@ -142,6 +146,9 @@ function withOpenRun(args, requireOptions, fn, allowed = [], parentOperation = n
     // interrupted kept that directory while a process of the dead child group ran.
     if (state.lifecycle === "interrupted") {
       await recheckKeptTurnTmpdir(state.lastDispatch?.turnTmpdir);
+    }
+    if (warnRoleRunContextLimit(state)) {
+      await writeState(paths.stateFile, state);
     }
     return fn(state, paths);
   });
@@ -597,10 +604,13 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.resolvedModel;
         delete role.resolvedModelSource;
       }
+      // A CLI change refuses a damaged stored limit before the write.
+      if (cliChanged) storedContextLimit(state);
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
       role.model = model;
       role.effort = nextEffort;
+      warnRoleRunContextLimit(state);
       await writeState(paths.stateFile, state);
       logInfo(
         cliChanged
@@ -669,17 +679,10 @@ async function overlap(args, { warn, signal } = {}) {
 }
 
 /**
- * `remove-state`: removes the state directory of a `finished`, `aborted`, or `halted` run.
- * It takes only `--cwd`, `--verbose`, and `--help`. The work tree need not exist, and the call
- * passes the `--cwd` spelling that init used. A non-terminal lifecycle, a missing or unreadable
- * state file, a held state lock, a link or non-directory at the path, a recorded live child
- * process, a live Claude session holder, and a process-table read failure of that holder check
- * keep the directory and name the reason. A `--cwd` with no state directory exits 0 and removes
- * nothing, and the lock acquire never creates it. The command renames the directory aside before
- * the delete, so a failed delete leaves a tombstone that a retry removes. After the directory is
- * gone, it removes the run's session entry and then the session directory when empty, under a
- * per-session entry lock; a missing entry or directory is not a failure, and a failed cleanup
- * leaves the tombstone for a retry.
+ * `remove-state`: removes the state directory of a `finished`, `aborted`, or `halted` run, and tries
+ * to remove the session entries of that run. It takes only `--cwd`, `--verbose`, and `--help`. The
+ * work tree need not exist, and `--cwd` uses the spelling that init hashed. A kept directory exits 1,
+ * and the envelope names the reason. The keep and retry rules are in `docs/reference/role.md`.
  */
 async function removeState(args, deps) {
   rejectMisplacedFlags(args, "remove-state");
@@ -741,20 +744,43 @@ async function waitChecksOperation(
   }
   // The command returns within the bound plus the child-exit ceiling the wait adds on a bound it reached.
   // The check states are read from the commit by SHA.
-  const result = await waitChecks({
-    pr: args.pr,
-    cwd: args.cwd,
-    deadline,
-    all: args.all,
-    expect: args.expect,
-    head: args.head,
-    gh,
-    now,
-    sleep,
-    childExitCeilingMs,
-    signal,
-  });
-  return { exitCode: 0, payload: { status: "ok", pr: args.pr, ...result } };
+  // The rules of the outcome ride on the envelope only when the caller asks (issue #2720).
+  const withRules = (payload, sourceRefusal = false) =>
+    args.outcomeRules === null
+      ? payload
+      : {
+          ...payload,
+          outcomeRules: waitOutcomeRules(payload, {
+            ...args.outcomeRules,
+            allRun: args.all,
+            bound: args.timeout ?? DEFAULT_WAIT_SECONDS,
+            sourceRefusal,
+          }),
+        };
+  try {
+    const result = await waitChecks({
+      pr: args.pr,
+      cwd: args.cwd,
+      deadline,
+      all: args.all,
+      expect: args.expect,
+      head: args.head,
+      gh,
+      now,
+      sleep,
+      childExitCeilingMs,
+      signal,
+    });
+    return { exitCode: 0, payload: withRules({ status: "ok", pr: args.pr, ...result }) };
+  } catch (err) {
+    const failure = errorResult(err);
+    // A cancel is no read outcome, so it carries no rule.
+    if (failure.exitCode !== 1) return failure;
+    return {
+      ...failure,
+      payload: withRules(failure.payload, readProp(err, "sourceRefusal") === true),
+    };
+  }
 }
 
 /**

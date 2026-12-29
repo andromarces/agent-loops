@@ -2,9 +2,17 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md). The replaced part is the status rule of decision 1, which lists the exit codes only. It also partially supersedes [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md). The replaced part is the held-lock sentence of decision 9, which states the `paused` report but states no precedence. Every other decision, consequence, and acceptance check of [adr/0106-foreground-batch-scheduling.md](0106-foreground-batch-scheduling.md) and [adr/0110-release-batch-slots-on-owner-decisions.md](0110-release-batch-slots-on-owner-decisions.md) stays in force.
+
+Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps,
+only for a resume that the push permission check ends. Every other part stays in force.
+
+## Superseded by
+
+[adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
+partially supersedes this ADR. [Status](#status) names the replaced parts.
 
 ## Date
 

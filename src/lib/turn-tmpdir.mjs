@@ -9,6 +9,7 @@ import { INHERITED_TMPDIR_ENV, inheritedTmpdirsForChild } from "./inherited-tmpd
 import { logDebug, logWarn } from "./log.mjs";
 import { readProcessTableWithCreation } from "./process-ancestry.mjs";
 import { ownerAlive } from "./process-identity.mjs";
+import { redactAndClean } from "./redact.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
 import { TRACE2_DIR_NAME } from "./evidence/hook-outside-slot.mjs";
@@ -24,6 +25,9 @@ const REMOVER_REFUSED = 3;
 // The removal helper normally ends in milliseconds. A turn waits this long at most, then 1 s more
 // for the forced end that `execBounded` sends after a refused SIGTERM.
 const REMOVAL_BOUND_MS = 30_000;
+
+// What `redactAndClean` leaves that can still break or forge a log line.
+const LINE_BREAKERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 // Short on purpose: a deep path fails some runtimes on Windows.
 const PREFIX = "al-";
@@ -162,10 +166,12 @@ async function createTurnTmpdir() {
  * that the platform reports, which is not verified on Windows. A mismatch there
  * refuses and leaves the directory in place.
  */
-async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
+async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, logKept = () => {}) {
+  // `logKept` runs after each warning of a directory that stays.
   const failure = (reason) => {
     const message = `turn temporary directory not removed, delete it by hand: ${dir}: ${reason}`;
     logWarn(message);
+    logKept();
     recordRunWarning(message);
   };
   try {
@@ -185,6 +191,7 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
       failure(`the removal helper run passed its bound of ${boundMs} ms`);
     } else if (result.exitCode === REMOVER_REFUSED) {
       logWarn(`turn temporary directory not removed, it is not the directory created: ${dir}`);
+      logKept();
     } else {
       failure(errorLine(result.stderr || result.shortMessage || "the removal helper failed"));
     }
@@ -239,50 +246,61 @@ export async function removeAbandonedTurnTmpdir(
     TURN_DIR_NAME.test(basename(dir));
   if (!wellFormed) {
     logWarn("turn temporary directory not removed, the recorded directory is not a turn directory");
+    logRecordedChild(record);
     return;
   }
   if (!(await inInheritedTmpdir(parentReal))) {
     logWarn(
       `turn temporary directory not removed, the recorded parent is not the temporary directory of this call: ${dir}`,
     );
+    logRecordedChild(record);
     return;
   }
   if (!Number.isInteger(child?.pid) || child.pid <= 0) {
     logWarn(
       `turn temporary directory kept, no child of the dead turn is recorded and one may still run: ${dir}`,
     );
+    logRecordedChild(record);
     return;
   }
   if (await ownerAlive(child)) {
     logWarn(
       `turn temporary directory kept, a child of the dead turn may still run (pid ${child.pid}): ${dir}`,
     );
+    logRecordedChild(record);
     return;
   }
   if (process.platform !== "win32" && processGroupAlive(child.pid)) {
     logWarn(
       `turn temporary directory kept, a process in the group of the dead child may still run (group ${child.pid}): ${dir}`,
     );
+    logRecordedChild(record);
     return;
   }
+  let table;
   if (process.platform === "win32") {
     let below;
     try {
-      below = liveBelow(child.pid, await readTable(), child.startTime);
+      table = await readTable();
+      below = liveBelow(child.pid, table, child.startTime);
     } catch (err) {
       logWarn(
         `turn temporary directory kept, the process table cannot be read: ${dir}: ${errorLine(err)}`,
       );
+      logRecordedChild(record, undefined, "the process table cannot be read");
       return;
     }
     if (below !== null) {
       logWarn(
         `turn temporary directory kept, a process of the dead turn may still run (${foundProcessText(below)}): ${dir}`,
       );
+      logRecordedChild(record, table);
       return;
     }
   }
-  await removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs);
+  await removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, () =>
+    logRecordedChild(record, table),
+  );
 }
 
 // True unless no process runs in the POSIX process group `pgid`. A signal 0 reaches no process
@@ -306,7 +324,38 @@ export async function recheckKeptTurnTmpdir(record, options) {
     await removeAbandonedTurnTmpdir(record, undefined, options);
   } catch (err) {
     logWarn(`turn temporary directory not re-checked: ${errorLine(err)}`);
+    logRecordedChild(record, undefined, "the re-check failed");
   }
+}
+
+// Logs the recorded child row of a kept dead-turn directory on its own line (issue #2437), or why no
+// row was read. `table` is the one that the check already read. This guard covers the reads of the
+// record and the table for the line, so the line never throws.
+function logRecordedChild(record, table, reason) {
+  let text;
+  try {
+    text = recordedChildText(record?.child, table, reason);
+  } catch {
+    text = "not read, the record or the process table cannot be read";
+  }
+  logWarn(`recorded child row: ${text}`);
+}
+
+// The line text after its label. It holds numbers, fixed text, and the image name. The name comes
+// last, so the length bound of the line can cut only the name. It holds no command line.
+function recordedChildText(child, table, reason = "this check reads no process table") {
+  const pid = child?.pid;
+  if (!Number.isInteger(pid) || pid <= 0) return "not read, no pid is recorded";
+  if (table === undefined) return `not read for pid ${pid}, ${reason}`;
+  const row = table.find((entry) => entry.pid === pid);
+  if (row === undefined) return `none, the process table lists no pid ${pid}`;
+  const parent = Number.isInteger(row.ppid) ? row.ppid : "unknown";
+  const created = rowCreationSecond(row);
+  const creation = created === null ? "creation time unreadable" : `created ${created}`;
+  const start = childCreationSecond(child.startTime) ?? "unreadable";
+  const readable = typeof row.name === "string" && row.name.trim() !== "";
+  const name = readable ? redactAndClean(row.name).replace(LINE_BREAKERS, "?") : "unreadable";
+  return `pid ${pid}, parent pid ${parent}, ${creation}, recorded child start ${start}, name ${name}`;
 }
 
 // True when `parentReal` is the real path of the temporary directory that this process inherited.

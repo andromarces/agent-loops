@@ -700,7 +700,9 @@ async function continueFrom(transcript) {
 }
 
 // The one file of a captured disk that is not the transcript: the session record.
-const recordIn = (disk, transcript) => [...disk.keys()].find((path) => path !== transcript);
+// A session record is a JSON file. A delivery claim beside the records has no extension.
+const recordIn = (disk, transcript) =>
+  [...disk.keys()].find((path) => path !== transcript && path.endsWith(".json"));
 
 // Usefulness: verifies the record holds only the id, the mark, and the binding fields. No task text
 // leaves the transcript file.

@@ -12,42 +12,51 @@
 //   `gh pr checks` runs, so a `copilot` orchestrator cannot wait.
 // - `reportsRefusedModel`: the adapter sets `refusedModel` on a turn whose terminal provider error
 //   names a refused model, so a batch fallback worker model can replace it.
+// - `reportsCompaction`: the adapter sets `conversationCompacted` when a turn compacted the
+//   conversation, and `compactionUnknown` when its check could not complete (issue #2720). Without
+//   it, no prompt text counts as held by an orchestrator conversation.
 const AGENT_KINDS = {
   claude: {
     reportsResolvedModel: true,
     networkedReadOnly: true,
     waitsForChecks: true,
     reportsRefusedModel: false,
+    reportsCompaction: true,
   },
   codex: {
     reportsResolvedModel: false,
     networkedReadOnly: false,
     waitsForChecks: false,
     reportsRefusedModel: true,
+    reportsCompaction: true,
   },
   agy: {
     reportsResolvedModel: false,
     networkedReadOnly: true,
     waitsForChecks: true,
     reportsRefusedModel: false,
+    reportsCompaction: false,
   },
   opencode: {
     reportsResolvedModel: true,
     networkedReadOnly: true,
     waitsForChecks: true,
     reportsRefusedModel: true,
+    reportsCompaction: true,
   },
   copilot: {
     reportsResolvedModel: true,
     networkedReadOnly: true,
     waitsForChecks: false,
     reportsRefusedModel: true,
+    reportsCompaction: false,
   },
   muse: {
     reportsResolvedModel: true,
     networkedReadOnly: true,
     waitsForChecks: true,
     reportsRefusedModel: true,
+    reportsCompaction: false,
   },
 };
 

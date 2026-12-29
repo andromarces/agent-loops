@@ -11,6 +11,11 @@ import { readableErrorMessage, redactedText, readProp } from "../lib/error-messa
 import { sha256 } from "../lib/hash.mjs";
 import { checkpointReport } from "../lib/checkpoint.mjs";
 import {
+  resolveContextLimit,
+  turnContextLimit,
+  warnRoleRunContextLimit,
+} from "../lib/context-limit.mjs";
+import {
   adoptExistingLocalFiles,
   findLocalFileChanges,
   hashCopiedLocalFiles,
@@ -68,6 +73,7 @@ import {
   rejectInitFlagChanges,
   heldIsolateRoles,
   rejectMisplacedFlags,
+  storedContextLimit,
   storedReportFormat,
   storedReviewerSandbox,
   validateInitFlags,
@@ -101,6 +107,8 @@ function initialState(args) {
     // The report format of every child turn.
     reportFormat: args.reportFormat ?? "json",
     sessionPromptBytes: args.sessionPromptBytes ?? null,
+    // The value and whether the operator named the flag (ADR 0414).
+    contextLimit: resolveContextLimit(args.contextLimitTokens),
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
@@ -308,6 +316,7 @@ async function dispatchLocked(
   // A stored markdown format, a state with no stored format, and any other invalid value are
   // refused before any turn.
   storedReportFormat(state);
+  const contextLimit = storedContextLimit(state);
   const roleName = args.role;
   const excerptDir = join(paths.stateDir, "excerpts");
   const writeExcerpt = excerptWriter({ dir: excerptDir, role: roleName });
@@ -436,6 +445,9 @@ async function dispatchLocked(
   // its entry, so a later refusal charges a step.
   const firstRoleTurn = isFirstRoleTurn(state, roleName);
 
+  // The orchestrator of a role run is the parent harness, so only the two child roles count.
+  warnRoleRunContextLimit(state);
+
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
@@ -494,6 +506,7 @@ async function dispatchLocked(
       lastReport: role.lastReport ?? null,
       maxSteps: state.maxSteps,
       sessionPromptBytes: state.sessionPromptBytes ?? null,
+      contextLimit: turnContextLimit(contextLimit),
       // A pre-assigned session id is written before the CLI starts. A crash during the turn
       // still leaves the id for the resume after `--resume-interrupted`. The
       // result write below replaces it, with null when the turn kept no id.
@@ -831,6 +844,7 @@ async function recoverLifecycle(state, args, { paths, signal, readProcessCommand
     // and time come from that turn's `lastDispatch`, because this call's
     // `--role` need not be the role that ended uncertainly.
     await recordUncertainTurn(state, roleName);
+    warnRoleRunContextLimit(state);
     await writeState(paths.stateFile, state);
     throw new RoleError(
       "Previous turn ended uncertainly; state marked interrupted. Use abort, or dispatch --resume-interrupted to continue.",
@@ -1075,6 +1089,9 @@ function recordRoleSession(target, source) {
   } else {
     delete target.taskSentTo;
   }
+  // The mark that binds the reviewed record to the last reviewer turn (ADR 0416).
+  if (source.reviewedMark) target.reviewedMark = source.reviewedMark;
+  else delete target.reviewedMark;
   // Saved Muse model-list confirmations belong to the role's run and carry across dispatch processes.
   if (
     Array.isArray(source.museListedModels) &&

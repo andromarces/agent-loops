@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultAgents } from "../../src/agents/index.mjs";
 import { runCodex } from "../../src/agents/codex.mjs";
@@ -1061,9 +1061,97 @@ test("codex logs one warning when the rollout path is not a readable file", asyn
     const warnings = warn.mock.calls.filter(([line]) => String(line).includes("rollout file"));
     expect(warnings).toHaveLength(1);
     expect(state.conversationCompacted).toBeUndefined();
+    // The failed check is not a proof that the conversation was kept (issue #2720).
+    expect(state.compactionUnknown).toBe(true);
   } finally {
     warn.mockRestore();
   }
+});
+
+// Usefulness: verifies #2720: a found rollout file whose read fails leaves the compaction check
+// unproven, apart from the missing-file path. Windows and root ignore the file mode.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "codex marks the compaction check unknown when the rollout read fails",
+  async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const id = "th-denied";
+      const path = rolloutFile(id);
+      vi.mocked(exec).mockImplementationOnce(async () => {
+        await writeRollout(path, [{ type: "session_meta" }]);
+        await chmod(path, 0o000);
+        return { stdout: OK_EVENTS_AT(id), stderr: "" };
+      });
+      const state = { kind: "codex", sessionId: null, model: null, effort: null };
+      await runCodex(state, "p", { cwd: "/dir" });
+      expect(state.compactionUnknown).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
+
+// Usefulness: verifies #2720: a rollout that the turn did not extend proves nothing, so the check is
+// unknown and not "no compaction".
+test("codex marks the compaction check unknown when the turn adds no rollout record", async () => {
+  const id = "th-unchanged";
+  await writeRollout(rolloutFile(id), [
+    { type: "session_meta", timestamp: "2000-01-01T00:00:00.000Z" },
+  ]);
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: OK_EVENTS_AT(id), stderr: "" });
+
+  const state = { kind: "codex", sessionId: id, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir" });
+
+  expect(state.compactionUnknown).toBe(true);
+  expect(state.conversationCompacted).toBeUndefined();
+});
+
+// Usefulness: verifies #2720: a turn record without the completion record of the turn can stop
+// before the compaction record, so the check is unknown.
+test("codex marks the compaction check unknown when the turn has no completion record", async () => {
+  const id = "th-open";
+  vi.mocked(exec).mockImplementationOnce(async () => {
+    await writeRollout(rolloutFile(id), [
+      {
+        type: "event_msg",
+        timestamp: "2000-01-01T00:00:00.000Z",
+        payload: { type: "task_complete" },
+      },
+      { type: "event_msg", timestamp: new Date().toISOString(), payload: { type: "task_started" } },
+    ]);
+    return { stdout: OK_EVENTS_AT(id), stderr: "" };
+  });
+
+  const state = { kind: "codex", sessionId: id, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir" });
+
+  expect(state.compactionUnknown).toBe(true);
+});
+
+// Usefulness: verifies #2720: a cut-short last line can be the compaction record, so the check is
+// unknown. A complete turn of the same thread stays checked.
+test("codex marks the compaction check unknown when a turn record is cut short", async () => {
+  const id = "th-cut";
+  const record = () => ({
+    type: "event_msg",
+    timestamp: new Date().toISOString(),
+    payload: { type: "task_complete" },
+  });
+  const turn = (tail) => async () => {
+    await mkdir(join(rolloutFile(id), ".."), { recursive: true });
+    await appendFile(rolloutFile(id), JSON.stringify(record()) + "\n" + tail);
+    return { stdout: OK_EVENTS_AT(id), stderr: "" };
+  };
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+
+  vi.mocked(exec).mockImplementationOnce(turn(""));
+  await runCodex(state, "p", { cwd: "/dir" });
+  expect(state.compactionUnknown).toBeUndefined();
+
+  vi.mocked(exec).mockImplementationOnce(turn('{"type":"compac'));
+  await runCodex(state, "p", { cwd: "/dir" });
+  expect(state.compactionUnknown).toBe(true);
 });
 
 // Usefulness: a malformed rollout line is skipped and a later compacted line still counts.

@@ -24,6 +24,7 @@ import {
   requireHeldUnconfirmedSession,
   setMainLoopUsage,
   singleSessionId,
+  stderrDetail,
   turnExecOptions,
 } from "./shared.mjs";
 
@@ -130,20 +131,22 @@ function flagModelRefusalFromEvents(error, events) {
 /**
  * Builds the message for a failed turn. A killed, timed-out, or cut turn, and a start failure with
  * no exit code, report the cause alone. An ordinary exit reports the terminal error message, which
- * is bounded, and the stream byte counts.
+ * is bounded, and the stream byte counts. An ordinary exit with no session.error event also adds
+ * the bounded stderr detail after the counts.
  */
 function failureMessage(error, events, timeout, roots) {
   const cleaned = cleanTerminalText(terminalErrorMessage(events), roots);
   const detail = boundedDetail(cleaned, DETAIL_LIMIT);
   const stdoutBytes = byteLength(error?.stdout);
   const stderrBytes = byteLength(error?.stderr);
+  const stderr = terminalErrorEvent(events) ? "" : stderrDetail(error?.stderr, roots);
   return sharedFailureMessage({
     agent: "copilot",
     err: error,
     timeout,
     detail,
     noDetail: NO_DETAIL,
-    note: ` (${stdoutBytes} stdout bytes, ${stderrBytes} stderr bytes)`,
+    note: ` (${stdoutBytes} stdout bytes, ${stderrBytes} stderr bytes)${stderr && `, stderr: ${stderr}`}`,
   });
 }
 

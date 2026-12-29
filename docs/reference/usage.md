@@ -56,6 +56,7 @@ agent-loop --orchestrator codex --worker claude --reviewer agy   --task "Add a R
 agent-loop --orchestrator codex --worker claude --reviewer agy   --task "Add a README line that names the project."   --max-steps 10 --continue-from ./run.json --transcript ./run.json
 ```
 
+- A continued orchestrator conversation that holds the same instructions gets a short continuation prompt with the current state and a changed task. A fresh or replaced conversation gets the full first prompt. So does a transcript with no `roles.orchestrator.delivered` record, and a run whose instructions changed. A second continuation from the same record gets it too. The record holds digests and its claim only.
 - A `--continue-from` run accepts `--worker-note <text>`, which the first worker turn of the continued run includes. A batch resume passes it in three cases only. Two cases are uncommitted edits from a turn under a replaced task or from a refused worker turn. The third case is a proven interrupted worker turn. The flag is refused without `--continue-from`, in `review-only`, and for a blank value.
 
 - Operator `--task`, `--task-file`, and `--worker-note` stop at 65,536 UTF-8 bytes at intake. A stored role task resumes without a new check.
@@ -71,7 +72,8 @@ agent-loop --orchestrator codex --worker claude --reviewer agy   --task "Add a R
     - A Claude turn whose single `init` model differs from the one `modelUsage` model records the `modelUsage` model. Plan mode answers a requested `haiku` turn on `claude-sonnet-5-5` while `init` names `claude-haiku-5-5` (issue #1376, Claude Code 2.1.317). A record written before this change holds the `init` model, and a plan-mode probe compares it with the probe's `init` model. A Claude worker record compares with the probe's `init` model when it exists, and with `resolvedModel` otherwise. A Claude reviewer or orchestrator record compares with the probe's `resolvedModel`. A present source that is not `init` or `modelUsage` fails closed.
   - A run whose probe resolves another model is refused with exit 1, because the CLI default or alias changed. The model flags must equal the earlier run's, so a new `--<role>-model` value is refused too: restore the earlier default in the CLI, or start a new run without `--continue-from`. The probe is one extra model call per such role. A probe that does not name one model skips the comparison with a warning, and a failed probe refuses.
   - A role whose latest recorded turn is unresolved is not probed or compared, and the run warns that the default-model check did not run because that turn did not name one model. A `claude`, `copilot`, `opencode`, or `muse` role with no record, from an earlier version, gets the same warning. `codex` and `agy` report no resolved model in a supported output, so a change of their default model is not detected, and the run says so: pass an explicit `--<role>-model` in both runs to pin it. The refusal writes no transcript, so `--transcript` can name the `--continue-from` file without a refusal overwriting the sessions it holds.
-- `--transcript` rewrites its file at exit through a temporary file in the same directory and a rename, so a failed write leaves the earlier file whole, and the earlier file is read whole with no size limit. When it names the `--continue-from` file, the new file keeps every earlier event in order, then one `continued` event that records the earlier `exitCode`, `error`, and `maxSteps`, then the events of the continued run. The top-level `exitCode`, `error`, `options`, and `roles` describe the continued run. A different `--transcript` path holds only the continued run's events.
+- `--transcript` rewrites its file at exit through a temporary file in the same directory and a rename. So a failed write leaves the earlier file whole. The earlier file is read whole with no size limit.
+- When `--transcript` names the `--continue-from` file, the new file keeps every earlier event in order. One `continued` event follows, then the events of the continued run. That `continued` event records the earlier `exitCode`, `error`, and `maxSteps`. The top-level `exitCode`, `error`, `options`, and `roles` describe the continued run. A different `--transcript` path does not take the earlier events. It can take the latest worker report, and an undelivered stopped result with its pull request records and a `continued` event.
 - The completion gate state is restored only when the work tree is unchanged (ADR 0023, restated in ADR 0026). A headless run that returns an exit code ends its transcript with a `gate` event that holds its final gate state. A run that ends on a thrown error (for example SIGINT) writes none. A continued run does not trust that record.
   - It replays the earlier events in file order through the same transitions the loop applies (a worker result clears the accept, and a reviewer result sets `reviewerRan` and sets or clears the accept from its record verdict and non-empty checks value), and a `continued` event restarts the replay at the reset state. It restores the gate only when every event is well formed (a role of exactly `worker` or `reviewer` on a result, and the fields of an `ok` or `error` result), no worker or reviewer invocation is left without a result, the last event is the `gate` event, the replayed state equals it, the reviewed state is well formed (a Git head or `unborn`, a SHA-256 digest, an exact snapshot), and the current work tree has the same head and digest. The restored reviewed state comes from the current work tree, not from the file. Then a reviewer accept on that state still satisfies `--require-accept`, a `--require-ci` gate, or a `--mode review-only` finish with no new reviewer turn, and the orchestrator prompt says so.
   - In a `json` transcript, the replay uses the stored record, its `verdict` key, and its `checks` value, not a response line.
@@ -90,6 +92,10 @@ agent-loop --orchestrator codex --worker claude --reviewer agy   --task "Add a R
 ## Loop policy and actions
 
 The headless `--mode` is off by default, so a run without the flag keeps the current behavior.
+
+A worker turn whose result carries `mainWorkTreeChanged` ends a headless run on exit 1. The change was observed during that turn, and another actor can cause it. The orchestrator takes no further turn, and no child runs ([ADR 0405](https://github.com/andromarces/agent-loops/blob/main/adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md)). The error names the paths. A fast-forward, `mainWorkTreeChangedInTurn`, and a canceled or fatal worker turn cause no such stop. A cancel during the reads after the turn can end the run on exit 130, and the record keeps the stop.
+
+Check the change, then continue the run with `--continue-from`. The continuation prints one warning that names the paths. Its first orchestrator turn receives the result of the stopped worker turn. A later continuation gives that result again until an orchestrator action follows it, also with another `--transcript` file. On that turn, a refusal in the result directs no abort.
 
 The headless gate follows turn order only; an edit made outside the loop after a reviewer accept is not detected. `agent-loop --require-ci <pr>` applies the same PR gate headlessly, so the runtime resolves the PR head there too (#293). A headless gate refusal is satisfied by a reviewer turn, and the run ends on exit 1 when a finish is refused again with no child turn in between, so budget `--max-steps` for a required check that is still pending.
 
@@ -135,7 +141,10 @@ Before init, the interactive parent tells the operator that the reviewer turn ke
 - A headless run that takes only `--require-ci` supplies the status for the gated PR (issue #350).
 - A headless run renders the same status in the result prompt the orchestrator receives after a reviewer turn, as `prChecks` beside the response and the reviewed state, so the orchestrator holds the status and the reviewer checks value in one prompt.
 - A worker or reviewer turn can carry `"shellDenied": true` in the headless result prompt when the stream holds a refused shell call or when the turn text holds the denial text, which is a fallback (ADR 0303).
-- A worker result whose turn ended with `refusedModel` carries that field in the headless result prompt and adds one line: do not send the turn again, abort with the model refusal in the reason. A worker result whose turn ended with `transient: "no-route"` and no `mainWorkTreeChanged` adds one line: send the same turn again at most two times, then abort and name the no-route failure in the reason. A worker or reviewer result with `quotaExhausted` and no `mainWorkTreeChanged` adds one line: do not send the turn again, abort with the quota stop in the reason. A worker result with any `transient` value, `workTree.clean: false`, and no `mainWorkTreeChanged` adds one line. It says to tell the worker, on the retry, to read `git status` and `git diff` first, then keep and finish the uncommitted edits.
+- The headless result prompt includes the worker result's `refusedModel` field. For a current result, the prompt directs an abort with the model refusal in the reason and no retry. For a stopped result delivered on continuation, it names the current worker model and treats the refusal as past evidence.
+- A worker result with `transient: "no-route"` and no `mainWorkTreeChanged` adds one line. It says to send the same turn again at most two times. It then says to abort and name the no-route failure in the reason.
+- A worker or reviewer result with `quotaExhausted` and no `mainWorkTreeChanged` says: do not send the turn again, abort with the quota stop in the reason.
+- A worker result with any `transient` value, `workTree.clean: false`, and no `mainWorkTreeChanged` adds one line. It says to tell the worker, on the retry, to read `git status` and `git diff` first. The worker then keeps and finishes the uncommitted edits.
 - `testRun` also appears in the headless result prompt beside the reviewer response, and a reviewer turn that ends in an error carries it in the transcript.
 
 ## A headless task whose worker opens the PR
@@ -283,7 +292,7 @@ The headless `agent-loop` command runs its own orchestrator and renders its own 
 prompt ([ADR 0013](https://github.com/andromarces/agent-loops/blob/main/adr/0013-bound-the-headless-required-check-wait.md)). A `role` parent does not follow that prompt. It follows the wait
 rules in [Waiting for required checks](../orchestrator/waiting-for-checks.md), and it runs the wait itself.
 
-The `--all` wait and the `noCheckSource` field are in [Waiting for required checks](../orchestrator/waiting-for-checks.md#waiting-for-required-checks). The headless orchestrator prompt carries the same rule when it gives the `--all` command.
+The `--all` wait and the `noCheckSource` field are in [Waiting for required checks](../orchestrator/waiting-for-checks.md#waiting-for-required-checks). A headless wait result carries the same rule in `outcomeRules` when the prompt gives the `--all` command.
 
 ## Work tree and delivery
 
@@ -300,6 +309,8 @@ The transcript records each validated orchestrator action, each child result, an
 - A `--transcript` outside the work tree has no removal command. Its excerpt files sit in a sibling `.excerpts` directory, which the user deletes with it. A transcript inside the work tree uses a private directory under `stateRoot()`, which the run removes.
 
 A headless run also writes a transcript outside the work tree before and after each worker turn (ADR 0370). It writes again after a pull request declaration of that turn. A failed write only warns.
+
+The reviewer role can hold `reviewedMark`, which binds the reviewed record of its session to the last reviewer turn. That record sits outside the transcript and holds no file content ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)).
 
 It records a top-level `runNonce`, a random UUID of the run (ADR 0027). The nonce binds the session record of [ADR 0027](https://github.com/andromarces/agent-loops/blob/main/adr/0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) to that run, because no transcript field before the first turn is unique to a run. The transcript records `mode` only when the run named one (issue #337), so a mode-free run writes the same file shape as before, except for that `runNonce`.
 
@@ -331,6 +342,8 @@ The input is refused with `--pr`, `--require-ci`, and `--mode review-only` befor
 
 A `pr-undeclared` event records the PR that a worker turn opened and the runtime refused to declare, because the required-check sources are unreadable (#1111). It carries `pr` and `stepsUsed`. The runtime applies the `head-compare` check of that PR at finish, and the event is not a declaration: a continuation restores no PR from it.
 
+The `result` event of a stopped worker turn carries `mainWorkTreeStop: true` (ADR 0405). That one record is the only evidence of a main work tree stop. A run with no `--transcript` keeps no record, so no later run receives the result.
+
 A `pr-declared` event records the PR that the runtime resolved after a worker turn of a run with no `--pr` and no `--require-ci`. It carries `pr` and `stepsUsed` (ADR 0043, ADR 0045). A continuation of a declared run emits the same event with `restored: true`, except for a same-PR compare (ADR 0186). The runtime resolves the PR from Git and GitHub state only, and applies the `--require-ci` gate to that PR at finish (ADR 0045). The run ends through a reviewer accept with passing required checks, and a finish is refused while a check fails or is pending. [A headless task whose worker opens the PR](#a-headless-task-whose-worker-opens-the-pr) lists the states that leave a run undeclared.
 
 A `worker-report` event records, in a continued run, the latest worker report of the earlier run, when one exists: its `conclusion`, `blockers`, and `deferred`, redacted. A later continuation reads it for the worker checkpoint of a new orchestrator conversation (ADR 0325).
@@ -343,9 +356,9 @@ A `gate` event is the last event of a run that returned an exit code. It holds t
 
 An `invocation` event exists for every CLI call: orchestrator attempts, orchestrator repair turns, and child turns, with `status` `ok` or `error`. Every `invocation` event carries `promptBytes`, the UTF-8 byte length of the rendered prompt, and `contextTokens`, the current context use or null. The turn log line carries the same two fields. When the adapter exposes usage, the event carries a `usage` object. The Claude and Copilot adapters map it from the CLI result:
 
-- `models`: the per-model usage map keyed by model id. The Claude CLI exposes it; the Copilot CLI does not.
+- `models`: the per-model usage map keyed by model id. The Claude CLI exposes it, and the Copilot CLI does not. On resumed turns of saved runs, Claude Code 2.1.358 reported running totals of the session here.
 - `mainLoop`: the top-level `usage` field. Copilot exposes a session-cumulative `result.usage` object here, with no token counts and possible `codeChanges.filesModified` paths. Claude exposes its main-loop usage here.
-- `totalCostUsd`: `total_cost_usd`. The CLI must expose it for this key to exist; Copilot does not.
+- `totalCostUsd`: `total_cost_usd`. The CLI must expose it for this key to exist, and Copilot does not. In those Claude Code 2.1.358 runs, it was also a running total of the session.
 
 Do not sum Copilot `mainLoop` values across invocation events. Its usage is cumulative for the session, not per turn.
 
@@ -364,11 +377,12 @@ The Codex adapter maps `turn.completed.usage` to `mainLoop`. The map contains in
 
 The Muse adapter maps the last `run.usage` payload to `mainLoop` and its `models` array to `models`, a map keyed by model id whose values hold the reported token and call fields (`input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, `calls`). The resolved model comes from the model ids in `run.usage.models`, not from the model-list check. A failed turn keeps the usage its output reported.
 
-Every supported adapter maps its usage as above; an `invocation` event omits `usage` only when the CLI output carries no mapped usage. Per-model usage shows which models ran inside a turn. It cannot separate parent tokens from subagent tokens on the same model.
+Every supported adapter maps its usage as above. An `invocation` event omits `usage` only when the CLI output carries no mapped usage. Per-model usage shows which models ran. On resumed turns, Claude Code 2.1.358 reported it for the session up to that turn, not for one turn. The map cannot separate parent tokens from subagent tokens on the same model.
 
 `contextTokens` is a number only when the adapter exposes one request's current context use. Claude uses the final assistant message. OpenCode uses the final `step_finish` step. Codex and Copilot record null, because their usage is cumulative for the session. Antigravity records null, because its result usage aggregates the turn. Muse records null because its output reports no context size.
 
 An `invocation` event also carries `conversationCompacted: true` when its turn compacted the role conversation.
+It carries `compactionUnknown: true` when the check for a compaction could not complete.
 Claude Code and Codex report this signal.
 OpenCode reports it only under the conditions below.
 Copilot, Antigravity, and Muse report no signal, so the runtime detects no compaction for them (ADR 0383).
@@ -380,9 +394,50 @@ It reports no signal for a failed turn, a cancel before or during export, or a s
 It reports no signal when any stream part lacks a valid message id or the stream has no confirmed session.
 It reports no signal when the startup-file check refuses or fails, or the export fails or is unreadable.
 
+The headless orchestrator sends the rule of a result field once per conversation, and a later result names the field in one line. The full rule goes out again after a replacement, a context-limit restart, a compaction, or a failed turn. It also goes out again after a turn with no completed compaction check. An OpenCode turn with no signal, or an export without the turn messages, has none. Neither does a Codex rollout read that fails or holds no completion record of the turn. Nor does Claude Code output without its init and result events.
+
+A transcript with no null-report record key for a child role has an unknown follow-up state. A version without that key writes only such transcripts. Its continuation sends the full first prompt, which then holds the null-report rules. The state stays unknown until a continuation accepts an orchestrator action.
+
+A delivery record is valid for one continuation. Each run removes or empties its claim before the first send, when it can. It counts for sequential `agent-loop` runs of one conversation when each run has all of these:
+
+- This version of `agent-loop` or a later one.
+- The same session records root.
+- A claim folder that stays writable.
+
+Every other sequence is a limit, and after one, a short line or prompt can point to a lost rule. The limits include these:
+
+- Overlapping runs of one conversation.
+- A records root that changes between runs.
+- A claim that can be neither removed nor emptied.
+- A run of a version without claims in between.
+- Session use outside `agent-loop`.
+
+The claim of a record is under `<tmpdir>/agent-loops/session-records/delivery/`, so a cleared temporary directory costs one full prompt. A run writes and touches no claim under a records root inside the work tree. A run with no transcript writes no claim. A claim that cannot be removed is emptied, and it bars a new record. One small claim file for each conversation stays.
+
+A Copilot, Antigravity, or Muse orchestrator gives no signal. It gets each field rule in full on each result, and the full first prompt on a continuation ([ADR 0415](https://github.com/andromarces/agent-loops/blob/main/adr/0415-send-each-headless-orchestrator-rule-once-per-conversation.md)).
+
 An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, Antigravity, and Muse stay unclassified (ADR 0255).
 
 On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with a checkpoint of the same form. An orchestrator checkpoint omits its report when the prompt already holds that report.
+
+`--context-limit-tokens <n|off>` limits the context of every role through the compaction setting of its CLI. The headless command, `role` init, and `batch start` accept it ([ADR 0414](https://github.com/andromarces/agent-loops/blob/main/adr/0414-limit-role-context-with-the-compaction-setting-of-each-cli.md)).
+
+- The default is 200,000. The value is `off` or an integer of 100,000 or more. Any other value is refused before any turn.
+- `off` passes no setting to any CLI.
+- Claude Code gets `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. An operator value of that variable wins over the default, and loses to a named flag. An older CLI ignores it.
+- A run that starts inside a Claude Code or OpenCode turn of an outer run ignores the limit of that outer run. An operator value passes through both runs, with one exception.
+  - In a nested run, a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` equal to the value that the outer run set counts as the value of the outer run. Name the flag on the nested run to set a limit.
+- Codex gets `-c model_auto_compact_token_limit=<n>`, which replaces the value of the Codex config.
+- OpenCode loads one runtime plugin that lowers the `limit.input` of a model to the limit. The plugin never raises a value, and a model with no known window keeps its state.
+- The OpenCode limit covers each model whose final window comes from the catalog, or from the value that the plugin transforms see. It does not cover a value that OpenCode applies from the operator config after those transforms.
+  - An explicit `limit.input` stays, also against a named flag.
+  - In OpenCode 2.0.4 and 2.5.1, an alias is not covered when its config raises a window from a base at or below the limit. An alias is a model with a `modelID` or a legacy `id` of a catalog model.
+  - In OpenCode 2.0.0 to 2.0.3, a config-only model is not covered. A window that the config raises from at or below the limit is not covered either.
+- An inline `OPENCODE_CONFIG_CONTENT` that does not parse as an object, or whose `plugins` is not a list, passes unchanged. That turn has no limit, and the run warns.
+- A plugin file that cannot be written does not stop the turn. That turn has no limit, and the run warns.
+- The limit has no effect when the operator turned automatic compaction off in the CLI. For OpenCode, that is `compaction.auto: false`. For Claude Code, that is `autoCompactEnabled: false`, `DISABLE_AUTO_COMPACT`, or `DISABLE_COMPACT`. No such switch is known for Codex.
+- Copilot CLI, Antigravity, and Muse Code are not covered. A headless run and a batch warn once at the start. A `role` run warns once, at the first call that reaches a state with a role on one of these CLIs.
+- `--continue-from`, `batch resume`, and later `role` calls keep the stored value and its named mark. A flag named on `--continue-from` replaces it. A record from an earlier version takes the default.
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 
@@ -431,3 +486,5 @@ A headless run that ends on a fatal error prints the test-command result in its 
 | 2    | Step limit reached (`--max-steps`) with work remaining. `--continue-from` continues that run.                                                                                                                                                                                                                                                                                                                                                                   |
 | 4    | Orchestrator returned a `finish` that set `unresolvedCompare: true`. The run is a recorded finish, not a failure: the summary is printed as for exit 0 and the transcript holds no error. The code is what tells an exit-code-only consumer that the PR-head compare was never verified. A consumer that treats any nonzero code as failure must special-case 4, and so must a consumer that reads the transcript `exitCode`.                                   |
 | 130  | Interrupted by `Ctrl+C` (active children killed), or on Windows by Ctrl+Break or a console close.                                                                                                                                                                                                                                                                                                                                                               |
+
+A main work tree stop ends the run on exit 1. Cancellation can end the run first on exit 130 (ADR 0405).

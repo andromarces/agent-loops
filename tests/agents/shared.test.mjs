@@ -1,7 +1,8 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   boundedDetail,
   childRan,
+  cleanTerminalText,
   clearRoleSession,
   closingText,
   failedWithLine,
@@ -10,6 +11,8 @@ import {
   setMainLoopUsage,
   setUsageOrDelete,
   singleSessionId,
+  stderrDetail,
+  structuredDetail,
   turnExecOptions,
 } from "../../src/agents/shared.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
@@ -221,4 +224,280 @@ test("clearRoleSession clears the session and the body-edit pending mark", () =>
   expect(state.sessionId).toBeNull();
   expect(state.bodyEditRulesPending).toBeUndefined();
   expect(state.sessionPromptBytes).toBe(0);
+});
+
+const ESC = "\x1b";
+const colored = (text) => `${ESC}[31m${text}${ESC}[0m`;
+
+// Requirement: a color-formatted path becomes [path] with no escape character (issue #2762).
+// Usefulness: covers a POSIX path in both cleaner entry points, where the color code hid the path start.
+test("terminal cleanup replaces a color-formatted POSIX path", () => {
+  const text = `open ${colored("/opt/example/a.json")} failed`;
+  expect(stderrDetail(text, [])).toBe("open [path] failed");
+  expect(cleanTerminalText(text, [])).toBe("open [path] failed");
+});
+
+// Requirement: a color-formatted Windows path becomes [path] (issue #2762).
+// Usefulness: covers the drive form, which has its own path start.
+test("terminal cleanup replaces a color-formatted Windows path", () => {
+  const text = `open ${colored(String.raw`C:\Users\user\a.js`)} failed`;
+  expect(stderrDetail(text, [])).toBe("open [path] failed");
+});
+
+// Requirement: a hyperlink, cursor, or charset sequence leaves no text and hides no path (issue #2762).
+// Usefulness: covers a link target with a space, which the Node.js strip function keeps on Node 24.
+test("terminal cleanup removes hyperlink, cursor, and charset sequences", () => {
+  const link = `${ESC}]8;;file:///opt/my dir/a.txt\x07the log${ESC}]8;;${ESC}\\`;
+  expect(stderrDetail(`see ${link} now`, [])).toBe("see the log now");
+  expect(stderrDetail(`${ESC}[2K${ESC}[1Gopen ${ESC}(B${ESC}[m/opt/a failed`, [])).toBe(
+    "open [path] failed",
+  );
+  expect(stderrDetail("one\vtwo\fthree", [])).toBe("one two three");
+});
+
+// Requirement: a sequence inside a secret or a download token defeats no mask (issue #2762).
+// Usefulness: covers a split value, and a value that itself holds a control character.
+test("terminal cleanup redacts a secret and a token that sequences split", () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "SYNTHETIC-VALUE-0001");
+  vi.stubEnv("AGENT_LOOP_OTHER_SECRET", "CONTROL\x07VALUE-0002");
+  vi.stubEnv("AGENT_LOOP_TEST_TOKEN", "SLASHED/VALUE-0003");
+  try {
+    const stderr = `a SYNTHETIC-${ESC}[1mVALUE-0001 b CONTROL\x07VALUE-0002 https://raw.githubusercontent.com/o/r?token=AB${ESC}[0mCDEF`;
+    expect(stderrDetail(stderr, [])).toBe(
+      "a [redacted:AGENT_LOOP_TEST_SECRET] b [redacted:AGENT_LOOP_OTHER_SECRET] https://raw.githubusercontent.com/o/r?token=[redacted:token]",
+    );
+    // The session.error path has no earlier redaction than the cleanup.
+    expect(cleanTerminalText("CONTROL\x07VALUE-0002", [])).toBe(
+      "[redacted:AGENT_LOOP_OTHER_SECRET]",
+    );
+    expect(stderrDetail(`c SLASHED${ESC}[0m/VALUE-0003`, [])).toBe(
+      "c [redacted:AGENT_LOOP_TEST_TOKEN]",
+    );
+    // A boundary behind a redacted value stays at its place in the shorter or longer text.
+    expect(stderrDetail(`SYNTHETIC-${ESC}[1mVALUE-0001 see\x07/opt/a`, [])).toBe(
+      "[redacted:AGENT_LOOP_TEST_SECRET] see [path]",
+    );
+    // A path behind a value that only the second redaction finds has its boundary at the marker.
+    expect(stderrDetail(`SYNTHETIC-${ESC}[1mVALUE-0001\\\\srv\\a`, [])).toBe(
+      "[redacted:AGENT_LOOP_TEST_SECRET][path]",
+    );
+    // The stream redaction of an adapter masks only the part before an escaped sequence.
+    expect(
+      structuredDetail(
+        `https://raw.githubusercontent.com/o/r?token=[redacted:token]${ESC}[0mCDEF end`,
+        [],
+      ),
+    ).toBe("https://raw.githubusercontent.com/o/r?token=[redacted:token] end");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a control character that is the only boundary of a path or token host stays a boundary (issue #2762).
+// Usefulness: covers the masks that a plain removal of the character loses.
+test("terminal cleanup keeps the boundary that a control character gives", () => {
+  expect(
+    stderrDetail(
+      `see\x07/opt/a.json and see${ESC}]0;title\x07/opt/b at\x07raw.githubusercontent.com/o/r?token=ABCDEF`,
+      [],
+    ),
+  ).toBe("see [path] and see [path] at raw.githubusercontent.com/o/r?token=[redacted:token]");
+  expect(stderrDetail("in\x07my rel/a.json", ["my rel"])).toBe("in [path]");
+});
+
+// Requirement: a known root counts in full with its spaces (issue #2762).
+// Usefulness: covers a trailing separator, a Git Bash drive, a quote in the root, and plain text after a root.
+test("terminal cleanup replaces a known root that holds a space", () => {
+  const roots = [
+    "/home/jane doe",
+    "/home/jane doe/work app/",
+    String.raw`C:\Users\Jane Doe`,
+    "/home/o'brien dir",
+  ];
+  for (const [text, expected] of [
+    ["open /home/jane doe/work app/a.json failed", "open [path] failed"],
+    [`open ${colored("/home/jane doe/work app/a.json")} failed`, "open [path] failed"],
+    [String.raw`open C:\Users\Jane Doe\a.json failed`, "open [path] failed"],
+    ["open file:///C:/Users/Jane Doe/a.json failed", "open [path] failed"],
+    ["open /c/Users/Jane Doe/a.json failed", "open [path] failed"],
+    ["at/home/jane doe/work app/a.json failed", "at[path] failed"],
+    ["open '/home/jane doe/work app/a b/c.json' failed", "open '[path]' failed"],
+    ["open '/home/o'brien dir/a.json' failed", "open '[path]' failed"],
+    ["/home/jane doe/work app is not supported for model", "[path] is not supported for model"],
+  ]) {
+    expect(stderrDetail(text, roots), text).toBe(expected);
+  }
+});
+
+// Requirement: a known root ends only at a name boundary (issue #2762).
+// Usefulness: covers a sibling name that starts with the root, where the root must not match.
+test("terminal cleanup does not match a known root inside a longer name", () => {
+  expect(stderrDetail("open /my work/app2/x failed", ["/my work/app"])).toBe(
+    "open [path] work/app2/x failed",
+  );
+});
+
+// Requirement: a known root with no space changes no ordinary text that holds its name (issue #2762).
+// Usefulness: covers a model name, an API route, and a media type, which a literal root match corrupts.
+test("terminal cleanup keeps ordinary slash text that repeats a short root", () => {
+  for (const [text, root] of [
+    ["vendor/app", "/app"],
+    ["api/v1/chat", "/v1"],
+    ["application/json", "/json"],
+  ]) {
+    expect(stderrDetail(text, [root]), text).toBe(text);
+    expect(structuredDetail(text, [root]), text).toBe(text);
+  }
+});
+
+// Requirement: a known root with a space or a quote is masked wherever it stands (issue #2762).
+// Usefulness: covers a root directly after an option prefix or a word, for POSIX and Windows roots.
+test("terminal cleanup replaces a spaced root after an option prefix or a word", () => {
+  const roots = ["/home/jane doe", String.raw`C:\Users\Jane Doe`];
+  for (const [text, expected] of [
+    ["-I/home/jane doe/include", "-I[path]"],
+    [String.raw`-IC:\Users\Jane Doe\include`, "-I[path]"],
+    ["at/home/jane doe/a.json", "at[path]"],
+    [String.raw`atC:\Users\Jane Doe\a.json`, "at[path]"],
+  ]) {
+    expect(stderrDetail(text, roots), text).toBe(expected);
+  }
+  // A relative root takes its tail, and a second match inside the first one is masked too.
+  expect(stderrDetail("open my rel/a failed", ["my rel"])).toBe("open [path] failed");
+  expect(stderrDetail("open /my dir/my dir failed", ["/my dir"])).toBe("open [path] failed");
+});
+
+// Requirement: a removed terminal sequence unmasks no path and no token (issue #2762).
+// Usefulness: covers a sequence that takes a path start, a drive letter, or a token separator with it.
+test("terminal cleanup masks a path or token that a sequence cuts into", () => {
+  expect(stderrDetail(`open ${ESC}[/home/user/a failed`, [])).toBe("open [path] failed");
+  // A lone escape in front of a path takes no part of the mask with it.
+  for (const lead of [ESC, `${ESC}(`, "\x9b"]) {
+    expect(stderrDetail(`open ${lead}/opt/a failed`, []), lead).toMatch(/^open .?\[path\] failed$/);
+  }
+  // One path gets one mask, also when a sequence sits inside it.
+  expect(stderrDetail(`see\x07/opt/a${ESC}[0m/b${ESC}[1m/c`, [])).toBe("see [path]");
+  expect(stderrDetail(`open ${ESC}[${String.raw`C:\Users\user`} failed`, [])).toBe(
+    "open [path] failed",
+  );
+  expect(stderrDetail(`raw.githubusercontent.com/o/r${ESC}?token=ABCDEF`, [])).toBe(
+    "raw.githubusercontent.com/o/rtoken=[redacted:token]",
+  );
+});
+
+// Requirement: a path behind a download token is masked, also in text with a sequence (issue #2762).
+// Usefulness: covers a UNC path that has a boundary only behind the token marker.
+test("terminal cleanup masks a path that follows a download token", () => {
+  const url = "raw.githubusercontent.com/o/r?token=";
+  expect(stderrDetail(`${url}a-${String.raw`\\QQ`}${ESC}[0m end`, [])).toBe(
+    `${url}[redacted:token][path] end`,
+  );
+  // A root behind a marker that an earlier redaction wrote is matched in full.
+  expect(
+    stderrDetail(`${url}[redacted:token]/opt/QQ Records/a${ESC}[0m end`, ["/opt/QQ Records"]),
+  ).toBe(`${url}[redacted:token][path] end`);
+});
+
+// Requirement: a secret value that a token mark completes is redacted, as on main (issue #2762).
+// Usefulness: covers the redaction after the marks, in text with a sequence.
+test("terminal cleanup redacts a value that a token mark completes", () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "token],QZQZQZQZ");
+  try {
+    const text = `raw.githubusercontent.com/o/r?token=abc,QZQZQZQZ${ESC}[0m`;
+    expect(stderrDetail(text, [])).not.toContain("QZQZ");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a quote inside a known root cuts no mask (issue #2762).
+// Usefulness: covers a quoted path with a space behind the root, and an open quote before the root.
+test("terminal cleanup masks around a quote inside a known root", () => {
+  const roots = ["/home/o'brien dir"];
+  expect(stderrDetail("open 'file:///home/o'brien dir/a b.json' failed", roots)).toBe(
+    "open '[path]' failed",
+  );
+  expect(stderrDetail("'/s t /home/o'brien dir", roots)).toBe("'[path]");
+});
+
+// Requirement: a known root counts in full when a color code splits it (issue #2762).
+// Usefulness: covers the ripgrep form, where a mask of the path prefix broke the root match.
+test("terminal cleanup replaces a spaced root that a color code splits", () => {
+  const rg = (text) => `${ESC}[0m${ESC}[1m${colored(text)}`;
+  const windows = String.raw`C:\Client Records\work`;
+  const quote = "/opt/O'Brien Records/work";
+  const rows = [
+    [`/opt/${rg("Client")} Records/work/config.json`, "/opt/Client Records/work"],
+    [`C:\\${rg("Client")} Records\\work\\config.json`, windows],
+    [`/c/${rg("Client")} Records/work/config.json`, windows],
+  ];
+  for (const [path, root] of rows) {
+    expect(stderrDetail(`open ${path} failed`, [root]), path).toBe("open [path] failed");
+  }
+  expect(
+    stderrDetail(`open '/opt/O'${rg("Brien")} Records/work/config.json' failed`, [quote]),
+  ).toBe("open '[path]' failed");
+});
+
+// Requirement: a terminal sequence at any position of a match unmasks no part of it (issue #2762).
+// Usefulness: covers each split point of each match kind, with each form of sequence end.
+test("terminal cleanup masks a match that a sequence splits at any position", () => {
+  // Each sensitive part holds Q, Z, J, or a digit, and no other output text does.
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "QZQZ/JQZJ-0000");
+  const roots = ["/opt/QQ Records/work", "/opt/Z'Q Records/work"];
+  const matches = [
+    "/opt/QQ Records/work/ZZ.json",
+    "/opt/Z'Q Records/work/JJ.json",
+    "'/opt/Z'Q Records/work/JJ.json'",
+    "'/home/QQ/Z J.json'",
+    "file:///home/QQ/ZZ",
+    "~/QQ/ZZ",
+    String.raw`C:\QQ\ZZ`,
+    String.raw`\\QQ\ZZ`,
+    "https://raw.githubusercontent.com/o/r?token=8264197",
+    "QZQZ/JQZJ-0000",
+    "https://raw.githubusercontent.com/o/r?token=82QZQZ/JQZJ-0000",
+    "token=[redacted:token]QQ/ZZ",
+  ];
+  const sequences = [colored(""), "\x07", `${ESC}]0;t\x07`, `${ESC}]0;t${ESC}\\`, `${ESC}(B`];
+  const shown = [];
+  try {
+    for (const match of matches) {
+      for (const sequence of sequences) {
+        for (let at = 1; at < match.length; at++) {
+          const text = `open ${match.slice(0, at)}${sequence}${match.slice(at)} failed`;
+          const out = stderrDetail(text, roots);
+          if (/[QZJ\d]/.test(out)) shown.push(`${JSON.stringify(text)} -> ${out}`);
+        }
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(shown).toEqual([]);
+});
+
+// Requirement: text with no terminal sequence and no known spaced root stays as on main (issue #2762).
+// Usefulness: covers a marker rest, a home-relative user name, a relative root, and a root in a URL.
+test("terminal cleanup keeps plain text that holds no path", () => {
+  const text = "token=[redacted:token]x ~jane/a in the app https://example.com/home/user/docs";
+  expect(stderrDetail(text, ["/home/user", "app"])).toBe(text);
+});
+
+// Requirement: repeated unterminated terminal sequences do not slow the cleanup (issue #2762).
+// Usefulness: covers the one-byte hyperlink introducer, which a scan to the line end made quadratic.
+test("terminal cleanup removes repeated unterminated hyperlink introducers", () => {
+  expect(cleanTerminalText("\x9d".repeat(3) + "a \x9d8;;b\x07c", [])).toBe("a c");
+});
+
+// Requirement: a dropped line leaves no part of a secret that spans lines (issue #2762).
+// Usefulness: covers the redaction before the line filter, where a filter on raw text splits the value.
+test("terminal cleanup redacts a multi-line secret before it drops a line", () => {
+  vi.stubEnv("AGENT_LOOP_TEST_SECRET", "SYNTHETIC-HEAD-0004\nSYNTHETIC-TAIL-0004");
+  try {
+    const stderr = "DROP SYNTHETIC-HEAD-0004\nSYNTHETIC-TAIL-0004\nkept";
+    expect(stderrDetail(stderr, [], (line) => line.startsWith("DROP"))).toBe("kept");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

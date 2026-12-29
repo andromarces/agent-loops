@@ -10,6 +10,8 @@ The superseded part is the literal root list of `/tmp` and `/private/tmp` on POS
 
 [ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) keeps its existing partial supersession by [ADR 0108](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md), and this ADR replaces no further part of it.
 
+Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced part is decision 5, only for the headless orchestrator prompt. That prompt states only the actions of the rule. Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0108: Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md). The replaced parts are:

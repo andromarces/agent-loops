@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { execa } from "execa";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { initialPrompt, resultPrompt, waitChecksCommand } from "../../src/prompts/orchestrator.mjs";
+import { withEveryOutcome, withOutcome } from "../wait-outcome-helpers.mjs";
 
 const WAIT_PREFIX = 'role wait-checks --cwd "/work tree"';
 
@@ -112,7 +113,7 @@ test("no turn timeout gets a wait that outlasts the turn", () => {
 test.each([1, 2, 5, 10, 11])("a %s second turn names no wait", (timeout) => {
   const prompt = waitPrompt(timeout);
   expect(prompt).not.toContain("--pr 42 --timeout");
-  expect(prompt).not.toContain("Wait for the required checks at two points");
+  expect(prompt).not.toContain("Wait for the required checks at these points");
   expect(prompt).toMatch(/too short/i);
   expect(prompt).toMatch(/abort with the pending check/i);
 });
@@ -120,7 +121,7 @@ test.each([1, 2, 5, 10, 11])("a %s second turn names no wait", (timeout) => {
 // Usefulness: verifies the ADR 0010 child-exit rule reaches the headless
 // orchestrator, so an unobserved exit is not read as a clean machine (issue #348).
 test("the headless wait states the childExitUnconfirmed rule", () => {
-  const prompt = waitPrompt(3600).replace(/\s+/g, " ");
+  const prompt = withOutcome(waitPrompt(3600), "childExit").replace(/\s+/g, " ");
   expect(prompt).toMatch(/"childExitUnconfirmed": true[^.]*unaccounted/i);
   expect(prompt).toMatch(/settle that process before you start another wait/i);
 });
@@ -154,7 +155,12 @@ test.each([
           );
         }
       }
-      expect(SURFACES[0].render(timeout, prompts)).toContain(`${word}-second window expired`);
+      const { waitOutcomeRules } = await import("../../src/prompts/wait-outcomes.mjs");
+      const rules = waitOutcomeRules(
+        { status: "ok", childExitUnconfirmed: true },
+        { mode: "gate", waits: 1, all: true, allRun: false, bound },
+      );
+      expect(rules.join("\n")).toContain(`${word}-second window expired`);
     } finally {
       vi.doUnmock("../../src/lib/checks/check-wait.mjs");
       vi.resetModules();
@@ -474,9 +480,9 @@ test("the headless --all wait renders the shell commands of the required wait", 
 // instruction (issue #974). A repeated outcome sentence makes the rule
 // that a headless orchestrator reads after every wait malformed.
 test("the headless noRequiredChecks rule states its outcome once, before the --all instruction", () => {
-  const prompt = waitPrompt(100);
+  const prompt = withOutcome(waitPrompt(100), "noRequiredChecks").replace(/\s+/g, " ");
   const start = prompt.indexOf('"noRequiredChecks": true means');
-  const rule = prompt.slice(start, prompt.indexOf("Run the same command once with --all", start));
+  const rule = prompt.slice(start, prompt.indexOf('On "noRequiredChecks", run', start));
   expect(rule.match(/It is no pass/g)).toHaveLength(1);
   expect(rule).toMatch(/It is no pass\. $/);
 });
@@ -532,18 +538,23 @@ describe.each(SURFACES)("the $name wait bounds", ({ head, render }) => {
 // Usefulness: verifies a gate rule with no `--all` command holds no text about that wait, and keeps
 // the reviewer dispatch and the no-pass rules of both outcomes (issue #2563).
 test.each([12, 22])("the gate rule of a %i second turn names no --all wait", (timeout) => {
-  const prompt = waitPrompt(timeout);
-  expect(prompt).not.toMatch(
+  const base = waitPrompt(timeout);
+  expect(withEveryOutcome(base)).not.toMatch(
     /--all|--expect|noCheckSource|The hold |types filter|holds the pass|either wait/,
   );
-  expect(prompt).toContain("reports a merge conflict on the wait, so it stopped");
-  expect(prompt).toContain(
+  expect(withOutcome(base, "conflict")).toContain(
+    "reports a merge conflict on the wait, so it stopped",
+  );
+  expect(withOutcome(base, "noRequiredChecks")).toContain(
     "It is no pass. Dispatch the reviewer. It reads the CI status itself. Never record the CI status as passed from the noRequiredChecks envelope.",
   );
-  expect(prompt).toContain(
-    "That refusal is not a read failure. Dispatch the reviewer. Never record the CI status as passed from the refusal. Any other error stays an unresolved read. That includes",
+  const refused = withOutcome(base, "refusal");
+  expect(refused).toContain("That refusal is not a read failure.");
+  expect(refused).toContain(
+    "Dispatch the reviewer. Never record the CI status as passed from the refusal.",
   );
-  expect(prompt).toContain("Treat that reply as that refusal. A readable source keeps");
+  expect(withOutcome(base, "error")).toContain("That includes a reply");
+  expect(withOutcome(base, "timeout")).toContain("A readable source keeps");
 });
 
 // Usefulness: verifies a gate rule with no `--all` command keeps the rules that also govern the
@@ -551,12 +562,16 @@ test.each([12, 22])("the gate rule of a %i second turn names no --all wait", (ti
 test.each([12, 22])(
   "the gate rule of a %i second turn keeps the required-wait rules",
   (timeout) => {
-    const prompt = waitPrompt(timeout);
-    expect(prompt).toContain(
-      '\n  - Exit 8 is pending. Any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.\n',
+    const base = waitPrompt(timeout);
+    expect(withOutcome(base, "timeout")).toContain("Exit 8 is pending.");
+    expect(withOutcome(base, "error")).toContain(
+      "This error is an unresolved read, never a pass. Never record its checks as passed.",
     );
-    expect(prompt).toContain(
-      '\n  - The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.\n',
+    expect(base).toContain(
+      'The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since.',
+    );
+    expect(withOutcome(base, "failure")).toContain(
+      'A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.',
     );
   },
 );
@@ -564,9 +579,62 @@ test.each([12, 22])(
 // Usefulness: verifies the compare-head and undeclared-PR waits replace the `--all` command with the
 // read of every check when no `--all` bound fits (issue #2563).
 test.each(SURFACES.slice(1))("the $name wait of a short turn names no --all wait", ({ render }) => {
-  const prompt = render(22);
-  expect(prompt).not.toMatch(/--all|all-checks/);
-  expect(prompt).toContain(
-    "When that wait refuses because no source can state the required checks, require a read of every check on the reviewed head instead.",
+  expect(withEveryOutcome(render(22))).not.toMatch(/--all|all-checks/);
+  const prompt = withOutcome(render(22), "refusal");
+  expect(prompt).toContain("This error is a refusal of a required-check source.");
+  expect(prompt).toContain("Require a read of every check on the reviewed head instead.");
+});
+
+// Usefulness: verifies #2720: the first prompt starts each wait with `--outcome-rules`. It states no
+// outcome rule, no ruleset paging, and no workflow parser text.
+test.each([
+  ["gate", 3600, "gate:5:all"],
+  ["gate", 22, "gate:1:none"],
+  ["compare-head", 3600, "compare:5:all"],
+  ["undeclared PR", 100, "compare:1:all"],
+])("the %s prompt of a %i second turn defers the outcome rules", (name, timeout, flag) => {
+  const surface = SURFACES.find((entry) => entry.name === name);
+  const prompt = surface.render(timeout);
+  for (const { command } of WAIT_COMMAND) {
+    const lines = prompt.split("\n").filter((line) => line.includes(command));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toContain(` --outcome-rules ${flag}`);
+  }
+  expect(prompt).not.toMatch(
+    /"noRequiredChecks": true means|known flaky test|merge conflict on the|ruleset read of|types filter/,
   );
 });
+
+// Usefulness: verifies #2720: the rules of nearly every outcome sit once in the first prompt. A
+// later turn whose wait ends in an error needs them too.
+test("the gate wait prompt states the head rules and the pending-check choices", () => {
+  const prompt = waitPrompt(3600);
+  expect(prompt).toContain("Record the checks for that commit only.");
+  expect(prompt).toContain('a non-null "head" that differs from the target head');
+  expect(prompt).toContain(
+    "Dispatch the reviewer again, wait again on a later turn, or abort with the pending check named in the reason.",
+  );
+  expect(waitPrompt(600)).not.toContain("differs from the target head");
+});
+
+// Usefulness: verifies #2720: a compare run keeps the moved-head stop rule, and the two shell forms
+// of its command are separated in prose.
+test("the compare wait prompt states the moved-head stop rule and no semicolon", () => {
+  const prompt = waitPrompt(3600, { requireCi: null, compareHead: 42 });
+  expect(prompt).toContain(
+    'Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.',
+  );
+  expect(prompt).not.toContain(" ; ");
+});
+
+// Usefulness: verifies #2720: an exit before the outcome handler prints no rule. Each prompt that
+// names a wait states how to read such a result.
+test.each(["gate", "compare-head", "undeclared PR"])(
+  "the %s prompt reads a wait result with no outcome rules as unresolved",
+  (name) => {
+    const prompt = SURFACES.find((entry) => entry.name === name).render(3600);
+    expect(prompt).toContain(
+      'A wait result with no "outcomeRules" field is an unresolved read and never a pass. Record no check as passed from it, and do not wait again in this turn.',
+    );
+  },
+);

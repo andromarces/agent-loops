@@ -425,12 +425,13 @@ async function hasLiveWriter(file) {
   });
 }
 
-// Cleans up beside a lock that was just taken, from one listing of its directory. A failed
-// listing skips both scans: the lock is held, and only stale files stay for the next acquisition.
-// Removes temp files left by a crash between the temp write and the link, and at depth 0
-// the orphaned claims. Runs while the lock is held and never touches a live contender's temp, so
-// it cannot break a racing acquisition.
-async function pruneLockDirectory(lockFile, label, depth) {
+/**
+ * Best-effort cleanup beside `lockFile`: orphaned temp files, and at depth 0 orphaned stale-removal
+ * claims. An acquisition calls it for the lock that it took. `remove-state` also calls it for the
+ * claim names that its sweep finds. The caller need not hold the lock. A temp file is checked by
+ * pid alone.
+ */
+export async function pruneLockDirectory(lockFile, label = "State", depth = 0) {
   let entries;
   try {
     entries = await readdir(dirname(lockFile));
@@ -446,11 +447,9 @@ async function pruneLockDirectory(lockFile, label, depth) {
 // Matches the name of a claim file beside the lock.
 const CLAIM_SUFFIX = /^\.reap\.[0-9a-f]{64}$/;
 
-// Removes the orphaned claims beside `lockFile`: a claim whose parsed pid is dead,
-// or an unparseable one that no running writer can own. Runs while the lock is
-// held, through the same claimed removal as a takeover, so one process acts on
-// each claim. A claim that is live, busy, or unreadable is kept. Best-effort: a
-// failure leaves the claim for the next acquisition and never fails the holder.
+// Tries to remove the orphaned claims beside `lockFile` through the claimed removal of a takeover.
+// The owner rules of ADR 0020 and its amendments decide which claims go. A failure never fails the
+// caller.
 async function pruneOrphanClaims(lockFile, label, entries) {
   try {
     const dir = dirname(lockFile);
@@ -483,7 +482,7 @@ async function pruneOrphanClaims(lockFile, label, entries) {
       }
     }
   } catch {
-    // The lock is already held; a failed scan leaves only claim files.
+    // Best-effort: a failure leaves claim files and never fails the caller.
   }
 }
 
@@ -526,9 +525,8 @@ async function createLock(lockFile, command) {
 // is removed: its path belongs to one process, so once that process is dead no
 // other process can write it. A marker without a token (the `<pid>.<n>.tmp` name
 // of an older version) is shared by every process that reuses the pid, so a pid
-// query cannot prove it orphaned and it is never removed here. A live contender's
-// temp is never touched; failures are ignored because cleanup is best-effort and
-// must not fail the lock holder.
+// query cannot prove it orphaned and it is never removed here. Failures are ignored
+// because cleanup is best-effort and must not fail the caller.
 async function pruneStaleLockTemps(lockFile, entries) {
   try {
     const dir = dirname(lockFile);
@@ -548,7 +546,7 @@ async function pruneStaleLockTemps(lockFile, entries) {
       await rm(join(dir, entry), { force: true });
     }
   } catch {
-    // The lock is already held; a failed scan or unlink leaves only a temp file.
+    // Best-effort: a failure leaves temp files and never fails the caller.
   }
 }
 

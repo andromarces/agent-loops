@@ -328,6 +328,9 @@ test("an audit reviewer receives the reviewer prompt and codex defaults to no sa
   expect(codex.prompt).toContain("no sandbox");
   expect(codex.sandboxMode).toBe("none");
   expect(claude.sandboxMode).toBeNull();
+  // The plan-mode guard follows the CLI of each audit reviewer (#2758).
+  expect(claude.prompt).toContain("Plan mode only guards the reviewed files against edits");
+  expect(codex.prompt).not.toContain("Plan mode");
 });
 
 // Usefulness: a reviewer that changes the audit checkout fails that audit and stops for the

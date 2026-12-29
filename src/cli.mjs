@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
+import { resolveContextLimit } from "./lib/context-limit.mjs";
 import { resolve } from "node:path";
 import { defaultAgents, supportedAgents } from "./agents/index.mjs";
 import {
@@ -23,7 +24,7 @@ import { assertOperatorSize } from "./lib/limits.mjs";
 import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
-import { setVerbose } from "./lib/log.mjs";
+import { logWarnFull, setVerbose } from "./lib/log.mjs";
 import { protectProgramLookup } from "./lib/program-lookup.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
 import { workerNoBrowserRefusal } from "./lib/worker-no-browser.mjs";
@@ -70,6 +71,7 @@ export function parseArgs(argv) {
     workerNoBrowser: false,
     isolateRoles: [],
     sessionPromptBytes: null,
+    contextLimitTokens: null,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -279,10 +281,13 @@ async function loadContinuation({
       earlierReportFormat,
       earlierIsolateRoles,
       earlierSessionPromptBytes,
+      earlierContextLimit,
       earlierWorkerNoBrowser,
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
       latestWorkerReportFromTranscript,
+      stoppedTurnEvents,
+      stoppedTurnFromTranscript,
       earlierWorkerNoShell,
       resolveIsolateRoles,
       resolveReportFormat,
@@ -363,6 +368,10 @@ async function loadContinuation({
       earlierSessionPromptBytes(earlier, options.continueFrom),
       options.sessionPromptBytes,
     );
+    options.contextLimit = resolveContextLimit(
+      options.contextLimitTokens,
+      earlierContextLimit(earlier, options.continueFrom),
+    );
     const policyActive = options.workerNoShell || options.workerNoBrowser;
     const loadedStartupFileGuard = earlierStartupFileGuard(earlier, options.continueFrom);
     if (policyActive && !loadedStartupFileGuard) {
@@ -420,14 +429,22 @@ async function loadContinuation({
     const earlierGate = gateFromTranscript(earlier);
     const earlierChildReport = latestChildReportFromTranscript(earlier);
     const earlierWorkerReport = latestWorkerReportFromTranscript(earlier);
+    // The continuation is the answer of the user to a main work tree stop (ADR 0405).
+    const earlierStoppedTurn = stoppedTurnFromTranscript(earlier);
+    if (earlierStoppedTurn !== null) {
+      logWarnFull(
+        `the earlier run stopped for a main work tree change observed during a worker turn: ${earlierStoppedTurn.result.mainWorkTreeChanged.join(", ")}. This run continues.`,
+      );
+    }
     // --transcript rewrites its file at exit, so a run that names the file it
     // continues carries the earlier events into the rewrite, then a boundary
     // event that keeps the earlier outcome the rewrite replaces.
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
+    } else if (options.transcript) {
+      events.push(...stoppedTurnEvents(earlier));
     }
-    // A model change clears the role record and a separate transcript holds no earlier event, so
-    // the report is recorded here, and a run that fails later still writes it (ADR 0325).
+    // Keep the latest worker report available after a model change or a failed continuation (ADR 0325).
     if (options.transcript && earlierWorkerReport) {
       events.push({
         type: "worker-report",
@@ -442,6 +459,8 @@ async function loadContinuation({
       changes,
       earlierChildReport,
       earlierWorkerReport,
+      earlierStoppedTurn,
+      earlierDelivered: earlier.roles?.orchestrator?.delivered ?? null,
       earlierStartupFileGuard: loadedStartupFileGuard,
     };
   } catch (err) {
@@ -635,6 +654,8 @@ export async function main(
   for (const role of ROLES) {
     roles[role] = roleState(options, role);
   }
+  // A fresh run states that no null report is pending. A continuation takes the recorded state.
+  if (!options.continueFrom) roles.worker.followUp = roles.reviewer.followUp = null;
   // The mode of a Codex reviewer: `none` for a new run without the flag, and the earlier run's mode
   // for a continued run. A reviewer that is not Codex has none (ADR 0038).
   let reviewerSandbox =
@@ -652,6 +673,8 @@ export async function main(
     let earlierPr = null;
     let earlierChildReport = null;
     let earlierWorkerReport = null;
+    let earlierStoppedTurn = null;
+    let earlierDelivered = null;
     let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
@@ -666,11 +689,13 @@ export async function main(
       });
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox, earlierStartupFileGuard } = continuation);
-      ({ earlierChildReport, earlierWorkerReport } = continuation);
+      ({ earlierChildReport, earlierWorkerReport, earlierStoppedTurn } = continuation);
+      ({ earlierDelivered } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
     options.reportFormat ??= "json";
+    options.contextLimit ??= resolveContextLimit(options.contextLimitTokens);
     const transcript = createTranscriptWriter({
       options,
       roles,
@@ -767,12 +792,15 @@ export async function main(
             if (options.transcript) await writeTranscript({ strict: true });
           },
           sessionPromptBytes: options.sessionPromptBytes,
+          contextLimit: options.contextLimit,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,
           earlierPr,
           earlierChildReport,
           earlierWorkerReport,
+          earlierStoppedTurn,
+          earlierDelivered,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

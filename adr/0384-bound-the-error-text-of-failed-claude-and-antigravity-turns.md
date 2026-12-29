@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0406: Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md). The replaced parts are the first sentence of decision 4 and the known limit sentence of decision 5. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 
@@ -55,4 +57,5 @@ Andro Marces
 - [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md)
 - Implementation: `src/agents/claude.mjs`, `src/agents/agy.mjs`, `src/agents/shared.mjs`, and `src/agents/copilot.mjs`
 - Tests: `tests/agents/claude.test.mjs`, `tests/agents/agy.test.mjs`, `tests/runtime.test.mjs`, and `tests/role/dispatch.test.mjs`
+- [ADR 0406: Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md)
 - [ADR Index](README.md)

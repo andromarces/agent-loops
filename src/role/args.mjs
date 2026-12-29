@@ -23,6 +23,8 @@ import {
 } from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
+import { isContextLimit, resolveContextLimit } from "../lib/context-limit.mjs";
+import { parseOutcomeRules } from "../prompts/wait-outcomes.mjs";
 import { RoleError } from "./envelope.mjs";
 
 const INIT_FIELDS = [
@@ -59,6 +61,21 @@ export function storedReportFormat(state) {
     );
   }
   return format;
+}
+
+/**
+ * The context limit that a state file holds. A state from before the flag has no field and takes
+ * the default, which no flag named (ADR 0414).
+ * @throws {RoleError} when the field is present and is not a limit record
+ */
+export function storedContextLimit(state) {
+  if (state.contextLimit === undefined) return resolveContextLimit();
+  if (!isContextLimit(state.contextLimit)) {
+    throw new RoleError(
+      `State file field contextLimit is invalid: ${JSON.stringify(state.contextLimit)}.`,
+    );
+  }
+  return state.contextLimit;
 }
 
 /**
@@ -243,6 +260,15 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
     throw new RoleError(
       `--task-file cannot be changed after init (state holds: ${JSON.stringify(state.task ?? null)}).`,
     );
+  }
+  // The limit is fixed at init. `abort` runs no turn, so it reads the field only for a named flag.
+  if (args.contextLimitTokens !== null) {
+    const held = storedContextLimit(state).tokens;
+    if (args.contextLimitTokens !== held) {
+      throw new RoleError(
+        `--context-limit-tokens cannot be changed after init (state holds: ${JSON.stringify(held)}).`,
+      );
+    }
   }
   const provided = [];
   for (const flag of INIT_FIELDS) {
@@ -436,11 +462,13 @@ export function parseRoleArgsWithOperations(argv, operations) {
     all: false,
     expect: [],
     head: null,
+    outcomeRules: null,
     testCmd: null,
     testCmdTimeout: null,
     reviewerSandbox: null,
     reportFormat: null,
     sessionPromptBytes: null,
+    contextLimitTokens: null,
     workerNoShell: false,
     workerNoBrowser: false,
     isolateRoles: [],
@@ -503,6 +531,13 @@ export function parseRoleArgsWithOperations(argv, operations) {
             throw new RoleError(
               `--head must be a full lowercase commit SHA of 40 or 64 hex digits, got: ${args.head}`,
             );
+          }
+          return true;
+
+        case "--outcome-rules":
+          args.outcomeRules = parseOutcomeRules(readInline(arg));
+          if (args.outcomeRules === null) {
+            throw new RoleError("--outcome-rules needs <gate|compare>:<waits>:<all|none>.");
           }
           return true;
 
@@ -588,6 +623,9 @@ export function rejectMisplacedFlags(args, operation) {
   }
   if (operation !== "wait-checks" && args.head !== null) {
     throw new RoleError("--head is only valid for wait-checks.");
+  }
+  if (operation !== "wait-checks" && args.outcomeRules !== null) {
+    throw new RoleError("--outcome-rules is only valid for wait-checks.");
   }
   if (operation !== "finish" && args.compareHead !== null) {
     throw new RoleError(`--compare-head is only valid for finish, not ${operation}.`);

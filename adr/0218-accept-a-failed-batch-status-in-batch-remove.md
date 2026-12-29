@@ -6,6 +6,9 @@ partially-superseded
 
 Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The superseded parts are decision 6's rule that a dead claim of this batch keeps the store only when its loop checkpoint is `failed` and that a dead claim whose checkpoint is not `failed` is not a keep reason, acceptance check 7's dead-claim wording, and the consequence that a completed batch with a dead claim whose checkpoint is not `failed` is removed again when the other removal conditions hold. A dead claim of this batch for a `stopped` loop keeps the store with the reason that names `agent-loop batch stop --batch <id> --item <item> --release-claim`, so that consequence does not apply to it. Every other part stays in force.
 
+Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps,
+only for a resume that the push permission check ends. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
@@ -13,6 +16,9 @@ partially supersedes this ADR. A dead claim of this batch for a stopped loop kee
 the release command runs, so the consequence that a completed batch with a dead claim whose
 checkpoint is not `failed` is removed again does not apply to that loop; the failed rule and the
 rule for other statuses stay in force.
+
+[adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
+partially supersedes this ADR. [Status](#status) names the replaced parts.
 
 ## Supersedes
 
