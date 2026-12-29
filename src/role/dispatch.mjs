@@ -525,7 +525,7 @@ async function dispatchLocked(
       // The record of the private turn directory is written before the CLI starts. A dispatch
       // that dies mid-turn leaves it for the call that marks the run `interrupted`. The same write
       // holds the prompt bytes of a turn that resumes the stored id. A turn that reads first adds
-      // them in a second write, directly before its model process. A turn of another conversation
+      // them in a second write, before its model process. A turn of another conversation
       // leaves the sum of the stored id unchanged.
       //
       // Each write is a precondition of the spawn: a failure starts no further child and removes the turn

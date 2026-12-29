@@ -340,17 +340,16 @@ async function refuseStoredAllow(sessionId, denied, launch) {
   }
 }
 
-/** The milliseconds that the turn deadline of `timeout` seconds leaves since `startedAt`. */
-function millisecondsLeft(timeout, startedAt) {
-  return Math.floor(timeout * 1000) - (Date.now() - startedAt);
-}
-
-/** Throws the timeout of the turn when the deadline has passed. */
-function requireTimeLeft(sessionId, timeout, startedAt) {
-  if (millisecondsLeft(timeout, startedAt) > 0) return;
+/**
+ * The seconds that the turn deadline of `timeout` seconds leaves since `startedAt`. Throws the timeout
+ * of the turn when the deadline has passed.
+ */
+function secondsLeft(sessionId, timeout, startedAt) {
+  const left = Math.floor(timeout * 1000) - (Date.now() - startedAt);
+  if (left > 0) return left / 1000;
   throw Object.assign(
     new Error(
-      `opencode did not resume session ${sessionId}: the read of its stored permission rules used the turn timeout.`,
+      `opencode did not resume session ${sessionId}: the turn timeout passed before the model process could start.`,
     ),
     { timedOut: true, timeoutStartedAt: startedAt, timeoutEndedAt: startedAt + timeout * 1000 },
   );
@@ -503,16 +502,15 @@ export async function runOpenCode(state, prompt, options = {}) {
     try {
       const { input: _input, ...launch } = execOptions;
       await refuseStoredAllow(state.sessionId, denied, launch);
-      // The compare of this turn covered the read, and each agent process takes one (ADR 0317).
+      throwIfCanceled(signal, "opencode");
+      if (timeout > 0) secondsLeft(state.sessionId, timeout, startedAt);
+      // This stores the count. Each later end before the model process withdraws it.
+      await options.onPromptStart?.();
+      // The compare comes last, so a changed startup file never reaches the model process (ADR 0317).
       const check = await options.checkStartupFiles?.(role);
       if (check?.refused) throw new StartupFileGuardError(check.error);
       throwIfCanceled(signal, "opencode");
-      if (timeout > 0) requireTimeLeft(state.sessionId, timeout, startedAt);
-      // This stores the count. Only a cancel can stop the model process from here.
-      await options.onPromptStart?.();
-      throwIfCanceled(signal, "opencode");
-      // The prompt is counted, so a deadline that passed during the write leaves 1 ms.
-      if (timeout > 0) modelTimeout = Math.max(millisecondsLeft(timeout, startedAt), 1) / 1000;
+      if (timeout > 0) modelTimeout = secondsLeft(state.sessionId, timeout, startedAt);
     } catch (err) {
       // The model process did not start, so the runtime counts no prompt.
       throw Object.assign(err, { promptNotSent: true });

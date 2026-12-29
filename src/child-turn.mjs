@@ -260,7 +260,7 @@ export async function invoke({
   };
   // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
   // An adapter that reads first counts at `onPromptStart`, so no stored state holds the prompt
-  // during its read and checks.
+  // during its read.
   agentOpts.onTurnTmpdir = async (record, readsFirst) => {
     turnRecord = record;
     if (!readsFirst) send();

@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,12 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
     execBounded: turnTmpdirRemovalDouble(actual.execBounded),
   };
 });
+
+// A timed-out turn reads no host sleep log.
+vi.mock("../../src/lib/sleep-assertion.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  readAsleepMs: async () => ({ known: false }),
+}));
 
 // Records each stored worker sum, and runs `guard.compare` in place of one startup file compare.
 const guard = vi.hoisted(() => ({ compare: null, onWrite: null }));
@@ -80,6 +87,7 @@ afterEach(async () => {
   opencode.answer = null;
   guard.compare = null;
   guard.onWrite = null;
+  vi.useRealTimers();
   restoreCliHomes(savedHomes);
   savedHomes = null;
   for (const dir of scratchDirs.splice(0)) await removePath(dir);
@@ -144,10 +152,9 @@ async function resume(repo, model, { onRead, signal, read = noRules } = {}) {
   return { outcome, worker, bytes: Buffer.byteLength(prompts.at(-1) ?? "", "utf8") };
 }
 
-// Usefulness: verifies #2818: a dispatcher that dies during the rule read or the startup file
-// compare leaves the stored sum. One that dies during the model process keeps the prompt bytes
-// (ADR 0343) and names no read child.
-test("the stored state holds the prompt bytes from the model process and not before it", async () => {
+// Usefulness: verifies #2818: a dispatcher that dies during the rule read leaves the stored sum. The
+// sum is raised before the last startup file compare (ADR 0425), and no read child stays named.
+test("the stored state holds the prompt bytes from the count write and not during the rule read", async () => {
   const { repo, sum } = await startedRun();
   const stored = async () => (await readRepoState(repo)).roles.worker.sessionPromptBytes;
   const turnChild = async () => (await readRepoState(repo)).lastDispatch.turnTmpdir.child;
@@ -169,7 +176,7 @@ test("the stored state holds the prompt bytes from the model process and not bef
         duringRead = await stored();
         await options.onSpawn(process.pid);
         childDuringRead = await turnChild();
-        // The next compare is the one between the read and the model process.
+        // The next compare is the one directly before the model process.
         guard.compare = async () => {
           guard.compare = null;
           duringCompare = await stored();
@@ -181,7 +188,7 @@ test("the stored state holds the prompt bytes from the model process and not bef
 
   expect(sum).toBeGreaterThan(0);
   expect(duringRead).toBe(sum);
-  expect(duringCompare).toBe(sum);
+  expect(duringCompare).toBe(sum + bytes);
   expect(duringModel).toBe(sum + bytes);
   expect(childDuringRead.pid).toBe(process.pid);
   expect(childDuringModel).toBeUndefined();
@@ -201,9 +208,9 @@ test("a refused rule read counts no prompt bytes and no task delivery", async ()
   expect(worker.taskSentTo).toBeUndefined();
 });
 
-// Usefulness: verifies #2818: a startup file compare that refuses the model process stores no
-// count at any time.
-test("a refused startup file compare after the rule read stores no prompt bytes", async () => {
+// Usefulness: verifies ADR 0317: a startup file that changes during the count write reaches no model
+// process. The count and the task delivery mark are withdrawn.
+test("a startup file that changes during the count write is refused, and no model process starts", async () => {
   const { repo, sum } = await startedRun();
   const stored = [];
   let modelRan = false;
@@ -216,19 +223,55 @@ test("a refused startup file compare after the rule read stores no prompt bytes"
     },
     {
       onRead: () => {
-        guard.onWrite = (bytes) => stored.push(bytes);
-        guard.compare = () => {
-          guard.compare = null;
-          return Promise.resolve({ refused: true, error: "files changed" });
+        guard.onWrite = (bytes) => {
+          if (bytes > sum) writeFileSync(join(repo, "opencode.json"), "{}");
+          stored.push(bytes);
         };
       },
     },
   );
 
-  expect(outcome.payload.error).toContain("files changed");
   expect(modelRan).toBe(false);
-  expect(stored.length).toBeGreaterThan(0);
-  expect(new Set(stored)).toEqual(new Set([sum]));
+  expect(outcome.payload.error).toContain("opencode.json");
+  expect(Math.max(...stored)).toBeGreaterThan(sum);
+  expect(worker.sessionPromptBytes).toBe(sum);
+  expect(worker.taskSentTo).toBeUndefined();
+});
+
+// Usefulness: verifies #2818: a cancel or a passed deadline during the last startup file compare
+// starts no model process, and the stored count is withdrawn.
+test.each([
+  ["a cancel", (controller) => controller.abort()],
+  ["a passed deadline", () => vi.setSystemTime(Date.now() + 4_000_000)],
+])("%s during the last startup file compare withdraws the stored count", async (_name, during) => {
+  const { repo, sum } = await startedRun();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const controller = new AbortController();
+  const stored = [];
+  let modelRan = false;
+
+  const { worker } = await resume(
+    repo,
+    () => {
+      modelRan = true;
+      return done;
+    },
+    {
+      signal: controller.signal,
+      onRead: () => {
+        guard.onWrite = (bytes) => stored.push(bytes);
+        guard.compare = async () => {
+          guard.compare = null;
+          during(controller);
+          return { refused: false };
+        };
+      },
+    },
+  );
+
+  expect(modelRan).toBe(false);
+  expect(Math.max(...stored)).toBeGreaterThan(sum);
+  expect(worker.sessionPromptBytes).toBe(sum);
   expect(worker.taskSentTo).toBeUndefined();
 });
 
@@ -270,6 +313,7 @@ test.each([
 ])("a failed model spawn after a good rule read with %s counts nothing", async (_name, cancel) => {
   const { repo, sum } = await startedRun();
   const controller = new AbortController();
+  const stored = [];
   let failed = false;
   gitDouble.answer = (command, args, options) => {
     if (failed && cancel) controller.abort();
@@ -282,10 +326,11 @@ test.each([
       failed = true;
       throw ended({});
     },
-    { signal: controller.signal },
+    { signal: controller.signal, onRead: () => (guard.onWrite = (bytes) => stored.push(bytes)) },
   );
 
   expect(outcome.exitCode).toBe(cancel ? 130 : 1);
+  expect(Math.max(...stored)).toBeGreaterThan(sum);
   expect(worker.sessionPromptBytes).toBe(sum);
   expect(worker.taskSentTo).toBeUndefined();
 });

@@ -55,7 +55,7 @@ export { normalizeAgent };
  * runtime counts no delivery. The runtime also counts none for an `ExecError` that shows a
  * never-started process, so no later process of a turn lets one escape. An adapter whose
  * `readsBeforePrompt(state, options)` is true starts a read first, and awaits
- * `options.onPromptStart()` directly before the process that takes the prompt.
+ * `options.onPromptStart()` after that read and before the process that takes the prompt.
  */
 export const defaultAgents = {
   claude: { run: runClaude, privateTmpdir: true },

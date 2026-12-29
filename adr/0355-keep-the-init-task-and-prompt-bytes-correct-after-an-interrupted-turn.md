@@ -6,7 +6,7 @@ partially-superseded
 
 Partially superseded by [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md). It replaces decision 4's rule of no write before a resumed turn, and alternative 2. That applies only to a worker turn with a transcript outside the work tree. No write runs between the byte count and the adapter call. Every other part stays in force.
 
-Partially superseded by [ADR 0425: Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) in decisions 1, 2, and 4, as far as an adapter call alone counts a prompt. The replaced parts cover a turn that reads first and a process whose error shows that it never started.
+Partially superseded by [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) in decisions 1, 2, and 4, as far as an adapter call alone counts a prompt. The replaced parts cover a turn that reads first and a process whose error shows that it never started.
 
 ## Superseded by
 
