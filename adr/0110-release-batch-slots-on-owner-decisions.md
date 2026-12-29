@@ -184,6 +184,24 @@ bound counts as a failed read.
 The batch stays live while a waiting issue exists, so the owner needs no new start command. A
 decision-waiting loop does not keep the batch live, because only the owner can answer it.
 
+Note, 2026-12-29 (issue #2783): the first sentence of this decision has exceptions. `launchEligibility` in `src/batch/launch.mjs` records `waiting` only when `checkItemEligibility` returns `blocked`. A failed setup retry then stays `failed` ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) decision 3), and a stopped loop stays `stopped` ([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Every other exception comes from a launch that does not reach that read, or from a read with another result. The two lists give examples.
+
+A launch does not reach that read, for example, in these cases:
+
+- Another supervisor owns the loop lock (`withLoopOwnership` in `src/batch/supervisor.mjs`).
+- A pause, an interrupt, or a full set of slots holds the loop before admission.
+- The push permission check refuses the command.
+- The open pull request read fails or is partial. `launchEligibility` decides whether the batch pauses. A failed setup retry, for example, keeps its checkpoint without a pause.
+- The main work tree stop gate trips for a loop that has a counted attempt ([ADR 0405](0405-stop-a-headless-run-on-a-main-work-tree-change.md)).
+- The selected worker model of a loop with no attempt is refused, with no usable fallback. A `review-only` item is exempt. The loop is `skipped`, but a failed setup retry stays `failed` ([ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)).
+- A `batch resume` recovery reads no eligibility, for example for a loop with a counted attempt or an applied answer.
+
+The read has another result, for example, in these cases:
+
+- The number is a pull request, or the pull request lookup fails.
+- The issue read fails, or the issue is closed.
+- The `blockedBy` reply is unreadable.
+
 ### 6. Desktop notifications on macOS and Windows announce three events
 
 A notification is sent for a new pending decision, a required owner merge, and batch completion.
