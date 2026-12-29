@@ -801,10 +801,11 @@ export function createOwnerDecisions({
   };
 
   /**
-   * Applies the recorded answer of one pending decision. `resume` queues the loop and `abandon` or
-   * `skip` ends it as terminal and releases its claim. A live loop, a missing or malformed record,
-   * and an unknown option leave the loop pending. A stop that another process stored during the
-   * read stays, and the loop leaves the pending set with its claim unchanged.
+   * Applies the recorded answer of one pending decision. `resume` queues the loop, and `abandon` or
+   * `skip` ends it as terminal and requests its claim release, which `releaseOwnClaim` decides. A
+   * live loop, a missing or malformed record, and an unknown option leave the loop pending. A stop
+   * that another process stored during the read stays, and the loop leaves the pending set with its
+   * claim unchanged.
    */
   const applyDecisionAnswer = async (issue, current) => {
     const stopped = () => loopOf(issue)?.status === "stopped";

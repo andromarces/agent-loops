@@ -1540,8 +1540,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
 
   // A hard kill can leave the agent CLI alive. The child then refuses the held session, the loop
-  // ends `failed`, and the claim is released. This check runs before the attempt (ADR 0370,
-  // ADR 0371).
+  // ends `failed`, and `releaseOwnClaim` decides the claim release. This check runs before the
+  // attempt (ADR 0370, ADR 0371).
   const heldSessionStop = async (roles) => {
     if (roles === undefined || roles === null) {
       return {
@@ -2539,8 +2539,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const recordedUndeclared = (prUndeclared, loop) =>
     prUndeclared === undefined ? (loop.prUndeclared ?? null) : prUndeclared;
 
-  // Writes the success checkpoint, removes the loop's work tree, and releases its claim. Returns
-  // the cleanup result so the caller can report it. `mergedPr` is the pull request that a
+  // Writes the success checkpoint, runs the work-tree cleanup, and requests the claim release, which
+  // `releaseOwnClaim` decides. During a launch, the end of the launch requests it. Returns the
+  // cleanup result so the caller can report it. `mergedPr` is the pull request that a
   // reconciliation read as merged.
   const finishSuccess = async (
     issue,
@@ -2627,7 +2628,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return cleanup;
   };
 
-  // Writes the failed checkpoint and releases the claim. `pr` is left as stored unless `pr` names it.
+  // Writes the failed checkpoint and requests the claim release, which `releaseOwnClaim` decides.
+  // During a launch, the end of the launch requests it. `pr` is left as stored unless `pr` names it.
   const finishFailure = async (
     issue,
     loop,

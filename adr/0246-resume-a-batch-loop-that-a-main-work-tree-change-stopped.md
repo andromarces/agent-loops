@@ -106,6 +106,9 @@ already owns a stop that needs its owner, with the decision protocol of
    uses. No second continuation path is added, and `--max-steps` keeps the remaining budget.
 6. **`abandon` keeps the failure it was.** The answer ends the loop as `failed` with reason
    `aborted` and releases its claim. Its work tree, branch, and pull request stay, as before.
+
+   Note, 2026-12-29 (issue #2796): the claim release in this decision is a request. `releaseOwnClaim` in `src/batch/store.mjs` can keep the claim, as the [note in ADR 0106](0106-foreground-batch-scheduling.md) states.
+
 7. **The orchestrator rule stays.** The rule "stop the run, and leave the main work tree change to
    the user" is unchanged. The batch reads the recorded runtime data; the orchestrator prompt keeps
    its stop.

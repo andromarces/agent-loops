@@ -337,6 +337,8 @@ because work may still need to continue. Every release and every stale removal r
 the existing lock and liveness rules of
 [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md).
 
+Note, 2026-12-29 (issue #2796): the release statements in decisions 7 and 12 and in acceptance check 5 are incomplete. A release is a request to `releaseOwnClaim` in `src/batch/store.mjs`. That function keeps an unparseable claim, a claim of another batch, and a claim of another live process. So a claim can stay after its loop is terminal.
+
 A claim whose pid and start stamp no longer name a live process is stale, but it is not
 taken over silently. `batch resume` of the owning batch re-checks the recorded owner and
 continues. A different `batch start` reads the owning batch checkpoint: it may remove the
