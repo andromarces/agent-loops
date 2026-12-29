@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md). The replaced part is the unknown-batch error in decision 5.
+It is replaced only for an interrupted resume that does not own the batch, which exits 130. Every other part stays in force.
+
+## Superseded by
+
+[adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md)
+partially supersedes this ADR. [Status](#status) names the replaced part.
 
 ## Supersedes
 

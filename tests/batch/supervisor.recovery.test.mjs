@@ -1830,9 +1830,10 @@ test("a released resume-lock skip of a needs-owner loop stays paused", () =>
   ));
 
 // Usefulness: an interrupt during the residual lock check ends interrupted with no residual pause reason.
+// Loop 2 has cleanup work, so this resume owns the batch.
 test("an interrupt during the residual lock check ends interrupted", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1]);
+  const prepared = await preparedFor(repo, [1, 2]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const controller = new AbortController();
   try {
@@ -1852,6 +1853,7 @@ test("an interrupt during the residual lock check ends interrupted", async () =>
       status: "paused",
       pauseReason: null,
     }));
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({ ...loop, cleanup: null }));
     // A crash left this lock on the finished loop, with an owner that is no real process.
     const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
     await writeFile(

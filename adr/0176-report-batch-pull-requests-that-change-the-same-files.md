@@ -27,6 +27,12 @@ Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cann
 The replaced part is decision 8's sentence "The next `batch resume` computes the report when none is stored."
 It is replaced only for a resume that the push permission check ends. Every other part stays in force.
 
+Partially superseded by [ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md).
+The replaced part is decision 8's record of `interrupted` when no terminal status is stored.
+The matching consequence, that a stop during the overlap read ends the batch as interrupted, is replaced too.
+Both are replaced only for a resume that does not own the batch.
+Every other part stays in force.
+
 ## Superseded by
 
 [adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)
@@ -62,6 +68,10 @@ summary stays unchanged. Every other decision, consequence, and alternative stay
 [adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
 partially supersedes this ADR. The replaced part is decision 8's sentence "The next `batch resume` computes the report when none is stored."
 It is replaced only for a resume that the push permission check ends. Every other part stays in force.
+
+[adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md)
+partially supersedes this ADR. [Status](#status) names the replaced parts. Every other part stays
+in force.
 
 ## Date
 
