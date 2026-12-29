@@ -1171,14 +1171,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // The result of a command that a cancel ends before it owns the batch.
   const interruptBeforeWrite = (entries) => {
     progress(`batch ${id}: interrupted before this command owned the batch`);
-    const trialMergeNotRun = trialMergeNotRunOf({
-      settings: {
-        trialMerge: prepared.trialMerge === true,
-        trialMergeAll: prepared.trialMergeAll === true,
-      },
-      status: "interrupted",
-      trialMergeGroups: manifest?.trialMergeGroups,
-    });
+    // A resume states no missing trial merge result, because another supervisor can record one
+    // after the manifest read.
+    const trialMergeNotRun = prepared.resume
+      ? null
+      : trialMergeNotRunOf({
+          settings: {
+            trialMerge: prepared.trialMerge === true,
+            trialMergeAll: prepared.trialMergeAll === true,
+          },
+          status: "interrupted",
+        });
     return {
       exitCode: 130,
       summary: {

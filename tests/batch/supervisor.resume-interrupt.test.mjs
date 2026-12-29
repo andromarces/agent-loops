@@ -337,26 +337,29 @@ describe("an interrupt of a batch resume", () => {
     expect(await storedState(batch.runsRoot)).toEqual(before);
   });
 
-  // Usefulness: the cancel summary names a missing trial merge result only when the batch holds
-  // none. Not redundant: the other cancel tests of that text store no trial merge result.
-  test.for([
-    ["a stored", [{ issues: [1] }], undefined],
-    ["no stored", undefined, "the batch was canceled before a trial merge result was recorded"],
-  ])(
-    "a cancel summary of a batch with %s trial merge result states it",
-    async ([, trialMergeGroups, notRun]) => {
-      const batch = await storedBatch("a loop to launch", "completed");
-      await updateManifest(batch.runsRoot, batch.id, (value) => ({ ...value, trialMergeGroups }));
-      batch.prepared = { ...batch.prepared, trialMerge: true };
-      const controller = new AbortController();
-      const outcome = await command(batch, {
-        signal: controller.signal,
-        beforeResumeLease: () => controller.abort(),
-      });
-      expectInterrupted(outcome);
-      expect(outcome.summary.trialMergeNotRun).toBe(notRun);
-    },
-  );
+  // Usefulness: the cancel summary of a resume claims no missing trial merge result, because a
+  // peer can record one. Not redundant: the peer records it after the resume reads the manifest.
+  test("a cancel summary makes no claim against a later trial merge result of a peer", async () => {
+    const batch = await storedBatch("a loop to launch", "completed");
+    batch.prepared = { ...batch.prepared, trialMerge: true };
+    const manifest = batch.paths.manifest(batch.id);
+    const controller = new AbortController();
+    let peer;
+    const outcome = await command(batch, {
+      signal: controller.signal,
+      beforeResumeLease: async () => {
+        await updateManifest(batch.runsRoot, batch.id, (value) => ({
+          ...value,
+          trialMergeGroups: [{ issues: [1] }],
+        }));
+        peer = await readFile(manifest, "utf8");
+        controller.abort();
+      },
+    });
+    expectInterrupted(outcome);
+    expect(await readFile(manifest, "utf8")).toBe(peer);
+    expect(outcome.summary).not.toHaveProperty("trialMergeNotRun");
+  });
 
   // Usefulness: acceptance — the interrupt result wins over a held control lock. Not redundant:
   // only this path waits for that lock.

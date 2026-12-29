@@ -6,11 +6,13 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0106](0106-foreground-batch-scheduling.md), [ADR 0176](0176-report-batch-pull-requests-that-change-the-same-files.md), [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md), and [ADR 0297](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md). Every other part of each stays in force.
+This ADR partially supersedes [ADR 0106](0106-foreground-batch-scheduling.md), [ADR 0176](0176-report-batch-pull-requests-that-change-the-same-files.md), [ADR 0198](0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md), [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md), and [ADR 0297](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md). Every other part of each stays in force.
 
 In ADR 0106 decision 9, the replaced part is the batch `interrupted` mark, only for a resume that does not own the batch.
 
 In ADR 0176, decision 8's record of `interrupted` when no terminal status is stored is replaced. The matching consequence, that a stop during the overlap read ends the batch as interrupted, is replaced too. Both are replaced only for a resume that does not own the batch.
+
+In ADR 0198, the replaced part is the `trialMergeNotRun` of decision 6 in the batch summary. It is replaced only for an interrupted resume that does not own the batch and lands no status write.
 
 In ADR 0218, the replaced part is the exit code 2 in decision 5, acceptance check 6, and the matching consequence. It is replaced only for an interrupted resume that does not own the batch, which exits 130.
 
@@ -30,7 +32,7 @@ A `batch resume` can run beside a supervisor that owns the same batch. An interr
 2. **The rename bound.** An interrupt counts as before a status write when it is recorded before the rename call that lands the write starts. Otherwise it counts as after it, because a started rename cannot be recalled.
 3. **One guarded writer.** Every manifest write of a resume goes through one function. That function reads the interrupt synchronously, directly before each rename call, retries included. For a resume that does not own the batch, a recorded interrupt refuses the write and stops the resume. A refused write leaves the stored file unchanged. It tries to remove its temporary file, and a failed removal can leave that file.
 4. **No new work.** After an interrupt is recorded, an unowned resume lands no batch status write, and it starts no new loop lock, supervisor lease, or child launch. Reads, the step in flight, the temporary file of a refused write, releases, and cleanup steps that main also runs do not count.
-5. **Return.** Such a resume exits 130. With no landed status write, it returns the interrupted summary. A landed status write stays, and the summary reports that status. Only a rename that changes the batch status counts as a landed status write.
+5. **Return.** Such a resume exits 130. With no landed status write, it returns the interrupted summary. That summary omits `trialMergeNotRun`, because another supervisor can record a trial merge result after the manifest read. A landed status write stays, and the summary reports that status. Only a rename that changes the batch status counts as a landed status write.
 6. **The interrupt wins over an error.** An error that would end such a resume is logged as a warning, a held control lock included. The resume then returns the result of decision 5. A removed store is one such error, so that resume exits 130, not 2.
 7. **Release.** Each interrupted, unowned path tries to release every lock and lease that it took. A failed release neither skips another release nor replaces exit 130. A file that stays after its own removal failed keeps its usual liveness rules.
 
@@ -49,6 +51,7 @@ A `batch resume` can run beside a supervisor that owns the same batch. An interr
 - **Check at each call of a manifest write.** Rejected, because a call can omit the check.
 - **Check in the store updater.** Rejected, because the temporary-file write leaves a window before the rename.
 - **Keep the lock error on an interrupted resume.** Rejected, because an interrupted command exits 130.
+- **Read the manifest again for `trialMergeNotRun`.** Rejected, because a second read can also be stale, and it can fail.
 - **Store `interrupted` only over a non-terminal status.** Rejected, because a stored `running` status can belong to another supervisor.
 
 ## Links

@@ -153,7 +153,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0195 — [Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md) — partially-superseded by 0393
 - 0196 — [Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md) — partially-superseded by 0211
 - 0197 — [Gate a not-verified live check on the task's tracking issue](0197-gate-a-not-verified-live-check-on-the-task-tracking-issue.md) — partially-superseded by 0389
-- 0198 — [Trial-merge every batch pull request as one opt-in group](0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md) — partially-superseded by 0248
+- 0198 — [Trial-merge every batch pull request as one opt-in group](0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md) — partially-superseded by 0248, 0417
 - 0199 — [Restate the closing block on a resumed worker turn and re-ask on a null report](0199-restate-the-closing-block-on-a-resumed-worker-turn-and-re-ask-on-a-null-report.md) — partially-superseded by 0267
 - 0200 — [Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md) — partially-superseded by 0401
 - 0201 — [Record the cause of a failed batch setup command](0201-record-the-cause-of-a-failed-batch-setup-command.md) — accepted

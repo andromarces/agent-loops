@@ -209,6 +209,7 @@ flags means --trial-merge-all. The step runs --setup-cmd and --test-cmd when eve
 clean, and pushes nothing. It is off by default, and batch status shows the stored result. With
 no --test-cmd, no setup runs and tests are skipped. When no trial merge result is recorded, the
 summary holds trialMergeNotRun with the reason, and batch status shows it for a stored batch.
+An interrupted resume can omit it.
 
 \`batch status\` prints one-line JSON without task text by default. It omits \`items\`, \`task\`,
 \`taskText\`, \`taskOverride\`, \`text\`, and \`settings.taskTemplate\`, and keeps \`taskSource\`.
