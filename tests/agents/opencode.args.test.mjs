@@ -57,6 +57,8 @@ test("opencode sends an explicit model#effort", async () => {
 const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
 const NO_SHELL_CONFIG =
   '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+const READONLY_NO_SHELL_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 const NO_BROWSER_CONFIG =
   '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 const READONLY_NO_BROWSER_CONFIG =
@@ -134,10 +136,10 @@ test("opencode sends the no-shell agent entry on a worker turn and none without 
   });
 });
 
-// Usefulness: verifies a read-only worker turn of a --worker-no-shell run, such as the worker model
-// probe of a continued run, keeps the plan agent and adds the shell deny to its entry, so the probe
-// cannot run a shell command (ADR 0245, ADR 0247). Not redundant: the cases above set one flag each.
-test("opencode adds the shell deny to the read-only agent entry of a no-shell worker probe", async () => {
+// Usefulness: verifies the read-only entry of a no-shell worker probe (ADR 0247, ADR 0404). The
+// probe keeps the plan agent, and its entry holds the shell and delegation denies. Not redundant:
+// only this case asserts the whole read-only no-shell entry.
+test("opencode adds the shell and delegation denies to the read-only agent entry of a no-shell worker probe", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
@@ -155,13 +157,22 @@ test("opencode adds the shell deny to the read-only agent entry of a no-shell wo
       onStdoutData: expect.any(Function),
       windowsTurnEnd: true,
       turnEnd: true,
-      env: {
-        PWD: "/dir",
-        OPENCODE_CONFIG_CONTENT:
-          '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","subagent":"deny"}}}}',
-      },
+      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: READONLY_NO_SHELL_CONFIG },
     },
   );
+
+  // The plan entry holds every deny of the no-shell worker entry, plus the edit deny.
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+  const worker = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(worker, "oc prompt", { cwd: "/dir", noShell: true });
+  const [probeConfig, workerConfig] = vi
+    .mocked(exec)
+    .mock.calls.slice(-2)
+    .map((call) => JSON.parse(call[2].env.OPENCODE_CONFIG_CONTENT));
+  expect(probeConfig.agent.plan.permission).toEqual({
+    edit: "deny",
+    ...workerConfig.agent.build.permission,
+  });
 });
 
 // Usefulness: verifies a worker turn of a --worker-no-browser run pins the build agent and sends the
