@@ -1784,7 +1784,7 @@ describe("an interrupt during the eligibility read of a queued loop", () => {
     },
   );
 
-  // Usefulness: the interrupt proves nothing new, so the record of the last completed read stays.
+  // Usefulness: the interrupt changes no stored field, so an earlier record stays.
   // Not redundant: each other interrupt here starts from a loop with no earlier record.
   test.for(reads.filter(({ item }) => item === issueItem))(
     "an interrupted $read keeps the record of an earlier failed list read",

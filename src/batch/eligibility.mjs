@@ -1,6 +1,6 @@
-// Eligibility refresh before each launch (ADR 0106 decision 6). The runtime selects no issue;
-// these checks only skip one, and each skip names its evidence. A batch-wide read that fails
-// pauses the queue instead. An interrupted run is the exception (ADR 0418).
+// Eligibility refresh before each launch (ADR 0106 decision 6). The runtime selects no issue.
+// These checks only skip one, and each skip names its evidence. A batch-wide read that fails
+// pauses the queue, unless the launcher has observed an interrupt (ADR 0418).
 import { isJsonObject } from "../lib/json.mjs";
 import { readGhJson } from "./gh-read.mjs";
 
@@ -514,7 +514,7 @@ export async function readPullRequestClosingNumbers({ gh, repo, number, reposito
 
 /**
  * Reads every open pull request and the issues its body or commit messages close. Throws when a
- * batch-wide read fails. The caller then pauses the queue, unless the run is interrupted.
+ * batch-wide read fails. The caller then pauses the queue, unless it has observed an interrupt.
  * `incompletePr` names a pull request whose commit read reached the API's 250-commit page. The
  * caller then stops launching. `repository` is the cached name and default branch, read when it is
  * null and returned for the next call.

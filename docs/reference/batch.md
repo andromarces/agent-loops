@@ -204,7 +204,7 @@ Any other move stops as `needs-owner` with a reason that names both heads. One k
 
 `work-first` and `review-first` pass `--pr` and `--require-ci` for that pull request, and a worker correction is pushed with `git push -u origin <branch>`. When the gate read returns `rulesets-unreadable`, the child gets `--compare-head <n>` instead, with no `--pr` and no `--require-ci` (ADR 0186). `review-only` passes none of `--pr`, `--require-ci`, and `--require-accept`, and the loop finishes after its reviewer turn. A `review-only` item ends `succeeded` after that turn, and its report records the reviewer verdict, findings, blockers, notes, and deferred items in separate fields. A `reject` is information, not a failure. A pull request item whose head is in another repository runs on a local branch at the pull request head in `review-only`.
 
-A failed batch-wide read pauses the queue, leaves the unread issues `queued`, and resumes them on the next `batch resume`. A read that an interrupt cancels records no skip or pause ([ADR 0418](https://github.com/andromarces/agent-loops/blob/main/adr/0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md)). The skip report is part of the summary and the checkpoint.
+A failed batch-wide read pauses the queue, leaves the unread issues `queued`, and resumes them on the next `batch resume`. The launcher records no skip or pause for a failed or unreadable read that it handles after an observed interrupt ([ADR 0418](https://github.com/andromarces/agent-loops/blob/main/adr/0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md)). The skip report is part of the summary and the checkpoint.
 
 ## Loop slots and test slots
 
