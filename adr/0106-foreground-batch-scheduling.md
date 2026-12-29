@@ -31,6 +31,8 @@ Partially superseded by [ADR 0401: Refuse a batch whose GitHub account cannot pu
 
 Partially superseded by [ADR 0417: Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md). The replaced part is decision 9's batch `interrupted` mark, only for a resume that does not own the batch. Every other part stays in force.
 
+Partially superseded by [ADR 0418: Record no eligibility outcome for a read that an interrupt cancels](0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md). The replaced part is decision 6's `eligibility-unverified` rule, only for a failed or unverified read of an interrupted run. Every other part stays in force.
+
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
 ## Superseded by
@@ -91,6 +93,8 @@ merges, approves, comments on, labels, force-pushes, resets, or deletes a branch
 [adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md) partially supersedes this ADR. [Status](#status) names the replaced parts. Every other part stays in force.
 
 [adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) partially supersedes this ADR. [Status](#status) names the replaced part. Every other part stays in force.
+
+[adr/0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md](0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md) partially supersedes this ADR. [Status](#status) names the replaced part. Every other part stays in force.
 
 ## Supersedes
 

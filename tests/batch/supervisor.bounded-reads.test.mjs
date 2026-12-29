@@ -1687,6 +1687,7 @@ describe("an interrupt during the eligibility read of a queued loop", () => {
     const inner = fakeGh();
     const child = childDouble({ summary: SUMMARY, steps: 1 });
     const workTrees = [];
+    let atLaunch;
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const outcome = await runBatch({
@@ -1710,16 +1711,49 @@ describe("an interrupt during the eligibility read of a queued loop", () => {
           planPrWorkTree: async () => ({ fetched: prView.headRefOid, localHead: null }),
           gitRun: noOrigin,
           notifier: noNotify,
-          spawn: child.spawn,
+          spawn: async (options) => {
+            atLaunch = await readLoop(runsRoot, prepared.id, prepared.items[0].key);
+            return child.spawn(options);
+          },
           installSignal: false,
           signal,
         },
       });
-      return { ...outcome, child, workTrees };
+      return { ...outcome, child, workTrees, atLaunch };
     } finally {
       errors.mockRestore();
     }
   }
+
+  // Holds the matched read, interrupts the batch, and returns the record that the read started from.
+  async function interruptRead(batch, matches) {
+    const { prepared, runsRoot } = batch;
+    const controller = new AbortController();
+    const held = deferred();
+    let atHold;
+    const running = run(
+      batch,
+      matches,
+      async ({ signal }) => {
+        atHold = await readLoop(runsRoot, prepared.id, prepared.items[0].key);
+        return new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve({ status: 0, stdout: "" }), {
+            once: true,
+          });
+          held.resolve();
+        });
+      },
+      controller.signal,
+    );
+    await Promise.race([held.promise, running]);
+    controller.abort();
+    return { stopped: await running, atHold };
+  }
+
+  const resume = ({ prepared, runsRoot }) => ({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+  });
 
   // Usefulness: a canceled read proves nothing, so the loop stays launchable. Not redundant: the
   // other interrupts of a queued loop land in a preflight read or a queued setup retry.
@@ -1728,26 +1762,7 @@ describe("an interrupt during the eligibility read of a queued loop", () => {
     async ({ item, matches }) => {
       const batch = await batchOf(item);
       const { prepared, runsRoot } = batch;
-      const controller = new AbortController();
-      const held = deferred();
-      let atHold;
-      const running = run(
-        batch,
-        matches,
-        async ({ signal }) => {
-          atHold = await readLoop(runsRoot, prepared.id, item.key);
-          return new Promise((resolve) => {
-            signal.addEventListener("abort", () => resolve({ status: 0, stdout: "" }), {
-              once: true,
-            });
-            held.resolve();
-          });
-        },
-        controller.signal,
-      );
-      await Promise.race([held.promise, running]);
-      controller.abort();
-      const stopped = await running;
+      const { stopped, atHold } = await interruptRead(batch, matches);
 
       expect(stopped.exitCode).toBe(130);
       expect(stopped.summary.status).toBe("interrupted");
@@ -1763,9 +1778,42 @@ describe("an interrupt during the eligibility read of a queued loop", () => {
       expect(stopped.child.calls).toHaveLength(0);
       expect((await readClaim(runsRoot, prepared.repoKey, item.key)).exists).toBe(false);
 
-      const resumed = await run({ prepared: { ...prepared, resume: true }, runsRoot }, () => false);
+      const resumed = await run(resume(batch), () => false);
       expect(resumed.child.calls).toHaveLength(1);
       expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
+    },
+  );
+
+  // Usefulness: the interrupt proves nothing new, so the record of the last completed read stays.
+  // Not redundant: each other interrupt here starts from a loop with no earlier record.
+  test.for(reads.filter(({ item }) => item === issueItem))(
+    "an interrupted $read keeps the record of an earlier failed list read",
+    async ({ item, matches }) => {
+      const batch = await batchOf(item);
+      const { prepared, runsRoot } = batch;
+      const listFailed = await run(batch, reads[0].matches, async () => ({
+        status: 1,
+        stdout: "",
+        stderr: "the list is down",
+      }));
+      expect(listFailed.summary.status).toBe("paused");
+      const earlier = await readLoop(runsRoot, prepared.id, item.key);
+      expect(earlier).toMatchObject({
+        status: "queued",
+        reason: "eligibility-unverified",
+        skipReason: "eligibility-unverified",
+      });
+
+      const { stopped } = await interruptRead(resume(batch), matches);
+
+      expect(stopped.exitCode).toBe(130);
+      expect(stopped.child.calls).toHaveLength(0);
+      expect(await readLoop(runsRoot, prepared.id, item.key)).toEqual(earlier);
+
+      const resumed = await run(resume(batch), () => false);
+      expect(resumed.child.calls).toHaveLength(1);
+      expect(resumed.atLaunch).toMatchObject({ reason: null, skipReason: null });
+      expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded", reason: null });
     },
   );
 
