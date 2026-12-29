@@ -584,3 +584,65 @@ test("a replacement seen by a compacting call stays evidence", async () => {
   expect(role.taskSentTo).toBeUndefined();
   expect(role.conversationReplaced).toBe(true);
 });
+
+const DISPATCH_WORK = JSON.stringify({ action: "run_worker", prompt: "work" });
+const HELD_LINE = /^- Apply the rule sent earlier in this conversation for each of these fields:/m;
+const NULL_REPORT_RULE = "gets one run_worker turn of the same role";
+
+// Runs one headless loop whose orchestrator CLI has a compaction signal. `compactedTurn` is the
+// orchestrator turn that compacts.
+async function orchestratorRun({ replies, compactedTurn, workerReplies }) {
+  await newRepo();
+  const orch = scripted(
+    replies.map((reply, index) =>
+      index + 1 === compactedTurn
+        ? (state) => {
+            state.conversationCompacted = true;
+            return reply;
+          }
+        : reply,
+    ),
+  );
+  await runLoop({
+    task: TASK,
+    cwd: repo,
+    maxSteps: 5,
+    roles: { ...gateRoles(), orchestrator: { kind: "claude", sessionId: null } },
+    agents: { claude: orch, work: scripted(workerReplies), rev: scripted([]) },
+  });
+  return orch.recorded.map((call) => call.prompt);
+}
+
+// Usefulness: verifies #2720: a compaction drops the delivered rules, the rule of the compacted
+// turn included. The rerendered prompt states it again in full.
+test("a compacted orchestrator conversation receives the full rule again", async () => {
+  const quotaStop = () => {
+    throw Object.assign(new Error("quota"), { quotaExhausted: true });
+  };
+  const prompts = await orchestratorRun({
+    replies: [DISPATCH_WORK, DISPATCH_WORK, DISPATCH_WORK, finishAction],
+    compactedTurn: 2,
+    workerReplies: [quotaStop, quotaStop, quotaStop],
+  });
+
+  expect(prompts[2]).toContain("The conversation was compacted.");
+  expect(prompts[2]).toContain("A quota stop ended this turn");
+  expect(prompts[2]).not.toMatch(HELD_LINE);
+  expect(prompts[3]).toMatch(HELD_LINE);
+});
+
+// Usefulness: verifies #2720: the report follow-up rule arrives with the null report. It reaches the
+// follow-up result after a compaction, and no later result.
+test("the report follow-up rule covers the follow-up result after a compaction", async () => {
+  const prompts = await orchestratorRun({
+    replies: [DISPATCH_WORK, DISPATCH_WORK, DISPATCH_WORK, finishAction],
+    compactedTurn: 2,
+    workerReplies: ["no record", WORKER_REPORT, WORKER_REPORT],
+  });
+
+  expect(prompts[0]).not.toContain(NULL_REPORT_RULE);
+  expect(prompts[1]).toContain(NULL_REPORT_RULE);
+  expect(prompts[2]).toContain(NULL_REPORT_RULE);
+  expect(prompts[3]).not.toContain(NULL_REPORT_RULE);
+  expect(prompts[3]).not.toMatch(HELD_LINE);
+});

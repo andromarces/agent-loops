@@ -145,6 +145,7 @@ export async function invoke({
   delete state.shellDenied;
   delete state.contextTokens;
   delete state.conversationCompacted;
+  delete state.compactionUnknown;
   const promptBytes = byteLength(prompt);
   const emit = (status, err) => {
     const contextTokens =
@@ -154,6 +155,8 @@ export async function invoke({
     delete state.contextTokens;
     const conversationCompacted = state.conversationCompacted === true;
     delete state.conversationCompacted;
+    const compactionUnknown = state.compactionUnknown === true;
+    delete state.compactionUnknown;
     // Only the orchestrator has no result event to carry its quota marks.
     const orchestratorError = roleName === "orchestrator" && status === "error";
     const quotaExhausted = orchestratorError && readProp(err, "quotaExhausted") === true;
@@ -178,7 +181,7 @@ export async function invoke({
     logInfo(
       `${roleName}: invocation ${status} stepsUsed=${stepsUsed} promptBytes=${promptBytes} contextTokens=${contextTokens ?? "null"}`,
     );
-    onCompacted?.(conversationCompacted);
+    onCompacted?.(conversationCompacted, compactionUnknown);
     onEvent(event);
   };
   const { startupGuard, ...agentOpts } = opts ?? {};

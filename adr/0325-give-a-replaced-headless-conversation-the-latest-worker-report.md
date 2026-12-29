@@ -13,6 +13,8 @@ Partially supersedes [ADR 0323: State the bound of an open-ended finding class a
 
 Partially supersedes [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md): decision 8's two sentences about orchestrator replacement sums, as far as they contradict decision 6 of this ADR. The rest of both sentences stays in force.
 
+Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced part is the no-checkpoint limit on a rerun in decisions 2, 4, and 7, only for a short continuation prompt. Every other part stays in force.
+
 ## Date
 
 2026-12-26

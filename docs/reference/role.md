@@ -282,8 +282,12 @@ The `finish` envelope is `{ "status": "ok", "lifecycle": "finished" }`, and the 
 
 Part of [Child dispatch](#interactive-child-dispatch-agent-loop-role). The orchestrator rules for the command are in [Waiting for required checks](../orchestrator/waiting-for-checks.md). The retry, paging, and `Link` host rules of its reads are in [Check wait internals](check-waits.md).
 
-Usage: `agent-loop role wait-checks --pr <pr> [--all [--expect <check name>]...] [--head <sha>] [--cwd <dir>] [--timeout <seconds>]`. It prints `{"status": "ok", "pr": 42, "timedOut": false, "head": "<sha>", "checks": [{"name": "ci", "state": "SUCCESS", "bucket": "pass"}]}`.
+Usage: `agent-loop role wait-checks --pr <pr> [--all [--expect <check name>]...] [--head <sha>] [--cwd <dir>] [--timeout <seconds>] [--outcome-rules <gate|compare>:<waits>:<all|none>]`. It prints `{"status": "ok", "pr": 42, "timedOut": false, "head": "<sha>", "checks": [{"name": "ci", "state": "SUCCESS", "bucket": "pass"}]}`.
 
 The [wait rules](../orchestrator/waiting-for-checks.md#waiting-for-required-checks) hold each rule that this page previously restated.
 
 `--cwd` must be inside a Git work tree, as it is for `dispatch`.
+
+The headless prompt passes `--outcome-rules`. The envelope then also holds `outcomeRules`, a list of the orchestrator rules for its outcome. A canceled command exits 130, and its envelope holds no `outcomeRules`. An error before the wait starts holds none either: a refused argument, or a failed or timed-out work tree check. An envelope that cannot be serialized holds none.
+
+`<gate|compare>` names the run type. `<waits>` is the wait count of one turn. `<all|none>` states whether the prompt names an `--all` command. Without the flag, the envelope is unchanged ([ADR 0415](https://github.com/andromarces/agent-loops/blob/main/adr/0415-send-each-headless-orchestrator-rule-once-per-conversation.md)).

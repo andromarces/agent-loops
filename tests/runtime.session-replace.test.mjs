@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { workerPrompt } from "../src/prompts/worker.mjs";
 
@@ -53,6 +53,7 @@ import {
   untrackedFilesGit,
 } from "./git-helpers.mjs";
 import { prGateGh } from "./gh-doubles.mjs";
+import { sha256 } from "../src/lib/hash.mjs";
 import { gateRoles, REVIEW_ACCEPT, REVIEW_REJECT, SUMMARY } from "./run-fixtures.mjs";
 
 // Every case starts with a fresh double, also after a case that fails before its cleanup.
@@ -2025,3 +2026,827 @@ test.each(["worker", "reviewer"])(
     }
   },
 );
+
+// An orchestrator CLI with a compaction signal, so the runtime can prove what its conversation holds.
+const heldRoles = () => ({ ...gateRoles(), orchestrator: { kind: "claude", sessionId: null } });
+const DISPATCH_WORK = JSON.stringify({ action: "run_worker", prompt: "do the work" });
+const ABORT_REPLY = JSON.stringify({ action: "abort", reason: "stop" });
+const FULL_PROMPT_LEAD = "You are the orchestrator in an automated multi-agent coding loop.";
+const QUOTA_RULE_TEXT = "A quota stop ended this turn";
+const HELD_QUOTA_LINE =
+  /^- Apply the rule sent earlier in this conversation for each of these fields:.*\bquotaExhausted\b/m;
+const quotaStop = () => {
+  throw Object.assign(new Error("quota"), { quotaExhausted: true });
+};
+
+// Runs one headless loop in which each worker turn ends on a quota stop, so each result prompt
+// carries the same field.
+async function deliveryRun({ repo, roles, orchReplies, ...options }) {
+  const orch = scripted(orchReplies);
+  const work = scripted(Array(8).fill(quotaStop));
+  const result = await runLoop({
+    task: "Task 2720",
+    cwd: repo,
+    maxSteps: 5,
+    roles,
+    agents: { claude: orch, orch, work, rev: scripted([]) },
+    // Only the CLI writes a transcript. The path states that this run saves one.
+    transcript: join(dirname(repo), "run.json"),
+    ...options,
+  });
+  return { result, prompts: orch.recorded.map((call) => call.prompt) };
+}
+
+async function inCleanRepo(body) {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    await body(repo);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+}
+
+// Usefulness: verifies #2720: the second result with a field names it in one line. Only a CLI whose
+// compaction signal proves that the conversation holds the rule gets that line.
+test.each([
+  ["a compaction signal", "claude", true],
+  ["no compaction signal", "orch", false],
+])("a repeated result field on a CLI with %s", async (_name, kind, held) => {
+  await inCleanRepo(async (repo) => {
+    const roles = { ...gateRoles(), orchestrator: { kind, sessionId: null } };
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      orchReplies: [DISPATCH_WORK, DISPATCH_WORK, ORCHESTRATOR_FINISH],
+    });
+
+    expect(prompts[1]).toContain(QUOTA_RULE_TEXT);
+    expect(prompts[1]).not.toMatch(HELD_QUOTA_LINE);
+    expect(prompts[2].includes(QUOTA_RULE_TEXT)).toBe(!held);
+    expect(HELD_QUOTA_LINE.test(prompts[2])).toBe(held);
+  });
+});
+
+// Usefulness: verifies #2720: a turn whose compaction check could not complete leaves no proof, so
+// the next result carries the full rule. A later checked turn proves that rule again.
+test("an unread compaction check brings the full rule again", async () => {
+  await inCleanRepo(async (repo) => {
+    const { prompts } = await deliveryRun({
+      repo,
+      roles: heldRoles(),
+      orchReplies: [
+        DISPATCH_WORK,
+        (state) => {
+          state.compactionUnknown = true;
+          return DISPATCH_WORK;
+        },
+        DISPATCH_WORK,
+        ORCHESTRATOR_FINISH,
+      ],
+    });
+
+    expect(prompts[2]).toContain(QUOTA_RULE_TEXT);
+    expect(prompts[2]).not.toMatch(HELD_QUOTA_LINE);
+    expect(prompts[3]).toMatch(HELD_QUOTA_LINE);
+  });
+});
+
+// Usefulness: verifies #2720: the rerun in a replaced conversation carries the full rule, and the
+// replacement conversation then holds it.
+test("a replaced orchestrator conversation receives the full rule again", async () => {
+  await inCleanRepo(async (repo) => {
+    const { prompts } = await deliveryRun({
+      repo,
+      roles: heldRoles(),
+      orchReplies: [
+        DISPATCH_WORK,
+        DISPATCH_WORK,
+        (state) => {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return ORCHESTRATOR_FINISH;
+        },
+        DISPATCH_WORK,
+        ORCHESTRATOR_FINISH,
+      ],
+    });
+
+    expect(prompts[2]).toMatch(HELD_QUOTA_LINE);
+    expect(prompts[3]).toContain(FULL_PROMPT_LEAD);
+    expect(prompts[3]).toContain(QUOTA_RULE_TEXT);
+    expect(prompts[3]).not.toMatch(HELD_QUOTA_LINE);
+    expect(prompts[4]).toMatch(HELD_QUOTA_LINE);
+  });
+});
+
+// Usefulness: verifies #2720: a continuation of a held conversation sends the current state, not the
+// first prompt. The delivered-rule state survives one continuation after another.
+test("a continued run sends a short prompt to a conversation that holds the instructions", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const replies = () => [DISPATCH_WORK, ORCHESTRATOR_FINISH];
+    await deliveryRun({ repo, roles, orchReplies: replies() });
+    const next = { repo, roles, continued: true };
+    const second = await deliveryRun({
+      ...next,
+      orchReplies: replies(),
+      earlierDelivered: roles.orchestrator.delivered,
+    });
+    const third = await deliveryRun({
+      ...next,
+      task: "Task 2720, with a new instruction",
+      maxSteps: 7,
+      orchReplies: replies(),
+      earlierDelivered: roles.orchestrator.delivered,
+    });
+
+    for (const { prompts } of [second, third]) {
+      expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
+      expect(prompts[0]).toContain("This run continues an earlier run");
+      expect(prompts[0]).toContain("Supported actions: run_worker, run_reviewer, finish, abort.");
+      expect(prompts[1]).toMatch(HELD_QUOTA_LINE);
+      expect(prompts[1]).not.toContain(QUOTA_RULE_TEXT);
+    }
+    expect(second.prompts[0]).toContain("maximum step budget of 5 steps");
+    expect(second.prompts[0]).not.toContain("Task 2720");
+    expect(third.prompts[0]).toContain("maximum step budget of 7 steps");
+    expect(third.prompts[0]).toContain("Task 2720, with a new instruction");
+  });
+});
+
+// Usefulness: joins #2720 and #2761: a stopped worker result reaches a conversation that holds the
+// instructions with the short prompt. A replaced conversation gets the full prompt and the result.
+test("a stopped worker result goes with the short prompt to a held conversation", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH] });
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered: roles.orchestrator.delivered,
+      earlierStoppedTurn: {
+        result: {
+          role: "worker",
+          status: "ok",
+          report: null,
+          response: "done",
+          mainWorkTreeChanged: [".mcp.json"],
+        },
+        taskIssueChanged: null,
+        declaredPr: null,
+        undeclaredPr: null,
+      },
+      orchReplies: [
+        (state) => {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return ORCHESTRATOR_FINISH;
+        },
+        ABORT_REPLY,
+      ],
+    });
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
+    expect(prompts[0]).toContain("This run continues an earlier run");
+    expect(prompts[1]).toContain(FULL_PROMPT_LEAD);
+    for (const prompt of prompts) {
+      expect(prompt.split('"mainWorkTreeChanged":[".mcp.json"]')).toHaveLength(2);
+    }
+  });
+});
+
+// Usefulness: verifies #2720: a continuation sends the full first prompt whenever the earlier run
+// cannot prove that this conversation holds the same instructions.
+test.each([
+  ["a transcript with no delivered state", { earlierDelivered: undefined }],
+  ["changed instructions", { requireAccept: true }],
+  ["another conversation", { sessionId: "other-session" }],
+])("a continued run with %s sends the full prompt", async (_name, change) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [ORCHESTRATOR_FINISH] });
+    const earlierDelivered = roles.orchestrator.delivered;
+    const { sessionId, ...options } = change;
+    if (sessionId) roles.orchestrator.sessionId = sessionId;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered,
+      orchReplies: [ABORT_REPLY],
+      ...options,
+    });
+
+    expect(prompts[0]).toContain(FULL_PROMPT_LEAD);
+  });
+});
+
+// Usefulness: verifies #2720: a continuation prompt holds no instructions, so a resume that lands in
+// another conversation reruns the turn in full. The replacement holds no earlier rule, also when it
+// reports the same session id.
+test("a continuation that the resume replaces is rerun with the full prompt", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH] });
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered: roles.orchestrator.delivered,
+      orchReplies: [
+        (state) => {
+          state.conversationReplaced = true;
+          return ABORT_REPLY;
+        },
+        DISPATCH_WORK,
+        ABORT_REPLY,
+      ],
+    });
+
+    expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
+    expect(prompts[1]).toContain(FULL_PROMPT_LEAD);
+    expect(prompts[2]).toContain(QUOTA_RULE_TEXT);
+  });
+});
+
+// Usefulness: verifies #2720: a compaction mark from the earlier run outranks its delivery record, so
+// the compacted conversation receives the full rule again.
+test("a restored compaction mark drops the delivered rules", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH] });
+    const earlierDelivered = roles.orchestrator.delivered;
+    roles.orchestrator.compactedInstructionsPending = true;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered,
+      orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH],
+    });
+
+    expect(prompts[1]).toContain(QUOTA_RULE_TEXT);
+  });
+});
+
+// Usefulness: verifies #2720: a turn that failed proves no delivery, so the next run sends the full
+// prompt and the full rule.
+test("a failed carrying turn leaves nothing delivered", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await expect(
+      deliveryRun({
+        repo,
+        roles,
+        orchReplies: [
+          DISPATCH_WORK,
+          () => {
+            throw new Error("orchestrator turn failed");
+          },
+        ],
+      }),
+    ).rejects.toThrow("orchestrator turn failed");
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered: roles.orchestrator.delivered,
+      orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH],
+    });
+
+    expect(prompts[0]).toContain(FULL_PROMPT_LEAD);
+    expect(prompts[1]).toContain(QUOTA_RULE_TEXT);
+  });
+});
+
+const DISPATCH_REVIEW = JSON.stringify({ action: "run_reviewer", prompt: "review it" });
+const followUpRule = (role) =>
+  `A ${role} result with \`report: null\` gets one run_${role} turn of the same role.`;
+const REVIEWED_STATE =
+  /The null-report reviewer turn returned this reviewed state: \{.*"head".*"exact":true.*"digest"/;
+const NOT_AN_ACTION = "not json";
+const compactedReply = (reply) => (state) => {
+  state.conversationCompacted = true;
+  return reply;
+};
+const uncheckedReply = (reply) => (state) => {
+  state.compactionUnknown = true;
+  return reply;
+};
+
+const WORKER_RECORD = `\`\`\`agent-loop-report\n${JSON.stringify({ conclusion: "done", why: "ok", blockers: "none" })}\n\`\`\``;
+
+// Runs one loop whose first child turn returns `firstReply`. `orchReplies` follow that dispatch.
+async function followUpRun({ repo, role = "worker", firstReply = "no record", ...rest }) {
+  const { orchReplies, childReplies, otherReplies, ...options } = rest;
+  const orch = scripted([role === "worker" ? DISPATCH_WORK : DISPATCH_REVIEW, ...orchReplies]);
+  const followUp = role === "worker" ? WORKER_RECORD : REVIEW_ACCEPT;
+  const own = childReplies ?? [firstReply, followUp, followUp];
+  const child = (name) => scripted(name === role ? own : (otherReplies ?? own));
+  await runLoop({
+    task: "Task 2720",
+    cwd: repo,
+    maxSteps: 5,
+    roles: heldRoles(),
+    agents: { claude: orch, work: child("worker"), rev: child("reviewer") },
+    requireAccept: true,
+    ...options,
+  });
+  return orch.recorded.map((call) => call.prompt);
+}
+
+const PENDING_NOTE = (role) => `An earlier ${role} turn returned \`report: null\`.`;
+const CONDITION = {
+  worker:
+    "- If the next run_worker turn after it asks only for that report record, the restatement rule of `report: null` applies. A turn that asks for new work stands on its own report.",
+  reviewer:
+    "- If the next run_reviewer turn after it asks only for that report record, the restatement and exact-snapshot rules of `report: null` apply. A turn that asks for new work stands on its own report.",
+};
+const OTHER_SESSION = {
+  worker:
+    "- The next worker turn after it ran in another child session. If that turn restated the earlier report, do not rely on that restatement.",
+  reviewer:
+    "- The next reviewer turn after it ran in another child session. If that turn restated the earlier report, treat the restated verdict as void.",
+};
+const OTHER_ROLE = { worker: "reviewer", reviewer: "worker" };
+const DISPATCH = { worker: DISPATCH_WORK, reviewer: DISPATCH_REVIEW };
+const RECORD = { worker: WORKER_RECORD, reviewer: REVIEW_ACCEPT };
+const inSession = (sessionId, reply) => (state) => {
+  state.sessionId = sessionId;
+  return reply;
+};
+
+// Usefulness: verifies #2720: a null report record stays until an accepted action drops it. Each
+// later prompt of that wait carries the rule, a standalone one included.
+test.each([
+  ["an action repair", [NOT_AN_ACTION, ABORT_REPLY], 2],
+  ["a finish refusal", [ORCHESTRATOR_FINISH, ABORT_REPLY], 2],
+  ["a compacted repair", [compactedReply(NOT_AN_ACTION), ABORT_REPLY], 2],
+  [
+    "a replaced finish refusal",
+    [
+      ORCHESTRATOR_FINISH,
+      (state) => {
+        state.sessionId = "replacement";
+        state.conversationReplaced = true;
+        return ABORT_REPLY;
+      },
+      ABORT_REPLY,
+    ],
+    3,
+  ],
+  [
+    "a context-limit restart of a finish refusal",
+    [
+      ORCHESTRATOR_FINISH,
+      () => {
+        throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+      },
+      ABORT_REPLY,
+    ],
+    3,
+  ],
+])("a pending report follow-up reaches %s", async (_name, orchReplies, index) => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({ repo, orchReplies });
+
+    expect(prompts[index]).toContain(followUpRule("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: the follow-up comparison needs the earlier reviewed state, which a
+// prompt without the earlier result does not hold.
+test("a pending reviewer follow-up carries the earlier reviewed state", async () => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      role: "reviewer",
+      orchReplies: [NOT_AN_ACTION, ABORT_REPLY],
+    });
+
+    expect(prompts[2]).toContain(followUpRule("reviewer"));
+    expect(prompts[2]).toMatch(REVIEWED_STATE);
+  });
+});
+
+// Usefulness: verifies #2720: an accepted action after the follow-up result drops the record.
+test("a handled report follow-up leaves later prompts without the rule", async () => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      orchReplies: [DISPATCH_WORK, DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY],
+    });
+
+    expect(prompts[4]).not.toContain(followUpRule("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: only the null report rule moved from the first prompt to a result,
+// so a label rule starts no pending follow-up.
+test("an outside-block label leaves no pending follow-up", async () => {
+  await inCleanRepo(async (repo) => {
+    const record = JSON.stringify({
+      conclusion: "done",
+      why: "the failure described above.",
+      blockers: "none",
+    });
+    const prompts = await followUpRun({
+      repo,
+      firstReply: `The failure above shows the cause.\n\n\`\`\`agent-loop-report\n${record}\n\`\`\``,
+      orchReplies: [ORCHESTRATOR_FINISH, ABORT_REPLY],
+    });
+
+    expect(prompts[1]).toContain("adds `reportOutsideBlockLabels`");
+    expect(prompts[2]).not.toContain(PENDING_NOTE("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: a follow-up is bound to the task and the child session of its result.
+// Another task or a new child session drops it.
+test.each([
+  ["another task", { task: sha256("Task 1"), sessionId: "w-1" }],
+  ["a new child session", { task: sha256("Task 2720"), sessionId: "w-0" }],
+])("a report follow-up of %s is dropped", async (_name, followUp) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    Object.assign(roles.worker, { sessionId: "w-1", followUp });
+    roles.reviewer.followUp = null;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      orchReplies: [NOT_AN_ACTION, ABORT_REPLY],
+    });
+
+    expect(prompts.join("\n")).not.toContain(followUpRule("worker"));
+    expect(roles.worker.followUp).toBeNull();
+  });
+});
+
+// Usefulness: verifies #2720: the transcript write of a result carries the follow-up that the
+// result sets or answers. So a kill between two writes loses neither state.
+test("the result event already holds the follow-up state", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const seen = [];
+    await followUpRun({
+      repo,
+      roles,
+      orchReplies: [DISPATCH_WORK, ABORT_REPLY],
+      onEvent: (event) => {
+        if (event.type === "result") seen.push(roles.worker.followUp);
+      },
+    });
+
+    const pending = { task: sha256("Task 2720"), sessionId: "work-sess" };
+    expect(seen).toEqual([pending, { ...pending, answered: true }]);
+    expect(roles.worker.followUp).toBeNull();
+  });
+});
+
+// Usefulness: verifies #2720: after a compaction or an unread check, the prompt that carries the
+// follow-up result carries the reviewed state of the null report.
+test.each([
+  ["a compaction before the follow-up result", [compactedReply(DISPATCH_REVIEW), ABORT_REPLY], 2],
+  [
+    "an unread check before the follow-up result",
+    [uncheckedReply(DISPATCH_REVIEW), ABORT_REPLY],
+    2,
+  ],
+  [
+    "an action repair after a compaction on the follow-up result",
+    [DISPATCH_REVIEW, compactedReply(NOT_AN_ACTION), ABORT_REPLY],
+    3,
+  ],
+])("a reviewer follow-up keeps its snapshot through %s", async (_name, orchReplies, index) => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({ repo, role: "reviewer", orchReplies });
+
+    expect(prompts[index]).toContain(followUpRule("reviewer"));
+    expect(prompts[index]).toMatch(REVIEWED_STATE);
+  });
+});
+
+// Usefulness: verifies #2720: the result of the null report states its own reviewed state, so its
+// prompt takes no note.
+test.each(["worker", "reviewer"])("a null %s result takes no follow-up note", async (role) => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({ repo, role, orchReplies: [ABORT_REPLY] });
+
+    expect(prompts[1]).toContain(followUpRule(role));
+    expect(prompts[1]).not.toContain(PENDING_NOTE(role));
+  });
+});
+
+// Usefulness: verifies #2720: a refused action does not settle the follow-up.
+test("a finish refusal after a compaction on the follow-up result carries the note", async () => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      orchReplies: [DISPATCH_WORK, compactedReply(ORCHESTRATOR_FINISH), ABORT_REPLY],
+    });
+
+    expect(prompts[3]).toContain(PENDING_NOTE("worker"));
+    expect(prompts[3]).toContain(followUpRule("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: the refused finish that ends the run settles nothing, so a later run
+// still has the follow-up.
+test("a second refused finish keeps the answered follow-up", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await followUpRun({
+      repo,
+      roles,
+      orchReplies: [DISPATCH_WORK, ORCHESTRATOR_FINISH, ORCHESTRATOR_FINISH],
+    });
+
+    expect(roles.worker.followUp).toMatchObject({ answered: true });
+  });
+});
+
+// Usefulness: verifies #2720: a follow-up that ran in another child session does not answer the
+// null report, also when the conversation holds the rule.
+test("a follow-up after a child context-limit restart says that it ran in another session", async () => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      role: "reviewer",
+      orchReplies: [DISPATCH_REVIEW, ABORT_REPLY],
+      childReplies: [
+        "no record",
+        () => {
+          throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+        },
+        (state) => {
+          state.sessionId = "other-session";
+          return REVIEW_ACCEPT;
+        },
+      ],
+    });
+
+    expect(prompts[1]).not.toContain("another child session");
+    expect(prompts[2]).toContain(OTHER_SESSION.reviewer);
+    expect(prompts[2]).toContain(CONDITION.reviewer);
+    expect(prompts[2]).toMatch(REVIEWED_STATE);
+  });
+});
+
+// Usefulness: verifies #2720: a second null report replaces the record with its own child session
+// and reviewed state.
+test("a follow-up that returns a null report replaces the record", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await followUpRun({
+      repo,
+      role: "reviewer",
+      roles,
+      maxSteps: 2,
+      orchReplies: [DISPATCH_REVIEW, DISPATCH_REVIEW],
+      childReplies: [
+        "no record",
+        (state) => {
+          state.sessionId = "other-session";
+          return "still no record";
+        },
+      ],
+    });
+
+    expect(roles.reviewer.followUp).toEqual({
+      task: sha256("Task 2720"),
+      sessionId: "other-session",
+      reviewed: expect.objectContaining({ exact: true }),
+    });
+  });
+});
+
+// Usefulness: verifies #2720: an answered follow-up that no accepted action settled reaches the
+// continuation, also when the child role starts a new session there.
+test.each([
+  ["the same child session", "rev-sess"],
+  ["a new child session", null],
+])("a continuation with %s keeps an answered follow-up", async (_name, sessionId) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    // The step limit refuses the third dispatch.
+    await followUpRun({
+      repo,
+      role: "reviewer",
+      roles,
+      maxSteps: 2,
+      orchReplies: [DISPATCH_REVIEW, DISPATCH_WORK],
+    });
+    roles.reviewer.sessionId = sessionId;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      orchReplies: [ABORT_REPLY],
+    });
+
+    expect(prompts[0]).toContain(PENDING_NOTE("reviewer"));
+    expect(prompts[0]).toMatch(REVIEWED_STATE);
+    expect(roles.reviewer.followUp).toBeNull();
+  });
+});
+
+// Usefulness: verifies #2720: an accepted finish, abort, or later dispatch ends the record, also
+// when no follow-up result answered it.
+test.each([
+  ["finish after the follow-up", [DISPATCH_WORK, ORCHESTRATOR_FINISH]],
+  ["dispatch after the follow-up", [DISPATCH_WORK, DISPATCH_REVIEW, NOT_AN_ACTION, ABORT_REPLY]],
+  ["finish with no follow-up", [ORCHESTRATOR_FINISH]],
+  ["abort with no follow-up", [ABORT_REPLY]],
+])("an accepted %s drops the record", async (_name, orchReplies) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const prompts = await followUpRun({ repo, roles, orchReplies, requireAccept: false });
+
+    expect(roles.worker.followUp).toBeNull();
+    for (const prompt of prompts.slice(4)) expect(prompt).not.toContain(PENDING_NOTE("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: an errored turn is the next result of its role, so the next accepted
+// action drops the record.
+test("a dispatch after an errored next turn drops the record", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const prompts = await followUpRun({
+      repo,
+      roles,
+      orchReplies: [DISPATCH_WORK, DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY],
+      childReplies: ["no record", quotaStop, WORKER_RECORD],
+    });
+
+    expect(prompts[4]).not.toContain(PENDING_NOTE("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: an accepted dispatch of the other role drops the record. A later turn
+// of the first role is then new work, in the same child session or a new one.
+test.each([
+  ["reviewer", "the same", "rev-sess"],
+  ["reviewer", "a new", "other-session"],
+  ["worker", "the same", "work-sess"],
+  ["worker", "a new", "other-session"],
+])("a fresh %s turn in %s session after the other role takes no note", async (role, _n, id) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    const prompts = await followUpRun({
+      repo,
+      role,
+      roles,
+      orchReplies: [
+        DISPATCH[OTHER_ROLE[role]],
+        NOT_AN_ACTION,
+        compactedReply(DISPATCH[role]),
+        NOT_AN_ACTION,
+        ABORT_REPLY,
+      ],
+      childReplies: ["no record", inSession(id, RECORD[role])],
+      otherReplies: [RECORD[OTHER_ROLE[role]]],
+    });
+
+    expect(prompts[4]).toContain("Role execution result:");
+    for (const prompt of prompts.slice(2)) {
+      expect(prompt).not.toContain("`report: null`");
+      expect(prompt).not.toContain("verdict as void");
+    }
+    expect(roles[role].followUp).toBeNull();
+  });
+});
+
+// Usefulness: verifies #2720: the runtime cannot know what a same-role turn asked for. So the note
+// states facts and conditions only, also for another child session.
+test.each([
+  ["worker", "the same", "work-sess"],
+  ["reviewer", "the same", "rev-sess"],
+  ["worker", "another", "other-session"],
+  ["reviewer", "another", "other-session"],
+])("the note on a %s turn in %s session is conditional", async (role, which, id) => {
+  await inCleanRepo(async (repo) => {
+    const prompts = await followUpRun({
+      repo,
+      role,
+      orchReplies: [compactedReply(DISPATCH[role]), ABORT_REPLY],
+      childReplies: ["no record", inSession(id, RECORD[role])],
+    });
+
+    expect(prompts[2]).toContain(PENDING_NOTE(role));
+    expect(prompts[2]).toContain(CONDITION[role]);
+    expect(prompts[2].includes(OTHER_SESSION[role])).toBe(which === "another");
+    expect(prompts[2]).not.toContain("does not answer");
+  });
+});
+
+// Usefulness: verifies #2720: the transcript carries the drop, so a continuation states no note.
+test.each(["worker", "reviewer"])("a continuation sees the dropped %s record", async (role) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    // The step limit refuses the third dispatch, so no accepted ending drops the record.
+    await followUpRun({
+      repo,
+      role,
+      roles,
+      maxSteps: 2,
+      orchReplies: [DISPATCH[OTHER_ROLE[role]], DISPATCH[role]],
+      otherReplies: [RECORD[OTHER_ROLE[role]]],
+    });
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      orchReplies: [ABORT_REPLY],
+    });
+
+    expect(prompts[0]).not.toContain(PENDING_NOTE(role));
+    expect(roles[role].followUp).toBeNull();
+  });
+});
+
+// Usefulness: verifies #2720: the plan-mode retry is a standalone prompt, so it states a follow-up
+// that a continued run holds.
+test("a pending report follow-up reaches a plan-mode retry", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    roles.worker.followUp = { task: sha256("Task 2720"), sessionId: null };
+    roles.reviewer.followUp = null;
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      orchReplies: [JSON.stringify({ action: "abort", reason: "plan mode is on" }), ABORT_REPLY],
+    });
+
+    expect(prompts[1]).toContain(followUpRule("worker"));
+  });
+});
+
+// Usefulness: verifies #2720: the short continuation prompt names each child role that starts a new
+// session. It claims the same sessions only when both roles keep theirs.
+test.each([
+  ["keep their sessions", { worker: "w-1", reviewer: "r-1" }, "with the same role sessions."],
+  [
+    "include a new reviewer session",
+    { worker: "w-1", reviewer: null },
+    "A new session starts for each of these roles, so make its prompt self-contained: reviewer.",
+  ],
+])("a continuation whose child roles %s says so", async (_name, sessions, sentence) => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [ORCHESTRATOR_FINISH] });
+    roles.worker.sessionId = sessions.worker;
+    roles.reviewer.sessionId = sessions.reviewer;
+
+    const { prompts } = await deliveryRun({
+      repo,
+      roles,
+      continued: true,
+      earlierDelivered: roles.orchestrator.delivered,
+      orchReplies: [ABORT_REPLY],
+    });
+
+    expect(prompts[0]).not.toContain(FULL_PROMPT_LEAD);
+    expect(prompts[0]).toContain(sentence);
+    expect(prompts[0].includes("same role sessions")).toBe(sessions.reviewer !== null);
+  });
+});
+
+// Usefulness: verifies #2720: a repair to a conversation that holds the last result does not send
+// that result again.
+test("a repair to a held conversation does not restate the last result", async () => {
+  await inCleanRepo(async (repo) => {
+    const { prompts } = await deliveryRun({
+      repo,
+      roles: heldRoles(),
+      orchReplies: [DISPATCH_WORK, NOT_AN_ACTION, ABORT_REPLY],
+    });
+
+    expect(prompts[1]).toContain("Role execution result:");
+    expect(prompts[2]).not.toContain("Role execution result:");
+  });
+});
+
+// Usefulness: verifies #2720: the loop publishes a delivery record only for a run that saves a
+// transcript. Only a transcript carries the record to another run.
+test("a run with no transcript publishes no delivery record", async () => {
+  await inCleanRepo(async (repo) => {
+    const roles = heldRoles();
+    await deliveryRun({ repo, roles, orchReplies: [ORCHESTRATOR_FINISH], transcript: null });
+
+    expect(roles.orchestrator.delivered).toBeUndefined();
+  });
+});

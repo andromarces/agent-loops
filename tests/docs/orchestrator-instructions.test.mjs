@@ -7,6 +7,8 @@ import { expect, test } from "vite-plus/test";
 import { parseBatchArgs } from "../../src/batch/args.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { initialPrompt, resultPrompt } from "../../src/prompts/orchestrator.mjs";
+import { parseOutcomeRules, waitOutcomeRules } from "../../src/prompts/wait-outcomes.mjs";
+import { withEveryOutcome, withOutcome } from "../wait-outcome-helpers.mjs";
 import {
   expectNoNegation,
   expectRule,
@@ -508,7 +510,7 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
     "docs/reference/role.md":
       "A `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id, is the OpenCode pty daemon's runtime folder, an expected tool entry on any turn, and the parent adds no `notes` item and no `open` item for it.",
     "src/prompts/orchestrator.mjs":
-      "A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item.",
+      "A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn. It adds no `notes` item and no `open` item.",
   };
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
@@ -646,7 +648,7 @@ test("each parent copy states that a worker turn reports the inherited temporary
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
-// Usefulness: verifies issue #2236: every parent copy alone states that the worker inherited read
+// Usefulness: verifies issue #2236: each parent copy of the full rules states that the worker inherited read
 // is independent of the literal roots and bounded, while the reviewer read keeps no new deadline.
 // Reverting one copy fails here even when another copy still states the rules.
 test("each parent copy states the worker and reviewer temporary read limits", async () => {
@@ -663,7 +665,6 @@ test("each parent copy states the worker and reviewer temporary read limits", as
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
-    ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) {
     for (const terms of rules) expectRuleInCopy(name, text, ...terms);
@@ -838,15 +839,18 @@ test("the headless prompt states the no-required-check gate outcome", async () =
 // outcome: dispatch the reviewer, wait no more, and never record a pass (issue #894). A parent
 // that misses it reads the outcome as a read error or as a passed check.
 test("the parent surfaces state the action for a wait with no required check", async () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    pr: 42,
-    requireCi: 42,
-    orchestratorKind: "claude",
-    reviewerKind: "claude",
-    waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
-  });
+  const prompt = withOutcome(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      pr: 42,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
+    }),
+    "noRequiredChecks",
+  );
   const instructions = await readInstructions();
   const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
   const core = await readFile(instructionsPath, "utf8");
@@ -879,15 +883,18 @@ test("the parent surfaces state the action for a wait with no required check", a
 // `noRequiredChecks` outcome, so the reviewer starts after CI completes (issue #896). A parent that
 // misses it dispatches the reviewer before CI settles, which costs a turn.
 test("the parent surfaces state when to wait on every check of the head", async () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    pr: 42,
-    requireCi: 42,
-    orchestratorKind: "claude",
-    reviewerKind: "claude",
-    waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
-  });
+  const prompt = withOutcome(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      pr: 42,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
+    }),
+    "noRequiredChecks",
+  );
   const instructions = await readInstructions();
   for (const text of [prompt, instructions]) {
     expectRule(text, /noRequiredChecks/, /wait-checks[^.]*--all/i, /never record/i);
@@ -898,15 +905,18 @@ test("the parent surfaces state when to wait on every check of the head", async 
 // parent passes the name of a check that a third-party app registers late instead of reading an
 // early pass as evidence (issue #978).
 test("the parent surfaces name --expect for a check that registers late", async () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    pr: 42,
-    requireCi: 42,
-    orchestratorKind: "claude",
-    reviewerKind: "claude",
-    waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
-  });
+  const prompt = withOutcome(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      pr: 42,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
+    }),
+    "noRequiredChecks",
+  );
   const instructions = await readInstructions();
   expect(prompt).toContain(
     'A check that a third-party app registers late is absent until it starts. So an --all pass can come before it. When you know such a check by name, such as a deployment check, add --expect "<check name>" to the --all command. Add it once per name.',
@@ -924,15 +934,18 @@ test("the parent surfaces name --expect for a check that registers late", async 
 // Both name the parent action and the merge states that keep the wait (issue #1536).
 // A parent then never reads a conflict as a pass or mistakes a fresh push for one.
 test("the parent surfaces state the conflict field and its action", async () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    pr: 42,
-    requireCi: 42,
-    orchestratorKind: "claude",
-    reviewerKind: "claude",
-    waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
-  });
+  const prompt = withOutcome(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      pr: 42,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
+    }),
+    "conflict",
+  );
   const instructions = await readInstructions();
   const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
   for (const text of [prompt, instructions, waitDoc]) {
@@ -950,7 +963,7 @@ const HOLD_RULE_PASSAGE = `The --all wait holds a pass while a pull_request work
 
 // Usefulness: verifies every surface that states the hold carries the whole rule word for word.
 test("the --all surfaces state the same hold rule and limits", async () => {
-  const prompt = initialPrompt({
+  const base = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
     pr: 42,
@@ -961,8 +974,18 @@ test("the --all surfaces state the same hold rule and limits", async () => {
   });
   const instructions = await readInstructions();
   const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
-  for (const text of [prompt, instructions, waitDoc]) {
+  for (const text of [instructions, waitDoc]) {
     expect(wordsOf(text)).toContain(wordsOf(HOLD_RULE_PASSAGE));
+  }
+  const skipRules = textBetween(
+    HOLD_RULE_PASSAGE,
+    "needs no --expect.",
+    "The hold ends at the bound",
+  );
+  for (const outcome of ["noRequiredChecks", "allTimeout"]) {
+    expect(wordsOf(withOutcome(base, outcome)), outcome).toContain(
+      wordsOf(HOLD_RULE_PASSAGE.replace(skipRules, " ")),
+    );
   }
 });
 
@@ -971,7 +994,7 @@ test("the --all surfaces state the same hold rule and limits", async () => {
 // (issue #1054). A surface that respells the field or detaches the reviewer action from it tells the parent to act on another condition, and one that
 // records a pass from the field reports CI that no check backed.
 test("the parent surfaces state the action for a noCheckSource wait", async () => {
-  const prompt = initialPrompt({
+  const base = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
     pr: 42,
@@ -980,9 +1003,10 @@ test("the parent surfaces state the action for a noCheckSource wait", async () =
     reviewerKind: "claude",
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
+  const prompt = withOutcome(base, "noCheckSource");
   const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
   expect(
-    prompt,
+    prompt.replace(/\s+/g, " "),
     "the headless prompt states the noCheckSource action in one exact passage",
   ).toContain(
     '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed.',
@@ -999,7 +1023,7 @@ test("the parent surfaces state the action for a noCheckSource wait", async () =
     "waiting-for-checks.md states the noCheckSource action in one exact paragraph",
   ).toBe(true);
   // The never-record rule for other envelopes is not part of either passage above.
-  for (const text of [prompt, waitDoc]) {
+  for (const text of [withOutcome(base, "noRequiredChecks"), waitDoc]) {
     expectRule(text, /never record the CI status as passed/i);
   }
 });
@@ -1008,15 +1032,18 @@ test("the parent surfaces state the action for a noCheckSource wait", async () =
 // read and its sampling limit (issue #1062). A surface that omits them tells a parent that the
 // skip proves more than two commits show.
 test("the noCheckSource rule names the merged PR head read and its limit on every surface", async () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    pr: 42,
-    requireCi: 42,
-    orchestratorKind: "claude",
-    reviewerKind: "claude",
-    waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
-  });
+  const prompt = withOutcome(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      pr: 42,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
+    }),
+    "noCheckSource",
+  );
   const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
   expect(prompt).toContain(
     "The base head and one merged PR head are two commits. A provider that skipped both stays unseen.",
@@ -1112,7 +1139,9 @@ function passageAcrossParagraphs(text, startMarker, endMarker) {
 const DOCS_REFUSAL_PASSAGE =
   'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `could not be read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait in Commands, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. A headless turn runs that `--all` wait only when its prompt gives that command, and repeats it on `timedOut: true` under the rule below. - An `--all` pass is never a required-check pass. Never record the CI status as passed from it, from this refusal, or from a `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it refuses a declared run there. Any other `status: "error"` stays an unresolved read. That includes a reply that `could not be parsed` and a failed read of the required check names. Do not run `--all` for it.';
 const PROMPT_REFUSAL_PASSAGE =
-  ', then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope. - Repeat that --all command on a "timedOut": true result under the wait rule below. - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source. - The outcomes are settled nothing, "could not be read", and did not state that it holds no required check. - That refusal leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. - Run the same --all command, as for noRequiredChecks, and repeat it on a "timedOut": true result under the wait rule below. - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. - Any other error stays an unresolved read, with no --all run. - That includes a reply that "could not be parsed" and a failed read of the required check names. -';
+  'This error is a refusal of a required-check source. It leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. That refusal is not a read failure. The required wait refuses at once on the first poll with the unresolved-source error when both sources settle nothing and no source names a check. The turn allows 5 waits and 1500 seconds in total. That limit covers every required wait and --all wait. The next step applies only when a wait and its time remain. Run the --all command that the prompt names, as for noRequiredChecks. Repeat that --all command on a "timedOut": true result within that limit. When no wait or no time remains, record the CI status as not verified. Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal.';
+const PROMPT_UNRESOLVED_PASSAGE =
+  "This error is an unresolved read, never a pass. Never record its checks as passed. That includes a reply that could not be parsed and a failed read of the required check names. Do not run the --all command for it. Do not run the wait again in this turn.";
 
 // Usefulness: verifies both parent surfaces name the `--all` wait for the required wait's refusal
 // when no required-check source can state the required checks (issue #1018).
@@ -1137,20 +1166,26 @@ test("the parent surfaces name the --all wait for a refusal of every required-ch
     "When no source can state the required checks",
     "Do not run `--all` for it.",
   );
-  const promptPassage = textBetween(
-    prompt,
-    'On "noRequiredChecks", run the wait-checks --all command',
-    "A check that a third-party app registers late",
-  );
+  const flag = prompt.match(/--outcome-rules (\S+)/)[1];
+  const errorRules = (sourceRefusal) =>
+    waitOutcomeRules(
+      { status: "error" },
+      { ...parseOutcomeRules(flag), allRun: false, bound: 300, sourceRefusal },
+    );
+  // The rules of the --all wait itself follow the passage.
+  const [refusal] = errorRules(true)
+    .join(" ")
+    .split(" A check that a third-party app registers late");
   expect(wordsOf(docsPassage)).toBe(wordsOf(DOCS_REFUSAL_PASSAGE));
-  expect(wordsOf(promptPassage)).toBe(wordsOf(PROMPT_REFUSAL_PASSAGE));
+  expect(wordsOf(refusal)).toBe(wordsOf(PROMPT_REFUSAL_PASSAGE));
+  expect(wordsOf(errorRules(false).join(" "))).toBe(wordsOf(PROMPT_UNRESOLVED_PASSAGE));
 });
 
 // Usefulness: verifies both parent surfaces state that the required wait refuses at once on the
 // no-checks-yet reply when no required-check source is readable, and that a readable source keeps
 // the wait running (issue #1091). A parent that misses it expects a timeout where the refusal comes.
 test("the parent surfaces state the refusal of a no-checks-yet reply with no readable source", async () => {
-  const prompt = initialPrompt({
+  const base = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
     pr: 42,
@@ -1160,8 +1195,10 @@ test("the parent surfaces state the refusal of a no-checks-yet reply with no rea
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
   const reference = await readFile(join(docsRoot, "docs/reference/check-waits.md"), "utf8");
-  for (const text of [prompt, reference]) {
+  for (const text of [withOutcome(base, "refusal"), reference]) {
     expectRule(text, /refuses? at once/i, /first poll/i, /unresolved-source/i);
+  }
+  for (const text of [withOutcome(base, "timeout"), reference]) {
     expectRule(text, /readable source/i, /keeps? the (?:required )?wait/i);
   }
 });
@@ -2731,7 +2768,6 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["runtime-advisory-fields.md", "It is advisory: the store is shared"],
   ["reviewer-sandbox.md", "A refused cleanup of a tool cache in its default location"],
   ["waiting-for-checks.md", "The --all wait holds a pass while"],
-  ["waiting-for-checks.md", "The hold skips a workflow only when"],
   ["waiting-for-checks.md", "A PR head or base branch that moves during the reads"],
   ["waiting-for-checks.md", "A failing check still settles the wait"],
   ["waiting-for-checks.md", "The hold covers no workflow that runs only on push"],
@@ -2739,16 +2775,7 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["waiting-for-checks.md", "The gate refuses a finish while a required check is pending"],
   ["finish-output.md", "Name a durable path for a kept artifact"],
   ["finish-output.md", "Never name a path under the directory"],
-  [
-    "runtime-advisory-fields.md",
-    "There are none on Windows, where a Git Bash /tmp resolves to the inherited directory",
-  ],
-  ["runtime-advisory-fields.md", "A turn that reports its own leftover makes it actionable"],
   ["runtime-advisory-fields.md", "A reviewer Notes line never makes an entry safe to delete"],
-  [
-    "runtime-advisory-fields.md",
-    "Every reviewer or worker turn that read the directories before it started carries the field",
-  ],
   ["out-of-tree-change.md", "An accept is the reviewer report on the out-of-tree state"],
   ["out-of-tree-change.md", "The runtime mutation check does not see a write to that system"],
   [
@@ -2832,42 +2859,6 @@ const MOVED_SHARED_SENTENCES = [
     "waiting-for-checks.md",
     "What an --all wait holds for",
     "A dependent job of that workflow then needs no --expect",
-    "wait-checks --all",
-  ],
-  [
-    "waiting-for-checks.md",
-    "What an --all wait holds for",
-    "The text names no pull_request trigger, or a paths list matches no PR file",
-    "wait-checks --all",
-  ],
-  [
-    "waiting-for-checks.md",
-    "What an --all wait holds for",
-    "A paths-ignore list can match every PR file",
-    "wait-checks --all",
-  ],
-  [
-    "waiting-for-checks.md",
-    "What an --all wait holds for",
-    "A branches-ignore list can name the base branch",
-    "wait-checks --all",
-  ],
-  [
-    "waiting-for-checks.md",
-    "What an --all wait holds for",
-    "A trigger or filter form that the command cannot settle holds the pass",
-    "wait-checks --all",
-  ],
-  [
-    "waiting-for-checks.md",
-    "What an --all wait holds for",
-    "So does a workflow file that the PR changes",
-    "wait-checks --all",
-  ],
-  [
-    "waiting-for-checks.md",
-    "What an --all wait holds for",
-    "So does a read that fails or cannot be parsed",
     "wait-checks --all",
   ],
   [
@@ -3148,7 +3139,8 @@ test("a sentence that the headless prompt shares with the instructions is in the
   const promptSentences = new Set();
   const promptRuns = new Set();
   const renderedPrompts = [
-    ...variants.map((variant) => initialPrompt(variant)),
+    // With the rules that the wait command returns, so a moved rule stays under the parity check.
+    ...variants.map((variant) => withEveryOutcome(initialPrompt(variant))),
     conditionalResultPrompt(),
   ];
   for (const rendered of renderedPrompts) {
@@ -3230,26 +3222,6 @@ test("a sentence that the headless prompt shares with the instructions is in the
     expect(entry, `${file} trigger does not name ${field}`).toContain(field);
     expect(heading.length, `${file} entry needs a section heading`).toBeGreaterThan(0);
   }
-});
-
-// Usefulness: verifies the headless prompt states the macOS user temp root and failed-read warning.
-test("the headless prompt states the macOS literal root and its failed-read warning", () => {
-  const prompt = HEADLESS_INHERITED_TMPDIR_PROMPT;
-  expectRule(
-    prompt,
-    /\/tmp and \/private\/tmp/i,
-    /POSIX/i,
-    /macOS adds/i,
-    /\bresolved\b/i,
-    /getconf DARWIN_USER_TEMP_DIR/i,
-  );
-  expectRule(
-    prompt,
-    /failed or empty read/i,
-    /macOS root/i,
-    /drops only that root/i,
-    /logs one warning/i,
-  );
 });
 
 // Usefulness: acceptance (#2185) — the body-lock reference states the wait bound rule, so a
@@ -3492,15 +3464,18 @@ test("the instructions state the one-turn flaky-check procedure", async () => {
 // because that orchestrator writes nothing to GitHub (#1303).
 test("the headless prompt sends a flaky required-check failure to one worker turn", () => {
   for (const orchestratorKind of ["claude", "codex"]) {
-    const prompt = initialPrompt({
-      task: "Implement feature X",
-      maxSteps: 10,
-      pr: 42,
-      requireCi: 42,
-      orchestratorKind,
-      reviewerKind: "claude",
-      waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
-    });
+    const prompt = withOutcome(
+      initialPrompt({
+        task: "Implement feature X",
+        maxSteps: 10,
+        pr: 42,
+        requireCi: 42,
+        orchestratorKind,
+        reviewerKind: "claude",
+        waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
+      }),
+      "failure",
+    );
     expectRule(prompt, /required check can fail on a known flaky test/i);
     expect(prompt).toContain(
       "You write nothing to GitHub. So you cannot rerun a job. You dispatch one run_worker turn for it.",

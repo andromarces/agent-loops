@@ -460,6 +460,7 @@ async function loadContinuation({
       earlierChildReport,
       earlierWorkerReport,
       earlierStoppedTurn,
+      earlierDelivered: earlier.roles?.orchestrator?.delivered ?? null,
       earlierStartupFileGuard: loadedStartupFileGuard,
     };
   } catch (err) {
@@ -653,6 +654,8 @@ export async function main(
   for (const role of ROLES) {
     roles[role] = roleState(options, role);
   }
+  // A fresh run states that no null report is pending. A continuation takes the recorded state.
+  if (!options.continueFrom) roles.worker.followUp = roles.reviewer.followUp = null;
   // The mode of a Codex reviewer: `none` for a new run without the flag, and the earlier run's mode
   // for a continued run. A reviewer that is not Codex has none (ADR 0038).
   let reviewerSandbox =
@@ -671,6 +674,7 @@ export async function main(
     let earlierChildReport = null;
     let earlierWorkerReport = null;
     let earlierStoppedTurn = null;
+    let earlierDelivered = null;
     let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
@@ -686,6 +690,7 @@ export async function main(
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox, earlierStartupFileGuard } = continuation);
       ({ earlierChildReport, earlierWorkerReport, earlierStoppedTurn } = continuation);
+      ({ earlierDelivered } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
@@ -795,6 +800,7 @@ export async function main(
           earlierChildReport,
           earlierWorkerReport,
           earlierStoppedTurn,
+          earlierDelivered,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

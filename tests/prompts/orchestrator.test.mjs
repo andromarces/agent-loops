@@ -32,6 +32,7 @@ import { PARENT_CREDENTIAL_RULE } from "./orchestrator-helpers.mjs";
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
 import { bodyLockCommandForms, REMOTE_WRITE_ACTIONS } from "../../src/prompts/rules.mjs";
+import { withEveryOutcome, withOutcome } from "../wait-outcome-helpers.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 import { scripted } from "../agent-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -171,6 +172,18 @@ test("initialPrompt states the notes and deferred finish mapping", () => {
     expectRule(prompt, /\bopen\b/i, /unresolved/i, /in-scope/i);
     expect(prompt, String(mode)).not.toContain("In review-only mode");
   }
+});
+
+// Usefulness: verifies #2720: only an unknown follow-up state adds the null-report rules. A
+// review-only run dispatches no worker, so it gets the reviewer rule alone.
+test.each([
+  ["a plain run", {}, []],
+  ["an unknown state", { unknownFollowUps: true }, ["worker", "reviewer"]],
+  ["an unknown review-only state", { unknownFollowUps: true, mode: "review-only" }, ["reviewer"]],
+])("initialPrompt holds the null-report rules of %s", (_name, inputs, roles) => {
+  const prompt = initialPrompt({ task: "T", maxSteps: 10, ...inputs });
+
+  expect(prompt.match(/(?<=A )\w+(?= result with `report: null` gets one)/g) ?? []).toEqual(roles);
 });
 
 // Usefulness: verifies the headless prompt tells the parent to carry a criterion that the
@@ -753,26 +766,42 @@ test("resultPrompt carries the reviewer verdict from the record", () => {
   expect(accept).not.toBe(reject);
 });
 
+// The result prompt of a child turn that returned a null report, where the follow-up rule arrives.
+const nullReportPrompt = (role, mode = null) =>
+  resultPrompt({
+    result: { role, status: "ok", report: null, response: "no record" },
+    stepsUsed: 1,
+    maxSteps: 10,
+    mode,
+  });
+
 // Usefulness: verifies the json null-report re-ask sentence itself asks for the report record with keys in order, inside that sentence only.
 test("the headless prompt re-ask sentence asks for the report record", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  const start = prompt.indexOf("A worker or reviewer result with `report: null` gets one");
-  expect(start).toBeGreaterThan(-1);
-  const end = prompt.indexOf("current state.", start) + "current state.".length;
-  const sentence = prompt.slice(start, end);
-  expect(sentence).toContain("report record");
-  expect(sentence).toContain("keys in order");
-  expect(sentence).not.toContain("closing block");
-  expect(sentence).not.toContain("labels in order");
+  for (const role of ["worker", "reviewer"]) {
+    const prompt = nullReportPrompt(role);
+    const start = prompt.indexOf(`A ${role} result with \`report: null\` gets one`);
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("never on the child CLI.", start);
+    const sentence = prompt.slice(start, end);
+    expect(sentence).toContain("report record");
+    expect(sentence).toContain("keys in order");
+    expect(sentence).not.toContain("closing block");
+    expect(sentence).not.toContain("labels in order");
+  }
 });
 
 // Usefulness: verifies issue #2156 — a headless result with a null report gets one run_worker or
 // run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
 test("the headless prompt asks for the closing block alone when report is null", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expect(prompt).toContain(
-    "A worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn of the same role. That turn asks only for the previous turn's report record, with keys in order and no new work.",
-  );
+  for (const role of ["worker", "reviewer"]) {
+    const next = nullReportPrompt(role);
+    expect(next).toContain(
+      `A ${role} result with \`report: null\` gets one run_${role} turn of the same role. That turn asks only for the previous turn's report record, with keys in order and no new work.`,
+    );
+    expectRule(next, /never use .*response text/i, /report/i, /verdict/i);
+    expectRule(next, /report: null/, /never on the child CLI/i);
+  }
+  const prompt = nullReportPrompt("reviewer");
 
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
   expectRule(prompt, /report: null/, /never on the child CLI/i);
@@ -1383,21 +1412,17 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(completion(prompt)).toContain("When no worker turn has run, the task is review-only");
   }
 
-  // Report format: the report:null rule names only the reviewer, and keeps the raw ban and void rule.
-  const reportBlock = (text) => between(text, "Each child turn ends", "Every child turn reports");
-  expect(reportBlock(reviewOnly)).not.toContain("A worker or reviewer result with");
-  expect(reportBlock(reviewOnly)).toContain(
-    "A reviewer result with `report: null` gets one run_reviewer turn",
-  );
-  expect(reportBlock(reviewOnly)).toContain("Never use the response text");
-  expect(reportBlock(reviewOnly)).toContain(
-    "credit the restated verdict only on an exact snapshot",
-  );
-  expect(reportBlock(reviewOnly)).toContain("treat the restated verdict as void");
-  expect(reportBlock(reviewOnly)).toContain("Dispatch a full run_reviewer turn");
-  for (const prompt of others) {
-    expect(reportBlock(prompt)).toContain("A worker or reviewer result with `report: null`");
-    expect(reportBlock(prompt)).toContain("one run_worker or run_reviewer turn");
+  // Report format: the report:null rule of each mode arrives with the null report of its role.
+  const rule = nullReportPrompt("reviewer", "review-only");
+  expect(rule).not.toContain("run_worker turn");
+  expect(rule).toContain("A reviewer result with `report: null` gets one run_reviewer turn");
+  expect(rule).toContain("Never use the response text");
+  expect(rule).toContain("credit the restated verdict only on an exact snapshot");
+  expect(rule).toContain("treat the restated verdict as void");
+  expect(rule).toContain("Dispatch a full run_reviewer turn");
+  for (const mode of ["work-first", "review-first", null]) {
+    expect(nullReportPrompt("worker", mode)).toContain("gets one run_worker turn");
+    expect(nullReportPrompt("reviewer", mode)).toContain("gets one run_reviewer turn");
   }
 
   // Checks paragraph: no worker checks clause in review-only.
@@ -1991,7 +2016,7 @@ test("the pending-check wait point does not put a pending check in a finish summ
   for (const kind of ["claude", "agy", "opencode", "muse"]) {
     const line = gatedPrompt(kind)
       .split("\n")
-      .find((entry) => /finish/i.test(entry) && /pending/i.test(entry) && /wait/i.test(entry));
+      .find((entry) => entry.startsWith("- A check still pending after a wait"));
     expect(line, kind).toMatch(/abort/i);
     expect(line, kind).not.toMatch(/notDone/);
   }
@@ -2142,20 +2167,23 @@ test("initialPrompt states that a wait can end the run at the turn timeout", () 
 
 // Usefulness: verifies a turn that fits one wait keeps the single-read rule (issue #348).
 test("the headless wait names the timedOut outcome as a pending check", () => {
-  const prompt = initialPrompt({
+  const base = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
     requireCi: 42,
     orchestratorKind: "claude",
     reviewerKind: "claude",
     timeout: 600,
-  }).replace(/\s+/g, " ");
-  expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
-  expect(prompt).toMatch(/do not wait again in the same turn/i);
-  expect(prompt).toContain("Run the same command once with --all added");
-  expect(prompt).toContain("Run the same --all command once, as for noRequiredChecks.");
-  expect(prompt).toContain("Run the --all command once.");
-  expect(prompt).not.toContain("Run the same command again for up to");
+  });
+  const of = (outcome) => withOutcome(base, outcome).replace(/\s+/g, " ");
+  expect(of("timeout")).toMatch(/"timedOut": true[^.]*pending/i);
+  expect(of("timeout")).toMatch(/do not wait again in the same turn/i);
+  expect(of("noRequiredChecks")).toContain("run the wait-checks --all command");
+  expect(of("noRequiredChecks")).toContain("Run the --all command once.");
+  expect(of("refusal")).toContain(
+    "Run the --all command that the prompt names, as for noRequiredChecks.",
+  );
+  expect(withEveryOutcome(base)).not.toContain("Run the same command again for up to");
 });
 
 // Usefulness: verifies the wait budget derives from half the turn: five waits at 3600, two at 1220, one at 1219 (issue #2137).
@@ -2168,14 +2196,15 @@ test("headlessWaitCount fits the waits in half the turn timeout", () => {
 
 // Usefulness: verifies the gated prompt repeats any timedOut wait and names the total bound and stops (issue #2137).
 test("the default headless prompt repeats any timedOut wait up to its total bound", () => {
-  const prompt = initialPrompt({
+  const base = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
     requireCi: 42,
     orchestratorKind: "claude",
     reviewerKind: "claude",
     timeout: 3600,
-  }).replace(/\s+/g, " ");
+  });
+  const prompt = withOutcome(base, "timeout").replace(/\s+/g, " ");
   expect(prompt).toContain(
     '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
   );
@@ -2200,13 +2229,15 @@ test("the default headless prompt repeats any timedOut wait up to its total boun
   expect(prompt).toContain(
     "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
   );
-  expect(prompt).toContain('Repeat that --all command on a "timedOut": true result');
-  expect(prompt).toContain('repeat it on a "timedOut": true result');
-  expect(prompt).not.toContain("once with --all added");
-  expect(prompt).not.toContain(
+  expect(withOutcome(base, "noRequiredChecks")).toContain(
+    'Repeat that --all command on a "timedOut": true result',
+  );
+  const every = withEveryOutcome(base).replace(/\s+/g, " ");
+  expect(every).not.toContain("once with --all added");
+  expect(every).not.toContain(
     '"timedOut": true means the bound was reached with a required check still pending',
   );
-  expect(prompt).not.toContain("Do not wait again in the same turn");
+  expect(every).not.toContain("Do not wait again in the same turn");
 });
 
 // Usefulness: verifies the compare-head and undeclared-PR waits retry and name the final pending case (issue #2137).
@@ -2218,8 +2249,13 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
     orchestratorKind: "claude",
     reviewerKind: "claude",
   };
-  const prompt = initialPrompt({ ...base, timeout: 3600 }).replace(/\s+/g, " ");
-  expect(prompt).toContain('"timedOut": true is a completed read that is never a pass.');
+  const prompt = withOutcome(initialPrompt({ ...base, timeout: 3600 }), "timeout").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(prompt).toContain(
+    '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
+  );
   expect(prompt).toContain(
     "Run the same command again for up to 5 waits and 1500 seconds in total.",
   );
@@ -2227,7 +2263,7 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
     "The count and the total bound cover every wait of the turn, the required wait and any --all wait.",
   );
   expect(prompt).toContain(
-    "Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.",
+    "Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait.",
   );
   expect(prompt).toContain(
     'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
@@ -2236,39 +2272,38 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
     'Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.',
   );
   expect(prompt).toContain(
-    'A pending check after the last wait goes into notDone, and so does each name in "awaiting".',
+    'After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.',
   );
   expect(prompt).toContain(
-    "A timeout with no pending check entry names the timed-out wait in notDone.",
+    "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
   );
-  const single = initialPrompt({ ...base, timeout: 600 }).replace(/\s+/g, " ");
+  const single = withEveryOutcome(initialPrompt({ ...base, timeout: 600 })).replace(/\s+/g, " ");
   expect(single).not.toContain("Run the same command again for up to");
 
-  const undeclared = resultPrompt({
-    result: { role: "worker", status: "ok", response: "opened PR #42" },
-    stepsUsed: 1,
-    maxSteps: 5,
-    undeclaredPr: 42,
-    orchestratorKind: "claude",
-    timeout: 3600,
-  }).replace(/\s+/g, " ");
+  const undeclared = withOutcome(
+    resultPrompt({
+      result: { role: "worker", status: "ok", response: "opened PR #42" },
+      stepsUsed: 1,
+      maxSteps: 5,
+      undeclaredPr: 42,
+      orchestratorKind: "claude",
+      timeout: 3600,
+    }),
+    "timeout",
+  ).replace(/\s+/g, " ");
   expect(undeclared).toContain(
     "Run the same command again for up to 5 waits and 1500 seconds in total.",
   );
   expect(undeclared).toContain(
-    'A pending check after the last wait goes into notDone, and so does each name in "awaiting".',
+    'After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.',
   );
   expect(undeclared).toContain(
-    "A timeout with no pending check entry names the timed-out wait in notDone.",
+    "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
   );
 });
 
 // Usefulness: verifies the repeated-wait rule renders and meets sentence limits under both shell forms (issue #2137).
 test("the repeated wait renders within sentence limits under both command forms", () => {
-  const topRuleLine = (line) =>
-    /^  - ("timedOut": true is a completed read|"noRequiredChecks": true means the branch has no required check|On the required wait, the exact no-checks-yet reply)/.test(
-      line,
-    );
   for (const platform of ["linux", "win32"]) {
     const cwd = platform === "win32" ? "C:\\repo\\tree" : "/repo/tree";
     const execPath =
@@ -2277,7 +2312,7 @@ test("the repeated wait renders within sentence limits under both command forms"
       platform === "win32" ? "C:\\repo\\agent-loop\\src\\cli.mjs" : "/repo/agent-loop/src/cli.mjs";
     const waitCommand = waitChecksCommand({ execPath, cliPath, cwd, platform });
     expect(waitCommand).not.toBeNull();
-    const raw = initialPrompt({
+    const first = initialPrompt({
       task: "Implement feature X",
       maxSteps: 10,
       requireCi: 42,
@@ -2287,6 +2322,7 @@ test("the repeated wait renders within sentence limits under both command forms"
       cwd,
       waitCommand,
     });
+    const raw = withEveryOutcome(first);
     const prompt = raw.replace(/\s+/g, " ");
     expect(prompt).toContain(
       "Run the same command again for up to 5 waits and 1500 seconds in total.",
@@ -2296,9 +2332,13 @@ test("the repeated wait renders within sentence limits under both command forms"
     expect(prompt).toContain("the last allowed wait");
     expect(prompt).toContain("each name in");
     expect(prompt).toContain("target head");
+    // The wait rules of the first prompt and each outcome rule, without the moved flaky-check rule.
     const newLines = raw
+      .slice(first.length)
       .split("\n")
-      .filter((line) => line.startsWith("    - ") || topRuleLine(line))
+      .filter(
+        (line) => line !== "" && !line.startsWith("- A required check") && !line.startsWith("  - "),
+      )
       .map((line) => line.trim());
     expect(newLines.length).toBeGreaterThan(0);
     for (const line of newLines) {
@@ -3395,7 +3435,8 @@ test("compare-head prompt renders bounded wait commands or a full-suite requirem
   );
   expect(waiting).not.toContain("--timeout 300");
   expect(waiting).toContain("run the required wait on the reviewed head first");
-  expect(waiting).toContain("run the all-checks wait on the same head");
+  expect(waiting).toContain("A wait result can ask for the --all wait.");
+  expect(withOutcome(waiting, "refusal")).toContain("Run the --all command on the same head");
   expect(waiting).toContain("A pending or failing check goes into notDone or blocks the finish.");
   const fallback = initialPrompt({
     task: "t",
@@ -3431,7 +3472,8 @@ test("a pr-undeclared result prompt carries the compare-head wait rule", () => {
     "agent-loop role wait-checks --cwd work --all --pr 42 --head <reviewed.head> --timeout 2",
   );
   expect(waiting).toContain("run the required wait on the reviewed head first");
-  expect(waiting).toContain("run the all-checks wait on the same head");
+  expect(waiting).toContain("A wait result can ask for the --all wait.");
+  expect(withOutcome(waiting, "refusal")).toContain("Run the --all command on the same head");
   expect(waiting).toContain("A pending or failing check goes into notDone or blocks the finish.");
 
   const fallback = resultPrompt({
@@ -3768,7 +3810,7 @@ test("conditional field rules render only in a result prompt that carries the fi
     [
       "inheritedTmpdirEntries",
       ["m54-3db54ca8"],
-      /A reviewer or worker envelope carries inheritedTmpdirEntries only when/,
+      /A reviewer or worker envelope carries inheritedTmpdirEntries for new names/,
     ],
     [
       "packageStoreEntries",
@@ -3890,29 +3932,15 @@ test("review-only result rules drop worker wording and keep the reviewer sentenc
     }
   }
   {
-    const needle = "carries inheritedTmpdirEntries only when";
-    const dropped = [
-      "A worker turn reads the literal roots independently of the inherited directory.",
-      "A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.",
-      "The worker inherited read is bounded at 5 seconds.",
-      "A read that passes the bound drops only the inherited entries and logs a warning.",
-      "An absent inherited entry then proves nothing.",
-      "A worker turn fills the cap with its literal-root entries first, then adds inherited entries.",
-      "A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.",
-    ];
+    const needle = "carries inheritedTmpdirEntries for new names";
     const ro = ruleBlock(render("review-only", "inheritedTmpdirEntries", ["x"]), needle);
     expect(ro).toContain(
-      "A reviewer envelope carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory, and such an entry is reported too.",
+      "A reviewer envelope carries inheritedTmpdirEntries for new names in the inherited temporary directory, reported too.",
     );
     expect(ro).toContain(
-      "The field also covers a literal system temporary directory during the turn.",
+      "A literal-tmp/ name is an entry of a literal system temporary directory.",
     );
     expect(ro).not.toContain("A reviewer or worker envelope carries");
-    expect(ro).toContain(
-      "Every reviewer turn that read the directories before it started carries the field",
-    );
-    expect(ro).not.toContain("Every reviewer or worker turn that read the directories");
-    for (const sentence of dropped) expect(ro, sentence).not.toContain(sentence);
     expect(ro.toLowerCase()).not.toContain("worker");
     expect(ro).toContain(
       "An unattributed name with the literal-tmp/ prefix goes under `notes` in the finish summary, by name, and never under `open`.",
@@ -3920,28 +3948,21 @@ test("review-only result rules drop worker wording and keep the reviewer sentenc
     expect(ro).toContain(
       "literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry",
     );
-    expect(ro).toContain("That covers a registered/ name and an SQLite -shm or -wal sidecar.");
     expect(ro).toContain(
-      "An entry that a turn explicitly reports as its own leftover stays actionable: report it under open and name the turn report.",
+      "An entry that a turn explicitly reports as its own leftover stays actionable: report it under `open` and name the turn report.",
     );
     expect(ro).toContain("The parent never deletes an entry that inheritedTmpdirEntries names");
     expect(ro).toContain("A reviewer Notes line never makes an entry safe to delete.");
     for (const mode of others) {
       const other = ruleBlock(render(mode, "inheritedTmpdirEntries", ["x"]), needle);
-      expect(other).toContain(
-        "A reviewer or worker envelope carries inheritedTmpdirEntries only when",
-      );
-      expect(other).toContain(
-        "Every reviewer or worker turn that read the directories before it started carries the field",
-      );
-      for (const sentence of dropped) expect(other, sentence).toContain(sentence);
+      expect(other).toContain("A reviewer or worker envelope carries inheritedTmpdirEntries");
     }
   }
 });
 
 // Usefulness: verifies the headless prompt renders only the json report follow-up rules.
 test("initialPrompt renders only the json report follow-up rules", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = `${initialPrompt({ task: "Implement feature X", maxSteps: 10 })}\n${nullReportPrompt("worker")}`;
   expect(prompt).toContain(
     "That turn asks only for the previous turn's report record, with keys in order and no new work",
   );
@@ -4023,4 +4044,17 @@ test("the first orchestrator turn carries the GitHub credential rule in each mod
     const prompt = initialPrompt({ task: "Fix the bug", maxSteps: 4, mode });
     expect(prompt, String(mode)).toContain(PARENT_CREDENTIAL_RULE);
   }
+});
+
+// Usefulness: verifies #2720: the report follow-up rule of a reviewer arrives with the null report
+// and states the exact-snapshot conditions. The first prompt holds neither.
+test("a null reviewer report brings the follow-up rule and its exact-snapshot conditions", () => {
+  const result = { role: "reviewer", status: "ok", report: null, response: "no record" };
+  const next = resultPrompt({ result, stepsUsed: 1, maxSteps: 5 });
+  const first = initialPrompt({ task: "T", maxSteps: 5 });
+
+  expect(next).toContain("gets one run_reviewer turn of the same role");
+  expect(next).toContain("`reviewed.exact: true`");
+  expect(first).not.toContain("turn of the same role");
+  expect(first).not.toContain("reviewed.exact");
 });

@@ -811,9 +811,10 @@ async function settleTurn(
         checkStartupFiles,
         inlineEnv,
       )
-    : { models: [], compacted: false };
+    : { models: [], compacted: false, unknown: true };
   recordResolvedModel(state, exported.models, requestedSessionId, confirmedId);
   if (exported.compacted) state.conversationCompacted = true;
+  if (exported.unknown) state.compactionUnknown = true;
 
   return reportText(text);
 }
@@ -843,8 +844,9 @@ function streamSession(events) {
  * part with no valid message id, and an export with a message that has no valid id or a repeated
  * id, because neither side then proves which assistant message belongs to the turn.
  * It also returns `compacted`, true when the export holds a `compaction` message created in this
- * turn (ADR 0383). No failure of the export reaches the caller, because its output can hold session
- * content, and only the model values and the compaction flag leave this function. `runOpenCode`
+ * turn (ADR 0383). `unknown` is true when the export does not prove that it holds every message of
+ * this turn, so the compaction check did not complete. No failure of the export reaches the caller, because its output can hold session
+ * content. Only the model values and the two compaction flags leave this function. `runOpenCode`
  * ends the turn as canceled when the signal is aborted, whatever this function returned.
  * known-limit: the export prints the whole session, so a long session enlarges the buffered output.
  * @param {number} startedAt `Date.now()` at the start of the invocation
@@ -857,7 +859,7 @@ async function exportedModels(
   checkStartupFiles,
   inlineEnv,
 ) {
-  const none = { models: [], compacted: false };
+  const none = { models: [], compacted: false, unknown: true };
   const ids = new Set();
   for (const { part } of events) {
     if (part === undefined) continue;
@@ -913,7 +915,7 @@ async function exportedModels(
   const byId = new Map();
   for (const message of messages) {
     if (!isJsonObject(message) || !isNonEmptyString(message.id) || byId.has(message.id)) {
-      return { models: [], compacted };
+      return { models: [], compacted, unknown: true };
     }
     byId.set(message.id, message);
   }
@@ -930,7 +932,9 @@ async function exportedModels(
     const value = `${model.providerID}/${model.id}`;
     return redactEnvSecrets(value) === value ? value : undefined;
   });
-  return { models, compacted };
+  // An export without a message of this turn is cut short or stale.
+  const unknown = [...ids].some((id) => !byId.has(id));
+  return { models, compacted, unknown };
 }
 
 /**

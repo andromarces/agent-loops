@@ -56,6 +56,7 @@ agent-loop --orchestrator codex --worker claude --reviewer agy   --task "Add a R
 agent-loop --orchestrator codex --worker claude --reviewer agy   --task "Add a README line that names the project."   --max-steps 10 --continue-from ./run.json --transcript ./run.json
 ```
 
+- A continued orchestrator conversation that holds the same instructions gets a short continuation prompt with the current state and a changed task. A fresh or replaced conversation gets the full first prompt. So does a transcript with no `roles.orchestrator.delivered` record, and a run whose instructions changed. A second continuation from the same record gets it too. The record holds digests and its claim only.
 - A `--continue-from` run accepts `--worker-note <text>`, which the first worker turn of the continued run includes. A batch resume passes it in three cases only. Two cases are uncommitted edits from a turn under a replaced task or from a refused worker turn. The third case is a proven interrupted worker turn. The flag is refused without `--continue-from`, in `review-only`, and for a blank value.
 
 - Operator `--task`, `--task-file`, and `--worker-note` stop at 65,536 UTF-8 bytes at intake. A stored role task resumes without a new check.
@@ -291,7 +292,7 @@ The headless `agent-loop` command runs its own orchestrator and renders its own 
 prompt ([ADR 0013](https://github.com/andromarces/agent-loops/blob/main/adr/0013-bound-the-headless-required-check-wait.md)). A `role` parent does not follow that prompt. It follows the wait
 rules in [Waiting for required checks](../orchestrator/waiting-for-checks.md), and it runs the wait itself.
 
-The `--all` wait and the `noCheckSource` field are in [Waiting for required checks](../orchestrator/waiting-for-checks.md#waiting-for-required-checks). The headless orchestrator prompt carries the same rule when it gives the `--all` command.
+The `--all` wait and the `noCheckSource` field are in [Waiting for required checks](../orchestrator/waiting-for-checks.md#waiting-for-required-checks). A headless wait result carries the same rule in `outcomeRules` when the prompt gives the `--all` command.
 
 ## Work tree and delivery
 
@@ -389,6 +390,28 @@ OpenCode reports a signal only when the session export holds a `compaction` mess
 It reports no signal for a failed turn, a cancel before or during export, or a spent time budget after the response.
 It reports no signal when any stream part lacks a valid message id or the stream has no confirmed session.
 It reports no signal when the startup-file check refuses or fails, or the export fails or is unreadable.
+
+The headless orchestrator sends the rule of a result field once per conversation, and a later result names the field in one line. The full rule goes out again after a replacement, a context-limit restart, a compaction, or a failed turn. It also goes out again after a turn with no completed compaction check. An OpenCode turn with no signal, or an export without the turn messages, has none. Neither does a Codex rollout read that fails or holds no completion record of the turn. Nor does Claude Code output without its init and result events.
+
+A transcript with no null-report record key for a child role has an unknown follow-up state. A version without that key writes only such transcripts. Its continuation sends the full first prompt, which then holds the null-report rules. The state stays unknown until a continuation accepts an orchestrator action.
+
+A delivery record is valid for one continuation. Each run removes or empties its claim before the first send, when it can. It counts for sequential `agent-loop` runs of one conversation when each run has all of these:
+
+- This version of `agent-loop` or a later one.
+- The same session records root.
+- A claim folder that stays writable.
+
+Every other sequence is a limit, and after one, a short line or prompt can point to a lost rule. The limits include these:
+
+- Overlapping runs of one conversation.
+- A records root that changes between runs.
+- A claim that can be neither removed nor emptied.
+- A run of a version without claims in between.
+- Session use outside `agent-loop`.
+
+The claim of a record is under `<tmpdir>/agent-loops/session-records/delivery/`, so a cleared temporary directory costs one full prompt. A run writes and touches no claim under a records root inside the work tree. A run with no transcript writes no claim. A claim that cannot be removed is emptied, and it bars a new record. One small claim file for each conversation stays.
+
+A Copilot, Antigravity, or Muse orchestrator gives no signal. It gets each field rule in full on each result, and the full first prompt on a continuation ([ADR 0415](https://github.com/andromarces/agent-loops/blob/main/adr/0415-send-each-headless-orchestrator-rule-once-per-conversation.md)).
 
 An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, Antigravity, and Muse stay unclassified (ADR 0255).
 

@@ -13,6 +13,7 @@ import {
   githubCredentialRule,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
+import { CEILING_WORD, FLAKY_CHECK_RULE, NO_OUTCOME_RULE } from "./wait-outcomes.mjs";
 import { capSharedGitField } from "../lib/limits.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
@@ -53,21 +54,6 @@ export function requiredCheckWait({
 
 // Whole seconds, rounded up, so the wait bound stays an integer and never overstates the time left.
 const CEILING_SECONDS = Math.ceil(CHILD_EXIT_CEILING_MS / 1000);
-const SMALL_NUMBER_WORDS = [
-  "zero",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
-];
-// The child-exit ceiling as the prompt words it: "five" for 5, digits past ten.
-const CEILING_WORD = SMALL_NUMBER_WORDS[CEILING_SECONDS] ?? String(CEILING_SECONDS);
 
 /**
  * The `--timeout` the headless orchestrator passes to `role wait-checks`, in
@@ -206,25 +192,13 @@ const LOCKFILE_RULE = [
 ].join("\n");
 
 function inheritedTmpdirRule(mode) {
-  const reviewOnly = mode === "review-only";
-  const who = reviewOnly ? "A reviewer envelope" : "A reviewer or worker envelope";
-  const workerRead =
-    " A worker turn reads the literal roots independently of the inherited directory. A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds. A read that passes the bound drops only the inherited entries and logs a warning.";
-  const absent = reviewOnly ? "" : "An absent inherited entry then proves nothing. ";
-  const capOrder = reviewOnly
-    ? ""
-    : " A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.";
-  const everyTurn = reviewOnly
-    ? "Every reviewer turn that read the directories"
-    : "Every reviewer or worker turn that read the directories";
+  const who = mode === "review-only" ? "A reviewer envelope" : "A reviewer or worker envelope";
   return [
-    `- ${who} carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory, and such an entry is reported too. The field also covers a literal system temporary directory during the turn.${reviewOnly ? "" : workerRead}`,
-    `- ${absent}The field names the entries, redacted like the test command output, and never their content, at most 20. It is a diagnostic: the directories are shared with other processes. The runtime cannot attribute an entry to the turn, and it does not delete one. The field creates no open item by itself, and it never refuses a finish. An unattributed name with the literal-tmp/ prefix goes under \`notes\` in the finish summary, by name, and never under \`open\`.`,
-    "- A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every other unattributed entry adds no `open` item and no `notes` item.",
-    "- That covers a registered/ name and an SQLite -shm or -wal sidecar. It goes nowhere in the finish summary. `open` stays `none` when nothing else is open. The literal system temporary directories are /tmp and /private/tmp on POSIX, and macOS adds the resolved getconf DARWIN_USER_TEMP_DIR root. A failed or empty read of that macOS root drops only that root and logs one warning. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. A name with the prefix literal-tmp/ is an entry of a literal system temporary directory, such as /tmp/x on macOS.",
-    `- The prompt forbids that write, and the field names it after the turn. The entry is unattributed like every other entry, and a turn that reports its own leftover makes it actionable. A name with the prefix registered/ is the turn directory of another agent-loop process, most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by itself.${capOrder}`,
-    `- An entry that a turn explicitly reports as its own leftover stays actionable: report it under open and name the turn report. A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it. ${everyTurn} before it started carries the field, a failed, halted, or canceled turn too. The parent never deletes an entry that inheritedTmpdirEntries names, and it leaves removal to the user.`,
-    "- A reviewer Notes line never makes an entry safe to delete. Another process can hold a matching name.",
+    `- ${who} carries inheritedTmpdirEntries for new names in the inherited temporary directory, reported too. A literal-tmp/ name is an entry of a literal system temporary directory. The directories are shared, so the runtime cannot attribute a name and does not delete one. It is a diagnostic: the field creates no open item by itself, and it never refuses a finish. \`open\` stays \`none\` when nothing else is open.`,
+    "  - An unattributed name with the literal-tmp/ prefix goes under `notes` in the finish summary, by name, and never under `open`. Every other unattributed entry adds no `open` item and no `notes` item.",
+    "  - A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn. It adds no `notes` item and no `open` item.",
+    "  - An entry that a turn explicitly reports as its own leftover stays actionable: report it under `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it.",
+    "  - The parent never deletes an entry that inheritedTmpdirEntries names, and it leaves removal to the user. A reviewer Notes line never makes an entry safe to delete.",
   ].join("\n");
 }
 
@@ -287,21 +261,19 @@ const TRANSIENT_DIRTY_WORK_TREE_RULE =
 const WORKER_MODEL_SWITCH_RULE =
   "- The next worker turn is a new session on another model, so its prompt must be self-contained.";
 
-// The report follow-up rule of the json record.
-// A json run states the tagged record.
-// The prompt never carries the rules of another format (ADR 0257).
+// The json report intro of the first prompt. The follow-up rule of a null report rides on the result
+// that needs it. Only an unknown follow-up state adds it to this prompt (issue #2720). The prompt
+// never carries the rules of another format (ADR 0257).
 const REPORT_INTRO =
-  "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required; `checks`, `notes`, and `deferred` are optional, and the record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.";
+  "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required. The `checks`, `notes`, and `deferred` keys are optional. The record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.";
 const REPORT_EXACT_RULE =
   "Both the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.";
 
-// The json report block for one mode. A review-only run names only the reviewer in the null-report rule.
-function reportFormatBlock(mode) {
-  const lead =
-    mode === "review-only"
-      ? "A reviewer result with `report: null` gets one run_reviewer turn"
-      : "A worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn";
-  return `${REPORT_INTRO}\n\n${lead} of the same role. That turn asks only for the previous turn's report record, with keys in order and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report or read a verdict from it. Key the rule on \`report: null\`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\n${REPORT_EXACT_RULE}`;
+export function reportFollowUpRule(role) {
+  const lead = `- A ${role} result with \`report: null\` gets one run_${role} turn of the same role. That turn asks only for the previous turn's report record, with keys in order and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report or read a verdict from it. Key the rule on \`report: null\`, never on the child CLI.`;
+  return role === "reviewer"
+    ? `${lead}\n  - For a reviewer follow-up, credit the restated verdict only on an exact snapshot. ${REPORT_EXACT_RULE}`
+    : lead;
 }
 
 // The follow-up rule of outside-block pointers and copied init task values, worded for the run
@@ -318,52 +290,108 @@ function reportCopiedTaskLabelsRule(mode) {
 
 const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
 
-// A result of an earlier run states its refusal as past evidence, so it directs no abort.
-function refusalRules(result, resumedWorkerModel) {
-  const refused = carriesField(result.refusal);
-  const refusedModel = result.role === "worker" && carriesField(result.refusedModel);
-  if (resumedWorkerModel !== null) {
-    return refused || refusedModel
-      ? [
-          `- The refusal in this result is past evidence. This continuation uses this worker model: ${resumedWorkerModel}.`,
-        ]
-      : [];
+/**
+ * The text that carries the record of a `report: null` turn into a prompt. It holds the `rule` that
+ * the prompt does not state, and the reviewed state of a reviewer turn. The runtime cannot know
+ * what the next turn of that role asked for. So each line states a fact or a condition, and stays
+ * true before and after that turn.
+ * @param {"worker" | "reviewer"} role
+ * @param {{ reviewed?: object | null, otherSession?: true }} followUp
+ * @param {string | null} rule
+ */
+export function followUpNote(role, followUp, rule) {
+  const lines = rule === null ? [] : [rule];
+  if (role === "reviewer") {
+    lines.push(
+      `- The null-report reviewer turn returned this reviewed state: ${JSON.stringify(followUp.reviewed)}.`,
+    );
   }
-  return [...(refused ? [REFUSAL_RULE] : []), ...(refusedModel ? [MODEL_REFUSAL_RULE] : [])];
+  const reviewer = role === "reviewer";
+  const rules = reviewer
+    ? "the restatement and exact-snapshot rules of `report: null` apply"
+    : "the restatement rule of `report: null` applies";
+  lines.push(
+    `- If the next run_${role} turn after it asks only for that report record, ${rules}. A turn that asks for new work stands on its own report.`,
+  );
+  if (followUp.otherSession) {
+    const effect = reviewer
+      ? "treat the restated verdict as void"
+      : "do not rely on that restatement";
+    lines.push(
+      `- The next ${role} turn after it ran in another child session. If that turn restated the earlier report, ${effect}.`,
+    );
+  }
+  const header = `An earlier ${role} turn returned \`report: null\`.`;
+  return escapeLineSeparators([header, ...lines].join("\n"));
 }
 
-// The field rules of one result prompt, grouped by the result fields they handle.
+// The field rules of one result prompt, each with the name of the result field it handles.
 function resultFieldRules(result, mode, resumedWorkerModel) {
   const rules = [];
-  if (carriesField(result.localSourceChangedInTurn)) rules.push(localSourceRule(mode));
-  if (carriesField(result.sharedGitChanged)) rules.push(SHARED_GIT_RULE);
-  if (carriesField(result.mainWorkTreeChanged)) rules.push(MAIN_WORK_TREE_CHANGED_RULE);
-  if (carriesField(result.mainWorkTreeFastForward)) rules.push(MAIN_WORK_TREE_FAST_FORWARD_RULE);
-  if (carriesField(result.mainWorkTreeChangedInTurn)) rules.push(MAIN_WORK_TREE_IN_TURN_RULE);
-  if (carriesField(result.lockfileChanged)) rules.push(LOCKFILE_RULE);
-  if (carriesField(result.inheritedTmpdirEntries)) rules.push(inheritedTmpdirRule(mode));
-  if (carriesField(result.packageStoreEntries)) rules.push(PACKAGE_STORE_RULE);
-  if (carriesField(result.hookOutsideSlot)) rules.push(HOOK_OUTSIDE_SLOT_RULE);
-  if (carriesField(result.testRun)) rules.push(testRunRule(mode));
-  if (carriesField(result.reportOutsideBlockLabels)) rules.push(reportOutsideBlockLabelsRule(mode));
-  if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
-  rules.push(...refusalRules(result, resumedWorkerModel));
-  if (
-    result.role === "worker" &&
-    result.transient === "no-route" &&
-    !carriesField(result.mainWorkTreeChanged)
-  )
-    rules.push(NO_ROUTE_RULE);
-  if (result.quotaExhausted === true && !carriesField(result.mainWorkTreeChanged))
-    rules.push(QUOTA_RULE);
-  if (
-    result.role === "worker" &&
-    carriesField(result.transient) &&
-    result.workTree?.clean === false &&
-    !carriesField(result.mainWorkTreeChanged)
-  )
-    rules.push(TRANSIENT_DIRTY_WORK_TREE_RULE);
+  const add = (field, applies, text) => {
+    if (applies) rules.push({ field, text: typeof text === "function" ? text(mode) : text });
+  };
+  const carried = (field, text) => add(field, carriesField(result[field]), text);
+  const mainChanged = carriesField(result.mainWorkTreeChanged);
+  const worker = result.role === "worker";
+  carried("localSourceChangedInTurn", localSourceRule);
+  carried("sharedGitChanged", SHARED_GIT_RULE);
+  carried("mainWorkTreeChanged", MAIN_WORK_TREE_CHANGED_RULE);
+  carried("mainWorkTreeFastForward", MAIN_WORK_TREE_FAST_FORWARD_RULE);
+  carried("mainWorkTreeChangedInTurn", MAIN_WORK_TREE_IN_TURN_RULE);
+  carried("lockfileChanged", LOCKFILE_RULE);
+  carried("inheritedTmpdirEntries", inheritedTmpdirRule);
+  carried("packageStoreEntries", PACKAGE_STORE_RULE);
+  carried("hookOutsideSlot", HOOK_OUTSIDE_SLOT_RULE);
+  carried("testRun", testRunRule);
+  carried("reportOutsideBlockLabels", reportOutsideBlockLabelsRule);
+  carried("reportCopiedTaskLabels", reportCopiedTaskLabelsRule);
+  const refused = carriesField(result.refusal);
+  const refusedModel = worker && carriesField(result.refusedModel);
+  if (resumedWorkerModel === null) {
+    add("refusal", refused, REFUSAL_RULE);
+    add("refusedModel", refusedModel, MODEL_REFUSAL_RULE);
+  } else {
+    // A result of an earlier run states its refusal as past evidence, so it directs no abort.
+    add(
+      refused ? "refusal" : "refusedModel",
+      refused || refusedModel,
+      `- The refusal in this result is past evidence. This continuation uses this worker model: ${resumedWorkerModel}.`,
+    );
+  }
+  add(
+    "transient no-route",
+    worker && result.transient === "no-route" && !mainChanged,
+    NO_ROUTE_RULE,
+  );
+  add("quotaExhausted", result.quotaExhausted === true && !mainChanged, QUOTA_RULE);
+  add(
+    "transient dirty work tree",
+    worker && carriesField(result.transient) && result.workTree?.clean === false && !mainChanged,
+    TRANSIENT_DIRTY_WORK_TREE_RULE,
+  );
   return rules;
+}
+
+// The rule lines of one result prompt. A rule that `delivery` holds is named in one line, and every
+// other rule goes out in full and is reported to `delivery.carry` (issue #2720).
+function fieldRuleLines(fieldRules, delivery) {
+  const lines = [];
+  const held = new Set();
+  for (const { field, text } of fieldRules) {
+    if (delivery?.holds(text)) {
+      held.add(field);
+      continue;
+    }
+    lines.push(text);
+    delivery?.carry(text);
+  }
+  if (held.size > 0) {
+    lines.push(
+      `- Apply the rule sent earlier in this conversation for each of these fields: ${[...held].join(", ")}.`,
+    );
+  }
+  return lines;
 }
 
 /**
@@ -401,24 +429,9 @@ const COPILOT_LIMIT =
 const GATE_CONDITIONS =
   "the PR head is the reviewed commit, the reviewed tree is clean, and the PR is not behind its base. It refuses until the PR has no merge conflicts, is not blocked, and every required check passed";
 
-// Flaky required check: the parent cannot rerun a job, so one run_worker turn does every step.
-const FLAKY_CHECK_RULE = [
-  "- A required check can fail on a known flaky test that the diff does not reach. You write nothing to GitHub. So you cannot rerun a job. You dispatch one run_worker turn for it.",
-  "  - That turn waits, with a bound, until the run completes, then reads the failure and decides whether the diff reaches it. It records a known flaky recurrence in the flaky-test record of the target repository, for example its open issue for that test. It reruns only the failed jobs when a section of that record matches the failure.",
-  "  - When the target repository has no record, it records nothing and names the recurrence in its report. If the diff reaches the failure, that turn reruns nothing and reports it. If the target repository has no flaky-test record or no section of it matches the failure, it reruns nothing and reports it. If the run is in progress at the bound, it reruns nothing and reports that. If this run bars the worker, rerun nothing and record the failure in open.",
-].join("\n");
-
 // What a gated run does with a required check that is still pending at finish.
 const PENDING_CHECK_RULE =
   "\n  - A required check still pending is not a finish condition. The gate refuses the finish. A refusal itself charges no step. The reviewer dispatch that corrects it charges one step. The step budget has to cover those dispatches. Dispatch the reviewer when the gate refuses, or abort with the pending check named in the reason.";
-
-// Rules that the `--all` lines state and that also govern the required wait. A gate rule with no
-// `--all` command states them as its own lines.
-const PENDING_EXIT_RULE = "Exit 8 is pending.";
-const UNRESOLVED_EXIT_RULE =
-  'Any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.';
-const CHECKED_HEAD_RULE =
-  'The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.';
 
 function prGateLines({
   pr,
@@ -440,24 +453,8 @@ function prGateLines({
   const { required: bound, all: allBound } = headlessWaitBounds(timeout);
   const runsAll = allBound !== null;
   const waits = headlessWaitCount(timeout);
-  const totalBound = waits === null ? null : waits * bound;
-  const repeats = waits !== null && waits > 1;
-  const allIntro = repeats ? "with --all added" : "once with --all added";
-  const allRefusalIntro = repeats
-    ? "run the same --all command"
-    : "run the same --all command once";
-  const requiredAllEnd = repeats ? "run the --all command." : "run the --all command once.";
   if (rule === "wait") {
-    const allCommandItems =
-      waitCommand === null
-        ? ""
-        : waitCommand
-            .map(
-              ({ shell, command }) =>
-                `\n      - ${shell}: ${command} --all --pr ${requireCi} --timeout ${allBound}.`,
-            )
-            .join("");
-    if (rule === "wait" && (bound === null || waitCommand === null)) {
+    if (bound === null || waitCommand === null) {
       const why =
         bound === null
           ? `The turn --timeout (${timeout} seconds) is too short for a wait that ends, with its ${CEILING_WORD}-second child-exit window, inside the turn`
@@ -469,70 +466,37 @@ function prGateLines({
       ];
     }
 
-    const noRequiredChecksLine = repeats
-      ? `  - "noRequiredChecks": true means the branch has no required check, so nothing is required to wait for, and it is no pass.
-    - Run the same command with --all added:${allCommandItems}
-    - It waits on every check of the PR head inside the bound.
-    - On "noRequiredChecks", run the wait-checks --all command, then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope.
-    - Repeat that --all command on a "timedOut": true result under the wait rule below.
-    - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source.
-    - The outcomes are settled nothing, "could not be read", and did not state that it holds no required check.
-    - That refusal leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does.
-    - Run the same --all command, as for noRequiredChecks, and repeat it on a "timedOut": true result under the wait rule below.
-    - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal.
-    - Any other error stays an unresolved read, with no --all run.
-    - That includes a reply that "could not be parsed" and a failed read of the required check names.`
-      : `  - "noRequiredChecks": true means the branch has no required check. Nothing is required to wait for. It is no pass. ${runsAll ? `Run the same command ${allIntro}, ${waitCommand.map(({ shell, command }) => `${shell}: ${command} --all --pr ${requireCi} --timeout ${allBound}`).join(" or ")}. It waits on every check of the PR head inside the bound. Then dispatch` : "Dispatch"} the reviewer. It reads the CI status itself. Never record the CI status as passed from the noRequiredChecks envelope. An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source. The outcomes are settled nothing, "could not be read", and did not state that it holds no required check. Those outcomes leave the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. That refusal is not a read failure. ${runsAll ? `${allRefusalIntro[0].toUpperCase()}${allRefusalIntro.slice(1)}, as for noRequiredChecks. Then dispatch` : "Dispatch"} the reviewer. Never record the CI status as passed from the ${runsAll ? "--all result or the " : ""}refusal. Any other error stays an unresolved read${runsAll ? " with no --all run" : ""}. That includes a reply that could not be parsed. It includes a failed read of the required check names.`;
-    const requiredWaitLine = repeats
-      ? `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks.
-    - When both sources settle nothing and no source names a check, the required wait refuses at once on the first poll with the unresolved-source error.
-    - Treat that reply as the same error and run the --all command.
-    - A readable source keeps the required wait running to its bound, whatever the other source returned.
-    - A server error of a gh pr read or a source read is retried on the next poll.
-    - A transport failure with no HTTP status is retried too.`
-      : `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks. When the rulesets and the classic protection settle nothing and no source names a check, the required wait refuses at once on the first poll. It refuses with the same unresolved-source error. Treat that reply as that refusal.${runsAll ? ` ${requiredAllEnd[0].toUpperCase()}${requiredAllEnd.slice(1)}` : ""} A readable source keeps the required wait running to its bound, whatever the other source returned. A server error of a gh pr read or a source read is retried on the next poll. A transport failure with no HTTP status is retried too.`;
+    const flag = `--outcome-rules gate:${waits}:${runsAll ? "all" : "none"}`;
+    const commandLines = (all, seconds) =>
+      waitCommand
+        .map(
+          ({ shell, command }) =>
+            `\n  - ${shell}: ${command}${all} --pr ${requireCi} --timeout ${seconds} ${flag}`,
+        )
+        .join("");
 
     return [
       gate,
       "- This run excepts one read from the role rule above: you may read the pull request check status yourself. A status read is not a review, not a test, not an edit, and not a remote write. Agent-loop role wait-checks is the only command it covers.",
-      FLAKY_CHECK_RULE,
-      "  - After that turn, run the wait command again for the same head before you dispatch the reviewer. Never use it to wait for the rest of the run. It settles on the first failing check.",
-      "- Wait for the required checks at two points:",
+      "- Wait for the required checks at these points:",
       "  - Before you dispatch the reviewer on a new PR head, wait for the required checks on that head to complete.",
-      "  - When a reviewer turn reports a pending required check, wait for that check to complete before you finish. A check still pending after a wait is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Dispatch the reviewer again, wait again on a later turn, or abort with the pending check named in the reason.",
-      `- Run each wait from any directory with the command for the shell that your shell tool runs, exactly as written. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends. Do not watch the checks with gh directly. gh has no timeout for a watch.${waitCommand.map(({ shell, command }) => `\n  - ${shell}: ${command} --pr ${requireCi} --timeout ${bound}.`).join("")}`,
-      `- The command prints a JSON envelope with "timedOut" and the last "checks" it read. The status read changes nothing and spends no step. A step is charged only to run_worker and run_reviewer. This turn is bounded by the turn --timeout (${typeof timeout === "number" ? `${timeout} seconds` : `${DEFAULT_TIMEOUT} seconds by default`}). A turn that outlasts it ends the run on exit 1 before it returns an action.`,
-      `- Read the wait result as follows. A failing required check is settled, so act on the failure.`,
-      waits === 1
-        ? `  - "timedOut": true means the bound was reached with a required check still pending, or with no check state read. It is a completed read and not a pass. The pending check is not a finish condition. Do not wait again in the same turn. Dispatch the reviewer, or abort with the pending check named in the reason.`
-        : `  - "timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.
-    - Run the same command again for up to ${waits} waits and ${totalBound} seconds in total.
-    - The count and the total bound cover every wait of the turn, the required wait and any --all wait.
-    - Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait.
-    - Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.
-    - Stop when a result names a non-null "head" that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.
-    - After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.
-    - When the timeout holds with no pending check entry, name the timed-out wait in notDone.`,
-      `  - "conflicting": true means GitHub reports a merge conflict on ${runsAll ? "either" : "the"} wait, so it stopped before the bound. That result is no pass: dispatch a worker to merge the base branch, then run the same wait on the new head. With --head, a conflict settles the wait when the reply head equals --head. A conflict on another commit keeps the wait. The bound then returns "timedOut": true. A merge state of UNKNOWN, a null mergeable value, and a merge field that the read cannot parse each keep the wait.`,
-      noRequiredChecksLine,
+      "  - When a reviewer turn reports a pending required check, wait for that check to complete before you finish.",
+      "  - When a reviewer turn reports a failing required check, run the required wait on that head before you act on it.",
+      `- Run each wait from any directory with the command for the shell that your shell tool runs, exactly as written. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends. Do not watch the checks with gh directly. gh has no timeout for a watch.${commandLines("", bound)}`,
       ...(runsAll
         ? [
-            `  - A check that a third-party app registers late is absent until it starts. So an --all pass can come before it. When you know such a check by name, such as a deployment check, add --expect "<check name>" to the --all command. Add it once per name. The wait does not pass until each named check has a check run on the head. A name matches the name of a check run exactly: it is trimmed, case-sensitive, and satisfied by a check run from any app. A commit status of that name never matches. A name that never registers ends the wait at the bound with "timedOut": true and the name in "awaiting", which is never a pass.`,
-            `  - The --all wait keeps the same rules. ${PENDING_EXIT_RULE} A listed failing check is settled. The exact no-checks-yet reply keeps waiting. It ends at the bound with "timedOut": true and an empty checks, never a pass. ${UNRESOLVED_EXIT_RULE}`,
+            `- A wait result can ask for the --all wait. Run it with:${commandLines(" --all", allBound)}`,
           ]
         : []),
-      requiredWaitLine,
-      ...(runsAll
+      `- The command prints a JSON envelope with "timedOut", the last "checks" it read, and "outcomeRules". Follow each rule of "outcomeRules" before you act on the result. The status read changes nothing and spends no step. A step is charged only to run_worker and run_reviewer. This turn is bounded by the turn --timeout (${typeof timeout === "number" ? `${timeout} seconds` : `${DEFAULT_TIMEOUT} seconds by default`}). A turn that outlasts it ends the run on exit 1 before it returns an action.`,
+      `- ${NO_OUTCOME_RULE}`,
+      '- The result\'s "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since.',
+      ...(waits > 1
         ? [
-            `  - "noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed. The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen. ${CHECKED_HEAD_RULE}`,
-            `- The --all wait holds a pass while a pull_request workflow of the base branch can run for the PR. It holds while a github-actions check suite on the head is not completed. It also holds while the head has no github-actions suite. A dependent job of that workflow then needs no --expect.`,
-            `- The hold skips a workflow only when its text proves that no run starts for the PR. One proof is enough. The text names no pull_request trigger, or a paths list matches no PR file. A paths-ignore list can match every PR file, or a branches list can omit the base branch. A branches-ignore list can name the base branch.`,
-            `- A types filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed. The hold ends at the bound with "timedOut": true, never a pass.`,
-            `- A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait. The suite read is pinned to the head SHA, like the check-run and status reads. Only a github-actions suite holds the pass, so a suite of another app never holds it. --expect stays needed for a check of a third-party app.`,
-            `- The hold covers no workflow that runs only on push. That workflow never holds the pass, whatever its branches or paths filters say. --expect stays needed for its check.`,
+            '- Stop when a result names a non-null "head" that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.',
           ]
-        : [`  - ${PENDING_EXIT_RULE} ${UNRESOLVED_EXIT_RULE}`, `  - ${CHECKED_HEAD_RULE}`]),
-      `- "childExitUnconfirmed": true appears only when the ${CEILING_WORD}-second window expired with the gh child still unaccounted for. The command does not claim an exit it did not observe. A gh process from this wait may still run. Settle that process before you start another wait. If you cannot settle it, do not wait again.`,
+        : []),
+      "- A check still pending after a wait is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Dispatch the reviewer again, wait again on a later turn, or abort with the pending check named in the reason.",
     ];
   }
 
@@ -617,7 +581,7 @@ function suppliedRead(pr) {
 // The parent cannot read the base branch's configuration itself, so the clause is stated on every
 // gated run. It predicts no outcome: it names what the gate checks, not when the absence holds.
 const NO_REQUIRED_CHECK_CLAUSE =
-  " A base branch whose required-check sources each state that it holds no required check has no check to wait for. Only then does the gate pass on the PR head, the clean reviewed tree, and the merge state, and the run records the absence. Only one exact reply per source states that outcome. These leave it refusing: a source this credential cannot read, a reply the gate cannot read, and a merge state it cannot read. Refusal names the source. A ruleset read of exactly one empty page is the class empty. It is a successful read that found no rule. It contributes no contexts. After such a read, the per-check pass runs on the other sources, so a classic-only repository still finishes. A ruleset read of no page, several empty pages, or an empty page beside a page holding rules is the class unknown and refuses.";
+  " A base branch whose required-check sources each state that it holds no required check has no check to wait for. Only then does the gate pass on the PR head, the clean reviewed tree, and the merge state, and the run records the absence. Only one exact reply per source states that outcome. These leave it refusing: a source this credential cannot read, a reply the gate cannot read, and a merge state it cannot read. Refusal names the source.";
 
 // A PR that the runtime declared after a worker turn gets its read sentence from `declaredPrNote`.
 /**
@@ -684,34 +648,26 @@ function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitComman
   const waits = headlessWaitCount(timeout);
   const canWait =
     agentHas(orchestratorKind, "waitsForChecks") && waitCommand !== null && bound !== null;
-  const repeatRule =
-    waits !== null && waits > 1
-      ? `\n  - "timedOut": true is a completed read that is never a pass. Run the same command again for up to ${waits} waits and ${waits * bound} seconds in total.\n  - The count and the total bound cover every wait of the turn, the required wait and any --all wait.\n  - Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.\n  - Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.\n  - Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.\n  - A pending check after the last wait goes into notDone, and so does each name in "awaiting". A timeout with no pending check entry names the timed-out wait in notDone.`
-      : "";
-  const requiredWait = canWait
-    ? waitCommand
-        .map(
-          ({ shell, command }) =>
-            `${shell}: ${command} --pr ${pr} --head <reviewed.head> --timeout ${bound}`,
-        )
-        .join(" ; ")
-    : "";
-  const allWait =
-    canWait && allBound !== null
-      ? waitCommand
-          .map(
-            ({ shell, command }) =>
-              `${shell}: ${command} --all --pr ${pr} --head <reviewed.head> --timeout ${allBound}`,
-          )
-          .join(" ; ")
-      : "";
-  const afterRefusal =
+  if (!canWait) {
+    return "\n- Before you finish, require a full test suite through the test slot wrapper. Require a read of every check on the reviewed head instead. A pending or failing check goes into notDone or blocks the finish. This run cannot wait for the checks.";
+  }
+  const flag = `--outcome-rules compare:${waits}:${allBound === null ? "none" : "all"}`;
+  const commands = (all, seconds) =>
+    waitCommand
+      .map(
+        ({ shell, command }) =>
+          `${shell}: ${command}${all} --pr ${pr} --head <reviewed.head> --timeout ${seconds} ${flag}`,
+      )
+      .join(" or ");
+  const allRule =
     allBound === null
-      ? "require a read of every check on the reviewed head instead."
-      : `run the all-checks wait on the same head. Run it from any directory with this command for your shell, exactly as written: ${allWait}.`;
-  return canWait
-    ? `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${requiredWait}.\n- When that wait refuses because no source can state the required checks, ${afterRefusal}\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${repeatRule}`
-    : "\n- Before you finish, require a full test suite through the test slot wrapper. Require a read of every check on the reviewed head instead. A pending or failing check goes into notDone or blocks the finish. This run cannot wait for the checks.";
+      ? ""
+      : `\n- A wait result can ask for the --all wait. Run it with: ${commands(" --all", allBound)}`;
+  const movedHead =
+    waits > 1
+      ? '\n- Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.'
+      : "";
+  return `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${commands("", bound)}${allRule}\n- Follow each rule of "outcomeRules" in a wait result before you act on it. ${NO_OUTCOME_RULE}\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${movedHead}`;
 }
 
 /**
@@ -771,20 +727,27 @@ const CONTINUED_LEAD =
  * changed. The budget is new, and no reviewer accept carries over unless the
  * runtime restored the earlier gate state. Empty for a fresh run, so that prompt stays byte for byte as before.
  */
-function continuedBlock(continued, gateRestored, mode = null) {
+function continuedBlock(continued, gateRestored, mode = null, newSessionRoles = []) {
   if (!continued) return "";
+  const lead =
+    newSessionRoles.length === 0
+      ? CONTINUED_LEAD
+      : CONTINUED_LEAD.replace(
+          ", with the same role sessions.",
+          `. A new session starts for each of these roles, so make its prompt self-contained: ${newSessionRoles.join(", ")}.`,
+        );
   if (gateRestored) {
     const lastSentence =
       mode === "review-only"
         ? "If its last reviewer turn returned a report, that report counts until a state change: a finish needs no new reviewer turn."
         : "If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.";
-    return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. ${lastSentence}`;
+    return `\n- ${lead} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. ${lastSentence}`;
   }
   const requireAcceptSentence =
     mode === "review-only"
       ? ""
       : " Under --require-accept the runtime refuses a finish until you do.";
-  return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish.${requireAcceptSentence}`;
+  return `\n- ${lead} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish.${requireAcceptSentence}`;
 }
 
 /**
@@ -931,8 +894,12 @@ export function initialPrompt({
   cwd = process.cwd(),
   waitCommand = waitChecksCommand({ cwd }),
   bodyLock = bodyLockCommandForms(),
+  unknownFollowUps = false,
 }) {
   const reviewOnly = mode === "review-only";
+  const nullReportRules = unknownFollowUps
+    ? `\n\n${(reviewOnly ? ["reviewer"] : ["worker", "reviewer"]).map((role) => reportFollowUpRule(role)).join("\n")}`
+    : "";
   const closingBullet =
     "- When a PR resolves its issue only in part, read the commit messages of the PR branch before finish. A closing keyword in one, such as `Closes #N`, closes the issue at merge, even after the PR body says `Refs`. " +
     (reviewOnly ? "Record the finding under `open`." : "Dispatch a worker to remove it.");
@@ -1015,7 +982,7 @@ ${
 `
 }
 - This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state. After a worker turn, that reviewer turn must return a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored, mode)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
-${reportFormatBlock(mode)}
+${REPORT_INTRO}${nullReportRules}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 
@@ -1104,24 +1071,34 @@ export function resultPrompt({
   excerpts = {},
   // The worker model of the run that delivers a result of an earlier run (ADR 0405), else null.
   resumedWorkerModel = null,
+  // True when this result answers the report follow-up of a null report.
+  followsNullReport = false,
+  // `{ holds(rule), carry(rule) }` of the orchestrator conversation. Null sends every rule in full.
+  delivery = null,
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
     undeclaredPr ?? (typeof result.undeclaredPr === "number" ? result.undeclaredPr : null);
   const fieldRules = resultFieldRules(result, mode, resumedWorkerModel);
-  if (workerModelSwitched) fieldRules.push(WORKER_MODEL_SWITCH_RULE);
   const hasReport = result.status === "ok" && "report" in result;
   const hasRaw = result.status === "ok" && (!result.report || result.reportOutsideBlockException);
   const reportValue = result.report;
   const rawValue = result.response;
   const reportExcerpt = excerpts.report ?? null;
   const rawExcerpt = excerpts.raw ?? null;
+  if ((hasReport && !reportValue) || followsNullReport) {
+    fieldRules.push({ field: "report", text: reportFollowUpRule(result.role) });
+  }
   if (carriesField(taskIssueChanged))
-    fieldRules.push(
-      agentHas(orchestratorKind, "networkedReadOnly")
+    fieldRules.push({
+      field: "taskIssueChanged",
+      text: agentHas(orchestratorKind, "networkedReadOnly")
         ? TASK_ISSUE_CHANGED_READ_RULE
         : TASK_ISSUE_CHANGED_DISPATCH_RULE,
-    );
+    });
+  const ruleLines = fieldRuleLines(fieldRules, delivery);
+  // Names one turn and not a field, so it is never held.
+  if (workerModelSwitched) ruleLines.push(WORKER_MODEL_SWITCH_RULE);
   const payload = capSharedGitField({
     role: result.role,
     status: result.status,
@@ -1171,7 +1148,38 @@ export function resultPrompt({
     `
 Role execution result:
 ${JSON.stringify(payload)}
-${declaredPr === null ? "" : `\n${declaredPrNote(declaredPr)}\n`}${undeclaredPrNumber === null ? "" : `\n${undeclaredPrNote(undeclaredPrNumber, { orchestratorKind, timeout, waitCommand })}\n`}${fieldRules.length === 0 ? "" : `\n${fieldRules.join("\n")}\n`}
+${declaredPr === null ? "" : `\n${declaredPrNote(declaredPr)}\n`}${undeclaredPrNumber === null ? "" : `\n${undeclaredPrNote(undeclaredPrNumber, { orchestratorKind, timeout, waitCommand })}\n`}${ruleLines.length === 0 ? "" : `\n${ruleLines.join("\n")}\n`}
+${nextActionTail(mode)}
+`.trim(),
+  );
+}
+
+/**
+ * The first prompt of a continued run whose conversation already holds the instructions (issue
+ * #2720). It carries the state that changed and no rule of the first prompt.
+ * A null `task` states that the conversation already holds the task.
+ * @param {{ task: string | null, maxSteps: number, gateRestored?: boolean, mode?: string | null,
+ *   newSessionRoles?: string[] }} input
+ * `newSessionRoles` names each child role that has no session to resume.
+ */
+export function continuationPrompt({
+  task,
+  maxSteps,
+  gateRestored = false,
+  mode = null,
+  newSessionRoles = [],
+}) {
+  const taskLine =
+    task === null
+      ? "The user task is unchanged."
+      : `The user task changed. This task replaces the earlier one:\n${task}`;
+  return escapeLineSeparators(
+    `
+You have a maximum step budget of ${maxSteps} steps.${continuedBlock(true, gateRestored, mode, newSessionRoles)}
+- The rules and action formats that this conversation holds still apply.
+
+${taskLine}
+
 ${nextActionTail(mode)}
 `.trim(),
   );

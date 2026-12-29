@@ -24,6 +24,7 @@ import {
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { isContextLimit, resolveContextLimit } from "../lib/context-limit.mjs";
+import { parseOutcomeRules } from "../prompts/wait-outcomes.mjs";
 import { RoleError } from "./envelope.mjs";
 
 const INIT_FIELDS = [
@@ -461,6 +462,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     all: false,
     expect: [],
     head: null,
+    outcomeRules: null,
     testCmd: null,
     testCmdTimeout: null,
     reviewerSandbox: null,
@@ -529,6 +531,13 @@ export function parseRoleArgsWithOperations(argv, operations) {
             throw new RoleError(
               `--head must be a full lowercase commit SHA of 40 or 64 hex digits, got: ${args.head}`,
             );
+          }
+          return true;
+
+        case "--outcome-rules":
+          args.outcomeRules = parseOutcomeRules(readInline(arg));
+          if (args.outcomeRules === null) {
+            throw new RoleError("--outcome-rules needs <gate|compare>:<waits>:<all|none>.");
           }
           return true;
 
@@ -614,6 +623,9 @@ export function rejectMisplacedFlags(args, operation) {
   }
   if (operation !== "wait-checks" && args.head !== null) {
     throw new RoleError("--head is only valid for wait-checks.");
+  }
+  if (operation !== "wait-checks" && args.outcomeRules !== null) {
+    throw new RoleError("--outcome-rules is only valid for wait-checks.");
   }
   if (operation !== "finish" && args.compareHead !== null) {
     throw new RoleError(`--compare-head is only valid for finish, not ${operation}.`);

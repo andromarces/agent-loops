@@ -662,6 +662,8 @@ export function restoreSessions(roles, earlier, cwd) {
   }
   const eventReports = childReportsFromEvents(earlier.events).byRole;
   for (const role of ROLE_KINDS) {
+    // The record of a `report: null` turn, or the explicit null. No key means unknown (issue #2720).
+    roles[role].followUp = earlier.roles[role].followUp;
     // A changed reviewer or worker starts a new session, so no id, mark, task record, or resolved
     // model of the refused CLI reaches it.
     if (changedRoles.has(role)) {

@@ -10,6 +10,8 @@ Superseded by [ADR 0192: Allow repeated check waits in one headless turn](0192-a
 
 Superseded by [ADR 0326: Bound the all-checks wait of a one-wait turn](0326-bound-the-all-checks-wait-of-a-one-wait-turn.md): decision 5 is replaced in part, only for the `--all` wait at a wait count of 1. The replaced parts are the bound of that wait and the statement that half the turn stays free. The rest of decision 5 remains in force, as do the other parts that the entries above leave in force.
 
+Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced part is decision 9's placement of the child-exit rule in the prompt. The rule goes out in the wait envelope. Every other part stays in force.
+
 ## Date
 
 2026-09-29

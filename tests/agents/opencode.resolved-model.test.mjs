@@ -687,6 +687,8 @@ test("skips opencode session export with a warning and keeps the turn result whe
   expect(state.resolvedModel).toBeNull();
   expect(vi.mocked(exec)).toHaveBeenCalledTimes(1);
   expect(vi.mocked(logWarn)).toHaveBeenCalledWith(expect.stringContaining("session export"));
+  // A skipped export is no proof that the conversation was kept (issue #2720).
+  expect(state.compactionUnknown).toBe(true);
 });
 // Usefulness: a compaction message that the export records for this turn sets the compaction signal.
 test("opencode detects a compaction message created in this turn", async () => {
@@ -702,6 +704,35 @@ test("opencode detects a compaction message created in this turn", async () => {
   );
 
   expect(state.conversationCompacted).toBe(true);
+});
+
+// Usefulness: verifies #2720: an export without the messages of the turn cannot prove that no
+// compaction occurred, so the check is unknown.
+test.each([
+  ["no message", ["msg-1"], []],
+  ["only an earlier message", ["msg-2"], [assistantMessage("msg-1", MODEL_A)]],
+  ["a stream with no message id", [], [assistantMessage("msg-1", MODEL_A)]],
+  [
+    "a repeated message id",
+    ["msg-1"],
+    [assistantMessage("msg-1", MODEL_A), assistantMessage("msg-1", MODEL_A)],
+  ],
+])(
+  "opencode marks the compaction check unknown for an export with %s",
+  async (_n, ids, messages) => {
+    const state = { kind: "opencode", sessionId: null, model: null };
+    await runResolvedTurn(state, ids, exportJson(...messages));
+
+    expect(state.compactionUnknown).toBe(true);
+  },
+);
+
+// Usefulness: verifies #2720: a complete export of the turn stays a proof.
+test("opencode proves no compaction from an export that holds the turn messages", async () => {
+  const state = { kind: "opencode", sessionId: null, model: null };
+  await runResolvedTurn(state, ["msg-1"], exportJson(assistantMessage("msg-1", MODEL_A)));
+
+  expect(state.compactionUnknown).toBeUndefined();
 });
 
 // Usefulness: an older compaction message of the resumed session does not count again.

@@ -115,6 +115,9 @@ const unresolved = (required, refusal) => {
   return err;
 };
 
+// An error that a required-check source caused, so `role wait-checks` names the all-checks recovery.
+const sourceRefusal = (message) => Object.assign(new Error(message), { sourceRefusal: true });
+
 // The contexts the required wait judges: every source of the gate, so an app-qualified
 // context keeps its app, plus the names `gh pr checks --required` listed. `context` is
 // `{ bounded, slug, pr, cwd, sourceCache }`: the wait's bounded runner, the repository slug, the
@@ -130,7 +133,7 @@ async function contextsOf({ bounded, slug, pr, cwd, sourceCache }, base, listed,
     throw unresolved(required, refusal);
   }
   if (required.unknown.length > 0) {
-    throw new Error(
+    throw sourceRefusal(
       `${required.unknown.join(" and ")} could not be read, so the required checks of PR ${pr} and their apps are unresolved.`,
     );
   }
@@ -186,7 +189,7 @@ async function absenceOf(
       : [];
   const unproven = noChecksYet ? noSource : (absence?.unproven ?? required.unknown);
   if (unproven.length > 0) {
-    throw new Error(
+    throw sourceRefusal(
       `gh pr checks ${pr} --required reported ${reply}, but ${unproven.join(" and ")} did not state that it holds no required check, so the required checks of PR ${pr} are unresolved.`,
     );
   }
