@@ -72,6 +72,33 @@ describe("model, effort, and CLI names", () => {
   });
 });
 
+describe("unresolved role model", () => {
+  // Requirement "keep this fixture route unknown and its tokens per model". In this fixture, one
+  // worker invocation has no model flag, `resolvedModel` `null`, and two usage models with tokens.
+  // The route is `claude:unknown`, and each of the two models keeps its fixture tokens.
+  // Writer: the Claude adapter, `src/agents/claude.mjs` (ADR 0419).
+  test("takes no role model from an unresolved record", () => {
+    const roles = structuredClone(ROLES);
+    delete roles.worker.model;
+    roles.worker.resolvedModel = null;
+    const usage = claude({ input: 3, output: 4 });
+    usage.models["claude-opus-5-6"] = counters({ input: 2, output: 5 });
+    const data = headless([invocation("worker", 1, 1, usage)], { roles });
+    const built = report([source(data, meta(1))]);
+    expect(built.loops[0].route).toEqual(["claude:unknown"]);
+    expect(Object.keys(built.consumption.loops.byModel).sort()).toEqual([
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
+    ]);
+    const sums = (name) => {
+      const { input, output } = model(built, name).tokens;
+      return [input, output];
+    };
+    expect(sums("claude-sonnet-5-6")).toEqual([3, 4]);
+    expect(sums("claude-opus-5-6")).toEqual([2, 5]);
+  });
+});
+
 describe("Claude running totals", () => {
   // Requirement "use growth only when it covers the main loop". Totals that grew less than the turn
   // used are another session. So only the turn counts, as a lower bound.

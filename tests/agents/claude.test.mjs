@@ -1289,15 +1289,14 @@ test("claude records the modelUsage model when the single init model differs", a
   expect(state.resolvedModelSource).toBe("modelUsage");
 });
 
-// Usefulness: issue #1376 keeps the init rule for every other modelUsage shape, and a failed turn
-// that printed the events follows the same source.
+// Usefulness: issue #1376. In these five rows, `init` names `claude-opus-5-6`. Each successful turn
+// records that model with source `init`.
 test.each([
   ["one key equal to init", { "claude-opus-5-6": {} }],
   ["no modelUsage", null],
   ["an empty modelUsage", {}],
   ["a malformed modelUsage", "x"],
   ["several keys that include init", { "claude-opus-5-6": {}, "claude-haiku-5-5": {} }],
-  ["several keys that exclude init", { a: {}, b: {} }],
 ])("claude records the init model for %s", async (_label, modelUsage) => {
   const result =
     modelUsage === null
@@ -1310,20 +1309,112 @@ test.each([
   expect(state.resolvedModelSource).toBe("init");
 });
 
-// Usefulness: verifies the init event wins over several modelUsage keys on a failed turn, so the
-// model that ran is recorded even when the result names several models.
-test("claude takes the init model over several modelUsage keys, on a failed turn too", async () => {
-  vi.mocked(exec).mockRejectedValueOnce(
-    execFailure({
-      stdout: JSON.stringify([
-        initEvent("s-kept", "claude-opus-5-6"),
-        resultEvent("s-kept", { a: {}, b: {} }),
-      ]),
-    }),
+// Usefulness: covers failed turns. In this fixture, `init` names `claude-opus-5-6`. The keys
+// `claude-opus-5-6` and `a` record that model. The keys `a` and `b` record `null`.
+test.each([
+  ["include", { "claude-opus-5-6": {}, a: {} }, "claude-opus-5-6"],
+  ["omit", { a: {}, b: {} }, null],
+])(
+  "claude reads a failed turn whose several modelUsage keys %s the init model",
+  async (_label, modelUsage, expected) => {
+    vi.mocked(exec).mockRejectedValueOnce(
+      execFailure({
+        stdout: JSON.stringify([
+          initEvent("s-kept", "claude-opus-5-6"),
+          resultEvent("s-kept", modelUsage),
+        ]),
+      }),
+    );
+    const failed = { ...failedState(), sessionId: "s-kept" };
+    await expect(runClaude(failed, "p", { cwd: "/path" })).rejects.toThrow();
+    expect(failed.resolvedModel).toBe(expected);
+  },
+);
+
+// Usefulness: issue #2784. In this fixture, `init` names `claude-haiku-5-5`, and `modelUsage` names
+// `claude-sonnet-4-6` and `claude-sonnet-5-6`. The successful turn records `null` with no source.
+test("claude records unresolved when several modelUsage keys omit the init model", async () => {
+  vi.mocked(exec).mockResolvedValueOnce(
+    eventsOf(
+      initEvent("s-kept", "claude-haiku-5-5"),
+      {
+        type: "assistant",
+        session_id: "s-kept",
+        parent_tool_use_id: null,
+        message: { model: "claude-sonnet-5-6" },
+      },
+      resultEvent("s-kept", { "claude-sonnet-4-6": {}, "claude-sonnet-5-6": {} }),
+    ),
   );
-  const failed = { ...failedState(), sessionId: "s-kept" };
-  await expect(runClaude(failed, "p", { cwd: "/path" })).rejects.toThrow();
-  expect(failed.resolvedModel).toBe("claude-opus-5-6");
+  const state = {
+    ...failedState(),
+    sessionId: "s-kept",
+    resolvedModel: "claude-sonnet-4-6",
+    resolvedModelSource: "init",
+  };
+  await runClaude(state, "p", { cwd: "/path" });
+  expect(state.resolvedModel).toBeNull();
+  expect(state).not.toHaveProperty("resolvedModelSource");
+});
+
+// Usefulness: issue #2784. In both rows, only one of the `init` model and its `modelUsage` key ends
+// with `[1m]`, beside a `claude-haiku-5-5` key. Each turn records the `init` model.
+test.each([
+  ["claude-opus-5-5[1m]", "claude-opus-5-5"],
+  ["claude-opus-5-5", "claude-opus-5-5[1m]"],
+])("claude keeps the init model %s when modelUsage names it as %s", async (init, key) => {
+  vi.mocked(exec).mockResolvedValueOnce(
+    eventsOf(
+      initEvent("s-kept", init),
+      resultEvent("s-kept", { [key]: {}, "claude-haiku-5-5": {} }),
+    ),
+  );
+  const state = { ...failedState(), sessionId: "s-kept" };
+  await runClaude(state, "p", { cwd: "/path" });
+  expect(state.resolvedModel).toBe(init);
+});
+
+// Usefulness: issue #2784. In this fixture, `init` names `claude-haiku-5-5`, and two equal result
+// events each name only `claude-sonnet-5-6`. The turn records `claude-haiku-5-5`.
+test("claude keeps the init model when two result events name the same one other model", async () => {
+  const result = resultEvent("s-kept", { "claude-sonnet-5-6": {} });
+  vi.mocked(exec).mockResolvedValueOnce(
+    eventsOf(initEvent("s-kept", "claude-haiku-5-5"), result, result),
+  );
+  const state = { ...failedState(), sessionId: "s-kept" };
+  await runClaude(state, "p", { cwd: "/path" });
+  expect(state.resolvedModel).toBe("claude-haiku-5-5");
+});
+
+// Usefulness: in this fixture, the `init` model is `{"toString": null}`, and `modelUsage` names two
+// Sonnet models. Both rows record `null`. Only the failed row throws, with its `exec` error.
+test.each([
+  ["a successful turn", false],
+  ["a failed turn", true],
+])("claude reads an init model object beside several modelUsage keys on %s", async (_l, fails) => {
+  const events = [
+    initEvent("s-kept", { toString: null }),
+    resultEvent("s-kept", { "claude-sonnet-4-6": {}, "claude-sonnet-5-6": {} }),
+  ];
+  const failure = execFailure({ stdout: JSON.stringify(events) });
+  if (fails) {
+    vi.mocked(exec).mockRejectedValueOnce(failure);
+  } else {
+    vi.mocked(exec).mockResolvedValueOnce(eventsOf(...events));
+  }
+  const state = {
+    ...failedState(),
+    sessionId: "s-kept",
+    resolvedModel: "claude-sonnet-4-6",
+    resolvedModelSource: "init",
+  };
+  const thrown = await runClaude(state, "p", { cwd: "/path" }).then(
+    () => null,
+    (err) => err,
+  );
+  expect(thrown).toBe(fails ? failure : null);
+  expect(state.resolvedModel).toBeNull();
+  expect(state).not.toHaveProperty("resolvedModelSource");
 });
 
 // Usefulness: an init event that names no valid model, or two init events that disagree, is ambiguous
