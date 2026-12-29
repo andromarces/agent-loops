@@ -193,12 +193,12 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0242 — [Report a fast-forward that keeps unchanged local edits as mainWorkTreeFastForward](0242-report-a-fast-forward-that-keeps-unchanged-local-edits.md) — accepted
 - 0243 — [Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded by 0245, 0247, 0316, 0389
 - 0244 — [Restrict browser access of a worker turn on an opt-in run](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded by 0249, 0250, 0316
-- 0245 — [Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) — partially-superseded by 0259, 0404, 0414
+- 0245 — [Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) — partially-superseded by 0259, 0404, 0414, 0421
 - 0246 — [Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) — partially-superseded by 0282, 0328, 0371, 0405
 - 0247 — [Accept the worker shell policy on the headless command and batch runs](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md) — accepted
 - 0248 — [Include the open pull requests of failed loops in the overlap report](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md) — accepted
 - 0249 — [Accept the worker browser policy on the headless command and batch runs](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md) — accepted
-- 0250 — [Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md) — accepted
+- 0250 — [Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md) — partially-superseded by 0421
 - 0251 — [Keep the stored batch loop report attached to the attempt that produced it](0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md) — partially-superseded by 0253
 - 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
@@ -299,7 +299,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0401 — [Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md) — accepted
 - 0402 — [State which GitHub credential a child can use after a refused write](0402-state-which-github-credential-a-child-can-use.md) — accepted
 - 0403 — [State the plan-mode guard for Claude reviewers and OpenCode orchestrators](0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md) — accepted
-- 0404 — [Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md) — accepted
+- 0404 — [Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md) — partially-superseded by 0421
 - 0405 — [Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md) — accepted
 - 0406 — [Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md) — accepted
 - 0407 — [Remove the session entries of archived runs and dead claim files](0407-remove-the-session-entries-of-archived-runs.md) — accepted
@@ -309,3 +309,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0415 — [Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) — accepted
 - 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted
 - 0417 — [Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) — accepted
+- 0421 — [Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md) — accepted

@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 2's worker-turn permission list, replaced by [ADR 0259](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The read-only worker entry of decision 2 is replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the clause of decision 4 that a turn without the flag carries no `OPENCODE_CONFIG_CONTENT`, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). In force: decisions 1, 3, and 5, the rest of decision 4, and the layer and managed limit of decision 2.
+Superseded by: decision 2's worker-turn permission list, replaced by [ADR 0259](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The read-only worker entry of decision 2 is replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the clause of decision 4 that a turn without the flag carries no `OPENCODE_CONFIG_CONTENT`, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). Superseded by: the `READONLY_CONFIG` value of decision 1, replaced by [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). In force: decisions 3 and 5, the rest of decisions 1 and 4, and the layer and managed limit of decision 2.
 
 Supersedes [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) for the OpenCode refusal. The replaced part covers the OpenCode consequence of that refusal. Decisions 1, 2, 4, and 5 of ADR 0243, its Claude Code and Copilot CLI probes, and its live-probe method stay in force.
 
@@ -15,6 +15,8 @@ Partially superseded by [ADR 0259: Deny automation and session routes on OpenCod
 Partially superseded by [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). The replaced part is the read-only worker turn entry of decision 2.
 
 Partially superseded by [ADR 0414: Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). The replaced part is the clause of decision 4 that a turn without the flag carries no `OPENCODE_CONFIG_CONTENT`.
+
+Partially superseded by [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). The replaced part is the `READONLY_CONFIG` value of decision 1.
 
 ## Date
 
@@ -133,7 +135,7 @@ A managed per-agent allow for the same agent restores the denied action: `agent.
 - A read-only OpenCode reviewer keeps its edit and subagent denial under an operator per-agent allow. The mutation check is unchanged and still catches a write.
 - The pinned agent is part of the policy. A no-shell worker turn runs the `build` agent, whatever `default_agent` names, and a reviewer turn runs `plan`.
 - Under the operator layers a no-shell worker turn cannot launch a subagent. A subagent runs with its own permissions, and one launched from a shell-denied turn ran the shell in the probe. A managed per-agent `subagent` allow for `build` is assembled after the runtime entry and can restore delegation.
-- Under the operator layers the denial removes the shell and the code-mode process entry only. File read and edit tools, connector tools, and the network tools keep their access. So the policy does not deny remote reads or writes over a connector. It also leaves `opencode.worktree_create` and `fetch` on `opencode:///api/` open ([#2790](https://github.com/andromarces/agent-loops/issues/2790), [#2789](https://github.com/andromarces/agent-loops/issues/2789), [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)).
+- Under the operator layers the denial removes the shell and the code-mode process entry only. File read and edit tools, connector tools, and the network tools keep their access. So the policy does not deny remote reads or writes over a connector. It also leaves `opencode.worktree_create` open ([#2790](https://github.com/andromarces/agent-loops/issues/2790), [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)). [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md) denies `fetch` on `opencode:///api/`.
 - A CLI update can change which layer resolves last. The probe record names the version, and a version that applies a config-file agent entry after `OPENCODE_CONFIG_CONTENT` would reopen both holes with no runtime signal. The mutation check still covers the reviewer edit that such a version could restore.
 - An operator hook still runs on tool events, and a connector that executes code on a remote host is outside the policy. Both limits are ADR 0243's and are unchanged.
 
