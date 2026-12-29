@@ -86,7 +86,17 @@ The same version showed these facts without a model turn.
 
 The hooks and the config order of the other versions come from the source of OpenCode 2.0.0, 2.0.4, and 2.5.1. No turn ran on those versions. Issue #710 holds that check.
 
-The Claude Code and Codex figures of the Context section come from issue #2717. A batch run with the default limit is not yet measured. Issue #710 holds that check.
+The Claude Code and Codex figures of the Context section come from issue #2717.
+
+A live batch with the default limit was measured on 2026-12-29 on macOS 27.4 with Node `v27.0.0-alpha.0.5.0`, Claude Code 2.1.358, and Codex `0.181.0-alpha.33`. At source commit `7f5d5145`, 5 loops had ended with a median and maximum of 6 steps, and 4 loops still ran.
+
+| Role and CLI         | Invocations | No `contextTokens` | `contextTokens` median / max | Session peak median / max | Compactions, tokens before | Compacted invocations | Turns per loop median / max |
+| -------------------- | ----------- | ------------------ | ---------------------------- | ------------------------- | -------------------------- | --------------------- | --------------------------- |
+| Orchestrator, Claude | 29          | 0                  | 88,848 / 107,693             | 97,953 / 107,693          | 0                          | 0                     | 7 / 7                       |
+| Worker, Claude       | 12          | 0                  | 118,325 / 155,752            | 166,614 / 166,988         | 15, at 167,592 to 177,948  | 9                     | 3 / 3                       |
+| Reviewer, Codex      | 12          | 12                 | none                         | 197,193 / 199,975         | 1, at 197,671              | 1                     | 3 / 3                       |
+
+`contextTokens` reads the last request of a Claude turn and is empty for Codex, so session peaks come from the CLI session records. The Claude worker and the Codex reviewer compacted below 200,000 tokens, and orchestrator compaction was not observed. No request reached 200,000 input tokens, but two Codex sessions ended at 200,679 and 200,009 total tokens, output included, without a later request. Issue #2717 states no step count and covers 25 other loops, and issue #710 holds the open OpenCode batch check.
 
 ## Alternatives
 
