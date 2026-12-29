@@ -1089,6 +1089,9 @@ function recordRoleSession(target, source) {
   } else {
     delete target.taskSentTo;
   }
+  // The mark that binds the reviewed record to the last reviewer turn (ADR 0416).
+  if (source.reviewedMark) target.reviewedMark = source.reviewedMark;
+  else delete target.reviewedMark;
   // Saved Muse model-list confirmations belong to the role's run and carry across dispatch processes.
   if (
     Array.isArray(source.museListedModels) &&

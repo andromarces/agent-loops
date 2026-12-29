@@ -148,7 +148,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded by 0194, 0262, 0267, 0304, 0391
 - 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded by 0248, 0401
 - 0192 — [Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md) — partially-superseded by 0326, 0415
-- 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — partially-superseded by 0256
+- 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — partially-superseded by 0256, 0416
 - 0194 — [Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md) — accepted
 - 0195 — [Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md) — partially-superseded by 0393
 - 0196 — [Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md) — partially-superseded by 0211
@@ -204,7 +204,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — partially-superseded by 0338
 - 0255 — [Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) — partially-superseded by 0322, 0325, 0343, 0355, 0391
-- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded by 0267, 0270, 0284, 0302, 0307, 0343, 0355, 0383, 0389
+- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded by 0267, 0270, 0284, 0302, 0307, 0343, 0355, 0383, 0389, 0416
 - 0257 — [Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md) — partially-superseded by 0267, 0388, 0389, 0415
 - 0258 — [Add the macOS user temp root to the literal temporary roots](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md) — accepted
 - 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — partially-superseded by 0404, 0414
@@ -307,3 +307,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0411 — [Print the recorded-pid row after each warning that keeps a dead turn directory](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md) — accepted
 - 0414 — [Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) — accepted
 - 0415 — [Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) — accepted
+- 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted

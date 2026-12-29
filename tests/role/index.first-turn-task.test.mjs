@@ -104,6 +104,10 @@ test("the first reviewer turn shows the init task under its own label and a late
 const RESUMED_RULE =
   "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
 
+// The text of a resumed reviewer turn on a tree that did not change since the last review (#2722).
+const UNCHANGED_REVIEW_RULE =
+  "This turn continues an earlier review session. No file changed since your last review.\n\nRead again from disk each assessed file that your session no longer holds. Rely on no diff or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
 // Usefulness: verifies #2139 — a resumed dispatch prompt carries the re-read paragraph and a first dispatch prompt does not.
 test("a resumed reviewer dispatch carries the re-read rule and the first does not", async () => {
   const repo = await newCleanRepo();
@@ -117,7 +121,8 @@ test("a resumed reviewer dispatch carries the re-read rule and the first does no
   const [first, second] = reviewer.recorded.map((call) => call.prompt);
   expect(reviewer.recorded.map((call) => call.incomingSessionId)).toEqual([null, "sess-1"]);
   expect(first).not.toContain("This turn continues an earlier review session");
-  expect(second).toContain(RESUMED_RULE);
+  expect(second).toContain(UNCHANGED_REVIEW_RULE);
+  expect(second).not.toContain(RESUMED_RULE);
 });
 
 for (const role of ["worker", "reviewer"]) {

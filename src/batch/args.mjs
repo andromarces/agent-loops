@@ -29,7 +29,7 @@ import {
   STOP_FLAG_WALK,
   walkFlags,
 } from "../lib/args.mjs";
-import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
+import { canonicalPath, firstAncestorMatch, isInside } from "../lib/canonical-path.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { sha256 } from "../lib/hash.mjs";
@@ -536,21 +536,6 @@ export function logRoleOptionWarnings(role, kind, model, effort, logged) {
     if (logged.has(warning)) continue;
     logged.add(warning);
     logWarn(warning);
-  }
-}
-
-/**
- * The first value `probe` returns other than `undefined` along `start` and its ancestors, or
- * `undefined` at the filesystem root. Each step visits one ancestor, so a caller that needs every
- * ancestor gets one. A caller that stops at the first existing path returns there.
- */
-async function firstAncestorMatch(start, probe) {
-  for (let current = start; ;) {
-    const found = await probe(current);
-    if (found !== undefined) return found;
-    const parent = dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
   }
 }
 

@@ -25,6 +25,10 @@ A compacted conversation gets the full rules and init task again on its next tur
 The rest of each decision, the delta content rules, and every other decision stay in force.
 Partially superseded by [ADR 0389](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) in part: decision 2 and decision 3's delta content rules. A resumed worker turn carries the output rule, and a carrying resumed turn also carries the closing-issues rule. A resumed reviewer turn carries the output rule, the gated tracking rule, and one line that names the sandbox mode. Every other part stays in force.
 
+Partially superseded by [ADR 0416](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) in part: decisions 3 and 4, as far as each resumed reviewer turn carries the re-read rule.
+A resumed turn with a list of changed files carries the list rule in place of it.
+A resumed turn with no list keeps the re-read rule, and every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes the ADRs listed below for resumed worker and reviewer turns. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.

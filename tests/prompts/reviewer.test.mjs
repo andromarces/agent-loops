@@ -1665,3 +1665,86 @@ test("a reviewer prompt for another CLI omits the plan-mode guard", () => {
     expect(auditReviewerPrompt({ prompt: "audit", reviewerKind })).not.toContain("Plan mode");
   }
 });
+
+const listedPrompt = (changedFiles, extra = {}) =>
+  reviewerPrompt({ prompt: "check", resumed: true, changedFiles, ...extra });
+const PASSING_RUN = { ...TEST_RUN, status: "pass", exitCode: 0, lateChangedPaths: [] };
+
+// Usefulness: requirement #2722 prompt: the list replaces the present re-read paragraph.
+test("a resumed reviewer turn with a list names the changed and deleted files", () => {
+  const prompt = listedPrompt({ changed: ["a.mjs"], deleted: ["b.mjs"] });
+  expect(prompt).toContain(
+    'This turn continues an earlier review session.\nFiles changed since your last review:\n- "a.mjs"\nFiles deleted since your last review:\n- "b.mjs"\n\nRead each changed file again from disk, and each assessed file that your session no longer holds. Rely on no diff or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.',
+  );
+  expect(prompt).not.toContain("Read again from disk each file that you assess.");
+  expect(listedPrompt({ changed: [], deleted: ["b.mjs"] })).not.toContain("Files changed since");
+});
+
+// Usefulness: requirement #2722 prompt: an empty list states that no file changed.
+test("a resumed reviewer turn with an empty list states that no file changed", () => {
+  const prompt = listedPrompt({ changed: [], deleted: [] });
+  expect(prompt).toContain(
+    "This turn continues an earlier review session. No file changed since your last review.\n\nRead again from disk each assessed file that your session no longer holds. Rely on no diff or test result from an earlier turn.",
+  );
+});
+
+// Usefulness: requirement #2722 prompt: a path cannot start a line of its own.
+test("a listed path stays quoted on one line", () => {
+  const prompt = listedPrompt({ changed: ['x"\ny\u2028z é.mjs'], deleted: [] });
+  expect(prompt).toContain('- "x\\"\\ny\\u2028z é.mjs"\n');
+});
+
+// Usefulness: requirement #2722 fallbacks: the list is gated to a resumed turn and to a known list.
+test("a first turn and a turn with no list keep the present text", () => {
+  const list = { changed: ["a.mjs"], deleted: [] };
+  expect(listedPrompt(null)).toBe(reviewerPrompt({ prompt: "check", resumed: true }));
+  expect(listedPrompt(null, { testRun: PASSING_RUN })).toContain(RESUMED_RULE);
+  expect(reviewerPrompt({ prompt: "check", changedFiles: list })).toBe(
+    reviewerPrompt({ prompt: "check" }),
+  );
+});
+
+// Usefulness: requirement #2722 tests rule: only a passing run of the current state replaces a run.
+test("only a passing test run of the current state replaces a second run", () => {
+  const list = { changed: [], deleted: [] };
+  const replaced =
+    "The test command below passed on this exact state, so those tests need no second run.";
+  const present = "Run the covering tests again, or name them as not run in Checks.";
+  expect(listedPrompt(list, { testRun: PASSING_RUN })).toContain(
+    `${replaced} Run each other covering test, or name it as not run in Checks.`,
+  );
+  const others = {
+    absent: null,
+    failed: { ...PASSING_RUN, status: "fail" },
+    timedOut: { ...PASSING_RUN, status: "timed-out" },
+    changedTree: { ...PASSING_RUN, workTreeChanged: true, changedPaths: ["a"], changedCount: 1 },
+    unknownTree: { ...PASSING_RUN, workTreeChanged: null, changedCount: null },
+    lateChange: { ...PASSING_RUN, lateChangedPaths: ["a"] },
+    uncompared: { ...PASSING_RUN, lateChangedPaths: null },
+  };
+  for (const [name, testRun] of Object.entries(others)) {
+    const prompt = listedPrompt(list, { testRun });
+    expect(prompt, name).toContain(present);
+    expect(prompt, name).not.toContain(replaced);
+  }
+});
+
+// Usefulness: requirement #2722 rule conflict: no sentence that drops a run joins a rule that orders a full suite or every check.
+test.each(["linux", "win32"])(
+  "a required-check source that is unreadable keeps the test run on %s",
+  (platform) => {
+    const replaced = "those tests need no second run";
+    const ordered = "Run a full test suite through the test slot wrapper, or read every check";
+    const list = { changed: [], deleted: [] };
+    const unresolved = { pr: 7, status: "unresolved", summary: "no status" };
+    for (const extra of [{ requiredCheckSourceUnreadable: true }, { prChecks: unresolved }]) {
+      for (const full of [false, true]) {
+        const prompt = listedPrompt(list, { testRun: PASSING_RUN, platform, full, ...extra });
+        expect(prompt).toContain(ordered);
+        expect(prompt).toContain("Run the covering tests again, or name them as not run");
+        expect(prompt).not.toContain(replaced);
+      }
+    }
+    expect(listedPrompt(list, { testRun: PASSING_RUN, platform })).toContain(replaced);
+  },
+);

@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import * as hostPath from "node:path";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 /**
  * The real path of `path`, or its resolved form when `realpath` fails, for example because the
@@ -32,3 +32,18 @@ export function samePath(left, right) {
 
 /** The `dev:ino` identity string of a `bigint` stat. */
 export const fileIdentity = (info) => `${info.dev}:${info.ino}`;
+
+/**
+ * The first value `probe` returns other than `undefined` along `start` and its ancestors, or
+ * `undefined` at the filesystem root. Each step visits one ancestor, so a caller that needs every
+ * ancestor gets one. A caller that stops at the first existing path returns there.
+ */
+export async function firstAncestorMatch(start, probe) {
+  for (let current = start; ;) {
+    const found = await probe(current);
+    if (found !== undefined) return found;
+    const parent = dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+}

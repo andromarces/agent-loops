@@ -310,6 +310,8 @@ The transcript records each validated orchestrator action, each child result, an
 
 A headless run also writes a transcript outside the work tree before and after each worker turn (ADR 0370). It writes again after a pull request declaration of that turn. A failed write only warns.
 
+The reviewer role can hold `reviewedMark`, which binds the reviewed record of its session to the last reviewer turn. That record sits outside the transcript and holds no file content ([ADR 0416](https://github.com/andromarces/agent-loops/blob/main/adr/0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md)).
+
 It records a top-level `runNonce`, a random UUID of the run (ADR 0027). The nonce binds the session record of [ADR 0027](https://github.com/andromarces/agent-loops/blob/main/adr/0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) to that run, because no transcript field before the first turn is unique to a run. The transcript records `mode` only when the run named one (issue #337), so a mode-free run writes the same file shape as before, except for that `runNonce`.
 
 `--mode <mode>` on the headless command names the three values that the `agent-loop role` init call takes, so a caller learns the loop policy from one flag on both paths. The flag is off by default, so a run without it behaves exactly as before, down to the byte-identical orchestrator prompt, and a repeated `--mode` takes the last value. The headless orchestrator prompt states the mode that the run started with. `--mode work-first` and `--mode review-first` accept `--pr`, `--require-accept`, and `--require-ci`.
