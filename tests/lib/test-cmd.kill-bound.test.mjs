@@ -329,9 +329,9 @@ test.each([
   30_000,
 );
 
-// Requirement: a test command waits for no force kill, so after a late step it settles at the step
-// end, after its own kill (ADR 0423). A later trigger counts only before that time. The times count
-// from the launch, and the step of 10.5 s starts at the first trigger.
+// Requirement: a test command waits for no force kill. After a late step it settles at the step
+// end, after its own kill (ADR 0423). A later trigger changes the result only before that time. The
+// times count from the launch, and the step of 10.5 s starts at the first trigger.
 test.each([
   ["a timeout, then a cancel after the step", 1, 12_000, false, "timed-out", true],
   ["a timeout, then a cancel just after the step", 1, 11_700, false, "timed-out", true],

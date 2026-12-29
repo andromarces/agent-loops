@@ -316,9 +316,9 @@ test("SIGINT cancel through cli.mjs exits 130 and records transcript", async () 
   }
 });
 
-// Requirement: a second SIGINT just after the late step of a surviving Windows test command ends the
-// evidence read, and the run records the canceled result with unknown changed paths (ADR 0423). Not
-// redundant: the other cases run no test command whose kill waits for a step.
+// Requirement: a second SIGINT just after the late step of a surviving Windows test command ends
+// the evidence read (ADR 0423). The run then records the canceled result with unknown changed
+// paths. Not redundant: the other cases run no test command whose kill waits for a step.
 test("a second SIGINT after a late step records the canceled test command", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const slotsRoot = await mkdtemp(join(tmpdir(), "cli-sigint-slots-"));
@@ -377,7 +377,7 @@ test("a second SIGINT after a late step records the canceled test command", asyn
       await sleep(200);
       stepEnded = true;
       step.resolve();
-      // A call with no added wait starts the evidence read at once.
+      // With no added wait, the evidence read starts at the step end.
       await Promise.race([evidence.promise, sleep(300)]);
       secondSent = true;
       process.emit("SIGINT");

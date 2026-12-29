@@ -232,7 +232,7 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
   return setupFailure({
     exitCode: Number.isInteger(result.exitCode) ? result.exitCode : null,
     timedOut: result.timedOut === true,
-    // `canceledAtStep` leaves out a cancel that arrives during a wait for the force kill (ADR 0423).
+    // `canceledAtStep` leaves out a cancel that arrives after the step end (ADR 0423).
     isCanceled: result.isCanceled === true || (result.canceledAtStep ?? signal?.aborted === true),
     stderr: result.stderr,
   });

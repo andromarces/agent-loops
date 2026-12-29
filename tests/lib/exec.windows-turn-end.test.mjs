@@ -428,8 +428,9 @@ const FLAGS = {
   timeout: { isCanceled: false, timedOut: true },
 };
 
-// Requirement: the force kill of a child that survives lands before the call settles, also after a
-// step that overran its deadline, or the whole give-up wait (ADR 0423).
+// Requirement: the force kill of a surviving child lands before the call settles, also after a step
+// past its deadline or the give-up wait (ADR 0423). The settled call leaves no timer and no exit
+// listener.
 test.each(
   ["turn", "bounded"].flatMap((shape) =>
     ["timeout", "cancel"].flatMap((kind) => [9000, 11_000].map((ms) => [shape, kind, ms])),
@@ -441,10 +442,12 @@ test.each(
   expect(call.events).toEqual(["step ended", "kill", "force kill", "settled"]);
   expect(await call.outcome).toMatchObject(FLAGS[kind]);
   expect(vi.getTimerCount()).toBe(0);
+  // The child had no exit listener before the call.
+  expect(call.node.listenerCount("exit")).toBe(0);
 });
 
-// Requirement: a step that never settles, rejects, or throws still leads to the present kill, the
-// force kill, and a settle at the bound of ADR 0423.
+// Requirement: a hung, rejected, or thrown step still gets the present kill, the force kill, and a
+// settle within the ADR 0423 bound.
 test.each(
   [
     ["turn", 15_000],
@@ -472,8 +475,8 @@ test.each(
   expect(vi.getTimerCount()).toBe(0);
 });
 
-// Requirement: a step within its deadline keeps the give-up time of a call with no step, also with a
-// later trigger (ADR 0423).
+// Requirement: a step within its deadline keeps the give-up time of a turn and a timed bounded
+// call, also with a later trigger (ADR 0423).
 test.each(
   ["turn", "bounded"].flatMap((shape) => [
     [shape, "cancel", "timeout"],
@@ -492,7 +495,8 @@ test.each(
   expect(vi.getTimerCount()).toBe(0);
 });
 
-// Triggers `first`, and `later` one second after it. Returns the time of `first`.
+// Triggers `first`, and `later` one second after it. Returns the time of `first`. The timeout of
+// `call` is 1 s.
 async function twoTriggers(call, first, later) {
   await call.trigger(first);
   const at = performance.now();
@@ -503,8 +507,8 @@ async function twoTriggers(call, first, later) {
 
 const BOTH = { isCanceled: true, timedOut: true };
 
-// Requirement: each trigger keeps its own give-up check of an exited child, so a reader that was
-// paused at the first check does not delay the cut to the next round (ADR 0423).
+// Requirement: each trigger keeps its own give-up check of an exited child (ADR 0423). So a reader
+// paused at the first check does not delay the cut to the next round.
 test.each([
   ["turn", "cancel", "timeout", BOTH],
   ["turn", "timeout", "cancel", FLAGS.timeout],
@@ -552,8 +556,8 @@ test.each(["turn", "bounded"])(
   },
 );
 
-// Requirement: a root that is live at the give-up and exits during the deferral ends the wait at its
-// exit, with the result of that give-up (ADR 0423).
+// Requirement: a root live at the give-up ends the deferral at its exit, with the result of that
+// give-up (ADR 0423).
 test.each(["turn", "bounded"])(
   "ends the deferred wait of a %s when its root exits",
   async (shape) => {
@@ -569,8 +573,8 @@ test.each(["turn", "bounded"])(
   },
 );
 
-// Requirement: the exit of the root ends the wait, also while a process holds a pipe that no give-up
-// ends, such as an extra file descriptor (ADR 0423).
+// Requirement: the root exit ends the wait, also while a process holds a pipe no give-up ends, such
+// as an extra descriptor (ADR 0423).
 test.each(["turn", "bounded"])(
   "ends the deferred wait of a %s when its root exits and another pipe stays open",
   async (shape) => {
@@ -610,12 +614,12 @@ test.each([
 test.each([
   ["turn", 13_500],
   ["bounded", 12_500],
-])("defers the give-up of a %s once, to %i ms, for two triggers", async (shape, giveUpMs) => {
+])("defers the settle of a %s once, to %i ms, for two triggers", async (shape, giveUpMs) => {
   const logged = warnings();
   const call = survivor(shape, stepOf(10_500), { timeout: 1 });
   const at = await twoTriggers(call, "cancel", "timeout");
   await vi.advanceTimersByTimeAsync(at + 11_200 - performance.now());
-  // The force kill of the child and one deferred give-up.
+  // The force kill of the child and one deferred settle timer.
   expect(vi.getTimerCount()).toBe(2);
   await vi.advanceTimersByTimeAsync(20_000);
   expect(call.settledAt - at).toBe(giveUpMs);
@@ -665,8 +669,8 @@ test.each(["turn", "bounded"])(
   },
 );
 
-// Requirement: the give-up of a late step leaves the force kill of the call its delay and one
-// second (ADR 0423).
+// Requirement: the settle leaves an armed force kill its delay and one second after the present kill
+// (ADR 0423). With `false` and a step that ends before the give-up, the call settles at the give-up.
 test.each([
   ["bounded without a timeout", undefined, 7000, 13_000],
   ["bounded without a timeout", true, 9000, 15_000],
@@ -675,7 +679,7 @@ test.each([
   ["turn", true, 9000, 15_000],
   ["turn", false, 9500, 10_000],
 ])(
-  "gives up a %s with force-kill delay %s and a step of %i ms at %i ms",
+  "settles a %s with force-kill delay %s and a step of %i ms at %i ms",
   async (shape, forceKillAfterDelay, stepMs, giveUpMs) => {
     const call = survivor(shape, stepOf(stepMs), { forceKillAfterDelay });
     const at = performance.now();
@@ -706,8 +710,8 @@ test.each(
   expect(state.options.forceKillAfterDelay).toBe(given);
 });
 
-// Requirement: a deferral moves only the settle time. A check of a later trigger reads a child that
-// exited during it, and names nothing (ADR 0423).
+// Requirement: an exit at 10.5 s leaves the result of the first trigger, before or after its
+// give-up (ADR 0423).
 test.each([
   ["turn", "cancel", "timeout", undefined],
   ["turn", "timeout", "cancel", 1],
@@ -724,7 +728,7 @@ test.each([
     await vi.advanceTimersByTimeAsync(20_000);
     const outcome = await call.outcome;
     expect(outcome).toMatchObject(FLAGS[first]);
-    // The first trigger gives up a live child only, so the other order reads the exit.
+    // Only a cancel first gives up before the exit, so a timeout first reads the exit code.
     expect(outcome.exitCode).toBe(exitCode);
   },
 );
@@ -752,7 +756,7 @@ test("keeps the result of a deferred bounded call whose execa call then rejects"
   expect(await call.outcome).toMatchObject({ ...FLAGS.cancel, exitCode: undefined });
 });
 
-// Requirement: a `killBound` call sends its own kill, so its give-up waits for no force kill. It
+// Requirement: a `killBound` call sends its own kill, so its settle waits for no force kill. It
 // settles at the give-up, or at the end of a later step, after that kill (ADR 0423).
 test.each(
   [
@@ -790,8 +794,9 @@ test.each(
   },
 );
 
-// Requirement: a child that ends while the step still runs leaves no timer after the call settles.
-test("arms no give-up timer after a bounded call settled during its step", async () => {
+// Requirement: a child that ends while the step still runs leaves no runtime timer after the call
+// settles.
+test("arms no settle timer after a bounded call settled during its step", async () => {
   const call = survivor("bounded", stepOf(11_000));
   await call.trigger("cancel");
   await vi.advanceTimersByTimeAsync(10_500);

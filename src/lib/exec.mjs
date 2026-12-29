@@ -95,19 +95,19 @@ function withPnpmDepsCheckWarn(env) {
 const STDIO_DRAIN_GRACE_MS = 3000;
 // Bound on the wait for a child to exit after the timeout or the cancel killed it. It exceeds the
 // force-kill delays of `exec` (5 s) and `execBounded` (1 s). A child that no kill ends, for example
-// one stuck in a kernel I/O request, never emits `exit`. A late turn end step can defer the end of
-// this wait (ADR 0423).
+// one stuck in a kernel I/O request, never emits `exit`. A late turn end step can defer the settle
+// of a call with an execa force kill (ADR 0423).
 export const KILL_GRACE_MS = 10_000;
 
 // The time that a child has to exit, after the force kill that follows a turn end step, before a
 // deferred settle (ADR 0423).
 const FORCE_KILL_MARGIN_MS = 1000;
 
-// The force-kill delay of a `windowsTurnEnd` child after its abort, which follows the turn end step.
+// The default force-kill delay of a `windowsTurnEnd` child after its abort.
 const WINDOWS_FORCE_KILL_MS = 2000;
 
-// The longest wait for a turn end step. A step has the deadline `TURN_END_DEADLINE_MS`, but a loaded
-// host can run past it. This wait therefore ends only a step that does not settle.
+// The longest wait for a turn end step. The deadline timer of the step, `TURN_END_DEADLINE_MS`, is
+// due first, so this wait ends only a step that does not settle.
 const STEP_BACKSTOP_MS = TURN_END_DEADLINE_MS + 5000;
 
 // Execa takes an absent value and `true` as its 5 s default. With `false`, it sends no force kill.
@@ -157,9 +157,10 @@ function drainGraceOf(value) {
  * of an exited child (ADR 0017).
  *
  * With a Windows turn end step and an execa force kill, a live child can settle after its give-up.
- * It settles at the child exit, or `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the present kill.
- * `forceKillMs` is `false` where no force kill follows. The result and its checks end at the
- * give-up. A later settle adds `canceledAtStep`, the signal state at the end of the step (ADR 0423).
+ * A later settle comes at the child exit, or `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the
+ * present kill. `forceKillMs` is `false` for a call that waits for no force kill. The result and
+ * its checks end at the give-up. A later settle adds `canceledAtStep`, the signal state at the end
+ * of the step (ADR 0423).
  */
 function settleWithin(
   subprocess,
@@ -208,14 +209,16 @@ function settleWithin(
   // The result of a give-up of a live child.
   let held;
   let settled = false;
+  const settle = () => stopWaiting(held);
   const forceKillLeft = () =>
     turnEnd.killedAt + forceKillMs + FORCE_KILL_MARGIN_MS - performance.now();
-  // Ends each check of this call.
+  // Removes each timer and listener that `settleWithin` arms.
   const disarm = () => {
     timers.forEach(clearTimeout);
     clearTimeout(drainTimer);
     for (const stream of pipes) stream.off("data", onRead);
     child.off?.("exit", onExit);
+    child.off?.("exit", settle);
     signal?.removeEventListener("abort", onAbort);
   };
   const giveUp = (reason) => {
@@ -234,8 +237,7 @@ function settleWithin(
       stdout: "",
       stderr: "",
     };
-    const settle = () => stopWaiting(held);
-    // Only the settle of a live child beside its turn end step waits, for the force kill (ADR 0423).
+    // The settle waits only for a force kill that follows a turn end step (ADR 0423).
     if (!turnEnd?.step || forceKillMs === false || forceKillLeft() <= 0) return settle();
     // The exit ends the wait, also while another process holds a pipe that stays open.
     child.once?.("exit", settle);
@@ -311,9 +313,9 @@ function settleWithin(
  * The Windows end of one child at its first trigger (ADR 0352, ADR 0367). `end` runs the turn end
  * step and then `kill`, or runs `kill` at once for an exited child or an aborted forced signal. A
  * call of `end` after the step started does nothing. An abort of `forceSignal` ends a running step.
- * `trigger` names the trigger that classifies the result of `exec`. `step` never rejects, and
- * `killedAt` is the `performance.now()` time of the kill that followed it, `Infinity` before that
- * kill (ADR 0423).
+ * `trigger` names the trigger that classifies the result of `exec`. A failed step does not reject
+ * `step`, and `killedAt` is the `performance.now()` time of the kill that followed it, `Infinity`
+ * before that kill (ADR 0423).
  */
 function windowsEnd(subprocess, { cwd, label, signal, forceSignal }) {
   const child = subprocess.nodeChildProcess ?? subprocess;
