@@ -1,7 +1,7 @@
 import { isJsonObject, parseJsonLines, tryParseJson } from "../lib/json.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { exec } from "../lib/exec.mjs";
-import { addContextLimit, withoutOuterLimit } from "./opencode-context-limit.mjs";
+import { addContextLimit, addRemovalDeny, withoutOuterLimit } from "./opencode-context-limit.mjs";
 import { logDebug, logInfo, logWarn } from "../lib/log.mjs";
 import {
   asSessionId,
@@ -220,7 +220,9 @@ const READONLY_CONFIG =
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
 //
 // Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
-// 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420).
+// 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420). Worktree removal is
+// not in the entry, because no permission rule denies it and keeps file edits. A private plugin
+// refuses the call on a worker `build` turn (ADR 0426).
 //
 // `opencode_api` is the action of `fetch` on `opencode:///api/`, so the deny covers its read and
 // write routes. An ordinary web `fetch` asserts `webfetch`, which this deny leaves alone (ADR 0421).
@@ -351,6 +353,11 @@ export async function runOpenCode(state, prompt, options = {}) {
         }
       }
     }
+  }
+  // A no-shell `build` turn also loads the worktree removal deny (ADR 0426). The `plan` agent of a
+  // read-only turn denies `edit`, which already removes the tool.
+  if (noShell && !readOnly) {
+    configText = await addRemovalDeny(configText, execOptions.env?.TMPDIR);
   }
   if (configText !== null) {
     execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };

@@ -201,7 +201,8 @@ test("opencode gives each limit its own plugin id", async () => {
 });
 
 // Usefulness: verifies worker, reviewer, orchestrator, denial, and excerpt turns keep the config of
-// the adapter and add only the plugin.
+// the adapter and add only the limit plugin, last. A no-shell worker turn also holds the removal
+// deny entry before it.
 test("opencode keeps the config of the adapter beside the plugin", async () => {
   for (const options of [
     { role: "orchestrator" },
@@ -214,7 +215,12 @@ test("opencode keeps the config of the adapter beside the plugin", async () => {
     const without = (await turn({}, { ...options, contextLimit: null })).config;
     const { config, dir } = await turn({ sessionId: "sess-oc" }, options);
 
-    expect(config).toEqual({ ...without, plugins: [dir] });
+    const deny =
+      options.noShell && !options.readOnly
+        ? [expect.stringContaining("agent-loop-opencode-limit-")]
+        : [];
+    expect(without?.plugins ?? []).toEqual(deny);
+    expect(config).toEqual({ ...without, plugins: [...deny, dir] });
   }
 });
 
@@ -320,15 +326,17 @@ test("opencode removes the plugin entry of an outer run from the inherited confi
 // Usefulness: verifies a nested turn reads no inline config when the outer run added the only one.
 // A read-only or policy turn keeps only its own config.
 test("opencode reads no inline config when an outer run added the only one", async () => {
-  await inheritOuter();
+  const outer = await inheritOuter();
   exports.length = 0;
 
   expect((await turn({}, { contextLimit: null })).text).toBeUndefined();
   expect(exports).toEqual([undefined]);
-  for (const options of [{ readOnly: true }, { noShell: true }]) {
-    const { config } = await turn({}, { ...options, contextLimit: null });
-    expect(config.plugins).toBeUndefined();
-  }
+  const readOnly = await turn({}, { readOnly: true, contextLimit: null });
+  expect(readOnly.config.plugins).toBeUndefined();
+  // A no-shell worker turn holds its own removal deny entry only.
+  const noShell = await turn({}, { noShell: true, contextLimit: null });
+  expect(noShell.config.plugins).toHaveLength(1);
+  expect(noShell.config.plugins).not.toContain(outer);
 });
 
 // Usefulness: verifies a plugin that cannot be written never stops the turn. A missing parent, a
