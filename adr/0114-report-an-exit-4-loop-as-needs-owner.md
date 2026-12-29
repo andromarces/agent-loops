@@ -60,6 +60,8 @@ A merged pull request that holds every local commit ends the loop `succeeded`. A
 
 A new attempt clears the applied answer, so a later exit 4 is a new stop with its own decision. A repeated recovery of the same unanswered state reuses its decision and writes no checkpoint.
 
+Note, 2026-12-29 (issue #2796): three statements of this ADR are incomplete. The `abandon` release is a request, and `releaseOwnClaim` in `src/batch/store.mjs` can keep the claim, as the [note in ADR 0106](0106-foreground-batch-scheduling.md) states. An applied `resume` answer reaches `runOne` in `src/batch/supervisor.mjs`. Under `batch start`, that launch path can read eligibility. Under `batch resume`, the loop takes the recovery path, which reads none. Decision 1 and the consequences leave any existing claim in place, and the status does not prove ownership.
+
 ### 5. The batch exit code and notification stay unchanged
 
 A `needs-owner` loop keeps the batch exit code at 1 through `exitCodeOf`. The batch status is `waiting`, so it sends no completion notification while the decision is pending. The existing waiting poll reapplies an answer.

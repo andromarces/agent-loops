@@ -1,6 +1,7 @@
-// Eligibility refresh before each launch (ADR 0106 decision 6). The runtime selects no issue.
-// These checks only skip one, and each skip names its evidence. A batch-wide read that fails
-// throws, and the caller decides whether the queue pauses (ADR 0106, ADR 0200, ADR 0418).
+// Eligibility refresh of the launch path (ADR 0106 decision 6). A `batch resume` recovery reads
+// none. The runtime selects no issue. These checks only skip one, and each skip names its
+// evidence. A batch-wide read that fails throws, and the caller decides whether the queue pauses
+// (ADR 0106, ADR 0200, ADR 0418).
 import { isJsonObject } from "../lib/json.mjs";
 import { readGhJson } from "./gh-read.mjs";
 

@@ -202,6 +202,10 @@ The read has another result, for example, in these cases:
 - The issue read fails, or the issue is closed.
 - The `blockedBy` reply is unreadable.
 
+The launch statements in Supersedes, in Context, in this decision, in decision 7, and in acceptance check 5 are incomplete too. After the blockers close, `applyWaitRead` in `src/batch/wait-polling.mjs` can only queue the loop. It does so only while the issue is open and the loop still waits. A fresh launch then needs a free slot, a passed [eligibility check](../docs/reference/batch.md#selection-and-eligibility), and the later checks.
+
+Each claim release in decisions 1, 2, and 4 is a request. `releaseOwnClaim` in `src/batch/store.mjs` can keep the claim, as the [note in ADR 0106](0106-foreground-batch-scheduling.md) states. A pending decision also does not prove the kept claim of decision 1, as that note states.
+
 ### 6. Desktop notifications on macOS and Windows announce three events
 
 A notification is sent for a new pending decision, a required owner merge, and batch completion.

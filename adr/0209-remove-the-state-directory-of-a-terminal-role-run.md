@@ -214,7 +214,7 @@ and the role reference name the command, its envelope, its keep rule, and the re
 12. The sweep ignores a same-key name outside the exact tombstone format, and two overlapping
     retries report one tombstone once.
 
-Note, 2026-12-29 (issue #2783): acceptance check 4 is incomplete. A `--cwd` with no state directory still sweeps the leftovers of its key, as decision 5 states. A successful sweep that deleted a tombstone exits 0 with `removed: true`. A failed sweep exits 1.
+Note, 2026-12-29 (issue #2783): acceptance check 4 is incomplete. A `--cwd` with no state directory still sweeps the leftovers of its key, as decision 5 states. A successful sweep that deleted a tombstone exits 0 with `removed: true`. A failed sweep exits 1. Decisions 1 and 2, acceptance check 10, and the consequence on another path spelling are incomplete in the same way.
 
 ## Consequences
 

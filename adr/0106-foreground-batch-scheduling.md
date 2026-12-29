@@ -323,6 +323,8 @@ issue that the refresh skips. A remote race with a host that ignores the claims 
 possible, and the loop's worker meets any pull request that appeared; the batch does not
 guess what happened.
 
+Note, 2026-12-29 (issue #2796): the eligibility statements of this decision apply to the launch path only. A `batch resume` recovery, for example of an applied `resume` answer, skips `launchEligibility` in `src/batch/launch.mjs`. It can therefore start a child with no eligibility read.
+
 The skip report is part of the summary and the checkpoint. It is never a silent drop.
 
 ### 7. Atomic local claims, with no GitHub label
@@ -340,6 +342,10 @@ after cleanup and on `failed`. It is kept while the loop is `interrupted` or `ne
 because work may still need to continue. Every release and every stale removal runs under
 the existing lock and liveness rules of
 [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md).
+
+Note, 2026-12-29 (issue #2796): this note qualifies the claim statements of decisions 7, 9, 11, 12, and 13 and of acceptance checks 5 and 9. A checkpoint status does not prove that a claim exists or who owns it, also for a loop with a pending decision. The claim file decides both facts. An `interrupted` or `needs-owner` transition leaves any existing claim in place. A resumed waiting loop can already hold a claim when its issue closes and the poll skips it ([ADR 0410](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md)).
+
+The terminal release check covers failed and skipped checkpoints after admission. For a successful loop, that check requires recorded cleanup. `releaseOwnClaim` in `src/batch/store.mjs` keeps an unparseable claim, a claim of another batch, a claim of another live process, and a changed claim. Successful cleanup can separately request exact-text removal of a claim it read. So a claim can stay after its loop is terminal.
 
 A claim whose pid and start stamp no longer name a live process is stale, but it is not
 taken over silently. `batch resume` of the owning batch re-checks the recorded owner and

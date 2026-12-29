@@ -161,7 +161,7 @@ function skippedLoop(paths, id, item, maxSteps, { reason, evidence }) {
 
 const terminal = (status) => TERMINAL.has(status);
 // Whether a resume still acts on this loop: a setup retry, a non-terminal status, or a
-// succeeded loop whose work-tree cleanup and claim release are pending.
+// succeeded loop with no recorded cleanup.
 const resumeActsOn = (loop) =>
   loop !== null &&
   (isSetupRetry(loop) ||
@@ -1539,9 +1539,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
-  // A hard kill can leave the agent CLI alive. The child then refuses the held session, the loop
-  // ends `failed`, and the claim is released. This check runs before the attempt (ADR 0370,
-  // ADR 0371).
+  // A hard kill can leave the agent CLI alive. A held session or failed check records
+  // `needs-owner` before spawn unless a stop or cancel takes precedence. The held-session outcome
+  // requests no claim release. This check runs before the attempt (ADR 0370, ADR 0371).
   const heldSessionStop = async (roles) => {
     if (roles === undefined || roles === null) {
       return {
@@ -2539,9 +2539,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const recordedUndeclared = (prUndeclared, loop) =>
     prUndeclared === undefined ? (loop.prUndeclared ?? null) : prUndeclared;
 
-  // Writes the success checkpoint, removes the loop's work tree, and releases its claim. Returns
-  // the cleanup result so the caller can report it. `mergedPr` is the pull request that a
-  // reconciliation read as merged.
+  // Writes the success checkpoint and runs the work-tree cleanup, which can remove the claim. It
+  // then requests the release through `releaseOwnClaim`, unless the end of a launch owes that
+  // request. With `preserveStopped`, a stored stop skips the checkpoint write, cleanup, and release
+  // request. Returns the cleanup result so the caller can report it. `mergedPr` is the pull request
+  // that a reconciliation read as merged.
   const finishSuccess = async (
     issue,
     loop,
@@ -2627,7 +2629,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return cleanup;
   };
 
-  // Writes the failed checkpoint and releases the claim. `pr` is left as stored unless `pr` names it.
+  // Writes the failed checkpoint. It then requests the claim release through `releaseOwnClaim`,
+  // unless the end of a launch owes that request. With `preserveStopped`, a stored stop skips the
+  // checkpoint write and release request. `pr` is left as stored unless `pr` names it.
   const finishFailure = async (
     issue,
     loop,
