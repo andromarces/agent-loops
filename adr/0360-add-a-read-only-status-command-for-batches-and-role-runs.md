@@ -36,6 +36,33 @@ Windows 11 10.0.26320, in-box console host, Node v27.0.0-alpha.0.5.0, `cmd.exe` 
 
 macOS 27.4 (build `26D5036l`), Node `v27.0.0-alpha.0.5.0`, Terminal 2.15, product commit `3cffeff6974ff241a7c04d751a40bd4ec9f01943`. The check stopped before the view opened, because the session could not send keys. `AXIsProcessTrusted()` and `CGPreflightPostEventAccess()` both returned false. Terminal was not running, so the prompt-free Automation query returned -600. The check opened no window, sent no key, and changed no setting. Exit codes 0 and 130, and the restore of echo, cursor, and earlier screen, were not observed.
 
+## Live check on macOS (2026-12-29)
+
+A GitHub Actions `macos-latest` runner gave this result, not a personal Mac. It had macOS 26.7.3 (build `25G342`, arm64), Node `v26.15.1`, Terminal 2.15, and product commit `04ae4aea270b94232a0e93efa326ce5b51239ddb`. System Events sent the keys and resized the window, and no person typed. The probe read the Terminal accessibility text, took screenshots, and ran `stty` on the window tty. Runs [52431612644](https://github.com/andromarces/agent-loops/actions/runs/52431612644) and [52432309016](https://github.com/andromarces/agent-loops/actions/runs/52432309016) each had a `q` job and a Ctrl+C job. All four jobs concluded success.
+
+The writers of `tests/status/fixtures.mjs` made one batch with a `needs-owner` loop and one role run. No agent turn was needed, so no agent CLI ran. The shell was an interactive `bash`.
+
+- **Screens.** The list, the batch, the loop, and the role run each opened. Esc went back from the loop to the batch, then to the list.
+- **`r`.** The role state changed on disk. The role screen kept the old task text for 5 seconds with no key, and `r` showed the new text.
+- **Resize.** The tty went from 138x41 to 80x25. The view redrew the held snapshot at the new width with no key.
+- **Exit codes.** `q` gave 0 and Ctrl+C gave 130.
+- **Echo.** The `stty -g` value after the exit equaled the value before the view. Characters typed into a `read` command showed before Enter, and the command ran.
+- **Cursor.** Screenshots showed a block cursor before the view, none in the list and resized role screens, and one after the exit.
+- **Earlier screen.** After each exit, the Terminal text held the earlier marker line and no view text. With no resize, the earlier lines stayed in the visible rows (run 52432309016).
+- **Earlier screen after the resize.** The earlier lines were in the scrollback, above the visible rows. Terminal did the same with a plain alternate screen and the same resize, without `agent-loop`.
+
+Controls:
+
+- `\033[?25l` left no cursor block in the screenshot, and `\033[?25h` brought one back.
+- With `stty -echo`, the `stty -g` value differed and typed characters did not show before Enter.
+- A clear of the screen and the scrollback removed the marker line from the Terminal text.
+
+Limits:
+
+- Terminal 2.15 gave no reply to a DECRQM query of mode 25, so the cursor result comes only from screenshots.
+- The `stty` result covers the view and the exit of the Node process together.
+- A resize by hand, other shells, other macOS versions, and iTerm2 were not checked.
+
 ## Consequences
 
 - A screen can be old. The owner presses `r`.
