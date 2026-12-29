@@ -230,7 +230,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0291 — [Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) — partially-superseded by 0305
 - 0293 — [Name the unknown key of a refused report record](0293-name-the-unknown-key-of-a-refused-report-record.md) — accepted
 - 0294 — [Let a batch skip an ADR number that an open issue reserves](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md) — accepted
-- 0297 — [Reclaim a dead batch claim whose owner store is gone](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) — accepted
+- 0297 — [Reclaim a dead batch claim whose owner store is gone](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) — partially-superseded by 0417
 - 0299 — [Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md) — partially-superseded by 0370, 0371, 0380
 - 0301 — [Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md) — accepted
 - 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — partially-superseded by 0315

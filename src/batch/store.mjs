@@ -195,9 +195,9 @@ async function updateRecord(file, lockFile, { createParent = true, ...record }, 
  * Returns true when a write happened. The read-modify-write runs under the one batch lock, so two
  * batch commands cannot interleave a checkpoint change. `beforeWrite` runs under the same lock,
  * only when `updater` returns a record. It gets a function that updates the batch manifest, so the
- * manifest write comes first and a refused checkpoint write changes no manifest. A call of
- * `updateManifest` or `updateLoop` inside `beforeWrite` never ends, because it waits for the lock
- * that its caller holds.
+ * manifest write comes first and a refused checkpoint write changes no manifest. That function takes
+ * the `superseded` and `written` options of `updateManifest`. A call of `updateManifest` or
+ * `updateLoop` inside `beforeWrite` never ends, because it waits for the lock that its caller holds.
  */
 export async function updateLoop(
   runsRoot,
@@ -214,10 +214,10 @@ export async function updateLoop(
     async (current) => {
       const recorded = await updater(current);
       if (recorded === undefined || recorded === null) return recorded;
-      await beforeWrite?.((manifestUpdater) =>
+      await beforeWrite?.((manifestUpdater, options) =>
         rewriteRecord(
           paths.manifest(id),
-          { missing: `No batch manifest for ${id}.` },
+          { ...options, missing: `No batch manifest for ${id}.` },
           manifestUpdater,
         ),
       );
