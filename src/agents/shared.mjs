@@ -3,7 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { execFailureCause } from "../lib/exec.mjs";
 import { oneLine } from "../lib/error-message.mjs";
-import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
+import { redactEnvSecrets, redactTokenUrls, tokenUrlValues } from "../lib/redact.mjs";
 import { hasExactReportRecordAttempt, hasReportRecordAttempt } from "../lib/report-record.mjs";
 
 // A model id has no whitespace or control character, so a sentence or a blank is not one.
@@ -378,27 +378,200 @@ function escapeRegExp(text) {
 
 const PATH_START =
   "(?:file:(?=\\S)|~[\\\\/]|[A-Za-z]:[\\\\/]|\\\\\\\\|(?<!\\b(?:https?|wss?):)\\/+(?=[^\\s/]))";
+// A root that holds white space or a quote.
+const SPACED_ROOT = /[\s"'`]/;
 const QUOTED_PATH = new RegExp("([\"'`])" + PATH_START + "(?:(?!\\1).)*\\1", "gi");
 const BARE_PATH = new RegExp("(?<![\\w/\\\\.~-])" + PATH_START + "[^\\s\"'`]*", "gi");
+// The forms in order: an OSC sequence, such as a hyperlink, and a CSI sequence, such as a color.
+// Then a charset or one-character escape, and a control character that is not white space.
+// The Node.js strip function keeps an OSC link target that holds a space on Node.js 24.
+const TERMINAL_SEQUENCE =
+  // oxlint-disable-next-line no-control-regex -- Matches terminal escape sequences and control characters.
+  /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d\n]*(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b(?:[()*+#%][0-~]|[0-?])|[^\P{Cc}\t\n\v\f\r]/gu;
+// A token value rest that follows its marker. A redaction before this cleanup can stop at an escaped
+// sequence and leave that rest.
+const TOKEN_REST = /(?<=token=\[redacted:token\])[^&#\s"'\\,;()[\]{}<>`]+/g;
+// The text that a boundary must stay in front of: a path or the host of a download token.
+const AFTER_BOUNDARY = new RegExp(`${PATH_START}|raw\\.githubusercontent\\.com`, "iy");
+// The text of each mark, in the order that decides between marks with one start: token value, path,
+// token rest.
+const MARKS = ["[redacted:token]", "[path]", ""];
+const [TOKEN_MARK, PATH_MARK, REST_MARK] = MARKS.keys();
 
-// known-limit: the tail after a space in an unquoted path outside the known roots stays, because the message has no delimiter there.
 /**
- * Redacts secret-named environment values in terminal text, then replaces local paths with `[path]`.
- * @param {string} text terminal error text
- * @param {string[]} roots local roots that can hold a space
+ * Removes terminal sequences and control characters. `removed` lists each removal as
+ * `[start, end, 0]`. `spaces` lists each offset of `bare` that needs a boundary space. There, a
+ * removed text is the only boundary in front of a path, a token host, or an offset of `starts`.
+ * @param {string} text
+ * @param {Set<number>} starts path mark starts in `text`
  */
-export function cleanTerminalText(text, roots) {
-  let out = redactEnvSecrets(text);
-  out = out.replace(QUOTED_PATH, "$1[path]$1");
-  const spaced = roots.filter((root) => /[\s"'`]/.test(root)).sort((a, b) => b.length - a.length);
-  for (const root of spaced) {
-    const body = root
-      .split(/[\\/]+/)
-      .map(escapeRegExp)
-      .join("[\\\\/]{1,2}");
-    out = out.replace(new RegExp(body + "(?![\\w-])[^\\s\"'`]*", "gi"), () => "[path]");
+function stripTerminalSequences(text, starts) {
+  const removed = [];
+  const spaces = [];
+  let gone = 0;
+  const bare = text.replace(TERMINAL_SEQUENCE, (sequence, offset) => {
+    const end = offset + sequence.length;
+    AFTER_BOUNDARY.lastIndex = end;
+    if (!/[\w/\\.~-]$/.test(sequence) && (starts.has(end) || AFTER_BOUNDARY.test(text))) {
+      spaces.push(offset - gone);
+    }
+    removed.push([offset, end, 0]);
+    gone += sequence.length;
+    return "";
+  });
+  return { bare, removed, spaces };
+}
+
+/**
+ * Returns a function that moves an offset across `edits`, the sorted disjoint `[start, end, length]`
+ * replacements of one text. An offset inside a replacement moves to its start. A start moves past an
+ * insertion at its offset, and an end does not.
+ */
+function offsetMover(edits) {
+  let delta = 0;
+  const deltas = edits.map(([from, to, length]) => {
+    const before = delta;
+    delta += length - (to - from);
+    return before;
+  });
+  return (at, isEnd) => {
+    let low = 0;
+    let high = edits.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      const [from, to] = edits[mid];
+      if (from < at || (!isEnd && from === at && to === at)) low = mid + 1;
+      else high = mid;
+    }
+    if (low === 0) return at;
+    const [from, to, length] = edits[low - 1];
+    const before = deltas[low - 1];
+    return at >= to ? at + before + length - (to - from) : from + before;
+  };
+}
+
+/** Moves `[start, end, mark]` ranges across `edits` and drops each range that becomes empty. */
+function moveRanges(ranges, edits) {
+  const move = offsetMover(edits);
+  return ranges
+    .map(([start, end, mark]) => [move(start, false), move(end, true), mark])
+    .filter(([start, end]) => start < end);
+}
+
+/**
+ * Fills each range of `text` with `]`, so a path behind a range starts at a boundary, as behind a
+ * marker. Offsets do not change.
+ */
+function fillRanges(text, ranges) {
+  let out = "";
+  let at = 0;
+  for (const [start, end] of ranges.toSorted((a, b) => a[0] - b[0])) {
+    if (end <= at) continue;
+    const from = Math.max(start, at);
+    out += text.slice(at, from) + "]".repeat(end - from);
+    at = end;
   }
-  return out.replace(BARE_PATH, "[path]");
+  return out + text.slice(at);
+}
+
+/** Replaces each `[start, end, mark]` range with its mark text. Overlapping ranges get one mark. */
+function writeMarks(text, ranges) {
+  let out = "";
+  let at = 0;
+  for (const [start, end, mark] of ranges.sort((a, b) => a[0] - b[0] || a[2] - b[2])) {
+    if (start >= at) out += text.slice(at, start) + MARKS[mark];
+    at = Math.max(at, end);
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * Matches one root anywhere, with either separator and any letter case, up to the next space or
+ * quote. A drive also matches its Git Bash form, such as `/c` for `C:`.
+ */
+function rootPattern(root) {
+  const parts = root.split(/[\\/]+/).map(escapeRegExp);
+  const drive = /^([A-Za-z]):$/.exec(parts[0]);
+  if (drive) parts[0] = `(?:${parts[0]}|[\\\\/]${drive[1]})`;
+  return new RegExp(parts.join("[\\\\/]{1,2}") + "(?![\\w-])[^\\s\"'`]*", "gi");
+}
+
+/** The path marks of the roots and the path patterns. A quoted path keeps its quotes. */
+function pathRanges(text, roots) {
+  const ranges = [];
+  let unquoted = text;
+  for (const root of roots) {
+    const pattern = rootPattern(root);
+    for (let match; (match = pattern.exec(text)); pattern.lastIndex = match.index + 1) {
+      ranges.push([match.index, match.index + match[0].length]);
+    }
+    unquoted = unquoted.replace(rootPattern(root), (found) => found.replace(/["'`]/g, "_"));
+  }
+  // The second text lets a quoted path run past a quote inside a root.
+  for (const source of new Set([text, unquoted])) {
+    for (const match of source.matchAll(QUOTED_PATH)) {
+      ranges.push([match.index + 1, match.index + match[0].length - 1]);
+    }
+    for (const match of source.matchAll(BARE_PATH)) {
+      ranges.push([match.index, match.index + match[0].length]);
+    }
+  }
+  return ranges.map(([start, end]) => [start, end, PATH_MARK]);
+}
+
+// known-limit: relative words after the first space of an unquoted path stay, even under a known root, because nothing marks the path end.
+// known-limit: a path that only a terminal sequence separates from a word can stay.
+/**
+ * Redacts secrets, removes terminal sequences and control characters, redacts secrets again, and
+ * masks paths and download tokens. A mark covers a match of the raw text, of the text without the
+ * sequences, or of that text with its boundary spaces.
+ * @param {string} text terminal error text
+ * @param {string[]} roots local roots. A root with a space or a quote is also masked as literal text.
+ * @param {{ tokens?: boolean }} [options] `tokens` also redacts download tokens
+ */
+export function cleanTerminalText(text, roots, { tokens = false } = {}) {
+  const spaced = roots
+    .map((root) => root.replace(/[\\/]+$/, ""))
+    .filter((root) => SPACED_ROOT.test(root));
+  const base = redactEnvSecrets(text);
+  // Text with no sequence needs one pass.
+  if (base.search(TERMINAL_SEQUENCE) < 0) {
+    const plain = tokens ? redactEnvSecrets(redactTokenUrls(base)) : base;
+    return writeMarks(plain, pathRanges(plain, spaced));
+  }
+  const marks = (view) => {
+    const values = tokens
+      ? Array.from(tokenUrlValues(view), (value) => [...value, TOKEN_MARK])
+      : [];
+    const rests = Array.from(view.matchAll(TOKEN_REST), (rest) => [
+      rest.index,
+      rest.index + rest[0].length,
+      REST_MARK,
+    ]);
+    return [...values, ...rests, ...pathRanges(fillRanges(view, values), spaced)];
+  };
+  const raw = marks(base);
+  const starts = new Set(raw.filter((mark) => mark[2] === PATH_MARK).map(([start]) => start));
+  const stripped = stripTerminalSequences(base, starts);
+  // Marks of the text before the second redaction. They follow each of its replacements.
+  let moved = [...moveRanges(raw, stripped.removed), ...marks(stripped.bare)];
+  let spaces = stripped.spaces;
+  // A second redaction finds a value that a sequence split.
+  const bare = redactEnvSecrets(stripped.bare, process.env, {
+    onReplace: (replaced) => {
+      moved = moveRanges(moved, replaced);
+      const move = offsetMover(replaced);
+      spaces = spaces.map((at) => move(at, false));
+    },
+  });
+  const cuts = [0, ...spaces, bare.length];
+  const plain = cuts
+    .slice(1)
+    .map((end, index) => bare.slice(cuts[index], end))
+    .join(" ");
+  const inserted = spaces.map((at) => [at, at, 1]);
+  // A mark can complete a secret value.
+  return redactEnvSecrets(writeMarks(plain, [...moveRanges(moved, inserted), ...marks(plain)]));
 }
 
 /** Redacts secret-named environment values, then download tokens, in order. */
@@ -407,30 +580,32 @@ export function redactDetailText(text) {
 }
 
 /**
- * Redacts decoded structured field text again with secrets and download tokens, then replaces
- * paths and cuts.
+ * Cleans decoded structured field text, redacts it again with secrets and download tokens, replaces
+ * paths, and cuts.
  * @param {string} text decoded structured field text
  * @param {string[]} roots local roots that can hold a space
  */
 export function structuredDetail(text, roots) {
-  return boundedDetail(cleanTerminalText(redactDetailText(text), roots), DETAIL_LIMIT);
+  return boundedDetail(cleanTerminalText(text, roots, { tokens: true }), DETAIL_LIMIT);
 }
 
 const DETAIL_GAP = " ... ";
 
 /**
- * Builds the stderr detail after secret and download-token redaction, then path replacement.
- * Cleans the complete raw stderr first, drops matching lines, and flattens to one line.
+ * Builds the stderr detail. Redacts secrets in the complete raw stderr, drops matching lines, then
+ * runs the terminal cleanup with download-token redaction and flattens to one line.
  * Long text keeps its start and end with a space, three dots, and a space within `DETAIL_LIMIT` characters.
  * @param {unknown} stderr raw stderr text
  * @param {string[]} roots local roots that can hold a space
- * @param {(line: string) => boolean} [dropLine] true for a line to drop
+ * @param {(line: string) => boolean} [dropLine] true for a line to drop, judged before the cleanup
  */
 export function stderrDetail(stderr, roots, dropLine = () => false) {
   const raw = typeof stderr === "string" ? stderr : "";
-  const cleaned = cleanTerminalText(redactDetailText(raw), roots);
-  const lines = cleaned.split(/\r?\n/).filter((line) => !dropLine(line));
-  const flat = oneLine(lines.join("\n"));
+  // A line is judged before the terminal cleanup, so a removed sequence cannot make it droppable.
+  const kept = redactEnvSecrets(raw)
+    .split("\n")
+    .filter((line) => !dropLine(line));
+  const flat = oneLine(cleanTerminalText(kept.join("\n"), roots, { tokens: true }));
   if (flat.length <= DETAIL_LIMIT) {
     return flat;
   }
