@@ -42,12 +42,22 @@ Three first attempts do not count. The first session control made no tool call, 
 
 The first session probe used the changed text and made no tool call. A second run with the same text gave the counted session probe.
 
-The automation script route did not run again. ADR 0259 records that its creation failed with `Permission denied: shell`. No live case ran `automation_update` or `automation_resume`.
+The automation script route did not run again. ADR 0259 records that its creation failed with `Permission denied: shell`. That probe ran no `automation_update` or `automation_resume` case.
+
+### Update and resume (2026-12-29)
+
+The check ran the adapter of commit 04ae4aea on macOS 27.4 arm64 with OpenCode v0.0.0-dev-1625 and `opencode/deepseek-v4.1-flash-free`. It used Node v27.0.0-alpha.0.5.0 and an isolated OpenCode home with `full_codemode`, an allow-all permission, and no GitHub token variables. Under the new entry, `tools.automation.update` and `tools.automation.resume` returned `Unknown tool`, and the paused automation did not change. On another turn under that entry, `fetch` on `opencode:///api/experimental/automation/` renamed and resumed the paused automation, with HTTP 200. A control without the automation denies updated and resumed a second automation with the same direct calls. The entry does not deny the `opencode_api` action of the `fetch` route ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
+
+### Other commands (2026-12-29)
+
+The same setup ran no-shell turns and control turns in disposable repositories with a project start command. `tools.opencode.worktree_create` worked on the no-shell turn: it created a worktree, and the start command wrote its marker file ([#2790](https://github.com/andromarces/agent-loops/issues/2790)). `machine.copy`, `machine.move`, and `machine.forward` changed no file and opened no listener, because no machine was paired. Copy and move returned a machine requirement error or `No machine named`, and forward returned `No machine named` for unpaired names. Their deny is therefore not proven, and the entry names no `machine` action. The control turns returned the same errors and created a worktree, and no control used a paired machine.
 
 ## Consequences
 
-- A read-only OpenCode no-shell turn cannot create or prompt another session.
-- It cannot create, update, or resume an automation.
+- The session tools of a read-only OpenCode no-shell turn cannot create or prompt another session.
+- Its automation tools cannot create, update, or resume an automation.
+- `fetch` on `opencode:///api/` can still update and resume an automation ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
+- `opencode.worktree_create` still creates a worktree and runs the project start command ([#2790](https://github.com/andromarces/agent-loops/issues/2790)).
 - Automation read, pause, and delete stay available.
 - The managed per-agent allow limit of ADR 0245 applies to these denies on `plan`.
 - An automation that existed before the turn can still fire.
@@ -55,12 +65,14 @@ The automation script route did not run again. ADR 0259 records that its creatio
 ## Alternatives
 
 1. **Keep the entry and rely on the fixed probe prompt.** Rejected: prompt text cannot enforce the policy.
-2. **Deny only the create and prompt actions of the two covered routes.** The covered routes are session delegation and the automation prompt. In the new-entry probes, `automation.create` was the only denied action that a session called. Rejected: `automation_update` and `automation_resume` can arm an existing automation.
+2. **Deny only the create and prompt actions of the two covered routes.** The covered routes are session delegation and the automation prompt. In the new-entry probes of 2026-12-28, `automation.create` was the only denied action that a session called. Rejected: `automation_update` and `automation_resume` can arm an existing automation.
 
 ## Links
 
 - [Issue #2760: Deny the session and automation routes on read-only OpenCode no-shell turns](https://github.com/andromarces/agent-loops/issues/2760)
 - [PR #2767](https://github.com/andromarces/agent-loops/pull/2767)
+- [Issue #2789: OpenCode no-shell turns reach denied actions through fetch on opencode:///api](https://github.com/andromarces/agent-loops/issues/2789)
+- [Issue #2790: OpenCode no-shell turns create worktrees and run the project start command](https://github.com/andromarces/agent-loops/issues/2790)
 - Implementation: `READONLY_NO_SHELL_CONFIG` in `src/agents/opencode.mjs`
 - Tests: `tests/agents/opencode.args.test.mjs`
 - [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)

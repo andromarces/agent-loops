@@ -166,6 +166,7 @@ The tool list of Copilot CLI 1.0.126-4 holds 26 built-in tools beside the MCP to
 - Browser restriction is out of scope. A browser tool of a connector or of the CLI is not denied by any mechanism here, and no probe covered it.
 - A CLI update can change what its deny switch covers. The probe record above names the version of each verified CLI, and a version that stops enforcing a deny is not detected at runtime.
 - An unreadable tool call cannot distinguish a denied tool from a missing one in the worker's own report. The policy denies the tool, and the worker states what it could not do.
+- On OpenCode, `opencode.worktree_create` still runs an operator-configured start command, so decision 2 is not yet met ([#2790](https://github.com/andromarces/agent-loops/issues/2790)).
 
 ## Alternatives
 

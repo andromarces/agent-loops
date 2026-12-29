@@ -74,6 +74,7 @@ So the read-only no-shell entry does not keep the shell out of reach on two of t
 
 - A `--worker-no-shell` OpenCode worker cannot create, update, or resume an automation.
 - It cannot create or prompt another session.
+- The two limits above cover OpenCode tools only, because no entry denies `opencode_api` for the `fetch` route ([#2789](https://github.com/andromarces/agent-loops/issues/2789)).
 - File read and edit tools, connector tools, and automation read, pause, and delete stay available.
 - The background service can still fire an automation created before the run.
 - The managed per-agent allow limit of ADR 0245 still applies to the new denies.
