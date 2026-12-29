@@ -352,12 +352,14 @@ Role operations:
                                 Claude session holder, or a failed process-table read.
                                 The envelope is {status, removed, lifecycle?, reason?,
                                 tombstones?}; a kept directory exits 1, and a --cwd with
-                                no state directory exits 0 and removes nothing. The
-                                command never creates the state directory. A failed
-                                delete names the leftover and a retry removes it. The
-                                delete follows no link or junction. The command also removes
-                                the run's session entry and the empty session directory under a
-                                per-session entry lock; a failed cleanup leaves the retry tombstone.
+                                no state directory touches only leftovers. The command
+                                never creates the state directory. A failed delete names
+                                the leftover and a retry can remove it. The delete
+                                follows no link or junction. The command also tries to
+                                remove the session entries of this run under the parent
+                                sessions that its state files name, then each emptied
+                                directory. A per-session entry lock covers both. A failed
+                                cleanup leaves the retry tombstone.
 
 Role flags:
 
