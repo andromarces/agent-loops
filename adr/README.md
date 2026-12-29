@@ -27,7 +27,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0023 — [Restore the headless gate state on a continued run](0023-restore-the-headless-gate-state-on-a-continued-run.md) — superseded by 0026
 - 0024 — [Supply the required-check status to the reviewer for every run that names a PR](0024-supply-the-required-check-status-for-a-named-pr.md) — accepted
 - 0025 — [Lock the install manifest beside the install home](0025-lock-the-install-manifest-beside-the-home.md) — accepted
-- 0026 — [Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md) — partially-superseded by 0219, 0274, 0276, 0384, 0419
+- 0026 — [Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md) — partially-superseded by 0219, 0274, 0276, 0384, 0419, 0425
 - 0027 — [Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) — partially-superseded by 0030, 0255, 0256, 0355, 0383
 - 0028 — [End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md) — partially-superseded by 0339
 - 0029 — [Refuse --continue-from while a live process holds a Claude session](0029-refuse-continue-from-while-a-live-process-holds-a-claude-session.md) — superseded by 0031
@@ -312,6 +312,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0418 — [Record no eligibility outcome for a read that an interrupt cancels](0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md) — accepted
 - 0419 — [Record unresolved when several modelUsage models omit the init model](0419-record-unresolved-when-modelusage-omits-the-init-model.md) — accepted
 - 0420 — [Deny worktree creation on OpenCode no-shell turns](0420-deny-worktree-creation-on-opencode-no-shell-turns.md) — accepted
-- 0421 — [Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md) — accepted
+- 0421 — [Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md) — partially-superseded by 0425
 - 0422 — [Report the trial merge command that did not pass](0422-report-the-trial-merge-command-that-did-not-pass.md) — accepted
 - 0423 — [Extend the Windows give-up wait for the force kill after a late turn end step](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) — accepted
+- 0425 — [Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) — accepted

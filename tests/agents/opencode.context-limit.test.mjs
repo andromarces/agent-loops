@@ -78,6 +78,8 @@ beforeEach(async () => {
       exports.push(childConfig(options));
       return { stdout: "{}", stderr: "" };
     }
+    // The read of the stored rules before a resume: a session with no rule.
+    if (args[0] === "api") return { stdout: '{"data":{"id":"sess-oc"}}', stderr: "" };
     const text = childConfig(options);
     let config = null;
     try {

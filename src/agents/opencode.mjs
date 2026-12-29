@@ -257,10 +257,77 @@ const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
 const NO_SHELL_NO_BROWSER_CONFIG =
   '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
+// A resource that covers every resource of an action.
+const EVERY_RESOURCE = /^\*+(?: \*)?$/;
+const RULE_EFFECTS = ["allow", "deny", "ask"];
+
+function isStoredRule(rule) {
+  return (
+    isJsonObject(rule) &&
+    typeof rule.action === "string" &&
+    typeof rule.resource === "string" &&
+    RULE_EFFECTS.includes(rule.effect)
+  );
+}
+
+// Follows the OpenCode tool catalog: an `allow` or `ask` rule exposes the action, and only a later
+// `deny` of every resource hides it again. A rule action is a wildcard pattern.
+function storedRulesExpose(rules, action) {
+  let exposed = false;
+  for (const rule of rules) {
+    const pattern = rule.action
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*/g, ".*")
+      .replace(/\?/g, ".");
+    if (!new RegExp(`^${pattern}$`, "s").test(action)) continue;
+    if (rule.effect !== "deny") exposed = true;
+    else if (EVERY_RESOURCE.test(rule.resource)) exposed = false;
+  }
+  return exposed;
+}
+
+/**
+ * Throws when the stored rules of a session allow or ask for an action in `denied`. OpenCode appends
+ * those rules after the agent rules, and the last match wins. Starts one process,
+ * `opencode api get /api/session/<id>`, which changes no rule. A missing session has no rule. A
+ * failed read or an unknown reply also throws, without any output of the read (ADR 0425).
+ */
+async function refuseStoredAllow(sessionId, denied, { cwd, timeout, signal, role }, inlineEnv) {
+  const refused = (reason) => new Error(`opencode did not resume session ${sessionId}: ${reason}`);
+  let stdout;
+  try {
+    // `--standalone` keeps the read on a private server, as on the session export.
+    ({ stdout } = await exec(
+      "opencode",
+      ["api", "get", "--standalone", `/api/session/${sessionId}`],
+      { cwd, timeout, signal, role, ...(inlineEnv && { env: inlineEnv }) },
+    ));
+  } catch (err) {
+    throwIfCanceled(signal, "opencode");
+    const reply = tryParseJson(err?.stdout ?? "");
+    if (reply?._tag === "SessionNotFoundError" && reply.sessionID === sessionId) return;
+    const cause = err?.timedOut ? "timeout" : `exit code ${err?.exitCode ?? "none"}`;
+    throw refused(`the read of its stored permission rules failed (${cause}).`);
+  }
+  const data = tryParseJson(stdout)?.data;
+  // OpenCode omits the field when the session holds no rule.
+  const rules = data?.permissions === undefined ? [] : data.permissions;
+  if (data?.id !== sessionId || !Array.isArray(rules) || !rules.every(isStoredRule)) {
+    throw refused("its stored permission rules have an unknown shape.");
+  }
+  const allowed = denied.filter((action) => storedRulesExpose(rules, action));
+  if (allowed.length > 0) {
+    throw refused(
+      `its stored permission rules allow ${allowed.join(", ")}, which this turn denies. Start a new run to use a session without them.`,
+    );
+  }
+}
+
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
- * OpenCode selects its default when `state.model` is unset. The turn can start a second process,
- * `opencode session export <id>`, to read the model that ran. The export runs only when every
+ * OpenCode selects its default when `state.model` is unset. A resume whose runtime entry denies
+ * an action first reads the stored permission rules (`refuseStoredAllow`). The turn can start a later
+ * process, `opencode session export <id>`, to read the model that ran. The export runs only when every
  * stream event names one session, the requested one on a resume. It also needs a message id on each
  * stream part, at least one such id, no abort, and time left on a bounded timeout (`exportedModels`).
  * Otherwise the model stays unresolved. Throws for a missing session id, an error event, or no
@@ -317,6 +384,14 @@ export async function runOpenCode(state, prompt, options = {}) {
           ? NO_SHELL_CONFIG
           : NO_BROWSER_CONFIG;
   }
+  // Read before the excerpt grant merge, which can carry the denies of an operator config. The
+  // config name `bash` is the shell action.
+  const denied =
+    configText === null
+      ? []
+      : Object.keys(JSON.parse(configText).agent[readOnly ? "plan" : "build"].permission).map(
+          (action) => (action === "bash" ? "shell" : action),
+        );
   if (excerptDir) {
     const normalizedDir = /^[A-Za-z]:[\\/]/.test(excerptDir)
       ? excerptDir.replaceAll("\\", "/")
@@ -371,6 +446,10 @@ export async function runOpenCode(state, prompt, options = {}) {
     logInfo(
       "opencode model: OpenCode selects its CLI default; the session export records the model that ran.",
     );
+  }
+
+  if (state.sessionId && denied.length > 0) {
+    await refuseStoredAllow(state.sessionId, denied, execOptions, inlineEnv);
   }
 
   const requestedSessionId = state.sessionId;
