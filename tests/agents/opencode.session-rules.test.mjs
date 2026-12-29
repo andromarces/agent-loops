@@ -284,10 +284,11 @@ test("compares the startup files again before the model process", async () => {
     order.push(`compare ${roleName}`);
     return Promise.resolve({ refused: false });
   };
+  const onPromptStart = async () => order.push("count");
 
-  await resume({ readOnly: true, role: "reviewer", checkStartupFiles }).result;
+  await resume({ readOnly: true, role: "reviewer", checkStartupFiles, onPromptStart }).result;
 
-  expect(order).toEqual(["read", "compare reviewer", "model"]);
+  expect(order).toEqual(["read", "compare reviewer", "count", "model"]);
 });
 
 // Usefulness: verifies a compare that refuses or fails after the read starts no model process.
@@ -296,10 +297,37 @@ test.each([
   ["fails", () => Promise.reject(new Error("unreadable")), "unreadable"],
 ])("starts no model process when the startup file compare %s", async (_name, compare, text) => {
   vi.mocked(exec).mockResolvedValueOnce(reply(undefined)).mockResolvedValue(turn);
+  const onPromptStart = vi.fn();
 
-  const error = await resume({ readOnly: true, checkStartupFiles: compare }).result.catch((e) => e);
+  const options = { readOnly: true, checkStartupFiles: compare, onPromptStart };
+  const error = await resume(options).result.catch((e) => e);
 
   expect(error).toMatchObject({ message: text, promptNotSent: true });
+  expect(onPromptStart).not.toHaveBeenCalled();
+  expect(calledArgs()).toEqual(["api"]);
+});
+
+// Usefulness: verifies that a cancel or a passed deadline during the compare counts no prompt.
+test.each([
+  ["a cancel", (controller) => controller.abort(), { isCanceled: true }],
+  ["a passed deadline", () => vi.setSystemTime(Date.now() + 30_000), { timedOut: true }],
+])("counts no prompt after %s during the startup file compare", async (_name, during, marks) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const controller = new AbortController();
+  vi.mocked(exec).mockResolvedValueOnce(reply(undefined)).mockResolvedValue(turn);
+  const onPromptStart = vi.fn();
+  const checkStartupFiles = async () => {
+    during(controller);
+    return { refused: false };
+  };
+
+  const options = { readOnly: true, timeout: 30, signal: controller.signal };
+  const error = await resume({ ...options, checkStartupFiles, onPromptStart }).result.catch(
+    (e) => e,
+  );
+
+  expect(error).toMatchObject({ ...marks, promptNotSent: true });
+  expect(onPromptStart).not.toHaveBeenCalled();
   expect(calledArgs()).toEqual(["api"]);
 });
 
@@ -336,6 +364,27 @@ test.each([
     .mockResolvedValue(turn);
 
   await resume({ readOnly: true, timeout }).result;
+
+  expect(callOptions()[1].timeout).toBe(rest);
+});
+
+// Usefulness: verifies that the time of the count write comes off the model timeout. A deadline that
+// passes during that write refuses nothing, because the prompt is already counted.
+test.each([
+  [10_000, 5_000, 15],
+  [29_500, 1_000, 0.001],
+])("after a %i ms read and a %i ms count write, gives the model %s s", async (...row) => {
+  const [read, write, rest] = row;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.mocked(exec)
+    .mockImplementationOnce(() => {
+      vi.setSystemTime(Date.now() + read);
+      return Promise.resolve(reply(undefined));
+    })
+    .mockResolvedValue(turn);
+  const onPromptStart = async () => vi.setSystemTime(Date.now() + write);
+
+  await resume({ readOnly: true, timeout: 30, onPromptStart }).result;
 
   expect(callOptions()[1].timeout).toBe(rest);
 });

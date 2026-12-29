@@ -126,8 +126,8 @@ const TASK_ONLY_REVIEW =
  * The prompt bytes join `state.sessionPromptBytes` before the adapter and its `opts.onTurnTmpdir`
  * write, or at `onPromptStart` for an adapter that reads first. `onSend(true)` reports the count,
  * and `onAdapterCall(true)` runs directly before the adapter, or at `onPromptStart`. A failed write,
- * `promptNotSent`, or a never-started process runs `onSend(false)`, and the last two run
- * `onAdapterCall(false)`. A call that sent its prompt into a replaced conversation stores only its
+ * `promptNotSent`, or an error that shows a never-started process runs `onSend(false)`, and the last
+ * two run `onAdapterCall(false)`. A call that sent its prompt into a replaced conversation stores only its
  * own bytes.
  */
 export async function invoke({
@@ -260,7 +260,7 @@ export async function invoke({
   };
   // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
   // An adapter that reads first counts at `onPromptStart`, so no stored state holds the prompt
-  // during its read.
+  // during its read and checks.
   agentOpts.onTurnTmpdir = async (record, readsFirst) => {
     turnRecord = record;
     if (!readsFirst) send();

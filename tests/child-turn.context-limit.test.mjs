@@ -614,7 +614,7 @@ const neverRuns = {
   },
 };
 
-// Calls that start no model process, so no prompt is sent.
+// Calls whose outcome shows that no model process started, so the runtime counts no prompt.
 const UNSENT = [
   ["an unsupported agent kind", { kind: "nope" }, {}],
   [
@@ -655,7 +655,7 @@ const keptRole = (kind) => ({
   sessionPromptBytes: 100,
 });
 
-// Usefulness: verifies a call that starts no model process adds no bytes to the resumed sum.
+// Usefulness: verifies a call that shows no started model process adds no bytes to the resumed sum.
 test.each(UNSENT)("%s counts no prompt bytes", async (_name, { kind }, options) => {
   const role = keptRole(kind);
   const result = await runUnsent(role, options);

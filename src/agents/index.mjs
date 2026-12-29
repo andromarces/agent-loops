@@ -52,10 +52,10 @@ export { normalizeAgent };
  * its own directory (ADR 0047).
  *
  * An adapter sets `promptNotSent` on an error before the process that takes the prompt, so the
- * runtime counts no delivery. The runtime also counts none for the `ExecError` of a process that
- * never started, so no later process of a turn lets such an error escape. An adapter whose
+ * runtime counts no delivery. The runtime also counts none for an `ExecError` that shows a
+ * never-started process, so no later process of a turn lets one escape. An adapter whose
  * `readsBeforePrompt(state, options)` is true starts a read first, and awaits
- * `options.onPromptStart()` between that read and the process that takes the prompt.
+ * `options.onPromptStart()` directly before the process that takes the prompt.
  */
 export const defaultAgents = {
   claude: { run: runClaude, privateTmpdir: true },

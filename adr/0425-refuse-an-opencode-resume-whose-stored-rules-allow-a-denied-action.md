@@ -8,7 +8,7 @@ Partially supersedes [ADR 0421: Deny the OpenCode API fetch route in the delegat
 
 Partially supersedes [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md). The replaced part is the process count of an OpenCode turn in the cost consequence. Every other part that stayed in force before stays in force.
 
-Partially supersedes [ADR 0343: Keep the session when the bound-started call sends no prompt](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md): decisions 1 and 2, as far as an adapter call alone counts a prompt. It also replaces the consequence that one write holds the sum of a resumed turn. The replaced parts cover a turn that reads first and a process that never started. Every other part stays in force.
+Partially supersedes [ADR 0343: Keep the session when the bound-started call sends no prompt](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md): decisions 1 and 2, as far as an adapter call alone counts a prompt. It also replaces the consequence that one write holds the sum of a resumed turn. The replaced parts cover a turn that reads first and a process whose error shows that it never started. Every other part stays in force.
 
 Partially supersedes [ADR 0355: Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md): decisions 1, 2, and 4, as far as an adapter call alone counts a prompt. The replaced parts cover the same two cases. Every other part that stayed in force before stays in force.
 
@@ -40,9 +40,9 @@ A session held no stored rule after its first turn in the probe.
 5. **Change nothing on a refusal.** The adapter edits no rule, starts no other session, and keeps the session id.
 6. **Start the read as the model process starts.** It gets the same directory, environment, private temporary directory, cancel signal, turn-end cleanup, and process ID report. It gets no prompt and no stream reader.
 7. **Compare the startup files before each of the two processes** ([ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md)).
-8. **Share one turn deadline** among the read, the model process, and the session export. The model process gets the exact time that remains. A deadline that has passed ends the turn as a timeout.
-9. **Count the prompt directly before the model process.** The adapter awaits `onPromptStart` after the read passes, and the runtime then stores the prompt bytes. A later error before the model process carries `promptNotSent`. The runtime then withdraws the bytes and counts no task delivery.
-10. **Count no prompt for a process that never started.** This applies to every adapter, through `childRan`. A started process counts, also after a cancel, a timeout, or a nonzero exit.
+8. **Share one turn deadline** among the read, the model process, and the session export. The model process gets the exact time that remains. A deadline that has passed before the count ends the turn as a timeout.
+9. **Count the prompt directly before the model process.** A turn that reads first runs the rule read, the startup file compare, a cancel check, and a deadline check. The adapter then awaits `onPromptStart`, and the runtime stores the prompt bytes. Only a second cancel check can stop the model process after that write. A deadline that passes during the write gives the model process 1 ms. An error of these steps carries `promptNotSent`, and the runtime then withdraws any stored bytes and counts no task delivery.
+10. **Count no prompt when the error shows that the process never started.** This applies to every adapter, through `childRan`. A started process counts, also after a cancel, a timeout, or a nonzero exit. A failed Muse Code model list before the model process still counts, as before this decision.
 
 The read adds one process to a resumed turn whose entry denies an action. A first turn and a turn with no deny entry add none.
 
@@ -86,7 +86,7 @@ A read without the `OPENCODE_DB` value exited with code 1 and reported the third
 - The read depends on the reply shape of one OpenCode version. A `permissions` field of another shape refuses the turn.
 - A reply with the matching session id and no `permissions` field passes, as the no-rule reply of that build. A version that renames the field therefore passes too.
 - A turn with no deny entry reads no rule. This includes a deny that only an operator config holds.
-- A dispatcher that dies between the count and the model process keeps the count, as [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) allows. No rule read runs in that window.
+- A dispatcher that dies between the count and the model process keeps the count, as [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) allows. No rule read and no startup file compare run in that window.
 - A missing command on Windows can report exit code 1 through `cmd`. Its prompt then counts.
 - Muse Code lists its models before the model process. A failed or canceled list still counts the prompt.
 - The live refusals named three denied actions. The adapter test covers every action of the seven entries.
