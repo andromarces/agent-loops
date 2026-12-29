@@ -168,7 +168,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
 - 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — partially-superseded by 0309
 - 0217 — [Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md) — partially-superseded by 0220, 0294
-- 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — partially-superseded by 0285, 0401
+- 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — partially-superseded by 0285, 0401, 0417
 - 0219 — [Continue a batch loop with a fallback reviewer after a provider-safety refusal](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) — partially-superseded by 0274, 0276, 0381
 - 0220 — [Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) — accepted
 - 0222 — [Keep terminal concurrent runs until the overlap check](0222-keep-terminal-concurrent-runs-until-the-overlap-check.md) — accepted

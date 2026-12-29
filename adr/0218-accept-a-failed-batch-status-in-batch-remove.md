@@ -9,6 +9,9 @@ Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop 
 Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps,
 only for a resume that the push permission check ends. Every other part stays in force.
 
+Partially superseded by [ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md). The replaced part is the exit code 2 in decision 5, acceptance check 6, and the matching consequence.
+It is replaced only for an interrupted resume, which exits 130. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
@@ -18,6 +21,9 @@ checkpoint is not `failed` is removed again does not apply to that loop; the fai
 rule for other statuses stay in force.
 
 [adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
+partially supersedes this ADR. [Status](#status) names the replaced parts.
+
+[adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md)
 partially supersedes this ADR. [Status](#status) names the replaced parts.
 
 ## Supersedes

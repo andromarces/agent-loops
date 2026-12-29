@@ -28,8 +28,11 @@ The replaced part is decision 8's sentence "The next `batch resume` computes the
 It is replaced only for a resume that the push permission check ends. Every other part stays in force.
 
 Partially superseded by [ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md).
-The replaced part is decision 8's record of `interrupted` when no terminal status is stored.
-It is replaced only for a resume that does not own the batch. Every other part stays in force.
+The replaced parts are decision 8's record of `interrupted` when no terminal status is stored.
+The matching consequence, that a stop during the overlap read ends the batch as interrupted, is replaced too.
+Both are replaced only for a resume that does not own the batch.
+That consequence still holds that a later resume reports a missing overlap, so no completed batch lacks its report.
+Every other part stays in force.
 
 ## Superseded by
 
@@ -68,9 +71,8 @@ partially supersedes this ADR. The replaced part is decision 8's sentence "The n
 It is replaced only for a resume that the push permission check ends. Every other part stays in force.
 
 [adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md)
-partially supersedes this ADR. The replaced part is decision 8's record of `interrupted` when no
-terminal status is stored, only for a resume that does not own the batch. Every other part stays in
-force.
+partially supersedes this ADR. [Status](#status) names the replaced parts. Every other part stays
+in force.
 
 ## Date
 

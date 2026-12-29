@@ -165,12 +165,14 @@ export async function createBatchStore(runsRoot, manifest, loops) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-async function rewriteRecord(file, { initial = null, missing }, updater) {
+async function rewriteRecord(file, { initial = null, missing, superseded, written }, updater) {
   const current = parseObject(await readStoreText(file), file) ?? initial;
   if (current === null) throw new Error(missing);
   const next = await updater(current);
   if (next === undefined || next === null || same(next, current)) return false;
-  await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  if ((await writeFileAtomic(file, text, { superseded })) === false) return false;
+  written?.(next);
   return true;
 }
 
@@ -178,17 +180,12 @@ async function rewriteRecord(file, { initial = null, missing }, updater) {
  * Reads one record, hands it to `updater`, and writes the result only when it differs. Returns true
  * when a write happened. The read-modify-write runs chained and under `lockFile`.
  */
-async function updateRecord(
-  file,
-  lockFile,
-  { initial = null, missing, createParent = true },
-  updater,
-) {
+async function updateRecord(file, lockFile, { createParent = true, ...record }, updater) {
   return withLock(
     lockFile,
     "Batch",
     "batch",
-    () => rewriteRecord(file, { initial, missing }, updater),
+    () => rewriteRecord(file, record, updater),
     createParent,
   );
 }
@@ -229,13 +226,22 @@ export async function updateLoop(
   );
 }
 
-/** As `updateLoop`, for the batch manifest. Returns true when a write happened. */
-export async function updateManifest(runsRoot, id, updater, { createParent = true } = {}) {
+/**
+ * As `updateLoop`, for the batch manifest. Returns true when a write happened. `superseded` runs
+ * under the lock, synchronously before each rename, as in `writeFileAtomic`. A true result writes
+ * nothing. `written` gets the record after its rename, before the lock release.
+ */
+export async function updateManifest(
+  runsRoot,
+  id,
+  updater,
+  { createParent = true, superseded, written } = {},
+) {
   const paths = batchPaths(runsRoot);
   return updateRecord(
     paths.manifest(id),
     paths.lock(id),
-    { missing: `No batch manifest for ${id}.`, createParent },
+    { missing: `No batch manifest for ${id}.`, createParent, superseded, written },
     updater,
   );
 }

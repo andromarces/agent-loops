@@ -90,6 +90,8 @@ merges, approves, comments on, labels, force-pushes, resets, or deletes a branch
 
 [adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md) partially supersedes this ADR. [Status](#status) names the replaced parts. Every other part stays in force.
 
+[adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) partially supersedes this ADR. [Status](#status) names the replaced part. Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes
