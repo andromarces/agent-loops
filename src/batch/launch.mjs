@@ -9,7 +9,11 @@ import { supervisorStartTime } from "../lib/process-identity.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { MAX_OPERATOR_BYTES, utf8Bytes } from "../lib/limits.mjs";
 import { readControlRequest } from "./controls.mjs";
-import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
+import {
+  checkItemEligibility,
+  readOpenPrClosures,
+  unverifiedAfterInterrupt,
+} from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
 import { loopSegment } from "./items.mjs";
 import {
@@ -295,8 +299,7 @@ export function createLoopLauncher({
       // manifest write. A live foreign claim, a closed issue, and a blocked
       // issue all keep that result (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
       if (preserveFailed) return null;
-      // An interrupt cancels the reads, so an unverified result proves nothing.
-      if (isStopped() && eligibility.reason === "eligibility-unverified") return null;
+      if (unverifiedAfterInterrupt(isStopped(), eligibility)) return null;
       if (eligibility.reason === "blocked") {
         waiting.add(issue);
         const changed = await changeLoop(

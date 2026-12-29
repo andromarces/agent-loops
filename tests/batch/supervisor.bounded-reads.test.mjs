@@ -336,53 +336,116 @@ describe("bounded batch reads", () => {
     expect(getEventListeners(abort.signal, "abort")).toHaveLength(0);
   });
 
-  // Usefulness: an interrupt during the second preflight keeps the refused and aborted entries.
-  test("an interrupt during the second preflight keeps both entries", async () => {
-    const four = {
+  const issueItem = (number) => ({
+    kind: "issue",
+    number,
+    key: number,
+    mode: "work-first",
+    task: null,
+  });
+
+  // Runs a start that the test interrupts in its preflight, and checks that it stored nothing.
+  const interruptedPreflight = async (name, items, gh, abort, onStart = async () => {}) => {
+    const batch = {
       ...prepared,
       id: newBatchId(),
-      issues: [1, 2, 3, 4],
-      items: [1, 2, 3, 4].map((number) => ({
-        kind: "issue",
-        number,
-        key: number,
-        mode: "work-first",
-        task: null,
-      })),
-      loops: 4,
+      issues: items.map((item) => item.key),
+      items,
+      loops: items.length,
     };
-    const abort = new AbortController();
-    const gh = (args, cwd, options = {}) => {
-      if (args[0] === "pr" && args[1] === "view") {
-        const number = Number(args[2]);
-        if (number === 2) {
-          setTimeout(() => abort.abort(new Error("stopped in preflight")), 10);
-          return replyOnAbort({ status: 0, stdout: JSON.stringify({ number }), stderr: "" })(
-            args,
-            cwd,
-            options,
-          );
-        }
-        return { status: 0, stdout: JSON.stringify({ number }), stderr: "" };
-      }
-      throw new Error(`unexpected gh ${args.join(" ")}`);
-    };
-    const { exitCode, summary } = await runBatch({
-      prepared: four,
-      runsRoot: runsRootFor("interrupt-second"),
+    const runsRoot = runsRootFor(name);
+    const run = runBatch({
+      prepared: batch,
+      runsRoot,
       gh,
       deps: {
         notifier: noNotify,
         installSignal: false,
         signal: abort.signal,
         ghTimeoutMs: 60_000,
+        freezeItems: async (frozen) => frozen,
       },
     });
+    await onStart();
+    const { exitCode, summary } = await run;
     expect(exitCode).toBe(130);
     expect(summary.status).toBe("interrupted");
-    expect(summary.loops).toHaveLength(2);
-    expect(summary.loops[0]).toMatchObject({ issue: 1, skipReason: "is-pull-request" });
-    expect(summary.loops[1]).toMatchObject({ issue: 2, skipReason: "eligibility-unverified" });
+    expect(await readManifest(runsRoot, batch.id)).toBeNull();
+    for (const item of items) {
+      expect((await readClaim(runsRoot, batch.repoKey, item.key)).exists).toBe(false);
+    }
+    return summary;
+  };
+
+  const probeReply = (number) => ({ status: 0, stdout: JSON.stringify({ number }), stderr: "" });
+
+  // Usefulness: no other test holds a preflight read across an interrupt and checks its item.
+  test.for([
+    { read: "issue", held: issueItem(2) },
+    {
+      read: "pull request",
+      held: {
+        kind: "pr",
+        number: 2,
+        key: "pr-2",
+        mode: "review-first",
+        task: null,
+        head: "a".repeat(40),
+        headRefName: "branch-2",
+      },
+    },
+  ])(
+    "an interrupt during the preflight $read read adds no skipped entry",
+    async ({ read, held }) => {
+      const abort = new AbortController();
+      const started = deferred();
+      let settled = false;
+      const gh = (args, cwd, options = {}) => {
+        const number = Number(args[2]);
+        if (number !== held.number) return probeReply(number);
+        const reply = replyOnAbort(probeReply(number))(args, cwd, options);
+        started.resolve();
+        return reply.finally(() => {
+          settled = true;
+        });
+      };
+      const summary = await interruptedPreflight(
+        `preflight-held-${read.replace(" ", "-")}`,
+        [issueItem(1), held, issueItem(3)],
+        gh,
+        abort,
+        async () => {
+          await started.promise;
+          abort.abort();
+        },
+      );
+      expect(settled).toBe(true);
+      expect(summary.loops).toEqual([
+        expect.objectContaining({ issue: 1, skipReason: "is-pull-request" }),
+      ]);
+    },
+  );
+
+  // Usefulness: a definite refusal stays, so the interrupt state alone never drops an entry.
+  test("a refusal that completes as the interrupt arrives keeps its entry", async () => {
+    const abort = new AbortController();
+    const gh = (args) => ({
+      ...probeReply(Number(args[2])),
+      // The bounded runner returns the reply before the preflight reads stdout.
+      get stdout() {
+        abort.abort();
+        return JSON.stringify({ number: Number(args[2]) });
+      },
+    });
+    const summary = await interruptedPreflight(
+      "preflight-refusal",
+      [issueItem(1), issueItem(2)],
+      gh,
+      abort,
+    );
+    expect(summary.loops).toEqual([
+      expect.objectContaining({ issue: 1, skipReason: "is-pull-request" }),
+    ]);
   });
 
   // Usefulness: out-of-order freeze replies keep the input item order.

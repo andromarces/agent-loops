@@ -35,6 +35,7 @@ import {
   preflightItemEligibility,
   readPullRequestClosingNumbers,
   readRepositoryIdentity,
+  unverifiedAfterInterrupt,
 } from "./eligibility.mjs";
 import { loopSegment, preparedItems } from "./items.mjs";
 import {
@@ -1366,6 +1367,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         batchId: id,
       });
       if (!eligibility.ok) {
+        if (unverifiedAfterInterrupt(interrupted, eligibility)) break;
         skipped.push(skippedLoop(paths, id, item, prepared.maxSteps, eligibility));
         continue;
       }
