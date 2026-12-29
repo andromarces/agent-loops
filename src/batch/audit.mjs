@@ -608,6 +608,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
               focus: state.focus ?? null,
             }),
             sandboxMode,
+            reviewerKind: reviewer.kind,
           }),
           cwd: state.workTree.path,
           timeout: state.settings.timeout,

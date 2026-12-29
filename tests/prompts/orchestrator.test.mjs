@@ -431,22 +431,23 @@ test("every orchestrator kind states the reviewer label order", () => {
 });
 
 // Usefulness: verifies requirement "The Claude orchestrator prompt states the plan-mode guard
-// rule" (issue #1990). The read-only Claude turn runs in plan mode as a write guard, and the rule
-// keeps "never a reason to abort" with the returned JSON action that the runtime carries out.
-// A prompt that states the rule for every kind fails the second loop, because no other adapter
-// runs a read-only turn in plan mode.
-test("a Claude orchestrator prompt states the plan-mode guard", () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    orchestratorKind: "claude",
-  });
-  expect(prompt).toContain(
-    "This turn runs in plan mode as a write guard only. Plan mode is never a reason to abort. You act by returning your JSON decision. The runtime carries out that action.",
-  );
-  expectRule(prompt, /do not write a plan file/i);
+// rule" (issue #1990), extended to OpenCode (issue #2758, ADR 0403). Both read-only turns run in
+// plan mode. The rule keeps "never a reason to abort" with the returned JSON action that the
+// runtime carries out. A prompt that states the rule for every kind fails the second loop.
+test("a Claude or OpenCode orchestrator prompt states the plan-mode guard", () => {
+  for (const orchestratorKind of ["claude", "opencode"]) {
+    const prompt = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      orchestratorKind,
+    });
+    expect(prompt, orchestratorKind).toContain(
+      "This turn runs in plan mode as a write guard only. Plan mode is never a reason to abort. You act by returning your JSON decision. The runtime carries out that action.",
+    );
+    expectRule(prompt, /do not write a plan file/i);
+  }
 
-  for (const orchestratorKind of ["codex", "agy", "opencode", "copilot", "muse", null]) {
+  for (const orchestratorKind of ["codex", "agy", "copilot", "muse", null]) {
     const other = initialPrompt({
       task: "Implement feature X",
       maxSteps: 10,

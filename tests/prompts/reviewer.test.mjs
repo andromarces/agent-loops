@@ -1628,3 +1628,40 @@ test("the audit reviewer prompt carries the GitHub credential rule", () => {
 test("a resumed reviewer delta omits the GitHub credential rule", () => {
   expect(reviewerPrompt({ prompt: "continue", resumed: true })).not.toContain("GitHub credential");
 });
+
+const PLAN_MODE_GUARD =
+  "Plan mode only guards the reviewed files against edits: still run commands and tests, and write ignored or scratch files, as your rules allow.";
+
+// Usefulness: acceptance #2758: a Claude reviewer reads that plan mode is only a write guard.
+// Covers full, resumed delta, resumed full, and audit turns, on POSIX and Windows.
+test("a Claude reviewer prompt states that plan mode is only a write guard", () => {
+  for (const platform of ["linux", "win32"]) {
+    for (const [resumed, full] of [
+      [false, true],
+      [true, false],
+      [true, true],
+    ]) {
+      const prompt = reviewerPrompt({
+        prompt: "check",
+        reviewerKind: "claude",
+        resumed,
+        full,
+        platform,
+      });
+      expect(prompt.split(PLAN_MODE_GUARD), `${platform} ${resumed} ${full}`).toHaveLength(2);
+    }
+  }
+  const audit = auditReviewerPrompt({ prompt: "audit", reviewerKind: "claude" });
+  expect(audit.split(PLAN_MODE_GUARD)).toHaveLength(2);
+});
+
+// Usefulness: acceptance #2758: the sentence renders for no other reviewer CLI. No other CLI pays
+// its prompt cost.
+test("a reviewer prompt for another CLI omits the plan-mode guard", () => {
+  for (const reviewerKind of ["codex", "agy", "opencode", "copilot", "muse", null]) {
+    for (const resumed of [false, true]) {
+      expect(reviewerPrompt({ prompt: "check", reviewerKind, resumed })).not.toContain("Plan mode");
+    }
+    expect(auditReviewerPrompt({ prompt: "audit", reviewerKind })).not.toContain("Plan mode");
+  }
+});

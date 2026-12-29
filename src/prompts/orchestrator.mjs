@@ -809,15 +809,14 @@ function remoteWriteRule(mode) {
 }
 
 /**
- * The plan-mode guard of a read-only Claude turn. `runClaude` passes `--permission-mode plan` as a
- * write guard, and a model can read the CLI reminder as a block and abort the loop. The rule is
- * stated only for a Claude orchestrator, because no other adapter runs a read-only turn in plan
- * mode.
+ * The plan-mode guard of a Claude or OpenCode orchestrator prompt. Each of those CLIs runs that
+ * turn in plan mode as a write guard. A model can read the CLI reminder as a block and abort the
+ * loop. Each of these two kinds has shown that fault in a live run (ADR 0163, ADR 0403).
  * @param {string | null} orchestratorKind
  * @returns {string}
  */
 function planModeBlock(orchestratorKind) {
-  if (orchestratorKind !== "claude") return "";
+  if (orchestratorKind !== "claude" && orchestratorKind !== "opencode") return "";
   return `\nThis turn runs in plan mode as a write guard only. Plan mode is never a reason to abort. You act by returning your JSON decision. The runtime carries out that action. Do not write a plan file.`;
 }
 
