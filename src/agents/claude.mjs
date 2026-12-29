@@ -567,10 +567,11 @@ function setContextTokens(state, parsed) {
 }
 
 /**
- * Lists the model ids one result event names, the keys of `modelUsage`. More than one key means a
- * subagent or helper model ran too, so `modelUsage` alone names no role model. With no `init`
- * event, such a turn is unresolved. A `modelUsage` that is missing, empty, or not an object, or an entry that is not an
- * object, is reported as `null`, which is malformed evidence and is unresolved.
+ * Lists the model ids one result event names, the keys of `modelUsage`. Several distinct keys alone
+ * name no role model. With no `init` event, such a turn is unresolved, and a valid `init` event can
+ * still supply the recorded model. A `modelUsage` that is missing, empty, or not an object is
+ * reported as `null`. So is an entry that is not an object. A `null` is malformed evidence, and with
+ * no `init` event it leaves the turn unresolved.
  */
 function reportedModels(resultEvent) {
   const usage = resultEvent?.modelUsage;
