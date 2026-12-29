@@ -580,23 +580,22 @@ function reportedModels(resultEvent) {
 }
 
 /**
- * True for a `system` `init` event. Its model is taken as the main-loop model. A helper or
- * subagent model beside it in `modelUsage` does not replace it. An `init` event without a model
- * reports `undefined`, which is malformed evidence and is unresolved.
+ * True for a `system` `init` event. An `init` event without a model reports `undefined`, which is
+ * malformed evidence and is unresolved.
  */
 const isInitEvent = (event) =>
   isJsonObject(event) && event.type === "system" && event.subtype === "init";
 
-/** A model id without the context-window suffix, which names the same model. */
+/** A model id without the `[1m]` context-window suffix. */
 const baseModelId = (model) => model.replace(/\[1m\]$/, "");
 
 /**
  * The model values and source that one Claude output names. The `init` model is taken as the
  * main-loop model, and a helper or subagent model beside it in a multi-key `modelUsage` does not
- * change that. Several `modelUsage` models that omit the `init` model are unresolved (ADR 0419).
- * When `modelUsage` names exactly one valid model that differs from the single `init` model, that
- * model answered, so it is recorded. An output with no `init` event reads `modelUsage`. The source
- * names the evidence for a resolved model.
+ * change that. Several distinct `modelUsage` models that omit the `init` model are unresolved
+ * (ADR 0419). A turn whose one result event holds a single, valid `modelUsage` entry records that
+ * model when the single valid `init` model differs. An output with no `init` event reads
+ * `modelUsage`. The source names the evidence for a resolved model.
  * @param {object[]} inits the `init` events of the output
  * @param {object[]} results the result events of the output
  */
@@ -615,7 +614,7 @@ function turnModels(inits, results) {
     return { models: usage, source: "modelUsage" };
   }
   const named = new Set(usage.filter(isModelId).map(baseModelId));
-  if (named.size > 1 && !initModels.some((id) => named.has(baseModelId(String(id))))) {
+  if (named.size > 1 && !initModels.some((id) => isModelId(id) && named.has(baseModelId(id)))) {
     return { models: [], source: undefined };
   }
   return { models: initModels, source: "init" };
@@ -623,9 +622,8 @@ function turnModels(inits, results) {
 
 /**
  * Records the resolved model of a turn that ran, from one consistent source. The model is the one
- * `init` event names, or the one key of `modelUsage` when no `init` event exists (limit: ADR 0026).
- * A single `init` model that differs from the one `modelUsage` model records the `modelUsage` model.
- * Several `modelUsage` models that omit the `init` model record unresolved (ADR 0419).
+ * `init` event names, or the one key of `modelUsage` when no `init` event exists (limit: ADR 0026,
+ * exceptions: `turnModels`).
  * The record also names the source of a resolved model. It records unresolved unless the output
  * names exactly one valid session, and every result and `init` event names it.
  * @param {object} state role state; mutated

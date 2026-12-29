@@ -32,21 +32,19 @@ Probes on 2026-12-29 (Claude Code 2.1.358, macOS) compared the spelling of the m
 1. A turn records `resolvedModel` `null`, with no source, when `modelUsage` names several distinct models and omits the `init` model.
 2. The membership test and the distinct count ignore a trailing `[1m]` suffix. ADR 0026 records that suffix on a Windows `init` model.
 3. Only a valid model id counts as a distinct model.
-4. An absent or empty `modelUsage`, or one that holds the `init` model, keeps the `init` model. A single other model is still recorded.
-5. The adapter reads no model from an assistant message.
+4. The adapter reads no model from an assistant message.
 
 ## Consequences
 
-- A continuation does not probe or compare a role whose latest turn is unresolved. It warns under decision 11 of ADR 0026 and is not refused.
-- A Claude worker therefore gets no default-model check after such a turn. Before, the check compared the `init` model, which did not name the model that answered.
-- The cost report names an unknown route for such a role that passed no model. The per-model usage entries stay.
-- A record written before this decision keeps its `init` model, and a continuation still compares it.
+- A continuation does not probe or compare a role whose latest turn is unresolved. It warns under decision 11 of ADR 0026, and this check does not refuse it.
+- The cost report takes no model name from an unresolved record, so it can report `unknown` for a role with no model flag.
+- This decision changes no stored record.
 
 ## Alternatives
 
 1. **Record the assistant message model.** Not taken, because the adapter reads no model from it, and its spelling can differ from the keys.
-2. **Keep the `init` model.** Not taken, because the record names a model that did not answer.
-3. **Record the last or largest `modelUsage` key.** Not taken, because the output does not say which key answered.
+2. **Keep the `init` model.** Not taken, because the record names a model that `modelUsage` omits.
+3. **Record the last or largest `modelUsage` key.** Not taken, because `modelUsage` does not say which key answered.
 
 ## Authors
 
@@ -56,5 +54,6 @@ Andro Marces
 
 - [Issue #2784: A resumed Claude turn records the init model when modelUsage names several other models](https://github.com/andromarces/agent-loops/issues/2784)
 - [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md)
+- [PR #2798: record unresolved when several modelUsage models omit the init model](https://github.com/andromarces/agent-loops/pull/2798)
 - Implementation: `turnModels` in `src/agents/claude.mjs`
 - Tests: `tests/agents/claude.test.mjs` and `tests/scripts/transcript-cost.unknowns.test.mjs`

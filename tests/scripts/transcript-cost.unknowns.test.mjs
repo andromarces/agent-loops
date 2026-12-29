@@ -73,15 +73,15 @@ describe("model, effort, and CLI names", () => {
 });
 
 describe("unresolved role model", () => {
-  // Requirement "name no model for a role with no model flag and an unresolved model": the route
-  // stays unknown, and each usage model keeps its own tokens.
+  // Requirement "take no model name from an unresolved record": with no model flag and two usage
+  // models, the route is unknown, and each usage model keeps its own tokens.
   // Writer: the Claude adapter, `src/agents/claude.mjs` (ADR 0419).
-  test("names no role model when the record is unresolved", () => {
+  test("takes no role model from an unresolved record", () => {
     const roles = structuredClone(ROLES);
     delete roles.worker.model;
     roles.worker.resolvedModel = null;
-    const usage = claude({ input: 3 });
-    usage.models["claude-opus-5-6"] = counters({ input: 2 });
+    const usage = claude({ input: 3, output: 4 });
+    usage.models["claude-opus-5-6"] = counters({ input: 2, output: 5 });
     const data = headless([invocation("worker", 1, 1, usage)], { roles });
     const built = report([source(data, meta(1))]);
     expect(built.loops[0].route).toEqual(["claude:unknown"]);
@@ -89,6 +89,12 @@ describe("unresolved role model", () => {
       "claude-opus-5-6",
       "claude-sonnet-5-6",
     ]);
+    const sums = (name) => {
+      const { input, output } = model(built, name).tokens;
+      return [input, output];
+    };
+    expect(sums("claude-sonnet-5-6")).toEqual([3, 4]);
+    expect(sums("claude-opus-5-6")).toEqual([2, 5]);
   });
 });
 

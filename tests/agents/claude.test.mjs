@@ -1309,8 +1309,8 @@ test.each([
   expect(state.resolvedModelSource).toBe("init");
 });
 
-// Usefulness: verifies a failed turn follows the several-keys rule of a passed turn: the init model
-// counts only when modelUsage names it.
+// Usefulness: verifies a failed turn follows the several-keys rule of a passed turn. With two
+// distinct keys, the `init` model is recorded when they include it, else unresolved.
 test.each([
   ["include", { "claude-opus-5-6": {}, a: {} }, "claude-opus-5-6"],
   ["omit", { a: {}, b: {} }, null],
@@ -1331,8 +1331,8 @@ test.each([
   },
 );
 
-// Usefulness: issue #2784. A resumed plan-mode turn lists the model of an earlier turn and the model
-// that answered, and omits the init model, so no model is recorded as resolved.
+// Usefulness: issue #2784. A resumed plan-mode turn listed the model of an earlier turn and the model
+// that answered, and omitted the `init` model. No model is recorded as resolved.
 test("claude records unresolved when several modelUsage keys omit the init model", async () => {
   vi.mocked(exec).mockResolvedValueOnce(
     eventsOf(
@@ -1375,7 +1375,7 @@ test.each([
 });
 
 // Usefulness: issue #2784. The several-models rule counts distinct models, so one model that two
-// result events repeat keeps the earlier result.
+// result events repeat keeps the `init` model.
 test("claude keeps the init model when two result events name the same one other model", async () => {
   const result = resultEvent("s-kept", { "claude-sonnet-5-6": {} });
   vi.mocked(exec).mockResolvedValueOnce(
@@ -1384,6 +1384,37 @@ test("claude keeps the init model when two result events name the same one other
   const state = { ...failedState(), sessionId: "s-kept" };
   await runClaude(state, "p", { cwd: "/path" });
   expect(state.resolvedModel).toBe("claude-haiku-5-5");
+});
+
+// Usefulness: a JSON `init` model that cannot turn into a string is malformed evidence. It records
+// unresolved and throws nothing new, with several `modelUsage` keys, on both turn paths.
+test.each([
+  ["a successful turn", false],
+  ["a failed turn", true],
+])("claude reads an init model object beside several modelUsage keys on %s", async (_l, fails) => {
+  const events = [
+    initEvent("s-kept", { toString: null }),
+    resultEvent("s-kept", { "claude-sonnet-4-6": {}, "claude-sonnet-5-6": {} }),
+  ];
+  const failure = execFailure({ stdout: JSON.stringify(events) });
+  if (fails) {
+    vi.mocked(exec).mockRejectedValueOnce(failure);
+  } else {
+    vi.mocked(exec).mockResolvedValueOnce(eventsOf(...events));
+  }
+  const state = {
+    ...failedState(),
+    sessionId: "s-kept",
+    resolvedModel: "claude-sonnet-4-6",
+    resolvedModelSource: "init",
+  };
+  const thrown = await runClaude(state, "p", { cwd: "/path" }).then(
+    () => null,
+    (err) => err,
+  );
+  expect(thrown).toBe(fails ? failure : null);
+  expect(state.resolvedModel).toBeNull();
+  expect(state).not.toHaveProperty("resolvedModelSource");
 });
 
 // Usefulness: an init event that names no valid model, or two init events that disagree, is ambiguous
