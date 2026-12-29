@@ -61,7 +61,8 @@ embeds the runs root resolved at install time. Changing `AGENT_LOOP_RUNS_ROOT`
 after install requires running `agent-loop install --harness muse` again.
 
 The prompt lists every harness as a checkbox. Space toggles the highlighted
-harness, Up and Down move the highlight, and Enter confirms. Detected harnesses
+harness, Up and Down move the highlight, and Enter confirms. Ctrl+C or Ctrl+D
+cancels the list, and on Windows Ctrl+Z also cancels it. Detected harnesses
 start checked. `TERM=dumb`, a standard output that is not a terminal, or a
 terminal that cannot switch raw mode on and off selects the numbered prompt
 instead.
