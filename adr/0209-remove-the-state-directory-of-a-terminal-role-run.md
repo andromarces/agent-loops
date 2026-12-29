@@ -88,7 +88,9 @@ The directory stays when any of these holds:
 - The state lock is held by another process.
 - The state records a live child process. The check reads `lastDispatch.turnTmpdir.child` and
   reuses `ownerAlive`, the pid and start-time check of ADR 0020. A recorded child that no
-  longer runs does not keep the directory.
+  longer runs does not keep the directory. A Linux record of another PID namespace keeps it,
+  also after that child ends
+  ([ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) decision 2).
 - The current or an archived state file records a Claude session that a live process holds.
   The command calls `readClaudeSessions` and `refuseHeldIds`, the init guard of ADR 0032
   decision 1, and turns its refusal into a kept envelope whose reason names the session holder
