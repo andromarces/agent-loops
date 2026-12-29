@@ -50,7 +50,7 @@ After the control, the automation was set back to its old name and paused state.
 
 A second probe at commit 1d24ab17 on 2026-12-29 used the same OS, OpenCode version, and model. Its turns ran the other five entries: `READONLY_CONFIG`, `READONLY_NO_BROWSER_CONFIG`, `NO_BROWSER_CONFIG`, `READONLY_NO_SHELL_NO_BROWSER_CONFIG`, and `NO_SHELL_NO_BROWSER_CONFIG`. Each turn asked for one PATCH and one POST resume on a paused automation. Each call on each entry returned `Permission denied: opencode_api`, and the stored automation did not change. In a control turn with no worker policy and no runtime entry, both calls returned HTTP 200 and renamed and resumed the automation.
 
-A third probe on 2026-12-29 stored `{"action":"opencode_api","resource":"*","effect":"allow"}` on a disposable session through `PATCH /api/session/{sessionID}`. The adapter resumed that session with a read-only no-shell turn, in the same setup. `fetch` GET and PATCH on the automation returned HTTP 200, and the PATCH renamed it. The session kept its id and the stored rule. In the control, the same turn on a session without the rule returned `Permission denied: opencode_api` for both calls, and the automation did not change.
+A third probe on 2026-12-29 used a disposable session that held the rule `{"action":"opencode_api","resource":"*","effect":"allow"}`. The adapter resumed that session with a read-only no-shell turn, on the same OS, OpenCode version, and model. `fetch` GET and PATCH on the automation returned HTTP 200, and the PATCH renamed it. The session kept its id and the stored rule. In the control, the same turn on a session without the rule returned `Permission denied: opencode_api` for both calls, and the automation did not change.
 
 ## Consequences
 

@@ -36,7 +36,9 @@ The control was a read-only turn whose runtime entry had the new deny removed.
 
 The control wrote the marker in the same second as the call. Each probe state was read 90 seconds after the turn returned.
 
-A second probe on 2026-12-29 ran `READONLY_NO_SHELL_NO_BROWSER_CONFIG` on a read-only turn and `NO_SHELL_NO_BROWSER_CONFIG` on a `build` turn. It used the adapter with `noShell: true` and `noBrowser: true` on macOS 27.4 arm64, OpenCode v0.0.0-dev-1625, and `opencode/deepseek-v4.1-flash-free`. Each `tools.opencode.worktree_create` call returned `Unknown tool 'opencode.worktree_create'`. After 90 seconds, neither turn had left a new worktree, worktree folder, or start command marker. The control turns made the same call with `READONLY_NO_BROWSER_CONFIG` and `NO_BROWSER_CONFIG`, which carry no worktree deny. Each control call returned a new worktree directory, and the start command wrote the marker.
+A second probe on 2026-12-29 ran `READONLY_NO_SHELL_NO_BROWSER_CONFIG` on a read-only turn and `NO_SHELL_NO_BROWSER_CONFIG` on a `build` turn. It used the adapter with `noShell: true` and `noBrowser: true` on macOS 27.4 arm64, OpenCode v0.0.0-dev-1625, and `opencode/deepseek-v4.1-flash-free`. Each `tools.opencode.worktree_create` call returned `Unknown tool 'opencode.worktree_create'`. After 90 seconds, neither turn had left a new worktree, worktree folder, or start command marker. Its control turns made the same call with `READONLY_NO_BROWSER_CONFIG` and `NO_BROWSER_CONFIG`, and each returned a new worktree directory. Neither entry denies the worktree call, and no marker read of these controls was kept.
+
+A later control run on 2026-12-29 UTC repeated both control calls with the same entries and model, in a new disposable repository. Its stored project setting held a start command that writes a marker file. No marker existed before each call, and each call returned a worktree directory. Each start command wrote the marker, which was read 90 seconds after the turn returned.
 
 A third probe on 2026-12-29, with the same OS, OpenCode version, and model, called `tools.opencode.worktree_list` and `tools.opencode.worktree_remove`. Each no-shell turn ran `READONLY_NO_SHELL_CONFIG` or `NO_SHELL_CONFIG` against a worktree that was made outside the model on its own branch. Both list calls returned the worktrees and changed none. On the `build` turn, the remove call removed the worktree and its folder, and the branch remained. The read-only remove call returned `Unknown tool`, as did a control under `READONLY_CONFIG`, so the no-shell policy did not cause that refusal. No call wrote the start command marker, and [#2816](https://github.com/andromarces/agent-loops/issues/2816) decides whether to deny removal.
 
@@ -49,7 +51,7 @@ A third probe on 2026-12-29, with the same OS, OpenCode version, and model, call
 
 ## Alternatives
 
-1. **Deny every worktree tool.** Rejected: the issue names creation, which runs the start command. The list and remove tools ran no start command in a later probe, and [#2816](https://github.com/andromarces/agent-loops/issues/2816) holds the removal decision.
+1. **Deny every worktree tool.** Rejected: the issue names creation, which runs the start command. The list and remove calls left no start command marker in a later probe, and [#2816](https://github.com/andromarces/agent-loops/issues/2816) holds the removal decision.
 2. **Deny the action in the browser-only entries too.** Rejected: those turns keep the shell.
 3. **Rely on the prompt.** Rejected: prompt text cannot enforce the policy.
 
