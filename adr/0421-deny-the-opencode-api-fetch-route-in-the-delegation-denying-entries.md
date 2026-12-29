@@ -50,9 +50,11 @@ After the control, the automation was set back to its old name and paused state.
 
 A second probe at commit 1d24ab17 on 2026-12-29 used the same OS, OpenCode version, and model. Its turns ran the other five entries: `READONLY_CONFIG`, `READONLY_NO_BROWSER_CONFIG`, `NO_BROWSER_CONFIG`, `READONLY_NO_SHELL_NO_BROWSER_CONFIG`, and `NO_SHELL_NO_BROWSER_CONFIG`. Each turn asked for one PATCH and one POST resume on a paused automation. Each call on each entry returned `Permission denied: opencode_api`, and the stored automation did not change. In a control turn with no worker policy and no runtime entry, both calls returned HTTP 200 and renamed and resumed the automation.
 
+A third probe on 2026-12-29 stored `{"action":"opencode_api","resource":"*","effect":"allow"}` on a disposable session through `PATCH /api/session/{sessionID}`. The adapter resumed that session with a read-only no-shell turn, in the same setup. `fetch` GET and PATCH on the automation returned HTTP 200, and the PATCH renamed it. The session kept its id and the stored rule. In the control, the same turn on a session without the rule returned `Permission denied: opencode_api` for both calls, and the automation did not change.
+
 ## Consequences
 
-- Each entry emits a deny for `fetch` on an `opencode:///api/` route. A later rule can still allow the action. One known source is a managed per-agent rule (ADR 0245). Another is a stored permission rule of the session, which OpenCode appends after the agent rules. The session case was read from the code and was not run. Other sources can exist.
+- Each entry emits a deny for `fetch` on an `opencode:///api/` route. A later rule can still allow the action. One known source is a managed per-agent rule (ADR 0245). Another is a stored permission rule of the session, which OpenCode appends after the agent rules. A live turn confirmed the session case ([#2818](https://github.com/andromarces/agent-loops/issues/2818)). Other sources can exist.
 - Read routes are denied too. This applies to reviewer and orchestrator turns, which use the read-only entry.
 - A worker turn that is not read-only and has no policy flag keeps the route.
 - An entry that keeps the shell does not deny a shell command such as `opencode api`. No turn ran that command.
@@ -67,6 +69,7 @@ A second probe at commit 1d24ab17 on 2026-12-29 used the same OS, OpenCode versi
 ## Links
 
 - [Issue #2789: OpenCode no-shell turns reach denied actions through fetch on opencode:///api](https://github.com/andromarces/agent-loops/issues/2789)
+- [Issue #2818: A stored OpenCode session rule that allows opencode_api overrides the adapter deny](https://github.com/andromarces/agent-loops/issues/2818)
 - [PR #2799](https://github.com/andromarces/agent-loops/pull/2799)
 - [PR #2815](https://github.com/andromarces/agent-loops/pull/2815)
 - Implementation: the runtime agent entry constants in [`src/agents/opencode.mjs`](../src/agents/opencode.mjs)
