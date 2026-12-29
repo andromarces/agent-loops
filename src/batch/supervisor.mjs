@@ -488,8 +488,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   let terminalAtStart = false;
   let interrupted = false;
-  // A `batch start` owns its batch. A resume takes ownership later, and an interrupt before that
-  // stores no batch status
+  // Only a resume can be unowned. It takes ownership later, and an interrupt before that stores no
+  // batch status
   // (adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md).
   let owned = !prepared.resume;
   // The manifest that this command last wrote, from its first rename that changed the status.
@@ -1170,13 +1170,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
   // The result of a command that a cancel ends before it owns the batch.
   const interruptBeforeWrite = (entries) => {
-    progress(`batch ${id}: interrupted before any state write`);
+    progress(`batch ${id}: interrupted before this command owned the batch`);
     const trialMergeNotRun = trialMergeNotRunOf({
       settings: {
         trialMerge: prepared.trialMerge === true,
         trialMergeAll: prepared.trialMergeAll === true,
       },
       status: "interrupted",
+      trialMergeGroups: manifest?.trialMergeGroups,
     });
     return {
       exitCode: 130,
@@ -1212,9 +1213,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (marked && value.status === "running") owned = true;
     if (moved || stored !== null) stored = storedValue(value);
   };
-  // Every manifest write of this command passes here, so no caller checks for an interrupt. `halt`
-  // runs before each rename and refuses the write by its throw. A caller that holds the batch lock
-  // passes its own `write`.
+  // Every manifest write of a resume passes here, so a caller needs no interrupt check before its
+  // write. `halt` runs before each rename and refuses the write by its throw. A caller that holds the
+  // batch lock passes its own `write`.
   const writeManifest = (
     updater,
     options = {},

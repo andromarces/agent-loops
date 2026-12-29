@@ -141,7 +141,7 @@ async function stoppedBatch(issues = [1]) {
   };
 }
 
-// The loop record of each resume path that can end before the resume owns the batch.
+// Loop records of resume paths that can end before the resume owns the batch.
 const resumePaths = {
   "no pending loop": (loop) => ({ ...loop, status: "failed" }),
   "no actionable loop": (loop) => ({ ...loop, status: "needs-owner", decision: "unanswered" }),
@@ -184,7 +184,7 @@ const isManifestTemp = (batch, file) =>
 
 const busy = () => Object.assign(new Error("EPERM: held file"), { code: "EPERM" });
 
-// Each status write of a resume, the path that reaches it, and the status that it replaces.
+// Three status writes of a resume: the kind, the path that reaches it, and the replaced status.
 const statusWrites = [
   ["waiting", "no actionable loop", "completed"],
   ["running", "a loop to launch", "completed"],
@@ -296,7 +296,7 @@ const leaseFiles = (batch) => readdir(batch.paths.supervisors(batch.id));
 
 describe("an interrupt of a batch resume", () => {
   // Usefulness: acceptance — a resume that does not own the batch changes no stored status. Not
-  // redundant: it covers each early path, outside the push permission check.
+  // redundant: it covers the paths of `resumePaths`, with the abort before the lease.
   test.for(["running", "completed"])(
     "a resume interrupted before it owns a %s batch changes no status or loop record",
     async (status) => {
@@ -336,6 +336,27 @@ describe("an interrupt of a batch resume", () => {
     expectInterrupted(outcome);
     expect(await storedState(batch.runsRoot)).toEqual(before);
   });
+
+  // Usefulness: the cancel summary names a missing trial merge result only when the batch holds
+  // none. Not redundant: the other cancel tests of that text store no trial merge result.
+  test.for([
+    ["a stored", [{ issues: [1] }], undefined],
+    ["no stored", undefined, "the batch was canceled before a trial merge result was recorded"],
+  ])(
+    "a cancel summary of a batch with %s trial merge result states it",
+    async ([, trialMergeGroups, notRun]) => {
+      const batch = await storedBatch("a loop to launch", "completed");
+      await updateManifest(batch.runsRoot, batch.id, (value) => ({ ...value, trialMergeGroups }));
+      batch.prepared = { ...batch.prepared, trialMerge: true };
+      const controller = new AbortController();
+      const outcome = await command(batch, {
+        signal: controller.signal,
+        beforeResumeLease: () => controller.abort(),
+      });
+      expectInterrupted(outcome);
+      expect(outcome.summary.trialMergeNotRun).toBe(notRun);
+    },
+  );
 
   // Usefulness: acceptance — the interrupt result wins over a held control lock. Not redundant:
   // only this path waits for that lock.
@@ -1126,8 +1147,8 @@ describe("an interrupt of a batch resume", () => {
     expect((await readManifest(batch.runsRoot, batch.id)).status).toBe("interrupted");
   });
 
-  // Usefulness: a child start that throws gives no ownership. Not redundant: every other start
-  // test has a child.
+  // Usefulness: a child start that throws gives no ownership. Not redundant: only here
+  // the start throws.
   test("an interrupt at a child start that fails keeps the running status", async () => {
     const batch = await storedBatch("a loop to launch", "running");
     const controller = new AbortController();

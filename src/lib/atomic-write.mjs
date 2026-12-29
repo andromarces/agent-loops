@@ -163,6 +163,7 @@ export async function writeFileAtomic(
   const temp = exclusive
     ? `${destination}.${process.pid}.${randomUUID()}.tmp`
     : `${destination}.${process.pid}.${stateTempCounter++}.tmp`;
+  let created = false;
   try {
     // Without `mode`, the file gets the default mode of a new file.
     await writeFile(temp, text, {
@@ -170,6 +171,7 @@ export async function writeFileAtomic(
       mode: targetMode,
       flag: exclusive ? "wx" : "w",
     });
+    created = true;
     if (targetMode !== undefined && process.platform !== "win32") {
       await chmod(temp, targetMode);
     }
@@ -179,7 +181,7 @@ export async function writeFileAtomic(
     }
   } catch (err) {
     // `removeTemp` retries once on `EPERM`, `EACCES`, and `EBUSY`, and it can leave the temp in place.
-    if (!(exclusive && err.code === "EEXIST" && err.syscall === "open")) {
+    if (created || !(exclusive && err.code === "EEXIST" && err.syscall === "open")) {
       await removeTemp(temp);
     }
     // The cleanup leaves a taken `exclusive` name alone, because this call did not create it.
@@ -236,8 +238,9 @@ export const RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
 /** Resolves false, with no rename, when `superseded` returns true before an attempt. */
 async function renameWithRetry(from, to, { superseded, beforeRename }) {
   for (let attempt = 0; ; attempt += 1) {
+    // Outside the `try`, so no error of the check is retried.
+    beforeRename?.();
     try {
-      beforeRename?.();
       if (!superseded) {
         await rename(from, to);
       } else if (superseded()) {

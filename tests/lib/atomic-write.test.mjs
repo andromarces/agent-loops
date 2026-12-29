@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { writeFileAtomic, writeFileAtomicSync } from "../../src/lib/atomic-write.mjs";
 import { removePath, symlinkOrSkip } from "../fs-helpers.mjs";
 
@@ -123,3 +123,25 @@ test("writeFileAtomicSync creates a missing file", async () => {
   expect(await readFile(path, "utf8")).toBe("data");
   expect(await readdir(join(dir, "repo"))).toEqual(["new.json"]);
 });
+
+// Requirement (#2782): an error from `beforeRename` ends the write with no rename and no temp file.
+// Usefulness: the codes are the rename retry codes and the code of a taken temp name, so a check
+// error that is read by its code lands the write or leaves the temp. No other case in this file
+// throws from the check.
+test.each(["EBUSY", "EACCES", "EPERM", "EEXIST"])(
+  "a beforeRename error with code %s ends the write and removes the temp",
+  async (code) => {
+    const path = join(dir, "repo", "t.json");
+    await writeFile(path, "old");
+    const error = Object.assign(new Error("check"), { code, syscall: "open" });
+    const beforeRename = vi.fn().mockImplementationOnce(() => {
+      throw error;
+    });
+    await expect(writeFileAtomic(path, "new", { exclusive: true, beforeRename })).rejects.toBe(
+      error,
+    );
+    expect(beforeRename).toHaveBeenCalledTimes(1);
+    expect(await readFile(path, "utf8")).toBe("old");
+    expect(await readdir(join(dir, "repo"))).toEqual(["t.json"]);
+  },
+);
