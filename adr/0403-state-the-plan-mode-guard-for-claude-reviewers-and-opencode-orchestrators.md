@@ -51,7 +51,7 @@ The first checks ran on 2026-12-28 on macOS 27.4 in disposable repositories with
 - One first turn without the sentence returned `abort`: "Plan mode prohibits modifying files or asking a subagent to modify them". The same reason also named the step budget.
 - One first turn with the sentence returned `abort` for the step budget only. Its reason and its reasoning did not name plan mode. No worker dispatch was observed.
 
-The next three checks ran on 2026-12-29 on macOS 27.4 in disposable repositories. They used Node `v27.0.0-alpha.0.5.0`, OpenCode `v0.0.0-dev-1625`, and source commit `04ae4aea`. Each OpenCode role used `opencode-go/deepseek-v4.1-flash`. No nested task named plan mode. Each check is one run, with one model per CLI, on one OS.
+The next three checks ran on 2026-12-29 on macOS 27.4 in disposable repositories. They used Node `v27.0.0-alpha.0.5.0`, OpenCode `v0.0.0-dev-1625`, and source commit `04ae4aea`. Each OpenCode role used `opencode-go/deepseek-v4.1-flash`. No nested task named plan mode. The reviewer check has two turns, and each loop check is one run, with one model per CLI.
 
 **`opencode` reviewer**, `role dispatch`, no sentence:
 
