@@ -4,7 +4,7 @@
 
 partially-superseded
 
-- Superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md): decision 5, the settle of a live child at the 10 s give-up bound.
+- Superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md): decision 5, the settle of a live setup child at the 10 s give-up bound.
 - In force: decisions 1 to 4, the rest of decision 5, and decision 6.
 
 Partially supersedes [ADR 0017](0017-run-a-test-command-before-each-reviewer-turn.md): the Windows part of the approved limit of decision 4, for an orphan that the turn end step reaches.

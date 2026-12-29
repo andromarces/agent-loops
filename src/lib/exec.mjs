@@ -110,8 +110,8 @@ const WINDOWS_FORCE_KILL_MS = 2000;
 // host can run past it. This wait therefore ends only a step that does not settle.
 const STEP_BACKSTOP_MS = TURN_END_DEADLINE_MS + 5000;
 
-// Execa takes an absent value and `true` as its 5 s default, and `false` sends no force kill.
-const forceKillMsOf = (delay = true) => (delay === true ? 5000 : Number(delay));
+// Execa takes an absent value and `true` as its 5 s default. With `false`, it sends no force kill.
+const forceKillMsOf = (delay = true) => (delay === true ? 5000 : delay);
 
 // The longest delay that a Node timer accepts. A turnEnd child validates its timeout the same way,
 // because execa does not see that value on its own timeout option.
@@ -156,9 +156,10 @@ function drainGraceOf(value) {
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
  * of an exited child (ADR 0017).
  *
- * With a Windows turn end step, the give-up of a live child can settle later: at the child exit, or
- * `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the present kill. Its result and its checks end
- * at the give-up. `onFixed` runs when the step of such a later settle ends (ADR 0423).
+ * With a Windows turn end step and an execa force kill, a live child can settle after its give-up.
+ * It settles at the child exit, or `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the present kill.
+ * `forceKillMs` is `false` where no force kill follows. The result and its checks end at the
+ * give-up. A later settle adds `canceledAtStep`, the signal state at the end of the step (ADR 0423).
  */
 function settleWithin(
   subprocess,
@@ -169,8 +170,7 @@ function settleWithin(
     killGraceMs = KILL_GRACE_MS,
     drainGraceMs = STDIO_DRAIN_GRACE_MS,
     turnEnd = null,
-    forceKillMs = 0,
-    onFixed,
+    forceKillMs,
   },
 ) {
   const child = subprocess.nodeChildProcess ?? subprocess;
@@ -236,9 +236,11 @@ function settleWithin(
     };
     const settle = () => stopWaiting(held);
     // Only the settle of a live child beside its turn end step waits, for the force kill (ADR 0423).
-    if (!turnEnd?.step || forceKillLeft() <= 0) return settle();
+    if (!turnEnd?.step || forceKillMs === false || forceKillLeft() <= 0) return settle();
+    // The exit ends the wait, also while another process holds a pipe that stays open.
+    child.once?.("exit", settle);
     turnEnd.step.then(() => {
-      onFixed?.();
+      held.canceledAtStep = signal?.aborted === true;
       if (!settled) after(forceKillLeft(), settle);
     });
   };
@@ -739,7 +741,7 @@ export async function exec(command, args = [], options = {}) {
  * @param {string[]} args
  * @param {{ cwd?: string, timeoutMs?: number, signal?: AbortSignal | null,
  *   killBound?: { timeoutMs?: number, signal?: AbortSignal | null } | null,
- *   windowsEndLabel?: string, onFixed?: () => void, platform?: NodeJS.Platform } &
+ *   windowsEndLabel?: string, platform?: NodeJS.Platform } &
  *   import("execa").Options} [options]
  */
 export function execBounded(
@@ -750,8 +752,6 @@ export function execBounded(
     timeoutMs = 0,
     signal = null,
     killBound = null,
-    // Runs at the step end of a deferred give-up, whose result is fixed before it settles (ADR 0423).
-    onFixed,
     killGraceMs = KILL_GRACE_MS,
     drainGraceMs,
     windowsEndLabel,
@@ -814,9 +814,8 @@ export function execBounded(
     killGraceMs,
     drainGraceMs: drainGrace,
     turnEnd: windows,
-    // A `killBound` caller sends SIGKILL itself, so no force kill follows.
-    forceKillMs: controller ? forceKillMsOf(options.forceKillAfterDelay) : 0,
-    onFixed,
+    // A `killBound` caller sends its own kill, so the settle waits for no force kill.
+    forceKillMs: controller ? forceKillMsOf(options.forceKillAfterDelay) : false,
   });
   if (windows) {
     let first;

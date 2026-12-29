@@ -1,9 +1,29 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, vi } from "vite-plus/test";
+
+// A test command that survives each kill, run as on Windows, for the case that switches it on.
+const stuckTestCommand = vi.hoisted(() => ({ spawn: null, options: {}, step: null }));
+vi.mock("../src/lib/test-cmd.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    runTestCmd: (options) => real.runTestCmd({ ...options, ...stuckTestCommand.options }),
+  };
+});
+vi.mock("../src/lib/windows-turn-end.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    endWindowsTurn: (options) => stuckTestCommand.step ?? real.endWindowsTurn(options),
+  };
+});
 
 // Answers `git` from memory for the tests that switch it on (see `withContinueRepo`). Every other
 // test, and every other command, reaches the real `execa`.
@@ -12,10 +32,12 @@ vi.mock("execa", async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
-    execa: (command, args, options) =>
-      gitDouble.answer && command === "git"
+    execa: (command, args, options) => {
+      if (command === "stuck-command") return stuckTestCommand.spawn();
+      return gitDouble.answer && command === "git"
         ? gitDouble.answer(command, args, options)
-        : real.execa(command, args, options),
+        : real.execa(command, args, options);
+    },
   };
 });
 
@@ -292,6 +314,88 @@ test("SIGINT cancel through cli.mjs exits 130 and records transcript", async () 
     errorSpy.mockRestore();
     await removePath(repo);
   }
+});
+
+// Requirement: a second SIGINT just after the late step of a surviving Windows test command ends the
+// evidence read, and the run records the canceled result with unknown changed paths (ADR 0423). Not
+// redundant: the other cases run no test command whose kill waits for a step.
+test("a second SIGINT after a late step records the canceled test command", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const slotsRoot = await mkdtemp(join(tmpdir(), "cli-sigint-slots-"));
+    vi.stubEnv("AGENT_LOOP_TEST_SLOTS_ROOT", slotsRoot);
+    vi.stubEnv("AGENT_LOOP_TEST_SLOT_HELD", undefined);
+    let atExit;
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+      atExit ??= JSON.parse(readFileSync(transcriptPath, "utf8"));
+    });
+    const launched = Promise.withResolvers();
+    const step = Promise.withResolvers();
+    const evidence = Promise.withResolvers();
+    // The double carries no pid, so no forced exit can signal a real process.
+    stuckTestCommand.spawn = () => {
+      launched.resolve();
+      return {
+        kill: () => true,
+        all: new EventEmitter(),
+        nodeChildProcess: Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }),
+        // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
+        then: () => {},
+      };
+    };
+    stuckTestCommand.options = { platform: "win32", killGraceMs: 100 };
+    stuckTestCommand.step = step.promise;
+    let stepEnded = false;
+    let secondSent = false;
+    gitDouble.answer = (command, args, options) => {
+      if (!stepEnded || secondSent || args[0] !== "status") {
+        return cleanRepoGit(command, args, options);
+      }
+      evidence.resolve();
+      return new Promise((resolve) => {
+        const canceled = () =>
+          resolve({ exitCode: undefined, isCanceled: true, stdout: "", stderr: "" });
+        options.cancelSignal.addEventListener("abort", canceled, { once: true });
+      });
+    };
+    const agents = {
+      codex: {
+        async run() {
+          return JSON.stringify({ action: "run_reviewer", prompt: "check" });
+        },
+      },
+      claude: { async run() {} },
+      agy: { async run() {} },
+    };
+    try {
+      const running = main(
+        [...ARGS, "--cwd", repo, "--test-cmd", "stuck-command", "--transcript", transcriptPath],
+        agents,
+      );
+      await launched.promise;
+      process.emit("SIGINT");
+      // Past the give-up of 100 ms, so the step ends late.
+      await sleep(200);
+      stepEnded = true;
+      step.resolve();
+      // A call with no added wait starts the evidence read at once.
+      await Promise.race([evidence.promise, sleep(300)]);
+      secondSent = true;
+      process.emit("SIGINT");
+      await running;
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(130));
+      expect(atExit.events.find((event) => event.type === "test-run")?.testRun).toMatchObject({
+        status: "canceled",
+        workTreeChanged: null,
+        changedCount: null,
+      });
+    } finally {
+      stuckTestCommand.options = {};
+      stuckTestCommand.step = null;
+      vi.unstubAllEnvs();
+      exit.mockRestore();
+      await removePath(slotsRoot);
+    }
+  });
 });
 
 // Usefulness: verifies a headless reviewer turn whose evidence snapshot a second SIGINT ended keeps

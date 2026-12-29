@@ -184,8 +184,8 @@ async function holdSlotFor(command, signal) {
  * that runs it and the runtime adds no quoting. The command and its child
  * processes are killed when the bound expires, which reports `timed-out` with
  * `exitCode: null`, whatever code the killed command exited with. A command that
- * no kill ends settles 10 s after the bound or the cancel. A late Windows turn end
- * step can extend that wait (ADR 0423).
+ * no kill ends settles 10 s after the bound or the cancel, or at the end of a later
+ * Windows turn end step (ADR 0423).
  *
  * The kill reaches the process group of the command on POSIX. On Windows it reaches the command
  * tree, and the turn end step tries to end linked Git Bash commands (ADR 0367). An orphan outside
@@ -270,10 +270,8 @@ async function runInSlot({
         buffer: false,
         // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
         // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
-        // so a command that no kill ends still settles (ADR 0423).
-        // A trigger after `onFixed` is too late to name the result (ADR 0423).
+        // so a command that no kill ends settles 10 s later, or at a later step end (ADR 0423).
         killBound: { timeoutMs: timeoutSeconds * 1000, signal },
-        onFixed: () => disarm(),
         killGraceMs,
         // On Windows, that SIGKILL follows the turn end step (ADR 0367).
         windowsEndLabel: "test command",
@@ -324,10 +322,6 @@ async function runInSlot({
   } else {
     signal?.addEventListener("abort", onAbort, { once: true });
   }
-  function disarm() {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
-  }
   let window = Buffer.alloc(0);
   let total = 0;
   subprocess.all.on("data", (chunk) => {
@@ -342,7 +336,8 @@ async function runInSlot({
   try {
     result = await subprocess;
   } finally {
-    disarm();
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
   const durationMs = Date.now() - startedAt;
 

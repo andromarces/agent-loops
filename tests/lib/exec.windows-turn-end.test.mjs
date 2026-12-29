@@ -569,6 +569,24 @@ test.each(["turn", "bounded"])(
   },
 );
 
+// Requirement: the exit of the root ends the wait, also while a process holds a pipe that no give-up
+// ends, such as an extra file descriptor (ADR 0423).
+test.each(["turn", "bounded"])(
+  "ends the deferred wait of a %s when its root exits and another pipe stays open",
+  async (shape) => {
+    // With no pipe double, the execa call of the double does not settle at the exit.
+    const call = survivor(shape, stepOf(10_000));
+    await call.trigger("cancel");
+    const at = performance.now();
+    await vi.advanceTimersByTimeAsync(10_500);
+    call.exit();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(call.settledAt - at).toBe(10_500);
+    expect(await call.outcome).toMatchObject({ ...FLAGS.cancel, exitCode: undefined });
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 // Requirement: a later trigger during the deferral does not change that result (ADR 0423).
 test.each([
   ["turn", "cancel", "timeout"],
@@ -652,10 +670,10 @@ test.each(["turn", "bounded"])(
 test.each([
   ["bounded without a timeout", undefined, 7000, 13_000],
   ["bounded without a timeout", true, 9000, 15_000],
-  ["bounded without a timeout", false, 9500, 10_500],
+  ["bounded without a timeout", false, 9500, 10_000],
   ["bounded without a timeout", 4000, 9000, 14_000],
   ["turn", true, 9000, 15_000],
-  ["turn", false, 9500, 10_500],
+  ["turn", false, 9500, 10_000],
 ])(
   "gives up a %s with force-kill delay %s and a step of %i ms at %i ms",
   async (shape, forceKillAfterDelay, stepMs, giveUpMs) => {
@@ -734,24 +752,43 @@ test("keeps the result of a deferred bounded call whose execa call then rejects"
   expect(await call.outcome).toMatchObject({ ...FLAGS.cancel, exitCode: undefined });
 });
 
-// Requirement: a `killBound` call sends SIGKILL itself, so its give-up adds no force-kill delay (ADR 0423).
-test("gives up a killBound call one second after its kill, after a late step", async () => {
-  vi.useFakeTimers();
-  const { kill } = child();
-  endWindowsTurn.mockImplementationOnce(
-    () => new Promise((resolve) => setTimeout(resolve, 10_000)),
-  );
-  const controller = new AbortController();
-  const call = bounded({ killBound: { signal: controller.signal } });
-  let settledAt;
-  void call.then(() => (settledAt = performance.now()));
-  const at = performance.now();
-  controller.abort();
-  call.killAfterStep("SIGKILL");
-  await vi.advanceTimersByTimeAsync(20_000);
-  expect(kill.mock.calls).toEqual([["SIGKILL"]]);
-  expect(settledAt - at).toBe(11_000);
-});
+// Requirement: a `killBound` call sends its own kill, so its give-up waits for no force kill. It
+// settles at the give-up, or at the end of a later step, after that kill (ADR 0423).
+test.each(
+  [
+    ["SIGKILL", undefined],
+    ["SIGTERM", 1600],
+  ].flatMap(([killSignal, delayMs]) =>
+    [
+      [7000, 10_000],
+      [9000, 10_000],
+      [10_500, 10_500],
+    ].map(([stepMs, settleMs]) => [killSignal, stepMs, settleMs, delayMs]),
+  ),
+)(
+  "settles a killBound call with %s and a step of %i ms at %i ms",
+  async (killSignal, stepMs, settleMs, forceKillAfterDelay) => {
+    vi.useFakeTimers();
+    const events = [];
+    const { kill } = child();
+    kill.mockImplementation(() => events.push("kill") > 0);
+    endWindowsTurn.mockImplementationOnce(() => stepOf(stepMs)(events));
+    const controller = new AbortController();
+    const call = bounded({ killBound: { signal: controller.signal }, forceKillAfterDelay });
+    let settledAt;
+    void call.then(() => {
+      events.push("settled");
+      settledAt = performance.now();
+    });
+    const at = performance.now();
+    controller.abort();
+    call.killAfterStep(killSignal);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(kill.mock.calls).toEqual([[killSignal]]);
+    expect(events).toEqual(["step ended", "kill", "settled"]);
+    expect(settledAt - at).toBe(settleMs);
+  },
+);
 
 // Requirement: a child that ends while the step still runs leaves no timer after the call settles.
 test("arms no give-up timer after a bounded call settled during its step", async () => {
