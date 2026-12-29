@@ -173,7 +173,8 @@ export function createLoopLauncher({
     }
   };
 
-  // A skipped launch writes one checkpoint, then reports one line. The end rule releases the claim.
+  // A skipped launch writes one checkpoint, then reports one line. The end rule releases a claim
+  // of this batch that no other live process holds.
   const skipLoop = async (issue, { skipReason, reason, detail = null, extra = {} }) => {
     await changeLoop(
       issue,
@@ -659,11 +660,12 @@ export function createLoopLauncher({
   };
 
   // Releases the own claim at the end of a launch that still owes the release decision. A
-  // stopped loop releases it only with claimState "released". A skipped or failed loop always
-  // releases it. A succeeded loop releases it with a recorded cleanup. A queued setup retry
-  // releases it only with a readable request state, no pending request, and an unchanged owner
-  // task (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4). Every other status
-  // and an unreadable record keep it (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
+  // stopped loop releases it only with claimState "released". A skipped or failed loop releases
+  // it, unless a different live process holds the claim. A succeeded loop releases it with a
+  // recorded cleanup. A queued setup retry releases it only with a readable request state, no
+  // pending request, and an unchanged owner task
+  // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4). Every other status and an
+  // unreadable record keep it (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
   const releaseClaimAtLaunchEnd = async (issue, startTask) => {
     // The request is read first: a control pass writes the record before it removes the request.
     let pending = true;

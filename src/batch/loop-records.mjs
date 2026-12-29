@@ -83,8 +83,8 @@ export function transitionLoopReport(current, next) {
 }
 
 /**
- * Whether the loop record owes no more work and holds no claim. True for failed, skipped, and
- * succeeded with a recorded cleanup.
+ * Whether the record status lets the batch release its own claim of the loop. True for failed,
+ * skipped, and succeeded with a recorded cleanup. The claim can exist until a release removes it.
  */
 export function loopHoldsNoClaim(loop) {
   if (loop?.status === "failed" || loop?.status === "skipped") return true;

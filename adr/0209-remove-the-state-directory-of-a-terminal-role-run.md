@@ -212,6 +212,8 @@ and the role reference name the command, its envelope, its keep rule, and the re
 12. The sweep ignores a same-key name outside the exact tombstone format, and two overlapping
     retries report one tombstone once.
 
+Note, 2026-12-29 (issue #2783): acceptance check 4 is incomplete. A `--cwd` with no state directory still sweeps the leftovers of its key, as decision 5 states. When it deletes a tombstone, it exits 0 with `removed: true`. When a tombstone delete fails, it exits 1.
+
 ## Consequences
 
 - A parent removes a terminal run's state with one command after the work tree removal, so the

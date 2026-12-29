@@ -184,6 +184,16 @@ bound counts as a failed read.
 The batch stays live while a waiting issue exists, so the owner needs no new start command. A
 decision-waiting loop does not keep the batch live, because only the owner can answer it.
 
+Note, 2026-12-29 (issue #2783): the first sentence of this decision has exceptions. An issue becomes `waiting` only when a launch reads eligibility and reaches the blocker check. In these cases, an issue with an open blocking issue does not become `waiting`:
+
+- An earlier result decides the loop: a failed or refusing pull-request probe, an unread issue, a closed issue, or an unreadable `blockedBy` reply.
+- The open pull request read fails or is partial. The loop stays `queued`, and the batch pauses.
+- The provider refused the worker model of a first attempt, so the loop is `skipped` ([ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)).
+- The main work tree stop gate can stop a loop that has a counted attempt, before the read ([ADR 0405](0405-stop-a-headless-run-on-a-main-work-tree-change.md)).
+- A blocked retry of a `failed` setup loop stays `failed` ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) decision 3).
+- A stopped loop stays `stopped` ([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)).
+- A `batch resume` continuation reads no eligibility. One example is a loop with a counted attempt or an applied answer.
+
 ### 6. Desktop notifications on macOS and Windows announce three events
 
 A notification is sent for a new pending decision, a required owner merge, and batch completion.

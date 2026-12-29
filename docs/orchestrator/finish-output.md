@@ -71,8 +71,8 @@ The envelope then carries
 `summary`, with no transcript event. A finish with the
 field absent, or set to `false`, is a verified finish. The marker cannot be
 combined with `--require-ci`. A run that cannot use `--require-ci`, for example one whose base branch requires a check this credential cannot read,
-finishes with `--compare-head <pr>`, or records the marker when it cannot
-read the PR head. A base branch whose required-check sources each state that it
+finishes with `--compare-head <pr>`. If it cannot read the PR head, it
+records the marker. A base branch whose required-check sources each state that it
 holds no required check can use the gate.
 
 With `--compare-head`, the runtime reads the PR head and

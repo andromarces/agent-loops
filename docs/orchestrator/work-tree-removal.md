@@ -41,8 +41,8 @@ or `interrupted` run, one whose `state.json` is missing or unreadable, one that 
 not a directory, one whose state lock another process holds, one that records a live child
 process, one whose Claude session a live process holds, and one whose session holder check
 cannot read the process table. A kept directory exits 1 and the envelope names the reason. A
-`--cwd` with no state directory exits 0 and removes nothing, and the command never creates that
-directory.
+`--cwd` with no state directory never creates it and removes only leftover directories, claim
+files, and session entries.
 Pass the same `--cwd` spelling that init used; the path need not exist. The command moves the
 directory aside before the delete; a failed delete exits 1, names the leftover, and a later
 call removes it. The delete follows no link or junction, and it removes archived
