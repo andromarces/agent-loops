@@ -38,6 +38,8 @@ The control wrote the marker in the same second as the call. Each probe state wa
 
 A second probe on 2026-12-29 ran `READONLY_NO_SHELL_NO_BROWSER_CONFIG` on a read-only turn and `NO_SHELL_NO_BROWSER_CONFIG` on a `build` turn. It used the adapter with `noShell: true` and `noBrowser: true` on macOS 27.4 arm64, OpenCode v0.0.0-dev-1625, and `opencode/deepseek-v4.1-flash-free`. Each `tools.opencode.worktree_create` call returned `Unknown tool 'opencode.worktree_create'`. After 90 seconds, neither turn had left a new worktree, worktree folder, or start command marker. The control turns made the same call with `READONLY_NO_BROWSER_CONFIG` and `NO_BROWSER_CONFIG`, which carry no worktree deny. Each control call returned a new worktree directory, and the start command wrote the marker.
 
+A third probe on 2026-12-29, with the same OS, OpenCode version, and model, called `tools.opencode.worktree_list` and `tools.opencode.worktree_remove`. Each no-shell turn ran `READONLY_NO_SHELL_CONFIG` or `NO_SHELL_CONFIG` against a worktree that was made outside the model on its own branch. Both list calls returned the worktrees and changed none. On the `build` turn, the remove call removed the worktree and its folder, and the branch remained. The read-only remove call returned `Unknown tool`, as did a control under `READONLY_CONFIG`, so the no-shell policy did not cause that refusal. No call wrote the start command marker, and [#2816](https://github.com/andromarces/agent-loops/issues/2816) decides whether to deny removal.
+
 ## Consequences
 
 - The worktree create tool is denied to the OpenCode worker turns of a `--worker-no-shell` run and to its read-only worker probes. Reviewer and orchestrator turns of that run receive no worktree deny.
@@ -47,7 +49,7 @@ A second probe on 2026-12-29 ran `READONLY_NO_SHELL_NO_BROWSER_CONFIG` on a read
 
 ## Alternatives
 
-1. **Deny every worktree tool.** Rejected: the issue names creation, which runs the start command. No probe ran the list or remove tools.
+1. **Deny every worktree tool.** Rejected: the issue names creation, which runs the start command. The list and remove tools ran no start command in a later probe, and [#2816](https://github.com/andromarces/agent-loops/issues/2816) holds the removal decision.
 2. **Deny the action in the browser-only entries too.** Rejected: those turns keep the shell.
 3. **Rely on the prompt.** Rejected: prompt text cannot enforce the policy.
 
@@ -55,7 +57,9 @@ A second probe on 2026-12-29 ran `READONLY_NO_SHELL_NO_BROWSER_CONFIG` on a read
 
 - [Issue #2790: OpenCode no-shell turns create worktrees and run the project start command](https://github.com/andromarces/agent-loops/issues/2790)
 - [Issue #2789: OpenCode no-shell turns reach denied actions through fetch on opencode:///api](https://github.com/andromarces/agent-loops/issues/2789)
+- [Issue #2816: Decide whether OpenCode no-shell build turns may remove worktrees](https://github.com/andromarces/agent-loops/issues/2816)
 - [PR #2802](https://github.com/andromarces/agent-loops/pull/2802)
+- [PR #2815](https://github.com/andromarces/agent-loops/pull/2815)
 - Implementation: the no-shell entries in `src/agents/opencode.mjs`, the help text in `src/help.mjs` and `src/batch/cli.mjs`, and `docs/reference/role.md`
 - Tests: `tests/agents/opencode.args.test.mjs`
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
