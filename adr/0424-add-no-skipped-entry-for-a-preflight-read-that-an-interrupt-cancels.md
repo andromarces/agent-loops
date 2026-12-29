@@ -30,5 +30,6 @@ ADR 0418 names only the launcher. The preflight of `batch start` runs before any
 ## Links
 
 - Issue: [#2810](https://github.com/andromarces/agent-loops/issues/2810)
+- Pull request: [#2814](https://github.com/andromarces/agent-loops/pull/2814)
 - Code: [`src/batch/supervisor.mjs`](../src/batch/supervisor.mjs), [`src/batch/eligibility.mjs`](../src/batch/eligibility.mjs)
 - Reference: [`docs/reference/batch.md`](../docs/reference/batch.md)
