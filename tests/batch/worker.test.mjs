@@ -910,7 +910,7 @@ test("runs no turn end step for a setup command that ends on its own", async () 
   expect(endWindowsTurn).not.toHaveBeenCalled();
 });
 
-// Requirement: a deferred give-up keeps the setup timeout, and a cancel after the step end does not
+// Requirement: a deferred give-up keeps the setup timeout, and a cancel after the late step does not
 // rename it (issue 2807).
 test.each([
   ["during the late step", 11_200, true],

@@ -23,10 +23,10 @@ A call gives up on a live child `KILL_GRACE_MS`, 10 s, after its timeout or canc
 
 ## Decision
 
-1. **Give-up.** The give-up of a live child keeps its time, its warning, and its pipe ends. It ends the checks of the call and fixes the result.
+1. **Give-up.** The give-up of a live child keeps its time, its warning, and its pipe ends. It ends the checks of the call and fixes the flags that `exec` and `execBounded` return. Before the step ends, `runSetup` also counts a cancel, and the test-command runner counts a cancel or its timeout, as before this decision.
 2. **Deferral.** Only the settle can wait. The wait needs a turn end step and a delayed force kill that execa arms at the abort. The call settles after the step, at the root exit, or else the force-kill delay plus 1 s after the present kill. The root exit counts while another process holds a pipe. The rule does not cover the execa option `gracefulCancel`, which arms that kill later and has no production caller.
-3. **Later events.** A later exit, timeout, cancel, or rejection does not change the result. A later cancel stays on the signal of the caller.
-4. **Signal state for `--setup-cmd`.** A later settle adds `canceledAtStep` to the result, the signal state at the end of the step. `runSetup` reads it, so a cancel after the step end does not rename the outcome.
+3. **Later events.** A later exit, timeout, cancel, or rejection does not change those flags. A later cancel stays on the signal of the caller.
+4. **Signal state for `--setup-cmd`.** A later settle adds `canceledAtStep` to the result, the signal state at the later of the step end and the give-up. `runSetup` reads it, so a cancel after both does not rename the outcome.
 5. **Scope.** An exited child, a call with no step, each POSIX call, and each call that sends its own kill get no deferral. `--test-cmd` sends its own kill, so it settles at the give-up, or at the end of a later step. The give-up times, pipe checks, and flags of these calls do not change.
 6. **Delays.** An agent turn counts its `forceKillAfterDelay`, which defaults to 2 s. A bounded call with a positive `timeoutMs`, such as `--setup-cmd`, counts 1 s. Another bounded call that lets execa kill counts 5 s when the value is absent or `true`. Where execa receives `false`, it arms no force kill, so no deferral follows.
 7. **Order.** The step runs first, then the present kill or the kill of the caller. An execa force kill, where armed, follows the present kill. The step deadline stays 7 s.
@@ -65,7 +65,7 @@ The new wait was not run on Windows. The Windows verification checklist ([issue 
 2. **Raise `KILL_GRACE_MS`.** Not taken. Every call with a surviving child then waits longer, POSIX calls included.
 3. **Send SIGKILL at the give-up.** Not taken. The step can still run then, so the force kill can come before the present kill.
 4. **No backstop.** Not taken. The present kill and the settle then depend on the step alone.
-5. **Keep the checks during the deferral.** Not taken. A later trigger or exit can then change the result of the call.
+5. **Keep the checks during the deferral.** Not taken. A later trigger or exit can then change the flags that the call returns.
 6. **Defer `--test-cmd` too.** Not taken. No force kill follows its SIGKILL. The wait also delays its evidence read, and a second `SIGINT` before that read forces the exit.
 
 ## Authors

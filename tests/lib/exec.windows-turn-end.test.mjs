@@ -556,7 +556,7 @@ test.each(["turn", "bounded"])(
   },
 );
 
-// Requirement: a root live at the give-up ends the deferral at its exit, with the result of that
+// Requirement: a root live at the give-up ends the deferral at its exit, with the flags of that
 // give-up (ADR 0423).
 test.each(["turn", "bounded"])(
   "ends the deferred wait of a %s when its root exits",
@@ -591,7 +591,7 @@ test.each(["turn", "bounded"])(
   },
 );
 
-// Requirement: a later trigger during the deferral does not change that result (ADR 0423).
+// Requirement: a later trigger during the deferral does not change the returned flags (ADR 0423).
 test.each([
   ["turn", "cancel", "timeout"],
   ["turn", "timeout", "cancel"],
@@ -710,15 +710,15 @@ test.each(
   expect(state.options.forceKillAfterDelay).toBe(given);
 });
 
-// Requirement: an exit at 10.5 s leaves the result of the first trigger, before or after its
-// give-up (ADR 0423).
+// Requirement: an exit at 10.5 s leaves the flags of the first trigger, before or after its give-up
+// (ADR 0423).
 test.each([
   ["turn", "cancel", "timeout", undefined],
   ["turn", "timeout", "cancel", 1],
   ["bounded", "cancel", "timeout", undefined],
   ["bounded", "timeout", "cancel", 1],
 ])(
-  "keeps the outcome of a %s with its %s and a later %s, and a root that exits at 10.5 s",
+  "keeps the flags of a %s with its %s and a later %s, and a root that exits at 10.5 s",
   async (shape, first, later, exitCode) => {
     const call = survivor(shape, stepOf(11_500), { timeout: 1, stdout: new Socket() });
     const launched = performance.now();
@@ -745,9 +745,9 @@ test.each(["turn", "bounded"])("ends the read of a deferred %s at its give-up", 
   await call.outcome;
 });
 
-// Requirement: a rejection of execa during a deferral does not replace the result (ADR 0423). A
-// caller can pass `reject` to a bounded call.
-test("keeps the result of a deferred bounded call whose execa call then rejects", async () => {
+// Requirement: a rejection of execa during a deferral does not replace the returned flags (ADR
+// 0423). A caller can pass `reject` to a bounded call.
+test("keeps the flags of a deferred bounded call whose execa call then rejects", async () => {
   const call = survivor("bounded", stepOf(10_500));
   await call.trigger("cancel");
   await vi.advanceTimersByTimeAsync(10_200);

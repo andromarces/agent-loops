@@ -158,9 +158,9 @@ function drainGraceOf(value) {
  *
  * With a Windows turn end step and an execa force kill, a live child can settle after its give-up.
  * A later settle comes at the child exit, or `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the
- * present kill. `forceKillMs` is `false` for a call that waits for no force kill. The result and
- * its checks end at the give-up. A later settle adds `canceledAtStep`, the signal state at the end
- * of the step (ADR 0423).
+ * present kill. `forceKillMs` is `false` for a call that waits for no force kill. The give-up fixes
+ * the returned flags and ends the checks. A later settle adds `canceledAtStep`, the signal state at
+ * the later of the step end and the give-up (ADR 0423).
  */
 function settleWithin(
   subprocess,
