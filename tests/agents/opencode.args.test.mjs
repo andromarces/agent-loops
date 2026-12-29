@@ -96,7 +96,8 @@ test("opencode sends the read-only agent entry on a read-only turn", async () =>
 });
 
 // Usefulness: verifies the no-shell worker entry denies the delegation routes and worktree creation,
-// which runs the project start command (issue #2790). Not redundant: only this case covers build.
+// which runs the project start command (issue #2790). Not redundant: only this case asserts the
+// exact standalone `build` entry.
 test("opencode sends the no-shell agent entry on a worker turn and none without the flag", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 

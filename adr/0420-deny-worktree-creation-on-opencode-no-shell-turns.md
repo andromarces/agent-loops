@@ -38,7 +38,7 @@ The control wrote the marker in the same second as the call. Each probe state wa
 
 ## Consequences
 
-- The worktree create tool is denied to every OpenCode turn of a `--worker-no-shell` run.
+- The worktree create tool is denied to the OpenCode worker turns of a `--worker-no-shell` run and to its read-only worker probes. Reviewer and orchestrator turns of that run receive no worktree deny.
 - Issue [#2789](https://github.com/andromarces/agent-loops/issues/2789) records a code reading: the route list behind `fetch` on `opencode:///api/` holds worktree routes. The entries do not deny `opencode_api`, and no probe ran those routes.
 - So OpenCode does not yet fully meet decision 2 of ADR 0243.
 - A turn with the browser policy only, or with no worker policy, can still create a worktree.
