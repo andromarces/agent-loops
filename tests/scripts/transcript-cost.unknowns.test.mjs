@@ -73,8 +73,8 @@ describe("model, effort, and CLI names", () => {
 });
 
 describe("unresolved role model", () => {
-  // Requirement "take no model name from an unresolved record": with no model flag and two usage
-  // models, the route is unknown, and each usage model keeps its own tokens.
+  // Requirement "take no model name from an unresolved record". With one invocation, no model flag,
+  // and two usage models, the route is unknown. Each usage model keeps its own tokens.
   // Writer: the Claude adapter, `src/agents/claude.mjs` (ADR 0419).
   test("takes no role model from an unresolved record", () => {
     const roles = structuredClone(ROLES);
