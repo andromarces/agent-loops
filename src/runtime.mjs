@@ -653,6 +653,8 @@ async function runLoopBody(options, excerptState, delivery) {
       stepsUsed: 0,
       taskIssueChanged,
       followsNullReport: Boolean(worker.followUp),
+      // A dropped record means another task or child session, so the report has no follow-up turn.
+      reportFollowUp: worker.followUp !== null,
       resumedWorkerModel: worker.model ?? "CLI default",
       // The note of a pull request number that this run does not hold is dropped.
       declaredPr: earlierStoppedTurn.declaredPr === declaredPr ? declaredPr : null,

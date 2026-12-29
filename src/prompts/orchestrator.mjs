@@ -1073,6 +1073,8 @@ export function resultPrompt({
   resumedWorkerModel = null,
   // True when this result answers the report follow-up of a null report.
   followsNullReport = false,
+  // False when no child turn can restate the null report of this result.
+  reportFollowUp = true,
   // `{ holds(rule), carry(rule) }` of the orchestrator conversation. Null sends every rule in full.
   delivery = null,
 }) {
@@ -1086,7 +1088,7 @@ export function resultPrompt({
   const rawValue = result.response;
   const reportExcerpt = excerpts.report ?? null;
   const rawExcerpt = excerpts.raw ?? null;
-  if ((hasReport && !reportValue) || followsNullReport) {
+  if (reportFollowUp && ((hasReport && !reportValue) || followsNullReport)) {
     fieldRules.push({ field: "report", text: reportFollowUpRule(result.role) });
   }
   if (carriesField(taskIssueChanged))

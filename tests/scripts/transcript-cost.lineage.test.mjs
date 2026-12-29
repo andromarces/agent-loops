@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { buildReport, readInputs } from "../../scripts/transcript-cost.mjs";
 import { recordModelChange } from "../../src/lib/change-records.mjs";
-import { carryEarlierEvents, restoreSessions } from "../../src/lib/continuation.mjs";
+import {
+  carryEarlierEvents,
+  restoreSessions,
+  stoppedTurnEvents,
+} from "../../src/lib/continuation.mjs";
 import {
   action,
   at,
@@ -216,6 +220,42 @@ describe("identity of events and inputs", () => {
       ["claude", "claude-opus-5-6", "low"],
       ["codex", "gpt-6.2-sol", "high"],
     ]);
+  });
+});
+
+describe("a stopped worker result copied into another file", () => {
+  const stopped = () => {
+    const events = childTurn("worker", 1, 1, claude({ input: 10 }), {
+      mainWorkTreeChanged: [".mcp.json"],
+    });
+    events.at(-1).mainWorkTreeStop = true;
+    return headless(events, { roles: rolesWith(), exitCode: 1, error: "stopped" });
+  };
+  const next = (earlier) => {
+    const run = continued(
+      earlier,
+      [...childTurn("reviewer", 1, 30, codex(100, 40, 10)), ...finish(1, 40)],
+      { sameFile: false, from: "/runs/moved.json" },
+    );
+    return { ...run, events: [...stoppedTurnEvents(earlier), ...run.events] };
+  };
+
+  // Requirement "join attempts across resume without double counting" (#2737 with #2761).
+  // Usefulness: the copy starts with a result, which no other lineage test covers.
+  // Writer: `stoppedTurnEvents` of `src/cli.mjs`.
+  test("counts one attempt for each run", () => {
+    const first = stopped();
+    const built = report([source(first), source(next(first))]);
+    expect(built.totals).toMatchObject({ loops: 1, attempts: 2, workerTurns: 1, reviewerTurns: 1 });
+    expect(built.coverage.incompleteHistory).toBe(0);
+  });
+
+  // Requirement "show incomplete coverage explicitly". Usefulness: without the stopped run, only
+  // the copy shows that its usage is absent.
+  test("reports an absent stopped run as incomplete history", () => {
+    const built = report([source(next(stopped()))]);
+    expect(built.coverage.incompleteHistory).toBe(1);
+    expect(built.totals.workerTurns).not.toBe(1);
   });
 });
 

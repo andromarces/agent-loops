@@ -382,6 +382,7 @@ Every supported adapter maps its usage as above. An `invocation` event omits `us
 `contextTokens` is a number only when the adapter exposes one request's current context use. Claude uses the final assistant message. OpenCode uses the final `step_finish` step. Codex and Copilot record null, because their usage is cumulative for the session. Antigravity records null, because its result usage aggregates the turn. Muse records null because its output reports no context size.
 
 An `invocation` event also carries `conversationCompacted: true` when its turn compacted the role conversation.
+It carries `compactionUnknown: true` when the check for a compaction could not complete.
 Claude Code and Codex report this signal.
 OpenCode reports it only under the conditions below.
 Copilot, Antigravity, and Muse report no signal, so the runtime detects no compaction for them (ADR 0383).

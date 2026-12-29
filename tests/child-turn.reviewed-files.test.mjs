@@ -555,6 +555,10 @@ const BAD_TURNS = {
     state.conversationCompacted = true;
     return ACCEPT;
   },
+  uncheckedCompaction: (state) => {
+    state.compactionUnknown = true;
+    return ACCEPT;
+  },
   replaced: (state) => {
     state.conversationReplaced = true;
     return ACCEPT;

@@ -119,7 +119,8 @@ export function createReviewedTurn(role, cwd) {
     /**
      * Records an ok turn that reviewed an exact state: a baseline for a first, fresh, or proven
      * turn, else an answer. After an empty list on the same session id, it writes no record, and the
-     * mark keeps the digest of the present one.
+     * mark keeps the digest of the present one. `compacted` is also true when the check for a
+     * compaction could not complete.
      */
     async complete({ report, compacted, replaced }) {
       const id = role.sessionId;

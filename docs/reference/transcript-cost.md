@@ -87,6 +87,9 @@ A headless file that continues no run proves the start of a loop.
 So does a batch loop record, or a JSONL file with no absent child step.
 An earlier-run event, such as a restored pull request, removes the proof of a headless start.
 With no proven start, the first turn of each role has no baseline.
+A continuation into another file can start with a copy of a stopped worker result ([ADR 0405](https://github.com/andromarces/agent-loops/blob/main/adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md)).
+The script counts that result only in the file of the stopped run. Without that file, the earlier run is absent.
+
 `coverage.incompleteHistory` counts a loop with an absent predecessor, an absent earlier run, or an absent child step.
 
 ### Run state
@@ -280,7 +283,8 @@ A fast OpenAI tier costs more than the high end of the range.
 - Claude, Codex, and OpenCode can report a compaction. A transcript records it only when it happens.
 - A recorded compaction counts for its call, also when the CLI of that call is unknown.
 - Only a run with a recorded compaction proves that its other calls record the signal.
-- `compactionObservable` counts each recorded compaction, and the Claude, Codex, and OpenCode calls of such a run.
+- A call with `compactionUnknown: true` and no recorded compaction is unknown.
+- `compactionObservable` counts each recorded compaction, and the other Claude, Codex, and OpenCode calls of such a run.
 - `compactions` of every other call is unknown.
 - A replacement is a counter break, a model or CLI change, or a context-limit failure.
 - A session is a role conversation between two replacements. A JSONL step count that falls also starts one. The first turn of a session is a first turn.

@@ -393,13 +393,27 @@ export async function readInputs(paths) {
 
 // ---- Scope and join -----------------------------------------------------------------------
 
-const eventsOf = (source) =>
-  (source.kind === "jsonl" ? source.data : (source.data?.events ?? [])).filter(isJsonObject);
+/**
+ * The events of one source, and the stopped worker result that its writer copied from another file
+ * (ADR 0405), or null. No run starts with a result, so the copy ends at the first boundary. The
+ * file of the stopped run holds the same event.
+ */
+function eventsOf(source) {
+  const events = (source.kind === "jsonl" ? source.data : (source.data?.events ?? [])).filter(
+    isJsonObject,
+  );
+  const boundary = events.findIndex((event) => event.type === "continued");
+  const copied =
+    events[0]?.type === "result" && events[0].mainWorkTreeStop === true && boundary !== -1;
+  return copied
+    ? { events: events.slice(boundary + 1), copiedStop: `${sha256(canonical(events[0]))}#0` }
+    : { events, copiedStop: null };
+}
 
 /** The facts of one source that decide which sources belong to one loop. */
 function sourceFacts(source) {
   const { kind, data, meta } = source;
-  const events = eventsOf(source);
+  const { events, copiedStop } = eventsOf(source);
   const key = sha256(canonical([kind, data, meta]));
   const seen = new Map();
   // An identity is the event and its position among equal events of one source.
@@ -433,6 +447,7 @@ function sourceFacts(source) {
     carried: events.some((event) => event.type === "continued"),
     continueFrom: data?.options?.continueFrom ?? null,
     predecessor: false,
+    copiedStop,
   };
 }
 
@@ -511,6 +526,9 @@ function joinSources(sources) {
   pairs((a, b) => a.loop !== null && a.loop === b.loop);
   pairs(sameLineage);
   links.forEach(([a, b]) => union(a, b));
+  pairs(
+    (a, b) => a.cwd === b.cwd && (a.ids.includes(b.copiedStop) || b.ids.includes(a.copiedStop)),
+  );
   pairs(sharesSession);
   const chains = [...new Set(group.values())].map((chain) => chain.files);
   const dropped = [...unique.values()].filter((item) => !all.includes(item));
@@ -774,7 +792,11 @@ function timelineOf(files) {
     doubts.push(...(found ?? []));
     const separate = kind === "headless" && file.continueFrom && !file.carried;
     // A missing predecessor leaves the start of this file without a baseline.
-    if (separate && !file.predecessor && ids.length > 0) holes.add(ids[0]);
+    const missing =
+      file.copiedStop === null
+        ? separate && !file.predecessor
+        : !files.some((other) => other.ids.includes(file.copiedStop));
+    if (missing && ids.length > 0) holes.add(ids[0]);
     if (kind === "headless" && !file.continueFrom && !provesEarlierRun(segments[0])) {
       if (ids.length > 0) starts.add(ids[0]);
     }
@@ -1291,18 +1313,22 @@ function normalizeLoop(loop, timeline) {
       entries: normalized.entries,
       contextTokens: count(event.contextTokens),
       compacted: event.conversationCompacted === true,
+      compactionUnknown: event.compactionUnknown === true,
       // A writer of `contextTokens` also records a context-limit failure.
       limitSignal: "contextTokens" in event,
       promptBytes: count(event.promptBytes),
     });
   }
   // A compaction is recorded only when true. A recorded one counts for its call, whatever the CLI.
-  // It also proves that its run records the signal, so a call of that run with none states none.
+  // It also proves that its run records the signal, so a call of that run with none states none,
+  // unless its own check could not complete.
   const proven = new Set(loop.invocations.filter((item) => item.compacted).map((i) => i.attempt));
   for (const invocation of loop.invocations) {
     invocation.observable =
       invocation.compacted ||
-      (COMPACTION_CLIS.has(invocation.cli) && proven.has(invocation.attempt));
+      (COMPACTION_CLIS.has(invocation.cli) &&
+        proven.has(invocation.attempt) &&
+        !invocation.compactionUnknown);
   }
 }
 

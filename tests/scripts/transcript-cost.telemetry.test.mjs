@@ -271,6 +271,25 @@ describe("a recorded compaction of a call with an unknown CLI", () => {
   });
 });
 
+// Requirement "an incomplete compaction check is not a negative result" (#2720 with #2737).
+// Usefulness: another call of the run records the signal, which no other test joins with a failed check.
+// Writer: `src/agents/opencode.mjs` and `src/child-turn.mjs`.
+test("leaves a call with an incomplete compaction check unknown", () => {
+  const events = [
+    invocation("worker", 1, 1, claude({ input: 10 }), { conversationCompacted: true }),
+    result("worker", 1, 2),
+    invocation("worker", 2, 10, claude({ input: 10 }), { compactionUnknown: true }),
+    result("worker", 2, 11),
+    invocation("worker", 3, 20, claude({ input: 10 })),
+    result("worker", 3, 21),
+  ];
+  const { context } = report([source(headless(events))]);
+  expect(context.roles.worker).toMatchObject({
+    compactions: { sum: 1, partial: true, known: 2, total: 3 },
+    compactionObservable: 2,
+  });
+});
+
 // One complete `role dispatch` file: each optional field that this writer records, and a logged
 // switch for quota before the third worker turn.
 const dispatched = () => {

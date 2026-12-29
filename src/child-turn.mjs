@@ -170,6 +170,7 @@ export async function invoke({
       promptBytes,
       contextTokens,
       ...(conversationCompacted ? { conversationCompacted: true } : {}),
+      ...(compactionUnknown ? { compactionUnknown: true } : {}),
       ...(quotaExhausted ? { quotaExhausted: true } : {}),
       ...(quotaExhausted && typeof quotaResetAt === "string" && quotaResetAt !== ""
         ? { quotaResetAt }
@@ -474,6 +475,8 @@ export async function runChild(options) {
   const reviewedTurn = isReviewer ? createReviewedTurn(role, cwd) : null;
   // Whether a call of this turn compacted the role conversation.
   let sessionCompacted = false;
+  // Whether a compaction check of this turn could not complete.
+  let compactionUnproven = false;
   // The body-edit gate for every turn of this call: the known PR and the init task never change
   // inside one call. A full worker turn sets or removes the pending mark from this gate.
   const bodyEditGateOpen = bodyEditRulesNeeded({ pr: bodyEditPr, task });
@@ -611,8 +614,9 @@ export async function runChild(options) {
         onAdapterCall: () => {
           taskPromptReachedAdapter = true;
         },
-        onCompacted: (value) => {
+        onCompacted: (value, unknown) => {
           compacted = value;
+          if (unknown) compactionUnproven = true;
         },
       });
     } finally {
@@ -714,6 +718,7 @@ export async function runChild(options) {
     lastCallCompacted = false;
     // A compaction of the dropped session says nothing about the fresh one.
     sessionCompacted = false;
+    compactionUnproven = false;
     sessionDropped = true;
     clearRoleSession(role);
   };
@@ -1077,7 +1082,7 @@ export async function runChild(options) {
     if (parsed && !signal?.aborted) {
       await reviewedTurn?.complete({
         report: parsed.report,
-        compacted: sessionCompacted,
+        compacted: sessionCompacted || compactionUnproven,
         replaced: replacementSeen > 0,
       });
     }

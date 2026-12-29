@@ -64,6 +64,7 @@ import { runChild } from "../src/child-turn.mjs";
 import { runLoop } from "../src/runtime.mjs";
 import { workerPrompt } from "../src/prompts/worker.mjs";
 import { setVerbose } from "../src/lib/log.mjs";
+import { sha256 } from "../src/lib/hash.mjs";
 import { scripted } from "./agent-doubles.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import {
@@ -2792,6 +2793,40 @@ test("a delivered stopped result states a refusal as past evidence", async () =>
   expect(prompt).toContain('"refusedModel":"p/m1"');
   expect(prompt).not.toContain("abort with the");
   expect(prompt).toContain("past evidence. This continuation uses this worker model: p/m2.");
+});
+
+// Requirement: a stopped null report asks for no restatement when the continuation has another task
+// (issues #2720 and #2761).
+// Usefulness: joins the dropped follow-up record with the delivered result. The same task keeps the rule.
+test.each([
+  ["another task", "0".repeat(64), false],
+  ["the same task", sha256("Task 2761"), true],
+])("a stopped null report under %s", async (_name, digest, restated) => {
+  const run = await runMainTreeCase({
+    turns: [],
+    orchestratorReplies: [JSON.stringify({ action: "abort", reason: "read only" })],
+    options: {
+      task: "Task 2761",
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: {
+          kind: "work",
+          sessionId: "work-1",
+          followUp: { task: digest, sessionId: "work-1" },
+        },
+        reviewer: { kind: "rev", sessionId: null, followUp: null },
+      },
+      earlierStoppedTurn: {
+        result: { role: "worker", status: "ok", report: null, response: "done" },
+        taskIssueChanged: null,
+        declaredPr: null,
+        undeclaredPr: null,
+      },
+    },
+  });
+  const [{ prompt }] = run.orchestrator.recorded;
+  expect(prompt).toContain("Role execution result:");
+  expect(prompt.includes("gets one run_worker turn of the same role")).toBe(restated);
 });
 
 // Requirement: a repair that lands in another conversation still carries the undelivered stopped
