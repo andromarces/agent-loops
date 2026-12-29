@@ -127,6 +127,8 @@ export function createLoopLauncher({
   launchEnds = new Map(),
   signal,
   isStopped,
+  // Ends a resume that an interrupt stopped before it owned the batch.
+  halt = () => {},
   changeLoop,
   notify,
   planTree,
@@ -273,6 +275,7 @@ export function createLoopLauncher({
         throw Object.assign(new Error(reason), { batchWide: true });
       }
     }
+    halt();
     const claim = await readClaim(runsRoot, prepared.repoKey, issue);
     // A loop that already has its own work tree and a counted attempt may have pushed the pull
     // request head past the frozen start head. Reconciliation recognizes that own push.
@@ -366,21 +369,25 @@ export function createLoopLauncher({
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   const launchClaim = async (issue, { claim, retrySetup }) => {
     const ownClaim = !retrySetup && claim.exists && claim.record?.batchId === batchId;
-    const claimResult = ownClaim
-      ? { acquired: true }
-      : await acquireClaim(
-          runsRoot,
-          prepared.repoKey,
-          issue,
-          {
-            batchId,
-            repo: prepared.repo,
-            workTree: prepared.workTreeRoot,
-            pid: process.pid,
-            startTime: await supervisorStartTime(),
-          },
-          { onStale: staleClaimRule({ runsRoot, batchId, issue, repo: prepared.repo }) },
-        );
+    let claimResult = { acquired: true };
+    if (!ownClaim) {
+      halt();
+      const startTime = await supervisorStartTime();
+      halt();
+      claimResult = await acquireClaim(
+        runsRoot,
+        prepared.repoKey,
+        issue,
+        {
+          batchId,
+          repo: prepared.repo,
+          workTree: prepared.workTreeRoot,
+          pid: process.pid,
+          startTime,
+        },
+        { onStale: staleClaimRule({ runsRoot, batchId, issue, repo: prepared.repo }) },
+      );
+    }
     if (!claimResult.acquired) {
       // A setup retry that loses the claim stays failed with reason setup-failed. It writes no
       // skip and releases no claim that another run holds
@@ -399,6 +406,7 @@ export function createLoopLauncher({
   // The work tree step builds the task, creates or verifies the work tree, and marks the loop
   // queued. It returns the updated loop and the continuation facts.
   const launchWorkTree = async (issue, { item, loop, itemTitle, retrySetup, launchRead }) => {
+    halt();
     let title = item.kind === "issue" ? `issue ${item.number}` : `pull request ${item.number}`;
     if (item.kind === "pr" && typeof loop.prTitle === "string" && loop.prTitle.trim() !== "") {
       title = loop.prTitle;

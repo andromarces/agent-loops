@@ -149,19 +149,21 @@ export async function removeSupervisorLease(file) {
   await rm(file, { force: true });
 }
 
-/** Each readable lease of the batch: its file and its recorded owner. */
-async function* readableLeases({ paths, batchId }) {
+/**
+ * Whether a live supervisor holds a lease for the batch. A crash leaves a lease whose owner is
+ * dead, so only a readable record with a live owner counts.
+ */
+export async function supervisorLive({ paths, batchId, alive = ownerAlive }) {
   let entries;
   try {
     entries = await readdir(paths.supervisors(batchId));
   } catch (err) {
-    if (err?.code === "ENOENT") return;
+    if (err?.code === "ENOENT") return false;
     throw err;
   }
   for (const name of entries) {
     if (!name.endsWith(".json")) continue;
-    const file = join(paths.supervisors(batchId), name);
-    const text = await readStoreText(file);
+    const text = await readStoreText(join(paths.supervisors(batchId), name));
     if (text === null) continue;
     let record;
     try {
@@ -170,33 +172,9 @@ async function* readableLeases({ paths, batchId }) {
       continue;
     }
     if (!isJsonObject(record) || !Number.isInteger(record.pid)) continue;
-    yield { file, owner: { pid: record.pid, startTime: record.startTime ?? null } };
-  }
-}
-
-/**
- * Whether a live supervisor holds a lease for the batch. A crash leaves a lease whose owner is
- * dead, so only a readable record with a live owner counts.
- */
-export async function supervisorLive({ paths, batchId, alive = ownerAlive }) {
-  for await (const { owner } of readableLeases({ paths, batchId })) {
-    if (await alive(owner)) return true;
+    if (await alive({ pid: record.pid, startTime: record.startTime ?? null })) return true;
   }
   return false;
-}
-
-/**
- * Removes each lease of a dead owner. An unreadable lease stays. A failure is logged and never
- * thrown, because a lease that stays reads as not live.
- */
-export async function removeDeadSupervisorLeases({ paths, batchId }) {
-  try {
-    for await (const { file, owner } of readableLeases({ paths, batchId })) {
-      if (!(await ownerAlive(owner))) await removeSupervisorLease(file);
-    }
-  } catch (err) {
-    logWarn(`batch ${batchId}: a dead supervisor lease was not removed: ${err?.message ?? err}`);
-  }
 }
 
 /** The control request file of one item. */

@@ -400,9 +400,7 @@ writes the changed loop checkpoints, marks the loop of each signaled child `inte
 [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) for the claim of a setup retry that the interrupt
 stops before its child starts: the batch can release it. Partially superseded by
 [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md): a cancel during the push
-permission check marks no batch `interrupted`. Partially superseded by
-[ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md): an interrupt of a resume that does not own
-the batch stores no batch status.
+permission check marks no batch `interrupted`.
 
 A second SIGINT ends the batch without waiting, with the same exit code. A child tree may
 then survive, and a checkpoint may lag. A hard kill (SIGKILL, a closed terminal, a lost

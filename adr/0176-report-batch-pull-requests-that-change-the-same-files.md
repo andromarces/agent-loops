@@ -31,7 +31,6 @@ Partially superseded by [ADR 0417](0417-keep-the-batch-status-when-an-interrupt-
 The replaced parts are decision 8's record of `interrupted` when no terminal status is stored.
 The matching consequence, that a stop during the overlap read ends the batch as interrupted, is replaced too.
 Both are replaced only for a resume that does not own the batch.
-That consequence still holds that a later resume reports a missing overlap, so no completed batch lacks its report.
 Every other part stays in force.
 
 ## Superseded by

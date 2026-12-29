@@ -172,7 +172,7 @@ async function rewriteRecord(file, { initial = null, missing, superseded, writte
   if (next === undefined || next === null || same(next, current)) return false;
   const text = `${JSON.stringify(next, null, 2)}\n`;
   if ((await writeFileAtomic(file, text, { superseded })) === false) return false;
-  written?.(next);
+  written?.(next, current);
   return true;
 }
 
@@ -229,7 +229,7 @@ export async function updateLoop(
 /**
  * As `updateLoop`, for the batch manifest. Returns true when a write happened. `superseded` runs
  * under the lock, synchronously before each rename, as in `writeFileAtomic`. A true result writes
- * nothing. `written` gets the record after its rename, before the lock release.
+ * nothing. `written` gets the new and the former record after the rename, before the lock release.
  */
 export async function updateManifest(
   runsRoot,

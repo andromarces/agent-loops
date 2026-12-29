@@ -116,7 +116,6 @@ import {
   listControlRequests,
   readControlRequest,
   removeControlRequest,
-  removeDeadSupervisorLeases,
   removeSupervisorLease,
   removeWithRetry,
   withControlGate,
@@ -404,10 +403,12 @@ export async function runBatch(options) {
     stopAfterThrow: async () => {},
     canceledResult: () => null,
     unownedInterrupt: () => false,
+    halt: () => {},
     lease: null,
     createLease: async (signal) => {
       if (run.lease !== null) return;
       const id = options.prepared.id;
+      run.halt();
       try {
         await withControlGate(
           { paths, batchId: id },
@@ -418,7 +419,7 @@ export async function runBatch(options) {
             if ((await stat(paths.manifest(id)).catch(() => null)) === null) {
               throw Object.assign(new Error(`No batch ${id}.`), { usage: true });
             }
-            await removeDeadSupervisorLeases({ paths, batchId: id });
+            run.halt();
             // Recorded under the gate, so a failed gate release still leaves the removal its path.
             run.lease = await createSupervisorLease({ paths, batchId: id });
           },
@@ -487,11 +488,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   let terminalAtStart = false;
   let interrupted = false;
-  // A resume owns the batch once it holds its supervisor lease and no interrupt precedes its
-  // `running` write. Until then an interrupt stores no batch status
+  // A `batch start` owns its batch. A resume takes ownership later, and an interrupt before that
+  // stores no batch status
   // (adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md).
   let owned = !prepared.resume;
-  // The status that this command stored or confirmed while it did not own the batch.
+  // The manifest that this command last wrote, from its first rename that changed the status.
   let stored = null;
   let hard = false;
   // A second SIGINT releases the throw cleanup from its wait, as decision 9 requires.
@@ -709,6 +710,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
       if (current === null || !loopHoldsNoClaim(current)) continue;
       loops.set(issue, current);
+      halt();
       try {
         const released = await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
         if (!released && reportHeld) {
@@ -925,7 +927,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       else {
         status = "paused";
         pausedReason ??= residual;
-        // An interrupt drops the reason, so the log keeps the cause of a failed release.
+        // An interrupt drops the reason, so the log keeps it.
         if (interrupted) logWarn(`batch ${id}: the residual check failed: ${residual}`);
       }
     }
@@ -963,6 +965,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       completionCleared ||
       (manifest.setupRetryIssues?.length ?? 0) > 0
     ) {
+      halt();
       const decision = await updateManifestReturning(runsRoot, id, (value) => value, {
         createParent: false,
       });
@@ -1014,6 +1017,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         trial = null;
       }
     }
+    halt();
     const updated = await updateManifestReturning(
       runsRoot,
       id,
@@ -1055,7 +1059,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     );
     if (unownedInterrupt() && !updated.changed) return unownedResult();
     manifest = updated.manifest;
-    stored = manifest;
     const complete = status === "completed" || status === "failed";
     // Every refusal point returns through this one path. It reads the persisted manifest and every
     // current loop record again, so a stale finalizer never mixes its older loop results into the
@@ -1086,25 +1089,29 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         // command then refuses this mark and stops every later side effect, so the newer
         // completion still sends its own notification
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-        let markRefused = false;
-        manifest = (
-          await guardResumeWrite(() =>
-            updateManifestReturning(
-              runsRoot,
-              id,
-              (value) => {
-                if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
-                  markRefused = true;
-                  return undefined;
-                }
-                if (value.completionNotified === true) return undefined;
-                return { ...value, completionNotified: true };
-              },
-              { createParent: false },
-            ),
-          )
-        ).manifest;
-        if (markRefused) staleCompletion = true;
+        // An interrupted resume that owns no batch writes no mark, so a later resume can notify
+        // again.
+        if (!unownedInterrupt()) {
+          let markRefused = false;
+          manifest = (
+            await guardResumeWrite(() =>
+              updateManifestReturning(
+                runsRoot,
+                id,
+                (value) => {
+                  if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
+                    markRefused = true;
+                    return undefined;
+                  }
+                  if (value.completionNotified === true) return undefined;
+                  return { ...value, completionNotified: true };
+                },
+                { createParent: false },
+              ),
+            )
+          ).manifest;
+          if (markRefused) staleCompletion = true;
+        }
       }
     }
     // A batch that was already completed or failed when a resume started runs no root removal:
@@ -1199,15 +1206,23 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     summaryOf(value, loops, new Map((value.skipped ?? []).map((loop) => [loop.key, loop])));
   const unownedInterrupt = () => !owned && interrupted;
   run.unownedInterrupt = unownedInterrupt;
+  const halted = new Error("interrupted before this command owned the batch");
+  // Stops an unowned interrupted resume before new work. A write that completes the step in flight
+  // does not call it.
+  const halt = () => {
+    if (unownedInterrupt()) throw halted;
+  };
+  run.halt = halt;
   // The result of an interrupted resume that does not own the batch.
   const unownedResult = () =>
     stored === null
       ? interruptBeforeWrite([...loops.values()])
       : { exitCode: 130, summary: summaryFrom(stored) };
-  const keepStored = (value) => {
-    stored = value;
+  // Only a rename that changes the status lands a status write.
+  const keepStored = (value, previous) => {
+    if (stored !== null || value.status !== previous.status) stored = value;
   };
-  // A status write of a resume decides on the interrupt directly before each rename. A started
+  // A status write of a resume decides on the interrupt directly before each rename. A successful
   // rename of the `running` status gives the resume the batch.
   const unownedWrite = { createParent: false, superseded: unownedInterrupt, written: keepStored };
   const runningWrite = {
@@ -1216,18 +1231,21 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       owned = true;
     },
   };
-  // An interrupt before the resume owns the batch wins over its error, a held lock included.
+  // An unowned interrupted resume returns its cancel result over an error, a held lock included.
   run.canceledResult = (err) => {
     if (!unownedInterrupt()) return null;
-    logWarn(`batch ${id}: the interrupt replaces this error: ${err?.message ?? err}`);
+    if (err !== halted) {
+      logWarn(`batch ${id}: the interrupt replaces this error: ${err?.message ?? err}`);
+    }
     return unownedResult();
   };
-  // Finalizes a resume that takes no ownership. An interrupt after the status write cannot take it
-  // back, so only the exit code reports it.
-  const finalizeUnowned = async () => {
-    if (interrupted) return unownedResult();
+  // Finalizes the run. An unowned interrupt during the finalization keeps a landed status and sets
+  // exit code 130.
+  const finalize = async () => {
+    halt();
     const outcome = await finalizeBatch();
-    return interrupted ? { ...outcome, exitCode: 130 } : outcome;
+    if (!unownedInterrupt()) return outcome;
+    return stored === null ? unownedResult() : { ...outcome, exitCode: 130 };
   };
 
   if (prepared.resume) {
@@ -1247,7 +1265,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     await deps.beforeResumeLease?.(runsRoot, id);
     const pending = manifest.issues.some((issue) => resumeActsOn(loops.get(issue)));
     if (!pending) {
-      return guardResumeWrite(finalizeUnowned);
+      return guardResumeWrite(finalize);
     }
     const actionable = [];
     // The loops that a recorded `abandon` or `skip` answer ends with no child. An answer file is
@@ -1278,6 +1296,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           const loop = loops.get(issue);
           if (loop.status !== "needs-owner") continue;
           const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+          halt();
           const release = await tryStateLock(lockFile, {
             label: "Batch loop",
             noun: "batch loop",
@@ -1288,6 +1307,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         }
         if (lockSkipped.size !== 0) return null;
         if (manifest.status !== "waiting") {
+          halt();
           manifest = (
             await updateManifestReturning(
               runsRoot,
@@ -1297,7 +1317,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             )
           ).manifest;
         }
-        return finalizeUnowned();
+        return finalize();
       });
       if (outcome !== null) return outcome;
     }
@@ -1315,8 +1335,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     const onlySetupRetries =
       actionable.length > 0 && actionable.every((issue) => isSetupRetry(loops.get(issue)));
+    halt();
     if (!onlySetupRetries) await setBatchRunning();
-    if (unownedInterrupt()) return interruptBeforeWrite([...loops.values()]);
+    halt();
     owned ||= !onlySetupRetries;
   } else {
     const freezeItems = deps.freezeItems ?? freezePullRequestItems;
@@ -1665,6 +1686,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const applyUnsettledRequest = async (issue, loop, request, relaunch) => {
     const ended =
       loop.pid == null ? null : endedPullRequest(loop, await readLoopTranscript(loop.transcript));
+    halt();
     if (request.kind === "stop") {
       // Only a loop with no recorded child for the current attempt stores no report.
       const patch = ended === null ? { report: null } : resumedPullRequest(loop, ended);
@@ -1695,6 +1717,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const loopLockHeldElsewhere = async (issue) => {
     const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
     const owner = await readLockOwner(lockFile);
+    halt();
     if (owner === null) return await lockHeld(lockFile);
     if (owner.pid === process.pid && ownLoopLockNonces.has(owner.nonce)) return false;
     return ownerAlive(owner);
@@ -1717,6 +1740,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     for (const issue of manifest.issues) {
       const file = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
       const owner = await readLockOwner(file);
+      halt();
       if (owner === null) {
         if (!(await lockHeld(file))) continue;
         return `the ownership lock of item ${issue} is unreadable`;
@@ -1725,6 +1749,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return `the ownership lock of item ${issue} is held by a live process`;
       }
       await deps.beforeResidualLockReap?.(file, issue);
+      halt();
       const acquireResidualLock =
         deps.acquireResidualLock ??
         ((lockFile) =>
@@ -1869,6 +1894,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           progress(`issue ${issue}: ${request.kind} waits for the owning resume lock`);
           continue;
         }
+        halt();
         const live =
           loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
         if (live) {
@@ -2658,12 +2684,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const LOCK_SKIPPED = Symbol("resume lock skipped");
   const withLoopLock = async (issue, fn) => {
     const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+    halt();
     const release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
     if (release === null) {
       lockSkipped.add(issue);
       return LOCK_SKIPPED;
     }
     try {
+      halt();
       return await fn();
     } finally {
       await release();
@@ -3285,6 +3313,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
    */
   async function markSetupRetry(issue) {
+    halt();
     const mark = (value) => {
       const retried = Array.isArray(value.setupRetryIssues) ? value.setupRetryIssues : [];
       return {
@@ -3295,7 +3324,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       };
     };
     manifest = (await updateManifestReturning(runsRoot, id, mark, runningWrite)).manifest;
-    // A record that already holds the mark gets no write and takes the decision here.
+    // A mark that is already stored writes nothing, so ownership is decided here.
     owned ||= !interrupted;
   }
 
@@ -3331,6 +3360,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     launchEnds,
     signal: controller.signal,
     isStopped: () => interrupted || hard,
+    halt,
     changeLoop,
     notify: sendNotification,
     planTree,
@@ -3446,6 +3476,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     applyDecisionAnswer,
     withLoopResult,
     isLive,
+    ownerAliveFn: (owner) => {
+      halt();
+      return ownerAlive(owner);
+    },
     isStopped: () => interrupted || hard,
     releaseOwnClaim: (issue) => releaseOwnClaim(runsRoot, prepared.repoKey, issue, id),
   });
@@ -3456,6 +3490,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // This check and the pre-wait identity check read the injectable probe. A fresh cache
       // keeps this read fresh.
       const cache = startTimeCache({ probe: probeStartTime });
+      halt();
       if (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }, cache)) slots.add(issue);
     }
   }
@@ -3497,6 +3532,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         }
         // Another launch in a pass with only setup retries also gives the resume the batch.
         if (!isSetupRetry(current)) owned ||= !interrupted;
+        halt();
         const appliedAnswer = current.decisionAnswer != null;
         if (!start) {
           // A resume reconciles one recovered loop before it launches, so it never restarts
@@ -3609,8 +3645,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // A resume runs its recovered loops one at a time; this drains any that the pass left live.
   while (active.size > 0 && !hard) await Promise.race(active.values());
 
-  const outcome = await finalizeBatch();
-  return unownedInterrupt() ? { ...outcome, exitCode: 130 } : outcome;
+  return finalize();
 }
 
 async function updateManifestReturning(runsRoot, id, updater, options = {}) {
@@ -3627,7 +3662,7 @@ async function updateManifestReturning(runsRoot, id, updater, options = {}) {
     {
       ...options,
       superseded: superseded && (() => (refused = superseded())),
-      written: written && ((value) => written(storedValue(value))),
+      written: written && ((value, previous) => written(storedValue(value), previous)),
     },
   );
   const manifest = next == null || refused ? await readManifest(runsRoot, id) : storedValue(next);

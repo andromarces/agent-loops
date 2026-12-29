@@ -10,7 +10,7 @@ Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cann
 only for a resume that the push permission check ends. Every other part stays in force.
 
 Partially superseded by [ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md). The replaced part is the exit code 2 in decision 5, acceptance check 6, and the matching consequence.
-It is replaced only for an interrupted resume, which exits 130. Every other part stays in force.
+It is replaced only for an interrupted resume that does not own the batch, which exits 130. Every other part stays in force.
 
 ## Superseded by
 
