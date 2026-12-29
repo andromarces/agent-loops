@@ -114,6 +114,11 @@ function expectNoNamedBranchTarget(text) {
   }
 }
 
+// The stop rule of the interactive parent. The headless runtime ends the run itself (ADR 0405).
+const INTERACTIVE_PARENT_RULES = [
+  (text) => expectRule(text, /mainWorkTreeChanged/, /stop the run/i, /user/i),
+];
+
 // The parent rules that the interactive instructions and the headless prompt share. Each entry is
 // one check run against both texts. A rule that one text states and the other does not fails the
 // parity check. So does a rule that either text states with the negation dropped or the action
@@ -147,14 +152,14 @@ const SHARED_PARENT_RULES = [
       /not (?:a|the) reviewer/i,
     ),
   // Issue #1448: the field reports a main work tree change by path. It states its read limits, and
-  // the parent stops the run and leaves the change to the user.
+  // the parent leaves the change to the user.
   (text) => expectRule(text, /mainWorkTreeChanged/, /linked run/i),
   (text) =>
     expectRule(text, /mainWorkTreeChanged/, /dirty/i, /untracked/i, /committed/i, /content/i),
   (text) => expectRule(text, /mainWorkTreeChanged/, /failed or canceled/i),
   (text) => expectRule(text, /mainWorkTreeChanged/, /deadline/i, /proves nothing/i),
   (text) => expectRule(text, /mainWorkTreeChanged/, /change observed between two reads/i),
-  (text) => expectRule(text, /mainWorkTreeChanged/, /stop the run/i, /user/i),
+  (text) => expectRule(text, /mainWorkTreeChanged/, /leave/i, /user/i),
   // Issue #1556: an edit that the turn restores is reported by path under open, and an absent field
   // from a failed watch proves nothing.
   (text) => expectRule(text, /mainWorkTreeChangedInTurn/, /restores? before it ends/i),
@@ -728,6 +733,7 @@ test("interactive instructions and headless prompt share the reviewed-state rule
     rule(instructions);
     rule(prompt);
   }
+  for (const rule of INTERACTIVE_PARENT_RULES) rule(instructions);
   expectReviewerGateRule(instructions);
   expectReviewerGateRule(prompt);
 });

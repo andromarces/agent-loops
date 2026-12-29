@@ -15,6 +15,7 @@ import {
   resolveReviewerSandbox,
   resolveSessionPromptBytes,
   restoreSessions,
+  stoppedTurnFromTranscript,
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
 import { runProbeTurn } from "../../src/child-turn.mjs";
@@ -1654,4 +1655,18 @@ test("readContinuation rejects a compaction instructions mark that is not a bool
   const bad = transcript();
   bad.roles.orchestrator.compactedInstructionsPending = "yes";
   await expect(readJson(bad)).rejects.toThrow("invalid orchestrator role");
+});
+
+// Requirement: a restored record of a failed continuation is no pull request of the stopped turn
+// (issue #2761, ADR 0405).
+// Usefulness: checks that a restored pull request record is ignored when reading the stopped turn.
+test("a restored pull request record is no declaration of the stopped turn", () => {
+  const stopped = stoppedTurnFromTranscript({
+    events: [
+      { type: "result", mainWorkTreeStop: true, result: { role: "worker" } },
+      { type: "continued", exitCode: 1 },
+      { type: "pr-declared", pr: 41, restored: true },
+    ],
+  });
+  expect(stopped).toMatchObject({ declaredPr: null, undeclaredPr: null });
 });

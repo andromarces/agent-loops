@@ -91,9 +91,10 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
 /**
  * Runs the orchestrator loop. Returns `{ exitCode: 0, summary, unresolvedCompare, gate }`, plus
  * `headCompare: "verified"` for a passing `compareHead` finish, when the orchestrator returns
- * `finish`. It returns `{ exitCode: 1 | 2, reason, gate }` on `abort`, a refused finish, a
- * refused `run_worker` in review-only mode, or a step limit reached with work remaining. A
- * first-turn Claude `abort` whose reason names plan mode is retried once instead (ADR 0164).
+ * `finish`. It returns `{ exitCode: 1 | 2, reason, gate }` when an abort, a main work tree stop, or
+ * a refusal ends the loop. It returns the same shape when the step limit leaves work unfinished.
+ *
+ * A first-turn Claude `abort` whose reason names plan mode is retried once instead (ADR 0164).
  * `gate` is the completion gate state, which the headless CLI records in the transcript for a
  * later `--continue-from`. Throws on fatal controller errors: orchestrator failure, detected mutation,
  * or cancel. A finish that records `unresolvedCompare` emits an `unresolved-compare` event and
@@ -111,6 +112,11 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * - `requireAccept`: a finish needs a later reviewer accept with a non-empty checks value after a worker
  *   turn, or at least one reviewer report with no worker turn.
  * - `mode: "review-only"`: a finish needs a completed reviewer turn, whatever it returned.
+ *
+ * A worker turn whose result carries `mainWorkTreeChanged` ends the run with no further turn, and
+ * its `result` event carries `mainWorkTreeStop` (ADR 0405). The exit code is 1, or 130 when a
+ * cancel ends the run first. `earlierStoppedTurn` gives such a result to the first orchestrator
+ * turn of a continuation.
  *
  * `mode`: the loop policy, with the values of the interactive `--mode`. `review-only`
  * dispatches no worker, so the CLI refuses `pr`, `requireAccept`, and `requireCi`, and the loop
@@ -210,6 +216,8 @@ async function runLoopBody(options, excerptState) {
     earlierChildReport = null,
     // The latest worker report of the earlier run, for a replaced conversation (ADR 0325).
     earlierWorkerReport = null,
+    // The stopped worker turn of an earlier run that no orchestrator action followed (ADR 0405).
+    earlierStoppedTurn = null,
     copyLocalFiles = true,
     // A statement for the first worker turn of this run. The batch uses it to carry the
     // uncommitted state of a work tree that a task replacement stopped.
@@ -504,11 +512,71 @@ async function runLoopBody(options, excerptState) {
     getExcerptDir: currentExcerptDir,
   });
 
+  // The result prompt of one child turn, with an over-limit report or response in an excerpt file.
+  const buildResultPrompt = async (result, fields) => {
+    let preparedResult = result;
+    let excerpts = {};
+    if (result.status === "ok") {
+      const limitedReport =
+        "report" in result
+          ? await limitChildReport({
+              report: result.report,
+              writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+            })
+          : { report: result.report, excerpt: null };
+      const needsRaw = !result.report || result.reportOutsideBlockException;
+      const limitedRaw = needsRaw
+        ? await limitChildRaw({
+            text: result.response,
+            writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
+          })
+        : null;
+      preparedResult = {
+        ...result,
+        ...("report" in result ? { report: limitedReport.report } : {}),
+        ...(limitedRaw === null ? {} : { response: limitedRaw.text }),
+      };
+      excerpts = {
+        ...(limitedReport.excerpt === null ? {} : { report: limitedReport.excerpt }),
+        ...(limitedRaw?.excerpt ? { raw: limitedRaw.excerpt } : {}),
+      };
+    }
+    return resultPrompt({
+      result: preparedResult,
+      excerpts,
+      maxSteps,
+      mode,
+      orchestratorKind: orchestrator?.kind ?? null,
+      timeout,
+      cwd,
+      ...fields,
+    });
+  };
+  const holdsReport = (result) =>
+    result.status === "ok" && result.report !== null && result.report !== undefined;
+
   let prompt = instructions;
   // True when `prompt` carries the result of a worker turn (ADR 0325).
   let promptHoldsWorkerResult = false;
   // True when `prompt` holds the same report that the context checkpoint omits (ADR 0391).
   let promptHoldsReport = false;
+  // True when the first turn takes the instructions before `prompt`.
+  let withInstructions = false;
+  // `earlierStoppedTurn` is a stopped result that no orchestrator action followed (ADR 0405).
+  if (earlierStoppedTurn !== null) {
+    const { result, taskIssueChanged } = earlierStoppedTurn;
+    prompt = await buildResultPrompt(result, {
+      stepsUsed: 0,
+      taskIssueChanged,
+      resumedWorkerModel: worker.model ?? "CLI default",
+      // The note of a pull request number that this run does not hold is dropped.
+      declaredPr: earlierStoppedTurn.declaredPr === declaredPr ? declaredPr : null,
+      undeclaredPr: earlierStoppedTurn.undeclaredPr === compareHead ? compareHead : null,
+    });
+    promptHoldsWorkerResult = true;
+    promptHoldsReport = holdsReport(result);
+    withInstructions = true;
+  }
 
   while (true) {
     let action;
@@ -519,6 +587,7 @@ async function runLoopBody(options, excerptState) {
         prompt,
         holdsWorkerResult: promptHoldsWorkerResult,
         holdsPromptReport: promptHoldsReport,
+        withInstructions,
         options: { cwd, timeout, signal, mode, getExcerptDir: currentExcerptDir },
       });
     } catch (err) {
@@ -532,6 +601,7 @@ async function runLoopBody(options, excerptState) {
       throw err;
     }
 
+    withInstructions = false;
     orchestratorTurns += 1;
     onEvent({ type: "action", action, stepsUsed });
 
@@ -705,21 +775,25 @@ async function runLoopBody(options, excerptState) {
       if (isWorkerDispatch) latestWorkerReport = result.report;
     }
     // The post-turn read runs before the result event, so the event, the result prompt, and the
-    // field agree. A cancel during it writes the event as a plain result and ends the run. A cancel
-    // during the later pull request lookup keeps the event as written, but the parent sees no
-    // result prompt.
+    // field agree. A cancel during it writes the event with no `taskIssueChanged` and ends the run.
+    // A cancel during the later pull request lookup keeps the event as written, but the parent sees
+    // no result prompt.
     let canceledAfterRead = false;
     if (issueTracker && isWorkerDispatch) {
       await issueTracker.read(readIssue);
       canceledAfterRead = Boolean(signal?.aborted);
       taskIssueChanged = canceledAfterRead ? null : issueTracker.field();
     }
+    const changedMain =
+      isWorkerDispatch && result.mainWorkTreeChanged?.length ? result.mainWorkTreeChanged : null;
+    // This one record is the evidence of a main work tree stop (ADR 0405).
     onEvent({
       type: "result",
       role: roleName,
       result,
       stepsUsed,
       ...(taskIssueChanged ? { taskIssueChanged } : {}),
+      ...(changedMain ? { mainWorkTreeStop: true } : {}),
     });
     // Before the pull request lookup, so a kill during the lookup leaves the worker turn ended.
     if (isWorkerDispatch) await onWorkerBoundary?.();
@@ -794,50 +868,21 @@ async function runLoopBody(options, excerptState) {
 
     // The disk keeps the pull request number that the lookup added.
     if (newlyDeclared !== null || newlyUndeclared !== null) await onWorkerBoundary?.();
-    let preparedResult = result;
-    let excerpts = {};
-    if (result.status === "ok") {
-      const limitedReport =
-        "report" in result
-          ? await limitChildReport({
-              report: result.report,
-              writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
-            })
-          : { report: result.report, excerpt: null };
-      const needsRaw = !result.report || result.reportOutsideBlockException;
-      const limitedRaw = needsRaw
-        ? await limitChildRaw({
-            text: result.response,
-            writeExcerpt: (kind, text) => writeExcerptFor(result.role, kind, text),
-          })
-        : null;
-      preparedResult = {
-        ...result,
-        ...("report" in result ? { report: limitedReport.report } : {}),
-        ...(limitedRaw === null ? {} : { response: limitedRaw.text }),
-      };
-      excerpts = {
-        ...(limitedReport.excerpt === null ? {} : { report: limitedReport.excerpt }),
-        ...(limitedRaw?.excerpt ? { raw: limitedRaw.excerpt } : {}),
-      };
+    // After the lookup, so the transcript names the pull request of the stopped turn.
+    if (changedMain !== null) {
+      return stopLoop(1, {
+        reason: `A main work tree change was observed during a worker turn: ${changedMain.join(", ")}. The runtime stopped the run. Check the change, then continue the run with --continue-from.`,
+      });
     }
-    prompt = resultPrompt({
-      result: preparedResult,
-      excerpts,
+    prompt = await buildResultPrompt(result, {
       stepsUsed,
-      maxSteps,
       workerModelSwitched,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
       taskIssueChanged,
-      mode,
-      orchestratorKind: orchestrator?.kind ?? null,
-      timeout,
-      cwd,
     });
     promptHoldsWorkerResult = isWorkerDispatch;
-    promptHoldsReport =
-      result.status === "ok" && result.report !== null && result.report !== undefined;
+    promptHoldsReport = holdsReport(result);
     // The hash moves only after the result prompt carried the field or the unchanged read.
     issueTracker?.commit();
   }
@@ -859,10 +904,9 @@ async function runLoopBody(options, excerptState) {
  *
  * The checkpoint condition: `getWorkerCheckpoint` has a report, and returns null without one, and
  * its read succeeds. Under it, the rerun of a prompt that holds no worker result carries the
- * checkpoint. A first prompt already holds the instructions, so it is rerun only to add the
- * checkpoint. A first prompt to a session with no id, or with a carried mark, goes to a
- * conversation known to be new: it holds the checkpoint under the same condition, is otherwise the
- * instructions alone, and is never rerun as a replacement.
+ * checkpoint. A prompt of the instructions alone is rerun only to add the checkpoint. Such a prompt
+ * to a session with no id, or with a carried mark, goes to a conversation known to be new. It holds
+ * the checkpoint under the same condition, and the replacement rerun skips it.
  *
  * A failed turn leaves the mark on a state that holds a session id whose conversation has not
  * received its replacement text, and every other exit leaves none. A call delivers its text when
@@ -897,7 +941,19 @@ function createOrchestratorAdapter({
     }
   };
   return {
-    async run(state, p, { holdsWorkerResult = false, holdsPromptReport = false, ...opts }) {
+    async run(
+      state,
+      p,
+      {
+        holdsWorkerResult = false,
+        holdsPromptReport = false,
+        withInstructions = false,
+        held = null,
+        ...opts
+      },
+    ) {
+      // The prompt for a replaced conversation. It puts a `held` result before the repair prompt.
+      const fresh = held === null ? p : `${held}\n\n${p}`;
       // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
       // instructions that a replacement conversation receives.
       const instructions = buildInstructions();
@@ -1001,7 +1057,7 @@ function createOrchestratorAdapter({
         return send(
           p === instructions
             ? firstPrompt(checkpoint, "context-limit")
-            : replacedConversationPrompt(instructions, p, checkpoint, "context-limit"),
+            : replacedConversationPrompt(instructions, fresh, checkpoint, "context-limit"),
         );
       };
       const sendWithRecovery = async (text) => {
@@ -1019,9 +1075,11 @@ function createOrchestratorAdapter({
           const direct = await workerCheckpoint();
           initial = direct === null ? p : firstPrompt(direct, "conversation-replaced");
         } else if (carriedReplaced && carriedCompacted) {
-          initial = replacedConversationPrompt(instructions, p);
+          initial = replacedConversationPrompt(instructions, fresh);
         } else if (carriedCompacted) {
           initial = compactedConversationPrompt(instructions, p);
+        } else if (withInstructions) {
+          initial = `${instructions}\n\n${ANSWER_BELOW}\n\n${p}`;
         } else {
           initial = p;
         }
@@ -1030,7 +1088,7 @@ function createOrchestratorAdapter({
         throwIfCanceled(opts.signal, "orchestrator");
         if (landed && !contextLimitRetryUsed && !knownNew) {
           const checkpoint = holdsWorkerResult ? null : await workerCheckpoint();
-          // A first prompt already holds the instructions, so only a checkpoint earns its rerun.
+          // A prompt of the instructions alone earns its rerun only with a checkpoint.
           if (p !== instructions || checkpoint !== null) {
             logWarn(
               "orchestrator: conversation was replaced; rerunning the turn with its instructions",
@@ -1038,7 +1096,12 @@ function createOrchestratorAdapter({
             response = await sendWithRecovery(
               p === instructions
                 ? firstPrompt(checkpoint, "conversation-replaced")
-                : replacedConversationPrompt(instructions, p, checkpoint, "conversation-replaced"),
+                : replacedConversationPrompt(
+                    instructions,
+                    fresh,
+                    checkpoint,
+                    "conversation-replaced",
+                  ),
             );
           }
           throwIfCanceled(opts.signal, "orchestrator");
@@ -1053,16 +1116,18 @@ function createOrchestratorAdapter({
   };
 }
 
+const ANSWER_BELOW = "Ignore the request above to choose a first action. Answer the prompt below.";
+
 /** Builds the prompt of a fresh orchestrator conversation, with an optional checkpoint. */
 function replacedConversationPrompt(instructions, p, checkpoint = null, trigger = null) {
   const suffix = checkpoint === null ? "" : `\n\n${checkpointBlock(checkpoint, trigger).trim()}`;
-  return `${instructions}\n\nThe conversation restarted and earlier turns are lost. Ignore the request above to choose a first action. Answer the prompt below.${suffix}\n\n${p}`;
+  return `${instructions}\n\nThe conversation restarted and earlier turns are lost. ${ANSWER_BELOW}${suffix}\n\n${p}`;
 }
 
 /** Builds the prompt of an orchestrator conversation that a CLI compacted. */
 function compactedConversationPrompt(instructions, p) {
   if (p === instructions) return `${instructions}\n\nThe conversation was compacted.`;
-  return `${instructions}\n\nThe conversation was compacted. Ignore the request above to choose a first action. Answer the prompt below.\n\n${p}`;
+  return `${instructions}\n\nThe conversation was compacted. ${ANSWER_BELOW}\n\n${p}`;
 }
 
 /**

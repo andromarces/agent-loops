@@ -194,7 +194,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0243 — [Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded by 0245, 0247, 0316, 0389
 - 0244 — [Restrict browser access of a worker turn on an opt-in run](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded by 0249, 0250, 0316
 - 0245 — [Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) — partially-superseded by 0259, 0404
-- 0246 — [Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) — partially-superseded by 0282, 0328, 0371
+- 0246 — [Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) — partially-superseded by 0282, 0328, 0371, 0405
 - 0247 — [Accept the worker shell policy on the headless command and batch runs](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md) — accepted
 - 0248 — [Include the open pull requests of failed loops in the overlap report](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md) — accepted
 - 0249 — [Accept the worker browser policy on the headless command and batch runs](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md) — accepted
@@ -300,6 +300,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0402 — [State which GitHub credential a child can use after a refused write](0402-state-which-github-credential-a-child-can-use.md) — accepted
 - 0403 — [State the plan-mode guard for Claude reviewers and OpenCode orchestrators](0403-state-the-plan-mode-guard-for-claude-reviewers-and-opencode-orchestrators.md) — accepted
 - 0404 — [Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md) — accepted
+- 0405 — [Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md) — accepted
 - 0406 — [Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md) — accepted
 - 0407 — [Remove the session entries of archived runs and dead claim files](0407-remove-the-session-entries-of-archived-runs.md) — accepted
 - 0410 — [Keep the claim and work tree that a waiting resumed loop already has](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md) — accepted

@@ -23,7 +23,7 @@ import { assertOperatorSize } from "./lib/limits.mjs";
 import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
-import { setVerbose } from "./lib/log.mjs";
+import { logWarnFull, setVerbose } from "./lib/log.mjs";
 import { protectProgramLookup } from "./lib/program-lookup.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
 import { workerNoBrowserRefusal } from "./lib/worker-no-browser.mjs";
@@ -283,6 +283,8 @@ async function loadContinuation({
       earlierStartupFileGuard,
       latestChildReportFromTranscript,
       latestWorkerReportFromTranscript,
+      stoppedTurnEvents,
+      stoppedTurnFromTranscript,
       earlierWorkerNoShell,
       resolveIsolateRoles,
       resolveReportFormat,
@@ -420,14 +422,22 @@ async function loadContinuation({
     const earlierGate = gateFromTranscript(earlier);
     const earlierChildReport = latestChildReportFromTranscript(earlier);
     const earlierWorkerReport = latestWorkerReportFromTranscript(earlier);
+    // The continuation is the answer of the user to a main work tree stop (ADR 0405).
+    const earlierStoppedTurn = stoppedTurnFromTranscript(earlier);
+    if (earlierStoppedTurn !== null) {
+      logWarnFull(
+        `the earlier run stopped for a main work tree change observed during a worker turn: ${earlierStoppedTurn.result.mainWorkTreeChanged.join(", ")}. This run continues.`,
+      );
+    }
     // --transcript rewrites its file at exit, so a run that names the file it
     // continues carries the earlier events into the rewrite, then a boundary
     // event that keeps the earlier outcome the rewrite replaces.
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
+    } else if (options.transcript) {
+      events.push(...stoppedTurnEvents(earlier));
     }
-    // A model change clears the role record and a separate transcript holds no earlier event, so
-    // the report is recorded here, and a run that fails later still writes it (ADR 0325).
+    // Keep the latest worker report available after a model change or a failed continuation (ADR 0325).
     if (options.transcript && earlierWorkerReport) {
       events.push({
         type: "worker-report",
@@ -442,6 +452,7 @@ async function loadContinuation({
       changes,
       earlierChildReport,
       earlierWorkerReport,
+      earlierStoppedTurn,
       earlierStartupFileGuard: loadedStartupFileGuard,
     };
   } catch (err) {
@@ -652,6 +663,7 @@ export async function main(
     let earlierPr = null;
     let earlierChildReport = null;
     let earlierWorkerReport = null;
+    let earlierStoppedTurn = null;
     let earlierStartupFileGuard = null;
     let continuationChanges = null;
     if (options.continueFrom) {
@@ -666,7 +678,7 @@ export async function main(
       });
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox, earlierStartupFileGuard } = continuation);
-      ({ earlierChildReport, earlierWorkerReport } = continuation);
+      ({ earlierChildReport, earlierWorkerReport, earlierStoppedTurn } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value.
@@ -773,6 +785,7 @@ export async function main(
           earlierPr,
           earlierChildReport,
           earlierWorkerReport,
+          earlierStoppedTurn,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

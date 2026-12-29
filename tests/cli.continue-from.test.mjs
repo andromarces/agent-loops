@@ -19,6 +19,41 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+// Answers the main work tree evidence of each worker turn from `mainTree.turns`, when a test sets
+// it, so that test needs no linked work tree. With `turns` null, the mock calls the real reads.
+const mainTree = vi.hoisted(() => ({ turns: null, turn: {} }));
+vi.mock("../src/lib/evidence/main-work-tree-change.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    readMainWorkTree: async (cwd, options = {}) => {
+      if (mainTree.turns === null) return real.readMainWorkTree(cwd, options);
+      if (!options.since) return { root: cwd };
+      mainTree.turn = mainTree.turns.shift() ?? {};
+      return { root: cwd, fastForward: null };
+    },
+    diffMainWorkTree: (before, after) =>
+      mainTree.turns === null
+        ? real.diffMainWorkTree(before, after)
+        : (mainTree.turn.changed ?? []),
+    diffMainWorkTreeInTurn: (before, after, candidates, options) =>
+      mainTree.turns === null
+        ? real.diffMainWorkTreeInTurn(before, after, candidates, options)
+        : [],
+  };
+});
+vi.mock("../src/lib/evidence/main-work-tree-watch.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    startMainWorkTreeWatch: async (root, options) =>
+      mainTree.turns === null
+        ? real.startMainWorkTreeWatch(root, options)
+        : { take: async () => ({ failed: false, candidates: [] }), stop: async () => {} },
+  };
+});
+
+import { mainWorkTreeChangedFromData, transcriptAbortFromData } from "../src/batch/steps.mjs";
 import { main, parseArgs } from "../src/cli.mjs";
 import { readProcessCommands } from "../src/lib/process-ancestry.mjs";
 import { continueAgents } from "./agent-doubles.mjs";
@@ -37,6 +72,7 @@ import { within } from "./wait-helpers.mjs";
 // Every case starts with a fresh double, also after a case that fails before its cleanup.
 afterEach(() => {
   gitDouble.answer = null;
+  mainTree.turns = null;
 });
 import { createBarrierTest } from "./barrier-helpers.mjs";
 
@@ -2110,5 +2146,172 @@ test("a continuation restores the compaction marks of all roles", async () => {
     expect(continued.roles.orchestrator.compactedInstructionsPending).toBeUndefined();
     expect(continued.roles.worker.pendingFullRules).toBeFalsy();
     expect(continued.roles.reviewer.pendingFullRules).toBeFalsy();
+  });
+});
+
+/** One headless run on `transcriptPath`, whose worker turns report the changes of `turns`. */
+async function runMainTreeChange({
+  repo,
+  transcriptPath,
+  turns,
+  replies,
+  resume = true,
+  from = transcriptPath,
+}) {
+  const seen = { codex: [], claude: [], agy: [] };
+  mainTree.turns = turns;
+  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "3",
+        "--transcript",
+        transcriptPath,
+        ...(resume ? ["--continue-from", from] : []),
+      ],
+      sessionAgents(replies, seen),
+    );
+    return {
+      exitCode: process.exitCode,
+      seen,
+      stderr: errSpy.mock.calls.flat().join("\n"),
+      data: JSON.parse(await readFile(transcriptPath, "utf8")),
+    };
+  } finally {
+    errSpy.mockRestore();
+  }
+}
+
+const WORK_ACTION = JSON.stringify({ action: "run_worker", prompt: "w" });
+const RESULT_LEAD = "Role execution result:";
+const INSTRUCTIONS_LEAD = "You have a maximum step budget of 3 steps.";
+const STOP_WARNING = /warn: .*main work tree.*a\.txt/;
+
+// Requirement: a continuation after a stop warns once and gives the orchestrator the stopped worker
+// result (issue #2761, ADR 0405). A new change stops the resumed or new session again.
+// Usefulness: verifies delivery and a second stop in both a reused session and a new session.
+test.each(["a resumed", "a new"])(
+  "a continuation after a main work tree stop gives the worker result to %s session",
+  async (session) => {
+    await withContinueRepo(async (repo, transcriptPath) => {
+      const run = (turns, replies, resume) =>
+        runMainTreeChange({ repo, transcriptPath, turns, replies, resume });
+
+      const first = await run([{ changed: ["a.txt"] }], [WORK_ACTION], false);
+      expect(first.exitCode).toBe(1);
+      expect(first.seen.codex).toHaveLength(1);
+      expect(first.data.error).toContain("a.txt");
+      expect(first.data.error).toContain("--continue-from");
+      expect(transcriptAbortFromData(first.data, 1)).not.toBeNull();
+      expect(mainWorkTreeChangedFromData(first.data, 1)).toEqual(["a.txt"]);
+      if (session === "a new") {
+        first.data.roles.orchestrator.sessionId = null;
+        await writeFile(transcriptPath, JSON.stringify(first.data));
+      }
+
+      const second = await run([{ changed: ["b.txt"] }], [WORK_ACTION]);
+      expect(second.stderr).toMatch(STOP_WARNING);
+      const [resumed] = second.seen.codex;
+      expect(resumed.sessionId).toBe(session === "a new" ? null : "codex-session");
+      expect(resumed.prompt).toContain(INSTRUCTIONS_LEAD);
+      expect(resumed.prompt).toContain(RESULT_LEAD);
+      expect(resumed.prompt).toContain('"conclusion":"worker ok"');
+      expect(resumed.prompt).toContain('"mainWorkTreeChanged":["a.txt"]');
+      expect(resumed.prompt).toContain('"stepsRemaining":3');
+      expect(resumed.prompt).toContain("leave the main work tree change to the user.");
+      expect(resumed.prompt).not.toContain("For mainWorkTreeChanged, stop the run");
+      expect(second.seen.claude).toHaveLength(1);
+      expect(second.exitCode).toBe(1);
+      expect(mainWorkTreeChangedFromData(second.data, 1)).toEqual(["b.txt"]);
+
+      const third = await run([{}], [WORK_ACTION, FINISH]);
+      expect(third.seen.codex[0].prompt).toContain('"mainWorkTreeChanged":["b.txt"]');
+      // The second resumed turn of this run does not take the instructions again.
+      expect(third.seen.codex[1].prompt).not.toContain(INSTRUCTIONS_LEAD);
+      expect(third.exitCode).toBe(0);
+      expect(mainWorkTreeChangedFromData(third.data, 0)).toBeNull();
+
+      const fourth = await run([], [FINISH]);
+      expect(fourth.seen.codex[0].prompt).not.toContain(RESULT_LEAD);
+      expect(fourth.stderr).not.toContain("main work tree");
+    });
+  },
+);
+
+// Requirement: a resumed turn that fails keeps the stopped result for the next continuation. The
+// answered stop does not stop a later run (issue #2761).
+// Usefulness: checks a failed resumed turn and the next continuation of the same transcript.
+test("a failed resumed turn keeps the stopped result for the next continuation", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const run = (turns, replies, resume) =>
+      runMainTreeChange({ repo, transcriptPath, turns, replies, resume });
+    await run([{ changed: ["a.txt"] }], [WORK_ACTION], false);
+
+    const failed = await run([], ["not an action", "not an action"]);
+    expect(failed.exitCode).toBe(1);
+    expect(transcriptAbortFromData(failed.data, 1)).toBeNull();
+
+    const next = await run([], [FINISH]);
+    expect(next.seen.codex[0].prompt).toContain(RESULT_LEAD);
+    expect(next.exitCode).toBe(0);
+  });
+});
+
+// Requirement: a continuation that records to another transcript carries the undelivered stopped
+// result, and records it as answered (issue #2761).
+// Usefulness: checks delivery from a continuation that records to another transcript.
+test("a continuation to another transcript carries the stopped result", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const run = (path, turns, replies, resume, from) =>
+      runMainTreeChange({ repo, transcriptPath: path, turns, replies, resume, from });
+    await run(transcriptPath, [{ changed: ["a.txt"] }], [WORK_ACTION], false);
+    const other = `${transcriptPath}.other.json`;
+
+    const failed = await run(other, [], ["not an action", "not an action"], true, transcriptPath);
+    expect(failed.exitCode).toBe(1);
+    expect(transcriptAbortFromData(failed.data, 1)).toBeNull();
+
+    const next = await run(other, [], [FINISH], true, other);
+    expect(next.seen.codex[0].prompt).toContain('"mainWorkTreeChanged":["a.txt"]');
+    expect(next.exitCode).toBe(0);
+  });
+});
+
+// Requirement: a fatal worker turn and a record of an earlier version continue as before, with no
+// warning and no delivered result (issue #2761).
+// Usefulness: not redundant, because these records hold the changed paths and no stop mark.
+test("a record with no stop mark continues with no delivered result", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const stopped = await runMainTreeChange({
+      repo,
+      transcriptPath,
+      turns: [{ changed: ["a.txt"] }],
+      replies: [WORK_ACTION],
+      resume: false,
+    });
+    const unmarked = stopped.data.events.map(({ mainWorkTreeStop: _mark, ...event }) => event);
+    const fatal = [
+      ...unmarked.filter((event) => event.type !== "result" && event.type !== "gate"),
+      { type: "main-work-tree", role: "worker", paths: ["a.txt"], fatal: true, stepsUsed: 1 },
+    ];
+    for (const events of [unmarked, fatal]) {
+      await writeFile(
+        transcriptPath,
+        JSON.stringify({ ...stopped.data, events, exitCode: 1, error: "failed" }),
+      );
+      const resumed = await runMainTreeChange({
+        repo,
+        transcriptPath,
+        turns: [],
+        replies: [FINISH],
+      });
+      expect(resumed.exitCode).toBe(0);
+      expect(resumed.seen.codex[0].prompt).not.toContain(RESULT_LEAD);
+      expect(resumed.stderr).not.toContain("main work tree");
+    }
   });
 });

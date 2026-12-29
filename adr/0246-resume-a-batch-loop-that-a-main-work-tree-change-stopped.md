@@ -10,6 +10,8 @@ Partially superseded by [ADR 0328: Compare the recorded undeclared pull request 
 
 Partially superseded by [ADR 0371: Check for a held Claude session before every resumed batch attempt](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md). The replaced part is decision 2's rule that an answer to another decision never skips the stop. The replaced case is a held-session stop or a claim stop that followed an answer to this decision. The gate still runs. Every other decision stays in force.
 
+Partially superseded by [ADR 0405: Stop a headless run on a main work tree change](0405-stop-a-headless-run-on-a-main-work-tree-change.md). The replaced parts are decision 1's definition of an aborted attempt, and decision 7. Decision 3's `failed` result is also replaced for a pending runtime stop, except after an exit 1 that the supervisor settles. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0282-order-the-main-work-tree-stop-before-the-worker-fallback.md](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) partially supersedes this ADR for a refused worker result. The owner stop still comes first, and the answered continuation now uses the fallback worker model, or fails naming the refused model.
@@ -17,6 +19,8 @@ Partially superseded by [ADR 0371: Check for a held Claude session before every 
 [adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md](0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md) partially supersedes this ADR. The checkpoint of the stop keeps the stored undeclared pull request when the attempt records no other one.
 
 [adr/0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md](0371-check-for-a-held-claude-session-before-every-resumed-batch-attempt.md) partially supersedes this ADR. A stop before the resumed attempt keeps the earlier answer to this decision. The gate still runs.
+
+[adr/0405-stop-a-headless-run-on-a-main-work-tree-change.md](0405-stop-a-headless-run-on-a-main-work-tree-change.md) partially supersedes this ADR. The runtime now ends a headless run itself and marks the worker result. The headless prompt holds no stop rule, and a loop with a pending runtime stop can wait for its gate.
 
 ## Supersedes
 

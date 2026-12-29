@@ -3263,9 +3263,9 @@ test("the headless result prompt limits repeats of a worker no-route turn", () =
   expect(capacity).not.toContain("no-route failure in the reason");
 });
 
-// Usefulness: verifies a worker no-route result that also carries mainWorkTreeChanged keeps the
-// main work tree stop rule and gets no no-route line, because the stop comes first.
-test("a worker no-route result with a main work tree change keeps the stop rule only", () => {
+// Usefulness: verifies the resumed prompt of a stopped worker turn holds no stop rule (ADR 0405).
+// It holds no retry line either, because the runtime already stopped for the change.
+test("a worker no-route result with a main work tree change gets no retry or stop line", () => {
   const prompt = resultPrompt({
     result: {
       role: "worker",
@@ -3277,12 +3277,13 @@ test("a worker no-route result with a main work tree change keeps the stop rule 
     stepsUsed: 1,
     maxSteps: 3,
   });
-  expect(prompt).toContain("stop the run");
+  expect(prompt).toContain('"mainWorkTreeChanged":[".mcp.json"]');
+  expect(prompt).not.toContain("stop the run");
   expect(prompt).not.toContain("no-route failure in the reason");
 });
 
 // Usefulness: verifies issue #2543: a worker or reviewer quota result carries the field and one
-// line not to send the turn again, and a main work tree stop or an unmarked result gets no line.
+// line not to send the turn again. A main work tree change or an unmarked result gets no line.
 test("the headless result prompt states the quota stop action", () => {
   const promptFor = (result) => resultPrompt({ result, stepsUsed: 1, maxSteps: 3 });
   const quota = { status: "error", error: "failed.", quotaExhausted: true };
@@ -3291,7 +3292,7 @@ test("the headless result prompt states the quota stop action", () => {
     expect(prompt).toContain('"quotaExhausted":true');
     expectRule(prompt, /quota stop/i, /do not send the turn again/i, /abort/i, /in the reason/i);
     const stopped = promptFor({ ...quota, role, mainWorkTreeChanged: [".mcp.json"] });
-    expect(stopped).toContain("stop the run");
+    expect(stopped).not.toContain("stop the run");
     expect(stopped).not.toContain("quota stop");
     const plain = promptFor({ ...quota, role, quotaExhausted: undefined });
     expect(plain).not.toContain("quota");
@@ -3744,7 +3745,11 @@ test("conditional field rules render only in a result prompt that carries the fi
       ["core.hooksPath"],
       /A worker envelope carries sharedGitChanged for shared Git state changed outside the work tree/,
     ],
-    ["mainWorkTreeChanged", ["file.txt"], /For mainWorkTreeChanged, stop the run/],
+    [
+      "mainWorkTreeChanged",
+      ["file.txt"],
+      /For mainWorkTreeChanged, leave the main work tree change to the user/,
+    ],
     [
       "mainWorkTreeFastForward",
       { before: "aaa", after: "bbb" },
