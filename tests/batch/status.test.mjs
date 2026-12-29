@@ -709,6 +709,53 @@ test("compact status keeps the last 2000 characters of a command tail and its to
   expect(notPassed.tail).toHaveLength(3009);
 });
 
+// Usefulness: issue #2793 prints the compact tail, so its cut may not start on half of a character.
+test("a compact command tail starts on a whole character", () => {
+  const notPassed = {
+    command: "test",
+    status: "fail",
+    exitCode: 1,
+    tail: `abc\u{1f600}${"x".repeat(1999)}`,
+  };
+  const compact = compactBatchStatus({
+    loops: [],
+    trialMergeGroups: [{ pulls: [1, 2], paths: [], trialMerge: { merges: [], notPassed } }],
+  });
+  expect(compact.trialMergeGroups[0].trialMerge.notPassed).toStrictEqual({
+    ...notPassed,
+    tail: "x".repeat(1999),
+    tailTotal: 2004,
+  });
+});
+
+// Usefulness: issue #2793 bounds the tail text of a whole batch, not only of each group, and keeps
+// the other fields of each group.
+test("compact status shares one total tail limit across the groups that did not pass", () => {
+  const notPassed = { command: "setup", status: "fail", exitCode: 2, tail: "y".repeat(3000) };
+  const tails = (count) => {
+    const group = { pulls: [1, 2], paths: [], trialMerge: { merges: [], notPassed } };
+    const passed = { pulls: [3, 4], paths: [], trialMerge: { merges: [], tests: "passed" } };
+    const compact = compactBatchStatus({
+      loops: [],
+      trialMergeGroups: [...Array.from({ length: count }, () => group), passed],
+    });
+    expect(compact.trialMergeGroups.at(-1).trialMerge).toStrictEqual(passed.trialMerge);
+    return compact.trialMergeGroups.slice(0, -1).map((item) => item.trialMerge.notPassed);
+  };
+  // Four groups keep the whole group limit, and more groups share the total.
+  for (const [count, length] of [
+    [4, 2000],
+    [10, 800],
+    [8001, 0],
+  ]) {
+    const bounded = tails(count);
+    expect(bounded, `${count} groups`).toHaveLength(count);
+    for (const entry of bounded) {
+      expect(entry).toStrictEqual({ ...notPassed, tail: "y".repeat(length), tailTotal: 3000 });
+    }
+  }
+});
+
 // Usefulness: a partial stored record with a missing path list never crashes the compact projection (issue 2725).
 test("compact status tolerates a missing path list", () => {
   const compact = compactBatchStatus({

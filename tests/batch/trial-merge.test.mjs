@@ -22,7 +22,10 @@ import {
   trialMergePlanOf,
   trialMergeSkippedGroupsOf,
 } from "../../src/batch/trial-merge.mjs";
-import { compactBatchStatus, compactSummary } from "../../src/batch/status.mjs";
+import { resumeBatch } from "../../src/batch/cli.mjs";
+import { compactBatchStatus, compactSummary, readBatchStatus } from "../../src/batch/status.mjs";
+import { batchPaths } from "../../src/batch/store.mjs";
+import { childDouble, fakeGh, fakeGitDeps, noNotify } from "./supervisor-helpers.mjs";
 
 const PASS = 'node -e "process.exit(0)"';
 const FAIL = 'node -e "process.exit(1)"';
@@ -513,8 +516,62 @@ test("a failing test command reports failed", async () => {
   expect(result[0].trialMerge.tests).toBe("failed");
 });
 
-// Usefulness: issue #2793 requires the exit code and the output of a failing test command, redacted
-// and bounded by the real runner, in the entry and in each printed form.
+/**
+ * Stores a completed batch with `trialMergeGroups` and returns its printed forms: the summary of a
+ * resume, and the compact and full `batch status`.
+ */
+async function printedForms({ repo, base, root, trialMergeGroups }) {
+  const runsRoot = join(root, "runs");
+  const id = "20261229-000000-0000002a";
+  const paths = batchPaths(runsRoot);
+  await mkdir(join(paths.batchDir(id), "loops"), { recursive: true });
+  const manifest = {
+    id,
+    repo,
+    base,
+    workTreeRoot: root,
+    createdAt: "2026-12-29T00:00:00.000Z",
+    issues: [1, 2],
+    items: [1, 2].map((key) => ({ key, kind: "issue", number: key, mode: "work-first" })),
+    skipped: [],
+    status: "completed",
+    settings: {
+      loops: 1,
+      maxSteps: 1,
+      taskTemplate: "Work {issue}",
+      trialMerge: true,
+      roles: {
+        orchestrator: { kind: "codex" },
+        worker: { kind: "claude" },
+        reviewer: { kind: "agy" },
+      },
+    },
+    overlapGroups: trialMergeGroups.map(({ pulls, paths: shared }) => ({ pulls, paths: shared })),
+    trialMergeGroups,
+  };
+  await writeFile(join(paths.batchDir(id), "batch.json"), JSON.stringify(manifest));
+  for (const [issue, pr] of [
+    [1, 11],
+    [2, 12],
+  ]) {
+    await writeFile(paths.loop(id, issue), JSON.stringify({ issue, status: "succeeded", pr }));
+  }
+  const { summary } = await resumeBatch({
+    runsRoot,
+    id,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: childDouble().spawn, installSignal: false },
+  });
+  const view = await readBatchStatus({ runsRoot, id, gh: fakeGh() });
+  return {
+    summary: compactSummary(summary),
+    compact: compactBatchStatus(view),
+    full: view,
+  };
+}
+
+// Usefulness: issue #2793 requires the exit code and output of a failing test command in the entry
+// and in each printed form. The real runner redacts and bounds the tail.
 test("a failing test command stores its exit code and a bounded, redacted tail", async () => {
   const secret = "synthetic-2793-output-value";
   vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
@@ -535,9 +592,18 @@ test("a failing test command stores its exit code and a bounded, redacted tail",
     expect(notPassed).toMatchObject({ command: "test", status: "fail", exitCode: 3 });
     expect(notPassed.tail.length).toBeLessThanOrEqual(8 * 1024);
     expect(notPassed.tail).toContain("last line [redacted:AGENT_LOOP_DUMMY_TOKEN]");
-    const summary = { loops: [], trialMergeGroups: result };
-    for (const printed of [summary, compactSummary(summary), compactBatchStatus(summary)]) {
-      expect(JSON.stringify(printed)).not.toContain(secret);
+    const forms = await printedForms({ repo: main, base, root, trialMergeGroups: result });
+    const bounded = {
+      ...notPassed,
+      tail: notPassed.tail.slice(-2000),
+      tailTotal: notPassed.tail.length,
+    };
+    for (const [form, printed] of Object.entries(forms)) {
+      expect(printed.trialMergeGroups?.[0].trialMerge, form).toMatchObject({
+        tests: "failed",
+        notPassed: form === "compact" ? bounded : notPassed,
+      });
+      expect(JSON.stringify(printed), form).not.toContain(secret);
     }
   } finally {
     vi.unstubAllEnvs();
@@ -905,8 +971,8 @@ test("a trial merge error holds no secret that ends in a line break", async () =
   }
 });
 
-// Usefulness: issue #2793 calls only a started test command failed, and stores the name, status,
-// exit code, and tail of a command that did not pass. A real run cannot force these statuses.
+// Usefulness: issue #2793 calls only a started test command failed, and stores each field of a
+// command that did not pass. Doubles give each status without a process or a slot wait.
 test("the trial result maps each command status to tests and the command that did not pass", async () => {
   const ran = (status, more) => ({ started: true, status, ...more });
   const refused = (status) => ({ status });

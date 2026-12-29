@@ -5,6 +5,7 @@ import { recordProcessEnd } from "./process-end-log.mjs";
 import { redactAndClean } from "./redact.mjs";
 import { beginEvidenceRead, canceledError, forceCancelSignal } from "./sigint.mjs";
 import { diffSnapshots, snapshot } from "./snapshot.mjs";
+import { tailText } from "./tail-text.mjs";
 import { holdTestSlot, testSlotOptions } from "./test-slot.mjs";
 import { NO_SYSTEM_SHELL, startUserCommand } from "./user-command.mjs";
 
@@ -201,8 +202,6 @@ async function holdSlotFor(command, signal) {
  * result then keeps the status of the command as it completed, and `workTreeChanged` and
  * `changedCount` are `null`, which means not captured.
  *
- * `onStart` runs once, after the command process starts. It does not run for a command that never
- * started, so a caller can tell the two apart for an `error` result or a thrown error.
  * @param {{ command: string, timeoutSeconds?: number, cwd: string, signal?: AbortSignal,
  *   forceSignal?: AbortSignal, onStart?: () => void }} options
  * @returns {Promise<object>} the advisory result: `status` is `pass`, `fail`, `timed-out`, `slot-timeout`, `error`, or `canceled` (thrown)
@@ -220,6 +219,8 @@ export async function runTestCmd({
   // The platform that the kill-request record reads. A test overrides it, so no other platform
   // branch, slot read, or process identity read sees the change; production keeps process.platform.
   platform = process.platform,
+  // Runs once, after the command process starts and the bound and the cancel are armed. It does not
+  // run for a command that never started, also when the run throws. Its exception is only logged.
   onStart,
 }) {
   const { slot, testRun: notStarted } = await holdSlotFor(command, signal);
@@ -294,8 +295,6 @@ async function runInSlot({
       Date.now() - startedAt,
     );
   }
-  // A failed spawn has no pid.
-  if (Number.isInteger(subprocess.pid)) onStart?.();
   // The runtime owns the bound and the cancel, and kills what it owns and nothing else. execa
   // starts the command as the leader of a process group of its own on POSIX, so SIGKILL to that
   // group reaches the command and the descendants and orphans that stayed in the group. On Windows
@@ -340,6 +339,14 @@ async function runInSlot({
       window = window.subarray(window.length - CAPTURE_WINDOW_BYTES);
     }
   });
+  // A failed spawn has no pid. The call comes last, so the bound and the handlers are armed.
+  if (Number.isInteger(subprocess.pid)) {
+    try {
+      onStart?.();
+    } catch (err) {
+      logError(`test command start observer failed: ${redactAndClean(readableErrorText(err))}`);
+    }
+  }
   let result;
   try {
     result = await subprocess;
@@ -366,9 +373,14 @@ async function runInSlot({
     endEvidenceRead();
   }
 
-  const text = redactAndClean(window.subarray(-CAPTURE_WINDOW_BYTES).toString("utf8"));
+  let from = Math.max(0, window.length - CAPTURE_WINDOW_BYTES);
+  // The byte cut can land in a UTF-8 character, which has at most three continuation bytes.
+  for (const end = from + 3; total > CAPTURE_WINDOW_BYTES && from < end; from += 1) {
+    if ((window[from] & 0xc0) !== 0x80) break;
+  }
+  const text = redactAndClean(window.subarray(from).toString("utf8"));
   const truncated = total > CAPTURE_WINDOW_BYTES || text.length > TAIL_CHARS;
-  const tail = text.slice(-TAIL_CHARS);
+  const tail = tailText(text, TAIL_CHARS);
 
   const exitCode =
     !timedOut && !canceled && typeof result.exitCode === "number" ? result.exitCode : null;

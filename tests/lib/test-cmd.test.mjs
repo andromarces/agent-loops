@@ -365,6 +365,22 @@ test("an output over the cap is cut to its tail", async () => {
   expect(run.tail).not.toContain("line 0\n");
 });
 
+// Usefulness: issue #2793 prints the stored tail, so neither cut of the output may start it with
+// part of a character. The first command reaches the character cut, the second the byte window.
+test("a cut tail starts on a whole character", async () => {
+  const cwd = await repo();
+  const paired = await runTestCmd({
+    command: node("process.stdout.write('\\u{1f600}'.repeat(100)+'x'.repeat(8191))"),
+    cwd,
+  });
+  expect(paired.tail).toBe("x".repeat(TAIL_CHARS - 1));
+  const wide = await runTestCmd({
+    command: node("process.stdout.write('\\u4e2d'.repeat(7000))"),
+    cwd,
+  });
+  expect(wide.tail).toBe("\u4e2d".repeat(5461));
+});
+
 // Usefulness: verifies a command that writes to the work tree is reported with
 // the changed paths, a created file and an edited tracked file alike, so the
 // writes do not silently become the reviewer baseline (issue #420).
