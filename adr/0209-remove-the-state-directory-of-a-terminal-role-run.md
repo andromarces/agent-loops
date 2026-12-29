@@ -102,7 +102,7 @@ The lifecycle read and the delete both run inside the lock, so a concurrent comm
 the lock keeps the directory. A lock left by a dead owner is stale and is taken over as the
 state lock already defines.
 
-Note, 2026-12-29 (issue #707): the recorded child rule above is incomplete. A Linux child record of another PID namespace keeps the directory, also after that child ends. [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) decision 2 gives this rule.
+Note, 2026-12-29 (issue #707): the recorded child rule above is incomplete. A child record with a valid `linux-proc` or `linux-pidns` stamp of another PID namespace keeps the directory, also after that child ends. An older record, or one with no stamp, can allow the removal when its PID is absent in the namespace of the caller. [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) decisions 1 and 2 give these stamps and this rule. In decision 5, a later call also skips a leftover tombstone while its claim reads as held. A killed owner's claim with a valid `linux-proc` or `linux-pidns` stamp of another namespace reads as held, so that call can exit 0.
 
 ### 4. Move the directory aside inside the lock
 
