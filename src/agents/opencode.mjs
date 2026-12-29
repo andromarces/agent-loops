@@ -146,6 +146,9 @@ const PAYLOAD_TOO_LARGE_PATTERNS = [
 // administrator-managed configuration is assembled after it, where a per-agent allow for the same
 // agent can restore the action, which ADR 0245 records as a known limit. Shell stays available for
 // read-only commands such as `git diff`.
+//
+// The entry also denies `opencode_api`. `fetch` on `opencode:///api/` asserts that action, and its
+// routes can create and prompt a session (ADR 0421).
 const OPENCODE_GLOB_CHAR = /[*?[\]{}\\]/;
 let warnedGrantMerge = false;
 let warnedGrantPath = false;
@@ -206,46 +209,52 @@ function mergeOperatorGrant(parsed, agentName, pattern) {
   return "added";
 }
 
-const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
+const READONLY_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 // For a worker turn of a `--worker-no-shell` run, the adapter passes `--agent build`.
-// The same turn passes a runtime agent entry in `OPENCODE_CONFIG_CONTENT` that denies `bash`,
+// The same turn passes a runtime agent entry in `OPENCODE_CONFIG_CONTENT`. It denies `bash`,
 // `subagent`, `opencode_session_create`, `opencode_session_prompt`, `automation_create`,
-// `automation_update`, and `automation_resume` (ADR 0245, ADR 0259).
+// `automation_update`, `automation_resume`, and `opencode_api` (ADR 0245, ADR 0259, ADR 0421).
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
 // Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
-// 0250, ADR 0259). `opencode.worktree_create` and `fetch` on `opencode:///api/` stay open (issues
-// #2789 and #2790).
+// 0250, ADR 0259).
+//
+// `opencode_api` is the action of `fetch` on `opencode:///api/`, so the deny covers its read and
+// write routes. An ordinary web `fetch` asserts `webfetch`, which this deny leaves alone (ADR 0421).
+// `opencode.worktree_create` stays open (issue #2790).
 // ADR 0245 records the later rule assembly, and a managed allow for the same agent can restore a
 // denied action.
 //
 // File read and edit tools and connector tools keep access on a worker turn. A read-only worker turn
 // keeps the plan agent and adds the `edit` deny to the same list (ADR 0247, ADR 0404).
 const READONLY_NO_SHELL_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 const NO_SHELL_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
-// A `--worker-no-browser` worker turn denies the browser set in the runtime entry of the shell deny,
-// but not `fetch` on `opencode:///api/` (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
+// A `--worker-no-browser` worker turn denies the browser set in the runtime entry of the shell deny
+// (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
 // web, and `browser` governs the built-in browser namespace tools. The delegation actions are
 // denied too: a subagent runs with its own permissions (ADR 0245), and a session created or
 // prompted through the opencode session tools runs another agent with its own permissions; the
 // live probe recorded a spawned plan session running `websearch` without those denies. Automation
 // create, update, and resume are denied because an automation prompt can target another session or
 // a new subagent; the probe recorded an automation prompt firing into a plan session that ran
-// `websearch`. File read and edit tools, the shell unless `--worker-no-shell` also ran, and
-// connector tools keep their access. A read-only worker probe keeps the plan agent and adds the
-// browser denies to its entry.
+// `websearch`.
+//
+// `opencode_api` is denied because its routes can do the same (ADR 0421). File read and edit tools,
+// the shell unless `--worker-no-shell` also ran, and connector tools keep their access. A read-only
+// worker probe keeps the plan agent and adds the browser denies to its entry.
 const READONLY_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that

@@ -52,25 +52,30 @@ test("opencode sends an explicit model#effort", async () => {
   expect(logInfo).toHaveBeenCalledWith(expect.stringContaining("claude-3-5#high"));
 });
 
-// The literals below are the policy, not a copy of the adapter constants: the runtime config is
-// the last permission layer that OpenCode applies, and it names the agent that the turn pins.
-const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
+// The literals below are the policy, not a copy of the adapter constants. The runtime config names
+// the agent that the turn pins, and OpenCode applies it after the operator layers. A later rule can
+// still allow a denied action, such as a managed per-agent allow for `plan` or `build` (ADR 0421).
+// Each entry denies `opencode_api`, the action of `fetch` on `opencode:///api/` (ADR 0421). An
+// ordinary web `fetch` asserts `webfetch`, which only the no-browser entries deny.
+const READONLY_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_SHELL_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_SHELL_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 // Usefulness: verifies a read-only turn pins the plan agent and sends the literal runtime agent
-// entry that denies edit and subagent, so a global or per-agent allow cannot restore them (issue
-// #107, ADR 0245). Not redundant: the no-shell case below covers the worker turn.
+// entry. That entry denies edit, subagent, and the `opencode:///api/` route. A global or per-agent
+// operator allow cannot restore them, but a later rule can (issue #107, ADR 0245, ADR 0421). Not
+// redundant: the no-shell case below covers the worker turn.
 test("opencode sends the read-only agent entry on a read-only turn", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 

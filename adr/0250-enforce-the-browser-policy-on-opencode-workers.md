@@ -2,9 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: the permission map of decision 2, replaced by [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). In force: every other part.
 
 Partially supersedes [ADR 0244: Restrict browser access of a worker turn on an opt-in run](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md) (decision 5's refusal of OpenCode and the OpenCode paragraph of "Refused CLIs"). ADR 0244 is `partially-superseded`; its other decisions, its Claude Code and Copilot CLI mechanisms and probes, and its limits stay in force. Related: [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md), whose runtime agent entry this ADR extends from the shell to the browser tools and delegation actions.
+
+## Superseded by
+
+Partially superseded by [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). The replaced part is the permission map of decision 2.
 
 ## Date
 
@@ -163,8 +169,8 @@ The delegation control called session create and prompt, automation create, upda
 
 - An operator can run an OpenCode worker under `--worker-no-browser` with a runtime agent entry that the CLI itself enforces after the operator's global, project, per-agent, and `OPENCODE_CONFIG` file layers.
 - The browser deny also covers the built-in browser namespace tools and the delegation tools that would run another agent or session outside the entry. File read and edit tools, connector tools, and the shell (unless the shell policy also runs) keep their access.
-- A worker turn under the policy cannot fetch or search through the CLI's own tools, cannot use the browser namespace, cannot delegate to a subagent or another session, and cannot create, update, or resume an automation prompt. Those limits name denied tools only ([#2789](https://github.com/andromarces/agent-loops/issues/2789)). A shell command can still fetch a URL, and an operator-configured MCP connector stays available with its network access; neither flag alone makes a run offline.
-- A code reading shows that no entry denies `opencode_api`, the action of `fetch` on `opencode:///api/`. A read-only no-shell probe of 2026-12-29 resumed an automation that way, and no `build` turn ran it ([#2789](https://github.com/andromarces/agent-loops/issues/2789), [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)).
+- A worker turn under the policy cannot fetch or search through the CLI's own tools, cannot use the browser namespace, cannot delegate to a subagent or another session, and cannot create, update, or resume an automation prompt. A shell command can still fetch a URL, and an operator-configured MCP connector stays available with its network access; neither flag alone makes a run offline.
+- [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md) denies `opencode_api`, the action of `fetch` on `opencode:///api/`. Before it, a read-only no-shell probe of 2026-12-29 resumed an automation that way ([#2789](https://github.com/andromarces/agent-loops/issues/2789), [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)).
 - The managed configuration layer is the recorded limit: a managed per-agent allow for `build` or `plan` assembled after the runtime entry can restore a denied action, while a managed top-level allow cannot. The runtime does not write or probe the managed path.
 - The classification is for opencode v0.0.0-dev-1450. A later version that adds a browser tool or another delegation route is not denied until its list is probed and the entry is updated. Full Code Mode hides `webfetch` by default in this build; an operator config that turns it off exposes a tool that the entry denies.
 - The headless `agent-loop` command and `agent-loop batch` still take no `--worker-no-browser` flag (ADR 0244 decision 1). The OpenCode adapter's read-only plan entry carries the browser denies for a read-only worker probe whenever a caller passes both options.
