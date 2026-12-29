@@ -141,12 +141,12 @@ UTC date, same host and versions. Throwaway scripts called the implementation, t
 
 ### Loaded host (2026-12-29)
 
-UTC date. GitHub `windows-latest`, Windows Server 2025 10.0.26100, Git for Windows 2.56.1.windows.2, Node v26.15.1, 4 logical processors. A fake Codex CLI, a Node script, was the agent. In [run 52497198008](https://github.com/andromarces/agent-loops/actions/runs/52497198008), probe code also logged the duration and the pids of each step.
+UTC date. GitHub `windows-latest`, Windows Server 2025 10.0.26100, Git for Windows 2.56.1.windows.2, Node v26.15.1, 4 logical processors. A fake Codex CLI, a Node script, was the agent. In [run 52497198008](https://github.com/andromarces/agent-loops/actions/runs/52497198008), probe code also logged the duration and the result of each step.
 
-- **Load.** Outside the tree of the turn, 8 busy processes, one process that filled the memory, and 2 disk writers ran. In each loaded step, median CPU use was 100%. Median disk traffic was 113 to 170 MB/s, and free memory fell to between 0.7 and 2.2 GB. The load covers the runs of this record and of ADR 0367.
+- **Load.** Outside the tree of the turn, 8 busy processes, one memory process, and 2 disk writers ran. The memory process allocated 10240 or 10752 MB of 17174 MB. In each loaded step, median CPU use was 100%. Median disk traffic was 113 to 170 MB/s, and the lowest available memory of a step was 709 to 2151 MB. Each sample window also holds one second on each side of its step. The runs of ADR 0367 had their own runner and load, and these figures cover both.
 - **Cases.** A `role dispatch` of a worker turn ended at its `--timeout` or by its cancel file. Each turn held a nested Git Bash shell that waited before a marker write.
 - **Idle control.** One run of each case ended the shell, with no marker. The steps took 868 ms (timeout) and 614 ms (cancel).
-- **Loaded.** All 12 runs, 6 of each case, passed the deadline and logged the warning of the tree kill. Their steps took 7.0 to 8.9 s and held no process. Each shell survived the tree kill and wrote its marker, as the known limit of a busy host states.
+- **Loaded.** All 12 runs, 6 of each case, passed the deadline and logged the warning of the tree kill. Their steps took 7.0 to 8.9 s, and no step finished the hold of its processes. Each shell survived the tree kill and wrote its marker, as the known limit of a busy host states. The slowest step, 8945 ms, left less than the 2 s force-kill delay of decision 11 before the 10 s give-up ([issue #2807](https://github.com/andromarces/agent-loops/issues/2807)).
 
 ## Consequences
 

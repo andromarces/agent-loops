@@ -53,8 +53,9 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 
 ## Loaded host (2026-12-29)
 
-UTC date. The host, the load, and the run are those of the [loaded host record of ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md#loaded-host-2026-12-29). A `role dispatch` of a reviewer turn ran `--test-cmd`, and `batch audit start` ran `--setup-cmd`. A fake Codex CLI was the agent. Each command held a nested Git Bash shell that waited before a marker write, and each ended at its timeout.
+UTC date. The versions, the load processes, and the run are those of the [loaded host record of ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md#loaded-host-2026-12-29). The command cases ran in their own job, on a runner with its own load. A `role dispatch` of a reviewer turn ran `--test-cmd`, and `batch audit start` ran `--setup-cmd`. Each command held a nested Git Bash shell that waited before a marker write, and each ended at its timeout.
 
+- **Fake CLI.** A fake Codex CLI was the configured agent. In each test case, it ran as the reviewer after the command timed out. In each setup case, the audit stopped on the setup failure before any agent turn, so the fake did not run.
 - **Idle control.** The step ended the shell with no marker, in 809 ms (test) and 521 ms (setup).
 - **Loaded test command, 6 runs.** 2 runs ended the shell in 6.2 and 6.6 s, with no marker. 4 runs passed the deadline after 7.0 to 7.1 s, logged the warning, and wrote the marker.
 - **Loaded setup command, 6 runs.** 1 run ended the shell in 6.2 s, with no marker. 5 runs passed the deadline after 7.0 to 7.9 s, logged the warning, and wrote the marker.
