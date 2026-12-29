@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import {
   batchPaths,
+  readClaim,
   readLoop,
   readManifest,
   updateLoop,
@@ -1630,4 +1631,158 @@ describe("push permission of a batch", () => {
     expect((await resuming).result?.exitCode).toBe(130);
     expect((await readManifest(run.runsRoot, run.prepared.id)).status).toBe("interrupted");
   });
+});
+
+describe("an interrupt during the eligibility read of a queued loop", () => {
+  const noOrigin = async () => ({ exitCode: 1, stdout: "", stderr: "" });
+  const prView = {
+    state: "OPEN",
+    headRefOid: "a".repeat(40),
+    headRefName: "topic",
+    isCrossRepository: false,
+  };
+  const issueItem = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const prItem = { kind: "pr", number: 1, key: "pr-1", mode: "work-first", task: null, head: null };
+  const skipped = { status: "skipped", skipReason: "eligibility-unverified" };
+  const reads = [
+    {
+      read: "open pull request list",
+      item: issueItem,
+      matches: (args) => args[0] === "pr" && args[1] === "list",
+      // This read covers the whole batch, so its failure pauses the batch and skips no loop.
+      failed: {
+        batch: "paused",
+        loop: { status: "queued", skipReason: "eligibility-unverified" },
+      },
+    },
+    {
+      read: "pull request lookup",
+      item: issueItem,
+      matches: (args) => args[0] === "pr" && args.at(-1) === "number",
+      failed: { batch: "completed", loop: skipped },
+    },
+    {
+      read: "issue read",
+      item: issueItem,
+      matches: (args) => args[0] === "issue" && args[1] === "view",
+      failed: { batch: "completed", loop: skipped },
+    },
+    {
+      read: "pull request state read",
+      item: prItem,
+      matches: (args) =>
+        args[0] === "pr" && args.at(-1) === "state,headRefOid,headRefName,isCrossRepository",
+      failed: { batch: "completed", loop: skipped },
+    },
+  ];
+
+  const batchOf = async (item) => {
+    const prepared = await waitPrepared([item.key], { items: [item] });
+    return { prepared, runsRoot: join(prepared.workTreeRoot, "runs") };
+  };
+
+  // `launchRead` answers the matched read only after the batch store exists, so the start reads of
+  // the same kind answer as usual.
+  async function run({ prepared, runsRoot }, matches, launchRead, signal) {
+    const inner = fakeGh();
+    const child = childDouble({ summary: SUMMARY, steps: 1 });
+    const workTrees = [];
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const outcome = await runBatch({
+        prepared,
+        runsRoot,
+        gh: async (args, cwd, options) => {
+          if (matches(args) && (await readManifest(runsRoot, prepared.id)) !== null) {
+            return launchRead(options);
+          }
+          if (prItem.number === Number(args[2]) && args.at(-1).startsWith("state,headRefOid")) {
+            return { status: 0, stdout: JSON.stringify(prView), stderr: "" };
+          }
+          return inner(args, cwd, options);
+        },
+        deps: {
+          ...fakeGitDeps,
+          createWorkTree: async (options) => {
+            workTrees.push(options.branch);
+            return fakeGitDeps.createWorkTree(options);
+          },
+          planPrWorkTree: async () => ({ fetched: prView.headRefOid, localHead: null }),
+          gitRun: noOrigin,
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+          signal,
+        },
+      });
+      return { ...outcome, child, workTrees };
+    } finally {
+      errors.mockRestore();
+    }
+  }
+
+  // Usefulness: a canceled read proves nothing, so the loop stays launchable. Not redundant: the
+  // other interrupts of a queued loop land in a preflight read or a queued setup retry.
+  test.for(reads)(
+    "an interrupted $read keeps the loop queued, and a resume launches it",
+    async ({ item, matches }) => {
+      const batch = await batchOf(item);
+      const { prepared, runsRoot } = batch;
+      const controller = new AbortController();
+      const held = deferred();
+      let atHold;
+      const running = run(
+        batch,
+        matches,
+        async ({ signal }) => {
+          atHold = await readLoop(runsRoot, prepared.id, item.key);
+          return new Promise((resolve) => {
+            signal.addEventListener("abort", () => resolve({ status: 0, stdout: "" }), {
+              once: true,
+            });
+            held.resolve();
+          });
+        },
+        controller.signal,
+      );
+      await Promise.race([held.promise, running]);
+      controller.abort();
+      const stopped = await running;
+
+      expect(stopped.exitCode).toBe(130);
+      expect(stopped.summary.status).toBe("interrupted");
+      expect(stopped.summary.loops[0]).toMatchObject({
+        status: "queued",
+        reason: null,
+        attempts: 0,
+        workTree: null,
+      });
+      expect(stopped.summary.loops[0].skipReason ?? null).toBeNull();
+      expect(await readLoop(runsRoot, prepared.id, item.key)).toEqual(atHold);
+      expect(stopped.workTrees).toEqual([]);
+      expect(stopped.child.calls).toHaveLength(0);
+      expect((await readClaim(runsRoot, prepared.repoKey, item.key)).exists).toBe(false);
+
+      const resumed = await run({ prepared: { ...prepared, resume: true }, runsRoot }, () => false);
+      expect(resumed.child.calls).toHaveLength(1);
+      expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
+    },
+  );
+
+  // Usefulness: the abort state decides, not the error text. Not redundant: each launch read here
+  // fails with the cancel text and no abort.
+  test.for(reads)(
+    "a failed $read with no interrupt records the failure",
+    async ({ item, matches, failed }) => {
+      const stderr = "the call was canceled";
+      const { summary, child } = await run(await batchOf(item), matches, async () => ({
+        status: 1,
+        stdout: "",
+        stderr,
+      }));
+      expect(summary.status).toBe(failed.batch);
+      expect(summary.loops[0]).toMatchObject(failed.loop);
+      expect(child.calls).toHaveLength(0);
+    },
+  );
 });
