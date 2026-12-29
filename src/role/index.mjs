@@ -36,10 +36,12 @@ import {
   parseRoleArgsWithOperations,
   rejectInitFlagChanges,
   rejectMisplacedFlags,
+  storedContextLimit,
   storedReviewerSandbox,
 } from "./args.mjs";
 import { isolateCliRefusal } from "../lib/isolate-roles.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
+import { warnRoleRunContextLimit } from "../lib/context-limit.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
 import { RoleError, printEnvelope, errorResult, writeAllSync } from "./envelope.mjs";
@@ -142,6 +144,9 @@ function withOpenRun(args, requireOptions, fn, allowed = [], parentOperation = n
     // interrupted kept that directory while a process of the dead child group ran.
     if (state.lifecycle === "interrupted") {
       await recheckKeptTurnTmpdir(state.lastDispatch?.turnTmpdir);
+    }
+    if (warnRoleRunContextLimit(state)) {
+      await writeState(paths.stateFile, state);
     }
     return fn(state, paths);
   });
@@ -597,10 +602,13 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.resolvedModel;
         delete role.resolvedModelSource;
       }
+      // A CLI change refuses a damaged stored limit before the write.
+      if (cliChanged) storedContextLimit(state);
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
       role.model = model;
       role.effort = nextEffort;
+      warnRoleRunContextLimit(state);
       await writeState(paths.stateFile, state);
       logInfo(
         cliChanged

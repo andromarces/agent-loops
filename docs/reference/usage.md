@@ -394,6 +394,25 @@ An error envelope and turn record carry `"errorKind": "context-limit"` for a cla
 
 On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with a checkpoint of the same form. An orchestrator checkpoint omits its report when the prompt already holds that report.
 
+`--context-limit-tokens <n|off>` limits the context of every role through the compaction setting of its CLI. The headless command, `role` init, and `batch start` accept it ([ADR 0414](https://github.com/andromarces/agent-loops/blob/main/adr/0414-limit-role-context-with-the-compaction-setting-of-each-cli.md)).
+
+- The default is 200,000. The value is `off` or an integer of 100,000 or more. Any other value is refused before any turn.
+- `off` passes no setting to any CLI.
+- Claude Code gets `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. An operator value of that variable wins over the default, and loses to a named flag. An older CLI ignores it.
+- A run that starts inside a Claude Code or OpenCode turn of an outer run ignores the limit of that outer run. An operator value passes through both runs, with one exception.
+  - In a nested run, a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` equal to the value that the outer run set counts as the value of the outer run. Name the flag on the nested run to set a limit.
+- Codex gets `-c model_auto_compact_token_limit=<n>`, which replaces the value of the Codex config.
+- OpenCode loads one runtime plugin that lowers the `limit.input` of a model to the limit. The plugin never raises a value, and a model with no known window keeps its state.
+- The OpenCode limit covers each model whose final window comes from the catalog, or from the value that the plugin transforms see. It does not cover a value that OpenCode applies from the operator config after those transforms.
+  - An explicit `limit.input` stays, also against a named flag.
+  - In OpenCode 2.0.4 and 2.5.1, an alias is not covered when its config raises a window from a base at or below the limit. An alias is a model with a `modelID` or a legacy `id` of a catalog model.
+  - In OpenCode 2.0.0 to 2.0.3, a config-only model is not covered. A window that the config raises from at or below the limit is not covered either.
+- An inline `OPENCODE_CONFIG_CONTENT` that does not parse as an object, or whose `plugins` is not a list, passes unchanged. That turn has no limit, and the run warns.
+- A plugin file that cannot be written does not stop the turn. That turn has no limit, and the run warns.
+- The limit has no effect when the operator turned automatic compaction off in the CLI. For OpenCode, that is `compaction.auto: false`. For Claude Code, that is `autoCompactEnabled: false`, `DISABLE_AUTO_COMPACT`, or `DISABLE_COMPACT`. No such switch is known for Codex.
+- Copilot CLI, Antigravity, and Muse Code are not covered. A headless run and a batch warn once at the start. A `role` run warns once, at the first call that reaches a state with a role on one of these CLIs.
+- `--continue-from`, `batch resume`, and later `role` calls keep the stored value and its named mark. A flag named on `--continue-from` replaces it. A record from an earlier version takes the default.
+
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 
 A fresh session starts a new sum, and so do a model or CLI change and a provider-safety switch. A replaced conversation holds only the prompts that reached the new conversation. The transcript role record, the role state, and the [session record](session-resume.md#session-resume-after-a-failed-turn) can store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` can keep the sum. `--continue-from` keeps the stored value and refuses another value. The sum counts only a prompt that reached the agent adapter. A session that the bound starts, and whose first call reaches no adapter, is dropped: the earlier session and its sum stay.

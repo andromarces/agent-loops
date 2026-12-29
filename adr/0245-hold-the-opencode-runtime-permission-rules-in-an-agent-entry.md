@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 2's worker-turn permission list, replaced by [ADR 0259](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The read-only worker entry of decision 2 is replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). In force: decisions 1, 3, 4, and 5, and the layer and managed limit of decision 2.
+Superseded by: decision 2's worker-turn permission list, replaced by [ADR 0259](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The read-only worker entry of decision 2 is replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the clause of decision 4 that a turn without the flag carries no `OPENCODE_CONFIG_CONTENT`, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). In force: decisions 1, 3, and 5, the rest of decision 4, and the layer and managed limit of decision 2.
 
 Supersedes [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) for the OpenCode refusal. The replaced part covers the OpenCode consequence of that refusal. Decisions 1, 2, 4, and 5 of ADR 0243, its Claude Code and Copilot CLI probes, and its live-probe method stay in force.
 
@@ -13,6 +13,8 @@ Supersedes [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-den
 Partially superseded by [ADR 0259: Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The replaced part is decision 2's `NO_SHELL_CONFIG` permission list. The rest of decision 2 stays in force, including the runtime layer and the managed configuration limit.
 
 Partially superseded by [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). The replaced part is the read-only worker turn entry of decision 2.
+
+Partially superseded by [ADR 0414: Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). The replaced part is the clause of decision 4 that a turn without the flag carries no `OPENCODE_CONFIG_CONTENT`.
 
 ## Date
 

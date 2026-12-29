@@ -1,6 +1,7 @@
 import { isJsonObject, parseJsonLines, tryParseJson } from "../lib/json.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { exec } from "../lib/exec.mjs";
+import { addContextLimit, withoutOuterLimit } from "./opencode-context-limit.mjs";
 import { logDebug, logInfo, logWarn } from "../lib/log.mjs";
 import {
   asSessionId,
@@ -255,7 +256,7 @@ const NO_SHELL_NO_BROWSER_CONFIG =
  * response text. Throws the cancel error when `options.signal` aborts.
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, noShell, noBrowser, timeout, signal, role, excerptDir } = options;
+  const { readOnly, noShell, noBrowser, timeout, signal, role, excerptDir, contextLimit } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -268,6 +269,15 @@ export async function runOpenCode(state, prompt, options = {}) {
   // tree.
   if (execOptions.cwd) {
     execOptions.env = { ...execOptions.env, PWD: execOptions.cwd };
+  }
+
+  // A nested run inherits the plugin entry of its outer run, which is not an operator value. The
+  // override covers the turn process and the session export, and `undefined` removes the variable.
+  const inheritedText = options.env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT;
+  const inlineText = withoutOuterLimit(inheritedText);
+  const inlineEnv = inlineText !== inheritedText && { OPENCODE_CONFIG_CONTENT: inlineText };
+  if (inlineEnv) {
+    execOptions.env = { ...execOptions.env, ...inlineEnv };
   }
 
   if (state.sessionId) {
@@ -309,16 +319,14 @@ export async function runOpenCode(state, prompt, options = {}) {
       configText = JSON.stringify(config);
     } else {
       // known-limit: a custom default agent keeps its own policy, which can deny the excerpt read.
-      const operatorText =
-        options.env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT;
-      if (operatorText === undefined) {
+      if (inlineText === undefined) {
         const config = { agent: {} };
         mergeGrant(config, "build", pattern);
         configText = JSON.stringify(config);
       } else {
         let parsed = null;
         try {
-          parsed = JSON.parse(operatorText);
+          parsed = JSON.parse(inlineText);
         } catch {
           parsed = null;
         }
@@ -373,6 +381,14 @@ export async function runOpenCode(state, prompt, options = {}) {
     }
   };
   execOptions.onStdoutData = onStdoutData;
+  // With a context limit, the turn process loads one plugin from its private temporary directory,
+  // whose removal also removes the plugin (ADR 0414).
+  const limited = contextLimit
+    ? await addContextLimit(configText ?? inlineText, contextLimit.tokens, execOptions.env?.TMPDIR)
+    : null;
+  if (limited !== null) {
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: limited };
+  }
   let stdout;
   try {
     ({ stdout } = await exec("opencode", args, execOptions));
@@ -417,6 +433,7 @@ export async function runOpenCode(state, prompt, options = {}) {
     const text = await settleTurn(state, events, {
       requestedSessionId,
       execOptions,
+      inlineEnv,
       startedAt,
       separateMessages: options.separateMessages === true,
       checkStartupFiles: options.checkStartupFiles,
@@ -728,7 +745,14 @@ function providerErrorCode(error) {
 async function settleTurn(
   state,
   events,
-  { requestedSessionId, execOptions, startedAt, separateMessages = false, checkStartupFiles },
+  {
+    requestedSessionId,
+    execOptions,
+    inlineEnv,
+    startedAt,
+    separateMessages = false,
+    checkStartupFiles,
+  },
 ) {
   // Select the first truthy id, so an empty id is skipped, then require it to be a non-empty
   // string: a later valid id never rescues a truthy invalid or mismatched first one.
@@ -779,7 +803,14 @@ async function settleTurn(
   const confirmedId = streamSession(events);
   const kept = confirmedId && (!requestedSessionId || confirmedId === requestedSessionId);
   const exported = kept
-    ? await exportedModels(confirmedId, events, execOptions, startedAt, checkStartupFiles)
+    ? await exportedModels(
+        confirmedId,
+        events,
+        execOptions,
+        startedAt,
+        checkStartupFiles,
+        inlineEnv,
+      )
     : { models: [], compacted: false };
   recordResolvedModel(state, exported.models, requestedSessionId, confirmedId);
   if (exported.compacted) state.conversationCompacted = true;
@@ -824,6 +855,7 @@ async function exportedModels(
   { cwd, timeout, signal, role },
   startedAt,
   checkStartupFiles,
+  inlineEnv,
 ) {
   const none = { models: [], compacted: false };
   const ids = new Set();
@@ -860,6 +892,7 @@ async function exportedModels(
       timeout: remaining,
       signal,
       role,
+      ...(inlineEnv && { env: inlineEnv }),
     });
     messages = JSON.parse(stdout)?.messages;
   } catch {

@@ -21,6 +21,8 @@ const TEST_CMD_TEXT =
   "Run this command through the platform shell (/bin/sh -c, or cmd.exe on Windows) in --cwd before each reviewer turn, outside the reviewer sandbox. The exit code and an output tail go to the reviewer prompt as advisory evidence. This flag is the only source of the command. It runs with the environment of the runtime, so keep secrets out of the command text. It runs inside a machine-wide test slot (see test-slot); a slot wait that reaches AGENT_LOOP_TEST_SLOT_WAIT (default 1800 seconds) runs no command and reports slot-timeout, which is neither a pass nor a failure.";
 const TEST_CMD_TIMEOUT_TEXT =
   "Bound on one --test-cmd run. Defaults to 600. The command's own process group (POSIX) or process tree (Windows) is killed at the bound, and the run reports timed out. A command that no kill ends settles 10 s later. An orphan that left the group, or whose parent exited on Windows, can survive (ADR 0017). Requires --test-cmd.";
+const CONTEXT_LIMIT_TEXT =
+  "Context limit of each role, set through the compaction setting of its CLI: 100000 or more, or off, default 200000. An operator CLAUDE_CODE_AUTO_COMPACT_WINDOW wins over the default, but not over this flag. In a nested run, a value equal to the one that the outer run set is not an operator value. OpenCode keeps a smaller model limit and an operator limit.input, and the limit has no effect when automatic compaction is off in the CLI. Copilot CLI, Antigravity, and Muse Code are not covered, and the run warns once.";
 const REVIEWER_SANDBOX_TEXT =
   'Sandbox of each Codex reviewer turn: read-only or workspace-write. With no flag the reviewer runs with no sandbox (sandbox_mode="danger-full-access"), so it can run the test suite and gh pr checks. Its shell commands can write anywhere the user can write and reach the network, and the mutation check is the only edit guard (ADR 0038). read-only is the earlier default. workspace-write keeps network access off for the shell commands that the sandbox runs. That limit covers shell commands only: model-side tools such as web_search and other channels outside the sandbox are not blocked. A user Codex execpolicy rule that allows bash -c, sh -c, or zsh -c is an exception (ADR 0019). Needs --reviewer codex. The orchestrator turns stay read-only, and the mutation check still halts the run on a change (ADR 0019, ADR 0038).';
 
@@ -113,7 +115,8 @@ Subcommands:
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
                                 --reviewer-workspace-write, --report-format json,
                                 --worker-no-shell, --worker-no-browser,
-                                --no-copy-local-files, the --<role>-model and
+                                --no-copy-local-files, --context-limit-tokens,
+                                the --<role>-model and
                                 --<role>-effort flags,
                                 --fallback-worker-model <model>, and --fallback-reviewer <cli>
                                 with an optional --fallback-reviewer-model and
@@ -455,6 +458,8 @@ Role flags:
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
   --report-format json ${wrapHelp("init only. Default: json, which ends each child response with one tagged JSON record. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
   --session-prompt-bytes <n>    ${wrapHelp("init only. The bound is a positive integer that covers a role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The state file stores the value, and a later call cannot change it.")}
+  --context-limit-tokens <n|off>
+                                ${wrapHelp(`init only: a later call cannot change the value. ${CONTEXT_LIMIT_TEXT}`)}
 
 Options:
 
@@ -612,6 +617,8 @@ Options:
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
   --report-format json ${wrapHelp("Default: json, which ends each child response with one tagged JSON record. The transcript stores the value, and --continue-from keeps it.")}
   --session-prompt-bytes <n>    ${wrapHelp("The bound is a positive integer that covers a worker or reviewer role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The transcript stores the value, and --continue-from keeps it.")}
+  --context-limit-tokens <n|off>
+                                ${wrapHelp(`${CONTEXT_LIMIT_TEXT} --continue-from keeps the stored value and its named mark, and a named flag replaces it.`)}
 
   A value flag also accepts the inline form --flag=value, for example
   --task=-x, which allows a value that starts with a dash. A boolean flag,
