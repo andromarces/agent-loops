@@ -54,6 +54,7 @@ The control wrote the marker in the same second as the call. Each probe state wa
 
 - [Issue #2790: OpenCode no-shell turns create worktrees and run the project start command](https://github.com/andromarces/agent-loops/issues/2790)
 - [Issue #2789: OpenCode no-shell turns reach denied actions through fetch on opencode:///api](https://github.com/andromarces/agent-loops/issues/2789)
+- [PR #2802](https://github.com/andromarces/agent-loops/pull/2802)
 - Implementation: the no-shell entries in `src/agents/opencode.mjs`, the help text in `src/help.mjs` and `src/batch/cli.mjs`, and `docs/reference/role.md`
 - Tests: `tests/agents/opencode.args.test.mjs`
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
