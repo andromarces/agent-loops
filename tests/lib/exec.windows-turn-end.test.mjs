@@ -336,6 +336,93 @@ test("runs the bounded kill at once when the forced signal aborts during the ste
   await outcome;
 });
 
+// A call that is canceled or times out at 5 s, on a child that survives each kill. The abort of
+// `cancelSignal` arms the force kill after the delay that the call hands to execa.
+function survivor(shape, step) {
+  vi.useFakeTimers();
+  const events = [];
+  const doubles = child();
+  endWindowsTurn.mockImplementationOnce(() => step(events));
+  const controller = new AbortController();
+  const call =
+    shape === "turn"
+      ? turn({ signal: controller.signal, timeout: 5 })
+      : bounded({ signal: controller.signal, timeoutMs: 5000 });
+  const outcome = call.then((result) => {
+    events.push("settled");
+    return result;
+  });
+  const { cancelSignal, forceKillAfterDelay } = doubles.state.options;
+  cancelSignal.addEventListener("abort", () => {
+    events.push("kill");
+    setTimeout(() => events.push("force kill"), forceKillAfterDelay);
+  });
+  const trigger = async (kind) => {
+    if (kind === "cancel") controller.abort();
+    else await vi.advanceTimersByTimeAsync(5000);
+  };
+  return { ...doubles, events, outcome, trigger };
+}
+
+const stepOf = (ms) => async (events) => {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  events.push("step ended");
+};
+const FLAGS = {
+  cancel: { isCanceled: true, timedOut: false },
+  timeout: { isCanceled: false, timedOut: true },
+};
+
+// Requirement: the force kill of a child that survives lands before the call settles, also after a
+// step that overran its deadline, or the whole give-up wait (ADR 0423).
+test.each(
+  ["turn", "bounded"].flatMap((shape) =>
+    ["timeout", "cancel"].flatMap((kind) => [9000, 12_000].map((ms) => [shape, kind, ms])),
+  ),
+)("force-kills a %s before it settles, after a %s and a step of %i ms", async (shape, kind, ms) => {
+  const call = survivor(shape, stepOf(ms));
+  await call.trigger(kind);
+  await vi.advanceTimersByTimeAsync(ms + KILL_GRACE_MS);
+  expect(call.events).toEqual(["step ended", "kill", "force kill", "settled"]);
+  expect(await call.outcome).toMatchObject(FLAGS[kind]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+// Requirement: a step that never settles, rejects, or throws still leads to the present kill, the
+// force kill, and a settle within twice the step deadline plus the give-up wait (ADR 0423).
+test.each(
+  ["turn", "bounded"].flatMap((shape) => [
+    [shape, "never settles", () => new Promise(() => {})],
+    [shape, "rejects", async () => Promise.reject(new Error("broken step"))],
+    [
+      shape,
+      "throws",
+      () => {
+        throw new Error("broken step");
+      },
+    ],
+  ]),
+)("settles a %s within the bound when its step %s", async (shape, _name, step) => {
+  const call = survivor(shape, step);
+  await call.trigger("cancel");
+  await vi.advanceTimersByTimeAsync(2 * TURN_END_DEADLINE_MS + KILL_GRACE_MS);
+  expect(call.events).toEqual(["kill", "force kill", "settled"]);
+  expect(await call.outcome).toMatchObject(FLAGS.cancel);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+// Requirement: a child that ends while the step still runs leaves no timer after the call settles.
+test("arms no give-up timer after a bounded call settled during its step", async () => {
+  const call = survivor("bounded", stepOf(12_000));
+  await call.trigger("cancel");
+  await vi.advanceTimersByTimeAsync(11_000);
+  call.finish({ exitCode: 1 });
+  await vi.advanceTimersByTimeAsync(1000);
+  await call.outcome;
+  // The force kill of the double stays armed. The double holds no execa controller to disarm it.
+  expect(vi.getTimerCount()).toBe(1);
+});
+
 // A shell with no process for the installed execa. `end` leaves its output held until `close`.
 function shell(pid) {
   const node = Object.assign(new EventEmitter(), {

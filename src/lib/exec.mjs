@@ -6,7 +6,7 @@ import { logDebug, logInfo, logWarn } from "./log.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { cwdHash } from "./runstate.mjs";
 import { forceCancelSignal } from "./sigint.mjs";
-import { endWindowsTurn } from "./windows-turn-end.mjs";
+import { endWindowsTurn, TURN_END_DEADLINE_MS } from "./windows-turn-end.mjs";
 
 /**
  * Environment variable that marks a process spawned for a worker or reviewer turn. Its value is
@@ -98,8 +98,12 @@ const STDIO_DRAIN_GRACE_MS = 3000;
 // one stuck in a kernel I/O request, never emits `exit`.
 export const KILL_GRACE_MS = 10_000;
 
-// The force-kill delay of a `windowsTurnEnd` child, after a turn end step of up to 7 s.
+// The force-kill delay of a `windowsTurnEnd` child after its abort, which follows the turn end step.
 const WINDOWS_FORCE_KILL_MS = 2000;
+
+// The longest wait for a turn end step. A step gives up at `TURN_END_DEADLINE_MS`, but a loaded host
+// can run past it. This wait therefore ends only a step that does not settle.
+const STEP_BACKSTOP_MS = 2 * TURN_END_DEADLINE_MS;
 
 // The longest delay that a Node timer accepts. A turnEnd child validates its timeout the same way,
 // because execa does not see that value on its own timeout option.
@@ -142,7 +146,8 @@ function drainGraceOf(value) {
  *   out or canceled. Otherwise the check repeats after another `KILL_GRACE_MS`. A pipe behind an
  *   execa transform is not checked.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
- * of an exited child (ADR 0017). The Windows turn end step of `exec` runs inside `KILL_GRACE_MS`.
+ * of an exited child (ADR 0017). For a live child with a Windows turn end step, `KILL_GRACE_MS`
+ * counts from the kill that follows the step of `turnEnd` (ADR 0423).
  */
 function settleWithin(
   subprocess,
@@ -152,12 +157,14 @@ function settleWithin(
     label,
     killGraceMs = KILL_GRACE_MS,
     drainGraceMs = STDIO_DRAIN_GRACE_MS,
+    turnEnd = null,
   },
 ) {
   const child = subprocess.nodeChildProcess ?? subprocess;
   const timers = new Set();
+  let settled = false;
   const { promise: gaveUp, resolve: stopWaiting } = Promise.withResolvers();
-  const after = (ms, action) => timers.add(setTimeout(action, ms));
+  const after = (ms, action) => settled || timers.add(setTimeout(action, ms));
   // The OS pipes of the child. With a transform, the stream is the output of the transform. Execa
   // ends that stream with its input, so the bound leaves it alone.
   const pipes = [child.stdout, child.stderr].filter((stream) => stream instanceof Socket);
@@ -188,6 +195,12 @@ function settleWithin(
   };
   const giveUp = (reason) => {
     if (exited) return giveUpExited(reason);
+    // The kill of a live child follows its turn end step, so the wait restarts at that kill.
+    if (turnEnd?.step) {
+      if (turnEnd.killedAt === undefined) return void turnEnd.step.then(() => giveUp(reason));
+      const left = turnEnd.killedAt + killGraceMs - performance.now();
+      if (left > 0) return void after(left, () => giveUp(reason));
+    }
     logWarn(`${label}: the child did not exit ${killGraceMs}ms after ${reason}; not waiting`);
     endPipes();
     for (const stream of pipes) stream.destroy();
@@ -252,6 +265,7 @@ function settleWithin(
     return result;
   });
   return Promise.race([marked, gaveUp]).finally(() => {
+    settled = true;
     timers.forEach(clearTimeout);
     clearTimeout(drainTimer);
     for (const stream of pipes) stream.off("data", onRead);
@@ -264,12 +278,13 @@ function settleWithin(
  * The Windows end of one child at its first trigger (ADR 0352, ADR 0367). `end` runs the turn end
  * step and then `kill`, or runs `kill` at once for an exited child or an aborted forced signal. A
  * call of `end` after the step started does nothing. An abort of `forceSignal` ends a running step.
- * `trigger` names the trigger that classifies the result of `exec`, and `step` is the step.
+ * `trigger` names the trigger that classifies the result of `exec`. `step` never rejects, and
+ * `killedAt` is the `performance.now()` time of the kill that followed it (ADR 0423).
  */
 function windowsEnd(subprocess, { cwd, label, signal, forceSignal }) {
   const child = subprocess.nodeChildProcess ?? subprocess;
   const isLive = () => child.exitCode === null && child.signalCode === null;
-  const state = { trigger: null, step: undefined };
+  const state = { trigger: null, step: undefined, killedAt: undefined };
   state.end = (trigger, kill) => {
     if (state.step) return;
     // A timeout stands whatever the child state, as on POSIX. A cancel of an exited child leaves
@@ -280,8 +295,21 @@ function windowsEnd(subprocess, { cwd, label, signal, forceSignal }) {
       kill();
       return;
     }
-    const step = endWindowsTurn({ rootPid: subprocess.pid, cwd, label, isLive, forceSignal });
-    state.step = Promise.resolve(step).finally(kill);
+    const { promise: overdue, resolve: giveUpStep } = Promise.withResolvers();
+    const backstop = setTimeout(() => {
+      logWarn(`${label}: the turn end step did not settle in ${STEP_BACKSTOP_MS}ms`);
+      giveUpStep();
+    }, STEP_BACKSTOP_MS);
+    // The async wrapper turns a throw of the step into a rejection.
+    const step = (async () =>
+      endWindowsTurn({ rootPid: subprocess.pid, cwd, label, isLive, forceSignal }))();
+    state.step = Promise.race([step, overdue])
+      .catch((error) => logWarn(`${label}: the turn end step failed: ${errorLine(error)}`))
+      .finally(() => {
+        clearTimeout(backstop);
+        state.killedAt = performance.now();
+        kill();
+      });
   };
   return state;
 }
@@ -360,8 +388,9 @@ export function execFailureCause(command, failure, timeout) {
  * The option comments below state the contracts of `role`, `onSpawn`, `treeEnd`, `turnEnd`,
  * `onTurnEndSurvivors`, and `drainGraceMs`.
  * With `windowsTurnEnd` on Windows, the first `timeout` or `signal` trigger of a live child runs
- * `endWindowsTurn`, which has a 7 s deadline, before the abort. The call settles after that step and
- * classifies the result from the trigger. An absent `forceKillAfterDelay` is 2000 ms there. A forced
+ * `endWindowsTurn`, which has a 7 s deadline, before the abort. The call settles after that step, or
+ * after `STEP_BACKSTOP_MS` without it, and classifies the result from the trigger. An absent
+ * `forceKillAfterDelay` is 2000 ms there. A forced
  * cancel, or a `signal` that is aborted at the start, skips the step (ADR 0352).
  * With `onStdoutData`, pass `turnEnd` on POSIX or `windowsTurnEnd` on Windows.
  */
@@ -455,9 +484,9 @@ export async function exec(command, args = [], options = {}) {
     execaOptions.timeout = timeoutMs;
   }
 
-  // Injectable so a test can shorten the delay; production keeps execa's 5000 ms default. A full
-  // turn end step takes 7 s of `KILL_GRACE_MS`, so its force kill follows the abort sooner.
-  // Every given value, `null` included, reaches execa, which validates it.
+  // Injectable so a test can shorten the delay. Production keeps execa's 5000 ms default, and a
+  // Windows turn keeps 2 s (ADR 0352). Every given value, `null` included, reaches execa, which
+  // validates it.
   const killDelay =
     forceKillAfterDelay === undefined && ownsWindowsEnd
       ? WINDOWS_FORCE_KILL_MS
@@ -556,6 +585,7 @@ export async function exec(command, args = [], options = {}) {
     signal,
     label,
     drainGraceMs: drainGrace,
+    turnEnd: windows,
   });
 
   // The trigger is disarmed at the child's own end. A spawn hook that outlives the deadline never
@@ -748,6 +778,7 @@ export function execBounded(
     label: settleLabel,
     killGraceMs,
     drainGraceMs: drainGrace,
+    turnEnd: windows,
   });
   if (windows) {
     let first;
