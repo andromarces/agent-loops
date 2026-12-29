@@ -213,7 +213,7 @@ const READONLY_CONFIG =
   '{"agent":{"plan":{"permission":{"edit":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
 // For a worker turn of a `--worker-no-shell` run, the adapter passes `--agent build`.
-// The same turn passes a runtime agent entry in `OPENCODE_CONFIG_CONTENT` that denies `bash`,
+// The same turn passes a runtime agent entry in `OPENCODE_CONFIG_CONTENT`. It denies `bash`,
 // `subagent`, `opencode_session_create`, `opencode_session_prompt`, `automation_create`,
 // `automation_update`, `automation_resume`, and `opencode_api` (ADR 0245, ADR 0259, ADR 0421).
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.

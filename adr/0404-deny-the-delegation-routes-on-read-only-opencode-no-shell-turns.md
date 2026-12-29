@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 3 and the statements in the consequences about `opencode_api`, replaced by [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). In force: decisions 1 and 2, and every other consequence and alternative.
+Superseded by: decision 3 and the statements about `opencode_api`, replaced by [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). In force: decisions 1 and 2, and every other consequence and alternative.
 
 Partially supersedes [ADR 0259: Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The replaced parts are decision 4, the consequence about the read-only no-shell plan entry, and alternative 3. Every other part stays in force.
 
@@ -12,7 +12,7 @@ Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an
 
 ## Superseded by
 
-Partially superseded by [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). The replaced parts are decision 3 and the statements in the consequences about `opencode_api`.
+Partially superseded by [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). The replaced parts are decision 3 and the statements about `opencode_api`.
 
 ## Date
 

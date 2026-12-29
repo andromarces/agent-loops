@@ -8,7 +8,7 @@ Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an
 
 Partially supersedes [ADR 0250: Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md). The replaced part is the permission map of decision 2. Every other part stays in force.
 
-Partially supersedes [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). The replaced parts are decision 3 and the statements in the consequences about `opencode_api`. Every other part stays in force.
+Partially supersedes [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). The replaced parts are decision 3 and the statements about `opencode_api`. Every other part stays in force.
 
 ## Date
 
@@ -48,12 +48,11 @@ After the control, the automation was set back to its old name and paused state.
 
 ## Consequences
 
-- A turn under these entries cannot reach an `opencode:///api/` route with `fetch`.
+- A turn under these entries cannot reach an `opencode:///api/` route with `fetch`, unless a managed per-agent allow restores the action (ADR 0245).
 - Read routes are denied too. This applies to reviewer and orchestrator turns, which use the read-only entry.
-- A worker turn without a policy flag keeps the route.
+- A worker turn that is not read-only and has no policy flag keeps the route.
 - An entry that keeps the shell does not deny a shell command such as `opencode api`. No turn ran that command.
 - `opencode.worktree_create` still creates a worktree and runs the project start command ([#2790](https://github.com/andromarces/agent-loops/issues/2790)).
-- The managed per-agent allow limit of ADR 0245 applies to this deny.
 
 ## Alternatives
 
@@ -64,8 +63,9 @@ After the control, the automation was set back to its old name and paused state.
 ## Links
 
 - [Issue #2789: OpenCode no-shell turns reach denied actions through fetch on opencode:///api](https://github.com/andromarces/agent-loops/issues/2789)
-- Implementation: the runtime agent entry constants in `src/agents/opencode.mjs`
-- Tests: `tests/agents/opencode.args.test.mjs`
+- [PR #2799](https://github.com/andromarces/agent-loops/pull/2799)
+- Implementation: the runtime agent entry constants in [`src/agents/opencode.mjs`](../src/agents/opencode.mjs)
+- Tests: [`tests/agents/opencode.args.test.mjs`](../tests/agents/opencode.args.test.mjs)
 - [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)
 - [ADR 0250: Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md)
 - [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)
