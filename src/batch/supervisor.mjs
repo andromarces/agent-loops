@@ -1381,6 +1381,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           });
         } catch (err) {
           if (!PR_BRANCH_REFUSALS.has(err?.code)) {
+            // The interrupt result replaces the plan error (ADR 0424).
+            if (interrupted) break;
             throw err;
           }
           skipped.push(

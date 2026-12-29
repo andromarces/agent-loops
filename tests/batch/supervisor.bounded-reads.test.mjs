@@ -15,6 +15,7 @@ import { createSupervisorLease } from "../../src/batch/controls.mjs";
 import { loopSegment } from "../../src/batch/items.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
+import { gitExitError } from "../../src/batch/git.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { pollUntil, within } from "../wait-helpers.mjs";
 import {
@@ -344,8 +345,25 @@ describe("bounded batch reads", () => {
     task: null,
   });
 
-  // Runs a start that the test interrupts in its preflight, and checks that it stored nothing.
-  const interruptedPreflight = async (name, items, gh, abort, onStart = async () => {}) => {
+  const prItem = {
+    kind: "pr",
+    number: 2,
+    key: "pr-2",
+    mode: "review-first",
+    task: null,
+    head: "a".repeat(40),
+    headRefName: "branch-2",
+  };
+
+  // Runs a start that the test interrupts in its preflight, and checks that it stored nothing. The
+  // push permission lookup finds no origin, and no ADR number is reserved, so no Git process starts.
+  const interruptedPreflight = async (
+    name,
+    items,
+    gh,
+    abort,
+    { onStart = async () => {}, ...extraDeps } = {},
+  ) => {
     const batch = {
       ...prepared,
       id: newBatchId(),
@@ -359,11 +377,14 @@ describe("bounded batch reads", () => {
       runsRoot,
       gh,
       deps: {
+        ...fakeGitDeps,
+        gitRun: async () => ({ exitCode: 2, stdout: "", stderr: "" }),
         notifier: noNotify,
         installSignal: false,
         signal: abort.signal,
         ghTimeoutMs: 60_000,
         freezeItems: async (frozen) => frozen,
+        ...extraDeps,
       },
     });
     await onStart();
@@ -382,18 +403,7 @@ describe("bounded batch reads", () => {
   // Usefulness: no other test holds a preflight read across an interrupt and checks its item.
   test.for([
     { read: "issue", held: issueItem(2) },
-    {
-      read: "pull request",
-      held: {
-        kind: "pr",
-        number: 2,
-        key: "pr-2",
-        mode: "review-first",
-        task: null,
-        head: "a".repeat(40),
-        headRefName: "branch-2",
-      },
-    },
+    { read: "pull request", held: prItem },
   ])(
     "an interrupt during the preflight $read read adds no skipped entry",
     async ({ read, held }) => {
@@ -414,9 +424,11 @@ describe("bounded batch reads", () => {
         [issueItem(1), held, issueItem(3)],
         gh,
         abort,
-        async () => {
-          await started.promise;
-          abort.abort();
+        {
+          onStart: async () => {
+            await started.promise;
+            abort.abort();
+          },
         },
       );
       expect(settled).toBe(true);
@@ -446,6 +458,65 @@ describe("bounded batch reads", () => {
     expect(summary.loops).toEqual([
       expect.objectContaining({ issue: 1, skipReason: "is-pull-request" }),
     ]);
+  });
+
+  // Reads `prItem` as an open pull request at its frozen head. Every other read names a pull request.
+  const openPrGh = (args) =>
+    args[0] === "pr" && Number(args[2]) === prItem.number
+      ? {
+          status: 0,
+          stdout: JSON.stringify({ state: "OPEN", headRefOid: prItem.head }),
+          stderr: "",
+        }
+      : probeReply(Number(args[2]));
+
+  // Usefulness: no other test ends the work tree plan with a Git error after an interrupt.
+  test("a work tree plan that fails after an interrupt ends the start as interrupted", async () => {
+    const abort = new AbortController();
+    const started = deferred();
+    const release = deferred();
+    let settled = false;
+    const planPrWorkTree = async () => {
+      started.resolve();
+      await release.promise;
+      settled = true;
+      throw gitExitError(["fetch"], { exitCode: 128, stderr: "fatal: the remote hung up" });
+    };
+    const summary = await interruptedPreflight(
+      "preflight-plan-error",
+      [issueItem(1), prItem, issueItem(3)],
+      openPrGh,
+      abort,
+      {
+        planPrWorkTree,
+        onStart: async () => {
+          await started.promise;
+          abort.abort();
+          release.resolve();
+        },
+      },
+    );
+    expect(settled).toBe(true);
+    expect(summary.loops).toEqual([
+      expect.objectContaining({ issue: 1, skipReason: "is-pull-request" }),
+    ]);
+  });
+
+  // Usefulness: no other test records a plan refusal in the start preflight.
+  test("a work tree plan refusal that arrives after an interrupt keeps its entry", async () => {
+    const abort = new AbortController();
+    const planPrWorkTree = async () => {
+      abort.abort();
+      throw Object.assign(new Error("pull request 2 head moved"), { code: "pr-head-moved" });
+    };
+    const summary = await interruptedPreflight(
+      "preflight-plan-refusal",
+      [prItem, issueItem(3)],
+      openPrGh,
+      abort,
+      { planPrWorkTree },
+    );
+    expect(summary.loops).toEqual([expect.objectContaining({ skipReason: "pr-head-moved" })]);
   });
 
   // Usefulness: out-of-order freeze replies keep the input item order.
