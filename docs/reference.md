@@ -64,6 +64,7 @@ version.
 - [Child dispatch](reference/role.md)
   - [Interactive child dispatch: `agent-loop role`](reference/role.md#interactive-child-dispatch-agent-loop-role)
   - [`wait-checks`](reference/role.md#wait-checks)
+- [Choose a worker by issue complexity](reference/worker-selection.md)
 - [Interactive parent session](reference/harness-entry-points.md)
   - [Interactive orchestrator: harness entry points](reference/harness-entry-points.md#interactive-orchestrator-harness-entry-points)
   - [Parent guard: hard read-only for the parent session](reference/harness-entry-points.md#parent-guard-hard-read-only-for-the-parent-session)
