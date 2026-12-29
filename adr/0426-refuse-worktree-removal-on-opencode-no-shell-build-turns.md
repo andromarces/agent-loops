@@ -63,6 +63,7 @@ In the last turn, the project `opencode.json` removed the plugin by its id. It a
 ## Links
 
 - [Issue #2816: Decide whether OpenCode no-shell build turns may remove worktrees](https://github.com/andromarces/agent-loops/issues/2816)
+- [PR #2820](https://github.com/andromarces/agent-loops/pull/2820)
 - Implementation: `src/agents/opencode-context-limit.mjs`, `src/agents/opencode.mjs`, the help text in `src/help.mjs`, and `docs/reference/role.md`
 - Tests: `tests/agents/opencode.args.test.mjs` and `tests/agents/opencode.context-limit.test.mjs`
 - [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md)
