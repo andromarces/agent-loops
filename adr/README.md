@@ -264,14 +264,14 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0339 — [End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md) — partially-superseded by 0345, 0366
 - 0341 — [Record the system state at a failed audit checkout read on Windows CI](0341-record-the-system-state-at-a-failed-audit-checkout-read.md) — accepted
 - 0342 — [Leave the current directory out of Windows program lookup](0342-leave-the-current-directory-out-of-windows-program-lookup.md) — accepted
-- 0343 — [Keep the session when the bound-started call sends no prompt](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) — accepted
+- 0343 — [Keep the session when the bound-started call sends no prompt](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md) — partially-superseded by 0425
 - 0345 — [Skip a pending transcript rename after the forced write](0345-skip-a-pending-transcript-rename-after-the-forced-write.md) — accepted
 - 0347 — [Keep no arrival order for the test slot and name its holder](0347-keep-no-arrival-order-and-name-the-slot-holder.md) — partially-superseded by 0374
 - 0349 — [Find the package store from the Git work tree root](0349-find-the-package-store-from-the-git-work-tree-root.md) — accepted
 - 0350 — [Refuse the worker PR match on an unfinished SSH host read](0350-refuse-the-worker-pr-match-on-an-unfinished-ssh-host-read.md) — accepted
 - 0352 — [End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) — partially-superseded by 0366, 0367, 0423
 - 0354 — [Keep the hook commands and name `cmd.exe` by its system path for user commands](0354-keep-the-hook-commands-and-name-cmd-exe-by-its-system-path.md) — accepted
-- 0355 — [Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) — partially-superseded by 0370
+- 0355 — [Keep the init task and prompt bytes correct after an interrupted turn](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md) — partially-superseded by 0370, 0425
 - 0360 — [Add a read-only status command for batches and role runs](0360-add-a-read-only-status-command-for-batches-and-role-runs.md) — accepted
 - 0361 — [Mask a secret value without its final line break](0361-mask-a-secret-value-without-its-final-line-break.md) — accepted
 - 0366 — [Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md) — accepted

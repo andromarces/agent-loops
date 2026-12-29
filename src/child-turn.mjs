@@ -2,6 +2,7 @@ import { basename, join } from "node:path";
 import { defaultAgents, runAgent } from "./agents/index.mjs";
 import {
   byteLength,
+  childRan,
   clearRoleSession,
   settleSessionPromptBytes,
   throwIfCanceled,
@@ -122,12 +123,12 @@ const TASK_ONLY_REVIEW =
 /**
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
- * The prompt bytes join `state.sessionPromptBytes` when the adapter is about to start, or before
- * `opts.onTurnTmpdir` for its write to hold them. A call that fails before that, or in that
- * callback, adds none. `onSend(true)` reports the count, and `onSend(false)` withdraws it. A call
- * that sent its prompt into a replaced conversation stores only its own bytes. `onAdapterCall(true)`
- * runs directly before the adapter call, and an error with `promptNotSent` withdraws the count and
- * runs `onAdapterCall(false)`.
+ * The prompt bytes join `state.sessionPromptBytes` before the adapter and its `opts.onTurnTmpdir`
+ * write, or at `onPromptStart` for an adapter that reads first. `onSend(true)` reports the count,
+ * and `onAdapterCall(true)` runs directly before the adapter, or at `onPromptStart`. A failed write,
+ * `promptNotSent`, or a never-started process runs `onSend(false)`, and the last two run
+ * `onAdapterCall(false)`. A call that sent its prompt into a replaced conversation stores only its
+ * own bytes.
  */
 export async function invoke({
   agents,
@@ -235,22 +236,40 @@ export async function invoke({
     onSend?.(true);
   };
   const withdraw = () => {
+    if (unsent === null) return;
     state.sessionPromptBytes = unsent.bytes;
     if (unsent.bytes === undefined) delete state.sessionPromptBytes;
     if (unsent.replaced !== undefined) state.conversationReplaced = unsent.replaced;
     unsent = null;
     onSend?.(false);
   };
-  const { onTurnTmpdir } = agentOpts;
-  // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
-  agentOpts.onTurnTmpdir = async (record) => {
+  const reach = () => {
     send();
+    onAdapterCall?.(true);
+  };
+  const { onTurnTmpdir } = agentOpts;
+  let turnRecord;
+  // The callee gets a copy, so a later write names no process that ended before it.
+  const saveRecord = async () => {
     try {
-      await onTurnTmpdir?.(record);
+      await onTurnTmpdir?.({ ...turnRecord });
     } catch (err) {
       withdraw();
       throw err;
     }
+  };
+  // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
+  // An adapter that reads first counts at `onPromptStart`, so no stored state holds the prompt
+  // during its read.
+  agentOpts.onTurnTmpdir = async (record, readsFirst) => {
+    turnRecord = record;
+    if (!readsFirst) send();
+    await saveRecord();
+  };
+  agentOpts.onPromptStart = async () => {
+    send();
+    if (turnRecord) await saveRecord();
+    onAdapterCall?.(true);
   };
   let response;
   try {
@@ -260,14 +279,11 @@ export async function invoke({
       { ...agentOpts, role: roleName },
       agents,
       onReturn,
-      () => {
-        send();
-        onAdapterCall?.(true);
-      },
+      reach,
     );
   } catch (err) {
-    if (readProp(err, "promptNotSent") === true) {
-      if (unsent !== null) withdraw();
+    if (readProp(err, "promptNotSent") === true || !childRan(err)) {
+      withdraw();
       onAdapterCall?.(false);
     }
     emit("error", err);

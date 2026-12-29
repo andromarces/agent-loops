@@ -491,7 +491,9 @@ export async function exec(command, args = [], options = {}) {
     }
   }
 
-  const timeoutMs = typeof timeout === "number" && timeout > 0 ? timeout * 1000 : 0;
+  // The rounding removes a float error, as in `1.001 * 1000`, and keeps a part of a millisecond.
+  const timeoutMs =
+    typeof timeout === "number" && timeout > 0 ? Math.round(timeout * 1_000_000) / 1000 : 0;
 
   // The runtime owns the timeout and cancel trigger of a turnEnd child on POSIX. It records the
   // child's descendants while it is alive. It then aborts the controller that execa holds, so no

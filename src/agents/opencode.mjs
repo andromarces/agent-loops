@@ -341,18 +341,23 @@ async function refuseStoredAllow(sessionId, denied, launch) {
 }
 
 /**
- * The whole seconds that the turn deadline leaves for the model process of a resume. Throws the
- * timeout of the turn when the rule read left less than one second.
+ * The seconds that the turn deadline leaves for the model process of a resume, to the millisecond.
+ * Throws the timeout of the turn when the deadline has passed.
  */
 function secondsLeft(sessionId, timeout, startedAt) {
-  const left = Math.floor(timeout - (Date.now() - startedAt) / 1000);
-  if (left >= 1) return left;
+  const leftMs = Math.floor(timeout * 1000) - (Date.now() - startedAt);
+  if (leftMs > 0) return leftMs / 1000;
   throw Object.assign(
     new Error(
       `opencode did not resume session ${sessionId}: the read of its stored permission rules used the turn timeout.`,
     ),
     { timedOut: true, timeoutStartedAt: startedAt, timeoutEndedAt: startedAt + timeout * 1000 },
   );
+}
+
+/** True when a turn reads the stored session rules before the model process: a resume with a deny. */
+export function readsStoredRules({ sessionId }, { readOnly, noShell, noBrowser }) {
+  return Boolean(sessionId && (readOnly || noShell || noBrowser));
 }
 
 /**
@@ -493,10 +498,11 @@ export async function runOpenCode(state, prompt, options = {}) {
   // The rule read, the model process, and the export share the turn deadline from here.
   const startedAt = Date.now();
   let modelTimeout = timeout;
-  if (state.sessionId && denied.length > 0) {
+  if (readsStoredRules(state, options)) {
     try {
       const { input: _input, ...launch } = execOptions;
       await refuseStoredAllow(state.sessionId, denied, launch);
+      await options.onPromptStart?.();
       // The compare of this turn covered the read, and each agent process takes one (ADR 0317).
       const check = await options.checkStartupFiles?.(role);
       if (check?.refused) throw new StartupFileGuardError(check.error);

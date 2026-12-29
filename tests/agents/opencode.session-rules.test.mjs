@@ -321,9 +321,28 @@ test("gives the model process and the export the time that the read left", async
   expect(callOptions().map((options) => options.timeout)).toEqual([30, 20, 15]);
 });
 
-// Usefulness: verifies a read that leaves less than one second of the deadline starts no model
-// process and reads as a turn timeout.
-test.each([31_000, 29_500])("refuses a model start after a %i ms read", async (spent) => {
+// Usefulness: verifies a short deadline: the model process gets the exact time that the read left.
+test.each([
+  [1, 41, 0.959],
+  [30, 29_500, 0.5],
+])("gives the model process the rest of a %i s timeout after a %i ms read", async (...row) => {
+  const [timeout, spent, rest] = row;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.mocked(exec)
+    .mockImplementationOnce(() => {
+      vi.setSystemTime(Date.now() + spent);
+      return Promise.resolve(reply(undefined));
+    })
+    .mockResolvedValue(turn);
+
+  await resume({ readOnly: true, timeout }).result;
+
+  expect(callOptions()[1].timeout).toBe(rest);
+});
+
+// Usefulness: verifies a read that passes the deadline starts no model process and reads as a turn
+// timeout.
+test.each([31_000, 30_000])("refuses a model start after a %i ms read", async (spent) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const started = Date.now();
   vi.mocked(exec)

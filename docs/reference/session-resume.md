@@ -131,7 +131,7 @@ A detected compaction alone keeps `pendingFullRules` without that mark.
 A cancel during the reads after a plain failed call is the exception: it does not set or restore the mark.
 While `pendingFullRules` is set, the next reviewer turn sends the full rule set.
 
-The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. A worker preamble leaves out the `Init task:` block when `taskSentTo` names the session it resumes. A canceled turn that carried the task counts as delivered only when its prompt reached the adapter call in a session with a known id. A turn refused before that call records no delivery, with or without a later cancel. A detected compaction clears `taskSentTo` for the same session, so the next full turn carries the init task again.
+The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. A worker preamble leaves out the `Init task:` block when `taskSentTo` names the session it resumes. A canceled turn that carried the task counts as delivered only when its prompt reached the adapter call in a session with a known id. A turn refused before that call, or whose model process never started, records no delivery, with or without a later cancel. A detected compaction clears `taskSentTo` for the same session, so the next full turn carries the init task again.
 
 If the CLI dropped a prompt that counts as delivered, the conversation can miss the task. A cancel in the reviewer task-only turn follows the same rule. The cancel gives no verdict, so a run that ends first has no accepted verdict from that conversation. The replacement mark is stored in the run state of `role dispatch` and in the `--transcript` roles, and `--continue-from` restores it with the id.
 

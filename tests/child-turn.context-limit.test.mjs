@@ -614,7 +614,7 @@ const neverRuns = {
   },
 };
 
-// Calls that end before the adapter runs, so no prompt is sent.
+// Calls that start no model process, so no prompt is sent.
 const UNSENT = [
   ["an unsupported agent kind", { kind: "nope" }, {}],
   [
@@ -626,6 +626,22 @@ const UNSENT = [
     "a failed turn-directory record write of the Codex adapter",
     { kind: "codex" },
     { agents: { codex: defaultAgents.codex }, onTurnTmpdir: failRecordWrite },
+  ],
+  [
+    "a failure before the prompt start of an adapter that reads first",
+    { kind: "fake" },
+    { agents: { fake: { ...neverRuns, readsBeforePrompt: () => true } } },
+  ],
+  [
+    "a model process that never started",
+    { kind: "fake" },
+    {
+      agents: {
+        fake: {
+          run: () => Promise.reject(Object.assign(new Error("spawn"), { name: "ExecError" })),
+        },
+      },
+    },
   ],
 ];
 
@@ -639,12 +655,57 @@ const keptRole = (kind) => ({
   sessionPromptBytes: 100,
 });
 
-// Usefulness: verifies a call that ends before the adapter runs adds no bytes to the resumed sum.
+// Usefulness: verifies a call that starts no model process adds no bytes to the resumed sum.
 test.each(UNSENT)("%s counts no prompt bytes", async (_name, { kind }, options) => {
   const role = keptRole(kind);
   const result = await runUnsent(role, options);
   expect(result.status).toBe("error");
   expect(role.sessionPromptBytes).toBe(100);
+});
+
+// Usefulness: verifies #2818: an adapter that reads first counts nothing and marks no task when the
+// record write at its prompt start fails, also when a cancel lands during the settlement.
+test.each([
+  ["no cancel", false],
+  ["a cancel during the settlement", true],
+])("a failed record write at the prompt start with %s counts nothing", async (_name, cancel) => {
+  const readsFirst = {
+    privateTmpdir: true,
+    readsBeforePrompt: () => true,
+    async run(_state, _prompt, options) {
+      await options.onPromptStart();
+      throw new Error("the model process must not start");
+    },
+  };
+  const controller = new AbortController();
+  let failed = false;
+  const onTurnTmpdir = vi
+    .fn()
+    .mockResolvedValueOnce()
+    .mockImplementation(async () => {
+      failed = true;
+      throw new Error("state write failed");
+    });
+  gitDouble.answer = (command, args, options) => {
+    if (failed && cancel) controller.abort();
+    return cleanRepoGit(command, args, options);
+  };
+  const role = { ...keptRole("fake"), taskSentTo: "earlier", pendingFullRules: true };
+
+  const outcome = await runUnsent(role, {
+    agents: { fake: readsFirst },
+    onTurnTmpdir,
+    task: "Fix the flaky test.",
+    signal: controller.signal,
+  }).then(
+    (result) => result.error,
+    (err) => err.message,
+  );
+  gitDouble.answer = cleanRepoGit;
+
+  expect(outcome).toContain(cancel ? "canceled" : "state write failed");
+  expect(role.sessionPromptBytes).toBe(100);
+  expect(role.taskSentTo).toBe("earlier");
 });
 
 // Usefulness: verifies an unsent call of the bound's fresh session restores the earlier session and sum.
