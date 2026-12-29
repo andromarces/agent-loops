@@ -48,7 +48,7 @@ After the control, the automation was set back to its old name and paused state.
 
 ## Consequences
 
-- A turn under these entries cannot reach an `opencode:///api/` route with `fetch`, unless a managed per-agent allow restores the action (ADR 0245).
+- Each entry emits a deny for `fetch` on an `opencode:///api/` route. A later rule can still allow the action. One known source is a managed per-agent rule (ADR 0245). Another is a stored permission rule of the session, which OpenCode appends after the agent rules. The session case was read from the code and was not run. Other sources can exist.
 - Read routes are denied too. This applies to reviewer and orchestrator turns, which use the read-only entry.
 - A worker turn that is not read-only and has no policy flag keeps the route.
 - An entry that keeps the shell does not deny a shell command such as `opencode api`. No turn ran that command.
