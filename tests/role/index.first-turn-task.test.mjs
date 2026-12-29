@@ -634,6 +634,11 @@ test("a worker turn that carries the init task into a replacement conversation d
 const CANCEL_TIMINGS = {
   "a cancel before the adapter call": { lookup: "cancel", sent: false },
   "a cancel during the adapter call": { run: "cancel", sent: true },
+  "a cancel before the process that takes the prompt": {
+    run: "cancel",
+    unsent: true,
+    sent: false,
+  },
   "a refusal before the adapter call and a cancel in the reads that follow": {
     lookup: "refuse",
     sent: false,
@@ -656,23 +661,26 @@ const canceledError = () => Object.assign(new Error("canceled."), { isCanceled: 
 
 // Usefulness: verifies #2644: a canceled dispatch records the init task as sent only when its
 // prompt reached the adapter call. The startup-file and task-only cancel tests cover neither a
-// cancel nor a refusal before that call.
+// cancel nor a refusal before that call. A cancel that the adapter marks `promptNotSent` sent no
+// prompt either (#2818), so it also adds no prompt bytes.
 test.each(
   ["worker", "reviewer"].flatMap((role) =>
     Object.entries(CANCEL_TIMINGS).map(([timing, spec]) => [role, timing, spec]),
   ),
-)("a %s dispatch with %s", async (role, _timing, { lookup, run, sent }) => {
+)("a %s dispatch with %s", async (role, _timing, { lookup, run, unsent, sent }) => {
   const repo = await newCleanRepo();
   const controller = new AbortController();
   const prompts = [];
   const events = [];
   let armed = false;
   const adapter = {
+    // As on the OpenCode adapter, the runtime then counts the prompt before the call.
+    privateTmpdir: unsent === true,
     async run(state, prompt) {
       prompts.push(prompt);
       if (armed && run === "cancel") {
         controller.abort();
-        throw canceledError();
+        throw Object.assign(canceledError(), unsent && { promptNotSent: true });
       }
       state.sessionId ??= "sess-1";
       return role === "worker" ? REPORT : ACCEPT;
@@ -718,6 +726,9 @@ test.each(
   tmpdirRead.hook = null;
   const after = JSON.parse(await readFile(stateFile, "utf8"));
   expect(after.roles[role].taskSentTo).toBe(sent ? "sess-1" : undefined);
+  if (!sent) {
+    expect(after.roles[role].sessionPromptBytes).toBe(state.roles[role].sessionPromptBytes);
+  }
 
   const calls = prompts.length;
   await turn(repo, agents, ["--resume-interrupted"]);

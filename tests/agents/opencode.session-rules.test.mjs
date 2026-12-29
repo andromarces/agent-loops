@@ -1,6 +1,7 @@
-import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
+import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { textEvent } from "./opencode-helpers.mjs";
 
 vi.mock("../../src/lib/exec.mjs", async (importOriginal) => ({
@@ -25,9 +26,19 @@ function resume(options) {
 }
 
 const calledArgs = () => vi.mocked(exec).mock.calls.map(([, args]) => args[0]);
+const callOptions = () => vi.mocked(exec).mock.calls.map(([, , options]) => options);
+
+const tempDirs = [];
+const PLATFORM = Object.getOwnPropertyDescriptor(process, "platform");
 
 beforeEach(() => {
   vi.mocked(exec).mockReset();
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  Object.defineProperty(process, "platform", PLATFORM);
+  for (const dir of tempDirs.splice(0)) await removePath(dir);
 });
 
 const SESSIONS = ["opencode_session_create", "opencode_session_prompt"];
@@ -66,6 +77,7 @@ test.each([
     `opencode did not resume session ${ID}: its stored permission rules allow ${denied.join(", ")}, which this turn denies. Start a new run to use a session without them.`,
   );
   expect(error.sessionMissing).toBeUndefined();
+  expect(error.promptNotSent).toBe(true);
   expect(state.sessionId).toBe(ID);
   expect(vi.mocked(exec).mock.calls.map(([, args]) => args)).toEqual([READ_ARGS]);
 });
@@ -126,6 +138,17 @@ test.each([
     "exit code 1",
   ],
   ["a timeout", failure({ timedOut: true, stdout: "" }), "timeout"],
+  ...[
+    ["another exit code", { exitCode: 2 }, "exit code 2"],
+    ["a timeout", { exitCode: 1, timedOut: true }, "timeout"],
+    ["a cancel", { exitCode: 1, isCanceled: true }, "exit code 1"],
+    ["a terminated read", { exitCode: 1, isTerminated: true }, "exit code 1"],
+    ["a signal", { signal: "SIGKILL", isTerminated: true }, "exit code none"],
+  ].map(([name, fields, reason]) => [
+    `a missing report with ${name}`,
+    failure({ ...fields, stdout: JSON.stringify({ _tag: "SessionNotFoundError", sessionID: ID }) }),
+    reason,
+  ]),
   ["text that is not JSON", { stdout: "secret-output" }, "unknown shape"],
   ["a reply without data", { stdout: "{}" }, "unknown shape"],
   ["a reply for another session", { stdout: '{"data":{"id":"other"}}' }, "unknown shape"],
@@ -146,6 +169,7 @@ test.each([
   expect(error.message).toContain(`opencode did not resume session ${ID}`);
   expect(error.message).toContain(reason);
   expect(error.message).not.toContain("secret-output");
+  expect(error.promptNotSent).toBe(true);
   expect(calledArgs()).toEqual(["api"]);
 });
 
@@ -161,28 +185,197 @@ test("ends as canceled when the signal aborts during the read", async () => {
 
   const error = await resume({ readOnly: true, signal: controller.signal }).result.catch((e) => e);
 
-  expect(error).toMatchObject({ isCanceled: true, message: "opencode was canceled." });
+  expect(error).toMatchObject({
+    isCanceled: true,
+    message: "opencode was canceled.",
+    promptNotSent: true,
+  });
   expect(calledArgs()).toEqual(["api"]);
 });
 
-// Usefulness: verifies the read takes the bounds of the turn and no runtime entry. An inherited
-// plugin entry of an outer run stays removed, as on the session export.
-test("reads the rules with the turn bounds", async () => {
+// Usefulness: verifies a cancel after a successful read and before the model process starts no turn.
+test("ends as canceled when the signal aborts after the read", async () => {
+  const controller = new AbortController();
+  vi.mocked(exec)
+    .mockImplementationOnce(() => {
+      controller.abort();
+      return Promise.resolve(reply(undefined));
+    })
+    .mockResolvedValue(turn);
+
+  const error = await resume({ readOnly: true, signal: controller.signal }).result.catch((e) => e);
+
+  expect(error).toMatchObject({ isCanceled: true, promptNotSent: true });
+  expect(calledArgs()).toEqual(["api"]);
+});
+
+// Usefulness: verifies the prompt mark of the runtime stays for a failure of the model process.
+test("leaves a model process failure without the unsent mark", async () => {
+  vi.mocked(exec)
+    .mockResolvedValueOnce(reply(undefined))
+    .mockRejectedValueOnce(failure({ exitCode: 1, stdout: "", stderr: "" }));
+
+  const error = await resume({ readOnly: true }).result.catch((err) => err);
+
+  expect(calledArgs()).toEqual(["api", "run"]);
+  expect(error.promptNotSent).toBeUndefined();
+});
+
+// Usefulness: verifies the read gets the launch options of the model process, such as environment,
+// bounds, cleanup, and PID callback. Only the prompt and the stream reader differ.
+test("starts the read with the launch options of the model process", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   vi.mocked(exec).mockResolvedValueOnce(reply(undefined)).mockResolvedValueOnce(turn);
   const signal = new AbortController().signal;
+  const onTurnChild = () => {};
+  const onTurnEndSurvivors = () => {};
+  const tmp = await trackedTempDir("oc-read-launch-", tempDirs);
   const env = {
+    TMPDIR: tmp,
+    OPENCODE_DB: "/other.db",
     OPENCODE_CONFIG_CONTENT: '{"theme":"x","plugins":["/x/agent-loop-opencode-limit-Ab12cd"]}',
   };
 
-  await resume({ readOnly: true, timeout: 30, signal, role: "reviewer", env }).result;
-
-  expect(exec).toHaveBeenNthCalledWith(1, "opencode", READ_ARGS, {
-    cwd: "/dir",
+  await resume({
+    readOnly: true,
     timeout: 30,
     signal,
     role: "reviewer",
-    env: { OPENCODE_CONFIG_CONTENT: '{"theme":"x"}' },
+    env,
+    contextLimit: { tokens: 1000 },
+    onTurnChild,
+    onTurnEndSurvivors,
+  }).result;
+
+  const [read, model] = callOptions();
+  const { input, onStdoutData, ...launch } = model;
+  expect(input).toBe("oc prompt");
+  expect(onStdoutData).toEqual(expect.any(Function));
+  expect(read).toStrictEqual(launch);
+  expect(read).toMatchObject({
+    cwd: "/dir",
+    signal,
+    role: "reviewer",
+    turnEnd: true,
+    windowsTurnEnd: true,
+    onSpawn: onTurnChild,
+    onTurnEndSurvivors,
+    env: { PWD: "/dir", TMPDIR: tmp, OPENCODE_DB: "/other.db" },
   });
+  const config = JSON.parse(read.env.OPENCODE_CONFIG_CONTENT);
+  expect(config.agent.plan.permission.opencode_api).toBe("deny");
+  expect(config.plugins).toEqual([expect.stringContaining(tmp)]);
+});
+
+// Usefulness: verifies ADR 0317 for both processes: the model process gets its own startup file
+// compare after the read.
+test("compares the startup files again before the model process", async () => {
+  const order = [];
+  vi.mocked(exec)
+    .mockImplementationOnce(() => {
+      order.push("read");
+      return Promise.resolve(reply(undefined));
+    })
+    .mockImplementationOnce(() => {
+      order.push("model");
+      return Promise.resolve(turn);
+    });
+  const checkStartupFiles = (roleName) => {
+    order.push(`compare ${roleName}`);
+    return Promise.resolve({ refused: false });
+  };
+
+  await resume({ readOnly: true, role: "reviewer", checkStartupFiles }).result;
+
+  expect(order).toEqual(["read", "compare reviewer", "model"]);
+});
+
+// Usefulness: verifies a compare that refuses or fails after the read starts no model process.
+test.each([
+  ["refuses", () => Promise.resolve({ refused: true, error: "files changed" }), "files changed"],
+  ["fails", () => Promise.reject(new Error("unreadable")), "unreadable"],
+])("starts no model process when the startup file compare %s", async (_name, compare, text) => {
+  vi.mocked(exec).mockResolvedValueOnce(reply(undefined)).mockResolvedValue(turn);
+
+  const error = await resume({ readOnly: true, checkStartupFiles: compare }).result.catch((e) => e);
+
+  expect(error).toMatchObject({ message: text, promptNotSent: true });
+  expect(calledArgs()).toEqual(["api"]);
+});
+
+// Usefulness: verifies the read, the model process, and the export share one turn deadline.
+test("gives the model process and the export the time that the read left", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const after = (seconds, value) => () => {
+    vi.setSystemTime(Date.now() + seconds * 1000);
+    return Promise.resolve(value);
+  };
+  vi.mocked(exec)
+    .mockImplementationOnce(after(10, reply(undefined)))
+    .mockImplementationOnce(after(5, { stdout: textEvent("opencode reply", "msg1"), stderr: "" }))
+    .mockResolvedValueOnce({ stdout: '{"messages":[]}', stderr: "" });
+
+  await resume({ readOnly: true, timeout: 30 }).result;
+
+  expect(calledArgs()).toEqual(["api", "run", "session"]);
+  expect(callOptions().map((options) => options.timeout)).toEqual([30, 20, 15]);
+});
+
+// Usefulness: verifies a read that leaves less than one second of the deadline starts no model
+// process and reads as a turn timeout.
+test.each([31_000, 29_500])("refuses a model start after a %i ms read", async (spent) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const started = Date.now();
+  vi.mocked(exec)
+    .mockImplementationOnce(() => {
+      vi.setSystemTime(started + spent);
+      return Promise.resolve(reply(undefined));
+    })
+    .mockResolvedValue(turn);
+
+  const error = await resume({ readOnly: true, timeout: 30 }).result.catch((err) => err);
+
+  expect(error).toMatchObject({
+    timedOut: true,
+    promptNotSent: true,
+    timeoutStartedAt: started,
+    timeoutEndedAt: started + 30_000,
+  });
+  expect(calledArgs()).toEqual(["api"]);
+});
+
+// Usefulness: verifies a timed-out read reaches the runtime as a timeout with its window.
+test("keeps the timeout marks of a timed-out read", async () => {
+  const marks = { timedOut: true, timeoutStartedAt: 1, timeoutEndedAt: 30_001 };
+  vi.mocked(exec).mockRejectedValueOnce(failure(marks));
+
+  const error = await resume({ readOnly: true, timeout: 30 }).result.catch((err) => err);
+
+  expect(error).toMatchObject({ ...marks, promptNotSent: true });
+});
+
+// Usefulness: verifies the stored action matches as OpenCode matches it on each platform: Windows
+// ignores case, and a trailing " *" is optional.
+test.each([
+  ["win32", "an allow in capitals", [rule("OPENCODE_API")], true],
+  ["linux", "an allow in capitals", [rule("OPENCODE_API")], false],
+  [
+    "win32",
+    "a later deny in capitals",
+    [rule("opencode_api"), rule("OPENCODE_API", "deny")],
+    false,
+  ],
+  ["linux", "a later deny in capitals", [rule("opencode_api"), rule("OPENCODE_API", "deny")], true],
+  ["win32", "a trailing space and star", [rule("opencode_api *")], true],
+  ["linux", "a trailing space and star", [rule("opencode_api *")], true],
+])("on %s, matches %s", async (platform, _name, permissions, refuses) => {
+  Object.defineProperty(process, "platform", { ...PLATFORM, value: platform });
+  vi.mocked(exec).mockResolvedValueOnce(reply(permissions)).mockResolvedValue(turn);
+
+  const outcome = await resume({ readOnly: true }).result.catch((err) => err.message);
+
+  if (refuses) expect(outcome).toContain("its stored permission rules allow opencode_api");
+  else expect(outcome).toBe("opencode reply");
 });
 
 // Usefulness: verifies a turn without a deny entry, and a first turn, start no added process. An

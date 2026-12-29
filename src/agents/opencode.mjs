@@ -2,6 +2,7 @@ import { isJsonObject, parseJsonLines, tryParseJson } from "../lib/json.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { exec } from "../lib/exec.mjs";
 import { addContextLimit, withoutOuterLimit } from "./opencode-context-limit.mjs";
+import { StartupFileGuardError } from "../lib/startup-file-guard.mjs";
 import { logDebug, logInfo, logWarn } from "../lib/log.mjs";
 import {
   asSessionId,
@@ -11,6 +12,7 @@ import {
   byteLength,
   childRan,
   DETAIL_LIMIT,
+  failedForAnotherReason,
   failureMessage as sharedFailureMessage,
   isNonEmptyString,
   isModelId,
@@ -271,15 +273,18 @@ function isStoredRule(rule) {
 }
 
 // Follows the OpenCode tool catalog: an `allow` or `ask` rule exposes the action, and only a later
-// `deny` of every resource hides it again. A rule action is a wildcard pattern.
+// `deny` of every resource hides it again. A rule action is a wildcard pattern whose trailing " *"
+// is optional, and OpenCode ignores case on Windows.
 function storedRulesExpose(rules, action) {
+  const flags = process.platform === "win32" ? "si" : "s";
   let exposed = false;
   for (const rule of rules) {
     const pattern = rule.action
       .replace(/[.+^${}()|[\]\\]/g, "\\$&")
       .replace(/\*/g, ".*")
-      .replace(/\?/g, ".");
-    if (!new RegExp(`^${pattern}$`, "s").test(action)) continue;
+      .replace(/\?/g, ".")
+      .replace(/ \.\*$/, "( .*)?");
+    if (!new RegExp(`^${pattern}$`, flags).test(action)) continue;
     if (rule.effect !== "deny") exposed = true;
     else if (EVERY_RESOURCE.test(rule.resource)) exposed = false;
   }
@@ -289,10 +294,11 @@ function storedRulesExpose(rules, action) {
 /**
  * Throws when the stored rules of a session allow or ask for an action in `denied`. OpenCode appends
  * those rules after the agent rules, and the last match wins. Starts one process,
- * `opencode api get /api/session/<id>`, which changes no rule. A missing session has no rule. A
- * failed read or an unknown reply also throws, without any output of the read (ADR 0425).
+ * `opencode api get /api/session/<id>`, which changes no rule and takes the `launch` options of the
+ * model process. A missing session has no rule. A failed read or an unknown reply also throws,
+ * without any output of the read (ADR 0425).
  */
-async function refuseStoredAllow(sessionId, denied, { cwd, timeout, signal, role }, inlineEnv) {
+async function refuseStoredAllow(sessionId, denied, launch) {
   const refused = (reason) => new Error(`opencode did not resume session ${sessionId}: ${reason}`);
   let stdout;
   try {
@@ -300,14 +306,26 @@ async function refuseStoredAllow(sessionId, denied, { cwd, timeout, signal, role
     ({ stdout } = await exec(
       "opencode",
       ["api", "get", "--standalone", `/api/session/${sessionId}`],
-      { cwd, timeout, signal, role, ...(inlineEnv && { env: inlineEnv }) },
+      launch,
     ));
   } catch (err) {
-    throwIfCanceled(signal, "opencode");
+    throwIfCanceled(launch.signal, "opencode");
     const reply = tryParseJson(err?.stdout ?? "");
-    if (reply?._tag === "SessionNotFoundError" && reply.sessionID === sessionId) return;
+    // `opencode api` exits with 1 for a missing session.
+    if (
+      err?.exitCode === 1 &&
+      !failedForAnotherReason(err) &&
+      reply?._tag === "SessionNotFoundError" &&
+      reply.sessionID === sessionId
+    ) {
+      return;
+    }
     const cause = err?.timedOut ? "timeout" : `exit code ${err?.exitCode ?? "none"}`;
-    throw refused(`the read of its stored permission rules failed (${cause}).`);
+    const { timedOut, timeoutStartedAt, timeoutEndedAt } = err ?? {};
+    throw Object.assign(
+      refused(`the read of its stored permission rules failed (${cause}).`),
+      timedOut && { timedOut, timeoutStartedAt, timeoutEndedAt },
+    );
   }
   const data = tryParseJson(stdout)?.data;
   // OpenCode omits the field when the session holds no rule.
@@ -324,12 +342,27 @@ async function refuseStoredAllow(sessionId, denied, { cwd, timeout, signal, role
 }
 
 /**
+ * The whole seconds that the turn deadline leaves for the model process of a resume. Throws the
+ * timeout of the turn when the rule read left less than one second.
+ */
+function secondsLeft(sessionId, timeout, startedAt) {
+  const left = Math.floor(timeout - (Date.now() - startedAt) / 1000);
+  if (left >= 1) return left;
+  throw Object.assign(
+    new Error(
+      `opencode did not resume session ${sessionId}: the read of its stored permission rules used the turn timeout.`,
+    ),
+    { timedOut: true, timeoutStartedAt: startedAt, timeoutEndedAt: startedAt + timeout * 1000 },
+  );
+}
+
+/**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
- * OpenCode selects its default when `state.model` is unset. A resume whose runtime entry denies
- * an action first reads the stored permission rules (`refuseStoredAllow`). The turn can start a later
- * process, `opencode session export <id>`, to read the model that ran. The export runs only when every
- * stream event names one session, the requested one on a resume. It also needs a message id on each
- * stream part, at least one such id, no abort, and time left on a bounded timeout (`exportedModels`).
+ * OpenCode selects its default when `state.model` is unset. A resume with a runtime deny first reads
+ * the stored rules, and a later `opencode session export <id>` can read the model that ran. The
+ * export runs only when every stream event names one session, the requested one on a resume. It
+ * also needs a message id on each stream part, at least one such id, no abort, and time left on a
+ * bounded timeout (`exportedModels`).
  * Otherwise the model stays unresolved. Throws for a missing session id, an error event, or no
  * response text. Throws the cancel error when `options.signal` aborts.
  */
@@ -448,12 +481,33 @@ export async function runOpenCode(state, prompt, options = {}) {
     );
   }
 
-  if (state.sessionId && denied.length > 0) {
-    await refuseStoredAllow(state.sessionId, denied, execOptions, inlineEnv);
+  // With a context limit, the turn process loads one plugin from its private temporary directory,
+  // whose removal also removes the plugin (ADR 0414).
+  const limited = contextLimit
+    ? await addContextLimit(configText ?? inlineText, contextLimit.tokens, execOptions.env?.TMPDIR)
+    : null;
+  if (limited !== null) {
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: limited };
   }
 
   const requestedSessionId = state.sessionId;
+  // The rule read, the model process, and the export share the turn deadline from here.
   const startedAt = Date.now();
+  let modelTimeout = timeout;
+  if (state.sessionId && denied.length > 0) {
+    try {
+      const { input: _input, ...launch } = execOptions;
+      await refuseStoredAllow(state.sessionId, denied, launch);
+      // The compare of this turn covered the read, and each agent process takes one (ADR 0317).
+      const check = await options.checkStartupFiles?.(role);
+      if (check?.refused) throw new StartupFileGuardError(check.error);
+      throwIfCanceled(signal, "opencode");
+      if (timeout > 0) modelTimeout = secondsLeft(state.sessionId, timeout, startedAt);
+    } catch (err) {
+      // The model process did not start, so the runtime counts no prompt.
+      throw Object.assign(err, { promptNotSent: true });
+    }
+  }
   let pendingLine = "";
   let rateLimitResetAt = null;
   const onStdoutData = (chunk) => {
@@ -471,17 +525,9 @@ export async function runOpenCode(state, prompt, options = {}) {
     }
   };
   execOptions.onStdoutData = onStdoutData;
-  // With a context limit, the turn process loads one plugin from its private temporary directory,
-  // whose removal also removes the plugin (ADR 0414).
-  const limited = contextLimit
-    ? await addContextLimit(configText ?? inlineText, contextLimit.tokens, execOptions.env?.TMPDIR)
-    : null;
-  if (limited !== null) {
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: limited };
-  }
   let stdout;
   try {
-    ({ stdout } = await exec("opencode", args, execOptions));
+    ({ stdout } = await exec("opencode", args, { ...execOptions, timeout: modelTimeout }));
   } catch (err) {
     const events = parseJsonLines(err?.stdout ?? "");
     // The failed stream names no model and the export is not read after a failure, so a turn that

@@ -125,8 +125,9 @@ const TASK_ONLY_REVIEW =
  * The prompt bytes join `state.sessionPromptBytes` when the adapter is about to start, or before
  * `opts.onTurnTmpdir` for its write to hold them. A call that fails before that, or in that
  * callback, adds none. `onSend(true)` reports the count, and `onSend(false)` withdraws it. A call
- * that sent its prompt into a replaced conversation stores only its own bytes. `onAdapterCall` runs
- * directly before the adapter call, so only a prompt that reached the adapter reports it.
+ * that sent its prompt into a replaced conversation stores only its own bytes. `onAdapterCall(true)`
+ * runs directly before the adapter call, and an error with `promptNotSent` withdraws the count and
+ * runs `onAdapterCall(false)`.
  */
 export async function invoke({
   agents,
@@ -210,13 +211,14 @@ export async function invoke({
     if (check.refused) {
       throw new StartupFileGuardError(check.error);
     }
-    agentOpts.checkStartupFiles = () =>
+    // An adapter calls this before each further process of the turn, and names that process.
+    agentOpts.checkStartupFiles = (processName = "opencode-export") =>
       checkStartupFilesAgainstBaseline({
         baseline: startupGuard.baseline,
         cwd: startupGuard.cwd,
         root: startupGuard.root,
         env: startupGuard.env,
-        roleName: "opencode-export",
+        roleName: processName,
         copilotSessionIds: getCopilotSessionIds(),
         deps: startupGuard.deps,
       });
@@ -260,10 +262,14 @@ export async function invoke({
       onReturn,
       () => {
         send();
-        onAdapterCall?.();
+        onAdapterCall?.(true);
       },
     );
   } catch (err) {
+    if (readProp(err, "promptNotSent") === true) {
+      if (unsent !== null) withdraw();
+      onAdapterCall?.(false);
+    }
     emit("error", err);
     throw err;
   } finally {
@@ -611,8 +617,8 @@ export async function runChild(options) {
         onSend: (sent) => {
           promptSent = sent;
         },
-        onAdapterCall: () => {
-          taskPromptReachedAdapter = true;
+        onAdapterCall: (reached) => {
+          taskPromptReachedAdapter = reached;
         },
         onCompacted: (value, unknown) => {
           compacted = value;

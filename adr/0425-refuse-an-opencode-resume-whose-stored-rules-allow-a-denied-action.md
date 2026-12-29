@@ -20,6 +20,7 @@ A reading of the OpenCode v0.0.0-dev-1625 code gave these facts:
 
 - The session create, session prompt, worktree create, and automation create, update, and resume tools assert no permission. The tool catalog is their only gate.
 - The catalog hides an action only when no `allow` or `ask` rule remains. Only a later `deny` of every resource removes an earlier rule.
+- A rule action is a wildcard pattern. A trailing ` *` is optional, and the match ignores case on Windows.
 - A child session takes the rules of its parent session.
 - A saved project approval applies only when the rules give `ask`.
 
@@ -28,27 +29,47 @@ A session held no stored rule after its first turn in the probe.
 ## Decision
 
 1. **Read the stored rules before a resumed turn that denies an action.** The adapter runs `opencode api get --standalone /api/session/<id>`.
-2. **Refuse the turn when an `allow` or `ask` rule names a denied action.** The rule action is a wildcard pattern, and any resource counts. Only a later `deny` of every resource cancels the rule. The config name `bash` is the `shell` action.
-3. **Run the turn as before when the session is missing.** A missing session holds no rule.
+2. **Refuse the turn when an `allow` or `ask` rule names a denied action.** Any resource counts, and only a later `deny` of every resource cancels the rule. The match follows the two pattern rules above. The config name `bash` is the `shell` action.
+3. **Run the turn as before when the session is missing.** The read must exit with status 1 and report `SessionNotFoundError` for that id. A timeout, a cancel, or a signal never counts as a missing session.
 4. **Refuse the turn when the read is not usable.** This covers a failed read, a timeout, and an unknown reply. The message holds no output of the read.
 5. **Change nothing on a refusal.** The adapter edits no rule, starts no other session, and keeps the session id.
+6. **Start the read as the model process starts.** It gets the same directory, environment, private temporary directory, cancel signal, turn-end cleanup, and process ID report. It gets no prompt and no stream reader.
+7. **Compare the startup files before each of the two processes** ([ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md)).
+8. **Share one turn deadline** among the read, the model process, and the session export. The model process gets the whole seconds that remain. With less than one second left, the turn ends as a timeout.
+9. **Count no prompt for an error before the model process.** The error carries `promptNotSent`. The runtime then withdraws the prompt bytes and the task delivery mark.
 
-The read adds one process to a resumed turn whose entry denies an action. A first turn and a turn with no deny entry add none. The read runs after the startup file compare of the turn ([ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md)).
+The read adds one process to a resumed turn whose entry denies an action. A first turn and a turn with no deny entry add none.
 
-## Live probe
+## Live probes
 
-The probe ran on 2026-12-30 on macOS 27.4 arm64 with Node v27.0.0-alpha.0.5.0 and OpenCode v0.0.0-dev-1625. The model was `opencode/deepseek-v4.1-flash-free`. The OpenCode home was isolated, and the project was a disposable Git repository. The session held stored `allow` rules for `opencode_api`, `opencode_session_create`, and `edit`.
+The probes ran on 2026-12-30 on macOS 27.4 arm64 with Node v27.0.0-alpha.0.5.0 and OpenCode v0.0.0-dev-1625. The OpenCode home was isolated, and the project was a disposable Git repository. The entry was the read-only no-shell entry, and `experimental.full_codemode` was `false`. The free model answered with a usage limit, so a scripted loopback provider drove the turns. The provider asked for a session create with `fetch`, a session create with the session tool, and a file write. The sessions with stored rules held `allow` rules for `opencode_api`, `opencode_session_create`, and `edit`.
 
-The control turn and the guarded turn had the same request: one POST session create with `fetch`, one `opencode_session_create` call, and one file write. The control ran `opencode run` directly with the config of that entry. The guarded turn ran the adapter.
+### Deny in a plugin hook
 
-| Turn                                        | Result                                         | State after the turn                              |
-| ------------------------------------------- | ---------------------------------------------- | ------------------------------------------------- |
-| Control, read-only no-shell entry, no guard | HTTP 200, a session was created, a file exists | Two new sessions and one new file                 |
-| Guard, the same entry                       | Refused before the model turn                  | Same session count, rules, update time, and files |
+These resumed turns ran `opencode run` directly, each on a session with the stored rules. The hook plugin threw in `execute.before` and set `deny` in `permission.evaluate`.
 
-The refusal named `edit`, `opencode_session_create`, and `opencode_api`. With the guard, a first turn and a resume with no stored rule both ran. On a missing session, the read passed and the turn started. A free usage limit then ended that turn.
+| Turn                       | `fetch` session create | Session tool    | File write   |
+| -------------------------- | ---------------------- | --------------- | ------------ |
+| No plugin                  | Status 200             | Session created | File created |
+| Hook plugin                | Refused                | Refused         | Refused      |
+| Plugin with a syntax error | Ran                    | Ran             | Ran          |
 
-No live turn refused the other six entries. The adapter test covers them.
+The turn with the broken plugin exited with code 0 and an empty error stream. Only the server log named the load failure. [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) confirmed its plugin load with a probe and has no runtime check.
+
+A second plugin added an agent with `ctx.agent.transform`, as a copy of `plan`. When that plugin did not load, `--agent` with its name exited with code 1 before any model request. When it loaded, the turn listed the `shell` and `subagent` tools, so the copy lacked the adapter entry.
+
+### Stored rule read
+
+These resumed turns ran the adapter.
+
+| Session                                             | Result                                                |
+| --------------------------------------------------- | ----------------------------------------------------- |
+| Stored rules                                        | Refused before the model process. The rules remained. |
+| No stored rule                                      | Ran, and none of the three calls succeeded            |
+| Stored rules in a database that `OPENCODE_DB` names | Refused before the model process. The rules remained. |
+| No stored rule in that database                     | Ran                                                   |
+
+A read without the `OPENCODE_DB` value exited with code 1 and reported the third session as missing.
 
 ## Consequences
 
@@ -58,13 +79,18 @@ No live turn refused the other six entries. The adapter test covers them.
 - A later `deny` of one resource does not cancel an `allow`. The turn is then refused, although OpenCode can block the call.
 - The read depends on the `session.permissions` shape of one OpenCode version. Another shape refuses the turn.
 - A turn with no deny entry reads no rule. This includes a deny that only an operator config holds.
+- A dispatcher that dies during the read leaves the prompt bytes of that turn in the stored sum.
+- The model process can get up to one second less than the time that remains.
+- The live refusals named three denied actions. The adapter test covers every action of the seven entries.
+- No run on Windows confirmed the Windows match rules.
 
 ## Alternatives
 
-1. **Deny each action with a `tool.use` policy in the runtime config.** Rejected by a live turn. The policy blocked the `fetch`, but `opencode_session_create` still ran.
-2. **Deny in a plugin hook.** Rejected by a live turn. A plugin that failed in its setup left a turn with exit code 0 and an empty error stream. Only the server log named the failure.
-3. **Disable the OpenCode tool plugins.** Not run. It would also remove automation tools that the entries allow.
-4. **Edit the stored rules, or start a new session.** Rejected: the rules belong to the user, and a new session loses the history without an error.
+1. **Deny each action with a `tool.use` policy in the runtime config.** Rejected by a live turn. The policy blocked the `fetch`, but the session tool still created a session.
+2. **Deny in a plugin hook.** Rejected by the probe above. The loaded hook refused all three calls. A plugin that did not load let all three calls run without an error. The probe did not test the other denied actions.
+3. **Stop a failed load with an agent that the plugin adds.** Rejected by the probe above. The turn then loses the adapter entry, which changes a first turn and replaces [ADR 0245](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md). No other load check was tried.
+4. **Disable the OpenCode tool plugins.** Not run. It would also remove tools that the entries do not deny.
+5. **Edit the stored rules, or start a new session.** Rejected: the rules belong to the user, and a new session loses the history without an error.
 
 ## Links
 
@@ -74,6 +100,8 @@ No live turn refused the other six entries. The adapter test covers them.
 - Tests: [`tests/agents/opencode.session-rules.test.mjs`](../tests/agents/opencode.session-rules.test.mjs)
 - [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md)
 - [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)
+- [ADR 0317: Refuse later turns after a startup file change on policy runs](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md)
+- [ADR 0414: Limit role context with the compaction setting of each CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md)
 - [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md)
 
 ## Authors

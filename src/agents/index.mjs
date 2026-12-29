@@ -35,6 +35,8 @@ export { normalizeAgent };
  * envelope names the class.
  * An adapter throws an error with `quotaExhausted` set to true, and no `transient`, when the CLI
  * account has no quota left.
+ * An adapter sets `promptNotSent` on an error before the process that takes the prompt, so the
+ * runtime counts no delivery.
  * An adapter throws an error with `sessionMissing` set when a resumed session no longer
  * exists, so the runtime reruns the turn as a first turn. Only the Claude adapter awaits
  * `options.onSessionAssigned(id)` before its CLI starts. Other adapters ignore that option. Every adapter

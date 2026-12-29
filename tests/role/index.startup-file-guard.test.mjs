@@ -113,6 +113,31 @@ test("role dispatch refuses later turns after a --worker-no-shell worker writes 
   expect((await readRepoState(repo)).startupFileGuard).toEqual(savedBaseline);
 });
 
+// Usefulness: verifies #2818: an adapter that starts a second process of a turn gets the startup
+// file compare under the name of the turn role.
+test("the adapter startup file compare names the role that asks", async () => {
+  const { repo } = await setupIsolatedRepo();
+  const checks = [];
+  const worker = {
+    async run(state, _prompt, options) {
+      await mkdir(join(repo, ".github", "hooks"), { recursive: true });
+      await writeFile(join(repo, ".github", "hooks", "p.json"), '{"hooks":{}}', "utf8");
+      checks.push(await options.checkStartupFiles("worker"));
+      checks.push(await options.checkStartupFiles());
+      state.sessionId ??= "sess-copilot-1";
+      return REPORT;
+    },
+  };
+  const deps = { agents: { copilot: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+
+  await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+
+  expect(checks.map((check) => check.error)).toEqual([
+    expect.stringContaining("refused the worker turn"),
+    expect.stringContaining("refused the opencode-export turn"),
+  ]);
+});
+
 // Usefulness: verifies a hard-killed worker followed by a late write is caught on --resume-interrupted with no pending state or live-process check.
 test("role dispatch --resume-interrupted catches a late write after a hard kill", async () => {
   const { repo } = await setupIsolatedRepo();
