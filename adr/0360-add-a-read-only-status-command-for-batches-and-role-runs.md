@@ -38,18 +38,23 @@ macOS 27.4 (build `26D5036l`), Node `v27.0.0-alpha.0.5.0`, Terminal 2.15, produc
 
 ## Live check on macOS (2026-12-29)
 
-A GitHub Actions `macos-latest` runner gave this result, not a personal Mac. It had macOS 26.7.3 (build `25G342`, arm64), Node `v26.15.1`, Terminal 2.15, and product commit `04ae4aea270b94232a0e93efa326ce5b51239ddb`. System Events sent the keys and resized the window, and no person typed. The probe read the Terminal accessibility text, took screenshots, and ran `stty` on the window tty. Runs [52431612644](https://github.com/andromarces/agent-loops/actions/runs/52431612644) and [52432309016](https://github.com/andromarces/agent-loops/actions/runs/52432309016) each had a `q` job and a Ctrl+C job. All four jobs concluded success.
+A GitHub Actions `macos-latest` runner gave this result, not a personal Mac. It had macOS 26.7.3 (build `25G342`, arm64), Node `v26.15.1`, Terminal 2.15, and product commit `04ae4aea270b94232a0e93efa326ce5b51239ddb`. System Events sent the keys and resized the window, and no person typed. The probe read the Terminal accessibility text, took screenshots, and ran `stty` on the window tty. Run 52437876249 also read the visible rows from the accessibility visible range.
+
+Runs [52431612644](https://github.com/andromarces/agent-loops/actions/runs/52431612644) and [52432309016](https://github.com/andromarces/agent-loops/actions/runs/52432309016) each had a `q` job and a Ctrl+C job, and they checked the screens. Run [52437876249](https://github.com/andromarces/agent-loops/actions/runs/52437876249) had a `q` job, a Ctrl+C job, and a plain-program job, and it compared the shell. All seven jobs concluded success.
 
 The writers of `tests/status/fixtures.mjs` made one batch with a `needs-owner` loop and one role run. No agent turn was needed, so no agent CLI ran. The shell was an interactive `bash`.
+
+In run 52437876249, one case script gave each job the same window, shell, and typed commands. Each start state had a 138x41 window, ten filler lines, a marker line on row 11, and the prompt on row 16. Only the program differed, and the start text was equal in all jobs. The plain program used no `agent-loops` code. It used the alternate screen, hid the cursor, drew six rows, redrew on a resize, and waited for a key. It ran in two fresh windows.
 
 - **Screens.** The list, the batch, the loop, and the role run each opened. Esc went back from the loop to the batch, then to the list.
 - **`r`.** The role state changed on disk. The role screen kept the old task text for 5 seconds with no key, and `r` showed the new text.
 - **Resize.** The tty went from 138x41 to 80x25. The view redrew the held snapshot at the new width with no key.
 - **Exit codes.** `q` gave 0 and Ctrl+C gave 130.
-- **Echo.** The `stty -g` value after the exit equaled the value before the view. Characters typed into a `read` command showed before Enter, and the command ran.
+- **Echo.** In run 52437876249, characters typed into a `read` command showed before Enter, both before and after each program. At 138x41 after each exit, the `stty -g` and `stty -a` values equaled the values before the program.
 - **Cursor.** Screenshots showed a block cursor before the view, none in the list and resized role screens, and one after the exit.
-- **Earlier screen.** After each exit, the Terminal text held the earlier marker line and no view text. With no resize, the earlier lines stayed in the visible rows (run 52432309016).
-- **Earlier screen after the resize.** The earlier lines were in the scrollback, above the visible rows. Terminal did the same with a plain alternate screen and the same resize, without `agent-loop`.
+- **Earlier screen.** After each exit, the Terminal text held the earlier marker line and no view text. With no resize, the marker line stayed on visible row 11 in all jobs of run 52437876249. The prompt moved from row 16 to row 17, below the typed command.
+- **Earlier screen after the resize.** After the exit at 80x25, the earlier lines were in the scrollback and not on the visible rows. The prompt was on visible row 1. The `q` job, the Ctrl+C job, and both plain windows had equal full text and visible rows. So Terminal does this without `agent-loop`.
+- **Resize back (observation).** A resize back to 138x41 showed the marker line on row 11 and the prompt on row 17, in all jobs.
 
 Controls:
 
