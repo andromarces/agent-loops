@@ -5201,18 +5201,21 @@ test("a malformed reference repository is not closing evidence", async () => {
 });
 
 // Usefulness: an opted-in batch stores the per-group trial result and batch status shows it.
-// Issue #2812: the completed manifest keeps `notPassed`. The print-form tests start from a
-// stored manifest, so they skip that write.
+// Issue #2812: the completed manifest keeps `notPassed` of the second group. The print-form
+// tests start from a stored manifest, so they skip that write.
 test("a batch with trial merge on stores the group result in the summary and status", async () => {
-  const prepared = await waitPrepared([1, 2], { trialMerge: true, testCmd: "pnpm test" });
+  const prepared = await waitPrepared([1, 2, 3, 4], { trialMerge: true, testCmd: "pnpm test" });
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  const first = childDouble({ pr: 11 });
-  const second = childDouble({ pr: 12 });
-  const spawn = (options) =>
-    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  // The work tree name binds each issue to its pull request, in any spawn order.
+  const children = new Map(
+    [1, 2, 3, 4].map((issue) => [`issue-${issue}`, childDouble({ pr: issue + 10 })]),
+  );
+  const spawn = (options) => children.get(basename(options.cwd)).spawn(options);
   const files = new Map([
     [11, ["src/handler.mjs"]],
     [12, ["src/handler.mjs"]],
+    [13, ["src/other.mjs"]],
+    [14, ["src/other.mjs"]],
   ]);
   const trial = [
     {
@@ -5223,18 +5226,25 @@ test("a batch with trial merge on stores the group result in the summary and sta
           { pr: 11, head: "head-11", conflicts: [] },
           { pr: 12, head: "head-12", conflicts: [] },
         ],
+        tests: "passed",
+      },
+    },
+    {
+      pulls: [13, 14],
+      paths: ["src/other.mjs"],
+      trialMerge: {
+        merges: [
+          { pr: 13, head: "head-13", conflicts: [] },
+          { pr: 14, head: "head-14", conflicts: [] },
+        ],
         tests: "failed",
-        notPassed: {
-          command: "test",
-          status: "fail",
-          exitCode: 3,
-          tail: "one check failed\n",
-        },
+        notPassed: { command: "test", status: "fail", exitCode: 3, tail: "one check failed\n" },
       },
     },
   ];
   const calls = [];
-  // The real trial merge step runs. These two runners answer in process.
+  // The real trial merge step runs. These two runners answer in process. Only the second group
+  // has a test command that does not pass.
   let fetched;
   const gitRunner = async (_file, args) => {
     if (args[0] === "fetch") fetched = args.at(-1).split("/")[2];
@@ -5247,7 +5257,9 @@ test("a batch with trial merge on stores the group result in the summary and sta
   };
   const runTestCmd = async ({ onStart }) => {
     onStart();
-    return { status: "fail", exitCode: 3, tail: "one check failed\n" };
+    return fetched === "14"
+      ? { status: "fail", exitCode: 3, tail: "one check failed\n" }
+      : { status: "pass", exitCode: 0, tail: "" };
   };
   try {
     const { summary } = await runBatch({
@@ -5269,7 +5281,7 @@ test("a batch with trial merge on stores the group result in the summary and sta
     });
     const stored = JSON.parse(await readFile(batchPaths(runsRoot).manifest(prepared.id), "utf8"));
     expect(stored.status).toBe("completed");
-    expect(stored.trialMergeGroups[0].trialMerge.notPassed).toStrictEqual({
+    expect(stored.trialMergeGroups[1].trialMerge.notPassed).toStrictEqual({
       command: "test",
       status: "fail",
       exitCode: 3,
@@ -5277,7 +5289,10 @@ test("a batch with trial merge on stores the group result in the summary and sta
     });
     expect(summary.trialMergeGroups).toEqual(trial);
     expect(calls).toHaveLength(1);
-    expect(calls[0].groups).toEqual([{ pulls: [11, 12], paths: ["src/handler.mjs"] }]);
+    expect(calls[0].groups).toEqual([
+      { pulls: [11, 12], paths: ["src/handler.mjs"] },
+      { pulls: [13, 14], paths: ["src/other.mjs"] },
+    ]);
     expect(calls[0].testCmd).toBe("pnpm test");
     const status = await readBatchStatus({ runsRoot, id: prepared.id });
     expect(status.trialMergeGroups).toEqual(trial);
