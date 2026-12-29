@@ -44,6 +44,7 @@ A `batch resume` can run beside a supervisor that owns the same batch. An interr
 ## Links
 
 - Issue: [#2782](https://github.com/andromarces/agent-loops/issues/2782)
+- Pull request: [#2788](https://github.com/andromarces/agent-loops/pull/2788)
 - Code: [`src/batch/supervisor.mjs`](../src/batch/supervisor.mjs)
 - [ADR 0401: Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md)
 - Reference: [`docs/reference/batch.md`](../docs/reference/batch.md)
