@@ -492,8 +492,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // batch status
   // (adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md).
   let owned = !prepared.resume;
-  // The manifest that this command last wrote, from its first rename that changed the status.
-  let stored = null;
+  // The summary of the last status write that this command landed before it owned the batch. It
+  // holds the loops of that write, so no later read changes it.
+  let landedSummary = null;
   let hard = false;
   // A second SIGINT releases the throw cleanup from its wait, as decision 9 requires.
   let releaseHard = () => {};
@@ -1204,9 +1205,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   run.halt = halt;
   // The result of an interrupted resume that does not own the batch.
   const unownedResult = () =>
-    stored === null
+    landedSummary === null
       ? interruptBeforeWrite([...loops.values()])
-      : { exitCode: 130, summary: summaryFrom(stored) };
+      : { exitCode: 130, summary: landedSummary };
   // Only a rename that changes the status counts as a landed status write. A rename that changes it
   // to `running`, or adds a setup retry mark to a `running` batch, gives the resume the batch.
   const landed = (value, previous) => {
@@ -1214,7 +1215,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const retries = (record) => record.setupRetryIssues?.length ?? 0;
     const marked = moved || retries(value) > retries(previous);
     if (marked && value.status === "running") owned = true;
-    if (moved || stored !== null) stored = storedValue(value);
+    if (!owned && moved) landedSummary = storedValue(summaryFrom(value));
   };
   // Every manifest write of a resume passes here, so a caller needs no interrupt check before its
   // write. `halt` runs before each rename and refuses the write by its throw. A caller that holds the
@@ -1232,12 +1233,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     return unownedResult();
   };
-  // Finalizes the run. An unowned interrupt during the finalization keeps a landed status and sets
-  // exit code 130.
+  // Finalizes the run. An unowned interrupt during the finalization replaces the outcome with the
+  // unowned result, so a later write of a peer does not reach it.
   const finalize = async () => {
     const outcome = await finalizeBatch();
-    if (!unownedInterrupt()) return outcome;
-    return stored === null ? unownedResult() : { ...outcome, exitCode: 130 };
+    return unownedInterrupt() ? unownedResult() : outcome;
   };
 
   if (prepared.resume) {

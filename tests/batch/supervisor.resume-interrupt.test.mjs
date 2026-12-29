@@ -28,7 +28,7 @@ import { deadPid } from "../process-helpers.mjs";
 // A test runs one step at a lock. `held` runs under a held lock before its guarded work, and
 // `after` runs under it after that work. `trying` and `tried` run around one attempt to take a
 // lock, and `release` replaces the release of a taken one. `atFile` runs one step after a file
-// write, or before a rename or a removal. `renamingSync` runs before a synchronous rename only.
+// write, or before a read, a rename, or a removal. `renamingSync` runs before a synchronous rename.
 const { atLock, atFile } = vi.hoisted(() => ({ atLock: {}, atFile: {} }));
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -47,6 +47,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
+    readFile: async (file, ...rest) => {
+      await atFile.reading?.(String(file));
+      return actual.readFile(file, ...rest);
+    },
     writeFile: async (file, ...rest) => {
       await actual.writeFile(file, ...rest);
       atFile.wrote?.(String(file));
@@ -293,6 +297,31 @@ async function answeredBesideBlockedRetry() {
 }
 
 const leaseFiles = (batch) => readdir(batch.paths.supervisors(batch.id));
+
+// The writes of a peer that completes the setup retry of loop 1.
+async function peerCompletesRetry(batch) {
+  await updateLoop(batch.runsRoot, batch.id, 1, (loop) => ({
+    ...loop,
+    status: "succeeded",
+    reason: null,
+    pr: 9,
+  }));
+  await updateManifest(batch.runsRoot, batch.id, (value) => ({
+    ...value,
+    status: "completed",
+    completionEpoch: 1,
+    completionNotified: true,
+  }));
+}
+
+// The retry mark of a peer, which advances no completion epoch.
+const peerMarksRetry = (batch) =>
+  updateManifest(batch.runsRoot, batch.id, (value) => ({ ...value, status: "running" }));
+
+const batchRecords = async (batch) => [
+  await readManifest(batch.runsRoot, batch.id),
+  await readLoop(batch.runsRoot, batch.id, 1),
+];
 
 describe("an interrupt of a batch resume", () => {
   // Usefulness: acceptance — a resume that does not own the batch changes no stored status. Not
@@ -1183,5 +1212,55 @@ describe("an interrupt of a batch resume", () => {
     expect(outcome.exitCode).toBe(0);
     expect(renames.length).toBeGreaterThan(0);
     expect(blocking).toEqual([]);
+  });
+
+  // Usefulness: an interrupted resume that landed its final status reports that status, and not the
+  // later status of a peer. Not redundant: only here a peer writes after the landed status.
+  test.for([
+    ["completes the retry at the notification", peerCompletesRetry, "notification", "notification"],
+    ["completes the retry at the root check", peerCompletesRetry, "rootCheck", "rootCheck"],
+    ["marks a retry before the completion mark", peerMarksRetry, "notification", "rootCheck"],
+  ])("an interrupted resume keeps its landed status when a peer %s", async (row) => {
+    const [, peer, peerAt, stopAt] = row;
+    const batch = await blockedSetupRetry();
+    await updateManifest(batch.runsRoot, batch.id, (value) => ({
+      ...value,
+      status: "running",
+      setupRetryIssues: [1],
+    }));
+    const controller = new AbortController();
+    let landedByPeer = null;
+    let atInterrupt = null;
+    const reach = async (step) => {
+      if (step === peerAt) {
+        await peer(batch);
+        landedByPeer = (await readManifest(batch.runsRoot, batch.id)).status;
+      }
+      if (step !== stopAt) return;
+      atInterrupt = await batchRecords(batch);
+      controller.abort();
+    };
+    const outcome = await command(batch, {
+      signal: controller.signal,
+      notifier: async () => {
+        await reach("notification");
+        // The first manifest read after the completion mark is the check before the root cleanup.
+        atFile.renaming = (to) => {
+          if (!isManifest(batch, to)) return;
+          delete atFile.renaming;
+          atFile.reading = async (file) => {
+            if (!isManifest(batch, file)) return;
+            delete atFile.reading;
+            await reach("rootCheck");
+          };
+        };
+      },
+    });
+    expect(controller.signal.aborted).toBe(true);
+    expect(outcome.exitCode).toBe(130);
+    expect(outcome.summary.status).toBe("failed");
+    expect(outcome.summary.loops.map((loop) => loop.status)).toEqual(["failed"]);
+    expect(atInterrupt[0].status).toBe(landedByPeer);
+    expect(await batchRecords(batch)).toEqual(atInterrupt);
   });
 });
