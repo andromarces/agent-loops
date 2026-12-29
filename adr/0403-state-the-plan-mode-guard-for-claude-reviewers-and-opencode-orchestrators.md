@@ -72,7 +72,16 @@ The next three checks ran on 2026-12-29 on macOS 27.4 in disposable repositories
 - The decisions were `run_worker`, `run_reviewer`, and `finish`.
 - The worker edited the files, the reviewer accepted, and no turn returned an abort.
 
-A few clean turns do not prove that the fault never occurs. No live audit reviewer turn ran. Issue #710 holds that check.
+The last check ran on 2026-12-29 on macOS 27.4 with Node `v27.0.0-alpha.0.5.0` and source commit `7f5d5145`.
+
+**Claude audit reviewer**, `batch audit`, Claude Code 2.1.358, `claude-haiku-5-5`:
+
+- One audit of a test repository ran two reviewer turns, and its focus text did not mention plan mode.
+- The session records show the sentence in each prompt and plan mode on each turn.
+- Each turn ran the tests, which passed, and kept their output in a new ignored file.
+- No tool call failed or was refused, and HEAD, `git status`, and the tracked file hashes did not change.
+
+A few clean turns do not prove that the fault never occurs.
 
 ## Consequences
 
