@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md). Supersedes: the exclusion clause of decision 2, "A candidate row is excluded as a descendant only when its creation second is strictly less than the child start second". In force: the whole-second filter of decision 2 for a row created before the child, and decisions 1 and 3 to 6.
+
+Superseded by [ADR 0411](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md), which replaces the last sentence of decision 5 and the last consequence. In force: decisions 1 to 4 and 6, the rest of decision 5, the other consequences, and both alternatives.
 
 ## Date
 
@@ -22,14 +24,14 @@ ADR 0020 records a `win32-creation:<epoch seconds>` start-time stamp from a sour
 2. **Direct child.** When the row is a later process, a direct child of the recorded pid is left out only when its own readable creation second is strictly after the creation second of the later process. A child created before it, a child created in the same second, and a child with no readable creation second stay counted.
 3. **Below a left-out row.** A left-out row is never reached, so nothing below it counts unless another counted row reaches it.
 4. **Existing filters.** The exclusion of a row created before the child start second stays unchanged, and the POSIX path stays unchanged.
-5. **Warning.** The kept-directory warning for a found process names its pid, its parent pid, and its creation second, or states that the creation time is unreadable. `recheckKeptTurnTmpdir` gives the same warning. The warning is diagnostic evidence only: it does not show whether the pid was reused, because the same orphan gives the same values either way.
+5. **Warning.** The kept-directory warning for a found process names its pid, its parent pid, and its creation second, or states that the creation time is unreadable. `recheckKeptTurnTmpdir` gives the same warning. The warning is diagnostic evidence only: it does not show whether the pid was reused, because the same orphan gives the same values either way. ADR 0411 supersedes the last sentence.
 6. **Test copy.** The `liveBelow` copy of `tests/role/index.dead-turn-tmpdir.test.mjs` applies the same rule, with no wait bound raised and no assertion weakened.
 
 ## Consequences
 
 - A reused child pid whose later process started a child after it no longer keeps the turn directory.
 - An orphan of the dead child, a same-second child, and a row with no readable creation time keep it: the change can leak a directory, never delete one that a live process uses.
-- The warning carries the parent pid and the creation time as diagnostic evidence only. It cannot show whether the pid was reused: the same orphan gives the same pid, parent pid, and creation time when the recorded pid is free and when it is reused.
+- The warning carries the parent pid and the creation time as diagnostic evidence only. It cannot show whether the pid was reused: the same orphan gives the same pid, parent pid, and creation time when the recorded pid is free and when it is reused. ADR 0411 supersedes this consequence.
 
 ## Alternatives
 
@@ -49,4 +51,5 @@ Andro Marces
 - Partially supersedes [ADR 0213](0213-filter-windows-descendants-by-creation-time.md)
 - Depends on [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - Implementation: `liveBelow`, `laterProcessSecond`, and `foundProcessText` in `src/lib/turn-tmpdir.mjs`; tests in `tests/lib/turn-tmpdir.test.mjs` and `tests/role/index.dead-turn-tmpdir.test.mjs`
+- Partially superseded by [ADR 0411: Print the recorded-pid row after each warning that keeps a dead turn directory](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md)
 - [ADR Index](README.md)

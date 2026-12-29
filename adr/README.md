@@ -239,7 +239,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
 - 0307 — [State the worker turn time limit](0307-state-the-worker-turn-time-limit.md) — partially-superseded by 0389
 - 0308 — [Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md) — partially-superseded by 0390
-- 0309 — [Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md) — accepted
+- 0309 — [Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md) — partially-superseded by 0411
 - 0310 — [Format and lint every supported file in the Git hooks](0310-format-and-lint-every-supported-file-in-the-git-hooks.md) — partially-superseded by 0312, 0369
 - 0311 — [Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md) — partially-superseded by 0312
 - 0312 — [Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md) — accepted
@@ -300,3 +300,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0406 — [Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md) — accepted
 - 0407 — [Remove the session entries of archived runs and dead claim files](0407-remove-the-session-entries-of-archived-runs.md) — accepted
 - 0410 — [Keep the claim and work tree that a waiting resumed loop already has](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md) — accepted
+- 0411 — [Print the recorded-pid row after each warning that keeps a dead turn directory](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md) — accepted
