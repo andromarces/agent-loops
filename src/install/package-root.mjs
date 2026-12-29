@@ -140,16 +140,11 @@ const SHORT_NAME_SHAPE = /^[^.\s]{1,8}(\.[^.\s]{1,3})?$/;
  * install refused too. A stable package root was accepted.
  * https://github.com/andromarces/agent-loops/actions/runs/51305674144
  *
- * UNC package root (2026-12-29, Windows Server 2025 build 26100, runner image win25-vs2026 version
- * 20261213.340.1, Node v26.15.1, product commit 861302b8, no agent CLI). The packaged
- * `install --harness claude --dry-run` refused each `\\127.0.0.1\C$\...` package root on `$`,
- * before this check. On a temporary SMB share with no `$` in its name, it accepted a stable root.
- * It refused bunx and yarn dlx layouts there with no change. It also refused them after a link
- * rename or a layout delete that followed the first canonicalization.
- *
- * A rename before the first look made a direct `isEphemeralPackageRoot` call accept, the known
- * limit in `packageRootRefusal`. A delete before that look left a dangling link, and the call
- * refused it.
+ * UNC package root (2026-12-29, Windows): the installer refused each `\\127.0.0.1\C$` root on `$`,
+ * before this check. On a temporary share without `$`, it refused bunx and yarn dlx layouts after
+ * a link rename or layout delete that followed the first canonicalization. Before the first look,
+ * a direct `isEphemeralPackageRoot` call accepted the rename (known limit) and refused the delete,
+ * so only the rename isolates timing.
  * https://github.com/andromarces/agent-loops/actions/runs/52584557176
  * https://github.com/andromarces/agent-loops/actions/runs/52602029650
  */
