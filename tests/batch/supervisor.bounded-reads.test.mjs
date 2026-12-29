@@ -1,8 +1,18 @@
 import { getEventListeners } from "node:events";
 import { join } from "node:path";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
-import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
+import {
+  batchPaths,
+  readLoop,
+  readManifest,
+  updateLoop,
+  updateManifest,
+} from "../../src/batch/store.mjs";
+import { answerDecision, createDecision, newDecisionId } from "../../src/batch/decisions.mjs";
+import { createSupervisorLease } from "../../src/batch/controls.mjs";
+import { loopSegment } from "../../src/batch/items.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { pollUntil, within } from "../wait-helpers.mjs";
@@ -14,7 +24,9 @@ import {
   fakeGitDeps,
   noNotify,
   preparedFor,
+  SUMMARY,
   waitForLaunch,
+  waitPrepared,
   valueAfter,
 } from "./supervisor-helpers.mjs";
 
@@ -858,5 +870,762 @@ describe("bounded batch reads", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("push permission of a batch", () => {
+  const isPermissionRead = (args) =>
+    args[0] === "api" && args.some((arg) => arg.startsWith(".permissions.push"));
+  // Prints a value as `gh --jq` does: a string prints raw, unless the filter ends in `tojson`.
+  const printed = (args, value) => {
+    const filter = args[args.indexOf("--jq") + 1];
+    const raw = typeof value === "string" && !filter.endsWith("| tojson");
+    return { status: 0, stdout: `${raw ? value : JSON.stringify(value)}\n`, stderr: "" };
+  };
+  // Text that a failed read can carry and that no message may repeat.
+  const leak = "token ghp_leaked of account octo-reader";
+
+  // The shared double with its own replies. `reads` holds each permission read, and `hostChecks`
+  // holds each question whether `gh` has an account for a host.
+  function permissionGh(reply, account = (options, args) => printed(args, false)) {
+    const inner = fakeGh();
+    const reads = [];
+    const hostChecks = [];
+    const gh = async (args, cwd, options) => {
+      if (args[0] === "auth" && args[1] === "status") {
+        hostChecks.push(args);
+        return account(options, args);
+      }
+      if (!isPermissionRead(args)) return inner(args, cwd, options);
+      reads.push(args);
+      return reply(options, args);
+    };
+    gh.reads = reads;
+    gh.hostChecks = hostChecks;
+    return gh;
+  }
+  const answering = (value) => (options, args) => printed(args, value);
+  const canPush = (account) => permissionGh(answering(true), account);
+  const readOnly = (account) => permissionGh(answering(false), account);
+  // Ends only when the call signal aborts.
+  const stalled = (signal, value) =>
+    new Promise((resolve) =>
+      signal.addEventListener("abort", () => resolve(value), { once: true }),
+    );
+
+  const originGit =
+    (url = "https://github.com/o/r.git") =>
+    async (args) => {
+      if (args.join(" ") === "remote get-url origin") {
+        return { exitCode: 0, stdout: `${url}\n`, stderr: "" };
+      }
+      throw new Error(`unexpected git ${args.join(" ")}`);
+    };
+
+  const item = (number, mode = "work-first") => ({
+    kind: "issue",
+    number,
+    key: number,
+    mode,
+    task: null,
+  });
+  const preparedOf = async (...modes) => {
+    const items = modes.map((mode, index) => item(index + 1, mode));
+    const prepared = await waitPrepared(
+      items.map((entry) => entry.key),
+      { items },
+    );
+    return { prepared, runsRoot: join(prepared.workTreeRoot, "runs") };
+  };
+
+  // Runs one batch command and returns its outcome, error, children, work trees, and log lines.
+  async function command({ prepared, runsRoot, gh, child, gitRun = originGit(), deps = {} }) {
+    const spawned = child ?? childDouble({ summary: SUMMARY, steps: 1 });
+    const workTrees = [];
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const outcome = await runBatch({
+        prepared,
+        runsRoot,
+        gh,
+        deps: {
+          ...fakeGitDeps,
+          createWorkTree: async (options) => {
+            workTrees.push(options.branch);
+            return fakeGitDeps.createWorkTree(options);
+          },
+          gitRun,
+          notifier: noNotify,
+          spawn: spawned.spawn,
+          installSignal: false,
+          ...deps,
+        },
+      }).then(
+        (result) => ({ result, error: null }),
+        (error) => ({ result: null, error }),
+      );
+      const lines = errors.mock.calls.map((call) => call.join(" "));
+      return {
+        ...outcome,
+        child: spawned,
+        workTrees,
+        lines,
+        warnings: lines.filter((line) => /warn: .*push permission/.test(line)),
+      };
+    } finally {
+      errors.mockRestore();
+    }
+  }
+
+  // Starts a batch and interrupts it while its first child runs, so a resume has work to launch.
+  async function interrupted(...modes) {
+    const run = await preparedOf(...modes);
+    const child = childDouble({ hold: true });
+    const controller = new AbortController();
+    const started = command({
+      ...run,
+      gh: canPush(),
+      child,
+      deps: { signal: controller.signal },
+    });
+    try {
+      await waitForLaunch(child);
+    } finally {
+      controller.abort();
+    }
+    await started;
+    return { ...run, prepared: { ...run.prepared, resume: true } };
+  }
+
+  // Records one owner answer and keeps the loop as needs-owner, as an answer does when the
+  // checkpoint update is skipped.
+  async function answeredLoop({ prepared, runsRoot }, key, option) {
+    const reason = "unverified-steps";
+    const decision = newDecisionId(prepared.id, key, 1, reason);
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decision,
+      issue: key,
+      attempt: 1,
+      reason,
+      evidence: reason,
+      options: [
+        { key: "resume", label: "Resume the loop" },
+        { key: "abandon", label: "Abandon the loop" },
+        { key: "skip", label: "Skip the loop" },
+      ],
+      recommended: "abandon",
+    });
+    const needsOwner = (loop) => ({
+      ...loop,
+      status: "needs-owner",
+      reason,
+      decision,
+      decisionAnswer: null,
+      pid: null,
+      startTime: null,
+    });
+    await updateLoop(runsRoot, prepared.id, key, needsOwner);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: decision,
+      option,
+    });
+    expect(answered.ok, option).toBe(true);
+    await updateLoop(runsRoot, prepared.id, key, needsOwner);
+  }
+
+  const cleanupOnly = (run, key) =>
+    updateLoop(run.runsRoot, run.prepared.id, key, (loop) => ({
+      ...loop,
+      status: "succeeded",
+      cleanup: null,
+    }));
+  const unanswered = (run, key) =>
+    updateLoop(run.runsRoot, run.prepared.id, key, (loop) => ({
+      ...loop,
+      status: "needs-owner",
+      decision: "unanswered",
+    }));
+
+  const storedState = async (runsRoot) => {
+    const state = {};
+    for (const entry of await readdir(runsRoot, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const file = join(entry.parentPath, entry.name);
+      state[file] = await readFile(file, "utf8");
+    }
+    return state;
+  };
+
+  // Usefulness: acceptance — a read-only account refuses a start. Not redundant: a start has no
+  // stored batch.
+  test("a start with no push permission creates no runs root and launches nothing", async () => {
+    const run = await preparedOf("work-first", "work-first");
+    const gh = readOnly();
+    let reserved = 0;
+    const outcome = await command({
+      ...run,
+      gh,
+      deps: {
+        reserveAdrNumbers: async () => {
+          reserved += 1;
+          return new Map();
+        },
+      },
+    });
+    expect(outcome.error?.usage).toBe(true);
+    expect(outcome.error.message).toContain("no push permission on github.com/o/r");
+    expect(gh.reads).toHaveLength(1);
+    expect(reserved).toBe(0);
+    expect(outcome.workTrees).toEqual([]);
+    expect(outcome.child.calls).toHaveLength(0);
+    await expect(stat(run.runsRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  // Usefulness: acceptance — a writable account launches every item. Not redundant: three items
+  // share one read.
+  test("a start with push permission reads once and launches every item", async () => {
+    const run = await preparedOf("work-first", "work-first", "review-first");
+    const gh = canPush();
+    const outcome = await command({ ...run, gh });
+    expect(outcome.result?.exitCode).toBe(0);
+    expect(outcome.child.calls).toHaveLength(3);
+    expect(outcome.warnings).toEqual([]);
+    expect(gh.reads).toEqual([
+      ["api", "repos/o/r", "--jq", ".permissions.push | tojson", "--hostname", "github.com"],
+    ]);
+    expect(gh.hostChecks).toEqual([]);
+  });
+
+  // Usefulness: a `ghe.com` origin reads its own host with no account question. Not redundant:
+  // the host is under `ghe.com`.
+  test("a ghe.com origin reads its host without an account question", async () => {
+    const run = await preparedOf("work-first");
+    const gh = canPush();
+    await command({ ...run, gh, gitRun: originGit("https://acme.ghe.com/o/r.git") });
+    expect(gh.reads[0].slice(-2)).toEqual(["--hostname", "acme.ghe.com"]);
+    expect(gh.hostChecks).toEqual([]);
+  });
+
+  // Usefulness: acceptance — a host that `gh` does not confirm launches with no permission read.
+  // Not redundant: the host is neither `github.com` nor under `ghe.com`.
+  test("a host that gh cannot confirm gets no permission read and no warning", async () => {
+    const unconfirmed = {
+      none: answering(false),
+      exit: () => ({ status: 1, stdout: leak, stderr: leak }),
+      thrown: () => {
+        throw new Error(leak);
+      },
+      empty: () => ({ status: 0, stdout: "", stderr: "" }),
+    };
+    for (const host of ["gitlab.example.com", "notghe.com"]) {
+      for (const [name, account] of Object.entries(unconfirmed)) {
+        const run = await preparedOf("work-first");
+        const gh = readOnly(account);
+        const outcome = await command({
+          ...run,
+          gh,
+          gitRun: originGit(`https://${host}/o/r.git`),
+        });
+        expect(outcome.error, name).toBeNull();
+        expect(outcome.child.calls, name).toHaveLength(1);
+        expect(gh.reads, name).toEqual([]);
+        expect(outcome.warnings, name).toEqual([]);
+        expect(outcome.lines.join("\n"), name).not.toMatch(/ghp_leaked|octo-reader/);
+        expect(gh.hostChecks, name).toEqual([
+          [
+            "auth",
+            "status",
+            "--hostname",
+            host,
+            "--json",
+            "hosts",
+            "--jq",
+            ".hosts | length > 0",
+            "--no-refresh",
+          ],
+        ]);
+      }
+    }
+  });
+
+  // Usefulness: a confirmed Enterprise host is read, refused, and warned as github.com is. Not
+  // redundant: `gh` confirms this host.
+  test("a confirmed Enterprise host is read on that host", async () => {
+    const gitRun = originGit("https://ghe.example.com/o/r.git");
+    const refusedRun = await preparedOf("work-first");
+    const gh = readOnly(answering(true));
+    const refused = await command({ ...refusedRun, gh, gitRun });
+    expect(refused.error?.message).toContain("no push permission on ghe.example.com/o/r");
+    expect(gh.reads[0].slice(-2)).toEqual(["--hostname", "ghe.example.com"]);
+
+    const run = await preparedOf("work-first");
+    const failing = permissionGh(
+      () => ({ status: 1, stdout: leak, stderr: leak }),
+      answering(true),
+    );
+    const outcome = await command({ ...run, gh: failing, gitRun });
+    expect(outcome.error).toBeNull();
+    expect(outcome.warnings).toHaveLength(1);
+  });
+
+  // Usefulness: acceptance — a failed read warns once, repeats no gh output, and lets the batch
+  // continue. Not redundant: no reply here is the Boolean `false`.
+  test("a failed or non-boolean read warns once and continues", async () => {
+    const failed = {
+      spawn: () => ({ status: undefined, stdout: "", stderr: leak }),
+      thrown: () => {
+        throw new Error(leak);
+      },
+      exit: () => ({ status: 1, stdout: leak, stderr: leak }),
+      timeout: () => ({ status: undefined, stdout: "", stderr: "", timedOut: true }),
+      empty: () => ({ status: 0, stdout: "", stderr: "" }),
+      null: answering(null),
+      string: answering("false"),
+      number: answering(0),
+      text: () => ({ status: 0, stdout: `${leak}\n`, stderr: "" }),
+    };
+    for (const [name, reply] of Object.entries(failed)) {
+      const run = await preparedOf("work-first", "work-first");
+      const gh = permissionGh(reply);
+      const outcome = await command({ ...run, gh });
+      expect(outcome.error, name).toBeNull();
+      expect(outcome.child.calls, name).toHaveLength(2);
+      expect(gh.reads, name).toHaveLength(1);
+      expect(outcome.warnings, name).toHaveLength(1);
+      expect(outcome.lines.join("\n"), name).not.toMatch(/ghp_leaked|octo-reader/);
+    }
+  });
+
+  // Usefulness: a read that waits until it is canceled ends at the batch bound and warns. Not
+  // redundant: the permission read waits for the cancel.
+  test("a read that waits until it is canceled warns once at the bound", async () => {
+    const run = await preparedOf("work-first");
+    const gh = permissionGh((options, args) => stalled(options.signal, printed(args, false)));
+    const outcome = await command({ ...run, gh, deps: { ghTimeoutMs: 50 } });
+    expect(outcome.error).toBeNull();
+    expect(outcome.child.calls).toHaveLength(1);
+    expect(outcome.warnings).toHaveLength(1);
+  });
+
+  const sshOrigin = () => originGit("git@github.com:o/r.git");
+
+  // Usefulness: one limit covers the origin lookup and the `gh` calls. Not redundant: the limit
+  // ends a lookup or an account question.
+  test("a lookup or account question at the limit leaves no permission read", async () => {
+    const sshCalls = [];
+    const ssh = async (args, cwd, options) => {
+      sshCalls.push(options);
+      await stalled(options.signal);
+      throw new Error("ssh ended");
+    };
+    const run = await preparedOf("work-first");
+    const gh = readOnly();
+    const outcome = await command({
+      ...run,
+      gh,
+      gitRun: sshOrigin(),
+      deps: { ssh, ghTimeoutMs: 50 },
+    });
+    expect(sshCalls.map((options) => options.timeoutMs)).toEqual([50]);
+    expect(outcome.error).toBeNull();
+    expect(outcome.child.calls).toHaveLength(1);
+    expect(gh.reads).toEqual([]);
+    expect(outcome.warnings).toHaveLength(1);
+
+    const gitRun = (args, cwd, options) => stalled(options.signal, { isCanceled: true });
+    const hung = await preparedOf("work-first");
+    const silent = await command({ ...hung, gh, gitRun, deps: { ghTimeoutMs: 50 } });
+    expect(silent.error).toBeNull();
+    expect(silent.child.calls).toHaveLength(1);
+    expect(silent.warnings).toEqual([]);
+
+    const other = await preparedOf("work-first");
+    const waiting = readOnly((options, args) => stalled(options.signal, printed(args, true)));
+    const unconfirmed = await command({
+      ...other,
+      gh: waiting,
+      gitRun: originGit("https://ghe.example.com/o/r.git"),
+      deps: { ghTimeoutMs: 50 },
+    });
+    expect(unconfirmed.error).toBeNull();
+    expect(unconfirmed.child.calls).toHaveLength(1);
+    expect(waiting.reads).toEqual([]);
+    expect(unconfirmed.warnings).toEqual([]);
+  });
+
+  // Usefulness: a review-only item needs no permission. Not redundant: it covers a start and a
+  // resume.
+  test("a start and a resume of review-only items read no permission", async () => {
+    const run = await preparedOf("review-only", "review-only");
+    const gh = readOnly();
+    const outcome = await command({ ...run, gh, child: childDouble() });
+    expect(outcome.error).toBeNull();
+    expect(outcome.child.calls).toHaveLength(2);
+
+    const stopped = await interrupted("review-only");
+    const resumed = await command({ ...stopped, gh, child: childDouble() });
+    expect(resumed.error).toBeNull();
+    expect(resumed.child.calls).toHaveLength(1);
+    expect(gh.reads).toEqual([]);
+  });
+
+  // Usefulness: one work item needs the permission. Not redundant: the batch mixes both modes.
+  test("a start with a review-only item and a work item is refused", async () => {
+    const run = await preparedOf("review-only", "work-first");
+    const gh = readOnly();
+    const outcome = await command({ ...run, gh });
+    expect(outcome.error?.usage).toBe(true);
+    expect(gh.reads).toHaveLength(1);
+    expect(outcome.child.calls).toHaveLength(0);
+  });
+
+  // Usefulness: acceptance — an origin with no repository name, or no origin, launches with no
+  // permission read. Not redundant: no host exists to confirm.
+  test("an origin that names no repository gets no permission read and no warning", async () => {
+    const missing = async () => ({ exitCode: 2, stdout: "", stderr: "no such remote" });
+    for (const gitRun of [originGit("../bare.git"), missing]) {
+      const run = await preparedOf("work-first");
+      const gh = readOnly();
+      const outcome = await command({ ...run, gh, gitRun });
+      expect(outcome.error).toBeNull();
+      expect(outcome.child.calls).toHaveLength(1);
+      expect(outcome.warnings).toEqual([]);
+      expect(gh.reads).toEqual([]);
+    }
+  });
+
+  // Usefulness: acceptance — a refused resume keeps the stored batch for a later resume. Not
+  // redundant: the loop is stored as `interrupted`.
+  test("a refused resume of an interrupted loop changes no stored file and launches nothing", async () => {
+    const run = await interrupted("work-first");
+    const before = await storedState(run.runsRoot);
+    const refused = await command({ ...run, gh: readOnly() });
+    expect(refused.error?.usage).toBe(true);
+    expect(refused.error.message).toContain("no push permission on github.com/o/r");
+    expect(refused.child.calls).toHaveLength(0);
+    expect(refused.workTrees).toEqual([]);
+    expect(await storedState(run.runsRoot)).toEqual(before);
+
+    const gh = canPush();
+    const resumed = await command({ ...run, gh });
+    expect(resumed.result?.exitCode).toBe(0);
+    expect(resumed.child.calls).toHaveLength(1);
+    expect(gh.reads).toHaveLength(1);
+  });
+
+  // Usefulness: a resume with nothing to launch is not refused. Not redundant: the resume has no
+  // open loop.
+  test("a resume of a completed batch reads no permission", async () => {
+    const run = await preparedOf("work-first");
+    await command({ ...run, gh: canPush() });
+    const gh = readOnly();
+    const resumed = await command({
+      ...run,
+      prepared: { ...run.prepared, resume: true },
+      gh,
+    });
+    expect(resumed.result?.exitCode).toBe(0);
+    expect(gh.reads).toEqual([]);
+  });
+
+  // Usefulness: a loop with only cleanup work pushes nothing, so it needs no permission, also
+  // beside a review-only item. Not redundant: a
+  // review-only loop can still launch.
+  test("a resume with only cleanup, failed, and review-only work reads no permission", async () => {
+    const run = await interrupted("work-first", "review-only", "work-first");
+    await cleanupOnly(run, 1);
+    await updateLoop(run.runsRoot, run.prepared.id, 3, (loop) => ({
+      ...loop,
+      status: "failed",
+      attempts: 1,
+    }));
+    const gh = readOnly();
+    const resumed = await command({ ...run, gh, child: childDouble() });
+    expect(resumed.error).toBeNull();
+    expect(resumed.child.calls).toHaveLength(1);
+    expect(gh.reads).toEqual([]);
+  });
+
+  // Usefulness: an unanswered decision needs the permission before loop cleanup. Not redundant: one
+  // loop holds cleanup work.
+  test("a resume with cleanup work and an unanswered decision is refused", async () => {
+    const run = await interrupted("work-first", "work-first");
+    await cleanupOnly(run, 1);
+    await unanswered(run, 2);
+    const before = await storedState(run.runsRoot);
+    let cleanups = 0;
+    const cleanupLoop = async () => {
+      cleanups += 1;
+      return { removed: true };
+    };
+    const gh = readOnly();
+    const resumed = await command({ ...run, gh, deps: { cleanupLoop } });
+    expect(resumed.error?.usage).toBe(true);
+    expect(gh.reads).toHaveLength(1);
+    expect(cleanups).toBe(0);
+    expect(resumed.child.calls).toHaveLength(0);
+    expect(await storedState(run.runsRoot)).toEqual(before);
+  });
+
+  // Usefulness: a held lock of a needs-owner loop keeps the resume past the idle return, so it
+  // needs the permission. Not redundant: the only open loop is unanswered.
+  test("a resume with a needs-owner loop whose lock is held is refused", async () => {
+    const run = await interrupted("work-first");
+    await unanswered(run, 1);
+    const file = join(
+      batchPaths(run.runsRoot).batchDir(run.prepared.id),
+      "loops",
+      `${loopSegment(1)}.resume.lock`,
+    );
+    const release = await tryStateLock(file, { label: "Batch loop", noun: "batch loop" });
+    try {
+      const gh = readOnly();
+      const resumed = await command({ ...run, gh });
+      expect(resumed.error?.usage).toBe(true);
+      expect(gh.reads).toHaveLength(1);
+      expect(resumed.child.calls).toHaveLength(0);
+    } finally {
+      await release();
+    }
+  });
+
+  // Usefulness: a recorded `abandon` or `skip` answer ends the loop with no child, so it needs no
+  // permission. Not redundant: the loop is still stored as `needs-owner`.
+  test("a resume of a loop with an abandon or skip answer reads no permission", async () => {
+    for (const option of ["abandon", "skip"]) {
+      const run = await interrupted("work-first");
+      await answeredLoop(run, 1, option);
+      const gh = readOnly();
+      const resumed = await command({ ...run, gh });
+      expect(resumed.error, option).toBeNull();
+      expect(resumed.child.calls, option).toHaveLength(0);
+      expect(gh.reads, option).toEqual([]);
+    }
+  });
+
+  // Usefulness: a recorded `resume` answer can launch a child, so it needs the permission. Not
+  // redundant: the loop holds a `resume` answer.
+  test("a resume of a loop with a resume answer is refused", async () => {
+    const run = await interrupted("work-first");
+    await answeredLoop(run, 1, "resume");
+    const gh = readOnly();
+    const resumed = await command({ ...run, gh });
+    expect(resumed.error?.usage).toBe(true);
+    expect(resumed.child.calls).toHaveLength(0);
+  });
+
+  // Usefulness: a waiting loop can still launch, so it needs the permission. Not redundant: the
+  // other loop holds an `abandon` answer.
+  test("a resume with a waiting loop and an abandon answer is refused", async () => {
+    const run = await interrupted("work-first", "work-first");
+    await answeredLoop(run, 1, "abandon");
+    await updateLoop(run.runsRoot, run.prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "waiting",
+    }));
+    const gh = readOnly();
+    const resumed = await command({ ...run, gh });
+    expect(resumed.error?.usage).toBe(true);
+    expect(resumed.child.calls).toHaveLength(0);
+  });
+
+  // Usefulness: an interrupt before the check makes no permission read and stores the batch as
+  // `interrupted`. Not redundant: the signal aborts before the resume starts.
+  test("a resume interrupted before the check stores the batch as interrupted", async () => {
+    const run = await interrupted("work-first");
+    await updateManifest(run.runsRoot, run.prepared.id, (value) => ({
+      ...value,
+      status: "running",
+    }));
+    const controller = new AbortController();
+    controller.abort();
+    const gh = readOnly();
+    const resumed = await command({ ...run, gh, deps: { signal: controller.signal } });
+    expect(resumed.result?.exitCode).toBe(130);
+    expect(gh.reads).toEqual([]);
+    expect((await readManifest(run.runsRoot, run.prepared.id)).status).toBe("interrupted");
+  });
+
+  // Usefulness: a start interrupted before the check reaches the reservation and exits 130. Not
+  // redundant: the signal aborts before the start.
+  test("a start interrupted before the check still reaches the reservation", async () => {
+    const run = await preparedOf("work-first");
+    const controller = new AbortController();
+    controller.abort();
+    let reserved = 0;
+    const reserveAdrNumbers = async () => {
+      reserved += 1;
+      throw Object.assign(new Error("canceled"), { name: "AbortError" });
+    };
+    const gh = readOnly();
+    const outcome = await command({
+      ...run,
+      gh,
+      deps: { signal: controller.signal, reserveAdrNumbers },
+    });
+    expect(outcome.result?.exitCode).toBe(130);
+    expect(reserved).toBe(1);
+    expect(gh.reads).toEqual([]);
+  });
+
+  // A reply that cancels the run as the code reads it, after the call itself ended.
+  const cancelingAs = (controller, status, value) => ({
+    status,
+    get stdout() {
+      controller.abort();
+      return `${JSON.stringify(value)}\n`;
+    },
+    get stderr() {
+      controller.abort();
+      return "failed";
+    },
+  });
+
+  const stored = (run, status) =>
+    updateManifest(run.runsRoot, run.prepared.id, (value) => ({ ...value, status }));
+
+  // Runs a command that the step cancels during the check, and expects the interrupted result
+  // with no child, refusal, warning, or reservation.
+  async function canceled(run, { gh, gitRun = originGit(), deps = {} }, controller, step) {
+    let reserved = 0;
+    const outcome = await command({
+      ...run,
+      gh,
+      gitRun,
+      deps: {
+        ...deps,
+        signal: controller.signal,
+        reserveAdrNumbers: async () => {
+          reserved += 1;
+          return new Map();
+        },
+      },
+    });
+    expect(outcome.error, step).toBeNull();
+    expect(outcome.result.exitCode, step).toBe(130);
+    expect(outcome.result.summary.status, step).toBe("interrupted");
+    expect(outcome.child.calls, step).toHaveLength(0);
+    expect(outcome.workTrees, step).toEqual([]);
+    expect(outcome.warnings, step).toEqual([]);
+    expect(reserved, step).toBe(0);
+  }
+
+  // Usefulness: a cancel at each point of the check wins over its result. Not redundant: the signal
+  // aborts inside the check.
+  test("a cancel during the check exits 130 and changes no stored file", async () => {
+    // Whether each canceled lookup carried the cancel to its `ssh` call.
+    const carried = [];
+    const canceling = {
+      lookup: (controller) => ({
+        gh: readOnly(),
+        gitRun: sshOrigin(),
+        deps: {
+          ssh: async (args, cwd, options) => {
+            controller.abort();
+            carried.push(options.signal.aborted);
+            throw new Error("ssh canceled");
+          },
+        },
+      }),
+      git: (controller) => ({
+        gh: readOnly(),
+        gitRun: async () => {
+          controller.abort();
+          return { isCanceled: true };
+        },
+      }),
+      account: (controller) => ({
+        gh: readOnly(() => {
+          controller.abort();
+          return { status: undefined, stdout: "", stderr: "" };
+        }),
+        gitRun: originGit("https://ghe.example.com/o/r.git"),
+      }),
+      read: (controller) => ({
+        gh: permissionGh(() => {
+          controller.abort();
+          return { status: undefined, stdout: "", stderr: "" };
+        }),
+      }),
+      allowed: (controller) => ({ gh: permissionGh(() => cancelingAs(controller, 0, true)) }),
+      refused: (controller) => ({ gh: permissionGh(() => cancelingAs(controller, 0, false)) }),
+      failed: (controller) => ({ gh: permissionGh(() => cancelingAs(controller, 1, null)) }),
+    };
+    for (const [step, arrange] of Object.entries(canceling)) {
+      const run = await preparedOf("work-first");
+      const startCancel = new AbortController();
+      await canceled(run, arrange(startCancel), startCancel, step);
+      await expect(stat(run.runsRoot), step).rejects.toMatchObject({ code: "ENOENT" });
+
+      const stopped = await interrupted("work-first");
+      await stored(stopped, "running");
+      const before = await storedState(stopped.runsRoot);
+      const resumeCancel = new AbortController();
+      await canceled(stopped, arrange(resumeCancel), resumeCancel, step);
+      expect.soft(await storedState(stopped.runsRoot), step).toEqual(before);
+    }
+    expect(carried).toEqual([true, true]);
+  });
+
+  // The state that each case sets up. The test stores the `completed` status during the read.
+  const otherProcess = {
+    "a live lease holds a running batch": async (run) => {
+      await stored(run, "running");
+      await createSupervisorLease({ paths: batchPaths(run.runsRoot), batchId: run.prepared.id });
+    },
+    "a completed status is stored during the read": async () => {},
+    "the control lock is held": (run) =>
+      tryStateLock(batchPaths(run.runsRoot).controlsGate(run.prepared.id), {
+        label: "Batch control",
+        noun: "batch control",
+      }),
+  };
+
+  // Usefulness: a canceled resume changes no stored file in these states. Not redundant: the batch
+  // has a live lease with a `running` status, a `completed` status, or a held control lock.
+  test.for(Object.keys(otherProcess))("a canceled resume keeps files when %s", async (state) => {
+    const run = await interrupted("work-first");
+    const release = await otherProcess[state](run);
+    try {
+      let before = await storedState(run.runsRoot);
+      const controller = new AbortController();
+      const gh = permissionGh(async () => {
+        if (state === "a completed status is stored during the read") {
+          await stored(run, "completed");
+          before = await storedState(run.runsRoot);
+        }
+        controller.abort();
+        return { status: undefined, stdout: "", stderr: "" };
+      });
+      await canceled(run, { gh }, controller, state);
+      expect(await storedState(run.runsRoot)).toEqual(before);
+    } finally {
+      await release?.();
+    }
+  });
+
+  // Usefulness: an interrupt after the check stores the batch as `interrupted`. Not redundant: the
+  // signal aborts while a child runs.
+  test("a resume interrupted after the check stores the batch as interrupted", async () => {
+    const run = await interrupted("work-first");
+    const controller = new AbortController();
+    const child = childDouble({ hold: true });
+    const resuming = command({
+      ...run,
+      gh: canPush(),
+      child,
+      deps: { signal: controller.signal },
+    });
+    try {
+      await waitForLaunch(child);
+    } finally {
+      controller.abort();
+    }
+    expect((await resuming).result?.exitCode).toBe(130);
+    expect((await readManifest(run.runsRoot, run.prepared.id)).status).toBe("interrupted");
   });
 });

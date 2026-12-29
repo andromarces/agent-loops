@@ -13,6 +13,9 @@ Default `batch status` omits task text and keeps `taskSource`.
 `--full` prints the full indented JSON, with task text and whole path lists.
 Every other part stays in force.
 
+Partially superseded by [ADR 0401](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps,
+only for a resume that the push permission check ends. Every other part stays in force.
+
 ## Superseded by
 
 [adr/0391-limit-inputs-that-enter-a-prompt-or-envelope.md](0391-limit-inputs-that-enter-a-prompt-or-envelope.md)
@@ -38,6 +41,9 @@ partially supersedes this ADR. The replaced part is decision 3's sentence that `
 shows `task`, `taskText`, and `taskSource`. Default `batch status` omits task text and keeps
 `taskSource`. `--full` prints the full indented JSON, with task text and whole path lists. Every other decision, consequence, and
 acceptance check stays in force.
+
+[adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md)
+partially supersedes this ADR. [Status](#status) names the replaced parts.
 
 ## Supersedes
 

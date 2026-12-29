@@ -84,7 +84,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0101 — [Pin the OpenCode launch directory to the turn work tree](0101-pin-the-opencode-launch-directory-to-the-turn-work-tree.md) — accepted
 - 0104 — [Accept a test-slot command as an argument vector](0104-accept-a-test-slot-command-as-an-argument-vector.md) — partially-superseded by 0347
 - 0105 — [Keep probe evidence in the linked issue or ADR](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md) — accepted
-- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381
+- 0106 — [Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) — partially-superseded by 0109, 0110, 0114, 0115, 0117, 0119, 0121, 0131, 0132, 0186, 0200, 0204, 0210, 0219, 0246, 0274, 0276, 0288, 0297, 0332, 0370, 0381, 0401
 - 0107 — [Report a restored main work tree edit that preserves the modification time](0107-report-a-restored-main-work-tree-edit-that-preserves-the-modification-time.md) — partially-superseded by 0116
 - 0108 — [Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md) — partially-superseded by 0175, 0225, 0389
 - 0109 — [Coordinate reviewer audits and consolidated issue creation](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) — partially-superseded by 0118, 0119, 0120, 0261
@@ -92,7 +92,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0114 — [Report an exit 4 batch loop as needs-owner](0114-report-an-exit-4-loop-as-needs-owner.md) — partially-superseded by 0131
 - 0115 — [Report each loop's final report in the batch summary](0115-batch-loop-final-report.md) — partially-superseded by 0125, 0126, 0201, 0251
 - 0116 — [Start the main work tree watch window from the system clock](0116-start-the-main-work-tree-window-from-the-system-clock.md) — partially-superseded by 0130
-- 0117 — [State the held-lock paused rule and its precedence in batch resume](0117-state-the-held-lock-paused-rule-and-its-precedence.md) — accepted
+- 0117 — [State the held-lock paused rule and its precedence in batch resume](0117-state-the-held-lock-paused-rule-and-its-precedence.md) — partially-superseded by 0401
 - 0118 — [Remove a finished audit work tree and store](0118-remove-a-finished-audit-work-tree-and-store.md) — accepted
 - 0119 — [Start a batch from the frozen issue set of a finished audit](0119-start-a-batch-from-the-frozen-issue-set-of-a-finished-audit.md) — partially-superseded by 0121
 - 0120 — [Take an operator focus and keep every actionable finding](0120-take-an-operator-focus-and-keep-every-actionable-finding.md) — accepted
@@ -133,7 +133,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0173 — [Forbid a probe copy from linking a work tree directory](0173-forbid-a-probe-copy-from-linking-a-work-tree-directory.md) — partially-superseded by 0174, 0389
 - 0174 — [Forbid a reviewer probe copy from linking into the work tree](0174-forbid-a-reviewer-probe-copy-from-linking-into-the-work-tree.md) — partially-superseded by 0389
 - 0175 — [Treat the OpenCode pty daemon folder as an expected literal temporary directory entry](0175-treat-the-opencode-pty-daemon-folder-as-an-expected-literal-temporary-directory-entry.md) — accepted
-- 0176 — [Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md) — partially-superseded by 0177, 0191, 0200, 0248, 0393
+- 0176 — [Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md) — partially-superseded by 0177, 0191, 0200, 0248, 0393, 0401
 - 0177 — [Read the undeclared pull request in the batch overlap report](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md) — partially-superseded by 0248
 - 0178 — [Mark a succeeded loop that does not deliver its item](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md) — partially-superseded by 0179, 0328
 - 0179 — [Admit an issue whose only open closing reference names another repository](0179-admit-an-issue-whose-only-open-closing-reference-names-another-repository.md) — accepted
@@ -146,7 +146,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded by 0189, 0266, 0273
 - 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — partially-superseded by 0273, 0280
 - 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded by 0194, 0262, 0267, 0304, 0391
-- 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded by 0248
+- 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded by 0248, 0401
 - 0192 — [Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md) — partially-superseded by 0326
 - 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — partially-superseded by 0256
 - 0194 — [Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md) — accepted
@@ -155,11 +155,11 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0197 — [Gate a not-verified live check on the task's tracking issue](0197-gate-a-not-verified-live-check-on-the-task-tracking-issue.md) — partially-superseded by 0389
 - 0198 — [Trial-merge every batch pull request as one opt-in group](0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md) — partially-superseded by 0248
 - 0199 — [Restate the closing block on a resumed worker turn and re-ask on a null report](0199-restate-the-closing-block-on-a-resumed-worker-turn-and-re-ask-on-a-null-report.md) — partially-superseded by 0267
-- 0200 — [Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md) — accepted
+- 0200 — [Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md) — partially-superseded by 0401
 - 0201 — [Record the cause of a failed batch setup command](0201-record-the-cause-of-a-failed-batch-setup-command.md) — accepted
 - 0202 — [Report file overlap between concurrent interactive role runs](0202-report-file-overlap-between-concurrent-interactive-role-runs.md) — partially-superseded by 0391
 - 0203 — [Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md) — accepted
-- 0204 — [Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md) — partially-superseded by 0285, 0391, 0393
+- 0204 — [Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md) — partially-superseded by 0285, 0391, 0393, 0401
 - 0205 — [Remove a finished batch store](0205-remove-a-finished-batch-store.md) — partially-superseded by 0218, 0285
 - 0207 — [Report a hooked commit or push that ran outside the test slot](0207-report-a-hooked-commit-or-push-outside-the-test-slot.md) — accepted
 - 0208 — [Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md) — partially-superseded by 0237, 0260, 0388, 0389
@@ -168,7 +168,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
 - 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — partially-superseded by 0309
 - 0217 — [Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md) — partially-superseded by 0220, 0294
-- 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — partially-superseded by 0285
+- 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — partially-superseded by 0285, 0401
 - 0219 — [Continue a batch loop with a fallback reviewer after a provider-safety refusal](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) — partially-superseded by 0274, 0276, 0381
 - 0220 — [Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) — accepted
 - 0222 — [Keep terminal concurrent runs until the overlap check](0222-keep-terminal-concurrent-runs-until-the-overlap-check.md) — accepted
@@ -296,3 +296,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0393 — [Print a compact batch status by default](0393-print-a-compact-batch-status-by-default.md) — accepted
 - 0394 — [Keep the stated bound of a finding class inside the task](0394-keep-the-stated-bound-inside-the-task.md) — accepted
 - 0400 — [Support Muse Code as a parent harness, worker, and reviewer](0400-support-muse-code-as-parent-harness-worker-and-reviewer.md) — accepted
+- 0401 — [Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md) — accepted

@@ -68,8 +68,9 @@ migration sequence or changelog version sequence of its own.
 3. **A same-repository pull request keeps the origin-branch reading.** Its head is already on an
    `origin` branch, which the existing reservation fetch reads. It gets no `refs/pull` fetch and no
    extra read.
-4. **The existing switch and the empty batch stay.** A base branch with no ADR file makes no
-   GitHub call and no extra fetch. A batch with no reservable item reads nothing, as on main.
+4. **The existing switch and the empty batch stay.** On a base branch with no ADR file, the
+   reservation makes no GitHub call and no extra fetch. For a batch with no reservable item, the
+   reservation reads nothing, as on main.
 5. **A failed or incomplete read refuses the start.** A failed or incomplete open pull request
    list, a list that never gives two equal passes, a short page before the last page, an unreadable
    repository location, an entry without a readable number, head/base repository identity, or head
@@ -101,7 +102,7 @@ migration sequence or changelog version sequence of its own.
    fetch.
 6. No temporary ref remains after a successful fork read and after a failed fork read, and a
    concurrent reservation reads the same fork head without sharing a ref name.
-7. A base branch with no ADR file makes no GitHub call.
+7. On a base branch with no ADR file, the reservation makes no GitHub call.
 8. The list read resolves the origin URL that `git remote get-url origin` prints, with
    `insteadOf` rewrites applied, never uses `gh repo view`, and sends every call to that URL's
    host. An origin with two URLs never lists the repository that the fetch does not read, and a
@@ -132,7 +133,8 @@ migration sequence or changelog version sequence of its own.
   names the leftover ref.
 - A canceled list or fork-head read ends the start with exit 130 and writes no state, and a cancel
   before a later fork head starts no further fetch.
-- A repository that does not use ADR files pays no GitHub call and no extra fetch.
+- A repository that does not use ADR files pays no GitHub call for the reservation and no extra
+  fetch.
 - A migration number or a changelog version is still the orchestrator's per-run reservation, not
   the batch's. A repository that declares such a sequence keeps the orchestrator rule.
 
