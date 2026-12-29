@@ -120,9 +120,9 @@ only that stop.
 
 ## Consequences
 
-- A worker model refusal that left edits continues its loop on the fallback model with the same
-  work tree, branch, transcript, and remaining steps.
-- A later resume answer on the same decision continues instead of presenting it again.
+- A worker model refusal that left edits can continue its loop on the fallback model. That
+  continuation keeps the work tree, branch, transcript, and remaining steps.
+- A later resume answer on the same decision can continue instead of presenting it again.
 - The fallback worker is told that the edits came from the refused turn, so it checks them first.
 - A dirty work tree without the flag still stops as `needs-owner` with the uncommitted-changes
   reason, and an unproven ownership still never resumes.

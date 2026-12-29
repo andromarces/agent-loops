@@ -94,8 +94,8 @@ Subcommands:
                                 prints each changed line as a - or + JSON-quoted line, with \\r
                                 visible. It exits 0 only for equal files, 64 on a wrong argument
                                 count, and 1 when a file cannot be read or the files differ.
-  agent-loop batch start        Run one foreground batch: at most one headless loop per
-                                selected item, each in its own work tree, at most --loops at once.
+  agent-loop batch start        Run one foreground batch: one headless loop per selected
+                                item, each in its own work tree, at most --loops at once.
                                 Requires --repo <main work tree> and exactly one selection:
                                 --issue <n> (repeatable), --from-audit <audit id> for the
                                 frozen set of a created audit, or --items-file <path> for a
@@ -132,29 +132,30 @@ Subcommands:
                                 refusal names --reviewer-sandbox. The same refusal applies to a
                                 continuation only after that stored refusal. A reviewer CLI or
                                 model change without that stored refusal is refused with exit 1. A
-                                none mode is cleared on the allowed switch. A launch or
-                                continuation below starts a child only when the checks in
-                                docs/reference/batch.md also pass. When the last child turn of a
-                                loop's final attempt is a reviewer turn with "refusal":
-                                "provider-safety", a set fallback selects one relaunch. It uses
-                                the same work tree and branch, the fallback reviewer, and the
-                                normal reconcile and resume path. A second refusal, another
-                                abort, or no fallback keeps the failed loop.
-                                A loop whose final attempt ends aborted on a worker turn with
-                                refusedModel records the configured transcript worker model as
-                                refused. The record holds null for the CLI default. The loop
-                                then selects --fallback-worker-model for a continuation on the
+                                none mode is cleared on the allowed switch. Each batch launch,
+                                relaunch, and continuation that this help describes needs the
+                                checks of its route in docs/reference/batch.md. A loop's final
+                                attempt can end aborted, with a reviewer turn as its last child
+                                turn. When that turn holds "refusal": "provider-safety", live
+                                settlement of the proven abort can select one relaunch. The
+                                relaunch uses a set fallback reviewer, for the same task, on the
+                                same work tree and branch. It goes through the normal reconcile and
+                                resume path. A second refusal, another abort, or no fallback keeps
+                                the failed loop. An accounted final abort on a worker
+                                turn with refusedModel records the configured transcript worker
+                                model as refused, with null for the CLI default. It can
+                                select a usable --fallback-worker-model for a continuation on the
                                 same transcript, work tree, branch, and pull request. That
-                                continuation keeps the uncommitted edits of the refused turn.
-                                A final aborted attempt ending on a worker turn with transient
-                                no-route selects the fallback too.
+                                continuation keeps any uncommitted edits of the refused turn. An
+                                accounted final aborted attempt ending on a worker turn with
+                                transient no-route can select a usable fallback too.
                                 A main work tree change keeps the owner stop first.
                                 An unusable fallback at the final read starts nothing.
-                                It records no refused model, so each fresh item still selects
+                                It records no refused model, so each fresh item still starts with
                                 the primary model.
                                 A worker turn with quotaResetAt records the model and reset time
-                                apart from refused models. It selects a usable fallback,
-                                or stops needs-owner with reason worker-rate-limited. A main work
+                                apart from refused models. That loop can select a usable fallback,
+                                or stop needs-owner with reason worker-rate-limited. A main work
                                 tree change takes the owner stop first. A malformed manifest entry
                                 is ignored with a warning.
                                 Only an item with no earlier attempt starts with the fallback after
@@ -166,12 +167,12 @@ Subcommands:
                                 item, also when it is rate limited. A started loop changes only after its own refusal,
                                 no-route, or rate-limit abort, or when its running child switches
                                 after repeated worker timeouts. The setting and refused models
-                                survive batch resume. When no fallback is set or
-                                the fallback is refused too, the failed loop names the refused
-                                model. Fresh queued items that run a worker end skipped, naming
-                                the unavailable model. No refusal skips a review-only item. For
-                                a refusal, a missing or refused fallback keeps the failed result
-                                and names the refused model.
+                                survive batch resume. When no fallback is set or the fallback is
+                                refused too, the failed loop names the refused model. Fresh queued
+                                items that run a worker end skipped naming the unavailable model.
+                                No worker model refusal skips a review-only item. For a refusal, a
+                                missing or refused fallback keeps the failed result and names the
+                                refused model.
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or
                                 model may change with its effort. A manual --continue-from takes a
@@ -195,11 +196,9 @@ Subcommands:
                                 entries with a total field, and start and resume summaries use
                                 the compact loop entry. A loop entry names a pending decision,
                                 its options, its recommendation, and a required merge.
-  agent-loop batch resume       Resume an interrupted batch. A loop continuation gets only
-                                the remaining step budget and starts a child only when the checks
-                                in docs/reference/batch.md pass. Requires --batch <id>. A live
-                                owner is never restarted. A pending decision stays pending until
-                                answered.
+  agent-loop batch resume       Continue an interrupted batch with the remaining step
+                                budget. Requires --batch <id>. A live owner is never
+                                restarted. A pending decision stays pending until answered.
                                 Exits 0 when every item succeeded, was skipped, or was
                                 stopped by its owner. It exits 1 on a failed loop or an owner
                                 decision or merge, 2 for a refused setting, and 130 on SIGINT.

@@ -329,7 +329,7 @@ guess what happened.
 
 Note, 2026-12-29 (issue #2796): the eligibility statements of this decision apply to the launch path only. A `batch resume` recovery, for example of an applied `resume` answer, skips `launchEligibility` in `src/batch/launch.mjs`. It can therefore start a child with no eligibility read.
 
-Note, 2026-12-30 (issue #2811): [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) decision 3 replaces part of this decision for one case. The case is a setup retry of a loop that is still `failed`. There, an eligibility refusal or a failed eligibility read records no skip reason and pauses no queue. The retry writes nothing for that loop. This decision stays in force for every other launch.
+Note, 2026-12-30 (issue #2811): [ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md) decision 3 replaces part of this decision for one case. The case is a setup retry of a loop that is still `failed`. There, an eligibility refusal or a failed eligibility read records no skip reason and pauses no queue. The retry writes nothing for that loop.
 
 The skip report is part of the summary and the checkpoint. It is never a silent drop.
 
@@ -721,7 +721,7 @@ be used alone.
 - A batch of independent issues runs concurrently, bounded by `--loops`, while full suites
   still serialize through the one test slot by default.
 - The foreground command is the only supervisor. Closing its terminal stops the batch on a
-  graceful signal; a hard kill leaves a record that the next session resumes.
+  graceful signal. A hard kill leaves a record that the next session can resume.
 - A checkpoint is written per event, not per tick, so a quiet loop adds no disk writes. The
   price is that a hard kill can lose the last event, and the batch then refuses to guess the
   step count or the remote state.

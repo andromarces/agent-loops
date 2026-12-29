@@ -85,8 +85,7 @@ Usage:
   agent-loop batch audit approve --audit <id>
   agent-loop batch audit remove --audit <id>
 
-The batch runs at most one headless loop per item, each in its own work tree, at most --loops
-at once.
+The batch runs one headless loop per item in its own work tree, at most --loops at once.
 The item list is explicit --issue entries, a JSON --items-file list, or the frozen issue
 set of a created audit with --from-audit; exactly one source is required.
 An items-file entry is { kind, number | text, mode, task, id }: kind is issue, pr, or
@@ -136,23 +135,24 @@ write. A stored --reviewer-sandbox of read-only or
 workspace-write with a
 non-Codex fallback is also refused, and the refusal names --reviewer-sandbox. The same refusal
 applies to a continuation only after that stored refusal. A reviewer CLI or model change without
-that stored refusal is refused with exit 1. A none mode is cleared on the allowed switch. A launch or continuation
-below starts a child only when the checks in docs/reference/batch.md also pass. When the last
-child turn of a loop's final attempt is a reviewer turn with "refusal": "provider-safety", a set
-fallback selects one relaunch. It uses the same work tree and branch, the fallback reviewer, and
-the normal reconcile and resume path. A second refusal, another abort, or no fallback keeps the
-failed loop. A final aborted attempt ending on a worker turn with refusedModel records the
-configured transcript worker model as refused. The record holds null for the CLI default. The
-loop then selects --fallback-worker-model for a continuation on the same transcript, work tree,
-branch, and pull request. That continuation keeps the uncommitted edits of the refused turn. A
-main work tree change in that result takes the owner stop first. After a resume, the loop
-selects the fallback, or fails naming the refused model when none is usable. A final aborted
-attempt ending on a worker turn with transient no-route selects the fallback too. A main
-work tree change keeps the owner stop first. An unusable fallback at the final
-read starts nothing. It records no refused model, so each fresh item still
-selects the primary model. A worker turn with quotaResetAt records the
-model and reset time apart from refused models. It selects a usable fallback, or stops
-needs-owner with reason worker-rate-limited. A main work tree change takes the owner stop first.
+that stored refusal is refused with exit 1. A none mode is cleared on the allowed switch. Each
+batch launch, relaunch, and continuation that this help describes needs the checks of its route in
+docs/reference/batch.md. A loop's final attempt can end aborted, with a reviewer turn as its last
+child turn. When that turn holds "refusal": "provider-safety", live settlement of the proven abort
+can select one relaunch. The relaunch uses a set fallback reviewer, for the same task, on the same
+work tree and branch. It goes through the normal reconcile and resume path. A second refusal,
+another abort, or no fallback keeps the failed loop. An accounted final abort on a worker turn
+with refusedModel records the configured transcript worker model as refused, with null for the CLI
+default. It can select a usable --fallback-worker-model for a continuation on the
+same transcript, work tree, branch, and pull request. That continuation keeps any uncommitted edits
+of the refused turn. A main work tree change in that result takes the owner
+stop first. After a resume, the loop can use the fallback model, or fail naming the refused model.
+An accounted final aborted attempt ending on a worker turn with transient no-route can select a
+usable fallback too. A main work tree change keeps the owner stop first. An unusable fallback at
+the final read starts nothing. It records no refused model, so each fresh item still starts with
+the primary model. A worker turn with quotaResetAt records the model and reset time apart from
+refused models. That loop can select a usable fallback, or stop needs-owner with reason
+worker-rate-limited. A main work tree change takes the owner stop first.
 A fresh queued item uses a usable fallback while its
 primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it
 starts on the primary, and its own stop follows the owner rule. A refused primary with no usable
@@ -166,8 +166,9 @@ session, after two worker turns in a row end by --timeout when a usable fallback
 timeout records no refused model and changes no other loop. The batch prints one progress line
 naming the loop and the count for each count of two or more, and sends one desktop notification
 per streak at count 2. For a refusal, a missing or refused fallback keeps the failed result and names
-the refused model. Fresh queued items that run a worker end skipped, naming the unavailable model.
-No refusal skips a review-only item. A continued run keeps the reviewer CLI, model, and effort exactly.
+the refused model. Fresh queued items that run a worker end skipped naming the unavailable model.
+No worker model refusal skips a review-only item. A continued run keeps the reviewer CLI, model,
+and effort exactly.
 The exception is a stored reviewer refusal, when the reviewer CLI or model can change with its
 effort. A latest worker turn that was refused, had transient no-route, or had quotaResetAt lets the
 worker model change with the same CLI and effort. A manual --continue-from takes a new worker model
@@ -254,8 +255,9 @@ the options and the recommendation. \`batch answer\` binds one listed option to 
 A loop whose headless run exits 4 becomes \`needs-owner\` with reason \`pr-head-unresolved\`.
 Its status names the pull request and the next action. A loop whose last worker turn reported a
 changed main work tree can become \`needs-owner\` with reason \`main-work-tree-changed\`. That
-needs a clean work tree and a pushed branch. A \`resume\` answer selects a continuation of the
-same transcript, with the fallback worker model after a model refusal.
+needs a clean work tree and a pushed branch. A \`resume\` answer selects a continuation of the same
+transcript, which a later check can still stop. That continuation can use the fallback worker model
+after a model refusal.
 
 \`batch status\` also reads the base advance of each loop that holds an open pull request.
 It reads the pull request through the REST pulls endpoint on the batch repository host.

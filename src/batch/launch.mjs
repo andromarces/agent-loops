@@ -563,7 +563,7 @@ export function createLoopLauncher({
     return { loop, continuation, checked, freshRecovery };
   };
 
-  // The start step continues a transcript, runs the setup, or spawns the child.
+  // The start step can continue a transcript, run the setup, or spawn the child.
   const launchStart = async (
     issue,
     { loop, continuation, checked, freshRecovery, recovery, retrySetup = false },
@@ -841,7 +841,7 @@ export function createLoopLauncher({
         taskFileError = err?.message ?? String(err);
       }
     }
-    // A cancel here records no attempt, so a resume starts the loop again.
+    // A cancel here records no attempt, so a resume can start the loop again.
     if (isStopped()) return false;
     if (await flushControl(issue)) return false;
     if (held !== null) {

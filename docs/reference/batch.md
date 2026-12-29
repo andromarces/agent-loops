@@ -65,11 +65,13 @@ The fallback must differ from the model that child launches with under the share
 
 After two worker turns in a row end by `--timeout` in one headless loop, the child switches the worker model to `--fallback-worker-model` when one is usable, keeps the worker CLI and effort, starts a new worker session with the init task and an uncommitted-edits note, and keeps the steps, branch, and pull request. The transcript records the fallback model in `roles.worker.model`. A timeout records no refused model and changes no other loop. Any other worker result resets the timeout count, a reviewer turn neither counts nor resets it, and a switch resets it. A non-empty `mainWorkTreeChanged` or no remaining step prevents the switch. Without the flag, or when no usable fallback remains, the loop changes no model or session. The child emits the timed-out turn's result event, then writes the switch to its transcript, then reports the switch or count over its Node IPC channel. A failed transcript write warns, and the child still runs on the fallback and reports the switch. A continuation from that transcript continues on the fallback model. The pending mark clears when a worker turn that received the timeout note returns; when a run ends before its transcript records that return (an interrupt during the turn, a fatal error, or a hard kill), the continued run sends the note again, and the note is still correct for the unfinished or unrecorded turn. The supervisor prints `issue <n>: <count> worker timeouts in a row; continuing with the fallback worker model <model>` or `issue <n>: <count> worker timeouts in a row; the worker model is unchanged`, sends one desktop notification per streak at count 2, and records `fallbackWorkerUsed` and `fallbackWorkerModel` on that loop only when the child switched.
 
-`--fallback-reviewer` names the CLI for the [continuation](#launch-and-continuation-checks) of a loop whose last reviewer turn ends with `"refusal": "provider-safety"`. `--fallback-reviewer-model` and `--fallback-reviewer-effort` set its model and effort, and they are validated like the primary reviewer flags, including the OpenCode pair rule. A fallback model or effort without `--fallback-reviewer` is refused, and so is a fallback whose CLI and model equal the primary reviewer's.
+`--fallback-reviewer` names the CLI that can continue a loop after a proven provider-safety abort of its reviewer turn. `--fallback-reviewer-model` and `--fallback-reviewer-effort` set its model and effort, and they are validated like the primary reviewer flags, including the OpenCode pair rule. A fallback model or effort without `--fallback-reviewer` is refused, and so is a fallback whose CLI and model equal the primary reviewer's.
 
 A stored `--reviewer-sandbox` of `read-only` or `workspace-write` with a non-Codex fallback is refused, and the refusal names `--reviewer-sandbox`. The same refusal applies to a continuation only after the provider-safety refusal; a reviewer CLI or model change without that stored refusal is refused with exit 1. A `none` sandbox is not passed to a non-Codex fallback launch and is cleared on the allowed continuation switch. The settings are stored in the batch manifest and shown by `batch status`, and `batch resume` reuses them.
 
-When a loop's final attempt ends with a reviewer turn holding `"refusal": "provider-safety"`, a configured unused fallback selects one relaunch, a [continuation](#launch-and-continuation-checks). A refusal in an earlier `continued` segment selects nothing. A refusal followed by a later child turn selects nothing. The relaunch keeps the work tree, branch, transcript, and remaining steps. It runs the fallback reviewer in place of the reviewer through the normal reconcile and resume path. It keeps the loop's slot until the fallback child settles.
+A loop's final attempt can end aborted on a reviewer turn that holds `"refusal": "provider-safety"`. Live settlement of that proven abort can select one relaunch with a configured unused fallback, for the same task. That relaunch is a [continuation](#launch-and-continuation-checks). A refusal marker with no abort selects nothing. A refusal in an earlier `continued` segment selects nothing. A refusal followed by a later child turn selects nothing.
+
+The relaunch keeps the work tree, branch, transcript, and remaining steps. It runs the fallback reviewer in place of the reviewer through the normal reconcile and resume path. It keeps the loop's slot until the fallback child settles.
 
 When reconcile does not return `resume`, or no steps remain, the loop keeps that result and records no used fallback. The loop records `fallbackUsed` and `fallbackReviewer` only after the fallback child starts. `batch status` shows both fields. A capacity error, another abort, and a run with no reviewer fallback keep the failed loop, except after a replaced task abort (ADR 0381). The headless run itself still aborts on the refusal.
 
@@ -81,31 +83,31 @@ A pending live `set-task` keeps its ordinary relaunch path for those exits. A pe
 
 An OpenCode worker turn that reports a `provider.rate-limit` retry wait above 300000 ms ends at once (ADR 0380). Its error envelope carries `quotaExhausted: true` and `quotaResetAt` with the ISO reset time. The message names the rate limit, model, and reset time and no provider text. A bounded wait keeps the present result, and the turn still charges its step.
 
-A loop whose final aborted attempt ends after a worker turn with `quotaResetAt` records the configured model and reset time in the manifest. The record sits apart from `refusedWorkerModels`. At final admission, the [continuation](#launch-and-continuation-checks) selects a usable `--fallback-worker-model`. It stays on the same transcript, work tree, branch, and pull request. It gets the kept-edits note of ADR 0299. A main work tree change takes the owner stop first.
+A loop whose final aborted attempt ends after a worker turn with `quotaResetAt` records the configured model and reset time in the manifest. The record sits apart from `refusedWorkerModels`. When the transcript accounts for every attempt, a [continuation](#launch-and-continuation-checks) can select a usable `--fallback-worker-model` at final admission. It stays on the same transcript, work tree, branch, and pull request. It gets the kept-edits note of ADR 0299 when edits were kept. A main work tree change takes the owner stop first.
 
 At final admission, a main work tree change takes the owner stop first, also with no remaining step. After it, no remaining step ends the loop `failed` with `step-budget-exhausted` and asks no rate-limit question. Otherwise an unanswered rate-limit stop without a usable fallback stops `needs-owner` with reason `worker-rate-limited`. The evidence names the model and reset time, and the decision offers `resume` and `abandon`.
 
-A `resume` answer keeps the uncommitted edits and queues a [continuation](#launch-and-continuation-checks) of the same loop. At final admission, it uses a usable fallback first and a transcript model not recorded as refused next. Otherwise it fails naming the refused model with no spawn, asks no question, and keeps the work tree and edits.
+A `resume` answer keeps the uncommitted edits and selects a [continuation](#launch-and-continuation-checks) of the same loop. At final admission, it uses a usable fallback first and a transcript model not recorded as refused next. Otherwise it fails naming the refused model with no spawn, asks no question, and keeps the work tree and edits.
 
 A `resume` answer acts only on the stop it answers, by decision, attempt, and task digest. An `abandon` answer ends the loop, also after `batch set-task` replaced the task of the open question. A normal return before the spawn keeps it. An unreadable transcript, pull request declaration, decision record, or store can repeat the question.
 
 The batch prints a rate-limit owner line when final admission records the `worker-rate-limited` decision. It names the loop, model, reset time, and next action. A continuation line prints after the child that continues after the stop spawns. It names that child's model. An abandon answer prints no line.
 
-A fresh queued item uses a usable fallback while its primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it selects the primary, and its own stop follows the owner rule. A refused primary with no usable fallback skips the item, also when it is rate limited. A malformed manifest entry is ignored with a warning.
+A fresh queued item uses a usable fallback while its primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it starts on the primary, and its own stop follows the owner rule. A refused primary with no usable fallback skips the item, also when it is rate limited. A malformed manifest entry is ignored with a warning.
 
 When a loop's final attempt ends aborted on a worker turn with `refusedModel`, the batch records the configured worker model.
 The configured model comes from the attempt transcript `roles.worker.model`, with null for the CLI default.
 It never uses a loop checkpoint field or the refusal message model as the source.
 A retirement message that omits the provider still matches the configured model.
 A null entry is stored and compared as its own refused model.
-With `--fallback-worker-model` set to another usable model, the batch selects it for a [continuation](#launch-and-continuation-checks) of that loop on the same transcript and pull request.
+With another usable `--fallback-worker-model` set, an accounted refusal can select it for a [continuation](#launch-and-continuation-checks) of that loop on the same transcript and pull request.
 
 A main work tree change in the same worker result takes the owner stop first (ADR 0282).
 This holds with or without a usable fallback.
 A refused stop gate keeps `failed` with reason `aborted`.
-At final admission after an owner `resume`, the loop uses the fallback model or fails naming the refused model.
+After an owner `resume`, the loop can use the fallback model, or fail naming the refused model.
 
-A final aborted worker turn with `transient: "no-route"` selects a usable fallback for a [continuation](#launch-and-continuation-checks).
+An accounted final aborted worker turn with `transient: "no-route"` can select a usable fallback for a [continuation](#launch-and-continuation-checks).
 It records no refused model, so fresh queued items still start with the primary model.
 A main work tree change keeps the owner stop, and a fallback unusable before the final read starts nothing.
 The pre-spawn selection checkpoint records the reviewer selection it launched with.
@@ -115,13 +117,13 @@ A fallback reviewer or worker child records `fallbackUsed`, `fallbackReviewer`, 
 `batch status` shows those fields.
 
 After a primary refusal or rate limit, each fresh queued item (`attempts` 0) uses a usable fallback while the primary is refused or rate limited.
-With a rate-limited primary and no usable fallback, it selects the primary and its own stop follows the owner rule.
+With a rate-limited primary and no usable fallback, it starts on the primary and its own stop follows the owner rule.
 A refused primary with no usable fallback skips the item, also when it is rate limited.
 A fresh item whose primary model is refused and whose fallback is refused too is skipped naming the fallback model.
 A loop with an earlier attempt is never skipped or changed by another loop's refusal.
-Its continuation keeps the model of its own transcript.
+It continues with the model of its own transcript.
 
-Its own final-aborted worker refusal, no-route turn, or rate-limit turn with `quotaResetAt` grants fallback.
+Its own accounted final abort on a worker refusal, no-route turn, or rate-limit turn with `quotaResetAt` can grant fallback.
 Its own two consecutive worker timeouts in the running child also grant fallback.
 The last launch writes the selection checkpoint, then rereads the stored refused models and pending stop or control request.
 It then decides the selected model and spawns the child with no await between decision and spawn.
@@ -144,7 +146,7 @@ Running loops and loops with earlier attempts are not stopped or skipped by anot
 
 A `review-only` item runs no worker, so no worker model refusal skips it (ADR 0274, ADR 0276). It still needs the [launch checks](#launch-and-continuation-checks).
 
-After a former task's accounted worker refusal, the replacement records the refusal and uses the usable fallback. With no usable fallback, the loop keeps the worker refusal failure. A former no-route failure uses the usable fallback or the same model. A no-route fallback refused before admission falls back to the transcript model. A refused transcript model keeps the failed result when no usable fallback remains. After a main work tree stop, the replacement model rule runs after the owner answer.
+After a former task's accounted worker refusal, the replacement records the refusal and can use the usable fallback. With no usable fallback, the loop keeps the worker refusal failure. An accounted former no-route failure can use the usable fallback or the same model. A no-route fallback refused before admission falls back to the transcript model. A refused transcript model keeps the failed result when no usable fallback remains. After a main work tree stop, the replacement model rule runs after the owner answer.
 
 After a former rate-limited turn, the replacement follows the rate-limit rule above and asks its own owner question.
 
@@ -192,11 +194,11 @@ An issue or pull request opened after `start` is never added, and an item remove
 
 The launch path can refresh one item. Except for a setup retry whose checkpoint is still `failed`, that refresh can skip it with one named reason. A `batch resume` recovery reads no eligibility. The reasons are:
 
-- an issue keeps the reasons `closed`, `blocked`, `claimed`, and `closed-by-open-pr`. An issue that is actually a pull request number is skipped as `is-pull-request` and never launched as new work. `not-specified` applies only with `--require-specification`. Without it, a missing `## Acceptance` heading skips no issue.
+- an issue keeps the reasons `closed`, `blocked`, `claimed`, and `closed-by-open-pr`. An issue that is actually a pull request number is skipped as `is-pull-request` and never launched as new work. `not-specified` applies only with `--require-specification`; without it an issue with no `## Acceptance` heading launches.
 - a pull request item reads its state, fork flag, and head. A closed or merged pull request is skipped as `pr-closed`. A head in another repository is skipped as `pr-head-foreign` in `work-first` and `review-first`, and runs in `review-only`. A head that differs from the head frozen at start is skipped as `pr-head-moved`, and the reason names both heads. This head check and the fetched-head check below do not run for a loop that has its own work tree and a counted attempt. A live claim of another batch skips it as `claimed`.
 - a task item checks only its claim.
 - `eligibility-unverified`: the read failed, or returned an unreadable value.
-- `worker-model-unavailable`: the worker model selected for a fresh item was refused by the provider in this batch, so a queued item that runs a worker ends `skipped` with the model named. A loop with an earlier attempt keeps its own transcript model. This reason does not skip a `review-only` item.
+- `worker-model-unavailable`: the worker model selected for a fresh item was refused by the provider in this batch, so a queued item that runs a worker ends `skipped` with the model named. A loop with an earlier attempt continues on its own transcript model. This reason does not skip a `review-only` item.
 
 A pull request item runs in a work tree on its head branch in every mode. The head is fetched through `refs/pull/<n>/head` into a temporary ref unique to the call, whose deletion is attempted on every exit path, so a concurrent fetch in the main work tree cannot change the commit it reads. The delete waits at most 5000 ms for the packed-refs lock; a delete that still fails logs one warning that names the leftover ref and its exit code or the timeout, and the plan keeps its outcome. A fetched commit that differs from the head frozen at start skips the item as `pr-head-moved`. A missing local branch is created at that head. A branch at the head or behind it is used, with a fast-forward in the second case. A branch with commits the frozen head lacks is skipped as `pr-branch-diverged`.
 
@@ -208,13 +210,48 @@ Any other move stops as `needs-owner` with a reason that names both heads. One k
 
 `work-first` and `review-first` pass `--pr` and `--require-ci` for that pull request, and a worker correction is pushed with `git push -u origin <branch>`. When the gate read returns `rulesets-unreadable`, the child gets `--compare-head <n>` instead, with no `--pr` and no `--require-ci` (ADR 0186). `review-only` passes none of `--pr`, `--require-ci`, and `--require-accept`, and the loop finishes after its reviewer turn. A `review-only` item ends `succeeded` after that turn, and its report records the reviewer verdict, findings, blockers, notes, and deferred items in separate fields. A `reject` is information, not a failure. A pull request item whose head is in another repository runs on a local branch at the pull request head in `review-only`.
 
-Except for a setup retry whose checkpoint is still `failed`, a failed batch-wide read pauses the queue. The unread issues stay `queued`, and the next `batch resume` can launch them through the [launch checks](#launch-and-continuation-checks). The launcher records no skip or pause for a failed or unreadable read that it handles after an observed interrupt ([ADR 0418](https://github.com/andromarces/agent-loops/blob/main/adr/0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md)). The skip report is part of the summary and the checkpoint.
+Except for a setup retry whose checkpoint is still `failed`, a failed batch-wide read pauses the queue. The unread issues stay `queued`, and the next `batch resume` resumes them. The launcher records no skip or pause for a failed or unreadable read that it handles after an observed interrupt ([ADR 0418](https://github.com/andromarces/agent-loops/blob/main/adr/0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md)). The skip report is part of the summary and the checkpoint.
 
 ### Launch and continuation checks
 
-A launch starts a child only when a loop slot is free and the eligibility, claim, work tree, setup, and final checks pass. The final checks cover an interrupt, a `stop` or `set-task` request, the task, the worker model except for `review-only`, and the spawn.
+Each launch, relaunch, and continuation that this page describes needs the checks of its route. A check can fail, skip, hold, or pause a loop, and then no child starts.
 
-A continuation starts a child only when the recorded exit permits it, steps provably remain, reconciliation returns `resume`, and the final checks pass. A main work tree stop, an unreadable transcript or pull request declaration, or another resume that holds the loop can end it first. Its final checks also cover a held Claude session and the claim on kept edits. A `batch resume` recovery reads no eligibility and acquires no claim. A `resume` answer that `batch start` applies takes the launch path first, so the launch conditions apply too.
+The launch checks run in this order:
+
+1. The queue is not paused, and a loop slot is free.
+2. A loop with an earlier attempt passes the main work tree stop gate.
+3. A loop with no attempt passes the worker model refusal rule, except a `review-only` item.
+4. The loop passes [eligibility](#selection-and-eligibility).
+5. The loop holds its claim.
+6. The work tree passes its checks, with [reconciliation](#github-reconciliation) for recorded work outside a `resume` answer.
+7. The task is within its size limit.
+8. A pending `--setup-cmd` succeeds.
+9. Final admission passes.
+
+The continuation checks run in this order:
+
+1. A loop with an attempt has a readable transcript.
+2. The pull request that the transcript declares is readable.
+3. The main work tree stop gate passes.
+4. The [recorded exit](#failure-isolation-and-cleanup) permits a child. A proven hard kill needs no recorded exit.
+5. Steps provably remain.
+6. Reconciliation returns `resume`.
+7. Kept edits and a worker refusal fallback have the claim.
+8. The task is within its size limit.
+9. Final admission passes.
+
+Final admission runs last. It checks control requests, then the Claude session, the task file, the claim on kept edits, and the worker model. A `review-only` item skips the worker model check.
+
+Each route takes these checks:
+
+- A queued loop takes the launch checks under `batch start`, and under `batch resume` with no transcript, attempt, or answer.
+- A setup retry takes the launch checks. An eligibility refusal leaves a still-`failed` checkpoint unchanged. A queued retry follows the queue rules and can record a skip.
+- A relaunch after an abort in a live batch takes the continuation checks. The loop keeps its slot, so it needs no free slot.
+- A replaced task with no proven abort is queued again. `batch start` gives it the launch checks, and `batch resume` recovers it.
+- A `resume` answer under a live `batch start` takes launch checks 1 through 6, then the continuation checks. It runs no setup command.
+- A `batch resume` recovery takes the continuation checks, also for a requeued `waiting` loop with recorded work.
+
+A recovery also needs an unpaused queue, a free or own slot, and no other resume on the loop. It waits for a live recorded child, and it applies a pending control request instead. A `needs-owner` loop needs an applied `resume` answer. A recovery reads no eligibility and acquires no new claim.
 
 ## Loop slots and test slots
 
@@ -256,7 +293,9 @@ A queued, waiting, or paused loop becomes `stopped` before it launches. A runnin
 - A claim is unparseable.
 - The claim changes after the liveness check and before the removal.
 
-Each refusal leaves the claim, checkpoint, and request file in place. A valid leftover control request of kind `stop` or `set-task` cannot change the stopped loop and is consumed after the release; it never changes the outcome, so a `stop` request with `keepClaim: true` does not stop the release and a `set-task` request does not change the task. A repeated release with no request, including when another batch now owns the claim, exits 0 and writes nothing; with a leftover valid request it removes only that file and exits 0. `--reason` on this path does not change the stored reason, and the JSON output reports the stored reason. Another ended status, or `stopped` without `--release-claim`, still refuses with exit 2.
+Each refusal leaves the claim, checkpoint, and request file in place. A valid leftover control request of kind `stop` or `set-task` cannot change the stopped loop. The command consumes it after the release, and it never changes the outcome. So a `stop` request with `keepClaim: true` does not stop the release. A `set-task` request does not change the task.
+
+A repeated release with no request exits 0 and writes nothing, also when another batch now owns the claim. With a leftover valid request, it removes only that file and exits 0. `--reason` on this path does not change the stored reason, and the JSON output reports the stored reason. Another ended status, or `stopped` without `--release-claim`, still refuses with exit 2.
 
 `agent-loop batch set-task --batch <id> --item <item id> (--task <text> | --task-file <path>)` replaces the task text of a queued, waiting, paused, or running item. The two text flags are mutually exclusive, and a missing or blank text is refused. The text is literal: no placeholder is rendered.
 
@@ -299,7 +338,7 @@ A loop that never launched holds no claim, work tree, or slot while it waits. A 
 
 `batch stop --release-claim` and the close of the issue can release the claim of a waiting loop ([stop rules](#stopping-one-loop-or-replacing-its-task)). When a running or resumed batch reads that the issue of a waiting loop is closed, it marks the loop `skipped`. It then tries to release the claim. Neither way releases a claim of another batch, and another live process can keep the claim in place. Neither way removes the work tree.
 
-The batch re-checks a waiting issue every 15 seconds on a monotonic clock. A closed issue is reported as `skipped` with reason `closed` and launches nothing. A failed poll read retries on the next poll and logs a warning, unless an interrupt stopped the batch. When every blocker closes, the poll can return the issue to the queue, with no new start command. It does so only while the issue is open and its loop still waits. A fresh launch then needs the [launch checks](#launch-and-continuation-checks).
+The batch re-checks a waiting issue every 15 seconds on a monotonic clock. A closed issue is reported as `skipped` with reason `closed` and launches nothing. A failed poll read retries on the next poll and logs a warning, unless an interrupt stopped the batch. When every blocker closes, the poll can return the issue to the queue, with no new start command. It does so only while the issue is open and its loop still waits. A fresh launch then needs a free slot, [eligibility](#selection-and-eligibility), and later checks.
 
 A waiting issue keeps the foreground command live until its blockers close or the command is interrupted. A pending decision does not keep it live, because only the owner can answer it.
 
@@ -333,7 +372,9 @@ The store also holds `decisions/<decision id>.json`, `answers/<decision id>.json
 
 Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a child worker timeout switch report, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing. A resume with no actionable work writes no checkpoint. A stale `running` manifest updates to `waiting`, unless an [interrupt](#interruption-and-resume) comes first.
 
-Unless the [push permission check](#push-permission) ends the command, a resume writes an already-`waiting` manifest in this order. First, a pass with an actionable loop that is not a setup retry (a `waiting` loop, a `needs-owner` loop with an answer, a non-terminal loop, or a `succeeded` loop with no cleanup record), or an idle pass whose `needs-owner` loop lock another process holds, writes `running` and clears the pause reason, even while a `waiting` loop stays blocked. A pass whose actionable loops are all setup retries writes `running` only when a retry passes its work-tree verification and starts; a retry that the setup-failed retry rules refuse leaves the manifest unchanged. Then the finalization stores the status that it derives. The first rule that applies wins:
+Unless the [push permission check](#push-permission) ends the command, a resume writes an already-`waiting` manifest in this order. First, some passes write `running` and clear the pause reason, even while a `waiting` loop stays blocked. One is a pass with an actionable loop that is not a setup retry. Such a loop is a `waiting` loop, a `needs-owner` loop with an answer, a non-terminal loop, or a `succeeded` loop with no cleanup record. The other is an idle pass whose `needs-owner` loop lock another process holds.
+
+A pass whose actionable loops are all setup retries writes `running` only when a retry takes its claim and passes work-tree verification. A refused retry of a still-`failed` checkpoint leaves the manifest unchanged. Then the finalization stores the status that it derives. The first rule that applies wins:
 
 1. `interrupted` after an interruption.
 2. `paused` with the reason that a launch recorded. That reason is a failed eligibility read, or `pull request <n> returned a 250-commit page`.
@@ -453,11 +494,11 @@ A run that throws while a child is live stops that child the same way, writes th
 2. The steps used are the sum of the transcript's segments split at each `continued` event. That sum is the highest `result` count of each segment, plus one for a trailing dispatched turn with no result. The checkpoint count is a cross-check, and the larger value wins. A transcript that cannot prove a count stops as `needs-owner` with reason `unverified-steps`.
 3. `remaining = --max-steps at start - steps used`. Zero marks the loop `failed` with reason `step-budget-exhausted`; a positive remainder becomes the next attempt's `--max-steps`.
 4. GitHub is reconciled before any repeat (below).
-5. An attempt that passes the [continuation checks](#launch-and-continuation-checks) continues the same transcript with `--continue-from <transcript> --transcript <same path> --max-steps <remaining>`. A matching open pull request is supplied as both `--pr <n>` and `--require-ci <n>`. When the gate read returns `rulesets-unreadable`, the attempt gets `--compare-head <n>` instead (ADR 0186). A loop that records only an undeclared pull request gets `--compare-head <n>` too, with no gate read ([ADR 0328](https://github.com/andromarces/agent-loops/blob/main/adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md)). The compare resolves no other pull request, so it still checks that one when the worker opens another.
+5. An attempt that passes the [continuation checks](#launch-and-continuation-checks) continues the same transcript with `--continue-from <transcript> --transcript <same path> --max-steps <remaining>`. A `review-only` child gets no pull request flag. A work mode child gets a matching open pull request as both `--pr <n>` and `--require-ci <n>`. When the gate read returns `rulesets-unreadable`, it gets `--compare-head <n>` instead (ADR 0186). A loop that records only an undeclared pull request gets `--compare-head <n>` too, with no gate read ([ADR 0328](https://github.com/andromarces/agent-loops/blob/main/adr/0328-compare-the-recorded-undeclared-pr-of-a-resumed-batch-loop.md)). The compare resolves no other pull request, so it still checks that one when the worker opens another.
 
 A pending decision with no answer stays pending and keeps its slot free once no recorded child process is live. A malformed decision or answer keeps the loop `needs-owner` and logs a warning. An answer of `resume` returns the loop to the queue, and an answer of `abandon` ends it as `failed`. An answer of `skip` ends it as `skipped`. `runOne` in `src/batch/supervisor.mjs` takes an applied `resume` answer under the loop lock, through launch for `batch start` and recovery for `batch resume`. Only the launch path can read eligibility, and both paths can stop before a child runs.
 
-The eligibility check ignores the loop's own open pull request that closes its issue. Another branch's pull request still skips the loop. The loop's own recorded pull request, declared or undeclared, is never another branch's pull request. A live answer and a `batch resume` answer share one continuation step. The step applies the `step-budget-exhausted` check before reconciliation and any child start.
+The eligibility check ignores the loop's own open pull request that closes its issue. Another branch's pull request still skips the loop. The loop's own recorded pull request, declared or undeclared, is never another branch's pull request. A live answer and a `batch resume` answer share one continuation step. The step applies the `step-budget-exhausted` check before it reconciles and launches.
 
 A loop with reason `setup-failed` and `attempts: 0` is the one failed loop that a resume retries. A queued retry that an interruption left is retried too. A retry must reacquire the claim under the normal acquisition rules. A stale claim that the dead process left can be acquired again. A live foreign claim stops the retry before any setup runs.
 
@@ -498,14 +539,14 @@ The proof cannot separate an edit that another process made after the kill. An a
 
 ## GitHub reconciliation
 
-Before a resumed attempt, and before any launch that follows an uncertain exit, the batch reads the work tree head and status. It also reads the fetched remote branch, the pull requests for the branch, the issue state, and the commit count. The work tree record holds the base commit that the work tree was created from. It then applies these rules. In them, a loop that resumes has passed only reconciliation, and the other [continuation checks](#launch-and-continuation-checks) still apply.
+Before a resumed attempt, and before any launch that follows an uncertain exit, the batch reads the work tree head and status. It also reads the fetched remote branch, the pull requests for the branch, the issue state, and the commit count. The work tree record holds the base commit that the work tree was created from. It then applies these rules:
 
 - A [proven interrupted worker turn](#a-hard-kill-during-a-worker-turn) relaxes the clean-tree rules and the equal-head rules below.
 - A missing or replaced work tree, or another branch checked out, is `needs-owner`.
 - A merged pull request of this branch that holds every local commit, on a closed issue, is `succeeded` and eligible for cleanup.
 - A merged pull request that lacks a local commit is `needs-owner` with `unpushed-local-work`.
 - A closed issue with no merged pull request, or a closed-unmerged pull request, is `needs-owner`.
-- One open pull request whose head equals the local and remote heads on a clean tree resumes with `--pr` and `--require-ci`. A `rulesets-unreadable` result of that gate read selects `--compare-head <n>` instead (ADR 0186).
+- One open pull request whose head equals the local and remote heads on a clean tree resumes. A work mode child then gets `--pr` and `--require-ci`. A `rulesets-unreadable` result of that gate read selects `--compare-head <n>` instead (ADR 0186).
 - A loop whose only recorded pull request is undeclared resumes through the head compare: `--compare-head <n>`, with no `--pr` and no `--require-ci`. The finish refuses a closed, merged, or unreadable pull request and a head other than the reviewed one.
 - A branch that a successful `ls-remote` confirms absent resumes when all of these are true:
   - The loop has at least one attempt and no recorded pull request.
@@ -529,17 +570,17 @@ The batch never force-pushes, resets, merges, reopens, or deletes a branch to ma
 
 ## Failure isolation and cleanup
 
-A loop that ends on headless exit 1 or 2 is `failed` with its reason. A task replaced after a proven abort gets a [continuation](#launch-and-continuation-checks) instead (ADR 0381). A pending live `set-task` keeps its ordinary relaunch path for exits without a proven abort. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. A failed setup records its exit code, or its timeout or cancel.
+A loop that ends on headless exit 1 or 2 is `failed` with its reason. A task replaced after a proven abort continues instead (ADR 0381). A pending live `set-task` keeps its ordinary relaunch path for exits without a proven abort. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. A failed setup records its exit code, or its timeout or cancel.
 
 It records the redacted, bounded stderr tail as `report.error`. A failure stops neither another loop nor the queue. It can request the [claim release](#claims-and-checkpoints) and keeps the work tree, branch, transcript, and log. A recorded exit 1 with no abort action keeps its failure on resume and normal child finish. So does a recorded exit 2. A main work tree stop is an exception to both.
 
-A `batch resume` retries a `setup-failed` loop that has no attempt. It acquires the claim again through the normal path. It accepts the kept work tree and a remote branch absence that a successful remote read confirms. It reruns the setup command there. The loop then starts a child only when the final [launch checks](#launch-and-continuation-checks) pass. [Interruption and resume](#interruption-and-resume) states the refusals of that retry.
+A `batch resume` retries a `setup-failed` loop that has no attempt. It acquires the claim again through the normal path. It accepts the kept work tree and a remote branch absence that a successful remote read confirms. It reruns the setup command there, and the loop can then launch. [Interruption and resume](#interruption-and-resume) states the refusals of a still-`failed` checkpoint and the handling of a queued retry.
 
 [GitHub reconciliation](#github-reconciliation) states when a loop with an attempt and no pull request resumes on a confirmed absent branch. It also states which loops can keep uncommitted edits.
 
-Every other failed loop is not retried, with these exceptions. Each exception is a [continuation](#launch-and-continuation-checks), so its checks can still end it. A provider-safety refusal gives a loop one relaunch with the fallback reviewer of the batch. One loop whose final attempt aborted on a worker turn with `refusedModel`, `transient: "no-route"`, or `quotaResetAt` can select `--fallback-worker-model` (above). A replaced task gets a continuation after a proven former abort of each cause (ADR 0381).
+Every other failed loop is not retried, with these exceptions. A proven provider-safety abort can give a loop one [continuation](#launch-and-continuation-checks) with the fallback reviewer of the batch. An accounted final abort on a worker turn with `refusedModel`, `transient: "no-route"`, or `quotaResetAt` can select `--fallback-worker-model` (above). A replaced task can get a continuation after a proven former abort of each cause (ADR 0381).
 
-A loop that exits 4 is `needs-owner` with reason `pr-head-unresolved`. It keeps its work tree and any existing claim. Its decision offers `resume` and `abandon`. When a `resume` continuation reaches reconciliation, a merged pull request ends the loop `succeeded`. With no remaining step budget, resume fails with `step-budget-exhausted` before reconciliation.
+A loop that exits 4 is `needs-owner` with reason `pr-head-unresolved`. It keeps its work tree and any existing claim. Its decision offers `resume` and `abandon`. With `resume`, a merged pull request ends the loop `succeeded` only when reconciliation proves the local work covered and any issue closure check passes. With a proven step count and no remaining step, that [continuation](#launch-and-continuation-checks) fails with `step-budget-exhausted` before reconciliation.
 
 A loop stops as `needs-owner` with reason `main-work-tree-changed` after a main work tree change. The evidence is a non-empty `mainWorkTreeChanged` field in the worker envelope of its last worker turn. Only that runtime field selects the stop, never the abort reason text. The final attempt ended aborted, either by the orchestrator or by the headless runtime (ADR 0405). The runtime marks the recorded worker result with `mainWorkTreeStop`.
 
@@ -551,15 +592,15 @@ A later attempt that wrote no run segment after the stop takes `unverified-steps
 
 The stop is offered only for a clean and pushed loop work tree. The batch reads `git status --porcelain --untracked-files=all` and the remote branch head that `ls-remote` reports. A dirty or untracked work tree, an unpushed or absent branch, and an unreadable read refuse the stop. The stop gate checks clean and pushed state once for an answered stop. Reconciliation still checks the work tree and can refuse the launch.
 
-A child that exits 1, and that the same supervisor settles, keeps `failed` with reason `aborted` after a refusal. On every other route, a refused pending stop stays `interrupted`, and the batch reads `paused`. That `paused` status ranks after `waiting` and before `failed`. The loop keeps its work tree and any existing claim, and no attempt starts. The output names the reason and the changed paths. Fix the work tree, push the branch, then run `batch resume` to reach the decision.
+A child that exits 1, and that the same supervisor settles, keeps `failed` with reason `aborted` after a refusal. On every other route, a refused pending stop stays `interrupted`, and the batch reads `paused`. That `paused` status ranks after `waiting` and before `failed`. The loop keeps its work tree and any existing claim, and no attempt starts. The output names the reason and the changed paths. Fix the work tree, push the branch, then run `batch resume`. A later check can still stop the loop before the decision.
 
 The stop records the report of the finished attempt and the pull request that the transcript declares. It does this the same way as the `pr-head-unresolved` stop. A declaration clears the stored undeclared pull request. A transcript that records no other pull request keeps it. A later `abandon` leaves that report in the failed checkpoint.
 
-A `batch resume` that meets the recorded stop reads the gate again after the evidence and attempt accounting pass. The answer check decides only whether an answered stop continues. An answer to another decision records a fresh `main-work-tree-changed` decision after the same reads. It records none when the checkpoint keeps an accepted answer for the same task. The checkpoint keeps that answer from the pre-launch checkpoint write until the next child starts. A held-session stop or a claim stop in that time does not ask the question again.
+A `batch resume` that meets the recorded stop reads the gate again after the evidence and attempt accounting pass. The answer check only decides whether an answered stop can continue. An answer to another decision records a fresh `main-work-tree-changed` decision after the same reads. It records none when the checkpoint keeps an accepted answer for the same task. The checkpoint keeps that answer from the pre-launch checkpoint write until the next child starts. A held-session stop or a claim stop in that time does not ask the question again.
 
-A `resume` answer queues the same continuation step as the fallback relaunch, on the same transcript, work tree, and branch. It starts a child only when the [continuation checks](#launch-and-continuation-checks) pass. The loop keeps its remaining steps. After a runtime stop, the first orchestrator turn receives the result of the stopped worker turn. A resumed turn that fails before an orchestrator action leaves the loop `interrupted`. The next `batch resume` gives the result again.
+A `resume` answer selects the same continuation step as the fallback relaunch, on the same transcript, work tree, and branch. A later check of [its route](#launch-and-continuation-checks) can still stop it. The loop keeps its remaining steps. After a runtime stop, the first orchestrator turn receives the result of the stopped worker turn. A resumed turn that fails before an orchestrator action leaves the loop `interrupted`. The next `batch resume` gives the result again.
 
-A merged pull request or a spent step budget still ends an answered loop without that turn. After a worker `refusedModel`, the continuation uses the fallback worker model (ADR 0282). With no usable fallback, it fails with the reason that names the refused model. An `abandon` answer ends the loop `failed` with reason `aborted`, and keeps its work tree, branch, and pull request.
+A merged pull request or a spent step budget can still end an answered loop without that turn. After a worker `refusedModel`, the continuation can use the fallback worker model (ADR 0282). With no usable fallback, the loop can fail with the reason that names the refused model. An `abandon` answer ends the loop `failed` with reason `aborted`, and keeps its work tree, branch, and pull request.
 
 Cleanup removes a work tree only for a `succeeded` loop, and only after every check passes. The path is the recorded path under the batch root and not the main work tree, and `git worktree list` names it. The recorded branch is checked out, the device and inode still match, and the tree is clean. Every local commit is pushed, merged, or on the base branch. When the base branch read fails, an open pull request whose full head commit equals the local head also proves the push. A readable base keeps the earlier reasons, so an open pull request is no proof there. The pull request proof reads the declared pull request, or the undeclared one when no declaration exists. When the base branch read fails, cleanup still reads a pull request if `gh` is available. With no proof it keeps the tree and names the failed remote read, never the work as unpushed. A URL in the Git error becomes `<remote>` before redaction. No other live process holds the claim, and no live run lock names the tree.
 
@@ -587,7 +628,7 @@ The batch runs no later removal of a leftover directory. The owner removes it by
 
 When a batch moves into `completed` or `failed`, it removes the root only when the root is empty and the recorded path is the derived default. A remaining entry, such as a kept loop work tree, keeps the root, and a root passed with `--work-tree-root` otherwise stays. The recorded path and the derived default are compared as text without resolving a link, so a link at the default path is never removed or followed, and only a resume that moves a non-terminal batch into an end state runs the removal.
 
-The batch never removes the main work tree or any path outside its own root. General system temporary directory cleanup stays out of scope. A hard-killed session leaves a checkpoint for a later `batch resume`. A transcript that never recorded a step count cannot prove the remainder, so that loop stops as `needs-owner`.
+The batch never removes the main work tree or any path outside its own root. General system temporary directory cleanup stays out of scope. A hard-killed session leaves a checkpoint that the next session resumes. A transcript that never recorded a step count cannot prove the remainder, so that loop stops as `needs-owner`.
 
 ## Reviewer audits
 

@@ -77,7 +77,7 @@ An earlier run, [52016653041](https://github.com/andromarces/agent-loops/actions
 
 ## Consequences
 
-- Within the known limits below, `batch resume` continues a batch after a Ctrl+Break or a console close. No process stayed in the measured cases.
+- Within the known limits below, `batch resume` can continue a batch after a Ctrl+Break or a console close. No process stayed in the measured cases.
 - A first Ctrl+Break gives each loop the graceful cancel of a first Ctrl+C.
 - A close requests the cancel of each registered child and does not wait for it. A child can be killed before it finishes the cancel.
 - known-limit: a close does not wait for the turn end step of ADR 0352, so that step can be missing or incomplete. A Git Bash command that `taskkill` misses can then stay, as after a second Ctrl+C. The fake agents used no Git Bash.
@@ -90,7 +90,7 @@ An earlier run, [52016653041](https://github.com/andromarces/agent-loops/actions
 - known-limit: the close makes one `taskkill` attempt per registered headless child, each bounded at 5 s. An attempt that fails or times out can leave its tree. On a loaded host, Windows can end the runtime before the last attempt, and the processes of a missed child can then stay.
 - known-limit: the run signal requests an asynchronous kill of a setup command or a `gh` call. A close can end the runtime before that kill completes.
 - known-limit: a `TerminateProcess` or a crash of the runtime can still leave agent processes (decision 4 of ADR 0028). `batch resume` can then fail such a loop, as the `before` rows show.
-- [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) narrows two of these limits. A proven interrupted worker turn resumes, because the transcript is written before the worker CLI starts. When a live process holds the Claude session of that turn, the resume stops the loop as `needs-owner` and spends no attempt. The probe rows were measured without ADR 0370.
+- [ADR 0370](0370-resume-a-killed-loop-with-a-proven-interrupted-worker-turn.md) narrows two of these limits. A proven interrupted worker turn can resume, because the transcript is written before the worker CLI starts. When a live process holds the Claude session of that turn, the resume stops the loop as `needs-owner` and spends no attempt. The probe rows were measured without ADR 0370.
 
 Not measured: a close of a `conhost.exe` or Windows Terminal window, and a second Ctrl+Break on a real console. Also not measured: a real agent CLI, a loaded host, and an event during a child spawn, a setup command, or a batch wait. No run sent an event during an audit consolidation or an issue creation. The Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)) holds these cases.
 

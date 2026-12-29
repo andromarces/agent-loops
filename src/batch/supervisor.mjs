@@ -673,8 +673,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return workerFallbackFor(configuredWorkerModelFromData(data));
   };
   // A no-route worker turn can mean a retired model, but it proves none, so it records no refused
-  // model. Only the loop that saw it selects the fallback, and a fresh item keeps the primary
-  // model.
+  // model. Only the loop that saw it continues with the fallback, and a fresh item keeps the
+  // primary model.
   const workerNoRouteFallback = (data, exitCode) =>
     workerAbortedFallback(data, exitCode, workerNoRouteFromData);
   // The one order after a worker model refusal (ADR 0282). The caller records the refused model
@@ -2738,7 +2738,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * Continues one loop from its transcript. It reads the transcript once, or takes the `checked`
    * read of the launch. The main work tree stop gate can end the route. A child starts only when no
    * check in this function or in `launchIssue` ends or pauses the loop first. That child gets
-   * --continue-from and the recorded pull request.
+   * --continue-from. `childArguments` adds no PR flag in `review-only`, and selects the PR flags of
+   * a work mode.
    */
   const continueLoop = async (
     issue,
@@ -2926,8 +2927,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const ready = gated || (accounted ? await workTreeReadyForOwnerDecision(loop) : false);
       // The owner answered the main work tree change decision and both conditions hold, so the
       // shared abort stop below does not end the loop. It takes the same transcript and
-      // continuation path as the fallback relaunch. Every other aborted loop passes through the
-      // shared stop.
+      // continuation path as the fallback relaunch.
       const resumedMainWorkTree = ready && answersThisStop;
       const rateLimitContinues = rateLimitAccounted && (changed === null || resumedMainWorkTree);
       const storedRateLimitAnswered =
@@ -3038,8 +3038,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       const selectedFallback = selectedReviewerFallback || attemptWorkerFallback !== null;
       if (abort && !selectedFallback && !resumedMainWorkTree && !rateLimitContinues) {
-        // A replaced task skips the former abort stop and failure. A reported main
-        // work tree change still runs its stop first (ADR 0246, ADR 0381).
+        // A replaced task bypasses this abort failure only when no main work tree change was
+        // reported. A reported change runs its stop first. With no stop recorded, `finishFailure`
+        // runs (ADR 0246, ADR 0381).
         if (!replacedAbort || changed !== null) {
           const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
             stepsUsed,

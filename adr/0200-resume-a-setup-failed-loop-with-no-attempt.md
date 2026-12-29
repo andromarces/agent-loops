@@ -175,7 +175,7 @@ the same kept work tree is enough.
   can write a skip and a completed batch.
 - A stale claim left by the failed process is acquired again, so only one owner can run setup.
 - A cancel during re-setup leaves the loop retry-eligible and releases its claim, so the next
-  resume reruns setup.
+  resume can rerun setup.
 - A repeated setup failure leaves the same `failed` report as before, with no child and no claim
   held by the batch.
 - A pull request item can retry on its kept checkout, while another work tree that holds the same

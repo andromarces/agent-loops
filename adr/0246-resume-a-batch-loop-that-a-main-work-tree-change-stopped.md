@@ -118,8 +118,8 @@ already owns a stop that needs its owner, with the decision protocol of
 
 ## Consequences
 
-- A loop that only stopped for a main work tree change continues in the same batch after the owner
-  checks the change, with no hand removal of its work tree and no new batch.
+- A loop that only stopped for a main work tree change can continue in the same batch. The owner
+  checks the change first. That loop needs no hand removal of its work tree and no new batch.
 - A loop whose work tree is dirty, whose branch is not pushed, or whose reads fail keeps the
   `aborted` failure and needs its owner as before.
 - The decision names the changed paths only, so file content never reaches an owner decision.
@@ -135,7 +135,7 @@ already owns a stop that needs its owner, with the decision protocol of
    message, a capacity error, or a translated sentence can repeat it.
 2. **Offer the decision for every aborted loop.** Not taken. A dirty work tree or an unpushed branch
    is the loop's own state, so a resume could discard work or report a state the remote never had.
-3. **Add a second continuation for this case.** Not taken. The fallback relaunch already continues a
+3. **Add a second continuation for this case.** Not taken. The fallback relaunch can already continue a
    stopped attempt on the same work tree, branch, and transcript.
 4. **Keep the failed loop and document a new batch.** Not taken. The issue asks for one batch, and
    the loop still holds everything a resume needs.

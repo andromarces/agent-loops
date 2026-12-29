@@ -98,8 +98,8 @@ can therefore continue the same head on another reviewer without a fresh role ru
   resolves it.
 - The loop checkpoint gains the optional `fallbackUsed` and `fallbackReviewer` fields. A
   checkpoint without them stays valid. The fields are written only after the fallback child starts.
-- A continued run may change the reviewer CLI or model after the refusal, with its effort, so the
-  batch relaunch reaches the real continuation validation instead of failing on a changed reviewer.
+- A continued run may change the reviewer CLI or model after the refusal, with its effort.
+  Continuation validation therefore accepts that change on a batch relaunch.
   An effort-only change remains refused.
 - A stored Codex containment cannot move silently to a non-Codex fallback. The start refuses the
   pair, and a `none` mode is not passed. On a continuation, that exit-2 refusal applies only to the
