@@ -29,6 +29,7 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
+import { trialMergeGroupsOf } from "../../src/batch/trial-merge.mjs";
 import { forceCancelSignal } from "../../src/lib/sigint.mjs";
 import { taskIdentityDigest, WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
 import {
@@ -5200,6 +5201,8 @@ test("a malformed reference repository is not closing evidence", async () => {
 });
 
 // Usefulness: an opted-in batch stores the per-group trial result and batch status shows it.
+// Issue #2812: the completed manifest keeps `notPassed`. The print-form tests start from a
+// stored manifest, so they skip that write.
 test("a batch with trial merge on stores the group result in the summary and status", async () => {
   const prepared = await waitPrepared([1, 2], { trialMerge: true, testCmd: "pnpm test" });
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -5220,11 +5223,32 @@ test("a batch with trial merge on stores the group result in the summary and sta
           { pr: 11, head: "head-11", conflicts: [] },
           { pr: 12, head: "head-12", conflicts: [] },
         ],
-        tests: "passed",
+        tests: "failed",
+        notPassed: {
+          command: "test",
+          status: "fail",
+          exitCode: 3,
+          tail: "one check failed\n",
+        },
       },
     },
   ];
   const calls = [];
+  // The real trial merge step runs. These two runners answer in process.
+  let fetched;
+  const gitRunner = async (_file, args) => {
+    if (args[0] === "fetch") fetched = args.at(-1).split("/")[2];
+    const listed = args[0] === "worktree" && args[1] === "list";
+    return {
+      exitCode: 0,
+      stdout: listed ? `worktree ${prepared.repo}\n` : `head-${fetched}`,
+      stderr: "",
+    };
+  };
+  const runTestCmd = async ({ onStart }) => {
+    onStart();
+    return { status: "fail", exitCode: 3, tail: "one check failed\n" };
+  };
   try {
     const { summary } = await runBatch({
       prepared,
@@ -5235,11 +5259,21 @@ test("a batch with trial merge on stores the group result in the summary and sta
         notifier: noNotify,
         spawn,
         installSignal: false,
+        gitRunner,
+        runTestCmd,
         trialMergeGroupsOf: async (options) => {
           calls.push(options);
-          return trial;
+          return trialMergeGroupsOf(options);
         },
       },
+    });
+    const stored = JSON.parse(await readFile(batchPaths(runsRoot).manifest(prepared.id), "utf8"));
+    expect(stored.status).toBe("completed");
+    expect(stored.trialMergeGroups[0].trialMerge.notPassed).toStrictEqual({
+      command: "test",
+      status: "fail",
+      exitCode: 3,
+      tail: "one check failed\n",
     });
     expect(summary.trialMergeGroups).toEqual(trial);
     expect(calls).toHaveLength(1);
