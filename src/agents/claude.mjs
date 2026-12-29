@@ -581,16 +581,19 @@ function reportedModels(resultEvent) {
 
 /**
  * True for a `system` `init` event. Its model is taken as the main-loop model. A helper or
- * subagent model beside it in `modelUsage` does not replace it (known limit: issue #2784). An
- * `init` event without a model reports `undefined`, which is malformed evidence and is unresolved.
+ * subagent model beside it in `modelUsage` does not replace it. An `init` event without a model
+ * reports `undefined`, which is malformed evidence and is unresolved.
  */
 const isInitEvent = (event) =>
   isJsonObject(event) && event.type === "system" && event.subtype === "init";
 
+/** A model id without the context-window suffix, which names the same model. */
+const baseModelId = (model) => model.replace(/\[1m\]$/, "");
+
 /**
  * The model values and source that one Claude output names. The `init` model is taken as the
  * main-loop model, and a helper or subagent model beside it in a multi-key `modelUsage` does not
- * change that. A multi-key `modelUsage` can also omit the `init` model, which the record then keeps (issue #2784).
+ * change that. Several `modelUsage` models that omit the `init` model are unresolved (ADR 0419).
  * When `modelUsage` names exactly one valid model that differs from the single `init` model, that
  * model answered, so it is recorded. An output with no `init` event reads `modelUsage`. The source
  * names the evidence for a resolved model.
@@ -611,6 +614,10 @@ function turnModels(inits, results) {
   ) {
     return { models: usage, source: "modelUsage" };
   }
+  const named = new Set(usage.filter(isModelId).map(baseModelId));
+  if (named.size > 1 && !initModels.some((id) => named.has(baseModelId(String(id))))) {
+    return { models: [], source: undefined };
+  }
   return { models: initModels, source: "init" };
 }
 
@@ -618,8 +625,9 @@ function turnModels(inits, results) {
  * Records the resolved model of a turn that ran, from one consistent source. The model is the one
  * `init` event names, or the one key of `modelUsage` when no `init` event exists (limit: ADR 0026).
  * A single `init` model that differs from the one `modelUsage` model records the `modelUsage` model.
- * The record also names the source of a resolved model. The output must name exactly one valid
- * session, and every result and `init` event must name it. Otherwise the turn records unresolved.
+ * Several `modelUsage` models that omit the `init` model record unresolved (ADR 0419).
+ * The record also names the source of a resolved model. It records unresolved unless the output
+ * names exactly one valid session, and every result and `init` event names it.
  * @param {object} state role state; mutated
  * @param {unknown} parsed the parsed output: one result object, an array of events, or nothing
  * @param {string | null} requestedSessionId the session id the turn asked the CLI to resume

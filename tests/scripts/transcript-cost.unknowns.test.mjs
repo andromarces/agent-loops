@@ -72,6 +72,26 @@ describe("model, effort, and CLI names", () => {
   });
 });
 
+describe("unresolved role model", () => {
+  // Requirement "name no model for a role with no model flag and an unresolved model": the route
+  // stays unknown, and each usage model keeps its own tokens.
+  // Writer: the Claude adapter, `src/agents/claude.mjs` (ADR 0419).
+  test("names no role model when the record is unresolved", () => {
+    const roles = structuredClone(ROLES);
+    delete roles.worker.model;
+    roles.worker.resolvedModel = null;
+    const usage = claude({ input: 3 });
+    usage.models["claude-opus-5-6"] = counters({ input: 2 });
+    const data = headless([invocation("worker", 1, 1, usage)], { roles });
+    const built = report([source(data, meta(1))]);
+    expect(built.loops[0].route).toEqual(["claude:unknown"]);
+    expect(Object.keys(built.consumption.loops.byModel).sort()).toEqual([
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
+    ]);
+  });
+});
+
 describe("Claude running totals", () => {
   // Requirement "use growth only when it covers the main loop". Totals that grew less than the turn
   // used are another session. So only the turn counts, as a lower bound.
