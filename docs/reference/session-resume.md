@@ -231,7 +231,7 @@ So a lost or unreadable record is safe, and no fact has to survive a null report
 
 The present rule applies when the runtime has no list. It tells the reviewer to read each assessed file from disk again, and to run the covering tests again ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The runtime has no list in these cases:
 
-- The record is absent, unreadable, or malformed, holds an answer, or belongs to another session, CLI, or work tree.
+- The record is absent, unreadable, or malformed, holds an answer, or belongs to another user, session, CLI, or work tree.
 - The mark does not match the record, because a later turn replaced it or another version advanced the session.
 - An earlier reviewer turn failed, timed out, was canceled, returned no report, or ended on a state that is not exact.
 - An earlier reviewer turn detected a compaction in its session, or ran in a conversation that the CLI replaced.

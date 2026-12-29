@@ -30,7 +30,7 @@ The refusal of a worker CLI whose denial the runtime cannot prove lived in `src/
 
 ## Consequences
 
-- An operator can run a read-only worker without a process launch on a headless run and on a batch item, not only on an interactive dispatch.
+- An operator can run a read-only worker with the process-launch tools denied on a headless run and on a batch item. This is not limited to an interactive dispatch. [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md) lists the OpenCode routes left open ([#2790](https://github.com/andromarces/agent-loops/issues/2790), [#2789](https://github.com/andromarces/agent-loops/issues/2789)).
 - A batch of mixed items applies the policy only to the items that run a worker turn, so a review-only item of the same batch keeps its accepted launch.
 - A batch state written before this change holds no field, reads as off, and keeps that value on resume until a new batch start names the flag.
 - The refusal follows `noShellAgents`, so the OpenCode denial of [ADR 0245](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) is accepted by the headless command and `batch start` with no parser change.

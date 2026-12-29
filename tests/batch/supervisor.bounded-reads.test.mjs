@@ -1433,21 +1433,23 @@ describe("push permission of a batch", () => {
     expect(resumed.child.calls).toHaveLength(0);
   });
 
-  // Usefulness: an interrupt before the check makes no permission read and stores the batch as
-  // `interrupted`. Not redundant: the signal aborts before the resume starts.
-  test("a resume interrupted before the check stores the batch as interrupted", async () => {
+  // Usefulness: an interrupt before the check makes no permission read and writes nothing. Not
+  // redundant: the signal aborts before the resume starts.
+  test("a resume interrupted before the check changes no stored file", async () => {
     const run = await interrupted("work-first");
     await updateManifest(run.runsRoot, run.prepared.id, (value) => ({
       ...value,
       status: "running",
     }));
+    const before = await storedState(run.runsRoot);
     const controller = new AbortController();
     controller.abort();
     const gh = readOnly();
     const resumed = await command({ ...run, gh, deps: { signal: controller.signal } });
     expect(resumed.result?.exitCode).toBe(130);
+    expect(resumed.result?.summary.status).toBe("interrupted");
     expect(gh.reads).toEqual([]);
-    expect((await readManifest(run.runsRoot, run.prepared.id)).status).toBe("interrupted");
+    expect(await storedState(run.runsRoot)).toEqual(before);
   });
 
   // Usefulness: a start interrupted before the check reaches the reservation and exits 130. Not

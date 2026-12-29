@@ -213,8 +213,9 @@ const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent
 // `subagent`, `opencode_session_create`, `opencode_session_prompt`, `automation_create`,
 // `automation_update`, and `automation_resume` (ADR 0245, ADR 0259).
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
-// Delegated turns and automations can run outside this entry, so those denies keep the shell out of
-// reach (ADR 0250, ADR 0259).
+// Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
+// 0250, ADR 0259). `opencode.worktree_create` and `fetch` on `opencode:///api/` stay open (issues
+// #2789 and #2790).
 // ADR 0245 records the later rule assembly, and a managed allow for the same agent can restore a
 // denied action.
 //
@@ -226,8 +227,8 @@ const READONLY_NO_SHELL_CONFIG =
 const NO_SHELL_CONFIG =
   '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 
-// A worker turn of a `--worker-no-browser` run denies the browser set in the same runtime agent
-// entry as the shell deny (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
+// A `--worker-no-browser` worker turn denies the browser set in the runtime entry of the shell deny,
+// but not `fetch` on `opencode:///api/` (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
 // web, and `browser` governs the built-in browser namespace tools. The delegation actions are
 // denied too: a subagent runs with its own permissions (ADR 0245), and a session created or
 // prompted through the opencode session tools runs another agent with its own permissions; the

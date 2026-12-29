@@ -228,7 +228,7 @@ names one of three source outcomes: `settled nothing`, `could not be read`, or
 of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
 that case.
 
-Do not run the required wait again. Run the `--all` wait below, as after
+Do not run the required wait again. Run the `--all` wait above, as after
 `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
 head itself. A headless turn runs that `--all` wait only when its prompt gives that
 command, and repeats it on `timedOut: true` under the rule below.

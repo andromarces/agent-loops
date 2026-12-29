@@ -29,6 +29,8 @@ other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and
 
 Partially superseded by [ADR 0401: Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md). The replaced parts are its `batch resume` steps, only for a resume that the push permission check ends. Two parts of decision 9 are also replaced. One is the `interrupted` mark for a cancel during that check. The other is the sentence that the next resume checks process ownership before anything else. Every other decision stays in force.
 
+Partially superseded by [ADR 0417: Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md). The replaced part is decision 9's batch `interrupted` mark, only for a resume that does not own the batch. Every other part stays in force.
+
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
 ## Superseded by
@@ -87,6 +89,8 @@ merges, approves, comments on, labels, force-pushes, resets, or deletes a branch
 [adr/0381-run-a-replaced-task-after-a-former-task-abort.md](0381-run-a-replaced-task-after-a-former-task-abort.md) partially supersedes this ADR. The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. The new task continues instead. Every other part stays in force.
 
 [adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md) partially supersedes this ADR. [Status](#status) names the replaced parts. Every other part stays in force.
+
+[adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) partially supersedes this ADR. [Status](#status) names the replaced part. Every other part stays in force.
 
 ## Supersedes
 

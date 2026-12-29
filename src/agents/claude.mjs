@@ -411,8 +411,8 @@ export async function runClaude(state, prompt, options = {}) {
     args.push("--effort", state.effort);
   }
 
-  // `--verbose` makes the `json` output an array of events, so it carries the `init` event that
-  // names the main-loop model.
+  // `--verbose` makes the `json` output an array of events, so it carries the `init` event and
+  // its model.
   args.push("--output-format", "json", "--verbose");
 
   if (preassignedId) {
@@ -567,10 +567,11 @@ function setContextTokens(state, parsed) {
 }
 
 /**
- * Lists the model ids one result event names, the keys of `modelUsage`. More than one key means a
- * subagent or helper model ran too, so the role model is unknown (the gap: such a turn is
- * unresolved). A `modelUsage` that is missing, empty, or not an object, or an entry that is not an
- * object, is reported as `null`, which is malformed evidence and is unresolved.
+ * Lists the model ids one result event names, the keys of `modelUsage`. Several distinct keys alone
+ * name no role model. With no `init` event, such a turn is unresolved, and a valid `init` event can
+ * still supply the recorded model. A `modelUsage` that is missing, empty, or not an object is
+ * reported as `null`. So is an entry that is not an object. A `null` is malformed evidence, and with
+ * no `init` event it leaves the turn unresolved.
  */
 function reportedModels(resultEvent) {
   const usage = resultEvent?.modelUsage;
@@ -579,16 +580,17 @@ function reportedModels(resultEvent) {
 }
 
 /**
- * True for a `system` `init` event. It names the main-loop model, and a helper or subagent model
- * beside it in `modelUsage` does not replace it. An `init` event without a model reports
- * `undefined`, which is malformed evidence and is unresolved.
+ * True for a `system` `init` event. Its model is taken as the main-loop model. A helper or
+ * subagent model beside it in `modelUsage` does not replace it (known limit: issue #2784). An
+ * `init` event without a model reports `undefined`, which is malformed evidence and is unresolved.
  */
 const isInitEvent = (event) =>
   isJsonObject(event) && event.type === "system" && event.subtype === "init";
 
 /**
- * The model values and source that one Claude output names. An `init` event names the main-loop
- * model, and a helper or subagent model beside it in a multi-key `modelUsage` does not change that.
+ * The model values and source that one Claude output names. The `init` model is taken as the
+ * main-loop model, and a helper or subagent model beside it in a multi-key `modelUsage` does not
+ * change that. A multi-key `modelUsage` can also omit the `init` model, which the record then keeps (issue #2784).
  * When `modelUsage` names exactly one valid model that differs from the single `init` model, that
  * model answered, so it is recorded. An output with no `init` event reads `modelUsage`. The source
  * names the evidence for a resolved model.
@@ -614,8 +616,8 @@ function turnModels(inits, results) {
 
 /**
  * Records the resolved model of a turn that ran, from one consistent source. The model is the one
- * `init` event names, or the one key of `modelUsage` when no `init` event exists. A single `init`
- * model that differs from the one `modelUsage` model records the `modelUsage` model.
+ * `init` event names, or the one key of `modelUsage` when no `init` event exists (limit: ADR 0026).
+ * A single `init` model that differs from the one `modelUsage` model records the `modelUsage` model.
  * The record also names the source of a resolved model. The output must name exactly one valid
  * session, and every result and `init` event must name it. Otherwise the turn records unresolved.
  * @param {object} state role state; mutated

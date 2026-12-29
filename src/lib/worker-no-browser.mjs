@@ -5,8 +5,8 @@ import { normalizeAgent } from "./agent-kinds.mjs";
 
 /**
  * The refusal of `--worker-no-browser` for a worker CLI that cannot enforce it, or null. Only a
- * CLI whose adapter denies the browser tools after a live probe is accepted (ADR 0244, ADR 0249),
- * and a run without a worker has no turn for the flag to restrict.
+ * CLI whose adapter denies the browser tools after a live probe is accepted (ADR 0244, ADR 0249, limit:
+ * ADR 0404). A run without a worker has no turn for the flag to restrict.
  * @param {string | null} worker the `--worker` value of the call
  * @returns {string | null}
  */

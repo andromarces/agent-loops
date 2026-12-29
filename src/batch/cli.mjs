@@ -178,13 +178,15 @@ CLI change in cliChanges.
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
 opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
-batch resume keeps the stored value; a resume takes no settings flag.
+batch resume keeps the stored value; a resume takes no settings flag. The OpenCode entry does not
+deny worktree_create or fetch on opencode:///api/ (issues #2789 and #2790).
 
 --worker-no-browser denies the browser access of every worker turn of each item that runs a worker,
 through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
 opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
-batch resume keeps the stored value; a resume takes no settings flag.
+batch resume keeps the stored value; a resume takes no settings flag. The OpenCode entry does not
+deny fetch on opencode:///api/ (issue #2789).
 
 --isolate-roles <list> denies MCP servers, skills, and slash commands on each named Claude role turn.
 A named orchestrator or reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also
@@ -209,6 +211,7 @@ flags means --trial-merge-all. The step runs --setup-cmd and --test-cmd when eve
 clean, and pushes nothing. It is off by default, and batch status shows the stored result. With
 no --test-cmd, no setup runs and tests are skipped. When no trial merge result is recorded, the
 summary holds trialMergeNotRun with the reason, and batch status shows it for a stored batch.
+An interrupted resume can omit it.
 
 \`batch status\` prints one-line JSON without task text by default. It omits \`items\`, \`task\`,
 \`taskText\`, \`taskOverride\`, \`text\`, and \`settings.taskTemplate\`, and keeps \`taskSource\`.

@@ -158,9 +158,11 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * bounds one run in seconds (ADR 0017).
  * `workerNoShell`: deny the built-in process-launch tools of every worker turn through the worker
  * CLI's own flag or config (ADR 0243, ADR 0247). Only a worker turn receives the option, so a
- * reviewer turn keeps its own guard. The CLI must enforce the denial, which the parser checks.
+ * reviewer turn keeps its own guard. The CLI must enforce the denial, which the parser checks,
+ * but OpenCode leaves routes open (issues #2789 and #2790).
  * `workerNoBrowser`: deny the built-in browser tools of every worker turn through the worker CLI's
- * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option.
+ * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option, and the
+ * OpenCode entry does not deny `fetch` on `opencode:///api/` (issue #2789).
  * `isolateRoles`: the normalized roles that receive the isolation flags of ADR 0392 on each turn.
  * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.
@@ -223,10 +225,10 @@ async function runLoopBody(options, excerptState, delivery) {
     testCmdTimeout = null,
     reviewerSandbox = "none",
     // The worker shell policy of the run (ADR 0243, ADR 0247). Every worker turn then denies its
-    // shell tool through the adapter, and no reviewer turn receives the option.
+    // shell tool through the adapter (OpenCode limit: ADR 0404), and no reviewer turn receives the option.
     workerNoShell = false,
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
-    // browser tools through the adapter, and no reviewer turn receives the option.
+    // browser tools through the adapter (OpenCode limit: ADR 0404), and no reviewer turn receives the option.
     workerNoBrowser = false,
     // The normalized roles that receive the isolation flags of ADR 0392 on each turn.
     isolateRoles = [],

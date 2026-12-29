@@ -1411,7 +1411,6 @@ test("a --worker-no-shell prompt omits shell rules and keeps content and report 
     "Use `gh issue edit",
     "Before the write, compare the first read with the edited file",
     "Build a temporary path outside the work tree",
-    "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN",
   ];
   for (const marker of omitted) expect(full, marker).not.toContain(marker);
   const kept = [

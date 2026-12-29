@@ -102,6 +102,8 @@ The lifecycle read and the delete both run inside the lock, so a concurrent comm
 the lock keeps the directory. A lock left by a dead owner is stale and is taken over as the
 state lock already defines.
 
+Note, 2026-12-29 (issue #707): the recorded child rule above is incomplete. A child record with a valid `linux-proc` or `linux-pidns` stamp of another PID namespace keeps the directory, also after that child ends. An older record, or one with no stamp, can allow the removal when its PID is absent in the namespace of the caller. [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) decisions 1 and 2 give these stamps and this rule. In decision 5, a later call also skips a leftover tombstone while its claim reads as held. A killed owner's claim with a valid `linux-proc` or `linux-pidns` stamp of another namespace reads as held, so that call can exit 0.
+
 ### 4. Move the directory aside inside the lock
 
 A delete in place under the lock deletes the lock file with the directory. A fresh init can
@@ -211,6 +213,8 @@ and the role reference name the command, its envelope, its keep rule, and the re
     with no recorded session still removes.
 12. The sweep ignores a same-key name outside the exact tombstone format, and two overlapping
     retries report one tombstone once.
+
+Note, 2026-12-29 (issue #2783): acceptance check 4 is incomplete. A `--cwd` with no state directory still sweeps the leftovers of its key, as decision 5 states. A successful sweep that deleted a tombstone exits 0 with `removed: true`. A failed sweep exits 1.
 
 ## Consequences
 

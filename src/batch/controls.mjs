@@ -400,6 +400,7 @@ export async function applyTaskControl({
   patch = {},
   stopKept = null,
   readTranscriptFile = readTranscript,
+  writeManifest = (updater) => updateManifest(runsRoot, manifest.id, updater),
 }) {
   const batchId = manifest.id;
   // A new task never inherits the kept-edits exception of a refused turn, and an absent flag
@@ -450,7 +451,7 @@ export async function applyTaskControl({
     const sameTask = entry.taskText === request.task;
     const sameSource = JSON.stringify(entry.taskSource) === JSON.stringify(request.source);
     if (!sameTask || !sameSource) {
-      await updateManifest(runsRoot, batchId, (value) => {
+      await writeManifest((value) => {
         const items = Array.isArray(value.items) ? value.items : null;
         if (items === null) return undefined;
         let itemChanged = false;

@@ -31,12 +31,22 @@ A state directory can hold archived `state.<timestamp>.json` files of earlier ru
 
 The claim rule of ADR 0209 decision 5 stays in force. Decision 2 applies the same claim to the first removal.
 
+## Probe of two overlapping calls (Windows, 2026-12-29)
+
+[Run 52439554285](https://github.com/andromarces/agent-loops/actions/runs/52439554285) probed commit `04ae4aea` with a fake `claude` CLI on `windows-latest`. The runner had image `win25-vs2026` `20261213.340.1`, Windows Server 2025 build `10.0.26100`, and Node `v24.24.0`. One state directory held one current and three archived states, and an `--import` preload recorded each call. In one case, the preload held the first delete part way, and a second call started and ended inside that hold. In 16 trials without a hold, each second call started during a first delete of about three seconds. In 15 of these trials, the second call also listed the moved directory before that delete ended.
+
+All 34 calls of the two cases exited 0, and each first call reported `removed: true`. Only two control entries that name another state file stayed, and no moved directory, claim file, or lock file stayed. Each second call reported `removed: false` with the reason `no state directory for --cwd: nothing to remove`. In the held case, the state directory for `--cwd` was absent under its original name, but the moved directory still held 106 files. The reason does not name that directory. That exit 0 matches the consequence below about a held claim.
+
 ## Consequences
 
 - An entry of a parent session that only an unreadable file names stays. The parent guard does not deny that session for another parent's run.
 - A call that runs while another call holds the claim skips that tombstone and can exit 0.
 - An earlier version takes no claim before the rename. A retry of this version can still overlap such a removal.
 - An earlier version cannot read the list marker, so it keeps that tombstone.
+
+## Probe across PID namespaces (Linux, 2026-12-29)
+
+[Run 52431910609](https://github.com/andromarces/agent-loops/actions/runs/52431910609) probed commit `04ae4aea` with a fake `claude` CLI on `ubuntu-latest`, Ubuntu 26.04.1 LTS, kernel `7.0.0-1024-azure`, Node `v24.24.0`. With `unshare` namespaces on one runs root, an `--import` preload held each first removal in the namespace of its turns. A second call from another namespace exited 1 before the rename and 0 after it, changed nothing, and each first removal finished. After SIGKILL of a first removal, another namespace left its `linux-proc` or `linux-pidns` claim and exited 0, and the owner namespace finished it. After the namespace of a `linux-proc` owner ended, its claim stayed, and removal finished after the probe deleted it. As [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) gives for the `linux-proc` stamp of the child record, a removal outside that namespace exited 1, and one inside succeeded.
 
 ## Links
 

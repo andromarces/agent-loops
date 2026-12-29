@@ -24,7 +24,7 @@ export { normalizeAgent };
  * - `failedTurnSavedPrompt`: a failed full turn saved the prompt in the kept session.
  * - `sessionUnconfirmed`: the session id is not yet confirmed by CLI output.
  * - `shellDenied`: the turn reported a refused shell call or the denial text.
- * - `resolvedModel`: the model the CLI reported (see `reportsResolvedModel` in `src/lib/agent-kinds.mjs`).
+ * - `resolvedModel`: the model the CLI reported (see `reportsResolvedModel` in `src/lib/agent-kinds.mjs`, limits: ADR 0026).
  * - `resolvedModelSource`: the evidence that named a resolved model, `init` or `modelUsage`.
  * - `assistantMessages`: the separate assistant messages of the turn, set only when the caller
  *   passes `separateMessages: true` (the audit selection in `src/batch/audit.mjs` reads it).
@@ -65,14 +65,16 @@ export const supportedAgents = new Set([...Object.keys(defaultAgents), ...AGENT_
 /**
  * The worker CLIs whose adapter denies the built-in process-launch tools of a worker turn on a
  * `--worker-no-shell` run, through a flag or config that a live probe showed to be enforced
- * (ADR 0243, ADR 0245). Init refuses the flag for any other worker CLI.
+ * (ADR 0243, ADR 0245). By a code reading, OpenCode worker turns leave two routes open (issues
+ * #2789 and #2790). Init refuses the flag for any other worker CLI.
  */
 export const noShellAgents = new Set(["claude", "copilot", "opencode"]);
 
 /**
  * The worker CLIs whose adapter denies the built-in browser tools of a worker turn on a
  * `--worker-no-browser` run, through a flag or config that a live probe showed to be enforced
- * (ADR 0244, ADR 0250). Init refuses the flag for any other worker CLI.
+ * (ADR 0244, ADR 0250). By a code reading, the OpenCode entry does not deny `fetch` on
+ * `opencode:///api/` (issue #2789). Init refuses the flag for any other worker CLI.
  */
 export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
 

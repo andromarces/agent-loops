@@ -4,8 +4,10 @@
 
 partially-superseded
 
-The superseded part is decision 6's rule that the reason is `no overlap group` for
+The superseded parts are two rules of decision 6. One is the reason `no overlap group` for
 `--trial-merge` ([ADR 0248](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md)).
+The other is `trialMergeNotRun` in the summary of some interrupted resumes
+([ADR 0417](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md)).
 Every other decision stays in force.
 
 ## Relation to ADR 0191
@@ -23,6 +25,11 @@ partially supersedes this ADR. The replaced part is decision 6's rule that the r
 When overlap groups exist and none holds two succeeded heads, the reason is `no overlap group
 holds two succeeded loop pull requests`, and `trialMergeSkippedGroups` names each left-out group.
 The all-pull-request mode and every other decision stay in force.
+
+[adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md)
+partially supersedes this ADR. The replaced part is the `trialMergeNotRun` of decision 6 in the
+batch summary. It is replaced only for an interrupted resume that does not own the batch and lands
+no status write.
 
 ## Date
 
