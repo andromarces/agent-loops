@@ -663,4 +663,31 @@ describe("an interrupt of a batch resume", () => {
     expectInterrupted(outcome);
     expect(await readFile(batch.paths.manifest(batch.id), "utf8")).toBe(before);
   });
+
+  // Usefulness: a failed release in the residual lock check keeps its cause in the log. Not
+  // redundant: that check returns the failure as a reason, which an interrupt drops.
+  test("an interrupt keeps the cause of a failed residual lock release", async () => {
+    const batch = await storedBatch("no pending loop", "running");
+    await updateLoop(batch.runsRoot, batch.id, 1, (loop) => ({
+      ...loop,
+      status: "succeeded",
+      cleanup: {},
+    }));
+    await writeFile(
+      join(batch.paths.batchDir(batch.id), "loops", "issue-1.resume.lock"),
+      JSON.stringify({ pid: await deadPid(), nonce: "stale", startTime: null }),
+    );
+    const controller = new AbortController();
+    const lines = [];
+    const outcome = await command(batch, {
+      signal: controller.signal,
+      lines,
+      releaseOwnedLock: async () => {
+        controller.abort();
+        throw Object.assign(new Error("EIO: stuck lock"), { code: "EIO" });
+      },
+    });
+    expectInterrupted(outcome);
+    expect(lines.join("\n")).toContain("EIO: stuck lock");
+  });
 });

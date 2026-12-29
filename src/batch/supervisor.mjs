@@ -925,6 +925,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       else {
         status = "paused";
         pausedReason ??= residual;
+        // An interrupt drops the reason, so the log keeps the cause of a failed release.
+        if (interrupted) logWarn(`batch ${id}: the residual check failed: ${residual}`);
       }
     }
     // An interrupt can arrive during any await of the status selection, including the residual
