@@ -88,7 +88,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0107 — [Report a restored main work tree edit that preserves the modification time](0107-report-a-restored-main-work-tree-edit-that-preserves-the-modification-time.md) — partially-superseded by 0116
 - 0108 — [Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md) — partially-superseded by 0175, 0225, 0389
 - 0109 — [Coordinate reviewer audits and consolidated issue creation](0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md) — partially-superseded by 0118, 0119, 0120, 0261
-- 0110 — [Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md) — partially-superseded by 0117, 0127, 0161, 0178, 0246, 0288, 0370
+- 0110 — [Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md) — partially-superseded by 0117, 0127, 0161, 0178, 0246, 0288, 0370, 0410
 - 0114 — [Report an exit 4 batch loop as needs-owner](0114-report-an-exit-4-loop-as-needs-owner.md) — partially-superseded by 0131
 - 0115 — [Report each loop's final report in the batch summary](0115-batch-loop-final-report.md) — partially-superseded by 0125, 0126, 0201, 0251
 - 0116 — [Start the main work tree watch window from the system clock](0116-start-the-main-work-tree-window-from-the-system-clock.md) — partially-superseded by 0130
@@ -299,3 +299,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0401 — [Refuse a batch whose GitHub account cannot push](0401-refuse-a-batch-whose-github-account-cannot-push.md) — accepted
 - 0406 — [Name the stderr cause of a Copilot turn with no session error](0406-name-the-stderr-cause-of-a-copilot-turn-with-no-session-error.md) — accepted
 - 0407 — [Remove the session entries of archived runs and dead claim files](0407-remove-the-session-entries-of-archived-runs.md) — accepted
+- 0410 — [Keep the claim and work tree that a waiting resumed loop already has](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md) — accepted
