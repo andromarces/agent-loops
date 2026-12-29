@@ -35,7 +35,7 @@ Partially superseded by [ADR 0418: Record no eligibility outcome for a read that
 
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
-Partially superseded by [ADR 0200: Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md). The replaced parts are decision 6's skip record and batch-wide pause rules, only for a setup retry of a loop that is still `failed`. Every other part stays in force.
+Partially superseded by [ADR 0200: Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md). The replaced parts also include decision 6's skip record and batch-wide pause rules, only for a setup retry of a loop that is still `failed`.
 
 ## Superseded by
 

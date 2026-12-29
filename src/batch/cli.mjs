@@ -149,10 +149,10 @@ of the refused turn. A main work tree change in that result takes the owner
 stop first. After a resume, the loop can use the fallback model, or fail naming the refused model.
 An accounted final aborted attempt ending on a worker turn with transient no-route can select a
 usable fallback too. A main work tree change keeps the owner stop first. An unusable fallback at
-the final read starts nothing. It records no refused model, so each fresh item still starts with
-the primary model. A worker turn with quotaResetAt records the model and reset time apart from
-refused models. That loop can select a usable fallback, or stop needs-owner with reason
-worker-rate-limited. A main work tree change takes the owner stop first.
+the final read starts nothing. It records no refused model. A worker turn with quotaResetAt
+records the model and reset time apart from refused models. That loop can select a usable
+fallback, or stop needs-owner with reason worker-rate-limited. A main work tree change takes the
+owner stop first.
 A fresh queued item uses a usable fallback while its
 primary model is refused or rate limited. With a rate-limited primary and no usable fallback, it
 starts on the primary, and its own stop follows the owner rule. A refused primary with no usable

@@ -2923,7 +2923,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const ready = gated || (accounted ? await workTreeReadyForOwnerDecision(loop) : false);
       // The owner answered the main work tree change decision and both conditions hold, so the
       // recorded abort can continue on the same transcript and the same continuation path as the
-      // fallback relaunch. Every other aborted loop passes through the shared stop.
+      // fallback relaunch.
       const resumedMainWorkTree = ready && answersThisStop;
       const rateLimitContinues = rateLimitAccounted && (changed === null || resumedMainWorkTree);
       const storedRateLimitAnswered =

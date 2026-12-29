@@ -70,7 +70,7 @@ A loop with an attempt and no recorded pull request also resumes on a confirmed 
 
 Three loops can keep uncommitted edits. They are a `batch set-task` stop during a running attempt, an accounted worker model refusal with fallback edits, and a proven interrupted worker turn. The third also keeps local commits and an unfinished merge, with or without a pull request. Every other loop needs a clean work tree.
 
-Every other failed loop is not retried, except one that a batch can relaunch once with its fallback reviewer after a provider-safety refusal. A continued loop keeps the reviewer CLI, model, and effort exactly. After that refusal, the reviewer CLI or model can change with its effort, and starts a new session. An effort-only change stays refused. After that refusal, a non-Codex continuation reviewer is refused when the stored reviewer sandbox is `read-only` or `workspace-write`.
+A proven provider-safety abort can select one fallback reviewer relaunch. A continued loop keeps the reviewer CLI, model, and effort exactly. After that refusal, the reviewer CLI or model can change with its effort, and starts a new session. An effort-only change stays refused. After that refusal, a non-Codex continuation reviewer is refused when the stored reviewer sandbox is `read-only` or `workspace-write`.
 
 A reviewer CLI or model change without that refusal is refused with exit 1. A loop that exits 4 stops with reason `pr-head-unresolved`. Compare its pull request head with the reviewed commit, then merge or resume.
 
