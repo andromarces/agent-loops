@@ -70,8 +70,8 @@ The envelope then carries
 `"unresolvedCompare": true` and the state file records the same field beside
 `summary`, with no transcript event. A finish with the
 field absent, or set to `false`, is a verified finish. The marker cannot be
-combined with `--require-ci`. A run that cannot use `--require-ci`, for example one whose base branch requires a check this credential cannot read,
-finishes with `--compare-head <pr>`. If it cannot read the PR head, it
+combined with `--require-ci`. An undeclared run that cannot use `--require-ci`, for example one whose base requires a check this credential cannot read,
+finishes with `--compare-head <pr>`. With no readable PR head, it
 records the marker. A base branch whose required-check sources each state that it
 holds no required check can use the gate.
 
