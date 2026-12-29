@@ -34,7 +34,9 @@ The control was a read-only turn whose runtime entry had the new deny removed.
 | Read-only `plan`          | `Unknown tool 'opencode.worktree_create'`     | Unchanged     | Unchanged            |
 | Worker `build`            | `Unknown tool 'opencode.worktree_create'`     | Unchanged     | Unchanged            |
 
-The control wrote the marker in the same second as the call. Each probe state was read 90 seconds after the turn returned. The two entries with both policies did not run live.
+The control wrote the marker in the same second as the call. Each probe state was read 90 seconds after the turn returned.
+
+A second probe on 2026-12-29 ran `READONLY_NO_SHELL_NO_BROWSER_CONFIG` on a read-only turn and `NO_SHELL_NO_BROWSER_CONFIG` on a `build` turn. It used the adapter with `noShell: true` and `noBrowser: true` on macOS 27.4 arm64, OpenCode v0.0.0-dev-1625, and `opencode/deepseek-v4.1-flash-free`. Each `tools.opencode.worktree_create` call returned `Unknown tool 'opencode.worktree_create'`. After 90 seconds, neither turn had left a new worktree, worktree folder, or start command marker. The control turns made the same call with `READONLY_NO_BROWSER_CONFIG` and `NO_BROWSER_CONFIG`, which carry no worktree deny. Each control call returned a new worktree directory, and the start command wrote the marker.
 
 ## Consequences
 
