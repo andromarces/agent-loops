@@ -20,7 +20,8 @@ A reading of the OpenCode v0.0.0-dev-1625 code gave these facts:
 
 - The session create, session prompt, worktree create, and automation create, update, and resume tools assert no permission. The tool catalog is their only gate.
 - The catalog hides an action only when no `allow` or `ask` rule remains. Only a later `deny` of every resource removes an earlier rule.
-- A rule action is a wildcard pattern. A trailing ` *` is optional, and the match ignores case on Windows.
+- A rule action is a wildcard pattern. A trailing ` *` is optional.
+- The action match passes no ignore-case option, so letter case counts on every platform. Only some file resource matches ignore case.
 - A child session takes the rules of its parent session.
 - A saved project approval applies only when the rules give `ask`.
 
@@ -82,7 +83,7 @@ A read without the `OPENCODE_DB` value exited with code 1 and reported the third
 - A dispatcher that dies during the read leaves the prompt bytes of that turn in the stored sum.
 - The model process can get up to one second less than the time that remains.
 - The live refusals named three denied actions. The adapter test covers every action of the seven entries.
-- No run on Windows confirmed the Windows match rules.
+- No run on Windows confirmed the action match. The code reading found no platform branch in it.
 
 ## Alternatives
 

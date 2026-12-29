@@ -274,9 +274,8 @@ function isStoredRule(rule) {
 
 // Follows the OpenCode tool catalog: an `allow` or `ask` rule exposes the action, and only a later
 // `deny` of every resource hides it again. A rule action is a wildcard pattern whose trailing " *"
-// is optional, and OpenCode ignores case on Windows.
+// is optional. OpenCode matches its case on every platform.
 function storedRulesExpose(rules, action) {
-  const flags = process.platform === "win32" ? "si" : "s";
   let exposed = false;
   for (const rule of rules) {
     const pattern = rule.action
@@ -284,7 +283,7 @@ function storedRulesExpose(rules, action) {
       .replace(/\*/g, ".*")
       .replace(/\?/g, ".")
       .replace(/ \.\*$/, "( .*)?");
-    if (!new RegExp(`^${pattern}$`, flags).test(action)) continue;
+    if (!new RegExp(`^${pattern}$`, "s").test(action)) continue;
     if (rule.effect !== "deny") exposed = true;
     else if (EVERY_RESOURCE.test(rule.resource)) exposed = false;
   }

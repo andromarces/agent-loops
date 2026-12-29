@@ -354,17 +354,12 @@ test("keeps the timeout marks of a timed-out read", async () => {
   expect(error).toMatchObject({ ...marks, promptNotSent: true });
 });
 
-// Usefulness: verifies the stored action matches as OpenCode matches it on each platform: Windows
-// ignores case, and a trailing " *" is optional.
+// Usefulness: verifies the stored action matches as the OpenCode action matcher does: case counts on
+// every platform, so a deny in capitals hides no allow, and a trailing " *" is optional.
 test.each([
-  ["win32", "an allow in capitals", [rule("OPENCODE_API")], true],
+  ["win32", "an allow in capitals", [rule("OPENCODE_API")], false],
   ["linux", "an allow in capitals", [rule("OPENCODE_API")], false],
-  [
-    "win32",
-    "a later deny in capitals",
-    [rule("opencode_api"), rule("OPENCODE_API", "deny")],
-    false,
-  ],
+  ["win32", "a later deny in capitals", [rule("opencode_api"), rule("OPENCODE_API", "deny")], true],
   ["linux", "a later deny in capitals", [rule("opencode_api"), rule("OPENCODE_API", "deny")], true],
   ["win32", "a trailing space and star", [rule("opencode_api *")], true],
   ["linux", "a trailing space and star", [rule("opencode_api *")], true],
