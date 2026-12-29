@@ -8,6 +8,8 @@ Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an
 
 Partially supersedes [ADR 0250: Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md). The replaced part is the permission map of decision 2. Every other part stays in force.
 
+Partially supersedes [ADR 0259: Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The replaced part is the permission list of decision 1, which [ADR 0420](0420-deny-worktree-creation-on-opencode-no-shell-turns.md) also changes. Every other part that stayed in force before stays in force.
+
 Partially supersedes [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). The replaced parts are decision 3 and the statements about `opencode_api`. Every other part stays in force.
 
 ## Date
@@ -68,6 +70,7 @@ After the control, the automation was set back to its old name and paused state.
 - Tests: [`tests/agents/opencode.args.test.mjs`](../tests/agents/opencode.args.test.mjs)
 - [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)
 - [ADR 0250: Enforce the browser policy on OpenCode workers](0250-enforce-the-browser-policy-on-opencode-workers.md)
+- [ADR 0259: Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md)
 - [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)
 - [ADR 0420: Deny worktree creation on OpenCode no-shell turns](0420-deny-worktree-creation-on-opencode-no-shell-turns.md)
 

@@ -25,7 +25,7 @@ ADR 0106 decision 6 records a skip or pauses the queue when an eligibility read 
 
 ## Consequences
 
-- A later `batch resume` reads the item again.
+- A later `batch resume` reads the item again when the loop takes the fresh launch path. A loop with a stored `resume` answer takes the recovery path, which reads no eligibility.
 - A limit: a read can fail for its own cause and be handled after the interrupt. The launcher does not record that failure.
 
 ## Alternatives

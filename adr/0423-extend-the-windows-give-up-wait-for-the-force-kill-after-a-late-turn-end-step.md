@@ -19,7 +19,7 @@ This ADR partially supersedes two ADRs. Every part that this list does not name 
 
 The turn end step has a 7 s deadline, which is not an elapsed limit. On a loaded `windows-latest` runner, steps ran for up to 8945 ms ([issue #2807](https://github.com/andromarces/agent-loops/issues/2807), run 52497198008).
 
-A call gives up on a live child `KILL_GRACE_MS`, 10 s, after its timeout or cancel time. A late step can leave the delayed force kill too little of that wait. The run measured only step times. It observed no give-up and no force kill.
+A call gives up on a live child `KILL_GRACE_MS`, 10 s, after its timeout or cancel time. A late step can leave the delayed force kill too little of that wait. The [loaded host record of ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md#loaded-host-2026-12-29) holds the step times and outcomes. The run did not observe the give-up of a live child or the delayed force kill.
 
 ## Decision
 

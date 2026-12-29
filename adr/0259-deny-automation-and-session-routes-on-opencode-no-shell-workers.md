@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 4, the read-only no-shell consequence, and alternative 3, replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the statement that a worker turn without a policy flag carries no runtime entry, in Context and decision 5, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). Superseded by: the permission list of decision 1, replaced by [ADR 0420](0420-deny-worktree-creation-on-opencode-no-shell-turns.md). In force: the rest of decision 1, decisions 2 and 3, the rest of decision 5, and every other consequence and alternative.
+Superseded by: decision 4, the read-only no-shell consequence, and alternative 3, replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the statement that a worker turn without a policy flag carries no runtime entry, in Context and decision 5, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). Superseded by: the permission list of decision 1, replaced by [ADR 0420](0420-deny-worktree-creation-on-opencode-no-shell-turns.md) and [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). In force: the rest of decision 1, decisions 2 and 3, the rest of decision 5, and every other consequence and alternative.
 
 Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) for decision 2's worker-turn permission list.
 
@@ -21,6 +21,8 @@ Partially superseded by [ADR 0404: Deny the delegation routes on read-only OpenC
 Partially superseded by [ADR 0414: Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). The replaced part is the statement, in Context and decision 5, that a worker turn without a policy flag carries no runtime entry.
 
 Partially superseded by [ADR 0420: Deny worktree creation on OpenCode no-shell turns](0420-deny-worktree-creation-on-opencode-no-shell-turns.md). The replaced part is the permission list of decision 1.
+
+Partially superseded by [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). The replaced part is the same permission list, which also gains `opencode_api`.
 
 ## Date
 

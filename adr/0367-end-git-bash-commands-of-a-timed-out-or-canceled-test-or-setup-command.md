@@ -79,7 +79,7 @@ Not measured, and held by the Windows verification checklist ([issue #709](https
 
 - A real console event during the step of a test or setup command.
 - A live `batch` setup cancel.
-- A live `role dispatch` with `--test-cmd`.
+- A `role dispatch` with `--test-cmd` and a real agent CLI.
 - A Windows host outside GitHub runners.
 
 ## Alternatives

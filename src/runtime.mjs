@@ -223,10 +223,10 @@ async function runLoopBody(options, excerptState, delivery) {
     testCmdTimeout = null,
     reviewerSandbox = "none",
     // The worker shell policy of the run (ADR 0243, ADR 0247). Every worker turn then denies its
-    // shell tool through the adapter (OpenCode limit: ADR 0404), and no reviewer turn receives the option.
+    // shell tool through the adapter (OpenCode limit: ADR 0421), and no reviewer turn receives the option.
     workerNoShell = false,
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
-    // browser tools through the adapter (OpenCode limit: ADR 0404), and no reviewer turn receives the option.
+    // browser tools through the adapter (OpenCode limit: ADR 0421), and no reviewer turn receives the option.
     workerNoBrowser = false,
     // The normalized roles that receive the isolation flags of ADR 0392 on each turn.
     isolateRoles = [],
