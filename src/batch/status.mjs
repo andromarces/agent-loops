@@ -4,6 +4,7 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { readAnswer, readDecision, resumeAdviceOf } from "./decisions.mjs";
 import { batchPaths, listBatches, readLoop, readManifest } from "./store.mjs";
 import { loopEntry, queuedLoop } from "./loop-records.mjs";
+import { tailText } from "../lib/tail-text.mjs";
 import { baseAdvanceOf, repoLocationOf } from "./overlap.mjs";
 import { trialMergeNotRunOf, trialMergeSkippedGroupsOf } from "./trial-merge.mjs";
 
@@ -191,6 +192,8 @@ export async function readBatchStatus({ runsRoot, id, gh = null }) {
 }
 
 const PATH_LIMIT = 20;
+const TAIL_LIMIT = 2000;
+const TAIL_TOTAL_LIMIT = 8000;
 
 function copyWithoutTaskText(record) {
   if (record === null || typeof record !== "object") return record;
@@ -222,7 +225,7 @@ function compactStatusLoop(loop) {
   };
 }
 
-function compactTrialGroup(group) {
+function compactTrialGroup(group, tailLimit) {
   if (group === null || typeof group !== "object") return group;
   const next = boundList(group, "paths", "pathsTotal");
   if (next.trialMerge === null || typeof next.trialMerge !== "object") return next;
@@ -232,12 +235,23 @@ function compactTrialGroup(group) {
       boundList(merge, "conflicts", "conflictsTotal"),
     );
   }
+  const tail = trialMerge.notPassed?.tail;
+  if (typeof tail === "string") {
+    // The end of command output holds its failure summary.
+    trialMerge.notPassed = {
+      ...trialMerge.notPassed,
+      tail: tailText(tail, tailLimit),
+      tailTotal: tail.length,
+    };
+  }
   return { ...next, trialMerge };
 }
 
 /**
  * The compact `batch status --batch <id>` view omits `items`, task text, and
- * `settings.taskTemplate`. It bounds each path list to 20 entries and adds its total sibling.
+ * `settings.taskTemplate`. It bounds each path list to 20 entries, and adds the total sibling. Each
+ * `trialMerge.notPassed.tail` keeps its last 2000 characters, or an equal share of 8000 if that is
+ * smaller, and adds `tailTotal`.
  */
 export function compactBatchStatus(view) {
   if (view === null || typeof view !== "object") return view;
@@ -254,7 +268,13 @@ export function compactBatchStatus(view) {
     next.overlapGroups = next.overlapGroups.map((group) => boundList(group, "paths", "pathsTotal"));
   }
   if (Array.isArray(next.trialMergeGroups)) {
-    next.trialMergeGroups = next.trialMergeGroups.map(compactTrialGroup);
+    const tails = next.trialMergeGroups.filter(
+      (group) => typeof group?.trialMerge?.notPassed?.tail === "string",
+    ).length;
+    const tailLimit = Math.min(TAIL_LIMIT, Math.floor(TAIL_TOTAL_LIMIT / tails));
+    next.trialMergeGroups = next.trialMergeGroups.map((group) =>
+      compactTrialGroup(group, tailLimit),
+    );
   }
   return next;
 }

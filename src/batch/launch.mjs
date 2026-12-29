@@ -1,5 +1,5 @@
-// The loop launch of one batch (adr/0106-foreground-batch-scheduling.md decisions 4 to 7). It
-// checks eligibility, takes the claim, creates or verifies the work tree, and starts the child.
+// The loop launch of one batch (adr/0106-foreground-batch-scheduling.md decisions 4 to 7). Its launch
+// path can check eligibility, take the claim, create or verify the work tree, and start the child.
 // Every shared collection and every dependency is a parameter, so a launch holds no supervisor
 // closure. It reads no manifest and writes one loop checkpoint per step, as before.
 import { lstat } from "node:fs/promises";
@@ -242,8 +242,8 @@ export function createLoopLauncher({
         closures = await refreshOpenPr();
       } catch (err) {
         if (preserveFailed) return null;
-        // An interrupt during a queued setup retry keeps its stored setup-failed reason.
-        if (isSetupRetry(loop) && isStopped()) return null;
+        // An interrupt cancels the reads, so a failure proves nothing and the record stays.
+        if (isStopped()) return null;
         await changeLoop(
           issue,
           {
@@ -295,10 +295,8 @@ export function createLoopLauncher({
       // manifest write. A live foreign claim, a closed issue, and a blocked
       // issue all keep that result (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
       if (preserveFailed) return null;
-      // An interrupt during a queued setup retry keeps its stored setup-failed reason.
-      if (isSetupRetry(loop) && isStopped() && eligibility.reason === "eligibility-unverified") {
-        return null;
-      }
+      // An interrupt cancels the reads, so an unverified result proves nothing.
+      if (isStopped() && eligibility.reason === "eligibility-unverified") return null;
       if (eligibility.reason === "blocked") {
         waiting.add(issue);
         const changed = await changeLoop(
@@ -470,7 +468,7 @@ export function createLoopLauncher({
       const refused = await verifyWorkTree(loop);
       if (refused !== null) {
         // A failed retry that cannot use its kept work tree leaves the loop untouched.
-        // The end of the launch releases the claim it just took.
+        // The end of the launch can release the claim it just took.
         // A queued retry follows the fresh-launch refusal
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup && loop.status === "failed") {
@@ -617,8 +615,8 @@ export function createLoopLauncher({
       });
       if (!setup.ok && isStopped()) {
         // A canceled retry must stay retry-eligible. Otherwise a canceled setup stays queued, and
-        // the retry is lost, so write the setup failure back. `launchIssue` releases the claim
-        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        // the retry is lost, so write the setup failure back. `launchIssue` can release the
+        // claim (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup) {
           await changeLoop(
             issue,
@@ -659,10 +657,10 @@ export function createLoopLauncher({
     return startChild(issue, loop, { resume: freshRecovery });
   };
 
-  // Releases the own claim at the end of a launch that still owes the release decision. A
-  // stopped loop releases it only with claimState "released". A skipped or failed loop defers to
-  // `releaseOwnClaim`. A succeeded loop releases it with a recorded cleanup. A queued setup retry
-  // releases it only with a readable request state, no pending request, and an unchanged owner
+  // Requests the release of the own claim at the end of a launch that still owes that decision.
+  // A stopped loop requests it only with claimState "released". A skipped or failed loop defers to
+  // `releaseOwnClaim`. A succeeded loop requests it with a recorded cleanup. A queued setup retry
+  // requests it only with a readable request state, no pending request, and an unchanged owner
   // task (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md decision 4). Every other status
   // and an unreadable record keep it (adr/0106-foreground-batch-scheduling.md decisions 7 and 9).
   const releaseClaimAtLaunchEnd = async (issue, startTask) => {

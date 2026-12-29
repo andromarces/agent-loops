@@ -5,6 +5,7 @@ import { recordProcessEnd } from "./process-end-log.mjs";
 import { redactAndClean } from "./redact.mjs";
 import { beginEvidenceRead, canceledError, forceCancelSignal } from "./sigint.mjs";
 import { diffSnapshots, snapshot } from "./snapshot.mjs";
+import { tailText } from "./tail-text.mjs";
 import { holdTestSlot, testSlotOptions } from "./test-slot.mjs";
 import { NO_SYSTEM_SHELL, startUserCommand } from "./user-command.mjs";
 
@@ -183,8 +184,9 @@ async function holdSlotFor(command, signal) {
  * on Windows) in `cwd`, so the command is written in the syntax of the shell
  * that runs it and the runtime adds no quoting. The command and its child
  * processes are killed when the bound expires, which reports `timed-out` with
- * `exitCode: null`, whatever code the killed command exited with. A command that
- * no kill ends settles 10 s after the bound or the cancel.
+ * `exitCode: null`, whatever code the killed command exited with. An unkilled
+ * command settles 10 s after the bound or cancel, or when a later Windows turn end step ends
+ * (ADR 0423).
  *
  * The kill reaches the process group of the command on POSIX. On Windows it reaches the command
  * tree, and the turn end step tries to end linked Git Bash commands (ADR 0367). An orphan outside
@@ -200,7 +202,9 @@ async function holdSlotFor(command, signal) {
  * `forceSignal` (default: the second-SIGINT signal of `signal`) ends the after-command snapshot. The
  * result then keeps the status of the command as it completed, and `workTreeChanged` and
  * `changedCount` are `null`, which means not captured.
- * @param {{ command: string, timeoutSeconds?: number, cwd: string, signal?: AbortSignal, forceSignal?: AbortSignal }} options
+ *
+ * @param {{ command: string, timeoutSeconds?: number, cwd: string, signal?: AbortSignal,
+ *   forceSignal?: AbortSignal, onStart?: () => void }} options
  * @returns {Promise<object>} the advisory result: `status` is `pass`, `fail`, `timed-out`, `slot-timeout`, `error`, or `canceled` (thrown)
  */
 export async function runTestCmd({
@@ -216,6 +220,9 @@ export async function runTestCmd({
   // The platform that the kill-request record reads. A test overrides it, so no other platform
   // branch, slot read, or process identity read sees the change; production keeps process.platform.
   platform = process.platform,
+  // Runs once, after the command process starts and the bound and the cancel are armed. It does not
+  // run for a command that never started, also when the run throws. Its exception is only logged.
+  onStart,
 }) {
   const { slot, testRun: notStarted } = await holdSlotFor(command, signal);
   if (notStarted) {
@@ -232,6 +239,7 @@ export async function runTestCmd({
       env,
       killGraceMs,
       platform,
+      onStart,
     });
   } finally {
     // A failed release never replaces the result or the cancel of the command. The slot then stays
@@ -252,6 +260,7 @@ async function runInSlot({
   env,
   killGraceMs,
   platform,
+  onStart,
 }) {
   const before = await snapshot(cwd, { signal, env });
   const startedAt = Date.now();
@@ -268,8 +277,8 @@ async function runInSlot({
         all: true,
         buffer: false,
         // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
-        // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
-        // so a command that no kill ends settles 10 s later.
+        // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel. An
+        // unkilled command settles 10 s later, or at a later step end (ADR 0423).
         killBound: { timeoutMs: timeoutSeconds * 1000, signal },
         killGraceMs,
         // On Windows, that SIGKILL follows the turn end step (ADR 0367).
@@ -331,6 +340,14 @@ async function runInSlot({
       window = window.subarray(window.length - CAPTURE_WINDOW_BYTES);
     }
   });
+  // A failed spawn has no pid. The call comes last, so the bound and the handlers are armed.
+  if (Number.isInteger(subprocess.pid)) {
+    try {
+      onStart?.();
+    } catch (err) {
+      logError(`test command start observer failed: ${redactAndClean(readableErrorText(err))}`);
+    }
+  }
   let result;
   try {
     result = await subprocess;
@@ -357,9 +374,14 @@ async function runInSlot({
     endEvidenceRead();
   }
 
-  const text = redactAndClean(window.subarray(-CAPTURE_WINDOW_BYTES).toString("utf8"));
+  let from = Math.max(0, window.length - CAPTURE_WINDOW_BYTES);
+  // The byte cut can land in a UTF-8 character, which has at most three continuation bytes.
+  for (const end = from + 3; total > CAPTURE_WINDOW_BYTES && from < end; from += 1) {
+    if ((window[from] & 0xc0) !== 0x80) break;
+  }
+  const text = redactAndClean(window.subarray(from).toString("utf8"));
   const truncated = total > CAPTURE_WINDOW_BYTES || text.length > TAIL_CHARS;
-  const tail = text.slice(-TAIL_CHARS);
+  const tail = tailText(text, TAIL_CHARS);
 
   const exitCode =
     !timedOut && !canceled && typeof result.exitCode === "number" ? result.exitCode : null;

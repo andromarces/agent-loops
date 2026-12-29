@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 4, the read-only no-shell consequence, and alternative 3, replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the statement that a worker turn without a policy flag carries no runtime entry, in Context and decision 5, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). In force: decisions 1, 2, and 3, the rest of decision 5, and every other consequence and alternative.
+Superseded by: decision 4, the read-only no-shell consequence, and alternative 3, replaced by [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). Superseded by: the statement that a worker turn without a policy flag carries no runtime entry, in Context and decision 5, replaced by [ADR 0414](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). Superseded by: the permission list of decision 1, replaced by [ADR 0420](0420-deny-worktree-creation-on-opencode-no-shell-turns.md) and [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). In force: the rest of decision 1, decisions 2 and 3, the rest of decision 5, and every other consequence and alternative.
 
 Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) for decision 2's worker-turn permission list.
 
@@ -19,6 +19,10 @@ Related ADRs:
 Partially superseded by [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md). The replaced parts are decision 4, the consequence about the read-only no-shell plan entry, and alternative 3.
 
 Partially superseded by [ADR 0414: Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md). The replaced part is the statement, in Context and decision 5, that a worker turn without a policy flag carries no runtime entry.
+
+Partially superseded by [ADR 0420: Deny worktree creation on OpenCode no-shell turns](0420-deny-worktree-creation-on-opencode-no-shell-turns.md). The replaced part is the permission list of decision 1.
+
+Partially superseded by [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). The replaced part is the same permission list, which also gains `opencode_api`.
 
 ## Date
 
@@ -74,7 +78,7 @@ So the read-only no-shell entry does not keep the shell out of reach on two of t
 
 - The automation create, update, and resume actions are denied to a `--worker-no-shell` OpenCode worker.
 - Its session create and prompt actions are denied too.
-- The two limits above name tool actions, and a code reading shows no deny of `opencode_api` for `fetch`. A read-only no-shell turn of 2026-12-29 resumed an automation that way, and no worker turn ran it ([#2789](https://github.com/andromarces/agent-loops/issues/2789), [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)).
+- The two limits above name tool actions. A read-only no-shell turn of 2026-12-29 resumed an automation through `fetch` ([#2789](https://github.com/andromarces/agent-loops/issues/2789), [ADR 0404](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)). [ADR 0421](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md) denies `opencode_api`, the action of that route.
 - File read and edit tools, connector tools, and automation read, pause, and delete stay available.
 - The background service can still fire an automation created before the run.
 - The managed per-agent allow limit of ADR 0245 still applies to the new denies.

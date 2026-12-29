@@ -31,6 +31,8 @@ Partially superseded by [ADR 0401: Refuse a batch whose GitHub account cannot pu
 
 Partially superseded by [ADR 0417: Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md). The replaced part is decision 9's batch `interrupted` mark, only for a resume that does not own the batch. Every other part stays in force.
 
+Partially superseded by [ADR 0418: Record no eligibility outcome for a read that an interrupt cancels](0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md). The replaced part is decision 6's `eligibility-unverified` rule, only for a failed or unreadable read handled after an observed interrupt. Every other part stays in force.
+
 Partially superseded by [ADR 0381: Run a replaced task after a former task abort](0381-run-a-replaced-task-after-a-former-task-abort.md). The replaced parts are decision 10's exit failure sentence and decision 12's no-retry rule, for a plain abort of a replaced task only. Every other decision stays in force.
 
 ## Superseded by
@@ -91,6 +93,8 @@ merges, approves, comments on, labels, force-pushes, resets, or deletes a branch
 [adr/0401-refuse-a-batch-whose-github-account-cannot-push.md](0401-refuse-a-batch-whose-github-account-cannot-push.md) partially supersedes this ADR. [Status](#status) names the replaced parts. Every other part stays in force.
 
 [adr/0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) partially supersedes this ADR. [Status](#status) names the replaced part. Every other part stays in force.
+
+[adr/0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md](0418-record-no-eligibility-outcome-for-a-read-that-an-interrupt-cancels.md) partially supersedes this ADR. [Status](#status) names the replaced part. Every other part stays in force.
 
 ## Supersedes
 
@@ -319,6 +323,8 @@ issue that the refresh skips. A remote race with a host that ignores the claims 
 possible, and the loop's worker meets any pull request that appeared; the batch does not
 guess what happened.
 
+Note, 2026-12-29 (issue #2796): the eligibility statements of this decision apply to the launch path only. A `batch resume` recovery, for example of an applied `resume` answer, skips `launchEligibility` in `src/batch/launch.mjs`. It can therefore start a child with no eligibility read.
+
 The skip report is part of the summary and the checkpoint. It is never a silent drop.
 
 ### 7. Atomic local claims, with no GitHub label
@@ -336,6 +342,10 @@ after cleanup and on `failed`. It is kept while the loop is `interrupted` or `ne
 because work may still need to continue. Every release and every stale removal runs under
 the existing lock and liveness rules of
 [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md).
+
+Note, 2026-12-29 (issue #2796): this note qualifies the claim statements of decisions 7, 9, 11, 12, and 13 and of acceptance checks 5 and 9. A checkpoint status does not prove that a claim exists or who owns it, also for a loop with a pending decision. The claim file decides both facts. An `interrupted` or `needs-owner` transition leaves any existing claim in place. A resumed waiting loop can already hold a claim when its issue closes and the poll skips it ([ADR 0410](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md)).
+
+The terminal release check covers failed and skipped checkpoints after admission. For a successful loop, that check requires recorded cleanup. `releaseOwnClaim` in `src/batch/store.mjs` keeps an unparseable claim, a claim of another batch, a claim of another live process, and a changed claim. Successful cleanup can separately request exact-text removal of a claim it read. So a claim can stay after its loop is terminal.
 
 A claim whose pid and start stamp no longer name a live process is stale, but it is not
 taken over silently. `batch resume` of the owning batch re-checks the recorded owner and

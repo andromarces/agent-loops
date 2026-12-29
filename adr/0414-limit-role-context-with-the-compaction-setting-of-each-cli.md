@@ -86,7 +86,35 @@ The same version showed these facts without a model turn.
 
 The hooks and the config order of the other versions come from the source of OpenCode 2.0.0, 2.0.4, and 2.5.1. No turn ran on those versions. Issue #710 holds that check.
 
-The Claude Code and Codex figures of the Context section come from issue #2717. A batch run with the default limit is not yet measured. Issue #710 holds that check.
+The Claude Code and Codex figures of the Context section come from issue #2717.
+
+A live batch with the default limit was measured on 2026-12-29 on macOS 27.4 with Node `v27.0.0-alpha.0.5.0`, Claude Code 2.1.358, and Codex `0.181.0-alpha.33`. The batch used source commit `7f5d5145`, and the tables cover its 5 ended loops while 4 loops still ran.
+
+| Role, CLI, and metric                                                                             | Median  | Maximum | #2717 median | #2717 maximum |
+| ------------------------------------------------------------------------------------------------- | ------- | ------- | ------------ | ------------- |
+| Orchestrator, Claude, `contextTokens`: input of the last request of a turn, cached input included | 88,848  | 107,693 | 206,095      | 356,639       |
+| Orchestrator, Claude: highest input of one request per session, cached input included             | 97,953  | 107,693 | not stated   | not stated    |
+| Orchestrator, Claude: turns per loop                                                              | 7       | 7       | not stated   | not stated    |
+| Worker, Claude (#2717: Claude and OpenCode), `contextTokens`                                      | 118,325 | 155,752 | 274,961      | 767,001       |
+| Worker, Claude: highest input of one request per session, cached input included                   | 166,614 | 166,988 | not stated   | not stated    |
+| Worker, Claude: turns per loop                                                                    | 3       | 3       | not stated   | not stated    |
+| Reviewer, Codex, `contextTokens`                                                                  | none    | none    | none         | none          |
+| Reviewer, Codex: highest input of one request per session record (#2717: rollout peak)            | 197,193 | 199,975 | 144,000      | 450,000       |
+| Reviewer, Codex: turns per loop                                                                   | 3       | 3       | not stated   | not stated    |
+| All roles: charged steps per loop                                                                 | 6       | 6       | not stated   | not stated    |
+
+| Role, CLI, and compaction metric                                                        | Value               |
+| --------------------------------------------------------------------------------------- | ------------------- |
+| Orchestrator, Claude: compactions over 29 invocations                                   | 0                   |
+| Worker, Claude: compactions over 12 invocations                                         | 15, in 9 of them    |
+| Worker, Claude: input of the last request before each compaction, cached input included | 155,752 to 166,988  |
+| Worker, Claude: `preTokens`, the pre-compaction estimate that Claude Code records       | 167,592 to 177,948  |
+| Reviewer, Codex: compactions over 12 invocations                                        | 1                   |
+| Reviewer, Codex: input of the last request before the compaction                        | 197,193             |
+| Reviewer, Codex: total of that request, input and output                                | 197,671             |
+| Reviewer, Codex: total, input and output, of the last request of two sessions           | 200,679 and 200,009 |
+
+The Claude worker and the Codex reviewer compacted before a request input reached 200,000 tokens, and orchestrator compaction was not observed. Issue #2717 covers 25 loops, Claude and OpenCode workers, and another task mix, and it states no step count. These 5 loops ran Claude workers only, so no difference from #2717 is attributed to the limit. No OpenCode role ran in the measured batch, and Codex behavior on a request after the two input-plus-output totals above 200,000 was not observed (#710).
 
 ## Alternatives
 

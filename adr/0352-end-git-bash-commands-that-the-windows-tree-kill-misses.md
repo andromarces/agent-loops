@@ -6,7 +6,8 @@ partially-superseded
 
 - Superseded by [ADR 0367](0367-end-git-bash-commands-of-a-timed-out-or-canceled-test-or-setup-command.md): decision 1, the limit of the step to agent turns. `--test-cmd` and `--setup-cmd` run it too.
 - Superseded by [ADR 0366: Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md): decision 13, the statement that `batch audit` does not handle Ctrl+Break.
-- In force: decision 1 for agent turns and for every other read, decisions 2 to 12, and the rest of decision 13.
+- Superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md): decision 11, the fit of the step and the force kill before the give-up at `KILL_GRACE_MS`.
+- In force: decision 1 for agent turns and for every other read, and decisions 2 to 10. Also the rest of decision 11, decision 12, and the rest of decision 13.
 
 Partially supersedes [ADR 0239](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md): decision 9, "Windows behavior is unchanged", for the timeout and the cancel of an agent turn.
 
@@ -114,7 +115,7 @@ UTC date, same host and versions, with Claude Code 2.1.358. Scripts outside the 
 - **Step operations on the same host (2026-12-27), 8 runs, one at a time.** 7 runs took 0.9 to 6.2 s and 1 passed the deadline. In the 4 runs over 3 s, the `Win32_Process` query took 1.9 to 4.2 s, `ps -l` 0.4 to 0.9 s, and `taskkill` 0.9 to 1.7 s.
 - **`taskkill` and the runtime exit (2026-12-27).** A Node runtime exited, or was killed, while an `execFile` child ran: the child was gone 0.5 s later in 3 of 3 runs of each. A detached child stayed in 6 of 6.
 
-The timing table of the probe holds the measures under load. The implementation was not measured under a set load.
+The timing table of the probe holds the measures of the probe script under load. [Loaded host](#loaded-host-2026-12-29) holds measures of the implementation.
 
 ### Design with one read (2026-12-27)
 
@@ -139,6 +140,15 @@ UTC date, same host and versions. Throwaway scripts called the implementation, t
 - **`taskkill` status.** 12 runs of `taskkill /T /F` alone on a `node` root with the loop case: status 0 in 8, 128 in 3, 255 in 1. Each run with 128 or 255 reported `There is no running instance of the task`, the child had exited, and no process of the listed tree was left.
 - **Helper clock.** A helper that got a `pin` 200 ms after its deadline ended with no answer.
 
+### Loaded host (2026-12-29)
+
+UTC date. GitHub `windows-latest`, Windows Server 2025 10.0.26100, Git for Windows 2.56.1.windows.2, Node v26.15.1, 4 logical processors. A fake Codex CLI, a Node script, was the agent. In [run 52497198008](https://github.com/andromarces/agent-loops/actions/runs/52497198008), probe code also logged the duration and the result of each step.
+
+- **Load.** Outside the tree of the turn, 8 busy processes, one memory process, and 2 disk writers ran. The memory process allocated 10240 or 10752 MiB of about 16378 MiB. In each loaded step, median CPU use was 100%. Median disk traffic was 113 to 170 MB/s, and the lowest available memory of a step was 709 to 2151 MiB. Each sample window also holds one second on each side of its step. The runs of ADR 0367 had their own runner and load, and these figures cover both.
+- **Cases.** A `role dispatch` of a worker turn ended at its `--timeout` or by its cancel file. Each turn held a nested Git Bash shell that waited before a marker write.
+- **Idle control.** One run of each case ended the shell, with no marker. The steps took 868 ms (timeout) and 614 ms (cancel).
+- **Loaded.** All 12 runs, 6 of each case, passed the deadline and logged the warning of the tree kill. Their steps took 7.0 to 8.9 s, and no step finished the hold of its processes. Each shell survived the tree kill and wrote its marker, as the known limit of a busy host states. The slowest step, 8945 ms, left less than the 2 s force-kill delay of decision 11 before the 10 s give-up ([issue #2807](https://github.com/andromarces/agent-loops/issues/2807)).
+
 ## Consequences
 
 - A canceled or timed-out turn ends the Git Bash commands that a chain of Windows or MSYS parent links through held processes reaches, as in the nested-shell cases. A cancel or a timeout takes about 1 s longer on an idle host. A turn with neither pays nothing.
@@ -158,7 +168,11 @@ UTC date, same host and versions. Throwaway scripts called the implementation, t
 - A host with no trusted `ps` logs one warning at each cancel or timeout that runs the step.
 - The hard-kill and forced-exit limits of ADR 0028 and ADR 0339 stay.
 
-Not measured: a live turn of Copilot, OpenCode, or Antigravity; a Codex turn outside its sandbox; a real console second Ctrl+C or console close during the step; a failed `taskkill` that leaves its root running; and the implementation under a set CPU, memory, or disk load. The Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)) holds the live turns, the console case, the failed `taskkill`, and the loaded host.
+Not measured, and held by the Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)):
+
+- A live turn of Copilot, OpenCode, or Antigravity, and a Codex turn outside its sandbox.
+- A real console second Ctrl+C or console close during the step.
+- A failed `taskkill` that leaves its root running.
 
 ## Alternatives
 
@@ -186,5 +200,6 @@ Andro Marces
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - [ADR 0342: Leave the current directory out of Windows program lookup](0342-leave-the-current-directory-out-of-windows-program-lookup.md)
 - Partially superseded by [ADR 0366](0366-handle-ctrl-break-and-console-close-in-batch-commands.md) (the `batch audit` statement of decision 13)
+- Partially superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) (the give-up bound of decision 11)
 - Implementation: `endWindowsTurn` in `src/lib/windows-turn-end.mjs`, `exec` in `src/lib/exec.mjs`, `turnExecOptions` in `src/agents/shared.mjs`. Tests: `tests/lib/windows-turn-end.test.mjs` and `tests/lib/exec.windows-turn-end.test.mjs`
 - [ADR Index](README.md)

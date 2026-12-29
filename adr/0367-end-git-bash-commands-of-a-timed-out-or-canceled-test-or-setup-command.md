@@ -2,7 +2,10 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+- Superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md): decision 5, the settle of a live setup child at the 10 s give-up bound.
+- In force: decisions 1 to 4, the rest of decision 5, and decision 6.
 
 Partially supersedes [ADR 0017](0017-run-a-test-command-before-each-reviewer-turn.md): the Windows part of the approved limit of decision 4, for an orphan that the turn end step reaches.
 
@@ -51,6 +54,16 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 - After, the test cancel ended its read 3000 ms after the child exit, so a process held the output open. Its next step did not run. The cause was not determined.
 - The same run passed the table test of the result flags, 17 event orders in `tests/lib/exec.windows-turn-end.test.mjs`.
 
+## Loaded host (2026-12-29)
+
+UTC date. The versions, the load processes, and the run are those of the [loaded host record of ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md#loaded-host-2026-12-29). The command cases ran in their own job, on a runner with its own load. A `role dispatch` of a reviewer turn ran `--test-cmd`, and `batch audit start` ran `--setup-cmd`. Each command held a nested Git Bash shell that waited before a marker write, and each ended at its timeout.
+
+- **Fake CLI.** A fake Codex CLI was the configured agent. In each test case, it ran as the reviewer after the command timed out. In each setup case, the audit stopped on the setup failure before any agent turn, so the fake did not run.
+- **Idle control.** The step ended the shell with no marker, in 809 ms (test) and 521 ms (setup).
+- **Loaded test command, 6 runs.** 2 runs ended the shell in 6.2 and 6.6 s, with no marker. 4 runs passed the deadline after 7.0 to 7.1 s, logged the warning, and wrote the marker.
+- **Loaded setup command, 6 runs.** 1 run ended the shell in 6.2 s, with no marker. 5 runs passed the deadline after 7.0 to 7.9 s, logged the warning, and wrote the marker.
+- **Fallback.** In 4 of the 9 runs with the warning, the step had held the shell but had not ended it. The written marker is the known limit of a passed deadline.
+
 ## Consequences
 
 - The step of a canceled or timed-out test or setup command ends the Git Bash commands that ADR 0352 reaches. A trigger that runs the step pays its time, which ADR 0352 measured. A command whose exit Node reports before a trigger starts no helper and reads no process table.
@@ -64,10 +77,9 @@ UTC date. GitHub `windows-latest`, Microsoft Windows NT 10.0.26100.0, Node v26.1
 
 Not measured, and held by the Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)):
 
-- A loaded host.
 - A real console event during the step of a test or setup command.
 - A live `batch` setup cancel.
-- A live `role dispatch` with `--test-cmd`.
+- A `role dispatch` with `--test-cmd` and a real agent CLI.
 - A Windows host outside GitHub runners.
 
 ## Alternatives
@@ -89,5 +101,6 @@ Andro Marces
 - [ADR 0339: End the Windows test command tree on Ctrl+Break and console close](0339-end-the-windows-test-command-tree-on-ctrl-break-and-console-close.md)
 - [ADR 0352: End the Git Bash commands that the Windows tree kill of a turn misses](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md)
 - [ADR 0366: Handle Ctrl+Break and console close in batch commands](0366-handle-ctrl-break-and-console-close-in-batch-commands.md)
+- Partially superseded by [ADR 0423](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) (the give-up bound of decision 5)
 - Implementation: `execBounded` and `windowsEnd` in `src/lib/exec.mjs`, `runTestCmd` in `src/lib/test-cmd.mjs`, `runSetup` in `src/batch/worker.mjs`, `endWindowsTurn` in `src/lib/windows-turn-end.mjs`, `ownForceCancel` in `src/lib/sigint.mjs`, and `runBatch` in `src/batch/supervisor.mjs`. Tests: `tests/lib/windows-turn-end.test.mjs`, `tests/lib/exec.windows-turn-end.test.mjs`, `tests/lib/test-cmd.kill-bound.test.mjs`, `tests/batch/worker.test.mjs`, and `tests/batch/supervisor.outcomes.test.mjs`
 - [ADR Index](README.md)

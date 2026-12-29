@@ -239,43 +239,49 @@ async function mergeHeads({ workTree, order, signal, label, runner, headRunner }
 
 /**
  * Runs the optional setup command, then the test command, through the test-slot runner.
- * Returns passed, failed, or skipped. No test command runs no setup.
+ * `tests` is passed, failed, not-run, or skipped. It reports the test command only, so a setup
+ * command that does not pass gives not-run. `notPassed` holds the name, the runner status, the
+ * exit code, and the redacted tail of a command that did not pass. A cancel and no test command
+ * give skipped, and no test command runs no setup.
  */
 async function runTests(options) {
   const { workTree, setupCmd, setupTimeout, testCmd, testCmdTimeout, signal, label } = options;
-  if (testCmd === null || testCmd === undefined) return "skipped";
+  if (testCmd === null || testCmd === undefined) return { tests: "skipped" };
   const run = options.deps?.runTestCmd ?? runTestCmd;
-  try {
-    if (setupCmd) {
-      const setup = await run({
-        command: setupCmd,
-        timeoutSeconds: setupTimeout ?? DEFAULT_TIMEOUT_SECONDS,
+  const steps = [{ name: "test", command: testCmd, timeoutSeconds: testCmdTimeout }];
+  if (setupCmd) {
+    steps.unshift({ name: "setup", command: setupCmd, timeoutSeconds: setupTimeout });
+  }
+  for (const { name, command, timeoutSeconds } of steps) {
+    let started = false;
+    let result;
+    try {
+      result = await run({
+        command,
+        timeoutSeconds: timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS,
         cwd: workTree,
         signal,
+        onStart: () => {
+          started = true;
+        },
       });
-      if (setup.status !== "pass") {
-        if (signal?.aborted) return "skipped";
-        logWarn("trial merge " + label + ": the setup command " + setup.status);
-        return "failed";
-      }
+    } catch (err) {
+      if (signal?.aborted) return { tests: "skipped" };
+      logWarn(
+        "trial merge " + label + ": the " + name + " command threw: " + (err?.message ?? err),
+      );
+      result = { status: "error", exitCode: null, tail: "" };
     }
-    const test = await run({
-      command: testCmd,
-      timeoutSeconds: testCmdTimeout ?? DEFAULT_TIMEOUT_SECONDS,
-      cwd: workTree,
-      signal,
-    });
-    if (test.status !== "pass") {
-      if (signal?.aborted) return "skipped";
-      logWarn("trial merge " + label + ": the test command " + test.status);
-      return "failed";
-    }
-    return "passed";
-  } catch (err) {
-    if (signal?.aborted) return "skipped";
-    logWarn("trial merge " + label + ": the test command failed: " + (err?.message ?? err));
-    return "failed";
+    if (result.status === "pass") continue;
+    if (signal?.aborted) return { tests: "skipped" };
+    const { status, exitCode, tail } = result;
+    logWarn("trial merge " + label + ": the " + name + " command " + status);
+    return {
+      tests: name === "test" && started ? "failed" : "not-run",
+      notPassed: { command: name, status, exitCode, tail },
+    };
   }
+  return { tests: "passed" };
 }
 
 /**
@@ -408,7 +414,7 @@ async function trialMergeGroup(options) {
   let workTree = null;
   let canonical;
   let merges = [];
-  let tests = "skipped";
+  let outcome = { tests: "skipped" };
   let failure = null;
   let cleanupError = null;
   const runner = options.deps?.gitRunner;
@@ -429,7 +435,7 @@ async function trialMergeGroup(options) {
       const merged = await mergeHeads({ workTree, order, signal, label, runner, headRunner });
       merges = merged.merges;
       if (merged.clean && !signal?.aborted) {
-        tests = await runTests({ ...options, workTree, label });
+        outcome = await runTests({ ...options, workTree, label });
       }
     }
   } catch (err) {
@@ -440,12 +446,12 @@ async function trialMergeGroup(options) {
       cleanupError = (await removeTrialWorkTree(repo, workTree, options.deps, canonical)).error;
     }
   }
-  logInfo("trial merge group " + label + ": finished with tests " + tests);
+  logInfo("trial merge group " + label + ": finished with tests " + outcome.tests);
   return {
     ...group,
     ...(cleanupError === null ? {} : { cleanupError }),
     ...(signal?.aborted ? { canceled: true } : {}),
-    trialMerge: { merges, tests, ...(failure === null ? {} : { error: failure }) },
+    trialMerge: { merges, ...outcome, ...(failure === null ? {} : { error: failure }) },
   };
 }
 

@@ -178,15 +178,13 @@ CLI change in cliChanges.
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
 opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
-batch resume keeps the stored value; a resume takes no settings flag. The OpenCode entry does not
-deny worktree_create or fetch on opencode:///api/ (issues #2789 and #2790).
+batch resume keeps the stored value; a resume takes no settings flag.
 
 --worker-no-browser denies the browser access of every worker turn of each item that runs a worker,
 through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
 opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
-batch resume keeps the stored value; a resume takes no settings flag. The OpenCode entry does not
-deny fetch on opencode:///api/ (issue #2789).
+batch resume keeps the stored value; a resume takes no settings flag.
 
 --isolate-roles <list> denies MCP servers, skills, and slash commands on each named Claude role turn.
 A named orchestrator or reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also
@@ -501,10 +499,10 @@ async function applyControlOffline({ runsRoot, manifest, item, request }) {
   });
 }
 
-// Releases only the kept claim of an already stopped loop. A live batch owns every transition, so a
-// live supervisor lease refuses. The path creates no control request, never recreates a removed
-// store, and re-reads the checkpoint and claim inside the gate. A store removed before the gate
-// maps the gate's missing-parent error to the unknown-batch usage error.
+// Can release only the kept claim of an already stopped loop. A live batch owns every transition,
+// so a live supervisor lease refuses. The path creates no control request, never recreates a
+// removed store, and re-reads the checkpoint and claim inside the gate. A store removed before the
+// gate maps the gate's missing-parent error to the unknown-batch usage error.
 async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
   const paths = batchPaths(runsRoot);
   await deps.beforeReleaseGate?.();
