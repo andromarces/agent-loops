@@ -200,7 +200,11 @@ async function holdSlotFor(command, signal) {
  * `forceSignal` (default: the second-SIGINT signal of `signal`) ends the after-command snapshot. The
  * result then keeps the status of the command as it completed, and `workTreeChanged` and
  * `changedCount` are `null`, which means not captured.
- * @param {{ command: string, timeoutSeconds?: number, cwd: string, signal?: AbortSignal, forceSignal?: AbortSignal }} options
+ *
+ * `onStart` runs once, after the command process starts. It does not run for a command that never
+ * started, so a caller can tell the two apart for an `error` result or a thrown error.
+ * @param {{ command: string, timeoutSeconds?: number, cwd: string, signal?: AbortSignal,
+ *   forceSignal?: AbortSignal, onStart?: () => void }} options
  * @returns {Promise<object>} the advisory result: `status` is `pass`, `fail`, `timed-out`, `slot-timeout`, `error`, or `canceled` (thrown)
  */
 export async function runTestCmd({
@@ -216,6 +220,7 @@ export async function runTestCmd({
   // The platform that the kill-request record reads. A test overrides it, so no other platform
   // branch, slot read, or process identity read sees the change; production keeps process.platform.
   platform = process.platform,
+  onStart,
 }) {
   const { slot, testRun: notStarted } = await holdSlotFor(command, signal);
   if (notStarted) {
@@ -232,6 +237,7 @@ export async function runTestCmd({
       env,
       killGraceMs,
       platform,
+      onStart,
     });
   } finally {
     // A failed release never replaces the result or the cancel of the command. The slot then stays
@@ -252,6 +258,7 @@ async function runInSlot({
   env,
   killGraceMs,
   platform,
+  onStart,
 }) {
   const before = await snapshot(cwd, { signal, env });
   const startedAt = Date.now();
@@ -287,6 +294,8 @@ async function runInSlot({
       Date.now() - startedAt,
     );
   }
+  // A failed spawn has no pid.
+  if (Number.isInteger(subprocess.pid)) onStart?.();
   // The runtime owns the bound and the cancel, and kills what it owns and nothing else. execa
   // starts the command as the leader of a process group of its own on POSIX, so SIGKILL to that
   // group reaches the command and the descendants and orphans that stayed in the group. On Windows

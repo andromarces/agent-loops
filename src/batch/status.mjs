@@ -191,6 +191,7 @@ export async function readBatchStatus({ runsRoot, id, gh = null }) {
 }
 
 const PATH_LIMIT = 20;
+const TAIL_LIMIT = 2000;
 
 function copyWithoutTaskText(record) {
   if (record === null || typeof record !== "object") return record;
@@ -232,12 +233,22 @@ function compactTrialGroup(group) {
       boundList(merge, "conflicts", "conflictsTotal"),
     );
   }
+  const tail = trialMerge.notPassed?.tail;
+  if (typeof tail === "string") {
+    // The end of command output holds its failure summary.
+    trialMerge.notPassed = {
+      ...trialMerge.notPassed,
+      tail: tail.slice(-TAIL_LIMIT),
+      tailTotal: tail.length,
+    };
+  }
   return { ...next, trialMerge };
 }
 
 /**
  * The compact `batch status --batch <id>` view omits `items`, task text, and
- * `settings.taskTemplate`. It bounds each path list to 20 entries and adds its total sibling.
+ * `settings.taskTemplate`. It bounds each path list to 20 entries and each
+ * `trialMerge.notPassed.tail` to its last 2000 characters, and adds the total sibling.
  */
 export function compactBatchStatus(view) {
   if (view === null || typeof view !== "object") return view;

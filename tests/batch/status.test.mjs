@@ -683,6 +683,32 @@ test("compact path lists keep the first 20 entries and the total for all four li
   }
 });
 
+// Usefulness: issue #2793 bounds the command tail in compact status, and leaves an entry stored
+// before the field unchanged.
+test("compact status keeps the last 2000 characters of a command tail and its total", () => {
+  const notPassed = {
+    command: "test",
+    status: "fail",
+    exitCode: 1,
+    tail: `${"x".repeat(3000)}last line`,
+  };
+  const compact = compactBatchStatus({
+    loops: [],
+    trialMergeGroups: [
+      { pulls: [1, 2], paths: [], trialMerge: { merges: [], tests: "failed", notPassed } },
+      { pulls: [3, 4], paths: [], trialMerge: { merges: [], tests: "failed" } },
+    ],
+  });
+  const [bounded, old] = compact.trialMergeGroups.map((group) => group.trialMerge);
+  expect(bounded.notPassed).toStrictEqual({
+    ...notPassed,
+    tail: notPassed.tail.slice(-2000),
+    tailTotal: 3009,
+  });
+  expect(old).toStrictEqual({ merges: [], tests: "failed" });
+  expect(notPassed.tail).toHaveLength(3009);
+});
+
 // Usefulness: a partial stored record with a missing path list never crashes the compact projection (issue 2725).
 test("compact status tolerates a missing path list", () => {
   const compact = compactBatchStatus({

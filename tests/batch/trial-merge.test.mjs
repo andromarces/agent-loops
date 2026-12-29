@@ -22,9 +22,12 @@ import {
   trialMergePlanOf,
   trialMergeSkippedGroupsOf,
 } from "../../src/batch/trial-merge.mjs";
+import { compactBatchStatus, compactSummary } from "../../src/batch/status.mjs";
 
 const PASS = 'node -e "process.exit(0)"';
 const FAIL = 'node -e "process.exit(1)"';
+const NOISY_FAIL =
+  "node -e \"process.stdout.write('x'.repeat(20000)+'\\nlast line '+process.env.AGENT_LOOP_DUMMY_TOKEN);process.exitCode=3\"";
 const LOCKED =
   "node -e \"const fs=require('fs');fs.mkdirSync('locked');fs.writeFileSync('locked/file.txt','x');fs.chmodSync('locked',0o555)\"";
 const HARD_LINK =
@@ -510,6 +513,59 @@ test("a failing test command reports failed", async () => {
   expect(result[0].trialMerge.tests).toBe("failed");
 });
 
+// Usefulness: issue #2793 requires the exit code and the output of a failing test command, redacted
+// and bounded by the real runner, in the entry and in each printed form.
+test("a failing test command stores its exit code and a bounded, redacted tail", async () => {
+  const secret = "synthetic-2793-output-value";
+  vi.stubEnv("AGENT_LOOP_DUMMY_TOKEN", secret);
+  try {
+    const { main, base } = await trialRepo();
+    const root = await workTreeRoot();
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: NOISY_FAIL,
+      testCmdTimeout: 60,
+    });
+    const { tests, notPassed } = result[0].trialMerge;
+    expect(tests).toBe("failed");
+    expect(notPassed).toMatchObject({ command: "test", status: "fail", exitCode: 3 });
+    expect(notPassed.tail.length).toBeLessThanOrEqual(8 * 1024);
+    expect(notPassed.tail).toContain("last line [redacted:AGENT_LOOP_DUMMY_TOKEN]");
+    const summary = { loops: [], trialMergeGroups: result };
+    for (const printed of [summary, compactSummary(summary), compactBatchStatus(summary)]) {
+      expect(JSON.stringify(printed)).not.toContain(secret);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: issue #2793 separates a test command whose process never started, here a failed
+// spawn in the real runner, from a test failure.
+test("a test command that cannot be spawned reports not-run", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    // No shell takes a NUL character, so the spawn fails.
+    testCmd: "true\0",
+    testCmdTimeout: 60,
+  });
+  const { merges: _merges, ...outcome } = result[0].trialMerge;
+  expect(outcome).toStrictEqual({
+    tests: "not-run",
+    notPassed: { command: "test", status: "error", exitCode: null, tail: "" },
+  });
+});
+
 // Usefulness: an absent test command reports skipped and runs no setup, as ADR 0191 states.
 test("no test command reports skipped and runs no setup", async () => {
   const { main, base } = await trialRepo();
@@ -613,8 +669,9 @@ test("a PR fetch refspec mapping creates no local ref", async () => {
   }
 });
 
-// Usefulness: an invalid slot setting refuses the test run and the trial reports failed.
-test("an invalid test slot setting reports failed", async () => {
+// Usefulness: an invalid slot setting refuses the test run, and a command that did not run does not
+// read as a test failure (issue #2793).
+test("an invalid test slot setting reports not-run", async () => {
   const { main, base } = await trialRepo();
   const root = await workTreeRoot();
   const saved = process.env.AGENT_LOOP_TEST_SLOTS;
@@ -629,7 +686,11 @@ test("an invalid test slot setting reports failed", async () => {
       testCmd: PASS,
       testCmdTimeout: 60,
     });
-    expect(result[0].trialMerge.tests).toBe("failed");
+    const { merges: _merges, ...outcome } = result[0].trialMerge;
+    expect(outcome).toStrictEqual({
+      tests: "not-run",
+      notPassed: { command: "test", status: "error", exitCode: null, tail: "" },
+    });
   } finally {
     if (saved === undefined) delete process.env.AGENT_LOOP_TEST_SLOTS;
     else process.env.AGENT_LOOP_TEST_SLOTS = saved;
@@ -841,5 +902,95 @@ test("a trial merge error holds no secret that ends in a line break", async () =
     expect(error === "git fetch failed: fatal: [redacted:AGENT_LOOP_DUMMY_TOKEN]").toBe(true);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: issue #2793 calls only a started test command failed, and stores the name, status,
+// exit code, and tail of a command that did not pass. A real run cannot force these statuses.
+test("the trial result maps each command status to tests and the command that did not pass", async () => {
+  const ran = (status, more) => ({ started: true, status, ...more });
+  const refused = (status) => ({ status });
+  const notPassed = (command, status, exitCode = null, tail = "output") => ({
+    command,
+    status,
+    exitCode,
+    tail,
+  });
+  const cases = [
+    { runs: [ran("pass", { exitCode: 0 })], expected: { tests: "passed" } },
+    {
+      setup: true,
+      runs: [ran("pass", { exitCode: 0 }), ran("pass", { exitCode: 0 })],
+      expected: { tests: "passed" },
+    },
+    {
+      runs: [ran("timed-out")],
+      expected: { tests: "failed", notPassed: notPassed("test", "timed-out") },
+    },
+    {
+      // A signal ended the started command.
+      runs: [ran("error")],
+      expected: { tests: "failed", notPassed: notPassed("test", "error") },
+    },
+    {
+      runs: [refused("slot-timeout")],
+      expected: { tests: "not-run", notPassed: notPassed("test", "slot-timeout") },
+    },
+    {
+      runs: [refused("error")],
+      expected: { tests: "not-run", notPassed: notPassed("test", "error") },
+    },
+    {
+      runs: [{ started: true, throws: true }],
+      expected: { tests: "failed", notPassed: notPassed("test", "error", null, "") },
+    },
+    {
+      runs: [{ throws: true }],
+      expected: { tests: "not-run", notPassed: notPassed("test", "error", null, "") },
+    },
+    {
+      setup: true,
+      runs: [ran("fail", { exitCode: 2 })],
+      expected: { tests: "not-run", notPassed: notPassed("setup", "fail", 2) },
+    },
+    {
+      setup: true,
+      runs: [ran("timed-out")],
+      expected: { tests: "not-run", notPassed: notPassed("setup", "timed-out") },
+    },
+    {
+      setup: true,
+      runs: [{ started: true, throws: true }],
+      expected: { tests: "not-run", notPassed: notPassed("setup", "error", null, "") },
+    },
+  ];
+  const root = await workTreeRoot();
+  const warnings = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const { setup: withSetup, runs, expected } of cases) {
+      const pending = [...runs];
+      const runTestCmd = vi.fn(async ({ onStart }) => {
+        const { started, throws, ...result } = pending.shift();
+        if (started) onStart();
+        if (throws) throw new Error("simulated snapshot failure");
+        return { exitCode: null, tail: "output", ...result };
+      });
+      const [group] = await trialMergeGroupsOf({
+        groups: [{ pulls: [11, 12], paths: [] }],
+        loops: [loop(11), loop(12)],
+        repo: "repo",
+        base: "main",
+        workTreeRoot: root,
+        setupCmd: withSetup ? "setup" : null,
+        testCmd: "test",
+        deps: { runTestCmd, gitRunner: fakeGit(() => ({})).runner },
+      });
+      const { merges: _merges, ...outcome } = group.trialMerge;
+      const label = JSON.stringify(runs);
+      expect(outcome, label).toStrictEqual(expected);
+      expect(runTestCmd, label).toHaveBeenCalledTimes(runs.length);
+    }
+  } finally {
+    warnings.mockRestore();
   }
 });
