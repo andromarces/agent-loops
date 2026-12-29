@@ -31,6 +31,12 @@ A state directory can hold archived `state.<timestamp>.json` files of earlier ru
 
 The claim rule of ADR 0209 decision 5 stays in force. Decision 2 applies the same claim to the first removal.
 
+## Probe of two overlapping calls (Windows, 2026-12-29)
+
+[Run 52439554285](https://github.com/andromarces/agent-loops/actions/runs/52439554285) probed commit `04ae4aea` with a fake `claude` CLI on `windows-latest`. The runner had image `win25-vs2026` `20261213.340.1`, Windows Server 2025 build `10.0.26100`, and Node `v24.24.0`. One state directory held one current and three archived states, and an `--import` preload recorded each call. In one case, the preload held the first delete part way, and a second call started and ended inside that hold. In 16 trials without a hold, each second call started during a first delete of about three seconds. In 15 of these trials, the second call also listed the moved directory before that delete ended.
+
+All 34 calls of the two cases exited 0, and each first call reported `removed: true`. Only two control entries that name another state file stayed, and no moved directory, claim file, or lock file stayed. Each second call reported `removed: false` with the reason `no state directory for --cwd: nothing to remove`. In the held case, the state directory for `--cwd` was absent under its original name, but the moved directory still held 106 files. The reason does not name that directory. That exit 0 matches the consequence below about a held claim.
+
 ## Consequences
 
 - An entry of a parent session that only an unreadable file names stays. The parent guard does not deny that session for another parent's run.
