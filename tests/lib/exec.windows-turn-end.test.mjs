@@ -55,6 +55,13 @@ function child() {
   return { state, node, kill, finish };
 }
 
+// The text of each warning that the runtime logs during the test.
+function warnings() {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  return () => warn.mock.calls.join("\n");
+}
+
 const turn = (options) => exec("claude", [], { windowsTurnEnd: true, ...options }).catch((e) => e);
 
 // Usefulness: a turn with no cancel and no timeout pays nothing.
@@ -339,8 +346,13 @@ test("runs the bounded kill at once when the forced signal aborts during the ste
 
 // A call that is canceled or that times out, on a child that survives each kill. The abort of
 // `cancelSignal` arms the force kill after the delay that the call hands to execa. The shape
-// "bounded without a timeout" has a cancel alone.
-function survivor(shape, step, { timeout = 5, stdout, forceKillAfterDelay: given } = {}) {
+// "bounded without a timeout" has a cancel alone, and "posix" is a plain POSIX `exec` with no step.
+// `timeoutFiresAt` delays the timeout callback of the call, as a busy event loop does.
+function survivor(
+  shape,
+  step,
+  { timeout = 5, stdout, forceKillAfterDelay: given, timeoutFiresAt } = {},
+) {
   vi.useFakeTimers();
   const events = [];
   const doubles = child();
@@ -350,14 +362,31 @@ function survivor(shape, step, { timeout = 5, stdout, forceKillAfterDelay: given
     stdout.once("end", () => doubles.finish({ exitCode: 1 }));
     onTestFinished(() => void stdout.destroy());
   }
-  endWindowsTurn.mockImplementationOnce(() => step(events));
+  if (step) endWindowsTurn.mockImplementationOnce(() => step(events));
+  if (shape === "posix") Object.defineProperty(process, "platform", { value: "linux" });
   const controller = new AbortController();
   const { signal } = controller;
+  const fakeSetTimeout = globalThis.setTimeout;
+  const late =
+    timeoutFiresAt &&
+    vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation((action, ms, ...args) =>
+        fakeSetTimeout(action, ms === timeout * 1000 ? timeoutFiresAt : ms, ...args),
+      );
   const call =
-    shape === "turn"
-      ? turn({ signal, timeout, forceKillAfterDelay: given })
-      : bounded({ signal, timeoutMs: shape === "bounded" ? timeout * 1000 : 0 });
+    shape === "posix"
+      ? exec("claude", [], { signal, timeout }).catch((e) => e)
+      : shape === "turn"
+        ? turn({ signal, timeout, forceKillAfterDelay: given })
+        : bounded({ signal, timeoutMs: shape === "bounded" ? timeout * 1000 : 0 });
+  late?.mockRestore();
   const run = { ...doubles, events };
+  // The root process ends, and the call stays open while a pipe is held.
+  run.exit = () => {
+    doubles.node.exitCode = 1;
+    doubles.node.emit("exit", 1, null);
+  };
   run.outcome = call.then((result) => {
     events.push("settled");
     run.settledAt = performance.now();
@@ -432,8 +461,8 @@ test.each(
   expect(vi.getTimerCount()).toBe(0);
 });
 
-// Requirement: the first trigger owns the one give-up, and a step within its deadline keeps the
-// give-up time of a call with no step, also with a later trigger (ADR 0423).
+// Requirement: a step within its deadline keeps the give-up time of a call with no step, also with a
+// later trigger (ADR 0423).
 test.each(
   ["turn", "bounded"].flatMap((shape) => [
     [shape, "cancel", "timeout"],
@@ -452,32 +481,159 @@ test.each(
   expect(vi.getTimerCount()).toBe(0);
 });
 
-// Requirement: a child that exits with a held pipe is cut at the one give-up of the first trigger,
-// also after a late step, and a later trigger does not cut it earlier (ADR 0423).
-test.each(
-  [
-    ["turn", 7000, 10_000],
-    ["turn", 10_000, 13_000],
-    ["bounded", 7000, 10_000],
-    ["bounded", 10_000, 12_000],
-  ].flatMap((row) => [
-    [...row, "cancel", "timeout"],
-    [...row, "timeout", "cancel"],
-  ]),
-)(
-  "cuts the held pipe of a %s with a step of %i ms at %i ms after a %s and a %s",
-  async (shape, stepMs, giveUpMs, first, later) => {
-    const call = survivor(shape, stepOf(stepMs), { timeout: 1, stdout: new Socket() });
-    await call.trigger(first);
+// Triggers `first`, and `later` one second after it. Returns the time of `first`.
+async function twoTriggers(call, first, later) {
+  await call.trigger(first);
+  const at = performance.now();
+  if (later === "cancel") await vi.advanceTimersByTimeAsync(1000);
+  await call.trigger(later);
+  return at;
+}
+
+const BOTH = { isCanceled: true, timedOut: true };
+
+// Requirement: each trigger keeps its own give-up check of an exited child, so a reader that was
+// paused at the first check does not delay the cut to the next round (ADR 0423).
+test.each([
+  ["turn", "cancel", "timeout", BOTH],
+  ["turn", "timeout", "cancel", FLAGS.timeout],
+  ["bounded", "cancel", "timeout", FLAGS.cancel],
+  ["bounded", "timeout", "cancel", FLAGS.timeout],
+  // The double sets no flag of execa, so the check that cuts the read names the result.
+  ["posix", "cancel", "timeout", FLAGS.timeout],
+  ["posix", "timeout", "cancel", FLAGS.cancel],
+])(
+  "cuts the held pipe of a %s paused at the check of its %s, at the check of a later %s",
+  async (shape, first, later, flags) => {
+    const stdout = new Socket();
+    const step = shape === "posix" ? null : stepOf(7000);
+    const call = survivor(shape, step, { timeout: 1, stdout });
+    const at = await twoTriggers(call, first, later);
+    const advanceTo = (ms) => vi.advanceTimersByTimeAsync(at + ms - performance.now());
+    await advanceTo(9500);
+    call.exit();
+    await advanceTo(9900);
+    stdout.pause();
+    await advanceTo(10_500);
+    stdout.resume();
+    // Output every 2 s keeps the idle pipe bound from the cut.
+    for (let ms = 10_500; ms < 22_000; ms += 2000) {
+      await advanceTo(ms);
+      if (call.settledAt === undefined) stdout.push("output");
+    }
+    expect(call.settledAt - at).toBe(11_000);
+    expect(await call.outcome).toMatchObject(flags);
+  },
+);
+
+// Requirement: an exited child gets no deferral, also while its force kill is not yet due (ADR 0423).
+test.each(["turn", "bounded"])(
+  "cuts the held pipe of an exited %s ten seconds after its cancel, after a late step",
+  async (shape) => {
+    const call = survivor(shape, stepOf(9000), { stdout: new Socket() });
+    await call.trigger("cancel");
     const at = performance.now();
-    if (later === "cancel") await vi.advanceTimersByTimeAsync(1000);
-    await call.trigger(later);
+    await vi.advanceTimersByTimeAsync(9500);
+    call.exit();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(call.settledAt - at).toBe(KILL_GRACE_MS);
+    expect(await call.outcome).toMatchObject(FLAGS.cancel);
+  },
+);
+
+// Requirement: a root that is live at the check and exits during the deferral keeps the deferred
+// wait, with no special path (ADR 0423).
+test.each([
+  ["turn", 13_000],
+  ["bounded", 12_000],
+])("cuts the held pipe of a %s that exits during its deferral at %i ms", async (shape, cutMs) => {
+  const call = survivor(shape, stepOf(10_000), { stdout: new Socket() });
+  await call.trigger("cancel");
+  const at = performance.now();
+  await vi.advanceTimersByTimeAsync(10_500);
+  call.exit();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(call.settledAt - at).toBe(cutMs);
+  expect(await call.outcome).toMatchObject(FLAGS.cancel);
+});
+
+// Requirement: the give-up check of a later trigger reads an exited child as before, also during the
+// deferral of the first check (ADR 0423).
+test.each([
+  ["turn", "cancel", "timeout", BOTH],
+  ["turn", "timeout", "cancel", FLAGS.timeout],
+  ["bounded", "cancel", "timeout", FLAGS.cancel],
+  ["bounded", "timeout", "cancel", FLAGS.timeout],
+])(
+  "cuts the held pipe of a %s that exits during the deferral of its %s, at a later %s",
+  async (shape, first, later, flags) => {
+    const call = survivor(shape, stepOf(10_000), { timeout: 1, stdout: new Socket() });
+    const at = await twoTriggers(call, first, later);
     await vi.advanceTimersByTimeAsync(at + 10_500 - performance.now());
-    Object.assign(call.node, { exitCode: 1 });
-    call.node.emit("exit", 1, null);
+    call.exit();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(call.settledAt - at).toBe(giveUpMs);
-    expect(await call.outcome).toMatchObject(FLAGS[first]);
+    expect(call.settledAt - at).toBe(11_000);
+    expect(await call.outcome).toMatchObject(flags);
+  },
+);
+
+// Requirement: a second give-up during the deferral adds no deferral and no settle (ADR 0423).
+test.each([
+  ["turn", 13_500],
+  ["bounded", 12_500],
+])("defers the give-up of a %s once, to %i ms, for two triggers", async (shape, giveUpMs) => {
+  const logged = warnings();
+  const call = survivor(shape, stepOf(10_500), { timeout: 1 });
+  const at = await twoTriggers(call, "cancel", "timeout");
+  await vi.advanceTimersByTimeAsync(at + 11_200 - performance.now());
+  // The force kill of the child and one deferred give-up.
+  expect(vi.getTimerCount()).toBe(2);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(call.settledAt - at).toBe(giveUpMs);
+  expect(call.events).toEqual(["step ended", "kill", "force kill", "settled"]);
+  expect(await call.outcome).toMatchObject(FLAGS.cancel);
+  expect(vi.getTimerCount()).toBe(0);
+  // A deferred give-up names no wait.
+  expect(logged()).toContain("did not exit after the cancel");
+});
+
+// Requirement: the give-up of a timeout counts from the launch, also when the timeout callback runs
+// late (ADR 0423).
+test.each(["turn", "bounded"])(
+  "gives up a %s 15 s after launch when its 5 s timeout callback runs at 7 s",
+  async (shape) => {
+    const call = survivor(shape, stepOf(1000), { timeoutFiresAt: 7000 });
+    const at = performance.now();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(call.settledAt - at).toBe(15_000);
+    expect(await call.outcome).toMatchObject(FLAGS.timeout);
+  },
+);
+
+// Requirement: a call with no step gets no deferral (ADR 0423). The forced signal skips the step.
+test.each(["turn", "bounded"])(
+  "gives up a %s with no step ten seconds after its cancel",
+  async (shape) => {
+    vi.useFakeTimers();
+    child();
+    const logged = warnings();
+    const controller = new AbortController();
+    onTestFinished(cancelOnSigInt(controller, { cancelFile: "" }));
+    // Only the forced signal of this controller is needed, so no real signal is sent.
+    Object.defineProperty(forceCancelSignal(controller.signal), "aborted", { value: true });
+    const run = shape === "turn" ? turn : bounded;
+    let settledAt;
+    const outcome = run({ signal: controller.signal }).then((result) => {
+      settledAt = performance.now();
+      return result;
+    });
+    const at = performance.now();
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(settledAt - at).toBe(KILL_GRACE_MS);
+    expect(await outcome).toMatchObject(FLAGS.cancel);
+    expect(logged()).toContain("did not exit 10000ms after the cancel");
+    expect(endWindowsTurn).not.toHaveBeenCalled();
   },
 );
 

@@ -93,9 +93,10 @@ function withPnpmDepsCheckWarn(env) {
 // a slow consumer. A descendant that inherited a pipe and outlived the child keeps the pipe open.
 // The exit event of the child is then the last event that execa sees.
 const STDIO_DRAIN_GRACE_MS = 3000;
-// Wait for a child to exit, from the first timeout or cancel. A late turn end step extends it
-// (ADR 0423). It exceeds the force-kill delays of `exec` (5 s) and `execBounded` (1 s). A child that
-// no kill ends, for example one stuck in a kernel I/O request, never emits `exit`.
+// Bound on the wait for a child to exit after the timeout or the cancel killed it. It exceeds the
+// force-kill delays of `exec` (5 s) and `execBounded` (1 s). A child that no kill ends, for example
+// one stuck in a kernel I/O request, never emits `exit`. A late turn end step can defer the end of
+// this wait (ADR 0423).
 export const KILL_GRACE_MS = 10_000;
 
 // The time that a child has to exit, after the force kill that follows a turn end step, before the
@@ -143,15 +144,15 @@ function drainGraceOf(value) {
  * on its own.
  * - `drainGraceMs` bounds an idle pipe that another process holds open after the child exits.
  *   The call then signals the process group it owns (POSIX) and ends that pipe.
- * - `KILL_GRACE_MS` bounds a child that no exit follows, from the first trigger of `timeoutMs` and
- *   `signal`. The call settles as timed out or canceled with empty output, and the parent ends its pipe ends.
+ * - `KILL_GRACE_MS` bounds a child that no exit follows after `timeoutMs` or `signal`. The call
+ *   settles as timed out or canceled with empty output, and the parent ends its pipe ends.
  *   A child that exited keeps its output. When a pipe is still open at that time, and no open pipe
  *   is paused or holds unread bytes, the open pipes end as above, and the result is marked timed
  *   out or canceled. Otherwise the check repeats after another `KILL_GRACE_MS`. A pipe behind an
  *   execa transform is not checked.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
- * of an exited child (ADR 0017). For a live child with a Windows turn end step, the bound lasts at
- * least `forceKillMs` and `FORCE_KILL_MARGIN_MS` past the kill after the step (ADR 0423).
+ * of an exited child (ADR 0017). With a Windows turn end step, one deferral can move the give-up of a
+ * live child to `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the present kill (ADR 0423).
  */
 function settleWithin(
   subprocess,
@@ -167,9 +168,8 @@ function settleWithin(
 ) {
   const child = subprocess.nodeChildProcess ?? subprocess;
   const timers = new Set();
-  let settled = false;
   const { promise: gaveUp, resolve: stopWaiting } = Promise.withResolvers();
-  const after = (ms, action) => settled || timers.add(setTimeout(action, ms));
+  const after = (ms, action) => timers.add(setTimeout(action, ms));
   // The OS pipes of the child. With a transform, the stream is the output of the transform. Execa
   // ends that stream with its input, so the bound leaves it alone.
   const pipes = [child.stdout, child.stderr].filter((stream) => stream instanceof Socket);
@@ -198,16 +198,25 @@ function settleWithin(
     // The descendant no longer holds the call.
     endPipes();
   };
-  const giveUp = (reason) => {
+  let deferred = false;
+  let settled = false;
+  const forceKillLeft = () =>
+    turnEnd.killedAt + forceKillMs + FORCE_KILL_MARGIN_MS - performance.now();
+  const giveUp = (reason, released = false) => {
     if (exited) return giveUpExited(reason);
-    // The kill of a live child follows its turn end step. A late step also leaves no time for the
-    // force kill, so the give-up waits for it.
-    if (turnEnd?.step) {
-      if (turnEnd.killedAt === undefined) return void turnEnd.step.then(() => giveUp(reason));
-      const left = turnEnd.killedAt + forceKillMs + FORCE_KILL_MARGIN_MS - performance.now();
-      if (left > 0) return void after(left, () => giveUp(reason));
+    // The one deferral of a call, for a live child beside its turn end step (ADR 0423). Until its
+    // end, each other give-up of a live child is dropped, also one that fires at that end.
+    if (!released) {
+      if (deferred) return;
+      if (turnEnd?.step && forceKillLeft() > 0) {
+        deferred = true;
+        const release = () => giveUp(reason, true);
+        return void turnEnd.step.then(() => settled || after(forceKillLeft(), release));
+      }
     }
-    logWarn(`${label}: the child did not exit after ${reason}; not waiting`);
+    // A deferred give-up names no wait, because the step sets it.
+    const waited = released ? "" : ` ${killGraceMs}ms`;
+    logWarn(`${label}: the child did not exit${waited} after ${reason}; not waiting`);
     endPipes();
     for (const stream of pipes) stream.destroy();
     child.unref?.();
@@ -249,19 +258,12 @@ function settleWithin(
     exited = true;
     armDrain();
   };
-  // The first trigger owns the one give-up timer. A later trigger neither adds nor moves it.
-  let triggered = false;
-  const armGiveUp = (reason) => {
-    if (triggered) return;
-    triggered = true;
-    after(killGraceMs, () => giveUp(reason));
-  };
-  const onAbort = () => armGiveUp("the cancel");
+  const onAbort = () => after(killGraceMs, () => giveUp("the cancel"));
 
   for (const stream of pipes) stream.on("data", onRead);
   if (child.exitCode != null || child.signalCode != null) onExit();
   else child.once?.("exit", onExit);
-  if (timeoutMs > 0) after(timeoutMs, () => armGiveUp("the timeout"));
+  if (timeoutMs > 0) after(timeoutMs + killGraceMs, () => giveUp("the timeout"));
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -292,12 +294,13 @@ function settleWithin(
  * step and then `kill`, or runs `kill` at once for an exited child or an aborted forced signal. A
  * call of `end` after the step started does nothing. An abort of `forceSignal` ends a running step.
  * `trigger` names the trigger that classifies the result of `exec`. `step` never rejects, and
- * `killedAt` is the `performance.now()` time of the kill that followed it (ADR 0423).
+ * `killedAt` is the `performance.now()` time of the kill that followed it, `Infinity` before that
+ * kill (ADR 0423).
  */
 function windowsEnd(subprocess, { cwd, label, signal, forceSignal }) {
   const child = subprocess.nodeChildProcess ?? subprocess;
   const isLive = () => child.exitCode === null && child.signalCode === null;
-  const state = { trigger: null, step: undefined, killedAt: undefined };
+  const state = { trigger: null, step: undefined, killedAt: Infinity };
   state.end = (trigger, kill) => {
     if (state.step) return;
     // A timeout stands whatever the child state, as on POSIX. A cancel of an exited child leaves
