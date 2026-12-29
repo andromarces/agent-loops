@@ -2,11 +2,17 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: the deny list of decision 1, decision 3, and the `opencode.worktree_create` statements in Consequences, replaced by [ADR 0420](0420-deny-worktree-creation-on-opencode-no-shell-turns.md). In force: every other part.
 
 Partially supersedes [ADR 0259: Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). The replaced parts are decision 4, the consequence about the read-only no-shell plan entry, and alternative 3. Every other part stays in force.
 
 Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md). The replaced part is the read-only worker turn entry of decision 2. Every other part that ADR 0259 left in force stays in force.
+
+## Superseded by
+
+Partially superseded by [ADR 0420: Deny worktree creation on OpenCode no-shell turns](0420-deny-worktree-creation-on-opencode-no-shell-turns.md). The replaced parts are the deny list of decision 1, decision 3, and the `opencode.worktree_create` statements in Consequences.
 
 ## Date
 

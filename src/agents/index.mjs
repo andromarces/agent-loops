@@ -65,8 +65,8 @@ export const supportedAgents = new Set([...Object.keys(defaultAgents), ...AGENT_
 /**
  * The worker CLIs whose adapter denies the built-in process-launch tools of a worker turn on a
  * `--worker-no-shell` run, through a flag or config that a live probe showed to be enforced
- * (ADR 0243, ADR 0245). By a code reading, OpenCode worker turns leave two routes open (issues
- * #2789 and #2790). Init refuses the flag for any other worker CLI.
+ * (ADR 0243, ADR 0245). By a code reading, OpenCode worker turns leave one route open (issue
+ * #2789). Init refuses the flag for any other worker CLI.
  */
 export const noShellAgents = new Set(["claude", "copilot", "opencode"]);
 

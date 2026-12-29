@@ -179,7 +179,7 @@ worker, through the worker CLI's own flag or config. It is accepted for --worker
 opencode, and refused before any state write for codex, agy, muse, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag. The OpenCode entry does not
-deny worktree_create or fetch on opencode:///api/ (issues #2789 and #2790).
+deny fetch on opencode:///api/, which can reach worktree routes (issue #2789).
 
 --worker-no-browser denies the browser access of every worker turn of each item that runs a worker,
 through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
