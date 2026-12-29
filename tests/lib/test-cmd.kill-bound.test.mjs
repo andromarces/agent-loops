@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { trackedTempDir } from "../fs-helpers.mjs";
 
 // The mocked child never exits after the runtime kill, so only the kill bound can settle the run
@@ -45,6 +45,7 @@ vi.mock("execa", async () => {
       finally: (...callbacks) => never.finally(...callbacks),
     };
     state.child = child;
+    state.launchedAt = performance.now();
     return child;
   };
   const drain = () => {
@@ -91,6 +92,7 @@ vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
 }));
 
 import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
+import { withMutationCheck } from "../../src/lib/snapshot.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { endWindowsTurn } from "../../src/lib/windows-turn-end.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -319,6 +321,55 @@ test.each([
     expect(kill.mock.calls).toEqual([["SIGKILL"]]);
     expect(endWindowsTurn).toHaveBeenCalledOnce();
     expect(endWindowsTurn.mock.calls[0][0]).toMatchObject({ rootPid: 4242, label: "test command" });
+  },
+  30_000,
+);
+
+// Requirement: a deferred give-up moves only the settle time of a test command (ADR 0423). A later
+// trigger counts only before the step ends, at which a call with no deferral settles. The times
+// count from the launch, and the step of 10.5 s starts at the first trigger.
+test.each([
+  ["a timeout, then a cancel after the step", 1, 12_000, false, "timed-out", true],
+  ["a timeout, then a cancel during the step", 1, 11_200, true, "canceled", true],
+  ["a cancel, then a timeout after the step", 11, 0, true, "canceled", false],
+  ["a cancel, then a timeout during the step", 10.2, 0, true, "canceled", true],
+])(
+  "reports a late step of a surviving Windows test command: %s",
+  async (_name, timeoutSeconds, cancelAtMs, thrown, status, timedOut) => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const cwd = await setup();
+    state.fixedGit = true;
+    endWindowsTurn.mockReset();
+    endWindowsTurn.mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 10_500)));
+    const controller = new AbortController();
+    const { signal } = controller;
+    const outcome = runTestCmd({
+      command: "stuck-command",
+      timeoutSeconds,
+      cwd,
+      signal,
+      platform: "win32",
+    }).then(
+      (run) => ({ thrown: false, run }),
+      (error) => ({ thrown: true, run: error.testRun }),
+    );
+    await waitForChild();
+    await vi.advanceTimersByTimeAsync(
+      Math.max(0, state.launchedAt + cancelAtMs - performance.now()),
+    );
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await outcome).toMatchObject({ thrown, run: { status, timedOut, exitCode: null } });
+    if (thrown) return;
+    // The cancel still reaches the caller: the reviewer turn after the command does not start.
+    vi.useRealTimers();
+    state.fixedGit = false;
+    const reviewerTurn = vi.fn();
+    await expect(
+      withMutationCheck(cwd, "reviewer", reviewerTurn, { signal }),
+    ).rejects.toMatchObject({ isCanceled: true });
+    expect(reviewerTurn).not.toHaveBeenCalled();
   },
   30_000,
 );

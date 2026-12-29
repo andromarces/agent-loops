@@ -208,6 +208,8 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
   if (signal?.aborted) return setupFailure({ isCanceled: true });
   const run = deps.execBounded ?? execBounded;
   let result;
+  // Read when the outcome is fixed, which can be before the settle (ADR 0423).
+  let canceled;
   try {
     result = await startUserCommand(() => {
       const { file, args, options } = shellCommand(command, deps.platform ?? process.platform);
@@ -216,6 +218,9 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
         timeoutMs: timeoutSeconds * 1000,
         signal,
         windowsEndLabel: "setup command",
+        onFixed: () => {
+          canceled = signal?.aborted === true;
+        },
         platform: deps.platform,
         // Execa strips one final newline by default. A secret value that ends in a newline matches
         // the exact-value redaction (ADR 0017) only verbatim, so it stays until redaction runs.
@@ -232,7 +237,7 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
   return setupFailure({
     exitCode: Number.isInteger(result.exitCode) ? result.exitCode : null,
     timedOut: result.timedOut === true,
-    isCanceled: result.isCanceled === true || signal?.aborted === true,
+    isCanceled: result.isCanceled === true || (canceled ?? signal?.aborted === true),
     stderr: result.stderr,
   });
 }

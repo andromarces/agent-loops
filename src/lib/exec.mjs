@@ -99,8 +99,8 @@ const STDIO_DRAIN_GRACE_MS = 3000;
 // this wait (ADR 0423).
 export const KILL_GRACE_MS = 10_000;
 
-// The time that a child has to exit, after the force kill that follows a turn end step, before the
-// give-up (ADR 0423).
+// The time that a child has to exit, after the force kill that follows a turn end step, before a
+// deferred settle (ADR 0423).
 const FORCE_KILL_MARGIN_MS = 1000;
 
 // The force-kill delay of a `windowsTurnEnd` child after its abort, which follows the turn end step.
@@ -109,6 +109,9 @@ const WINDOWS_FORCE_KILL_MS = 2000;
 // The longest wait for a turn end step. A step has the deadline `TURN_END_DEADLINE_MS`, but a loaded
 // host can run past it. This wait therefore ends only a step that does not settle.
 const STEP_BACKSTOP_MS = TURN_END_DEADLINE_MS + 5000;
+
+// Execa takes an absent value and `true` as its 5 s default, and `false` sends no force kill.
+const forceKillMsOf = (delay = true) => (delay === true ? 5000 : Number(delay));
 
 // The longest delay that a Node timer accepts. A turnEnd child validates its timeout the same way,
 // because execa does not see that value on its own timeout option.
@@ -151,8 +154,11 @@ function drainGraceOf(value) {
  *   out or canceled. Otherwise the check repeats after another `KILL_GRACE_MS`. A pipe behind an
  *   execa transform is not checked.
  * A descendant that left the process group survives both bounds, and so does a Windows descendant
- * of an exited child (ADR 0017). With a Windows turn end step, one deferral can move the give-up of a
- * live child to `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the present kill (ADR 0423).
+ * of an exited child (ADR 0017).
+ *
+ * With a Windows turn end step, the give-up of a live child can settle later: at the child exit, or
+ * `forceKillMs` plus `FORCE_KILL_MARGIN_MS` after the present kill. Its result and its checks end
+ * at the give-up. `onFixed` runs when the step of such a later settle ends (ADR 0423).
  */
 function settleWithin(
   subprocess,
@@ -164,6 +170,7 @@ function settleWithin(
     drainGraceMs = STDIO_DRAIN_GRACE_MS,
     turnEnd = null,
     forceKillMs = 0,
+    onFixed,
   },
 ) {
   const child = subprocess.nodeChildProcess ?? subprocess;
@@ -198,29 +205,27 @@ function settleWithin(
     // The descendant no longer holds the call.
     endPipes();
   };
-  let deferred = false;
+  // The result of a give-up of a live child.
+  let held;
   let settled = false;
   const forceKillLeft = () =>
     turnEnd.killedAt + forceKillMs + FORCE_KILL_MARGIN_MS - performance.now();
-  const giveUp = (reason, released = false) => {
+  // Ends each check of this call.
+  const disarm = () => {
+    timers.forEach(clearTimeout);
+    clearTimeout(drainTimer);
+    for (const stream of pipes) stream.off("data", onRead);
+    child.off?.("exit", onExit);
+    signal?.removeEventListener("abort", onAbort);
+  };
+  const giveUp = (reason) => {
     if (exited) return giveUpExited(reason);
-    // The one deferral of a call, for a live child beside its turn end step (ADR 0423). Until its
-    // end, each other give-up of a live child is dropped, also one that fires at that end.
-    if (!released) {
-      if (deferred) return;
-      if (turnEnd?.step && forceKillLeft() > 0) {
-        deferred = true;
-        const release = () => giveUp(reason, true);
-        return void turnEnd.step.then(() => settled || after(forceKillLeft(), release));
-      }
-    }
-    // A deferred give-up names no wait, because the step sets it.
-    const waited = released ? "" : ` ${killGraceMs}ms`;
-    logWarn(`${label}: the child did not exit${waited} after ${reason}; not waiting`);
+    logWarn(`${label}: the child did not exit ${killGraceMs}ms after ${reason}; not waiting`);
     endPipes();
     for (const stream of pipes) stream.destroy();
     child.unref?.();
-    stopWaiting({
+    disarm();
+    held = {
       exitCode: undefined,
       timedOut: reason === "the timeout",
       isCanceled: reason === "the cancel",
@@ -228,6 +233,13 @@ function settleWithin(
       isMaxBuffer: false,
       stdout: "",
       stderr: "",
+    };
+    const settle = () => stopWaiting(held);
+    // Only the settle of a live child beside its turn end step waits, for the force kill (ADR 0423).
+    if (!turnEnd?.step || forceKillLeft() <= 0) return settle();
+    turnEnd.step.then(() => {
+      onFixed?.();
+      if (!settled) after(forceKillLeft(), settle);
     });
   };
   // The output of an exited child stays. The read is cut only when no open pipe waits for this
@@ -274,18 +286,22 @@ function settleWithin(
       ? new Promise((resolve, reject) => subprocess.then(resolve, reject))
       : Promise.resolve(subprocess);
   // Neither Node nor execa can reach a descendant that survives both bounds (ADR 0017).
-  // Execa reports no flag for a bound that it does not hold, such as `killBound`.
-  const marked = finished.then((result) => {
-    if (cutFlag && !result.timedOut && !result.isCanceled) result[cutFlag] = true;
-    return result;
-  });
+  // Execa reports no flag for a bound that it does not hold, such as `killBound`. A child that ends
+  // after a give-up does not replace the result of that give-up.
+  const marked = finished.then(
+    (result) => {
+      if (held) return held;
+      if (cutFlag && !result.timedOut && !result.isCanceled) result[cutFlag] = true;
+      return result;
+    },
+    (error) => {
+      if (held) return held;
+      throw error;
+    },
+  );
   return Promise.race([marked, gaveUp]).finally(() => {
     settled = true;
-    timers.forEach(clearTimeout);
-    clearTimeout(drainTimer);
-    for (const stream of pipes) stream.off("data", onRead);
-    child.off?.("exit", onExit);
-    signal?.removeEventListener("abort", onAbort);
+    disarm();
   });
 }
 
@@ -602,8 +618,7 @@ export async function exec(command, args = [], options = {}) {
     label,
     drainGraceMs: drainGrace,
     turnEnd: windows,
-    // Execa takes `true` as its 5 s default, and `false` sends no force kill.
-    forceKillMs: killDelay === true ? 5000 : Number(killDelay ?? 0),
+    forceKillMs: forceKillMsOf(killDelay),
   });
 
   // The trigger is disarmed at the child's own end. A spawn hook that outlives the deadline never
@@ -724,7 +739,7 @@ export async function exec(command, args = [], options = {}) {
  * @param {string[]} args
  * @param {{ cwd?: string, timeoutMs?: number, signal?: AbortSignal | null,
  *   killBound?: { timeoutMs?: number, signal?: AbortSignal | null } | null,
- *   windowsEndLabel?: string, platform?: NodeJS.Platform } &
+ *   windowsEndLabel?: string, onFixed?: () => void, platform?: NodeJS.Platform } &
  *   import("execa").Options} [options]
  */
 export function execBounded(
@@ -735,6 +750,8 @@ export function execBounded(
     timeoutMs = 0,
     signal = null,
     killBound = null,
+    // Runs at the step end of a deferred give-up, whose result is fixed before it settles (ADR 0423).
+    onFixed,
     killGraceMs = KILL_GRACE_MS,
     drainGraceMs,
     windowsEndLabel,
@@ -761,10 +778,10 @@ export function execBounded(
     ownsWindowsEnd && !killBound && (timeoutMs > 0 || signal) ? new AbortController() : null;
   if (controller && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
   if (controller && signal) validateTurnEndSignal(signal);
-  if (timeoutMs > 0 && !controller) options.timeout = timeoutMs;
-  // A cancel alone takes the delay of the timed path beside a step, not the 5 s default of execa,
-  // so a step within its deadline keeps the give-up time (ADR 0423).
-  if (timeoutMs > 0 || controller) options.forceKillAfterDelay = 1000;
+  if (timeoutMs > 0) {
+    if (!controller) options.timeout = timeoutMs;
+    options.forceKillAfterDelay = 1000;
+  }
   if (controller) {
     options.cancelSignal = controller.signal;
   } else if (signal) {
@@ -798,7 +815,8 @@ export function execBounded(
     drainGraceMs: drainGrace,
     turnEnd: windows,
     // A `killBound` caller sends SIGKILL itself, so no force kill follows.
-    forceKillMs: controller ? options.forceKillAfterDelay : 0,
+    forceKillMs: controller ? forceKillMsOf(options.forceKillAfterDelay) : 0,
+    onFixed,
   });
   if (windows) {
     let first;

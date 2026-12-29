@@ -271,7 +271,9 @@ async function runInSlot({
         // The runtime sends the immediate SIGKILL to the group at the bound or on the cancel.
         // `killBound` arms the settle bound of `execBounded` from the same timeout and cancel,
         // so a command that no kill ends still settles (ADR 0423).
+        // A trigger after `onFixed` is too late to name the result (ADR 0423).
         killBound: { timeoutMs: timeoutSeconds * 1000, signal },
+        onFixed: () => disarm(),
         killGraceMs,
         // On Windows, that SIGKILL follows the turn end step (ADR 0367).
         windowsEndLabel: "test command",
@@ -322,6 +324,10 @@ async function runInSlot({
   } else {
     signal?.addEventListener("abort", onAbort, { once: true });
   }
+  function disarm() {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
   let window = Buffer.alloc(0);
   let total = 0;
   subprocess.all.on("data", (chunk) => {
@@ -336,8 +342,7 @@ async function runInSlot({
   try {
     result = await subprocess;
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
+    disarm();
   }
   const durationMs = Date.now() - startedAt;
 
