@@ -841,7 +841,10 @@ test("the test group reports a late work tree change only when there is one", ()
     prompt: "check",
     testRun: { ...TEST_RUN, lateChangedPaths: ["late.txt"] },
   });
-  expect(shown).toContain('after the command finished and before this turn started: "late.txt".');
+  expect(shown).toContain(
+    'after the command result and before this turn started: "late.txt". The command or a process it started can cause this.',
+  );
+  expect(shown).not.toContain("command finished");
   expect(shown).toContain("not your mutation");
   expect(shown).toContain("This is advisory.");
   for (const lateChangedPaths of [[], null, undefined]) {

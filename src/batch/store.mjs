@@ -15,7 +15,7 @@ import {
 import { isJsonObject } from "../lib/json.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
-import { loopSegment } from "./items.mjs";
+import { itemKind, itemLabel, loopSegment } from "./items.mjs";
 import { transitionLoopReport } from "./loop-records.mjs";
 
 // One in-process chain per lock path, so concurrent writes of one batch process never meet the
@@ -209,7 +209,7 @@ export async function updateLoop(
   return updateRecord(
     paths.loop(id, issue),
     paths.lock(id),
-    { initial, missing: `No loop checkpoint for issue ${issue}.`, createParent },
+    { initial, missing: `No loop checkpoint for ${itemLabel(issue)}.`, createParent },
     async (current) => {
       const recorded = await updater(current);
       if (recorded === undefined || recorded === null) return recorded;
@@ -293,9 +293,11 @@ export async function createExclusive(file, text) {
   }
 }
 
-/** Removes a claim file only when it still holds `text`. Returns true when removed. */
-export async function removeClaimText(file, text) {
-  return withLock(`${file}.lock`, "Issue claim", "issue claim", async () => {
+/** Removes the claim file of `item` only when it still holds `text`. Returns true when removed. */
+export async function removeClaimText(file, text, item) {
+  const noun = `${itemKind(item)} claim`;
+  const label = `${noun[0].toUpperCase()}${noun.slice(1)}`;
+  return withLock(`${file}.lock`, label, noun, async () => {
     if ((await readStoreText(file)) !== text) return false;
     await rm(file, { force: true });
     return true;
@@ -354,7 +356,7 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
     }
     const current = await readClaim(runsRoot, repoKey, issue);
     if (current.parsed && current.live === false && onStale && (await onStale(current.record))) {
-      await removeClaimText(file, current.text);
+      await removeClaimText(file, current.text, issue);
       continue;
     }
     return {
@@ -379,7 +381,7 @@ export async function releaseClaim(runsRoot, repoKey, issue, { batchId }) {
     return false;
   }
   if (!isJsonObject(record) || record.batchId !== batchId) return false;
-  return removeClaimText(file, text);
+  return removeClaimText(file, text, issue);
 }
 
 /** Releases a claim that this batch owns and that no different live process holds. */
@@ -388,5 +390,5 @@ export async function releaseOwnClaim(runsRoot, repoKey, issue, batchId) {
   if (!claim.exists || !claim.parsed || claim.record.batchId !== batchId) return false;
   if (claim.live && claim.record.pid !== process.pid) return false;
   // The removal compares the text of this read, so a claim that changed since then stays.
-  return removeClaimText(batchPaths(runsRoot).claim(repoKey, issue), claim.text);
+  return removeClaimText(batchPaths(runsRoot).claim(repoKey, issue), claim.text, issue);
 }

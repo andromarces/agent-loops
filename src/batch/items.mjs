@@ -19,6 +19,19 @@ function itemKey(kind, { number = null, id = null } = {}) {
   return null;
 }
 
+/** The word for the kind of one item in a text for a person. A missing key reads as an issue. */
+export function itemKind(key) {
+  const text = String(key);
+  if (text.startsWith("pr-")) return "pull request";
+  if (text.startsWith("task-")) return "task";
+  return "issue";
+}
+
+/** The words that name one item in a line for a person. It is not a record key or a path segment. */
+export function itemLabel(key) {
+  return `${itemKind(key)} ${String(key).replace(/^(?:pr|task)-/, "")}`;
+}
+
 /** The work-tree, branch, transcript, and log segment of one identity. */
 export function loopSegment(key) {
   return typeof key === "number" ? `issue-${key}` : key;
