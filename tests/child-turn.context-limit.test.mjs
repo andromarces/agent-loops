@@ -663,8 +663,8 @@ test.each(UNSENT)("%s counts no prompt bytes", async (_name, { kind }, options) 
   expect(role.sessionPromptBytes).toBe(100);
 });
 
-// Usefulness: verifies #2818: an adapter that reads first counts nothing and marks no task when the
-// record write at its prompt start fails, also when a cancel lands during the settlement.
+// Usefulness: verifies #2818: a failed record write at the prompt start counts nothing and marks no
+// task. A cancel during the settlement changes neither result.
 test.each([
   ["no cancel", false],
   ["a cancel during the settlement", true],

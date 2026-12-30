@@ -451,7 +451,7 @@ On a worker or reviewer context-limit failure, the runtime clears that role sess
 
 A fresh session starts a new sum, and so do a model or CLI change and a provider-safety switch. A replaced conversation holds only the prompts that reached the new conversation. The transcript role record, the role state, and the [session record](session-resume.md#session-resume-after-a-failed-turn) can store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` can keep the sum. `--continue-from` keeps the stored value and refuses another value.
 
-The sum counts only a prompt that reached the agent adapter. A turn also counts nothing when the error shows that its model process never started. A failed Muse Code model list still counts. A session that the bound starts, and that counts no prompt, is dropped: the earlier session and its sum stay.
+The sum counts only a prompt that reached the agent adapter. [ADR 0425](https://github.com/andromarces/agent-loops/blob/main/adr/0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) decision 8 states when a turn counts no prompt. A session that the bound starts, and that counts no prompt, is dropped: the earlier session and its sum stay.
 
 ```json
 {

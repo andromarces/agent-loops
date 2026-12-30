@@ -272,9 +272,7 @@ function isStoredRule(rule) {
   );
 }
 
-// Follows the OpenCode tool catalog: an `allow` or `ask` rule exposes the action, and only a later
-// `deny` of every resource hides it again. A rule action is a wildcard pattern whose trailing " *"
-// is optional. OpenCode matches its case on every platform.
+// The rule match of ADR 0425 decision 2.
 function storedRulesExpose(rules, action) {
   let exposed = false;
   for (const rule of rules) {
@@ -291,11 +289,9 @@ function storedRulesExpose(rules, action) {
 }
 
 /**
- * Throws when a stored rule of a session allows or asks for an action in `denied`, and no later rule
- * denies every resource of it. OpenCode appends those rules after the agent rules. Starts one
- * process, `opencode api get /api/session/<id>`, which changes no rule and takes the `launch`
- * options of the model process. A missing session has no rule. Another failed read or an unknown
- * reply also throws, without any output of the read (ADR 0425).
+ * Throws when the stored rules of a session refuse the resume for a `denied` action, or when the
+ * read does not pass. ADR 0425 decisions 2 and 3 hold both rules. Starts one process,
+ * `opencode api get --standalone /api/session/<id>`, with the `launch` options of the model process.
  */
 async function refuseStoredAllow(sessionId, denied, launch) {
   const refused = (reason) => new Error(`opencode did not resume session ${sessionId}: ${reason}`);
@@ -310,7 +306,7 @@ async function refuseStoredAllow(sessionId, denied, launch) {
   } catch (err) {
     throwIfCanceled(launch.signal, "opencode");
     const reply = tryParseJson(err?.stdout ?? "");
-    // `opencode api` exits with 1 for a missing session.
+    // The one failed read that passes (ADR 0425 decision 3).
     if (
       err?.exitCode === 1 &&
       !failedForAnotherReason(err) &&
@@ -355,18 +351,18 @@ function secondsLeft(sessionId, timeout, startedAt) {
   );
 }
 
-/** True when a turn reads the stored session rules before the model process: a resume with a deny. */
+/** True when a turn reads the stored session rules before the model process (ADR 0425 decision 1). */
 export function readsStoredRules({ sessionId }, { readOnly, noShell, noBrowser }) {
   return Boolean(sessionId && (readOnly || noShell || noBrowser));
 }
 
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
- * OpenCode selects its default when `state.model` is unset. A resume with a runtime deny first reads
- * the stored rules, and a later `opencode session export <id>` can read the model that ran. The
- * export runs only when every stream event names one session, the requested one on a resume. It
- * also needs a message id on each stream part, at least one such id, no abort, and time left on a
- * bounded timeout (`exportedModels`).
+ * OpenCode selects its default when `state.model` is unset. A resume can first read the stored
+ * rules (ADR 0425 decision 1), and a later `opencode session export <id>` can read the model that
+ * ran. The export runs only when every stream event names one session, the requested one on a
+ * resume. It also needs a message id on each stream part, at least one such id, no abort, and time
+ * left on a bounded timeout (`exportedModels`).
  * Otherwise the model stays unresolved. Throws for a missing session id, an error event, or no
  * response text. Throws the cancel error when `options.signal` aborts.
  */
@@ -421,8 +417,8 @@ export async function runOpenCode(state, prompt, options = {}) {
           ? NO_SHELL_CONFIG
           : NO_BROWSER_CONFIG;
   }
-  // Read before the excerpt grant merge, which can carry the denies of an operator config. The
-  // config name `bash` is the shell action.
+  // Read before the excerpt grant merge, which can carry the denies of an operator config. ADR 0425
+  // decision 2 names the denied actions.
   const denied =
     configText === null
       ? []
@@ -504,15 +500,15 @@ export async function runOpenCode(state, prompt, options = {}) {
       await refuseStoredAllow(state.sessionId, denied, launch);
       throwIfCanceled(signal, "opencode");
       if (timeout > 0) secondsLeft(state.sessionId, timeout, startedAt);
-      // This counts the prompt. Each later error in this block withdraws the count.
+      // Counts the prompt (ADR 0425 decision 8).
       await options.onPromptStart?.();
-      // With a startup-file guard, this compare sees a change made during `onPromptStart` (ADR 0317).
+      // The compare after the prompt count (ADR 0425 decision 7).
       const check = await options.checkStartupFiles?.(role);
       if (check?.refused) throw new StartupFileGuardError(check.error);
       throwIfCanceled(signal, "opencode");
       if (timeout > 0) modelTimeout = secondsLeft(state.sessionId, timeout, startedAt);
     } catch (err) {
-      // The model process did not start, so the runtime counts no prompt.
+      // No model process started (ADR 0425 decision 8).
       throw Object.assign(err, { promptNotSent: true });
     }
   }

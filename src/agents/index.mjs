@@ -51,11 +51,10 @@ export { normalizeAgent };
  * `options.onTurnChild` to `exec` as `onSpawn`. The Codex adapter has no flag, because it creates
  * its own directory (ADR 0047).
  *
- * An adapter that reads first sets `promptNotSent` on an error of its read or of a later check
- * before the prompt process. The runtime then counts no prompt and no delivery. It also counts
- * none for an `ExecError` that shows a never-started process, so a later process of a turn must let
- * none escape. An adapter whose `readsBeforePrompt(state, options)` is true starts a read first,
- * and awaits `options.onPromptStart()` after a passing read and before the prompt process.
+ * An adapter whose `readsBeforePrompt(state, options)` is true starts a read first. It awaits
+ * `options.onPromptStart()` after a passing read and before the prompt process, and sets
+ * `promptNotSent` on every error before that process. A later process of a turn must let no
+ * `ExecError` of a never-started process escape (ADR 0425 decision 8).
  */
 export const defaultAgents = {
   claude: { run: runClaude, privateTmpdir: true },

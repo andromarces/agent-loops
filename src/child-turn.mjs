@@ -123,12 +123,10 @@ const TASK_ONLY_REVIEW =
 /**
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
- * The prompt bytes join `state.sessionPromptBytes` before the adapter and its `opts.onTurnTmpdir`
- * write, or at `onPromptStart` on a turn that reads first. `onSend(true)` reports the count, and
- * `onAdapterCall(true)` runs directly before the adapter, or at `onPromptStart`. A failed write,
- * `promptNotSent`, or an error that shows a never-started process withdraws a count through
- * `onSend(false)`, and the last two run `onAdapterCall(false)`. A call that sent its prompt into a
- * replaced conversation stores only its own bytes.
+ * Counts the prompt bytes into `state.sessionPromptBytes`, and can withdraw the count (ADR 0425
+ * decision 8). `onSend` reports each of the two with `true` or `false`. `onAdapterCall` reports
+ * whether the task delivery can count. A call that sent its prompt into a replaced conversation
+ * stores only its own bytes.
  */
 export async function invoke({
   agents,
@@ -259,9 +257,8 @@ export async function invoke({
       throw err;
     }
   };
-  // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
-  // A turn that reads first counts at `onPromptStart`, so no stored state holds the prompt
-  // during its read.
+  // The Codex adapter calls this inside its own run. A turn that reads first counts at
+  // `onPromptStart` instead (ADR 0425 decision 8).
   agentOpts.onTurnTmpdir = async (record, readsFirst) => {
     turnRecord = record;
     if (!readsFirst) send();

@@ -55,8 +55,8 @@ const BROWSER = ["webfetch", "websearch", "browser"];
 const NO_BROWSER = [...BROWSER, ...SESSIONS, ...AUTOMATIONS, "opencode_api", "subagent"];
 const NO_SHELL_NO_BROWSER = ["shell", ...BROWSER, ...NO_SHELL.slice(1)];
 
-// Usefulness: verifies every runtime entry that denies actions refuses a resume on a stored
-// allow, and names each such action. The config name `bash` reads as `shell` (issue #2818).
+// Usefulness: verifies that each runtime entry with a deny refuses a resume, and names each denied
+// action of ADR 0425 decision 2 (issue #2818).
 test.each([
   [{ readOnly: true }, ["edit", "opencode_api", "subagent"]],
   [{ noShell: true }, NO_SHELL],
@@ -82,8 +82,7 @@ test.each([
   expect(vi.mocked(exec).mock.calls.map(([, args]) => args)).toEqual([READ_ARGS]);
 });
 
-// Usefulness: verifies which stored rules count as an allow of a denied action. OpenCode takes a
-// wildcard action, any resource, and `ask`. Only a later deny of every resource cancels an allow.
+// Usefulness: verifies stored rules that refuse a resume under ADR 0425 decision 2.
 test.each([
   ["a wildcard action", [rule("opencode_*")]],
   ["one resource", [rule("opencode_api", "allow", "GET /api/session")]],
@@ -99,8 +98,8 @@ test.each([
   expect(calledArgs()).toEqual(["api"]);
 });
 
-// Usefulness: verifies a session without a rule that allows a denied action passes the read. A
-// missing session has no rule. Not redundant: the cases above cover refusals only.
+// Usefulness: verifies reads that pass under ADR 0425 decisions 2 and 3. Not redundant: the cases
+// above cover refusals only.
 test.each([
   ["no stored rule", () => Promise.resolve(reply(undefined))],
   ["an allow of another action", () => Promise.resolve(reply([rule("webfetch"), rule("read")]))],
@@ -125,8 +124,8 @@ test.each([
   expect(calledArgs().slice(0, 2)).toEqual(["api", "run"]);
 });
 
-// Usefulness: verifies an unread or unknown reply never passes as "no rule", and that the message
-// carries no output of the read.
+// Usefulness: verifies reads that refuse under ADR 0425 decision 3, with no read output in the
+// message.
 test.each([
   ["a failed read", failure({ exitCode: 1, stdout: "secret-output" }), "exit code 1"],
   [
@@ -209,7 +208,7 @@ test("ends as canceled when the signal aborts after the read", async () => {
   expect(calledArgs()).toEqual(["api"]);
 });
 
-// Usefulness: verifies the prompt mark of the runtime stays for a failure of the model process.
+// Usefulness: verifies that the adapter sets no `promptNotSent` on this model process failure.
 test("leaves a model process failure without the unsent mark", async () => {
   vi.mocked(exec)
     .mockResolvedValueOnce(reply(undefined))
@@ -442,8 +441,7 @@ test("keeps the timeout marks of a timed-out read", async () => {
   expect(error).toMatchObject({ ...marks, promptNotSent: true });
 });
 
-// Usefulness: verifies the stored action matches as the OpenCode action matcher does: case counts on
-// every platform, so a deny in capitals hides no allow, and a trailing " *" is optional.
+// Usefulness: verifies the action match of ADR 0425 decision 2 on each platform.
 test.each([
   ["win32", "an allow in capitals", [rule("OPENCODE_API")], false],
   ["linux", "an allow in capitals", [rule("OPENCODE_API")], false],

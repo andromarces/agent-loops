@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) in decisions 1 and 2, as far as an adapter call alone counts a prompt. It also replaces the consequence that one write holds the sum of a resumed turn. The replaced parts cover a turn that reads first and a process whose error shows that it never started. In decision 4, it replaces the limit to prompts that the session received or is about to receive, for a turn that reads first. Every other part stays in force, including the second sentence of decision 4.
+Partially superseded by [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) in decisions 1, 2, and 4, and in the consequence that one write holds the sum of a resumed turn. Each is replaced only as far as decisions 8 and 9 of ADR 0425 differ from it. Every other part stays in force, including the second sentence of decision 4.
 
 ## Superseded by
 

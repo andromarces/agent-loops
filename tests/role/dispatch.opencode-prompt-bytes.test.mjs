@@ -152,9 +152,8 @@ async function resume(repo, model, { onRead, signal, read = noRules } = {}) {
   return { outcome, worker, bytes: Buffer.byteLength(prompts.at(-1) ?? "", "utf8") };
 }
 
-// Usefulness: verifies #2818: a dispatcher that dies during the rule read leaves the stored sum. The
-// sum is raised before the last startup file compare of a guarded turn (ADR 0425), and no read
-// child stays named.
+// Usefulness: verifies #2818: the stored sum at the rule read, at the compare after the count, and
+// at the model process (ADR 0425 decision 9). No read child stays named.
 test("the stored state holds the prompt bytes from the count write and not during the rule read", async () => {
   const { repo, sum } = await startedRun();
   const stored = async () => (await readRepoState(repo)).roles.worker.sessionPromptBytes;
@@ -209,9 +208,9 @@ test("a refused rule read counts no prompt bytes and no task delivery", async ()
   expect(worker.taskSentTo).toBeUndefined();
 });
 
-// Usefulness: verifies ADR 0317 with a startup-file guard: a file that changes during the count
-// write reaches no model process. The count and the task delivery mark are withdrawn.
-test("a guarded turn refuses a startup file that changes during the count write", async () => {
+// Usefulness: verifies ADR 0317 with a startup-file guard: a change that the guard refuses, made
+// during the count write, reaches no model process. The count and the task mark are withdrawn.
+test("a guarded turn refuses a project config file added during the count write", async () => {
   const { repo, sum } = await startedRun();
   const stored = [];
   let modelRan = false;
@@ -306,8 +305,8 @@ test("a cancel during the count write starts no model process and counts nothing
   expect(worker.taskSentTo).toBeUndefined();
 });
 
-// Usefulness: verifies #2818: an error that shows a never-started model process counts no prompt
-// bytes and marks no task delivery, also when a cancel lands during the settlement of the failed turn.
+// Usefulness: verifies #2818: a never-started model process counts no prompt bytes and no task
+// delivery. A cancel during the settlement changes neither result.
 test.each([
   ["no cancel", false],
   ["a cancel during the settlement", true],

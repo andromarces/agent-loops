@@ -38,7 +38,7 @@ Every other part stays in force.
 
 [adr/0419-record-unresolved-when-modelusage-omits-the-init-model.md](0419-record-unresolved-when-modelusage-omits-the-init-model.md) also partially supersedes this ADR. The replaced parts are the decision 8 `init` model rule and the known limit under Consequences. Both apply only to several `modelUsage` models that omit the `init` model. Every other part stays in force.
 
-[adr/0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) also partially supersedes this ADR. The replaced part is the OpenCode process count in the cost consequence. A resumed turn whose entry denies an action now starts one more process. Every other part stays in force.
+[adr/0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) also partially supersedes this ADR. The replaced part is the OpenCode process count in the cost consequence. Decision 1 of ADR 0425 states the added process. Every other part stays in force.
 
 ## Supersedes
 
