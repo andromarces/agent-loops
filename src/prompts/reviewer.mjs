@@ -197,7 +197,7 @@ function testRunLines(testRun) {
   }
   if (testRun.lateChangedPaths?.length > 0) {
     lines.push(
-      `- The work tree changed after the command finished and before this turn started: ${pathList(testRun.lateChangedPaths)}. A process that the command left behind can cause this. The tree you review includes those changes, and they are not your mutation. This is advisory. Report the change in Checks, and report an edit to a tracked file as a blocker unless the task expects it.`,
+      `- The work tree changed after the command result and before this turn started: ${pathList(testRun.lateChangedPaths)}. The command or a process it started can cause this. The tree you review includes those changes, and they are not your mutation. This is advisory. Report the change in Checks, and report an edit to a tracked file as a blocker unless the task expects it.`,
     );
   }
   if (testRun.status === "pass") return lines;

@@ -9,6 +9,7 @@ import { sha256 } from "../lib/hash.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
+import { itemLabel } from "./items.mjs";
 import { NOTIFY_MAX_CHARS } from "./notifier.mjs";
 import {
   batchPaths,
@@ -361,7 +362,7 @@ export function decisionNoticeText({
 }) {
   const command = `Answer: agent-loop batch answer --batch ${batchId} --decision ${decisionId} --option <key>`;
   const parts = {
-    head: `Batch ${batchId} issue ${issue} needs a decision: `,
+    head: `Batch ${batchId} ${itemLabel(issue)} needs a decision: `,
     reason: redactAndClean(reason),
     tail: `. Options: ${options}. Recommended: ${recommended}. `,
     step: step === null ? "" : `\nBefore resume: ${step}`,
@@ -697,7 +698,7 @@ export function createOwnerDecisions({
       const existingAtId = await readDecision(runsRoot, batchId, idForState);
       if (existingAtId !== null && !existingAtId.ok) {
         const refusal = `the decision file is unreadable: ${existingAtId.reason}`;
-        logWarn(`issue ${issue}: ${refusal}`);
+        logWarn(`${itemLabel(issue)}: ${refusal}`);
         await changeLoop(
           issue,
           {
@@ -744,7 +745,7 @@ export function createOwnerDecisions({
         });
         if (result.decision === null) {
           const refusal = `the decision file is unreadable: ${result.error ?? idForState}`;
-          logWarn(`issue ${issue}: ${refusal}`);
+          logWarn(`${itemLabel(issue)}: ${refusal}`);
           await changeLoop(
             issue,
             {
@@ -780,7 +781,7 @@ export function createOwnerDecisions({
     if (preserveStopped && loopOf(issue)?.status === "stopped") return false;
     pending.add(issue);
     if (created) {
-      logInfo(`issue ${issue}: decision ${decisionId} created (${reason})`);
+      logInfo(`${itemLabel(issue)}: decision ${decisionId} created (${reason})`);
       const read = await readDecision(runsRoot, batchId, decisionId);
       const decision = read?.ok ? read.decision : null;
       await notify({
@@ -824,7 +825,9 @@ export function createOwnerDecisions({
     }
     const decision = await readDecision(runsRoot, batchId, current.decision);
     if (decision === null || !decision.ok) {
-      logWarn(`issue ${issue}: decision ${current.decision} is unreadable. The loop stays pending`);
+      logWarn(
+        `${itemLabel(issue)}: decision ${current.decision} is unreadable. The loop stays pending`,
+      );
       return { kind: "malformed" };
     }
     const answer = await readAnswer(
@@ -835,7 +838,9 @@ export function createOwnerDecisions({
       current.issue,
     );
     if (answer !== null && !answer.ok) {
-      logWarn(`issue ${issue}: answer ${current.decision} is unreadable. The loop stays pending`);
+      logWarn(
+        `${itemLabel(issue)}: answer ${current.decision} is unreadable. The loop stays pending`,
+      );
       return { kind: "malformed" };
     }
     if (answer === null) return { kind: "pending" };
@@ -868,7 +873,7 @@ export function createOwnerDecisions({
       await releaseOwnClaim(issue);
       return { kind: "terminal" };
     }
-    logWarn(`issue ${issue}: decision ${current.decision} names an unknown option`);
+    logWarn(`${itemLabel(issue)}: decision ${current.decision} names an unknown option`);
     return { kind: "malformed" };
   };
 

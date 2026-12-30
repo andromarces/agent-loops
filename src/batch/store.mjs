@@ -15,7 +15,7 @@ import {
 import { isJsonObject } from "../lib/json.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
-import { loopSegment } from "./items.mjs";
+import { itemLabel, loopSegment } from "./items.mjs";
 import { transitionLoopReport } from "./loop-records.mjs";
 
 // One in-process chain per lock path, so concurrent writes of one batch process never meet the
@@ -209,7 +209,7 @@ export async function updateLoop(
   return updateRecord(
     paths.loop(id, issue),
     paths.lock(id),
-    { initial, missing: `No loop checkpoint for issue ${issue}.`, createParent },
+    { initial, missing: `No loop checkpoint for ${itemLabel(issue)}.`, createParent },
     async (current) => {
       const recorded = await updater(current);
       if (recorded === undefined || recorded === null) return recorded;

@@ -5532,16 +5532,21 @@ const taskRetry = () => ({
   },
 });
 
-// Usefulness: a replacement that another resume applies keeps the claim. Not redundant: only this case changes the task of a setup retry.
+// Usefulness: a replacement that another resume applies keeps the claim, and the loop line names the item kind. Not redundant: only this case changes the task of a setup retry.
 test.each([
-  { name: "an issue", key: 1 },
-  { name: "a pull request", key: "pr-5", fixture: prRetry },
-  { name: "a task item", key: "task-b", fixture: taskRetry },
-  { name: "an issue with the same task text", key: 1, held: "Replacement task." },
+  { name: "an issue", key: 1, label: "issue 1" },
+  { name: "a pull request", key: "pr-5", label: "pull request 5", fixture: prRetry },
+  { name: "a task item", key: "task-b", label: "task b", fixture: taskRetry },
+  { name: "an issue with the same task text", key: 1, label: "issue 1", held: "Replacement task." },
 ])(
   "a task replacement of $name that another resume applies keeps the claim",
-  async ({ key, fixture, held }) => {
+  async ({ key, label, fixture, held }) => {
     const request = taskAt("Replacement task.", 2);
+    const lines = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
     try {
       const run = await resumeFailedSetup(async ({ prepared, runsRoot, abort }) => {
         // A control pass drops a request for a `failed` loop, so the held task goes to the record.
@@ -5573,7 +5578,11 @@ test.each([
         args: expect.arrayContaining([expect.stringContaining("Replacement task.")]),
         loop: { status: "succeeded" },
       });
+      expect(lines).toContain(
+        `[agent-loop] batch: ${label}: succeeded (work tree not removed: test)\n`,
+      );
     } finally {
+      spy.mockRestore();
       requestReadHook.current = null;
       await cleanupRepo();
     }

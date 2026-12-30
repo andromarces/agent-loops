@@ -19,6 +19,14 @@ function itemKey(kind, { number = null, id = null } = {}) {
   return null;
 }
 
+/** The words that name one item in a line for a person. It is not a record key or a path segment. */
+export function itemLabel(key) {
+  const text = String(key);
+  if (text.startsWith("pr-")) return `pull request ${text.slice(3)}`;
+  if (text.startsWith("task-")) return `task ${text.slice(5)}`;
+  return `issue ${text}`;
+}
+
 /** The work-tree, branch, transcript, and log segment of one identity. */
 export function loopSegment(key) {
   return typeof key === "number" ? `issue-${key}` : key;

@@ -25,6 +25,8 @@ vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
 import { parseBatchArgs, renderTask } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
 import { createLoopWorkTree, createPrWorkTree } from "../../src/batch/git.mjs";
+import { itemLabel } from "../../src/batch/items.mjs";
+import { createWaitPolling } from "../../src/batch/wait-polling.mjs";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
@@ -52,6 +54,36 @@ async function itemsFile(items) {
   await writeFile(file, JSON.stringify(items));
   return { dir, file };
 }
+
+// Usefulness: a batch line names the item kind of each key shape. Not redundant: only this case reads
+// the label of each shape, with a task ID that starts like a pull request key.
+test.each([
+  [12, "issue 12"],
+  ["pr-7", "pull request 7"],
+  ["task-fix-help-typo", "task fix-help-typo"],
+  ["task-pr-1", "task pr-1"],
+])("the label of item key %s is %s", (key, label) => {
+  expect(itemLabel(key)).toBe(label);
+});
+
+// Usefulness: the poll start line names each item kind and keeps its text for issue items. Not
+// redundant: only this line joins several keys.
+test.each([
+  [[1], [2], "issue(s) 1, 2"],
+  [[1, "pr-5"], ["task-b"], "issue 1, pull request 5, task b"],
+])("the poll start line for %j and %j", (waiting, pending, listed) => {
+  const lines = [];
+  const spy = vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
+  try {
+    createWaitPolling({
+      waiting: new Set(waiting),
+      pendingDecisions: new Set(pending),
+    }).beginPollLog();
+    expect(lines).toEqual([`[agent-loop] info: waiting poll started for ${listed}`]);
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 // Usefulness: --items-file carries the three kinds, each with its own default mode.
 test("a mixed items file parses every kind and default mode", async () => {

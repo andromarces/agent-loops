@@ -6,6 +6,7 @@ import { ownerAlive } from "../lib/process-identity.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { blockedNumbers } from "./eligibility.mjs";
 import { readGhJson } from "./gh-read.mjs";
+import { itemLabel } from "./items.mjs";
 import { readLoop } from "./store.mjs";
 
 /** The wait between two re-checks of a blocked issue (adr/0110-release-batch-slots-on-owner-decisions.md decision 5). */
@@ -107,7 +108,7 @@ export function createWaitPolling({
       );
       if (loops.get(issue)?.status === "stopped") return "done";
       await releaseOwnClaim(issue);
-      progress(`issue ${issue}: skipped (closed: the issue state is ${read.state})`);
+      progress(`${itemLabel(issue)}: skipped (closed: the issue state is ${read.state})`);
       return "done";
     }
     if (read.open.length > 0) {
@@ -124,7 +125,7 @@ export function createWaitPolling({
         await notify({
           kind: "merge-required",
           title: "Batch merge required",
-          text: `Batch ${batchId} issue ${issue} waits for the merge of blocking issue(s) ${read.open.join(", ")}.`,
+          text: `Batch ${batchId} ${itemLabel(issue)} waits for the merge of blocking issue(s) ${read.open.join(", ")}.`,
         });
       }
       return "wait";
@@ -142,7 +143,7 @@ export function createWaitPolling({
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") return "done";
-    logInfo(`issue ${issue}: blockers closed. Queued for launch`);
+    logInfo(`${itemLabel(issue)}: blockers closed. Queued for launch`);
     return "ready";
   };
 
@@ -171,7 +172,7 @@ export function createWaitPolling({
         result = "wait";
       } else {
         logWarn(
-          `issue ${issue}: the wait read failed: ${outcome.error.message}. Retrying on the next poll`,
+          `${itemLabel(issue)}: the wait read failed: ${outcome.error.message}. Retrying on the next poll`,
         );
         result = "wait";
       }
@@ -300,7 +301,11 @@ export function createWaitPolling({
     beginPollLog: () => {
       if (pollLogged) return;
       pollLogged = true;
-      logInfo(`waiting poll started for issue(s) ${[...waiting, ...pendingDecisions].join(", ")}`);
+      const keys = [...waiting, ...pendingDecisions];
+      const listed = keys.every((key) => typeof key === "number")
+        ? `issue(s) ${keys.join(", ")}`
+        : keys.map(itemLabel).join(", ");
+      logInfo(`waiting poll started for ${listed}`);
     },
     /** Logs the poll stop once when a poll started. */
     endPollLog: () => {
