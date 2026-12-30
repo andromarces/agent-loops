@@ -42,7 +42,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BODY_LOCK_MODULE = new URL("../../src/lib/body-lock.mjs", import.meta.url).href;
 const ENV = ["AGENT_LOOP_BODY_LOCKS_ROOT", "AGENT_LOOP_BODY_LOCK_WAIT"];
-// A replace call that must print through this process on every host.
+// Replace options that select the direct print on every host.
 const DIRECT_PRINT = { platform: "linux" };
 const dirs = [];
 let savedEnv;
@@ -2516,7 +2516,7 @@ function pipedSpawn() {
   return { spawnChild, started };
 }
 
-// A print child double. `end` runs after the double holds the whole print text.
+// A print child double. `end` runs when its stdin finishes.
 function fakeChild(end = () => {}) {
   const child = Object.assign(new EventEmitter(), {
     pid: 4242,
@@ -2530,8 +2530,8 @@ function fakeChild(end = () => {}) {
 }
 
 // Usefulness: acceptance #2828 — the Windows print child writes the exact body-diff bytes, also with
-// a NODE_OPTIONS startup module that prints. No edit starts while the reader has not taken them. One
-// real process.
+// a NODE_OPTIONS startup module that prints. This diff exceeds the pipe buffers, so no edit starts
+// before the test reads stdout. One real process.
 test("a Windows replace prints the body-diff bytes from a child before it writes", async () => {
   const files = await replaceFiles(BLOCKING_EDIT);
   const chunks = [];
@@ -2567,9 +2567,9 @@ test("a Windows replace prints the body-diff bytes from a child before it writes
   expect(process.env.NODE_OPTIONS).toBe(nodeOptions);
 });
 
-// Usefulness: acceptance #2828 — the print child gets no NODE_OPTIONS and no non-empty OPENSSL_CONF,
-// in any spelling. The command keeps its own environment.
-test("the Windows print child gets no NODE_OPTIONS and no OpenSSL configuration file", async () => {
+// Usefulness: acceptance #2828 — the environment that spawn gets drops the inherited NODE_OPTIONS
+// value and a non-empty OPENSSL_CONF in mixed letter case. process.env keeps both.
+test("the Windows print spawn gets no inherited NODE_OPTIONS value and no non-empty OPENSSL_CONF", async () => {
   const envs = [];
   const spawnChild = (_command, _args, options) => {
     envs.push(options.env ?? process.env);
@@ -2591,9 +2591,9 @@ test("the Windows print child gets no NODE_OPTIONS and no OpenSSL configuration 
   expect(values(envs[1], "OPENSSL_CONF")).toEqual([""]);
 });
 
-// Usefulness: acceptance #2828 — a cancel during a print that nothing reads ends the child, starts
-// no edit, releases the lock, and exits 130. One real process.
-test("a cancel during a blocked Windows print ends the child and starts no edit", async () => {
+// Usefulness: acceptance #2828 — a cancel during an unread print requests the child end, starts no
+// edit, releases the lock, and exits 130. One real process.
+test("a cancel during a blocked Windows print requests the child end and starts no edit", async () => {
   const files = await replaceFiles(BLOCKING_EDIT);
   const { gh, editCalls } = fakeGh("kept\n");
   const { spawnChild, started } = pipedSpawn();
@@ -2611,8 +2611,8 @@ test("a cancel during a blocked Windows print ends the child and starts no edit"
   child.stdout.destroy();
 });
 
-// Usefulness: acceptance #2828 — a reader that closed the pipe is a failed print: nothing is
-// written and the exit code is 1. One real process, which proves the error exit of the child.
+// Usefulness: acceptance #2828 — a child write to a closed pipe fails the print: no edit starts and
+// the exit code is 1. One real process, which covers the write error of the child.
 test("a Windows print to a closed reader writes nothing and exits 1", async () => {
   const files = await replaceFiles(BLOCKING_EDIT);
   const { gh, editCalls } = fakeGh("kept\n");
@@ -2629,7 +2629,7 @@ test("a Windows print to a closed reader writes nothing and exits 1", async () =
 });
 
 // Usefulness: acceptance #2828 — Ctrl+C reaches the child too, and the child can end before the
-// cancel listener runs. That end is the cancel, not a failed print.
+// cancel listener runs. The command counts exit 3221225786 or a SIGINT end as a cancel.
 test("a Windows print child that Ctrl+C ended first gives exit 130 and no failed print", async () => {
   for (const end of [
     [3221225786, null],
@@ -2649,8 +2649,8 @@ test("a Windows print child that Ctrl+C ended first gives exit 130 and no failed
 });
 
 // Usefulness: acceptance #2828 — a child that cannot start, and a child that exits 1 with a broken
-// stdin, are failed prints that write nothing and do not crash the command.
-test("a failed Windows print child writes nothing and exits 1", async () => {
+// stdin, are failed prints: no edit, exit 1, and no crash.
+test("a failed Windows print writes nothing and exits 1", async () => {
   const cases = {
     "missing program": (ctx) => (_command, args, options) =>
       spawn(join(ctx.cwd, "absent"), args, options),
@@ -2677,8 +2677,8 @@ test("a failed Windows print child writes nothing and exits 1", async () => {
   }
 });
 
-// Usefulness: acceptance #2828 — with no observed exit within 5 seconds of the kill request, the
-// command still releases the lock.
+// Usefulness: acceptance #2828 — when the 5-second timer fires with no observed child exit, the
+// command releases the lock.
 test("a cancel stops waiting for a Windows print child with no observed exit", async () => {
   const files = await replaceFiles("kept\nadded\n");
   const { gh, editCalls } = fakeGh("kept\n");
@@ -2705,7 +2705,7 @@ test("a cancel stops waiting for a Windows print child with no observed exit", a
   expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
 });
 
-// Usefulness: acceptance #2828 — a cancel before the print starts leaves no child behind.
+// Usefulness: acceptance #2828 — printInChild starts no child for an already aborted signal.
 test("an aborted signal starts no Windows print child", async () => {
   const spawnChild = vi.fn();
   expect(await printInChild(["+x"], AbortSignal.abort(), { spawn: spawnChild })).toBe(false);

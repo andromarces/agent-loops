@@ -12,16 +12,16 @@ Partially supersedes [ADR 0388: Add read and replace forms to body-lock](0388-ad
 
 ## Context
 
-Node.js documents a pipe write to `process.stdout` as synchronous on Windows and asynchronous on POSIX. A replace diff print into a pipe that nothing read therefore blocked the event loop. The cancel listener did not run, so Ctrl+C did not end the command, and the command held the lock ([issue #2828](https://github.com/andromarces/agent-loops/issues/2828)). Decision 9 of ADR 0388 requires that such a cancel ends the command and frees the lock.
+Node.js documents a pipe write to `process.stdout` as synchronous on Windows and asynchronous on POSIX. A replace diff print into a pipe that nothing read kept the command alive after Ctrl+C ([issue #2828](https://github.com/andromarces/agent-loops/issues/2828)). The command logged no cancel and held the lock. A blocked synchronous write is the likely cause. Decision 9 of ADR 0388 requires that such a cancel ends the command and frees the lock.
 
 ## Decision
 
 1. On Windows, the replace form prints the diff from a Node child process. The command starts it with `process.execPath` and an argument array, with no shell. The child inherits stdout and gets the diff on stdin.
-2. The child reads all of stdin and then writes those bytes to stdout. A write error exits 1.
-3. The command starts the edit only after the child exits 0, and starts none after it observed a cancel. Without a cancel, every other end is a failed print, and so is a child that cannot start. A failed print writes nothing and exits 1.
-4. A cancel requests the end of a running child through its own handle. The command waits at most 5 seconds for the exit. With no exit observed in that time, it logs a warning and releases the lock. The child can then still run.
+2. The child reads stdin to its end and then writes those bytes to stdout. A write error sets exit code 1.
+3. The command starts the edit only after the child exits 0, and starts none after it observed a cancel. Without a cancel, every other end is a failed print, and so is a child that cannot start. After a failed print, the command starts no edit and exits 1.
+4. A cancel requests the end of a running child through its own handle and starts a 5-second timer. The command continues when the child exits or the timer fires. On the timer path, it logs a warning, and the child can still run after the lock release.
 5. A console Ctrl+C reaches the child too, so the child can end first. A child exit code of 3221225786 (`STATUS_CONTROL_C_EXIT`), or a `SIGINT` end, counts as a cancel. With no earlier signal, the command then exits 130.
-6. The command removes `NODE_OPTIONS` and a non-empty `OPENSSL_CONF`, in any spelling, from the child environment. Each one can run code in the child that writes to stdout. The environment of the command does not change.
+6. The command removes the inherited `NODE_OPTIONS` value and a non-empty `OPENSSL_CONF`, in any letter case, from the environment copy for the child. Each one can load code that writes to stdout. The command does not change its own environment.
 7. Other platforms and the `body-diff` command keep the direct print.
 
 ## Windows live check
@@ -40,13 +40,12 @@ GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, co
 
 ## Consequences
 
-- Each Windows replace that prints a diff starts one more Node process.
 - The command writes nothing to stdout itself while the child runs.
 
 ## Alternatives
 
-1. **Keep the direct print and document the limit.** Not taken. A child process meets decision 9 of ADR 0388.
-2. **Write stdout through `fs.write` on the thread pool.** Not taken. A blocked request stays pending in the command, and no call can cancel it.
+1. **Keep the direct print and document the limit.** Not taken. A child process lets the cancel listener run during a blocked print.
+2. **Write stdout through `fs.write` on the thread pool.** Not taken. A blocked request stays pending in the command, and `fs.write` takes no abort signal.
 
 ## Links
 

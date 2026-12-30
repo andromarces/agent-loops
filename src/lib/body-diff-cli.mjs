@@ -15,7 +15,7 @@ const BODY_DIFF_SPAN_LINE_LIMIT = 4096;
 // STATUS_CONTROL_C_EXIT, the exit code of a Windows process that a console Ctrl+C ended.
 const WINDOWS_CTRL_C_EXIT = 3221225786;
 const PRINT_CHILD_END_WAIT_MS = 5000;
-// Reads all of stdin, then writes those bytes to stdout. A write error exits 1.
+// Reads stdin to its end, then writes those bytes to stdout. A write error sets exit code 1.
 const PRINT_CHILD_SCRIPT = `
 const chunks = [];
 const fail = () => { process.exitCode = 1; };
@@ -86,7 +86,8 @@ async function print(lines, signal) {
   }
 }
 
-// Drops the settings that can run code in a starting Node child and add bytes to the diff.
+// Copies the environment without the inherited NODE_OPTIONS value and a non-empty OPENSSL_CONF.
+// Each can load code that writes to stdout.
 function printChildEnv() {
   const env = { ...process.env };
   for (const name of envSpellings(env, "NODE_OPTIONS")) delete env[name];
@@ -96,12 +97,12 @@ function printChildEnv() {
 }
 
 /**
- * Prints the bytes of `print` through a child process that inherits stdout.
- * A blocked pipe write on Windows stops the event loop of the writing process, so no cancel would run.
+ * Sends the text that `print` writes to a Node child process that inherits stdout.
+ * A signal that is aborted at the call starts no child.
  * The caller must not touch `process.stdout` while the child runs.
- * An abort during the run requests the end of the child and resolves within 5 seconds, also with no
- * observed exit.
- * `onInterrupt` runs for a child exit code of 3221225786 or a SIGINT end.
+ * An abort during the run requests the end of the child and starts a 5-second timer that also ends
+ * the wait.
+ * `onInterrupt` runs for an observed exit code of 3221225786 or an observed SIGINT end.
  * Resolves to true for an observed child exit 0, and to false otherwise.
  */
 export async function printInChild(lines, signal, { spawn: spawnChild = spawn, onInterrupt } = {}) {
@@ -120,11 +121,11 @@ export async function printInChild(lines, signal, { spawn: spawnChild = spawn, o
   let timer = null;
   const end = await new Promise((resolve) => {
     child.on("exit", (code, exitSignal) => resolve({ code, signal: exitSignal }));
-    // An error with no PID is a failed start, and no exit follows it.
+    // An error with no PID is a failed start, so the wait ends here.
     child.on("error", () => {
       if (child.pid === undefined) resolve({ code: null });
     });
-    // A child that ends early breaks the pipe. The exit event reports that end.
+    // Ignores a stdin error, because the exit, a failed start, or the timer gives the result.
     child.stdin?.on("error", () => {});
     onAbort = () => {
       child.kill();
@@ -151,7 +152,7 @@ export async function printInChild(lines, signal, { spawn: spawnChild = spawn, o
  * The output shows a carriage return as `\r`, and bytes match the file bytes.
  * A span over 4096 removed and added lines prints every removed line, then every added line.
  * Resolves to `{ code, printed }`, where `code` is 0 for equal texts and 1 for different texts.
- * `write` prints the lines, and `printed` is false when that print failed or a signal ended the wait.
+ * `write` prints the lines. For different texts, `printed` is the result of `write`.
  */
 export async function compareBodyTexts(firstText, editedText, signal = null, write = print) {
   const x = lines(firstText);
