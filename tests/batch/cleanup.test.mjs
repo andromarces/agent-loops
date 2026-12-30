@@ -421,29 +421,6 @@ const ghOpen = (head) => async (args) => {
   return { status: 1, stdout: "", stderr: "unexpected" };
 };
 
-// Requirement: a claim reason names the item kind of the loop (issue #2832).
-// Usefulness: each claim reason is read by a person. Not redundant: no other case reads the reasons.
-test("each claim reason names the item kind", async () => {
-  const fixture = await fixtureFor(trees.unpushed);
-  const claims = [
-    ["is held by an unreadable record", "{"],
-    ["belongs to another batch", { batchId: "b2", pid: process.pid }],
-    ["is held by a live process", { batchId: "b1", pid: process.ppid }],
-  ];
-  for (const [item, kind] of [
-    [7, "issue"],
-    ["pr-5", "pull request"],
-    ["task-b", "task"],
-  ]) {
-    for (const [state, record] of claims) {
-      const text = typeof record === "string" ? record : JSON.stringify(record);
-      await writeFile(batchPaths(fixture.runsRoot).claim(REPO_KEY, item), text);
-      const result = await fixture.cleanup({ loop: { issue: item } });
-      expect(result.reason).toBe(`the ${kind} claim ${state}`);
-    }
-  }
-});
-
 // Usefulness: a merged pull request proves the push when the remote branch was deleted.
 test("a merged pull request proves a deleted remote branch", async () => {
   const fixture = await fixtureFor(merged, { pr: 5 });

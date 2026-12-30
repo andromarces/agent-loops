@@ -5532,21 +5532,16 @@ const taskRetry = () => ({
   },
 });
 
-// Usefulness: a replacement that another resume applies keeps the claim, and the loop line names the item kind. Not redundant: only this case changes the task of a setup retry.
+// Usefulness: a replacement that another resume applies keeps the claim. Not redundant: only this case changes the task of a setup retry.
 test.each([
-  { name: "an issue", key: 1, label: "issue 1" },
-  { name: "a pull request", key: "pr-5", label: "pull request 5", fixture: prRetry },
-  { name: "a task item", key: "task-b", label: "task b", fixture: taskRetry },
-  { name: "an issue with the same task text", key: 1, label: "issue 1", held: "Replacement task." },
+  { name: "an issue", key: 1 },
+  { name: "a pull request", key: "pr-5", fixture: prRetry },
+  { name: "a task item", key: "task-b", fixture: taskRetry },
+  { name: "an issue with the same task text", key: 1, held: "Replacement task." },
 ])(
   "a task replacement of $name that another resume applies keeps the claim",
-  async ({ key, label, fixture, held }) => {
+  async ({ key, fixture, held }) => {
     const request = taskAt("Replacement task.", 2);
-    const lines = [];
-    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-      lines.push(String(chunk));
-      return true;
-    });
     try {
       const run = await resumeFailedSetup(async ({ prepared, runsRoot, abort }) => {
         // A control pass drops a request for a `failed` loop, so the held task goes to the record.
@@ -5578,11 +5573,7 @@ test.each([
         args: expect.arrayContaining([expect.stringContaining("Replacement task.")]),
         loop: { status: "succeeded" },
       });
-      expect(lines).toContain(
-        `[agent-loop] batch: ${label}: succeeded (work tree not removed: test)\n`,
-      );
     } finally {
-      spy.mockRestore();
       requestReadHook.current = null;
       await cleanupRepo();
     }
@@ -7466,12 +7457,10 @@ const TASK_ITEM = {
 // --compare-head and keeps the record through an interrupt and a success. Not redundant: no other
 // case resumes such a loop into a child that records no pull request.
 test.each([
-  ["an issue loop", {}, 1, null, "issue 1"],
-  ["a queued checkpoint", {}, 1, "queued", "issue 1"],
-  ["a task item", { items: [TASK_ITEM] }, "task-a", null, "task a"],
-])("%s keeps its undeclared pull request across resumes", async (...row) => {
-  const [, overrides, key, status, label] = row;
-  const stderr = vi.spyOn(process.stderr, "write");
+  ["an issue loop", {}, 1, null],
+  ["a queued checkpoint", {}, 1, "queued"],
+  ["a task item", { items: [TASK_ITEM] }, "task-a", null],
+])("%s keeps its undeclared pull request across resumes", async (_name, overrides, key, status) => {
   const prepared = await waitPrepared([1], overrides);
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const gh = fakeGh({ closingReferences: new Map([[42, [1]]]) });
@@ -7498,15 +7487,12 @@ test.each([
       expect(child.calls[0].args).not.toContain("--pr");
       expect(child.calls[0].args).not.toContain("--require-ci");
     }
-    // The progress line of each attempt names the item kind (issue #2832).
-    expect(stderr.mock.calls.join("")).toContain(`batch: ${label}: attempt 1 started (pid `);
     const kept = { status: "succeeded", pr: null, prUndeclared: 42 };
     expect(summary.loops[0]).toMatchObject(kept);
     expect(summary.loops[0].partialReasons ?? []).not.toContain("no-pull-request");
     expect(await readLoop(runsRoot, prepared.id, key)).toMatchObject(kept);
     expect((await readBatchStatus({ runsRoot, id: prepared.id })).loops[0]).toMatchObject(kept);
   } finally {
-    stderr.mockRestore();
     await cleanupRepo();
   }
 });

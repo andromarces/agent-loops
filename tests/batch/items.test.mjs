@@ -570,6 +570,40 @@ test("a mixed batch runs an issue work-first and a pull request review-first", a
   }
 });
 
+// Requirement: a supervisor progress line names the item kind (issue #2832).
+// Usefulness: the start and result lines of each loop reach a person. Not redundant: no other case
+// reads them for a pull request or a task.
+test("the start and result lines of a mixed batch name each item kind", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [
+    { kind: "issue", number: 1, key: 1, mode: "work-first", task: null },
+    { kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null },
+    { kind: "task", number: null, key: "task-b", text: "do it", mode: "work-first", task: null },
+  ];
+  const stderr = vi.spyOn(process.stderr, "write");
+  try {
+    await runBatch({
+      prepared: preparedWith(items),
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    const lines = stderr.mock.calls.join("");
+    for (const label of ["issue 1", "pull request 7", "task b"]) {
+      expect(lines).toContain(`batch: ${label}: attempt 1 started (pid `);
+      expect(lines).toContain(`batch: ${label}: succeeded (work tree not removed: test)`);
+    }
+  } finally {
+    stderr.mockRestore();
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: #2101 — a work-mode PR item compares the head when the rulesets read is refused.
 test.each(["work-first", "review-first"])(
   "a %s pull request item compares the head when the rulesets read is refused",

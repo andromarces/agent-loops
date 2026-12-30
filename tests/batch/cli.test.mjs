@@ -1284,6 +1284,25 @@ test("answer of an unknown decision exits 2", async () => {
   expect(out).toBe("");
 });
 
+// Usefulness: a damaged item list does not change the refusal or the exit code. Not redundant: only
+// this case answers an unknown decision of a batch that exists.
+test("answer of an unknown decision with a damaged item list exits 2", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-cli-answer-"));
+  vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);
+  try {
+    const file = batchPaths(runsRoot).manifest("b1");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ id: "b1", issues: {} }));
+    const argv = ["answer", "--batch", "b1", "--decision", "d1", "--option", "resume"];
+    const { code, err } = await runQuiet(argv);
+    expect(code).toBe(2);
+    expect(err.join("\n")).toContain("No decision d1 in batch b1.");
+  } finally {
+    vi.unstubAllEnvs();
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: an audit start with no settings is a usage refusal before any store or child.
 test("an audit start with no settings exits 2", async () => {
   const { code, out } = await runQuiet(["audit", "start"]);
