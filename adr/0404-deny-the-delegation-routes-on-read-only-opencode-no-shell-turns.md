@@ -64,6 +64,25 @@ The same setup ran no-shell turns and control turns in disposable repositories w
 
 `machine.copy`, `machine.move`, and `machine.forward` changed no file and opened no listener, because no machine was paired. On the first turns, copy and move returned a machine requirement error, and forward returned an argument error. A second no-shell turn and control turn repeated the machine calls with an unpaired name. Each call returned `No machine named`, so their deny is not proven. The entry names no `machine` action, and no control used a paired machine.
 
+### Linux routes (2026-12-30)
+
+The probe ran on 2026-12-30 on a GitHub-hosted `ubuntu-latest` runner with Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, and runner image `ubuntu26` 20261214.36.1. It used Node v24.24.0, pnpm 12.21.0, git 2.56.1, OpenCode v0.0.0-dev-1625, and product commit 1ced4447459a2ab49100af142c9ae2b433bbcaf1. The log and the evidence artifact are in [run 52717265677](https://github.com/andromarces/agent-loops/actions/runs/52717265677).
+
+A loopback script answered as the model, with a dummy key. The script chose every tool call, and no model chose one. Each call ran through the Code Mode `execute` tool, which the turn offered. Each route and case ran in its own disposable Git repository and isolated OpenCode home, with a global allow-all permission.
+
+The control ran a copy of the product `src` with an edited entry, not the adapter of an earlier commit. That entry omits the five denies of decision 1 and `opencode_api`. It keeps `edit`, `bash`, `subagent`, and `opencode_worktree_create`.
+
+| Route              | Control, edited entry                                                                                      | Probe, product entry                                                                                                              |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Session delegation | The turn created a `build` session and prompted another one. Each ran `tools.shell`. Both markers existed. | `tools.opencode.session.create` and `tools.opencode.session.prompt` returned `Unknown tool`. No marker existed after a 45 s hold. |
+| Automation prompt  | The automation fired, and `tools.shell` exited 0. The marker existed 20 s after the service start.         | `tools.automation.create` returned `Unknown tool`. No marker existed after 90 s of the service.                                   |
+
+- The prompted session existed before the turn. The script created it with `opencode api` outside the turn.
+- The probe tool list held no `session.create` and no `session.prompt`. Under `tools.automation`, it held `delete`, `list`, and `pause` only.
+- No request of a delegated or fired session reached the provider in the probe.
+- The script started the background service of the isolated home after each automation turn. The service ran at the end of each wait.
+- The probe called no `automation_update` and no `automation_resume` tool.
+
 ## Consequences
 
 - The session tools of a read-only OpenCode no-shell turn cannot create or prompt another session.

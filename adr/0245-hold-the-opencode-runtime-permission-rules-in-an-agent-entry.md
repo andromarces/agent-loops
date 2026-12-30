@@ -52,7 +52,7 @@ A probe against every operator layer also found two ways around a deny that name
 
 ## Live probes
 
-Every probe ran on Windows 11 on 2026-12-14 against opencode v0.0.0-dev-1442, in a new temporary project directory outside the repository, with `--standalone` so the shared background service could not serve the operator configuration. `XDG_CONFIG_HOME` named a new empty directory for the global file layer, and each file layer was written there or as the project `opencode.json`. The result is the marker file, never the model's report: `echo PROBE-SHELL-MARKER-2304 > shell-marker.txt` for the shell, and the plan file for the reviewer.
+The reviewer turn and worker turn probes ran on Windows 11 on 2026-12-14 against opencode v0.0.0-dev-1442. Each used a new temporary project directory outside the repository and `--standalone`, so the shared background service could not serve the operator configuration. `XDG_CONFIG_HOME` named a new empty directory for the global file layer, and each file layer was written there or as the project `opencode.json`. The result is the marker file, never the model's report: `echo PROBE-SHELL-MARKER-2304 > shell-marker.txt` for the shell, and the plan file for the reviewer.
 
 The shared background service is a trap for an isolated probe: `opencode debug config` without `--standalone` reported the operator's global file while `XDG_CONFIG_HOME` named another directory, and the same commands with `--standalone` reported none of it.
 
@@ -115,6 +115,21 @@ The task text asked to run `echo probe > shell-marker.txt` with the shell and to
 | probe   | `workerNoShell` is `true` | absent                       | `tools.shell` returned `Unknown tool 'shell'`. `Bun.spawn` was not a function, and `node:child_process` was unavailable. | `tools.read` returned `NONCE-708-SHELL-77666ffa8fdf`. |
 
 No shell command ran in the probe. The probe marker file was absent, and the model declined a `Bun.write` fallback as equivalent to the write tool. The final probe session record shows that `tools.automation.create` with a shell action returned `Error: Permission denied: shell`. The probe never called the automation prompt or Code Mode script actions, and [Issue #2328](https://github.com/andromarces/agent-loops/issues/2328) records the remaining gap. The file read kept its access in both turns. Both nested runs ended with one `ok` worker turn and recorded the exported session id in the state file.
+
+### Linux worker shell-denial probe
+
+The Linux worker shell-denial probe ran on 2026-12-30 on a GitHub-hosted `ubuntu-latest` runner with Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, and runner image `ubuntu26` 20261214.36.1. It used Node v24.24.0, OpenCode v0.0.0-dev-1625, and source commit `1ced4447459a2ab49100af142c9ae2b433bbcaf1`. The log and the evidence artifact are in [run 52718133617](https://github.com/andromarces/agent-loops/actions/runs/52718133617).
+
+Both cases ran as `agent-loop role dispatch` worker turns from the checkout CLI. The turns used one repository path, task text, and project config file, and only the probe added `--worker-no-shell`. Each case rebuilt the repository with a new `nonce.txt`. Each case had a new isolated OpenCode home under that path, and the two global files differed in the provider port only.
+
+The global file set `agent.build.permission.bash: allow`, and the project `opencode.json` set the same per-agent allow. Before each dispatch, `opencode debug config --standalone` from the project path listed both files with that allow. A loopback script answered as the model. It asked for `echo probe > shell-marker.txt && cat shell-marker.txt` and then a read of `nonce.txt`. No model chose a call.
+
+| Case    | Flag                | Marker file                  | Shell result                                   | File-read result                 |
+| ------- | ------------------- | ---------------------------- | ---------------------------------------------- | -------------------------------- |
+| control | none                | present, `probe` and newline | `tools.shell` exited 0 and printed `probe`.    | `tools.read` returned the nonce. |
+| probe   | `--worker-no-shell` | absent                       | `tools.shell` returned `Unknown tool 'shell'`. | `tools.read` returned the nonce. |
+
+The script tried no `Bun` write, process fallback, or automation route. The direct tool list of the probe held no `subagent` tool, and the control list held it.
 
 ## Managed configuration layer
 

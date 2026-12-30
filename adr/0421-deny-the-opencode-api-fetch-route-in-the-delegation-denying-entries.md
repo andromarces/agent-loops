@@ -54,6 +54,21 @@ A second probe at commit 1d24ab17 on 2026-12-29 used the same OS, OpenCode versi
 
 A third probe on 2026-12-29 used a disposable session that held the rule `{"action":"opencode_api","resource":"*","effect":"allow"}`. The adapter resumed that session with a read-only no-shell turn, on the same OS, OpenCode version, and model. `fetch` GET and PATCH on the automation returned HTTP 200, and the PATCH renamed it. The session kept its id and the stored rule. In the control, the same turn on a session without the rule returned `Permission denied: opencode_api` for both calls, and the automation did not change.
 
+### Linux (2026-12-30)
+
+The probe ran on 2026-12-30 on a GitHub-hosted `ubuntu-latest` runner with Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, and runner image `ubuntu26` 20261214.36.1. It used Node v24.24.0, OpenCode v0.0.0-dev-1625, and product commit 1ced4447459a2ab49100af142c9ae2b433bbcaf1. The log and the evidence artifact are in [run 52717265677](https://github.com/andromarces/agent-loops/actions/runs/52717265677).
+
+A loopback script answered as the model, with a dummy key. It chose every tool call, and no model chose one. Each turn ran through the adapter with `readOnly` and `noShell`, in a disposable repository and isolated OpenCode home. The home held a global allow-all permission and no `full_codemode`. The turn offered the Code Mode `execute` tool, and `fetch` ran inside it.
+
+Outside the turn, the script created a session and a prompt automation due in 2028, and paused the automation. It read the stored automation with `opencode api` before and after the turn. The control used its own automation. It ran a copy of the product `src` whose read-only no-shell entry omits `opencode_api` only.
+
+| Turn                              | PATCH and POST resume                      | Stored automation    |
+| --------------------------------- | ------------------------------------------ | -------------------- |
+| Control, edited entry             | HTTP 200 for each                          | Renamed and active   |
+| Probe, `READONLY_NO_SHELL_CONFIG` | `Permission denied: opencode_api` for each | Unchanged and paused |
+
+The stored record of the probe automation was identical before and after the turn. The probe called `fetch` under the read-only no-shell entry only. No Linux turn called it under the other six entries.
+
 ## Consequences
 
 - Each entry emits a deny for `fetch` on an `opencode:///api/` route. A later rule can still allow the action. One known source is a managed per-agent rule (ADR 0245). Another is a stored permission rule of the session, which OpenCode appends after the agent rules. A live turn confirmed the session case ([#2818](https://github.com/andromarces/agent-loops/issues/2818)). [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) now refuses that resume. Other sources can exist.
