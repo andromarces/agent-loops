@@ -714,8 +714,8 @@ async function stopped(
 
 // Requirement: an answer that names another item is refused with the kind of both keys, and with
 // "item" when the kinds differ (issue #2832).
-// Usefulness: batch answer and the resume show this text. Not redundant: no other case reads it for a
-// pull request or a task.
+// Usefulness: batch answer and batch status show this text. Not redundant: no other case reads it for
+// a pull request or a task.
 test.each([
   [1, 9, "issue"],
   ["pr-5", "pr-9", "pull request"],

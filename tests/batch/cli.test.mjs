@@ -1284,8 +1284,8 @@ test("answer of an unknown decision exits 2", async () => {
   expect(out).toBe("");
 });
 
-// Usefulness: a damaged item list does not change the refusal or the exit code. Not redundant: only
-// this case answers an unknown decision of a batch that exists.
+// Usefulness: a damaged item list does not change the refusal or the exit code. Not redundant: no
+// other case answers with a damaged item list.
 test("answer of an unknown decision with a damaged item list exits 2", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-cli-answer-"));
   vi.stubEnv("AGENT_LOOP_RUNS_ROOT", runsRoot);

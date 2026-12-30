@@ -56,7 +56,7 @@ async function itemsFile(items) {
 }
 
 // Usefulness: a batch line names the item kind of each key shape. Not redundant: only this case reads
-// the label of each shape, with a task ID that starts like a pull request key.
+// the label of a task ID that starts like a pull request key.
 test.each([
   [12, "issue 12"],
   ["pr-7", "pull request 7"],
@@ -67,7 +67,7 @@ test.each([
 });
 
 // Usefulness: the poll start line names each item kind and keeps its text for issue items. Not
-// redundant: only this line joins several keys.
+// redundant: no other case reads this line.
 test.each([
   [[1], [2], "issue(s) 1, 2"],
   [[1, "pr-5"], ["task-b"], "issue 1, pull request 5, task b"],

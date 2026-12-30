@@ -21,15 +21,13 @@ A batch item is a GitHub issue, a GitHub pull request, or a free-text task, as [
 1. **A text that named an item `issue <key>` uses the item label.** The label is `issue <n>`, `pull request <n>`, or `task <id>`.
 2. **A text that needs only the kind uses `issue`, `pull request`, or `task`.** An example is `pull request claim`. The kind of a key with no `pr-` or `task-` prefix is `issue`.
 3. **The refusal of an answer that names another item compares the two kinds.** Two keys of one kind give `the answer names another <kind>`. Otherwise the text is `the answer names another item`.
-4. **`src/batch/items.mjs` is the one source of the label and the kind of a key.**
-5. **A line about an issue item keeps its text, with two exceptions.** A waiting poll line that also lists a pull request or a task names each item with its label. An answer for an issue item that holds a key of another kind gives `another item`.
-6. **Record keys, record fields, and path segments do not change.**
-7. **The two progress lines of ADR 0288 decision 6 start with the item label.**
+4. **A waiting poll line that also lists a pull request or a task names each item with its label.** An answer for an issue item that holds a key of another kind gives `another item`.
+5. **Record keys, record fields, and path segments do not change.**
+6. **The two progress lines of ADR 0288 decision 6 start with the item label.**
 
 ## Consequences
 
-- A reader can tell the kind of an item from the line.
-- A search for `issue pr-` or `issue task-` no longer finds these lines.
+- A search for `issue pr-` or `issue task-` no longer finds the changed lines.
 
 ## Alternatives
 
