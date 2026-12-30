@@ -23,7 +23,7 @@ A later read can describe an entry that replaced the directory.
 
 1. Each function runs a removal for the directory that it created when a later step fails and the identity was read.
 2. When the identity was not read, or the turn entry is not a directory, the runtime deletes nothing. It logs a warn line with the path.
-3. The turn directory is removed by the helper of [ADR 0047](0047-give-each-codex-turn-a-private-temporary-directory.md). A failed setup leaves no name in the name set or in the [ADR 0069](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) registry.
+3. The turn directory is removed by the helper of [ADR 0047](0047-give-each-codex-turn-a-private-temporary-directory.md). A failed setup drops the name from the name set and removes any [ADR 0069](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) registration, as a normal removal does.
 4. The reviewer folder must still have the identity read after `mkdir`. Then the removal and the link checks of [ADR 0042](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) apply.
 5. A reviewer folder that exists before the call fails the setup. The runtime does not write into it or remove it.
 6. A failed removal warns. It does not replace the setup failure and does not fail the turn.
@@ -51,6 +51,7 @@ Andro Marces
 ## Links
 
 - [Issue #2831: Remove a turn or reviewer scratch directory when a later setup step fails](https://github.com/andromarces/agent-loops/issues/2831)
+- [PR #2835](https://github.com/andromarces/agent-loops/pull/2835)
 - [ADR 0042: Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md)
 - [ADR 0047: Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md)
 - [ADR 0069: Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md)
