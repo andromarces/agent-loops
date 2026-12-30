@@ -223,7 +223,7 @@ export async function runTestCmd({
   // Runs once, after the command process starts and the bound and the cancel are armed. It does not
   // run for a command that never started, also when the run throws. Its exception is only logged.
   onStart,
-  // Names the command in the settle and Windows end warnings, in place of the command line.
+  // Starts each settle and Windows end warning of this command. None holds the command line.
   commandLabel = "test command",
 }) {
   const { slot, testRun: notStarted } = await holdSlotFor(command, signal);

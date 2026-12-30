@@ -675,6 +675,10 @@ test("a failed read in a recorded cleanup warns with the recorded pids and ends 
     expect(ended).toEqual([]);
     const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
     expect(logged).toMatch(/not ended: 101, 102/);
+    // A cleanup with no label keeps the unlabeled line (issue #2830).
+    expect(warn.mock.calls).toEqual([
+      ["[agent-loop] warn: process tree end: pids not ended: 101, 102"],
+    ]);
   } finally {
     warn.mockRestore();
   }
