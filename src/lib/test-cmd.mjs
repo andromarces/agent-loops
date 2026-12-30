@@ -139,7 +139,7 @@ async function holdSlotFor(command, signal) {
     });
   } catch (err) {
     const reason = redactAndClean(readableErrorText(err));
-    logError(`test slot acquisition failed; the test command did not run: ${reason}`);
+    logError(`test slot acquisition failed; the user command did not run: ${reason}`);
     return {
       testRun: notRunResult(
         command,
@@ -165,7 +165,7 @@ async function holdSlotFor(command, signal) {
   }
   // In full: the holder command is bounded, and a cut would drop the end of the line.
   logWarnFull(
-    `no test slot won within ${options.waitSeconds}s; ${miss}; the test command did not run`,
+    `no test slot won within ${options.waitSeconds}s; ${miss}; the user command did not run`,
   );
   return {
     testRun: notRunResult(
@@ -200,7 +200,7 @@ async function holdSlotFor(command, signal) {
  * result, `status: "canceled"`, as `testRun`, so a write made before the cancel is
  * reported. Every other failure of the command is a result.
  * `forceSignal` (default: the second-SIGINT signal of `signal`) ends the after-command snapshot. The
- * result then keeps the status of the command as it completed, and `workTreeChanged` and
+ * result then keeps its status, and `workTreeChanged` and
  * `changedCount` are `null`, which means not captured.
  *
  * @param {{ command: string, timeoutSeconds?: number, cwd: string, signal?: AbortSignal,
@@ -264,7 +264,7 @@ async function runInSlot({
 }) {
   const before = await snapshot(cwd, { signal, env });
   const startedAt = Date.now();
-  logInfo(`test command started (bound ${timeoutSeconds}s)`);
+  logInfo(`user command starting (bound ${timeoutSeconds}s)`);
 
   let subprocess;
   try {
@@ -288,7 +288,7 @@ async function runInSlot({
     );
   } catch (err) {
     if (err.code !== NO_SYSTEM_SHELL) throw err;
-    logError(`test command did not start: ${err.message}`);
+    logError(`user command did not start: ${err.message}`);
     return notRunResult(
       command,
       "error",
@@ -345,7 +345,7 @@ async function runInSlot({
     try {
       onStart?.();
     } catch (err) {
-      logError(`test command start observer failed: ${redactAndClean(readableErrorText(err))}`);
+      logError(`user command start observer failed: ${redactAndClean(readableErrorText(err))}`);
     }
   }
   let result;
@@ -400,11 +400,11 @@ async function runInSlot({
     status = exitCode === 0 ? "pass" : "fail";
     summary = `exit ${exitCode}`;
   }
-  // Only the evidence is lost. The status above is the result of the command as it completed.
+  // Only the change evidence is lost. The status above stays.
   if (changed === null) {
     summary += "; the work tree change was not captured, because a second cancel ended the read";
   }
-  logInfo(`test command finished in ${durationMs}ms: ${status}`);
+  logInfo(`user command result after ${durationMs}ms: ${status}`);
 
   const testRun = {
     ...baseTestRun(command, status, durationMs, summary),

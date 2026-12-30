@@ -50,8 +50,8 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * directory to the paths that the parent resolves, so the child shares them with every other
  * process on the host. A value that the user set for one of those overrides wins. `env` also
  * lists the inherited temporary directories in `AGENT_LOOP_INHERITED_TMPDIR`, for the installer
- * check of a package-runner root. `env` is undefined, after a warning, when the directory cannot
- * be created. A failed or refused removal warns and never fails the turn. The caller awaits the
+ * check of a package-runner root. `env` is undefined, after a warning, when the directory setup
+ * fails. A failed or refused removal warns and never fails the turn. The caller awaits the
  * child first, so no child of the turn is left to write into the directory. The removal helper
  * ends at `removalBoundMs`, so the turn never waits longer for it. `onCreated(record)` is awaited
  * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
@@ -75,9 +75,7 @@ export async function withTurnTmpdir(
     created = await createTurnTmpdir();
     logDebug(`turn temporary directory created: ${created.dir}`);
   } catch (err) {
-    logWarn(
-      `turn temporary directory not created, the turn uses the inherited one: ${errorLine(err)}`,
-    );
+    logWarn(`turn temporary directory setup failed: ${errorLine(err)}`);
   }
   // Git writes one trace2 file per process into an existing directory. A target that the runtime
   // environment already sets is never overridden, because that target belongs to the caller.

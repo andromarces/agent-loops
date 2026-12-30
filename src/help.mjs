@@ -151,8 +151,7 @@ Subcommands:
                                 transient no-route can select a usable fallback too.
                                 A main work tree change keeps the owner stop first.
                                 An unusable fallback at the final read starts nothing.
-                                It records no refused model, so each fresh item still starts with
-                                the primary model.
+                                It records no refused model.
                                 A worker turn with quotaResetAt records the model and reset time
                                 apart from refused models. That loop can select a usable fallback,
                                 or stop needs-owner with reason worker-rate-limited. A main work

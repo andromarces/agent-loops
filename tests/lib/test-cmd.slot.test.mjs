@@ -115,7 +115,7 @@ test("a slot wait that reaches its bound reports slot-timeout and runs no comman
   expect(run.summary).toMatch(miss);
   const warn = warns.mock.calls.flat().find((line) => line.includes("no test slot won"));
   expect(warn).toMatch(miss);
-  expect(warn).toMatch(/the test command did not run$/);
+  expect(warn).toMatch(/the user command did not run$/);
   warns.mockRestore();
   expect(await exists(ctx.ranFile)).toBe(false);
   expect((await holder).status).toBe("pass");
@@ -187,5 +187,21 @@ test("a start observer that throws leaves the bound and the slot hold in force",
   } finally {
     await pending;
     errors.mockRestore();
+  }
+});
+
+// Requirement: a setup command is not logged as a test command (issue #2823).
+// Usefulness: the trial merge runs `--setup-cmd` through this function. Not redundant: the only check of the start and result lines.
+test("the start and result lines name a user command, which covers a setup command", async () => {
+  const ctx = await setup();
+  const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await runTestCmd({ command: ctx.mark, cwd: ctx.cwd, timeoutSeconds: 600 });
+    const lines = logs.mock.calls.join("\n");
+    expect(lines).toContain("user command starting (bound 600s)");
+    expect(lines).toContain("user command result after ");
+    expect(lines).not.toContain("test command");
+  } finally {
+    logs.mockRestore();
   }
 });
