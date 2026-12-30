@@ -288,7 +288,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0383 — [Refresh the rules and init task after a CLI compacts a role conversation](0383-refresh-the-rules-and-init-task-after-a-cli-compaction.md) — accepted
 - 0384 — [Bound the error text of a failed Claude or Antigravity turn](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md) — partially-superseded by 0406
 - 0386 — [Plan audit consolidation calls by bytes and cap clips and merge groups](0386-plan-audit-consolidation-calls-by-bytes-and-cap-clips-and-merge-groups.md) — accepted
-- 0388 — [Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) — accepted
+- 0388 — [Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md) — partially-superseded by 0432
 - 0389 — [Add the tool-output rule and gate worker and reviewer prompt rules](0389-add-the-tool-output-rule-and-gate-prompt-rules.md) — partially-superseded by 0402
 - 0390 — [Limit what the headless orchestrator reads itself](0390-limit-what-the-headless-orchestrator-reads-itself.md) — accepted
 - 0391 — [Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md) — accepted
@@ -319,3 +319,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0425 — [Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) — accepted
 - 0426 — [Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md) — accepted
 - 0431 — [Name the item kind in batch texts](0431-name-the-item-kind-in-batch-texts.md) — accepted
+- 0432 — [Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md) — accepted
