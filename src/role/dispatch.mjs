@@ -658,9 +658,10 @@ async function dispatchLocked(
       savedBudget,
       taskIssueChanged,
     });
-    // Only a terminal lifecycle drops the work tree lock; an interrupted run keeps it.
+    // Only a terminal lifecycle drops the work tree lock. An interrupted run keeps it. The unlock
+    // takes no turn signal, because a cancel can arrive before the halt.
     if (!canceled) {
-      await releaseWorkTreeLock(args.cwd, { signal });
+      await releaseWorkTreeLock(args.cwd);
     }
     return {
       exitCode: canceled ? 130 : 1,

@@ -241,6 +241,69 @@ test("a halted run unlocks the work tree", async () => {
   await expectRemoval(main, tree);
 });
 
+/** True when a warn line of `spy` reports a failed unlock. */
+const unlockWarned = (spy) => spy.mock.calls.flat().join(" ").includes("the unlock failed");
+
+// Usefulness: verifies a halt unlocks the work tree when a cancel reached the reviewer turn first
+// (#2840). Not redundant: the other halt case has no canceled signal.
+test("a canceled reviewer turn with a mutation halts and unlocks the work tree", async () => {
+  const { main, linked: tree } = await linked();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), tree), basicDeps());
+  const controller = new AbortController();
+  const mutating = recordingAdapter([]);
+  mutating.run = async () => {
+    await writeFile(join(tree, "mutated.txt"), "mutated\n");
+    controller.abort();
+    throw new ExecError("canceled", { isCanceled: true });
+  };
+  const warn = vi.spyOn(console, "error");
+
+  try {
+    const halted = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), tree), {
+      agents: { fake1: recordingAdapter([]), fake2: mutating },
+      stdin: stdinPrompt,
+      signal: controller.signal,
+    });
+
+    const error = "Mutation detected during reviewer turn: mutated.txt";
+    expect(halted.exitCode).toBe(1);
+    expect(halted.payload.error).toContain(error);
+    const state = await readRepoState(tree);
+    expect(state.lifecycle).toBe("halted");
+    expect(state.lastResult.error).toContain(error);
+    expect(await lockField(main, tree)).toBeNull();
+    expect(unlockWarned(warn)).toBe(false);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies a finish unlocks the work tree when a cancel arrives before its terminal
+// write (#2840). Not redundant: the finish path has its own unlock call.
+test("a canceled finish that writes the finished state unlocks the work tree", async () => {
+  const { main, linked: tree } = await linked();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), tree), basicDeps());
+  const controller = new AbortController();
+  const warn = vi.spyOn(console, "error");
+
+  try {
+    const result = await executeRoleCommand(withRepo(["finish", "--cwd", "<repo>"], tree), {
+      stdin: async () => {
+        controller.abort();
+        return JSON.stringify(SUMMARY);
+      },
+      signal: controller.signal,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect((await readRepoState(tree)).lifecycle).toBe("finished");
+    expect(await lockField(main, tree)).toBeNull();
+    expect(unlockWarned(warn)).toBe(false);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 // Usefulness: verifies that a refused finish keeps the lock, so a run that is not terminal stays
 // protected. Not redundant: the accepted cases all reach a terminal state.
 test("a refused finish keeps the lock", async () => {
