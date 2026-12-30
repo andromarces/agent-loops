@@ -44,6 +44,7 @@ A resumed turn that denies an action already reads the stored rules of the sessi
 ## Links
 
 - [Issue #2825: A resume of a missing OpenCode session gets the delta prompt, not the full rule set](https://github.com/andromarces/agent-loops/issues/2825)
+- [PR #2836](https://github.com/andromarces/agent-loops/pull/2836)
 - Implementation: `refuseStoredAllow` in [`src/agents/opencode.mjs`](../src/agents/opencode.mjs) and `createOrchestratorAdapter` in [`src/runtime.mjs`](../src/runtime.mjs)
 - Tests: [`tests/agents/opencode.session-rules.test.mjs`](../tests/agents/opencode.session-rules.test.mjs), [`tests/role/dispatch.opencode-prompt-bytes.test.mjs`](../tests/role/dispatch.opencode-prompt-bytes.test.mjs), and [`tests/runtime.session-replace.test.mjs`](../tests/runtime.session-replace.test.mjs)
 
