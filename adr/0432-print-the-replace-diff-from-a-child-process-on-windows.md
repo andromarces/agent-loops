@@ -49,6 +49,7 @@ GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, co
 ## Links
 
 - [Issue #2828](https://github.com/andromarces/agent-loops/issues/2828)
+- [PR #2838](https://github.com/andromarces/agent-loops/pull/2838)
 - [ADR 0388: Add read and replace forms to body-lock](0388-add-read-and-replace-forms-to-body-lock.md)
 - Implementation:
   - Source: `printInChild` and `compareBodyTexts` in `src/lib/body-diff-cli.mjs`
