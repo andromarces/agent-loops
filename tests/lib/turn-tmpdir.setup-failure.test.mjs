@@ -6,7 +6,14 @@ import { expect, test, vi } from "vite-plus/test";
 import { exists, removePath } from "../fs-helpers.mjs";
 
 // A hook returns a value or throws to replace the real call, and returns undefined to keep it.
-const hook = vi.hoisted(() => ({ lstat: null, realpath: null, stateRoot: null, helperMs: null }));
+// `helper` replaces the removal helper, and `helperCall` records what the last helper run got.
+const hook = vi.hoisted(() => ({
+  lstat: null,
+  realpath: null,
+  stateRoot: null,
+  helper: null,
+  helperCall: null,
+}));
 
 vi.mock("node:fs/promises", async (importActual) => {
   const actual = await importActual();
@@ -27,8 +34,8 @@ vi.mock("../../src/lib/exec.mjs", async (importActual) => {
   return {
     ...actual,
     execBounded: (command, args, options) => {
-      hook.helperMs = options.timeoutMs;
-      return actual.execBounded(command, args, options);
+      hook.helperCall = { args, timeoutMs: options.timeoutMs };
+      return hook.helper?.() ?? actual.execBounded(command, args, options);
     },
   };
 });
@@ -56,7 +63,13 @@ async function setupFailure(hooks, body) {
     Object.assign(hook, hooks(resolve(root)));
     await body({ base, root, output: () => errors.mock.calls.join("\n") });
   } finally {
-    Object.assign(hook, { lstat: null, realpath: null, stateRoot: null, helperMs: null });
+    Object.assign(hook, {
+      lstat: null,
+      realpath: null,
+      stateRoot: null,
+      helper: null,
+      helperCall: null,
+    });
     errors.mockRestore();
     TMP_VARS.forEach((name, i) => {
       if (saved[i] === undefined) delete process.env[name];
@@ -66,8 +79,8 @@ async function setupFailure(hooks, body) {
   }
 }
 
-// Usefulness: acceptance #2831 — a step that fails after the identity read leaves no directory and
-// no stale name, and a canceled turn still rejects with its own error.
+// Usefulness: acceptance #2831 — a failure after the identity read leaves no directory and no
+// stale name, and a cancel stays a cancel.
 test("a failed realpath removes the turn directory and keeps the cancel of the turn", async () => {
   const hooks = () => ({
     realpath: (path) => (isTurnDir(path) ? refuse("realpath refused") : undefined),
@@ -136,8 +149,8 @@ test("a replacement before the cleanup of a failed setup stays", async () => {
   });
 });
 
-// Usefulness: acceptance #2831 — a removal that fails after a failed setup warns, keeps the first
-// setup error, leaves no stale name, and does not fail the turn.
+// Usefulness: acceptance #2831 — a failed removal after a failed setup warns, keeps the setup
+// error, and does not fail the turn.
 test("a failed removal after a failed setup warns and does not fail the turn", async () => {
   let dir;
   const hooks = (parent) => ({
@@ -174,7 +187,7 @@ test("a registry error after a failed setup keeps the first setup error", async 
   await setupFailure(hooks, async ({ root, output }) => {
     await expect(withTurnTmpdir(async () => "ran")).resolves.toBe("ran");
     expect(output()).toContain("turn temporary directory setup failed: realpath refused");
-    expect(output()).toContain("registration not removed");
+    expect(output()).toContain("registration removal failed, it can remain");
     expect(await readdir(root)).toEqual([]);
   });
 });
@@ -189,65 +202,80 @@ test("a registry error in a normal removal keeps the turn result", async () => {
         return "ran";
       });
       await expect(turn).resolves.toBe("ran");
-      expect(output()).toContain("registration not removed");
+      expect(output()).toContain("registration removal failed, it can remain");
       expect(await readdir(root)).toEqual([]);
     },
   );
 });
 
-// Usefulness: acceptance #2831 — a parent lookup that never ends does not hold the turn past the
-// removal bound.
+// Usefulness: acceptance #2831 — a parent lookup that never ends is given up at the removal bound.
 test("a parent lookup that never ends stops at the removal bound", async () => {
-  const hooks = (parent) => ({
-    realpath: (path) => {
-      if (isTurnDir(path)) return refuse("realpath refused");
-      return path === parent ? new Promise(() => {}) : undefined;
-    },
-  });
-  await setupFailure(hooks, async ({ root, output }) => {
-    await expect(withTurnTmpdir(async () => "ran", { removalBoundMs: 50 })).resolves.toBe("ran");
-    expect(output()).toContain("the parent lookup passed its bound of 50 ms");
-    expect(await readdir(root)).toHaveLength(1);
-  });
-});
-
-// Usefulness: acceptance #2831 — the lookup and the helper share one removal bound, so a slow
-// lookup leaves the helper less time.
-test("the helper gets the part of the removal bound that the parent lookup left", async () => {
+  const lookup = Promise.withResolvers();
   const hooks = (parent) => ({
     realpath: (path) => {
       if (isTurnDir(path)) return refuse("realpath refused");
       if (path !== parent) return undefined;
-      const real = realpathSync.native(parent);
-      return new Promise((done) => setTimeout(done, 50, real));
+      lookup.resolve();
+      return new Promise(() => {});
     },
   });
-  await setupFailure(hooks, async ({ root }) => {
-    await withTurnTmpdir(async () => {});
-    expect(hook.helperMs).toBeLessThan(30_000);
-    expect(await readdir(root)).toEqual([]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await setupFailure(hooks, async ({ root, output }) => {
+      const turn = withTurnTmpdir(async () => "ran", { removalBoundMs: 50 });
+      await lookup.promise;
+      await vi.advanceTimersByTimeAsync(49);
+      expect(output()).not.toContain("passed its bound");
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(turn).resolves.toBe("ran");
+      expect(output()).toContain("the parent lookup passed its bound of 50 ms");
+      expect(await readdir(root)).toHaveLength(1);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// Runs one failed setup whose parent lookup takes `lookupMs` on a controlled clock, with a helper
+// that starts no process.
+async function helperBudget(lookupMs, body) {
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  let dir;
+  const hooks = (parent) => ({
+    helper: () => Promise.resolve({ exitCode: 0, timedOut: false }),
+    realpath: (path) => {
+      if (isTurnDir(path)) {
+        dir = path;
+        return refuse("realpath refused");
+      }
+      if (path !== parent) return undefined;
+      now += lookupMs;
+      return realpathSync.native(parent);
+    },
+  });
+  try {
+    await setupFailure(hooks, async ({ root }) => {
+      await withTurnTmpdir(async () => {});
+      body({ root, dir });
+    });
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+// Usefulness: acceptance #2831 — a slow parent lookup leaves the helper less of the removal bound.
+test("the helper gets the part of the removal bound that the parent lookup left", async () => {
+  await helperBudget(50, ({ root, dir }) => {
+    expect(hook.helperCall.timeoutMs).toBe(29_950);
+    expect(hook.helperCall.args.slice(1, 3)).toEqual([realpathSync.native(root), basename(dir)]);
   });
 });
 
 // Usefulness: acceptance #2831 — a lookup that leaves none of the removal bound still gives the
 // helper a bound, because 0 means no bound.
 test("a spent removal bound still bounds the helper", async () => {
-  const realNow = performance.now.bind(performance);
-  let skew = 0;
-  const clock = vi.spyOn(performance, "now").mockImplementation(() => realNow() + skew);
-  const hooks = (parent) => ({
-    realpath: (path) => {
-      if (isTurnDir(path)) return refuse("realpath refused");
-      if (path === parent) skew = 60_000;
-      return undefined;
-    },
+  await helperBudget(60_000, () => {
+    expect(hook.helperCall.timeoutMs).toBe(1);
   });
-  try {
-    await setupFailure(hooks, async () => {
-      await withTurnTmpdir(async () => {});
-      expect(hook.helperMs).toBeGreaterThan(0);
-    });
-  } finally {
-    clock.mockRestore();
-  }
 });

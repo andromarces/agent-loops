@@ -12,8 +12,8 @@ accepted
 
 This ADR partially supersedes two ADRs. Every part that this list does not name stays in force.
 
-- [ADR 0042: Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md): decision 3, the removal time. It places the removal after the after-snapshot. A failed setup does its removal before the before-snapshot.
-- [ADR 0047: Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md): decision 5, the removal time, and decision 6, the helper bound. A failed setup does its removal before the turn. The helper gets the part of the 30 s that the parent lookup left.
+- [ADR 0042: Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md): decision 3, the removal time. It places the removal after the after-snapshot. A failed setup runs its cleanup before the before-snapshot.
+- [ADR 0047: Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md): decision 5, the removal time, and decision 6, the helper bound. A failed setup runs any removal before the turn. The helper gets the time that the parent lookup left of the 30 s, at least 1 ms.
 
 ## Context
 
@@ -29,25 +29,24 @@ A later read can describe an entry that replaced the directory.
 ## Decision
 
 1. Each function runs a removal for the directory that it created when a later step fails and the identity was read.
-2. When the identity was not read, or the turn entry is not a directory, the runtime does not delete the created directory. It logs a warn line with the path of a directory that stays.
-3. The turn directory is removed by the helper of [ADR 0047](0047-give-each-codex-turn-a-private-temporary-directory.md). A failed setup drops the name from the name set and tries to remove any [ADR 0069](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) registration, as a normal removal does. A registry failure warns and does not replace the setup failure.
-4. The link checks of [ADR 0042](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) apply first. Then the runtime deletes the reviewer folder only when the entry is a directory with the device and inode read after `mkdir`. Inode 0 matches nothing. An absent folder or a link is not deleted.
+2. When the identity was not read, or the turn entry is not a directory, the runtime deletes nothing. The warning of a turn directory names the path.
+3. The removal of a turn directory uses the helper of [ADR 0047](0047-give-each-codex-turn-a-private-temporary-directory.md). A failed setup drops the name from the name set. Its removal also tries to remove the [ADR 0069](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) registration, as a normal removal does. A registry failure warns and does not replace the setup failure.
+4. The reviewer cleanup of a failed setup runs the parent link checks of [ADR 0042](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) and the identity check synchronously, directly before the delete. It deletes only a directory with the device and inode read after `mkdir`. Inode 0 matches nothing. A failed check or a failed read deletes nothing. It removes no parent folder.
 5. A reviewer folder that exists before the call fails the setup. The runtime does not write into it or remove it.
 6. A failed removal warns. It does not replace the setup failure and does not fail the turn.
-7. In a failed setup, the parent lookup and the helper of a turn directory share the removal bound.
+7. In a failed setup, the parent lookup of a turn directory has the removal bound. The helper gets the time that the lookup left, at least 1 ms.
 
 ## Consequences
 
 - A directory with no known identity stays on the host until a person or the system removes it.
 - A replacement between the creation and the identity read is recorded as the created directory.
-- The reviewer folder check and its recursive delete are separate calls, so a swap between them is not prevented.
+- The reviewer checks and the delete are separate calls, so another process can swap an entry between them.
 - A file system that reports inode 0 keeps the directory of a failed setup.
 - A file system can reuse an inode number. A replacement with the recorded numbers then passes the check.
-- A successful removal of a reviewer folder also tries to remove an empty `rev` and `.agent-loop` folder. A failed setup that passes the link checks also tries this when it attempts no delete. A failure there is silent.
+- An empty `rev` or `.agent-loop` folder can stay after a failed reviewer setup. Git does not list an empty folder.
 - The removal of a registry mark has no time bound, in a failed setup and in a normal removal.
 - The reviewer cleanup of a failed setup has no time bound.
-- A failed mark removal warns and leaves the mark. Only a later turn directory with the same name overwrites it and tries to remove it.
-- A report reads the mark. It adds `registered/` only to a directory with that name and the recorded device and inode.
+- A failed removal of a mark warns and can leave the mark.
 - A `mkdir` that fails can leave parent folders. This decision covers only the steps after a creation that succeeds.
 
 ## Alternatives

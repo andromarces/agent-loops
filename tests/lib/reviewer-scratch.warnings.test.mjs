@@ -1,15 +1,18 @@
-import { mkdir, mkdtemp, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rename, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
 // `failWrite(folder)` runs after a partial `.gitignore` write, and then the write fails.
-// `beforeFail()` runs before a failed `lstat`, `afterAbsent(path)` after an `lstat` that finds no
-// entry, and `alterStat(path, stat)` changes a read result.
+// `beforeRead(path)` runs before each `lstat`, `beforeFail()` before a failed asynchronous one,
+// `afterAbsent(path)` after an `lstat` that finds no entry, and `alterStat(path, stat)` changes a
+// read result. Each applies to `lstat` and to `lstatSync`.
 const hook = vi.hoisted(() => ({
   afterAbsent: null,
   alterStat: null,
   beforeFail: null,
+  beforeRead: null,
   failRemove: false,
   failLstat: null,
   failLstatOnce: false,
@@ -26,11 +29,35 @@ vi.mock("node:crypto", async (importActual) => {
   };
 });
 
+vi.mock("node:fs", async (importActual) => {
+  const actual = await importActual();
+  return {
+    ...actual,
+    lstatSync: (path, options) => {
+      hook.beforeRead?.(path);
+      if (path === hook.failLstat) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      try {
+        const stat = actual.lstatSync(path, options);
+        hook.alterStat?.(path, stat);
+        return stat;
+      } catch (err) {
+        hook.afterAbsent?.(path);
+        throw err;
+      }
+    },
+    rmSync: (path, options) => {
+      if (hook.failRemove) throw new Error("the removal was refused");
+      return actual.rmSync(path, options);
+    },
+  };
+});
+
 vi.mock("node:fs/promises", async (importActual) => {
   const actual = await importActual();
   return {
     ...actual,
     lstat: async (path, options) => {
+      hook.beforeRead?.(path);
       if (path === hook.failLstat) {
         if (hook.failLstatOnce) hook.failLstat = null;
         await hook.beforeFail?.();
@@ -41,7 +68,7 @@ vi.mock("node:fs/promises", async (importActual) => {
         hook.alterStat?.(path, stat);
         return stat;
       } catch (err) {
-        await hook.afterAbsent?.(path);
+        hook.afterAbsent?.(path);
         throw err;
       }
     },
@@ -93,6 +120,7 @@ async function setupCase(body) {
       afterAbsent: null,
       alterStat: null,
       beforeFail: null,
+      beforeRead: null,
       failRemove: false,
       failLstat: null,
       failLstatOnce: false,
@@ -152,10 +180,10 @@ test("an unexpected parent read error warns and deletes nothing", async () => {
 // Usefulness: acceptance #2831 — a partial `.gitignore` write leaves no folder, and the warning
 // states only that the setup failed.
 test("a failed .gitignore write removes the folder and states that the setup failed", async () => {
-  await setupCase(async ({ repo, output }) => {
+  await setupCase(async ({ repo, dir, output }) => {
     hook.failWrite = () => {};
     expect(await createReviewerScratch(repo)).toBeNull();
-    expect(await exists(join(repo, ".agent-loop"))).toBe(false);
+    expect(await readdir(dirname(dir))).toEqual([]);
     expect(output()).toContain("warn: reviewer scratch folder setup failed: no space left");
     expect(output()).not.toContain("turn runs without it");
   });
@@ -174,8 +202,8 @@ test("a folder that existed before the call stays with its content", async () =>
 });
 
 for (const parent of [".agent-loop", join(".agent-loop", "rev")]) {
-  // Usefulness: acceptance #2831 — the cleanup of a failed setup keeps the link check of each
-  // parent, so it deletes nothing through a link, also when the folder is the created one.
+  // Usefulness: acceptance #2831 — the cleanup of a failed setup keeps each parent link check,
+  // also when the folder is the created one.
   test(`the cleanup of a failed setup refuses when ${parent} became a link`, async (ctx) => {
     await setupCase(async ({ repo, outside, dir, output }) => {
       const moved = join(outside, "moved");
@@ -186,6 +214,73 @@ for (const parent of [".agent-loop", join(".agent-loop", "rev")]) {
       expect(await createReviewerScratch(repo)).toBeNull();
       expect(await exists(join(dir, ".gitignore"))).toBe(true);
       expect(output()).toContain("is a link or not a directory");
+    });
+  });
+}
+
+for (const parent of [".agent-loop", join(".agent-loop", "rev")]) {
+  // Usefulness: acceptance #2831 — a parent that becomes a link before the folder read deletes
+  // nothing.
+  test(`the cleanup deletes nothing when ${parent} becomes a link at the folder read`, async (ctx) => {
+    await setupCase(async ({ repo, outside, dir, output }) => {
+      // A host that cannot create links skips the case before the setup runs.
+      await symlinkOrSkip(ctx, outside, join(outside, "can-link"), "junction");
+      const moved = join(outside, "moved");
+      hook.failWrite = (folder) => {
+        writeFileSync(join(folder, "sentinel.txt"), "keep\n");
+        hook.beforeRead = (path) => {
+          if (path !== dir) return;
+          hook.beforeRead = null;
+          renameSync(join(repo, parent), moved);
+          symlinkSync(moved, join(repo, parent), "junction");
+        };
+      };
+      expect(await createReviewerScratch(repo)).toBeNull();
+      expect(await readFile(join(dir, "sentinel.txt"), "utf8")).toBe("keep\n");
+      expect(output()).toContain("is a link or not a directory");
+    });
+  });
+}
+
+for (const [entry, warning] of [
+  ["the folder", "it cannot be confirmed as the folder created"],
+  ["a parent", "cannot be read"],
+]) {
+  // Usefulness: acceptance #2831 — a failed read in the cleanup deletes nothing, also when the
+  // identity of the folder is known.
+  test(`a read error of ${entry} in the cleanup deletes nothing`, async () => {
+    await setupCase(async ({ repo, dir, output }) => {
+      hook.failWrite = () => {
+        hook.failLstat = entry === "the folder" ? dir : dirname(dir);
+      };
+      expect(await createReviewerScratch(repo)).toBeNull();
+      expect(await exists(join(dir, ".gitignore"))).toBe(true);
+      expect(output()).toContain(warning);
+    });
+  });
+}
+
+for (const found of ["the folder", "no folder"]) {
+  // Usefulness: the cleanup of a failed setup removes no parent folder, also an empty one that
+  // existed before the call.
+  test(`an empty parent folder stays after a cleanup that finds ${found}`, async () => {
+    await setupCase(async ({ repo, outside, dir }) => {
+      await mkdir(dirname(dir), { recursive: true });
+      hook.failWrite = () => (found === "no folder" ? rename(dir, join(outside, "moved")) : null);
+      expect(await createReviewerScratch(repo)).toBeNull();
+      expect(await readdir(dirname(dir))).toEqual([]);
+    });
+  });
+}
+
+for (const gone of ["folder", "parent"]) {
+  // Usefulness: a missing entry leaves nothing to remove, so the cleanup adds no removal warning.
+  test(`a missing ${gone} adds no removal warning`, async () => {
+    await setupCase(async ({ repo, outside, dir, output }) => {
+      const path = gone === "folder" ? dir : dirname(dir);
+      hook.failWrite = () => rename(path, join(outside, "moved"));
+      expect(await createReviewerScratch(repo)).toBeNull();
+      expect(output()).not.toContain("not removed");
     });
   });
 }
@@ -214,7 +309,7 @@ for (const kind of ["directory", "link"]) {
 
 for (const reads of ["the first read", "every read"]) {
   // Usefulness: acceptance #2831 — with no known identity the cleanup deletes nothing and warns
-  // with the path, also when a later read succeeds and could describe a replacement.
+  // with the path, also when a later read succeeds.
   test(`an unreadable identity of the folder deletes nothing when ${reads} fails`, async () => {
     await setupCase(async ({ repo, dir, output }) => {
       hook.failLstat = dir;
@@ -237,11 +332,11 @@ for (const identity of ["a known", "an unknown"]) {
       } else {
         Object.assign(hook, { failLstat: dir, failLstatOnce: true, beforeFail: leave });
       }
-      hook.afterAbsent = async (path) => {
+      hook.afterAbsent = (path) => {
         if (path !== dir) return;
         hook.afterAbsent = null;
-        await mkdir(dir);
-        await writeFile(join(dir, "sentinel.txt"), "keep\n");
+        mkdirSync(dir);
+        writeFileSync(join(dir, "sentinel.txt"), "keep\n");
       };
       expect(await createReviewerScratch(hook.root)).toBeNull();
       expect(await readFile(join(dir, "sentinel.txt"), "utf8")).toBe("keep\n");

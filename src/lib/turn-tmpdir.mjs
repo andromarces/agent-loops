@@ -36,8 +36,7 @@ const PREFIX = "al-";
 // Names of the directories that this process created and has not finished removing. Only these
 // exact names are the runtime's own: the prefix alone is not, because a reviewer can create
 // `al-probe`. A name leaves the set when the removal ends, whatever its outcome, or when a failed
-// setup has no identity to remove by. The registry of `turn-tmpdir-registry.mjs` marks these
-// directories for every other process on the host. A mark stays when the removal of that mark fails.
+// setup has no identity to remove by.
 const createdNames = new Set();
 
 /** True for the name of a turn directory that this process created and has not finished removing. */
@@ -45,27 +44,12 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
 
 /**
  * Runs `run(env)` with a private temporary directory for one child turn and removes it afterward
- * on every outcome. `env` sets `TMPDIR`, `TEMP`, and `TMP` to the directory, which `mkdtemp`
- * creates under the inherited temporary directory with a unique name, so the child and its
- * commands leave nothing in the inherited one and a concurrent process never loses an entry.
- * `env` also pins the runs root, the test-slot directory, and the session-record
- * directory to the paths that the parent resolves, so the child shares them with every other
- * process on the host. A value that the user set for one of those overrides wins. `env` also
- * lists the inherited temporary directories in `AGENT_LOOP_INHERITED_TMPDIR`, for the installer
- * check of a package-runner root. `env` is undefined, after a warning, when the directory setup
- * fails, which can leave the directory (ADR 0428). A failed or refused removal warns and never
- * fails the turn. The caller awaits the child first, so no child of the turn is left to write
- * into the directory. The removal helper ends at `removalBoundMs`, so the turn never waits longer
- * for it. After a failed setup, the parent lookup and the helper share that bound. The removal of
- * the registry mark has no bound. `onCreated(record)` is awaited
- * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
- * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
- * `run` never starts, the directory is removed, and the error is thrown to the caller.
- * `onTurnEvidence({ trace2Dir, slotLogPath })` is awaited after `run` and before the removal, so
- * the caller reads the turn-scoped Git trace2 files and the wrapper intervals while they exist. The
- * trace2 target is set in the child environment only when the caller asks for the evidence and the
- * runtime environment carries no GIT_TRACE2_EVENT, with the brief and max-file settings forced off.
- * A failed call warns and never changes the turn (ADR 0207).
+ * on every outcome. `env` points `TMPDIR`, `TEMP`, and `TMP` to it and carries the pins of
+ * `rootPins`. `env` is undefined, after a warning, when the directory setup fails, which can leave
+ * the directory (ADR 0428). A failed or refused removal warns and never fails the turn. A failed
+ * `onCreated(record)`, awaited before `run`, removes the directory and throws.
+ * `onTurnEvidence({ trace2Dir, slotLogPath })` runs before the removal, and its failure only warns
+ * (ADR 0207).
  */
 export async function withTurnTmpdir(
   run,
@@ -133,8 +117,8 @@ export async function withTurnTmpdir(
 }
 
 /**
- * Creates the directory and records what the removal needs to recognize it: the real path of the
- * parent and the device and inode of the directory.
+ * Creates the directory and records what the removal uses to recognize it: the parent real path,
+ * and the directory device and inode.
  * known-limit: a replacement between `mkdtemp` and the `lstat` is recorded as the directory. The
  * name is random and exists only after `mkdtemp`, and Node cannot create a directory and read its
  * identity in one call.
@@ -164,18 +148,14 @@ async function createTurnTmpdir(boundMs) {
 }
 
 /**
- * Removes the directory that `withTurnTmpdir` created, in a short-lived helper process
- * (`turn-tmpdir-remove.mjs`) that `execBounded` ends by `boundMs`, by SIGTERM and then SIGKILL, or
- * by `taskkill` on Windows, and that `killTreeOnExit` registers for the end of this process. The
- * helper acts only on a directory with the recorded device and inode, and refuses, deleting
- * nothing, on any other. A replacement before or during the removal loses nothing, and a swap of
- * a parent path component cannot steer a delete. A refusal, a failure, a timeout, and a kill warn
- * and never throw.
- * known-limit: a directory nested below the target can still be swapped during the delete, and a
- * replacement between the final identity check and the `rmdir` loses at most an empty directory,
- * because Node has no directory-handle delete. The identity check relies on the device and inode
- * that the platform reports, which is not verified on Windows. A mismatch there
- * refuses and leaves the directory in place.
+ * Removes the directory that `withTurnTmpdir` created, through the helper
+ * `turn-tmpdir-remove.mjs`, which `execBounded` ends past its time bound. The helper acts only on
+ * a directory with the recorded device and inode, and refuses, deleting nothing, on any other. A
+ * refusal, a failure, a timeout, and a kill warn and never throw.
+ * known-limit: a nested directory can still be swapped during the delete, because Node has no
+ * directory-handle delete. A replacement between the final identity check and the `rmdir` loses at
+ * most an empty directory. The identity check relies on the reported device and inode, which is
+ * not verified on Windows.
  */
 async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, logKept = () => {}) {
   // `logKept` runs after each warning of a directory that stays.
@@ -188,7 +168,7 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, log
   try {
     let parent = parentReal;
     let helperMs = boundMs;
-    // A failed setup passes no `parentReal`. The lookup and the helper share the bound.
+    // A failed setup passes no `parentReal`.
     if (parent === undefined) {
       const start = performance.now();
       const late = `the parent lookup passed its bound of ${boundMs} ms`;

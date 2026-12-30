@@ -6,7 +6,7 @@ partially-superseded
 
 Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
 
-- Decision 3, the removal time of the folder of a failed setup: ADR 0428 does that removal before the before-snapshot, and only for a confirmed folder.
+- Decision 3, the removal time of the folder of a failed setup: any such removal runs before the before-snapshot.
 
 Decision 3 remains in force for the folder of a successful setup. Decisions 1, 2, and 4 to 8 remain in force.
 

@@ -189,7 +189,7 @@ test("a cancel during a failed scratch setup stays a cancel and leaves no folder
       signal: controller.signal,
     });
     await expect(run).rejects.toMatchObject({ isCanceled: true });
-    expect(await exists(join(repo, SCRATCH_PARENT))).toBe(false);
+    expect(await readdir(join(repo, SCRATCH_PARENT, "rev"))).toEqual([]);
   } finally {
     scratchWrite.run = null;
     warnings.mockRestore();

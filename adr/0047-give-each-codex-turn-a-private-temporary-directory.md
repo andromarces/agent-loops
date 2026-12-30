@@ -14,8 +14,8 @@ Superseded by [ADR 0068: Give the turn of every adapter a private temporary dire
 
 Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
 
-- Decision 5, the removal time of the directory of a failed setup: ADR 0428 does that removal before the turn, and only with a known identity.
-- Decision 6, the helper bound in a failed setup: the parent lookup and the helper share the 30 s.
+- Decision 5, the removal time of the directory of a failed setup: any such removal runs before the turn, and needs a known identity.
+- Decision 6, the helper bound: after a failed setup, the helper gets what the parent lookup left of 30 s, at least 1 ms.
 
 Decision 1 remains in force for the turn of every adapter, and decisions 3 to 7 remain in force, except as this Status limits them.
 
