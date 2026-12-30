@@ -47,7 +47,7 @@ ADR 0047 already gives a Codex turn a private directory that the runtime removes
 
 - A Claude Code worker leaves no scratch file in the inherited directory, and a concurrent reviewer report no longer lists it.
 - A CLI that stores state in its temporary directory loses it after the turn. A resumed session reads the session store of the CLI, not the temporary directory.
-- A user value of `CLAUDE_CODE_TMPDIR` stays, because the runtime sets only `TMPDIR`, `TEMP`, and `TMP`. Claude Code uses that variable for its internal temporary files, so with it set those files land outside the private directory and the runtime does not remove them. The scratch files of the worker commands still use the private directory. The runtime does not change the variable.
+- A user value of `CLAUDE_CODE_TMPDIR` stays, because the runtime sets only `TMPDIR`, `TEMP`, and `TMP`. Claude Code uses that variable for its internal temporary files, so with it set those files land outside the private directory and the runtime does not remove them. The scratch files of the worker commands still use the private directory. The runtime does not change the variable. With no value set, Claude Code 2.1.358 on macOS also kept background command output outside the private directory (#710, 2026-12-30).
 - A failed creation warns, and the turn uses the inherited directory, as for Codex.
 - A reviewer report lists the `al-*` directory of a concurrent agent-loop process until that process removes it.
 - The `opencode session export` call after a turn runs without the private directory. The runtime does not wrap that short read.

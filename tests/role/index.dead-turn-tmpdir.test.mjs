@@ -4153,7 +4153,8 @@ async function fakeProcesses(scratch) {
 // Process: the case proves teardown of a real child, which no double can show.
 test("teardown ends the fake codex after the startup wait rejects", async () => {
   await expect(
-    killedDispatch({ startupMs: 3000, reportDelayMs: 20_000, startDelayMs: 20_000 }),
+    // The slowest measured start of the fake on hosted Windows was 2980 ms (#709).
+    killedDispatch({ startupMs: 3500, reportDelayMs: 20_000, startDelayMs: 20_000 }),
   ).rejects.toThrow();
   const scratch = scratches.at(-1);
   expect(await fakePid(scratch)).toBeNull();
