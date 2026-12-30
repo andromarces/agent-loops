@@ -12,7 +12,12 @@ Superseded by [ADR 0068: Give the turn of every adapter a private temporary dire
 
 - Decision 1, the scope of the private directory: ADR 0068 replaces the scope of a Codex turn only. The Claude Code, agy, Copilot, and opencode turns get the private directory too.
 
-Decision 1 remains in force for the turn of every adapter, and decisions 3 to 7 remain in force.
+Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
+
+- Decision 5, the removal time of the directory of a failed setup: ADR 0428 does that removal before the turn, and only with a known identity.
+- Decision 6, the helper bound in a failed setup: the parent lookup and the helper share the 30 s.
+
+Decision 1 remains in force for the turn of every adapter, and decisions 3 to 7 remain in force, except as this Status limits them.
 
 ## Date
 

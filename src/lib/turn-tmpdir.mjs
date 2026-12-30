@@ -12,6 +12,7 @@ import { ownerAlive } from "./process-identity.mjs";
 import { redactAndClean } from "./redact.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
+import { withTimeBound } from "./time-bound.mjs";
 import { TRACE2_DIR_NAME } from "./evidence/hook-outside-slot.mjs";
 import { SLOT_LOG_FILE, slotLogEnv } from "./test-slot-log.mjs";
 import {
@@ -35,8 +36,8 @@ const PREFIX = "al-";
 // Names of the directories that this process created and has not finished removing. Only these
 // exact names are the runtime's own: the prefix alone is not, because a reviewer can create
 // `al-probe`. A name leaves the set when the removal ends, whatever its outcome, or when a failed
-// setup has no identity to remove by. The registry of `turn-tmpdir-registry.mjs` holds the same
-// names for every other process on the host.
+// setup has no identity to remove by. The registry of `turn-tmpdir-registry.mjs` marks these
+// directories for every other process on the host. A mark stays when the removal of that mark fails.
 const createdNames = new Set();
 
 /** True for the name of a turn directory that this process created and has not finished removing. */
@@ -55,7 +56,8 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * fails, which can leave the directory (ADR 0428). A failed or refused removal warns and never
  * fails the turn. The caller awaits the child first, so no child of the turn is left to write
  * into the directory. The removal helper ends at `removalBoundMs`, so the turn never waits longer
- * for it. `onCreated(record)` is awaited
+ * for it. After a failed setup, the parent lookup and the helper share that bound. The removal of
+ * the registry mark has no bound. `onCreated(record)` is awaited
  * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
  * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
  * `run` never starts, the directory is removed, and the error is thrown to the caller.
@@ -163,7 +165,7 @@ async function createTurnTmpdir(boundMs) {
 
 /**
  * Removes the directory that `withTurnTmpdir` created, in a short-lived helper process
- * (`turn-tmpdir-remove.mjs`) that `execBounded` ends at `boundMs`, by SIGTERM and then SIGKILL, or
+ * (`turn-tmpdir-remove.mjs`) that `execBounded` ends by `boundMs`, by SIGTERM and then SIGKILL, or
  * by `taskkill` on Windows, and that `killTreeOnExit` registers for the end of this process. The
  * helper acts only on a directory with the recorded device and inode, and refuses, deleting
  * nothing, on any other. A replacement before or during the removal loses nothing, and a swap of
@@ -184,22 +186,32 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, log
     recordRunWarning(message);
   };
   try {
-    // A failed setup passes no `parentReal`.
-    const parent = parentReal ?? (await realpath(dirname(dir)));
+    let parent = parentReal;
+    let helperMs = boundMs;
+    // A failed setup passes no `parentReal`. The lookup and the helper share the bound.
+    if (parent === undefined) {
+      const start = performance.now();
+      const late = `the parent lookup passed its bound of ${boundMs} ms`;
+      parent = await withTimeBound(boundMs, late, ({ stopped }) =>
+        Promise.race([realpath(dirname(dir)), stopped]),
+      );
+      // At least 1 ms, because 0 gives `execBounded` no bound.
+      helperMs = Math.max(1, Math.floor(boundMs - (performance.now() - start)));
+    }
     const result = await execBounded(
       process.execPath,
       [REMOVER, parent, basename(dir), device, inode],
-      { cwd: dirname(dir), timeoutMs: boundMs },
+      { cwd: dirname(dir), timeoutMs: helperMs },
     );
     if (result.exitCode === 0 && result.timedOut) {
       // Exit code 0 proves the removal, so no delete by hand is asked for.
       logWarn(
-        `turn temporary directory removed, but the removal helper run passed its bound of ${boundMs} ms: ${dir}`,
+        `turn temporary directory removed, but the removal helper run passed its bound of ${helperMs} ms: ${dir}`,
       );
     } else if (result.exitCode === 0) {
       logDebug(`turn temporary directory removed: ${dir}`);
     } else if (result.timedOut) {
-      failure(`the removal helper run passed its bound of ${boundMs} ms`);
+      failure(`the removal helper run passed its bound of ${helperMs} ms`);
     } else if (result.exitCode === REMOVER_REFUSED) {
       logWarn(`turn temporary directory not removed, it is not the directory created: ${dir}`);
       logKept();

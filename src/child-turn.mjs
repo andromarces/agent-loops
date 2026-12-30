@@ -1029,7 +1029,8 @@ export async function runChild(options) {
     // The scratch folder is created before the baseline snapshot and removed after the post-turn
     // snapshot, whatever the turn returned. It is ignored, so neither snapshot lists it, and the
     // removal can neither read as a mutation nor hide one. A reviewer turn gets one folder, named
-    // in its prompt, and a failed removal only warns.
+    // in its prompt, and a failed removal only warns. A failed setup does any removal of its folder
+    // before the baseline snapshot (ADR 0428).
     const scratchDir = isReviewer ? await createReviewerScratch(cwd, { signal }) : null;
     let response;
     try {

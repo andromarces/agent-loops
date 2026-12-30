@@ -4,7 +4,12 @@ import { basename, dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
 // `failWrite(folder)` runs after a partial `.gitignore` write, and then the write fails.
+// `beforeFail()` runs before a failed `lstat`, `afterAbsent(path)` after an `lstat` that finds no
+// entry, and `alterStat(path, stat)` changes a read result.
 const hook = vi.hoisted(() => ({
+  afterAbsent: null,
+  alterStat: null,
+  beforeFail: null,
   failRemove: false,
   failLstat: null,
   failLstatOnce: false,
@@ -25,10 +30,20 @@ vi.mock("node:fs/promises", async (importActual) => {
   const actual = await importActual();
   return {
     ...actual,
-    lstat: (path, options) => {
-      if (path !== hook.failLstat) return actual.lstat(path, options);
-      if (hook.failLstatOnce) hook.failLstat = null;
-      return Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }));
+    lstat: async (path, options) => {
+      if (path === hook.failLstat) {
+        if (hook.failLstatOnce) hook.failLstat = null;
+        await hook.beforeFail?.();
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      }
+      try {
+        const stat = await actual.lstat(path, options);
+        hook.alterStat?.(path, stat);
+        return stat;
+      } catch (err) {
+        await hook.afterAbsent?.(path);
+        throw err;
+      }
     },
     rm: (path, options) =>
       hook.failRemove
@@ -75,6 +90,9 @@ async function setupCase(body) {
     });
   } finally {
     Object.assign(hook, {
+      afterAbsent: null,
+      alterStat: null,
+      beforeFail: null,
       failRemove: false,
       failLstat: null,
       failLstatOnce: false,
@@ -207,6 +225,58 @@ for (const reads of ["the first read", "every read"]) {
     });
   });
 }
+
+for (const identity of ["a known", "an unknown"]) {
+  // Usefulness: acceptance #2831 — an absent folder is no positive match, so the cleanup deletes
+  // no folder that appears at the path afterward.
+  test(`a folder made after the cleanup found none stays, with ${identity} identity`, async () => {
+    await setupCase(async ({ outside, dir }) => {
+      const leave = () => rename(dir, join(outside, "moved"));
+      if (identity === "a known") {
+        hook.failWrite = leave;
+      } else {
+        Object.assign(hook, { failLstat: dir, failLstatOnce: true, beforeFail: leave });
+      }
+      hook.afterAbsent = async (path) => {
+        if (path !== dir) return;
+        hook.afterAbsent = null;
+        await mkdir(dir);
+        await writeFile(join(dir, "sentinel.txt"), "keep\n");
+      };
+      expect(await createReviewerScratch(hook.root)).toBeNull();
+      expect(await readFile(join(dir, "sentinel.txt"), "utf8")).toBe("keep\n");
+    });
+  });
+}
+
+// Usefulness: acceptance #2831 — inode zero identifies nothing, so two equal reads of it match no
+// folder.
+test("inode zero on both reads deletes nothing", async () => {
+  await setupCase(async ({ repo, dir, output }) => {
+    hook.failWrite = () => {};
+    hook.alterStat = (path, stat) => {
+      if (path === dir) stat.ino = 0n;
+    };
+    expect(await createReviewerScratch(repo)).toBeNull();
+    expect(await exists(dir)).toBe(true);
+    expect(output()).toContain(`it cannot be confirmed as the folder created: ${dir}`);
+  });
+});
+
+// Usefulness: acceptance #2831 — a link can reuse the inode of the removed folder, so the match
+// also needs a directory.
+test("an entry with the created identity that is not a directory stays", async () => {
+  await setupCase(async ({ repo, dir, output }) => {
+    hook.failWrite = () => {
+      hook.alterStat = (path, stat) => {
+        if (path === dir) stat.isDirectory = () => false;
+      };
+    };
+    expect(await createReviewerScratch(repo)).toBeNull();
+    expect(await exists(join(dir, ".gitignore"))).toBe(true);
+    expect(output()).toContain(`it cannot be confirmed as the folder created: ${dir}`);
+  });
+});
 
 // Usefulness: acceptance #2831 — a removal that fails after a failed setup warns and does not
 // reject, and the setup warning keeps the first error.

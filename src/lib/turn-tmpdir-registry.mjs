@@ -34,9 +34,13 @@ export async function registerTurnTmpdir(name, stat) {
   }
 }
 
-/** Removes the registration of `name`. A failure is ignored: a stale file only adds the `registered/` prefix to a listed entry with its identity. */
+/** Removes the registration of `name`. A failure warns and never throws: a stale file only adds the `registered/` prefix to a listed entry with its identity. */
 export async function unregisterTurnTmpdir(name) {
-  await rm(join(registryDir(), name), { force: true }).catch(() => {});
+  try {
+    await rm(join(registryDir(), name), { force: true });
+  } catch (err) {
+    logWarn(`turn temporary directory registration not removed: ${name}: ${errorLine(err)}`);
+  }
 }
 
 /**

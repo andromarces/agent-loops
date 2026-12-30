@@ -14,8 +14,10 @@ const SCRATCH_PARENT = join(".agent-loop", "rev");
 /**
  * Creates the scratch folder of one reviewer turn at `<work tree root>/.agent-loop/rev/<id>` and
  * returns its path, or null after a warning when the setup fails. A run never fails for it. A
- * failed setup removes only a folder that the call created, under the checks of ADR 0428. A folder
- * that existed before the call fails the setup and stays untouched.
+ * failed setup recursively deletes only a folder that the call created, under the checks of
+ * ADR 0428. A folder that existed before the call fails the setup and stays untouched. That cleanup
+ * has no time bound.
+ *
  * The folder holds a `.gitignore` with `*`, which ignores the folder and that file, so it needs no
  * rule in the target repository and holds in a linked work tree, where `.git` is a file. Git lists
  * no directory whose files are all ignored, so the mutation check sees none of it.
@@ -31,29 +33,30 @@ export async function createReviewerScratch(cwd, { signal } = {}) {
       throw new Error(`${dir} exists already`);
     }
     created = dir;
-    identity = fileIdentity(await lstat(dir, { bigint: true }));
+    identity = await lstat(dir, { bigint: true });
     await writeFile(join(dir, ".gitignore"), "*\n");
     logDebug(`reviewer scratch folder created: ${dir}`);
     return dir;
   } catch (err) {
     logWarn(`reviewer scratch folder setup failed: ${errorLine(err)}`);
-    if (created !== null) await removeFailedScratch(created, identity);
+    if (created !== null) await removeScratch(created, () => isCreatedScratch(created, identity));
     return null;
   }
 }
 
-// Removes the folder of a failed setup, only while it has the identity that was read after `mkdir`.
-// A failed read leaves `identity` null, which matches no entry.
-async function removeFailedScratch(dir, identity) {
-  // `undefined` marks a failed read. `null` marks a folder that is gone, which leaves the parents.
+// True only while `dir` is a directory with the device and inode of the first read after `mkdir`.
+// Inode 0 identifies nothing, as in `turn-tmpdir-remove.mjs`. A folder that is gone gives false
+// with no warning. `identity` is null after a failed first read.
+async function isCreatedScratch(dir, identity) {
+  // `undefined` marks a failed read. `null` marks a folder that is gone.
   const entry = await lstatOrNull(dir, { bigint: true }).catch(() => undefined);
-  if (entry !== null && (entry === undefined || fileIdentity(entry) !== identity)) {
-    logWarn(
-      `reviewer scratch folder not removed, it cannot be confirmed as the folder created: ${dir}`,
-    );
-    return;
-  }
-  await removeReviewerScratch(dir);
+  if (entry === null) return false;
+  const known = identity !== null && identity.ino !== 0n;
+  if (known && entry?.isDirectory() && fileIdentity(entry) === fileIdentity(identity)) return true;
+  logWarn(
+    `reviewer scratch folder not removed, it cannot be confirmed as the folder created: ${dir}`,
+  );
+  return false;
 }
 
 /**
@@ -68,6 +71,12 @@ async function removeFailedScratch(dir, identity) {
  * no directory-handle delete. The check runs immediately before `fs.rm` to keep that window short.
  */
 export async function removeReviewerScratch(dir) {
+  await removeScratch(dir, () => true);
+}
+
+// The removal of `removeReviewerScratch`, which deletes `dir` only when `mayDelete`, asked after
+// the parent checks, gives true. It then tries to remove each empty parent, unless a delete failed.
+async function removeScratch(dir, mayDelete) {
   const rev = dirname(dir);
   const parent = dirname(rev);
   for (const component of [parent, rev]) {
@@ -81,14 +90,16 @@ export async function removeReviewerScratch(dir) {
     );
     return;
   }
-  try {
-    await rm(dir, { recursive: true, force: true });
-    logDebug(`reviewer scratch folder removed: ${dir}`);
-  } catch (err) {
-    const message = `reviewer scratch folder not removed, delete it by hand: ${dir}: ${errorLine(err)}`;
-    logWarn(message);
-    recordRunWarning(message);
-    return;
+  if (await mayDelete()) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      logDebug(`reviewer scratch folder removed: ${dir}`);
+    } catch (err) {
+      const message = `reviewer scratch folder not removed, delete it by hand: ${dir}: ${errorLine(err)}`;
+      logWarn(message);
+      recordRunWarning(message);
+      return;
+    }
   }
   // `rmdir` fails on a folder that still holds an entry, so another turn's folder stays.
   for (const emptyParent of [rev, parent]) {

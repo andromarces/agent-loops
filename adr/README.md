@@ -43,12 +43,12 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0039 — [Gate full-suite test runs with a machine-wide test slot](0039-machine-wide-test-slot.md) — partially-superseded by 0046, 0104, 0347
 - 0040 — [Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md) — partially-superseded by 0044, 0256, 0389
 - 0041 — [Declare the run PR after init with `role declare-pr`](0041-declare-the-run-pr-after-init-with-declare-pr.md) — partially-superseded by 0043, 0122
-- 0042 — [Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) — accepted
+- 0042 — [Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) — partially-superseded by 0428
 - 0043 — [Let the headless runtime declare the PR that a worker opens](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) — partially-superseded by 0045, 0129, 0186
 - 0044 — [Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md) — partially-superseded by 0099, 0138, 0256, 0389
 - 0045 — [Gate the finish of a headless run on the PR that its runtime declares](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) — partially-superseded by 0053
 - 0046 — [Default the test slot count to one](0046-default-the-test-slot-count-to-one.md) — accepted
-- 0047 — [Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md) — partially-superseded by 0049, 0068
+- 0047 — [Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md) — partially-superseded by 0049, 0068, 0428
 - 0048 — [Bind the wait-checks states to the PR head commit](0048-bind-the-wait-checks-states-to-the-pr-head-commit.md) — accepted
 - 0049 — [Pin the machine-wide roots for every child turn](0049-pin-the-machine-wide-roots-for-every-child-turn.md) — accepted
 - 0050 — [Let an operator add ignored paths to the local-file copy](0050-let-an-operator-add-ignored-paths-to-the-local-file-copy.md) — accepted
