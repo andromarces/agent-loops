@@ -4,11 +4,7 @@
 
 partially-superseded
 
-Superseded by:
-
-- Decision 4, for the re-check of the kept list on a `dispatched` run: [ADR 0429](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md).
-- The consequence about a kept directory of a terminal run: [ADR 0429](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md).
-- Decision 4, for the sentence about `recheck-tmpdir`: [ADR 0095](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md), which removes that command.
+Decision 4, for the re-check of the kept list on a `dispatched` run, is superseded by [ADR 0429](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md). The consequence about a kept directory of a terminal run is superseded by [ADR 0429](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md). The decision 4 sentence about `recheck-tmpdir` is superseded by [ADR 0095](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md), which removes that command.
 
 In force: every other part of this ADR.
 
