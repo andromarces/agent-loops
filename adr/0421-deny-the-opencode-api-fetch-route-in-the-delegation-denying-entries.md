@@ -56,7 +56,7 @@ A third probe on 2026-12-29 used a disposable session that held the rule `{"acti
 
 ## Consequences
 
-- Each entry emits a deny for `fetch` on an `opencode:///api/` route. A later rule can still allow the action. One known source is a managed per-agent rule (ADR 0245). Another is a stored permission rule of the session, which OpenCode appends after the agent rules. A live turn confirmed the session case ([#2818](https://github.com/andromarces/agent-loops/issues/2818)). Other sources can exist.
+- Each entry emits a deny for `fetch` on an `opencode:///api/` route. A later rule can still allow the action. One known source is a managed per-agent rule (ADR 0245). Another is a stored permission rule of the session, which OpenCode appends after the agent rules. A live turn confirmed the session case ([#2818](https://github.com/andromarces/agent-loops/issues/2818)). [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) now refuses that resume. Other sources can exist.
 - Read routes are denied too. This applies to reviewer and orchestrator turns, which use the read-only entry.
 - A worker turn that is not read-only and has no policy flag keeps the route.
 - An entry that keeps the shell does not deny a shell command such as `opencode api`. No turn ran that command.

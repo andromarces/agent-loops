@@ -84,7 +84,7 @@ One turn without the adapter plugin sent ten near spellings. They varied the cas
 - In the probed version, no name reaches the built-in removal on a no-shell `build` turn that loads the plugin. By a code reading, no permission rule restores a removed registration.
 - A plugin that copies the built-in tool under its own registration was not probed.
 - A managed configuration layer that follows the inline config was not probed, and it can remove the plugin.
-- A runtime that does not load the plugin can run the turn with the removal. Only the version above ran, on macOS.
+- A runtime that does not load the plugin can run the turn with the removal. In a probe of [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md), a plugin with a syntax error did not load, and the turn still exited with code 0. Only the version above ran, on macOS.
 - A no-shell `build` turn without a private temporary directory now fails. Other turns still warn and continue, as ADR 0068 states.
 - File edit tools keep their access. A turn can still change or delete single files of a worktree that it can reach. No probe ran that case.
 - A turn with the browser policy only, or with no worker policy, can still remove a worktree.
