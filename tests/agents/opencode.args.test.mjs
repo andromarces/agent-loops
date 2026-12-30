@@ -1,4 +1,9 @@
-import { expect, test, vi } from "vite-plus/test";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { runAgent } from "../../src/agents/index.mjs";
 import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { logInfo, logWarn } from "../../src/lib/log.mjs";
@@ -72,6 +77,74 @@ const NO_SHELL_NO_BROWSER_CONFIG =
 const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
   '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
+/** A private turn directory, removed after the test. */
+async function newTurnDir() {
+  const dir = await mkdtemp(join(tmpdir(), "al-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/**
+ * Runs the plugins in `dirs` against a tool registry that holds `keys`. Returns the keys that stay
+ * registered, and the names of `calls` that an `execute.before` hook refuses.
+ */
+async function runPlugins(dirs, keys, calls) {
+  const registry = new Set(keys);
+  const transforms = [];
+  const hooks = [];
+  for (const dir of dirs) {
+    const file = join(dir, "plugin.mjs");
+    await writeFile(file, await readFile(join(dir, "index.js"), "utf8"), "utf8");
+    const { default: plugin } = await import(/* @vite-ignore */ pathToFileURL(file).href);
+    await plugin.setup({
+      tool: {
+        transform: async (change) => transforms.push(change),
+        hook: async (name, hook) => hooks.push({ name, hook }),
+      },
+    });
+  }
+  for (const change of transforms) change({ remove: (key) => registry.delete(key) });
+  const refused = [];
+  for (const tool of calls) {
+    try {
+      for (const { name, hook } of hooks) if (name === "execute.before") await hook({ tool });
+    } catch {
+      refused.push(tool);
+    }
+  }
+  return { registered: [...registry], refused };
+}
+
+/**
+ * Asserts that the last CLI child read `entry` plus one plugin of `turnDir`. The plugin must remove
+ * the built-in worktree removal, and refuse each name that OpenCode resolves to it.
+ */
+async function expectRemovalDeny(entry, turnDir) {
+  const { env } = vi.mocked(exec).mock.calls.at(-1)[2];
+  const { plugins } = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+  expect(plugins).toHaveLength(1);
+  expect(plugins[0].startsWith(turnDir)).toBe(true);
+  expect(env.OPENCODE_CONFIG_CONTENT).toBe(JSON.stringify({ ...JSON.parse(entry), plugins }));
+  // `myserver_worktree_remove` is the key of an MCP tool, which has its own registration.
+  const kept = ["opencode_worktree_list", "edit", "write", "patch", "myserver_worktree_remove"];
+  const result = await runPlugins(
+    plugins,
+    ["opencode_worktree_remove", ...kept],
+    [
+      "opencode_worktree_remove",
+      "opencode.worktree_remove",
+      "opencode.worktree_list",
+      "myserver.worktree_remove",
+      "execute",
+      ...kept,
+    ],
+  );
+  expect(result).toEqual({
+    registered: kept,
+    refused: ["opencode_worktree_remove", "opencode.worktree_remove"],
+  });
+}
+
 // Usefulness: verifies a read-only turn pins the plan agent and sends the literal runtime agent
 // entry. That entry denies edit, subagent, and the `opencode:///api/` route. A global or per-agent
 // operator allow cannot restore them, but a later rule can (issue #107, ADR 0245, ADR 0421). Not
@@ -101,13 +174,14 @@ test("opencode sends the read-only agent entry on a read-only turn", async () =>
 });
 
 // Usefulness: verifies the no-shell worker entry denies the delegation routes and worktree creation,
-// which runs the project start command (issue #2790). Not redundant: only this case asserts the
-// exact no-shell-only `build` entry.
+// which runs the project start command (issue #2790), and that the turn refuses worktree removal
+// (issue #2816). Not redundant: only this case asserts the exact no-shell-only `build` entry.
 test("opencode sends the no-shell agent entry on a worker turn and none without the flag", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
+  const turnDir = await newTurnDir();
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
-  await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true });
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true, env: { TMPDIR: turnDir } });
 
   expect(exec).toHaveBeenCalledWith(
     "opencode",
@@ -121,9 +195,10 @@ test("opencode sends the no-shell agent entry on a worker turn and none without 
       onStdoutData: expect.any(Function),
       windowsTurnEnd: true,
       turnEnd: true,
-      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: NO_SHELL_CONFIG },
+      env: { TMPDIR: turnDir, PWD: "/dir", OPENCODE_CONFIG_CONTENT: expect.any(String) },
     },
   );
+  await expectRemovalDeny(NO_SHELL_CONFIG, turnDir);
 
   // The same turn without the flag carries neither the agent nor the runtime config.
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
@@ -171,7 +246,8 @@ test("opencode adds the shell and delegation denies to the read-only agent entry
   // The plan entry holds every deny of the no-shell worker entry, plus the edit deny.
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
   const worker = { kind: "opencode", sessionId: null, model: null, effort: null };
-  await runOpenCode(worker, "oc prompt", { cwd: "/dir", noShell: true });
+  const env = { TMPDIR: await newTurnDir() };
+  await runOpenCode(worker, "oc prompt", { cwd: "/dir", noShell: true, env });
   const [probeConfig, workerConfig] = vi
     .mocked(exec)
     .mock.calls.slice(-2)
@@ -237,13 +313,20 @@ test("opencode sends the no-browser agent entry on a read-only worker probe", as
 });
 
 // Usefulness: verifies both opt-in policies merge into one runtime agent entry on a worker turn and
-// on a read-only worker probe, so the browser deny never replaces the shell deny (ADR 0244).
-// Not redundant: the cases above set one flag each.
+// on a read-only worker probe, so the browser deny never replaces the shell deny (ADR 0244). The
+// worker turn also refuses worktree removal (issue #2816). Not redundant: the cases above set one
+// flag each.
 test("opencode combines the shell and browser denials in one agent entry", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
+  const turnDir = await newTurnDir();
   const worker = { kind: "opencode", sessionId: null, model: null, effort: null };
-  await runOpenCode(worker, "oc prompt", { cwd: "/dir", noShell: true, noBrowser: true });
+  await runOpenCode(worker, "oc prompt", {
+    cwd: "/dir",
+    noShell: true,
+    noBrowser: true,
+    env: { TMPDIR: turnDir },
+  });
 
   expect(exec).toHaveBeenCalledWith(
     "opencode",
@@ -257,9 +340,10 @@ test("opencode combines the shell and browser denials in one agent entry", async
       onStdoutData: expect.any(Function),
       windowsTurnEnd: true,
       turnEnd: true,
-      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: NO_SHELL_NO_BROWSER_CONFIG },
+      env: { TMPDIR: turnDir, PWD: "/dir", OPENCODE_CONFIG_CONTENT: expect.any(String) },
     },
   );
+  await expectRemovalDeny(NO_SHELL_NO_BROWSER_CONFIG, turnDir);
 
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
@@ -286,6 +370,46 @@ test("opencode combines the shell and browser denials in one agent entry", async
       env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: READONLY_NO_SHELL_NO_BROWSER_CONFIG },
     },
   );
+});
+
+// Usefulness: verifies a no-shell `build` turn does not start without its removal deny, when the turn
+// has no private directory or the plugin cannot be written (issue #2816). Not redundant: the cases
+// above write the plugin.
+test("opencode starts no no-shell worker turn without the removal deny", async () => {
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  const missing = join(await newTurnDir(), "missing");
+
+  for (const env of [undefined, { TMPDIR: missing }]) {
+    await expect(
+      runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true, env }),
+    ).rejects.toThrow("worktree removal deny");
+  }
+  expect(exec).not.toHaveBeenCalled();
+});
+
+// Usefulness: verifies a failed private directory stops a no-shell `build` turn also when the caller
+// gives a usable `TMPDIR`, and that no plugin stays there (issue #2816). Not redundant: only this case
+// runs the directory creation.
+test("opencode starts no no-shell worker turn in the TMPDIR of the caller", async () => {
+  const callerDir = await newTurnDir();
+  const missing = join(callerDir, "missing");
+  onTestFinished(() => vi.unstubAllEnvs());
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, missing);
+
+  for (const noBrowser of [false, true]) {
+    const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+    await expect(
+      runAgent(state, "oc prompt", {
+        cwd: "/dir",
+        noShell: true,
+        noBrowser,
+        contextLimit: { tokens: 200_000, named: false },
+        env: { TMPDIR: callerDir },
+      }),
+    ).rejects.toThrow("worktree removal deny");
+  }
+  expect(exec).not.toHaveBeenCalled();
+  expect(await readdir(callerDir)).toEqual([]);
 });
 
 // Usefulness: verifies the child environment names the turn directory as PWD, so OpenCode opens its

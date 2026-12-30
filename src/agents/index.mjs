@@ -43,13 +43,15 @@ export { normalizeAgent };
  * the other adapters through `privateTmpdir`.
  *
  * An adapter with `privateTmpdir` set runs inside `runAgent` with a private temporary directory
- * when the runtime creates one; a turn whose directory creation fails runs in the inherited
- * directory (ADR 0068). It reads the child environment from `options.env`, which sets `TMPDIR`,
- * `TEMP`, and `TMP` to the private directory when creation succeeds, and is undefined when
- * creation fails, unless the caller passed its own `env`, which is kept. A child with no `env`
- * inherits the parent temporary directory. It also passes
- * `options.onTurnChild` to `exec` as `onSpawn`. The Codex adapter has no flag, because it creates
- * its own directory (ADR 0047).
+ * when the runtime creates one. A turn whose directory creation fails runs in the inherited
+ * directory (ADR 0068), unless the adapter stops it (ADR 0426). `runAgent` then sets
+ * `options.tmpdirNotCreated`, because a kept `options.env` can name a directory of the caller.
+ *
+ * The adapter reads the child environment from `options.env`. A successful creation sets `TMPDIR`,
+ * `TEMP`, and `TMP` there to the private directory. A failed creation keeps the `env` of the
+ * caller, if any. A child with no `env` inherits the parent temporary directory. The adapter also
+ * passes `options.onTurnChild` to `exec` as `onSpawn`. The Codex adapter has no flag, because it
+ * creates its own directory (ADR 0047).
  *
  * An adapter whose `readsBeforePrompt(state, options)` is true starts a read first. It awaits
  * `options.onPromptStart()` after a passing read and before the prompt process. It sets
@@ -110,10 +112,13 @@ export async function runAgent(
     return adapter.run(state, prompt, runOptions);
   };
   const response = adapter.privateTmpdir
-    ? await withTurnTmpdir((env) => run({ ...options, ...(env && { env }) }), {
-        onCreated: options.onTurnTmpdir && ((record) => options.onTurnTmpdir(record, readsFirst)),
-        onTurnEvidence: options.onTurnEvidence,
-      })
+    ? await withTurnTmpdir(
+        (env) => run({ ...options, ...(env ? { env } : { tmpdirNotCreated: true }) }),
+        {
+          onCreated: options.onTurnTmpdir && ((record) => options.onTurnTmpdir(record, readsFirst)),
+          onTurnEvidence: options.onTurnEvidence,
+        },
+      )
     : await run(options);
   // The adapter returned, so the conversation has the prompt, whatever follows.
   onReturn?.();

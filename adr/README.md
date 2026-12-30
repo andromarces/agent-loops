@@ -57,7 +57,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0053 — [Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) — partially-superseded by 0328
 - 0058 — [Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md) — partially-superseded by 0063
 - 0063 — [Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md) — partially-superseded by 0213
-- 0068 — [Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md) — partially-superseded by 0069, 0076
+- 0068 — [Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md) — partially-superseded by 0069, 0076, 0426
 - 0069 — [Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) — partially-superseded by 0076, 0095
 - 0070 — [Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md) — partially-superseded by 0084, 0180, 0274, 0276, 0313, 0314, 0322
 - 0071 — [End the Codex reviewer command tree on POSIX after a parent signal](0071-end-the-codex-reviewer-command-tree-on-posix-after-a-parent-signal.md) — accepted
@@ -305,7 +305,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0407 — [Remove the session entries of archived runs and dead claim files](0407-remove-the-session-entries-of-archived-runs.md) — accepted
 - 0410 — [Keep the claim and work tree that a waiting resumed loop already has](0410-keep-the-claim-and-work-tree-of-a-resumed-loop-that-waits.md) — accepted
 - 0411 — [Print the recorded-pid row after each warning that keeps a dead turn directory](0411-print-the-recorded-pid-row-in-each-warning-that-keeps-a-dead-turn-directory.md) — accepted
-- 0414 — [Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) — accepted
+- 0414 — [Limit the context of every role with the compaction setting of its CLI](0414-limit-role-context-with-the-compaction-setting-of-each-cli.md) — partially-superseded by 0426
 - 0415 — [Send each headless orchestrator rule once per conversation](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) — accepted
 - 0416 — [Read again only the changed files on a resumed reviewer turn](0416-read-again-only-the-changed-files-on-a-resumed-reviewer-turn.md) — accepted
 - 0417 — [Keep the batch status when an interrupt ends a resume early](0417-keep-the-batch-status-when-an-interrupt-ends-a-resume-early.md) — accepted
@@ -317,3 +317,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0423 — [Extend the Windows give-up wait for the force kill after a late turn end step](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) — accepted
 - 0424 — [Add no skipped entry for a preflight read that an interrupt cancels](0424-add-no-skipped-entry-for-a-preflight-read-that-an-interrupt-cancels.md) — accepted
 - 0425 — [Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) — accepted
+- 0426 — [Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md) — accepted

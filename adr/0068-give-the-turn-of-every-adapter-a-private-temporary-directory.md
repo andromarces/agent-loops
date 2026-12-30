@@ -16,6 +16,10 @@ Superseded by [ADR 0076: Leave out an inherited temporary directory entry that t
 
 [ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) supersedes ADR 0076 and removes the settle re-read. The one post-turn read lists every entry that appeared, except the turn directories of this process, as a diagnostic.
 
+Superseded by [ADR 0426: Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md):
+
+- The consequence on a failed creation, which warns and uses the inherited directory: it no longer holds for an OpenCode worker `build` turn under `--worker-no-shell`. That turn stops. It holds for every other turn.
+
 Decisions 1 to 3 remain in force: every adapter, one place, and recovery.
 
 ## Date

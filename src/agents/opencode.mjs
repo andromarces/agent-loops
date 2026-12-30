@@ -1,7 +1,7 @@
 import { isJsonObject, parseJsonLines, tryParseJson } from "../lib/json.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { exec } from "../lib/exec.mjs";
-import { addContextLimit, withoutOuterLimit } from "./opencode-context-limit.mjs";
+import { addContextLimit, addRemovalDeny, withoutOuterLimit } from "./opencode-context-limit.mjs";
 import { StartupFileGuardError } from "../lib/startup-file-guard.mjs";
 import { logDebug, logInfo, logWarn } from "../lib/log.mjs";
 import {
@@ -222,7 +222,9 @@ const READONLY_CONFIG =
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
 //
 // Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
-// 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420).
+// 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420). Worktree removal is
+// not in the entry, because no permission rule denies it and keeps file edits. A private plugin
+// removes the tool on a worker `build` turn (ADR 0426).
 //
 // `opencode_api` is the action of `fetch` on `opencode:///api/`, so the deny covers its read and
 // write routes. An ordinary web `fetch` asserts `webfetch`, which this deny leaves alone (ADR 0421).
@@ -462,6 +464,13 @@ export async function runOpenCode(state, prompt, options = {}) {
       }
     }
   }
+  // A no-shell `build` turn also loads the worktree removal deny (ADR 0426). The `plan` agent of a
+  // read-only turn denies `edit`, which already removes the tool. After a failed directory creation,
+  // `TMPDIR` can name a directory of the caller, which the turn does not own.
+  if (noShell && !readOnly) {
+    const turnDir = options.tmpdirNotCreated ? undefined : execOptions.env?.TMPDIR;
+    configText = await addRemovalDeny(configText, turnDir);
+  }
   if (configText !== null) {
     execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };
   }
@@ -483,8 +492,8 @@ export async function runOpenCode(state, prompt, options = {}) {
     );
   }
 
-  // With a context limit, the turn process loads one plugin from its private temporary directory,
-  // whose removal also removes the plugin (ADR 0414).
+  // With a context limit, the turn process loads one plugin from its turn `TMPDIR`. The removal of
+  // a private directory also removes the plugin (ADR 0414).
   const limited = contextLimit
     ? await addContextLimit(configText ?? inlineText, contextLimit.tokens, execOptions.env?.TMPDIR)
     : null;
