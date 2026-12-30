@@ -432,7 +432,7 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
     });
     expect(exitCode).toBe(0);
     expect(stderr.mock.calls.join("")).toContain(
-      "issue 1: reviewer refusal; fallback reviewer selected, continuation requested",
+      "issue 1: reviewer refusal; fallback reviewer claude (claude-sonnet-5-5) selected, continuation not yet admitted",
     );
     expect(refused.calls).toHaveLength(1);
     expect(resumed.calls).toHaveLength(1);
@@ -503,6 +503,7 @@ test("a second reviewer refusal fails the loop", async () => {
   const second = childDouble({ exitCode: 1, reviewerRefusal: true, abort: "refused again" });
   const spawn = (options) =>
     first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   try {
     const { exitCode, summary } = await runBatch({
       prepared,
@@ -511,6 +512,9 @@ test("a second reviewer refusal fails the loop", async () => {
       deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
     });
     expect(exitCode).toBe(1);
+    expect(stderr.mock.calls.join("")).toContain(
+      "issue 1: reviewer refusal; fallback reviewer claude selected, continuation not yet admitted",
+    );
     expect(first.calls).toHaveLength(1);
     expect(second.calls).toHaveLength(1);
     expect(summary.loops[0]).toMatchObject({
@@ -519,6 +523,7 @@ test("a second reviewer refusal fails the loop", async () => {
       fallbackUsed: true,
     });
   } finally {
+    stderr.mockRestore();
     await cleanupRepo();
   }
 });
@@ -738,7 +743,7 @@ test("a worker model refusal continues with the fallback worker model on the sam
     });
     expect(exitCode).toBe(0);
     expect(stderr.mock.calls.join("")).toContain(
-      "issue 1: worker model refusal; fallback worker model p/m2 selected, continuation requested",
+      "issue 1: worker model refusal; fallback worker model p/m2 selected, continuation not yet admitted",
     );
     expect(refused.calls).toHaveLength(1);
     expect(resumed.calls).toHaveLength(1);
@@ -1614,8 +1619,8 @@ test("a foreign claim acquired after the kept-edits check starts no child", asyn
   }
 });
 
-// Usefulness: verifies a no-route abort continues its loop on the fallback while a fresh queued
-// item keeps the primary model, because no-route records no refused model.
+// Usefulness: verifies a no-route abort continues its loop on the fallback and records no refused
+// model. With no other cause, the fresh queued item keeps the primary model.
 test("a no-route abort continues with the fallback and a queued item keeps the primary model", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1, 2], {
@@ -1658,7 +1663,7 @@ test("a no-route abort continues with the fallback and a queued item keeps the p
     });
     expect(exitCode).toBe(0);
     expect(stderr.mock.calls.join("")).toContain(
-      "issue 1: worker no-route failure; fallback worker model p/m2 selected, continuation requested",
+      "issue 1: worker no-route failure; fallback worker model p/m2 selected, continuation not yet admitted",
     );
     expect(resumed.calls).toHaveLength(1);
     expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
@@ -1920,7 +1925,7 @@ test("a no-route abort without a fallback keeps the failed loop and launches a q
 });
 
 // Usefulness: verifies batch resume continues a no-route loop with the fallback and records no
-// refused model, so the next fresh item still starts with the primary model.
+// refused model.
 test("batch resume continues a no-route loop with the fallback", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {

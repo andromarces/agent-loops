@@ -900,17 +900,17 @@ test("withTurnTmpdir sets inherited temp env on success and gives no env on fail
     writeFileSync(blocker, "");
     const names = ["TMPDIR", "TEMP", "TMP"];
     const saved = names.map((name) => process.env[name]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       for (const name of names) process.env[name] = blocker;
       let failedEnv = "unset";
-      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
       await withTurnTmpdir(async (turnEnv) => {
         failedEnv = turnEnv;
       });
       expect(failedEnv).toBeUndefined();
-      expect(errors.mock.calls.join("\n")).toContain("turn temporary directory not created: ");
-      errors.mockRestore();
+      expect(errors.mock.calls.join("\n")).toContain("turn temporary directory setup failed: ");
     } finally {
+      errors.mockRestore();
       names.forEach((name, i) => {
         if (saved[i] === undefined) delete process.env[name];
         else process.env[name] = saved[i];

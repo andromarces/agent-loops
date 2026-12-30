@@ -255,7 +255,7 @@ child.unref();`,
   const realLog = console.log;
   const spy = vi.spyOn(console, "log").mockImplementation((...args) => {
     realLog(...args);
-    if (!String(args[0]).includes("user command finished")) return;
+    if (!String(args[0]).includes("user command result after")) return;
     writeFileSync(go, "");
     const allWritten = () => files.every((file) => existsSync(join(workTree, file)));
     for (let i = 0; i < 1000 && !allWritten(); i++) sleep(10);

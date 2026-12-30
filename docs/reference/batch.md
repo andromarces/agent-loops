@@ -106,7 +106,7 @@ A refused stop gate keeps `failed` with reason `aborted`.
 After an owner `resume`, the loop can use the fallback model, or fail naming the refused model.
 
 A final aborted worker turn with `transient: "no-route"` can continue with the fallback when one is usable.
-It records no refused model, so fresh queued items still start with the primary model.
+It records no refused model.
 A main work tree change keeps the owner stop, and a fallback unusable before the final read starts nothing.
 The pre-spawn selection checkpoint records the reviewer selection it launched with.
 The worker model comes only from the transcript.
