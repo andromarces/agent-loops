@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { canonicalPath, fileIdentity, samePath } from "../lib/canonical-path.mjs";
 import { isJsonObject } from "../lib/json.mjs";
+import { releaseTurnDirs } from "../lib/kept-turn-dirs.mjs";
 import { refuseHeldIds } from "../lib/command-line.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { ProcessReadError } from "../lib/process-ancestry.mjs";
@@ -301,6 +302,8 @@ async function removeLocked(
   }
   onLockConsumed();
   try {
+    // The turn directory records leave with the state directory.
+    await releaseTurnDirs(state);
     // The entry cleanup runs after the state directory left its path and before the tombstone goes.
     // A failure leaves the tombstone for the retry path.
     const entry = await removeSessionEntries(paths, tombstone, state.parentSession, [], {

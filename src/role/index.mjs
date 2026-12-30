@@ -14,6 +14,7 @@ import { readProp } from "../lib/error-message.mjs";
 import { DEFAULT_WAIT_SECONDS, waitChecks } from "../lib/checks/check-wait.mjs";
 import { isSpawnedByRun } from "../lib/exec.mjs";
 import { isJsonObject } from "../lib/json.mjs";
+import { recheckKeptTurnDirs } from "../lib/kept-turn-dirs.mjs";
 import { withGitIdentityReads } from "../lib/git-read.mjs";
 import { isSha256Hex } from "../lib/hash.mjs";
 import { refreshLocalFile } from "../lib/local-file-changes.mjs";
@@ -147,7 +148,9 @@ function withOpenRun(args, requireOptions, fn, allowed = [], parentOperation = n
     if (state.lifecycle === "interrupted") {
       await recheckKeptTurnTmpdir(state.lastDispatch?.turnTmpdir);
     }
-    if (warnRoleRunContextLimit(state)) {
+    // A run also re-checks its kept list in every lifecycle: a resumed run is `active`.
+    const keptChanged = await recheckKeptTurnDirs(state);
+    if (warnRoleRunContextLimit(state) || keptChanged) {
       await writeState(paths.stateFile, state);
     }
     return fn(state, paths);

@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   rmdir,
@@ -29,6 +30,7 @@ const roots = [];
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   restoreRunsRoot();
   await Promise.all(roots.splice(0).map((path) => removePath(path)));
 });
@@ -906,6 +908,64 @@ test("a recorded live child process keeps the directory", async () => {
   expect(result.payload.removed).toBe(false);
   expect(result.payload.reason).toMatch(/live child/i);
   expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: verifies ADR 0429, that a removal re-checks every recorded turn directory, and names
+// each one that stays, because no record of it is left. Not redundant with the guard test above,
+// which keeps the state.
+test("a removal removes an ended turn directory and names each one that stays", async () => {
+  const cwd = await newRunsRoot();
+  const tmpRoot = join(dirname(cwd), "turns");
+  await mkdir(tmpRoot);
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tmpRoot);
+  const record = async (pid) => {
+    const dir = await mkdtemp(join(tmpRoot, "al-"));
+    const stat = await lstat(dir, { bigint: true });
+    return {
+      dir,
+      parentReal: await realpath(tmpRoot),
+      device: String(stat.dev),
+      inode: String(stat.ino),
+      child: { pid },
+    };
+  };
+  const running = await record(process.pid);
+  const ended = await record(await deadPid());
+  const paths = await writeRunState(cwd, "finished", {
+    keptTurnTmpdirs: [running],
+    lastDispatch: { role: "worker", turnTmpdir: ended },
+  });
+  const warnings = captureWarnings();
+
+  const result = await removeState(cwd);
+
+  warnings.restore();
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(paths.stateDir)).toBe(false);
+  expect([await exists(running.dir), await exists(ended.dir)]).toEqual([true, false]);
+  const named = warnings.warnings.filter((line) => line.includes("the run is removed"));
+  expect(named).toHaveLength(1);
+  expect(named[0]).toContain(running.dir);
+});
+
+// Usefulness: every finished turn leaves the record of a removed directory in `lastDispatch`, and a
+// removal from another temporary directory must not warn about it.
+test("a removal stays silent about a turn directory that is gone", async () => {
+  const cwd = await newRunsRoot();
+  const dir = join(dirname(cwd), "al-gone");
+  await writeRunState(cwd, "finished", {
+    lastDispatch: {
+      role: "worker",
+      turnTmpdir: { dir, parentReal: dirname(cwd), device: "1", inode: "1" },
+    },
+  });
+  const warnings = captureWarnings();
+
+  const result = await removeState(cwd);
+
+  warnings.restore();
+  expect(result.payload.removed).toBe(true);
+  expect(warnings.warnings).toEqual([]);
 });
 
 // Usefulness: a recorded child pid that no longer runs must not block cleanup, or every finished

@@ -62,12 +62,13 @@ const newRunRepo = () => newCleanRunRepo(gitDouble);
 
 // Passes every state write through, except the ones that a test arms to fail after the record write
 // of a turn directory. `failures` is how many of the next writes throw, `Infinity` for every one.
-const stateWrites = vi.hoisted(() => ({ failures: 0 }));
+const stateWrites = vi.hoisted(() => ({ failures: 0, count: 0 }));
 vi.mock("../../src/lib/atomic-write.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
     writeFileAtomic: async (...args) => {
+      stateWrites.count += 1;
       if (stateWrites.failures > 0) {
         stateWrites.failures -= 1;
         throw new Error("EIO: injected state write failure");
@@ -1552,8 +1553,8 @@ async function interruptedWithKeptDir(repo, { child } = {}) {
 
 // Turns the run in `repo` into the state that a dispatch process leaves when it dies mid-turn: the
 // durable `dispatched` lifecycle and the record of the turn directory, with a dead child.
-async function dispatchedWithKeptDir(repo, { child } = {}) {
-  const made = await keptTurnDir();
+async function dispatchedWithKeptDir(repo, { child, tmpRoot } = {}) {
+  const made = await keptTurnDir(tmpRoot);
   const state = await readRepoState(repo);
   state.lifecycle = "dispatched";
   // A dispatch that dies mid-turn records no turn of its own.
@@ -1572,9 +1573,9 @@ async function dispatchedWithKeptDir(repo, { child } = {}) {
 }
 
 /** Makes a turn directory in a fresh temporary root, with the record that a killed turn leaves. */
-async function keptTurnDir() {
-  const tmpRoot = await mkdtemp(join(tmpdir(), "kept-turn-"));
-  scratches.push(tmpRoot);
+async function keptTurnDir(root) {
+  const tmpRoot = root ?? (await mkdtemp(join(tmpdir(), "kept-turn-")));
+  if (!root) scratches.push(tmpRoot);
   const dir = await mkdtemp(join(tmpRoot, "al-"));
   writeFileSync(join(dir, "leftover.txt"), "x\n");
   const stat = lstatSync(dir, { bigint: true });
@@ -3782,6 +3783,113 @@ test("resume-interrupted removes the kept turn directory of an ended child", asy
   expect(resumed.exitCode).toBe(0);
   expect(existsSync(dir)).toBe(false);
 }, 60_000);
+
+// Usefulness: verifies issue #2827, that a resume while the dead child still runs keeps the record,
+// so a later call removes each kept directory after its child ends. Not redundant with the resume
+// test above, where the child is already dead.
+test("a later call removes each turn directory kept over a resume", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const firstChild = liveChild();
+  const first = await dispatchedWithKeptDir(repo, { child: firstChild });
+  await nextCall(repo, first.tmpRoot);
+  await laterCall(repo, first.tmpRoot, dispatchArgv(["--resume-interrupted"]));
+  const secondChild = liveChild();
+  const second = await dispatchedWithKeptDir(repo, { child: secondChild, tmpRoot: first.tmpRoot });
+  await nextCall(repo, first.tmpRoot);
+  await laterCall(repo, first.tmpRoot, dispatchArgv(["--resume-interrupted"]));
+  expect([existsSync(first.dir), existsSync(second.dir)]).toEqual([true, true]);
+
+  await endRecordedChild(firstChild);
+  await nextCall(repo, first.tmpRoot);
+  expect([existsSync(first.dir), existsSync(second.dir)]).toEqual([false, true]);
+
+  await endRecordedChild(secondChild);
+  const later = await nextCall(repo, first.tmpRoot);
+
+  expect(later.exitCode).toBe(0);
+  expect(existsSync(second.dir)).toBe(false);
+  expect((await readRepoState(repo)).keptTurnTmpdirs).toBeUndefined();
+}, 60_000);
+
+/** Ends a recorded live child and waits until no process is left below it. */
+async function endRecordedChild(child) {
+  const record = await turnChildRecord(child);
+  await endChild(child);
+  await waitForNoneBelow(record);
+}
+
+/** A run with one kept list entry, whose child is `child`, and no directory in `lastDispatch`. */
+async function withKeptEntry(repo, { child, lifecycle = "active" } = {}) {
+  const made = await keptTurnDir();
+  const state = await readRepoState(repo);
+  state.lifecycle = lifecycle;
+  state.keptTurnTmpdirs = [{ ...made.record, child: await turnChildRecord(child) }];
+  await writeFile(statePaths({ cwd: repo }).stateFile, `${JSON.stringify(state, null, 2)}\n`);
+  return { dir: made.dir, tmpRoot: made.tmpRoot };
+}
+
+// Usefulness: verifies issue #2827, that an end command re-checks the kept list of an `active` run.
+// Not redundant with the dispatch test above, which takes another call path.
+test("an end command removes a listed turn directory of an ended child", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const { dir, tmpRoot } = await withKeptEntry(repo);
+
+  const later = await laterCall(repo, tmpRoot, ["abort", "--cwd", "<repo>", "--reason", "stop"]);
+
+  expect(later.exitCode).toBe(0);
+  expect(existsSync(dir)).toBe(false);
+  expect((await readRepoState(repo)).keptTurnTmpdirs).toBeUndefined();
+}, 60_000);
+
+// Usefulness: verifies ADR 0429, that an init over a terminal run carries each record whose
+// directory stays, the one of `lastDispatch` included. Not redundant with the init test below, whose
+// directory is removed.
+test("a new init over a terminal run carries the records whose directories stay", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const listedChild = liveChild();
+  const listed = await withKeptEntry(repo, { child: listedChild, lifecycle: "aborted" });
+  const lastChild = liveChild();
+  const made = await keptTurnDir(listed.tmpRoot);
+  const state = await readRepoState(repo);
+  state.lastDispatch.turnTmpdir = { ...made.record, child: await turnChildRecord(lastChild) };
+  await writeFile(statePaths({ cwd: repo }).stateFile, `${JSON.stringify(state, null, 2)}\n`);
+
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, listed.tmpRoot);
+  const warned = vi.spyOn(console, "error");
+  await initRun(repo, { agents: basicDeps().agents });
+
+  const lines = warned.mock.calls.map(String).filter((line) => line.includes("may still run"));
+  warned.mockRestore();
+  expect(lines).toHaveLength(2);
+  const carried = (await readRepoState(repo)).keptTurnTmpdirs;
+  expect(carried.map((record) => record.dir)).toEqual([listed.dir, made.dir]);
+}, 60_000);
+
+// Usefulness: verifies ADR 0429, that a call writes no state when the kept list does not change,
+// with no list and with a list whose directory stays. Not redundant: every other case changes it.
+test.each([
+  ["no kept list", false],
+  ["a kept list that stays", true],
+])("a refused dispatch with %s writes no state", async (_name, listed) => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const child = liveChild();
+  let tmpRoot;
+  if (listed) {
+    ({ tmpRoot } = await withKeptEntry(repo, { child, lifecycle: "interrupted" }));
+  } else {
+    ({ tmpRoot } = await interruptedWithKeptDir(repo, { child }));
+  }
+  stateWrites.count = 0;
+
+  const later = await nextCall(repo, tmpRoot);
+
+  expect(later.exitCode).toBe(1);
+  expect(stateWrites.count).toBe(0);
+});
 
 // Usefulness: verifies issue #1329, that a new init after abort re-checks a directory that abort
 // kept because it ran under another temporary directory, and removes it.

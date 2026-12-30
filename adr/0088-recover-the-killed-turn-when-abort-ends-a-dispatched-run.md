@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: decision 4 for the re-check of the kept list on a `dispatched` run, and the consequence about a kept directory of a terminal run, replaced by [ADR 0429](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md). In force: every other part of this ADR.
 
 Extends [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md) and [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md). It adds a caller to the recovery steps and a new append point, and changes neither the removal checks nor the entry shape. No decision is replaced.
 

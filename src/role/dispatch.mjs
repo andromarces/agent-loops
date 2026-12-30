@@ -9,6 +9,7 @@ import { refuseHeldIds, refuseHeldSessions } from "../lib/command-line.mjs";
 import { reportedPathNames } from "../lib/evidence/entry-report.mjs";
 import { readableErrorMessage, redactedText, readProp } from "../lib/error-message.mjs";
 import { sha256 } from "../lib/hash.mjs";
+import { keepTurnDir, recheckKeptTurnDirs } from "../lib/kept-turn-dirs.mjs";
 import { checkpointReport } from "../lib/checkpoint.mjs";
 import {
   resolveContextLimit,
@@ -304,10 +305,15 @@ async function dispatchLocked(
     if (args.pr !== null) {
       await refuseUnreadableGate(`--pr ${args.pr}`, { pr: args.pr, cwd: args.cwd, gh, signal });
     }
-    // Init over a terminal run replaces its record, so re-check a turn directory that the ended run
-    // kept. Do this before the new state drops the record.
+    // Init over a terminal run replaces its record, so re-check each turn directory that the ended
+    // run kept. A record whose directory stays moves to the new state.
     await recheckKeptTurnTmpdir(existing?.lastDispatch?.turnTmpdir);
     state = initialState(args);
+    if (existing) {
+      await recheckKeptTurnDirs(existing);
+      if (existing.keptTurnTmpdirs) state.keptTurnTmpdirs = existing.keptTurnTmpdirs;
+      await keepTurnDir(state, existing.lastDispatch?.turnTmpdir);
+    }
   } else {
     state = requireState(existing, args.cwd, { needsBudget: true });
     rejectInitFlagChanges(args, state);
@@ -451,6 +457,8 @@ async function dispatchLocked(
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
+  // The write that replaces `lastDispatch` also saves the record of a directory that stays.
+  await keepTurnDir(state, state.lastDispatch?.turnTmpdir);
   state.lastDispatch = { role: roleName, prompt, at: new Date().toISOString() };
   await writeState(paths.stateFile, state);
   rememberSavedBudget(savedBudget, state);
@@ -815,6 +823,11 @@ async function recoverLifecycle(state, args, { paths, signal, readProcessCommand
   const roleName = args.role;
   if (TERMINAL_LIFECYCLES.has(state.lifecycle)) {
     throw new RoleError(`Run is ${state.lifecycle}; no further dispatch is possible.`);
+  }
+
+  // The init branch already re-checked the kept list of the replaced run.
+  if (!isInitCall(args) && (await recheckKeptTurnDirs(state))) {
+    await writeState(paths.stateFile, state);
   }
 
   if (state.lifecycle === "interrupted") {
