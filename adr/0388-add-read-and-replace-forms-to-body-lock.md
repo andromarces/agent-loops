@@ -107,6 +107,19 @@ macOS 27.4 arm64, Node v27.0.0-alpha.0.5.0, gh 2.108.0, commit efe027ef. The bod
 - A replace with a stale first file exited 1 and left the body unchanged.
 - GitHub normalized nothing, so the restore path did not run live.
 
+## Windows live check (2026-12-30)
+
+GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, commit ff2ac93a. `gh` was a fake, and each body held 600 generated lines.
+
+- Each run started the CLI in a new console. `GenerateConsoleCtrlEvent` sent Ctrl+C to that console, and no person pressed the key.
+- A control Node process in such a console received the signal, three of three times.
+- A stdout pipe that nothing read blocked a diff print of 121200 bytes.
+- In three of three runs, the process was alive 30 seconds after Ctrl+C. It held the lock, and a second call exited 75.
+- After the reader started to read, each run exited 130, released the lock, and started no edit.
+- Control runs with a reading reader exited 0 and wrote once, three of three.
+- The full-pipe statement of decision 9 therefore does not hold on Windows. [Issue #2828](https://github.com/andromarces/agent-loops/issues/2828) tracks it.
+- Run: [52674422778](https://github.com/andromarces/agent-loops/actions/runs/52674422778).
+
 ## Consequences
 
 - The rendered worker prompt drops the shell read forms, byte count, separate `body-diff` run, scratch script, and manual restore steps.
@@ -129,8 +142,10 @@ Andro Marces
 
 ## Links
 
+- [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - [Issue #2723](https://github.com/andromarces/agent-loops/issues/2723)
+- [Issue #2828](https://github.com/andromarces/agent-loops/issues/2828)
 - [Pull request #2751](https://github.com/andromarces/agent-loops/pull/2751)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - [ADR 0237: Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md)
