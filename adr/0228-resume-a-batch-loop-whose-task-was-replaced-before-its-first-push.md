@@ -78,7 +78,7 @@ only this loop's local commits from a head that was reset to other work.
 
 ## Consequences
 
-- A task replaced before the first push resumes on the next `batch resume` or replacement
+- A task replaced before the first push can resume on the next `batch resume` or replacement
   relaunch with no owner decision.
 - A loop with an attempt and no pull request no longer stops only because its branch was never
   pushed, when the remote read confirms the absence and the local history is its own base history.

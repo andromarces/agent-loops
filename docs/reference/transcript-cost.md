@@ -154,6 +154,10 @@ The script never reads an unknown value as zero.
 - A cost with a missing part is a lower bound with `"partial": true`.
 - A cost range is `{ "low", "high", "ambiguous": [reasons] }`.
 
+A coverage count, such as `contextKnown` or `compactionObservable`, counts the calls that hold the telemetry.
+A count of 0 is a number, not `"unavailable"`.
+With `contextKnown` 0, `contextTokensPeak` and `contextTokensMedian` are `"unavailable"`.
+
 Omitted usage is usage that the inputs do not hold.
 Its sources are an attempt with no transcript, a bad line, an absent child step, and an absent history.
 An open run and a run with lost records are two more.

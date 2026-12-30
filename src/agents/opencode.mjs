@@ -307,8 +307,10 @@ export async function runOpenCode(state, prompt, options = {}) {
             ? READONLY_NO_BROWSER_CONFIG
             : READONLY_CONFIG;
   } else if (noShell || noBrowser) {
-    // A reviewer turn receives no denial (ADR 0243); each worker-only flag reaches a worker turn
-    // only, and the two policies merge into one runtime agent entry (ADR 0244, ADR 0250).
+    // A reviewer turn passes `readOnly`, so the branch above gives it `READONLY_CONFIG`, with its
+    // `edit`, `opencode_api`, and `subagent` denies. It receives neither worker policy (ADR 0243).
+    // Each worker-only flag reaches a worker turn only, and the two policies merge into one runtime
+    // agent entry (ADR 0244, ADR 0250).
     args.push("--agent", "build");
     configText =
       noShell && noBrowser

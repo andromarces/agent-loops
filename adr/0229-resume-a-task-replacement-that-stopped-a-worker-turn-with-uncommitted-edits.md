@@ -84,8 +84,8 @@ loses it.
 
 ## Consequences
 
-- A `batch set-task` replacement during a worker turn that left uncommitted edits resumes on the
-  next relaunch or `batch resume` with the new task and no repeating owner decision.
+- A `batch set-task` replacement during a worker turn can leave uncommitted edits. The next relaunch
+  or `batch resume` can then resume with the new task and no repeating owner decision.
 - The resumed attempt receives the uncommitted edits and is told to check them against the new
   task before it builds on them, including on a branch that the worker already pushed.
 - A loop that no task replacement stopped keeps the clean-work-tree clause. A dirty work tree of

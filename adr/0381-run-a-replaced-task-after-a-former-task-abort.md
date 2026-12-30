@@ -100,15 +100,15 @@ A review found that the class covers more than that first abort path.
 ## Consequences
 
 - A task replaced after a reviewer refusal runs after an interrupt and a resume.
-- A loop with the same refusal and no replacement continues once with the fallback reviewer.
-- A replacement after an accounted worker refusal uses the usable fallback or keeps the failure.
-- A replacement after a no-route failure uses the usable fallback, the transcript model, or keeps the failure.
-- A reserved reviewer fallback starts the replacement on the primary reviewer.
+- A loop with the same refusal and no replacement can continue once with the fallback reviewer.
+- A replacement after an accounted worker refusal can use the usable fallback or keep the failure.
+- A replacement after a no-route failure can use the usable fallback or the transcript model, or keep the failure.
+- The replacement of a reserved reviewer fallback uses the primary reviewer.
 - A fallback reviewer that already ran stays selected for the replacement.
 - A former main work tree stop precedes the new task, and its accepted answer survives a pre-launch stop.
 - Resume and normal child finish keep exit 2 and abort-free exit 1 failures, and a legacy checkpoint keeps its result.
-- A pending live `set-task` relaunches the replacement for exits without a proven abort.
-- A review-only replacement launches without a worker model refusal.
+- A pending live `set-task` can relaunch the replacement for exits without a proven abort.
+- A worker model refusal does not skip a review-only replacement.
 
 ## Alternatives
 

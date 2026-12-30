@@ -182,7 +182,8 @@ async function interruptedTurn({ loop, head, data, git, canonical, headsOf }) {
 
 /**
  * Reconciles one pull request item against its frozen head. A review-only loop reads no push
- * state; a work loop continues while its local branch matches, or is ahead of, the frozen head.
+ * state. A work loop can continue while its local branch matches, or is ahead of, the frozen
+ * head.
  */
 async function reconcilePullRequest({
   loop,

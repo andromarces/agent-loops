@@ -101,7 +101,7 @@ export function isIssueLoop(loop) {
 
 /**
  * Whether a loop ended at `--setup-cmd` before any attempt started, or a retry of it was interrupted
- * after it recorded the retry launch. `batch resume` retries this loop and leaves every other
+ * after it recorded the retry launch. `batch resume` can retry this loop, and leaves every other
  * failed loop alone (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
  */
 export function isSetupRetry(loop) {

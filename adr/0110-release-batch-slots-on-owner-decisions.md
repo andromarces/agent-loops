@@ -62,7 +62,7 @@ event without reading `batch status`.
 
 Milestone 3 needs four capabilities. A loop releases its slot while it waits for an owner
 decision, once no recorded child process is live. The owner answers one decision by its id and
-one option. A blocked issue resumes in
+one option. A blocked issue can resume in
 the running batch after its blockers close. A desktop notification announces a new decision, a
 required merge, and batch completion on macOS and Windows.
 

@@ -132,27 +132,30 @@ Subcommands:
                                 refusal names --reviewer-sandbox. The same refusal applies to a
                                 continuation only after that stored refusal. A reviewer CLI or
                                 model change without that stored refusal is refused with exit 1. A
-                                none mode is cleared on the allowed switch. When the
-                                last child turn of a loop's final attempt is a reviewer turn with
-                                "refusal": "provider-safety" and a fallback is set, the batch
-                                relaunches that loop once on its own work tree and branch with the
-                                fallback reviewer, through the normal reconcile and resume path. A
-                                second refusal, another abort, or no fallback keeps the failed loop.
-                                A loop whose final attempt ends aborted on a worker turn with
-                                refusedModel records the configured transcript worker model as
-                                refused, with null for the CLI default, and continues with
-                                --fallback-worker-model on the same transcript, work tree,
-                                branch, and pull request. It keeps the uncommitted edits of the
-                                refused turn.
-                                A final aborted attempt ending on a worker turn with transient
-                                no-route continues with the fallback too.
+                                none mode is cleared on the allowed switch. The shared checks of
+                                docs/reference/batch.md can stop each batch launch, relaunch, and
+                                continuation that this help describes. A loop's final
+                                attempt can end aborted, with a reviewer turn as its last child
+                                turn. When that turn holds "refusal": "provider-safety", live
+                                settlement of the proven abort can select one relaunch. The
+                                relaunch uses a set fallback reviewer, for the same task, on the
+                                same work tree and branch. It goes through the normal reconcile and
+                                resume path. A second refusal, another abort, or no fallback keeps
+                                the failed loop. An accounted final abort on a worker
+                                turn with refusedModel records the configured transcript worker
+                                model as refused, with null for the CLI default. It can
+                                select a usable --fallback-worker-model for a continuation on the
+                                same transcript, work tree, branch, and pull request. That
+                                continuation keeps any uncommitted edits of the refused turn. An
+                                accounted final aborted attempt ending on a worker turn with
+                                transient no-route can select a usable fallback too.
                                 A main work tree change keeps the owner stop first.
                                 An unusable fallback at the final read starts nothing.
                                 It records no refused model, so each fresh item still starts with
                                 the primary model.
                                 A worker turn with quotaResetAt records the model and reset time
-                                apart from refused models. It continues with a usable fallback,
-                                or stops needs-owner with reason worker-rate-limited. A main work
+                                apart from refused models. That loop can select a usable fallback,
+                                or stop needs-owner with reason worker-rate-limited. A main work
                                 tree change takes the owner stop first. A malformed manifest entry
                                 is ignored with a warning.
                                 Only an item with no earlier attempt starts with the fallback after
@@ -164,11 +167,11 @@ Subcommands:
                                 item, also when it is rate limited. A started loop changes only after its own refusal,
                                 no-route, or rate-limit abort, or when its running child switches
                                 after repeated worker timeouts. The setting and refused models
-                                survive batch resume. When no fallback is set or
-                                the fallback is refused too, the failed loop names the refused
-                                model and fresh queued items that run a worker end skipped naming
-                                the unavailable model; review-only items still launch. For a refusal,
-                                a missing or refused fallback keeps the failed result and names the
+                                survive batch resume. When no fallback is set or the fallback is
+                                refused too, the failed loop names the refused model. Fresh queued
+                                items that run a worker end skipped naming the unavailable model.
+                                No worker model refusal skips a review-only item. For a refusal, a
+                                missing or refused fallback keeps the failed result and names the
                                 refused model.
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or

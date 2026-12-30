@@ -99,7 +99,7 @@ The same five-minute bound separates a wait that a turn can outlast from a wait 
 ## Consequences
 
 - A long rate-limit wait ends the worker turn at once, with one envelope that names the model and reset time.
-- A batch loop with a usable fallback continues on the same transcript, work tree, branch, and pull request.
+- A batch loop with a usable fallback can continue on the same transcript, work tree, branch, and pull request.
 - A fresh queued item uses a usable fallback while its primary is refused or rate limited.
 - With a rate-limited primary and no usable fallback, a fresh item starts on the primary.
 - A refused primary with no usable fallback skips the item, also when it is rate limited.

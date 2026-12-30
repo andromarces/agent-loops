@@ -204,7 +204,7 @@ The implementation updates `src/batch/cli.mjs` help, `src/help.mjs`, and
   whether its claim stays.
 - An owner can replace a queued or running task without a new batch, and the replacement survives a
   resume.
-- A running replacement costs one stopped child and a relaunch from the recorded transcript, within
+- A running replacement costs one stopped child, and can cost a relaunch from the recorded transcript within
   the remaining budget.
 - Control requests are local and unsigned, like a decision or a checkpoint. A well-formed edit can
   misdirect one, and the readers fail closed on every malformed record.
