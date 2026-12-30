@@ -4,7 +4,11 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 4's rule that every other prompt keeps its exact bytes, for a headless result prompt of a result with `quotaExhausted`. Every other decision, consequence, and alternative stays in force.
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 4's rule that every other prompt keeps its exact bytes, for a headless result prompt of a result with `quotaExhausted`.
+
+Partially superseded by [ADR 0431: Name the item kind in batch texts](0431-name-the-item-kind-in-batch-texts.md). The replaced part is the two progress line texts of decision 6, which start with `issue <n>`.
+
+In force: every part that the two paragraphs above do not name. This includes the rest of decision 4 and of decision 6. It also includes every other decision, consequence, and alternative.
 
 ## Supersedes
 

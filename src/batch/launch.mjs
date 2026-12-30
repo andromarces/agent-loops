@@ -15,7 +15,7 @@ import {
   unverifiedAfterInterrupt,
 } from "./eligibility.mjs";
 import { workTreeFailureText } from "./git.mjs";
-import { loopSegment } from "./items.mjs";
+import { itemLabel, loopSegment } from "./items.mjs";
 import {
   isSetupRetry,
   loopHoldsNoClaim,
@@ -186,7 +186,7 @@ export function createLoopLauncher({
       { preserveStopped: true },
     );
     if (loops.get(issue)?.status === "stopped") return;
-    progress(`issue ${issue}: skipped (${detail ?? `${skipReason}: ${reason}`})`);
+    progress(`${itemLabel(issue)}: skipped (${detail ?? `${skipReason}: ${reason}`})`);
   };
 
   // Ends a fresh launch whose selected worker model was refused before its child started. It
@@ -213,12 +213,12 @@ export function createLoopLauncher({
         cleanup = await cleanupSkippedWorkTree({ ...loop, status: "succeeded" });
         if (!cleanup.removed) {
           logWarn(
-            `issue ${issue}: skipped work tree not removed: ${cleanup.reason ?? "not removed"}`,
+            `${itemLabel(issue)}: skipped work tree not removed: ${cleanup.reason ?? "not removed"}`,
           );
         }
       } catch (err) {
         cleanup = { removed: false, reason: err?.message ?? String(err) };
-        logWarn(`issue ${issue}: skipped work tree cleanup failed: ${cleanup.reason}`);
+        logWarn(`${itemLabel(issue)}: skipped work tree cleanup failed: ${cleanup.reason}`);
       }
     }
     // A guard reason or a thrown error can hold a secret, and the checkpoint stores it.
@@ -230,7 +230,7 @@ export function createLoopLauncher({
       { workTree: cleanup.removed ? null : (loop.workTree ?? null), cleanup },
       { preserveStopped: true },
     );
-    progress(`issue ${issue}: skipped (worker-model-unavailable: ${workerModelLabel(model)})`);
+    progress(`${itemLabel(issue)}: skipped (worker-model-unavailable: ${workerModelLabel(model)})`);
   };
 
   // The eligibility step reads the open pull requests and the item state, and it ends the launch
@@ -319,12 +319,12 @@ export function createLoopLauncher({
           waiting.delete(issue);
           return null;
         }
-        progress(`issue ${issue}: waiting (${eligibility.evidence})`);
+        progress(`${itemLabel(issue)}: waiting (${eligibility.evidence})`);
         if (changed) {
           await notify({
             kind: "merge-required",
             title: "Batch merge required",
-            text: `Batch ${batchId} issue ${issue} waits for the merge of blocking issue(s) ${(eligibility.blocking ?? []).join(", ")}.`,
+            text: `Batch ${batchId} ${itemLabel(issue)} waits for the merge of blocking issue(s) ${(eligibility.blocking ?? []).join(", ")}.`,
           });
         }
         return null;
@@ -454,7 +454,7 @@ export function createLoopLauncher({
         { preserveStopped: true },
       );
       if (loops.get(issue)?.status === "stopped") return null;
-      logError(`issue ${issue}: failed (${reason})`);
+      logError(`${itemLabel(issue)}: failed (${reason})`);
       return null;
     }
     loop = { ...loop, task, workTree };
@@ -591,7 +591,7 @@ export function createLoopLauncher({
         { preserveStopped: true },
       );
       if (loops.get(issue)?.status === "stopped") return;
-      logError(`issue ${issue}: failed (task-too-large: ${reason})`);
+      logError(`${itemLabel(issue)}: failed (task-too-large: ${reason})`);
       return;
     }
     if (recovery !== null) {
@@ -649,7 +649,7 @@ export function createLoopLauncher({
           { preserveStopped: true },
         );
         if (loops.get(issue)?.status === "stopped") return;
-        logError(`issue ${issue}: failed (setup-failed: ${setupFailureLine(setup)})`);
+        logError(`${itemLabel(issue)}: failed (setup-failed: ${setupFailureLine(setup)})`);
         return;
       }
       await changeLoop(issue, { setupDone: true }, { preserveStopped: true });
@@ -672,13 +672,13 @@ export function createLoopLauncher({
     try {
       pending = (await readControlRequest({ paths, batchId, item: issue })) !== null;
     } catch (err) {
-      logWarn(`issue ${issue}: the control request could not be read: ${err?.message ?? err}`);
+      logWarn(`${itemLabel(issue)}: the control request could not be read: ${err?.message ?? err}`);
     }
     let record = null;
     try {
       record = await readLoop(runsRoot, batchId, issue);
     } catch (err) {
-      logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
+      logWarn(`${itemLabel(issue)}: the loop record could not be read: ${err?.message ?? err}`);
       return;
     }
     if (record === null) return;
@@ -776,7 +776,7 @@ export function createLoopLauncher({
         launchEnds.delete(issue);
         await releaseClaimAtLaunchEnd(issue, startTask).catch((releaseErr) => {
           logWarn(
-            `issue ${issue}: the claim could not be released: ${releaseErr?.message ?? releaseErr}`,
+            `${itemLabel(issue)}: the claim could not be released: ${releaseErr?.message ?? releaseErr}`,
           );
         });
       }
@@ -859,7 +859,7 @@ export function createLoopLauncher({
       if (isStopped()) return false;
       await writeFormer({ status: "failed", reason: `task-file-failed: ${taskFileError}` });
       if (loops.get(issue)?.status === "stopped") return false;
-      logError(`issue ${issue}: failed (task-file-failed: ${taskFileError})`);
+      logError(`${itemLabel(issue)}: failed (task-file-failed: ${taskFileError})`);
       return false;
     }
     await changeLoop(issue, { attempts: attempt }, { preserveStopped: true });
@@ -1139,12 +1139,12 @@ export function createLoopLauncher({
         report.fallbackWorkerModel === null
           ? "the worker model is unchanged"
           : `continuing with the fallback worker model ${report.fallbackWorkerModel}`;
-      progress(`issue ${issue}: ${report.count} worker timeouts in a row; ${detail}`);
+      progress(`${itemLabel(issue)}: ${report.count} worker timeouts in a row; ${detail}`);
       if (report.fallbackWorkerModel !== null) {
         Promise.resolve(recordWorkerFallback(issue, attempt, report.fallbackWorkerModel)).catch(
           (err) => {
             logError(
-              `issue ${issue}: the worker timeout fallback was not recorded: ${err?.message ?? err}`,
+              `${itemLabel(issue)}: the worker timeout fallback was not recorded: ${err?.message ?? err}`,
             );
           },
         );
@@ -1154,7 +1154,7 @@ export function createLoopLauncher({
           notify({
             kind: "worker-timeout",
             title: "Batch worker timeouts",
-            text: `Batch ${batchId} issue ${issue} has ${report.count} worker timeouts in a row; ${detail}.`,
+            text: `Batch ${batchId} ${itemLabel(issue)} has ${report.count} worker timeouts in a row; ${detail}.`,
           }),
         ).catch(() => {});
       }
@@ -1173,7 +1173,7 @@ export function createLoopLauncher({
       const text = spawnFailureText(err);
       await writeFormer({ status: "failed", reason: `child-error: ${text}` });
       if (loops.get(issue)?.status === "stopped") return false;
-      logError(`issue ${issue}: failed (child-error: ${text})`);
+      logError(`${itemLabel(issue)}: failed (child-error: ${text})`);
       return false;
     }
     if (resume.rateLimitContinuation !== undefined) {
@@ -1209,9 +1209,9 @@ export function createLoopLauncher({
     if (replacementAdmitted !== null && !reviewOnly) {
       const modelKind = replacementAdmitted.fallback ? "fallback worker model" : "worker model";
       const label = workerModelLabel(workerModel);
-      progress(`issue ${issue}: replacement task; continuing with the ${modelKind} ${label}`);
+      progress(`${itemLabel(issue)}: replacement task; continuing with the ${modelKind} ${label}`);
     }
-    progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);
+    progress(`${itemLabel(issue)}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);
     const settleToken = Symbol("settle");
     currentSettle.set(issue, settleToken);
     const promise = (async () => {

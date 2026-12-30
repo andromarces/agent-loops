@@ -1,7 +1,7 @@
 // `agent-loop role dispatch`: initializes the run on the first call. It then charges one step and
 // runs one child turn under the state lock, recording the result in the state file.
 import { appendFile, readFile, rename, rmdir, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { normalizeAgent } from "../agents/index.mjs";
 import { throwIfCanceled } from "../agents/shared.mjs";
 import { DEFAULT_MAX_STEPS, DEFAULT_TIMEOUT, readTaskFile, roleState } from "../lib/args.mjs";
@@ -9,6 +9,7 @@ import { refuseHeldIds, refuseHeldSessions } from "../lib/command-line.mjs";
 import { reportedPathNames } from "../lib/evidence/entry-report.mjs";
 import { readableErrorMessage, redactedText, readProp } from "../lib/error-message.mjs";
 import { sha256 } from "../lib/hash.mjs";
+import { keepTurnDir, recheckKeptTurnDirs } from "../lib/kept-turn-dirs.mjs";
 import { checkpointReport } from "../lib/checkpoint.mjs";
 import {
   resolveContextLimit,
@@ -59,7 +60,11 @@ import {
 } from "../lib/task-issue.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
 import { DEFAULT_TEST_CMD_TIMEOUT_SECONDS, testCmdInput } from "../lib/test-cmd.mjs";
-import { removeAbandonedTurnTmpdir, recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
+import {
+  isTurnTmpdirName,
+  removeAbandonedTurnTmpdir,
+  recheckKeptTurnTmpdir,
+} from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
 import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
@@ -289,6 +294,8 @@ async function dispatchLocked(
   const existing = await readState(paths.stateFile);
   const init = isInitCall(args);
   let state;
+  // Warns for each record that an init dropped at the bound, after the new state is saved.
+  let warnDroppedAtInit = () => {};
 
   if (init) {
     // New-run rule: init over a terminal or absent state file is allowed. Init
@@ -304,10 +311,15 @@ async function dispatchLocked(
     if (args.pr !== null) {
       await refuseUnreadableGate(`--pr ${args.pr}`, { pr: args.pr, cwd: args.cwd, gh, signal });
     }
-    // Init over a terminal run replaces its record, so re-check a turn directory that the ended run
-    // kept. Do this before the new state drops the record.
+    // Init over a terminal run replaces its record, so re-check each turn directory that the ended
+    // run kept. A record whose directory stays goes to the new state, up to the bound.
     await recheckKeptTurnTmpdir(existing?.lastDispatch?.turnTmpdir);
     state = initialState(args);
+    if (existing) {
+      await recheckKeptTurnDirs(existing);
+      if (existing.keptTurnTmpdirs) state.keptTurnTmpdirs = existing.keptTurnTmpdirs;
+      warnDroppedAtInit = await keepTurnDir(state, existing.lastDispatch?.turnTmpdir);
+    }
   } else {
     state = requireState(existing, args.cwd, { needsBudget: true });
     rejectInitFlagChanges(args, state);
@@ -391,6 +403,7 @@ async function dispatchLocked(
       signal,
       onEvent,
       readProcessCommands,
+      afterPublish: warnDroppedAtInit,
       afterLocalFilesCopy: policyActive
         ? async () => {
             try {
@@ -451,8 +464,11 @@ async function dispatchLocked(
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
+  // The write that replaces `lastDispatch` also saves the record of a directory that stays.
+  const warnDropped = await keepTurnDir(state, state.lastDispatch?.turnTmpdir);
   state.lastDispatch = { role: roleName, prompt, at: new Date().toISOString() };
   await writeState(paths.stateFile, state);
+  warnDropped();
   rememberSavedBudget(savedBudget, state);
 
   const role = { ...state.roles[roleName] };
@@ -532,6 +548,10 @@ async function dispatchLocked(
       // turn directory. `runChild` then handles it as any failed turn, so the run returns to
       // `active` with the step charged and an error result.
       onTurnTmpdir: async (record) => {
+        // A rerun has its own directory, so the first record moves to the list (ADR 0429).
+        const earlier = state.lastDispatch.turnTmpdir;
+        const warnDropped =
+          earlier && earlier.dir !== record.dir ? await keepTurnDir(state, earlier) : () => {};
         state.lastDispatch.turnTmpdir = record;
         const stored = state.roles[roleName];
         const earlierBytes = stored.sessionPromptBytes;
@@ -546,6 +566,7 @@ async function dispatchLocked(
           setSessionPromptBytes(stored, earlierBytes);
           throw err;
         }
+        warnDropped();
       },
       // The write above counted the prompt for the stored id, which did not receive it. No write
       // here: the next one holds the corrected sum.
@@ -556,6 +577,15 @@ async function dispatchLocked(
       onTurnChild: async (pid) => {
         const turnTmpdir = state.lastDispatch.turnTmpdir;
         if (!turnTmpdir) return;
+        // The removal of the recorded directory ended, so this child is of a rerun with no private
+        // directory. The record keeps its own child, which decides the removal (ADR 0429).
+        if (!isTurnTmpdirName(basename(turnTmpdir.dir))) {
+          const warnDropped = await keepTurnDir(state, turnTmpdir);
+          delete state.lastDispatch.turnTmpdir;
+          await writeState(paths.stateFile, state);
+          warnDropped();
+          return;
+        }
         turnTmpdir.child = { pid, startTime: (await recordedStartTime(pid)) ?? undefined };
         await writeState(paths.stateFile, state);
       },
@@ -658,9 +688,10 @@ async function dispatchLocked(
       savedBudget,
       taskIssueChanged,
     });
-    // Only a terminal lifecycle drops the work tree lock; an interrupted run keeps it.
+    // Only a terminal lifecycle drops the work tree lock. An interrupted run keeps it. The unlock
+    // takes no turn signal, because a cancel can arrive before the halt.
     if (!canceled) {
-      await releaseWorkTreeLock(args.cwd, { signal });
+      await releaseWorkTreeLock(args.cwd);
     }
     return {
       exitCode: canceled ? 130 : 1,
@@ -817,6 +848,11 @@ async function recoverLifecycle(state, args, { paths, signal, readProcessCommand
     throw new RoleError(`Run is ${state.lifecycle}; no further dispatch is possible.`);
   }
 
+  // The init branch already re-checked the kept list of the replaced run.
+  if (!isInitCall(args) && (await recheckKeptTurnDirs(state))) {
+    await writeState(paths.stateFile, state);
+  }
+
   if (state.lifecycle === "interrupted") {
     // Every later call re-checks the turn directory that the interrupted mark kept. The mark kept
     // it while a process of the dead child group ran. The call removes it once that group has
@@ -938,7 +974,7 @@ async function applyInitSideEffects(
   state,
   existing,
   args,
-  { paths, signal, onEvent, readProcessCommands, afterLocalFilesCopy = null },
+  { paths, signal, onEvent, readProcessCommands, afterPublish, afterLocalFilesCopy = null },
 ) {
   let localFiles = null;
   let localFilesDiffer = [];
@@ -1035,6 +1071,7 @@ async function applyInitSideEffects(
     await archiveState(paths, existing);
     await writeState(paths.stateFile, state);
   }
+  afterPublish();
   // The state file now names an active run, so the work tree holds its lock from here on.
   await acquireWorkTreeLock(args.cwd, { signal });
   logInfo(`initialized run state (mode: ${state.mode}, maxSteps: ${state.maxSteps})`);

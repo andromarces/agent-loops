@@ -1027,9 +1027,9 @@ export async function runChild(options) {
       testRun = await runTestCmd({ ...testCmd, cwd, signal });
     }
     // The scratch folder is created before the baseline snapshot and removed after the post-turn
-    // snapshot, whatever the turn returned. It is ignored, so neither snapshot lists it, and the
-    // removal can neither read as a mutation nor hide one. A reviewer turn gets one folder, named
-    // in its prompt, and a failed removal only warns.
+    // snapshot, whatever the turn returned. Its `.gitignore` keeps it out of both snapshots, so the
+    // removal can neither read as a mutation nor hide one. A failed removal only warns. A failed
+    // setup gives the turn no folder, and its cleanup can leave one in place (ADR 0428).
     const scratchDir = isReviewer ? await createReviewerScratch(cwd, { signal }) : null;
     let response;
     try {

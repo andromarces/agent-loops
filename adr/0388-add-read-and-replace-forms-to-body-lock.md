@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: [ADR 0432: Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md). The replaced part is the statement of decision 6 that the command itself prints the changed lines. It is replaced only for the replace form on Windows. Every other part stays in force.
 
 ## Supersedes
 
@@ -117,8 +119,9 @@ GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, co
 - In three of three runs, the process was alive 30 seconds after Ctrl+C. It held the lock, and a second call exited 75.
 - After the reader started to read, each run exited 130, released the lock, and started no edit.
 - Control runs with a reading reader exited 0 and wrote once, three of three.
-- The full-pipe statement of decision 9 therefore does not hold on Windows. [Issue #2828](https://github.com/andromarces/agent-loops/issues/2828) tracks it.
+- The full-pipe statement of decision 9 therefore did not hold on Windows at that commit ([issue #2828](https://github.com/andromarces/agent-loops/issues/2828)). ADR 0432 changes the Windows print.
 - Run: [52674422778](https://github.com/andromarces/agent-loops/actions/runs/52674422778).
+- At commit `6ebe2d3c`, with the ADR 0432 print, a diff of 140400 bytes blocked in an unread pipe three of three times. After Ctrl+C each run exited 130 with no read, released the lock, and started no edit. Run: [52720089233](https://github.com/andromarces/agent-loops/actions/runs/52720089233).
 
 ## Consequences
 
@@ -153,6 +156,7 @@ Andro Marces
 - [ADR 0257: Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md)
 - [ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md)
 - [ADR 0270: Send the worker body-edit rules once when the gate opens in a resumed session](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)
+- [ADR 0432: Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md)
 - Implementation:
   - Source: `parseBodyLockArgs`, `readSharedBodyToFile`, `replaceSharedBody`, and `readReplaceInputs` in `src/lib/body-lock-cli.mjs`
   - Source: `compareBodyTexts` in `src/lib/body-diff-cli.mjs`

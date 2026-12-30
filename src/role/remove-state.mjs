@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { canonicalPath, fileIdentity, samePath } from "../lib/canonical-path.mjs";
 import { isJsonObject } from "../lib/json.mjs";
+import { releaseTurnDirs } from "../lib/kept-turn-dirs.mjs";
 import { refuseHeldIds } from "../lib/command-line.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { ProcessReadError } from "../lib/process-ancestry.mjs";
@@ -52,6 +53,16 @@ const keep = (reason, lifecycle, extra = {}) => ({
     ...extra,
   },
 });
+
+// `state` when `file` is a regular file, else null. Only such a file supplies turn directory records,
+// because a link can name the state file of another run (ADR 0429).
+const recordSource = async (file, state, statPath) =>
+  (await statPath(file).then(
+    (entry) => entry.isFile(),
+    () => false,
+  ))
+    ? state
+    : null;
 
 const tombstoneExtras = (removed) => (removed.length === 0 ? {} : { tombstones: removed });
 
@@ -320,6 +331,9 @@ async function removeLocked(
         tombstone: tombstoneName,
       });
     }
+    // The turn directory records leave with the state files.
+    const current = await recordSource(join(tombstone, "state.json"), state, statPath);
+    await releaseTurnDirs([current, ...entry.archived]);
     // `fs.rm` unlinks a symbolic link or a junction inside the directory as an entry and never
     // follows it.
     try {
@@ -359,6 +373,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
     };
   }
   const parents = new Set([currentParent, ...pending]);
+  const archived = [];
   for (const name of names.filter((name) => ARCHIVED_STATE_FILE.test(name))) {
     const file = join(directory, name);
     // A listed file that is gone or dangling reads as null, like one that cannot be parsed.
@@ -368,6 +383,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
       logWarn(`archived state file skipped for entry cleanup: it is unreadable: ${file}`);
     }
     parents.add(state?.parentSession);
+    archived.push(await recordSource(file, state, deps.statPath));
   }
   const options = {
     ...deps,
@@ -381,7 +397,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
       failure ??= result;
     }
   }
-  return failure ?? { ok: true };
+  return failure ?? { ok: true, archived };
 }
 
 // Tries to remove the matching entry of one parent session, then the entry directory when it is
@@ -810,6 +826,9 @@ async function removeLeftovers(paths, deps) {
           removed,
         };
       }
+      // The turn directory records leave with the state files.
+      const own = await recordSource(join(source, "state.json"), tombstoneState, statPath);
+      await releaseTurnDirs([own, ...cleanup.archived]);
       await removePath(source, { recursive: true, force: true });
       removed.push(name);
     } catch (err) {

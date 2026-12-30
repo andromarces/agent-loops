@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -34,7 +35,12 @@ vi.mock("execa", async (importOriginal) => {
 
 vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, exec: vi.fn(actual.exec) };
+  const { turnTmpdirRemovalDouble } = await import("../turn-tmpdir-removal-helpers.mjs");
+  return {
+    ...actual,
+    exec: vi.fn(actual.exec),
+    execBounded: turnTmpdirRemovalDouble(actual.execBounded),
+  };
 });
 
 import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
@@ -45,6 +51,7 @@ import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
 import { exec, ExecError } from "../../src/lib/exec.mjs";
 import { runClaude } from "../../src/agents/claude.mjs";
 import { runAgy } from "../../src/agents/agy.mjs";
+import { withTurnTmpdir } from "../../src/lib/turn-tmpdir.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import {
   basicDeps,
@@ -1237,13 +1244,18 @@ test("the recorded turn child holds the writer stamp", async () => {
   const repo = await newCleanRunRepo(gitDouble);
   vi.mocked(recordedStartTime).mockResolvedValueOnce("linux-pidns:4026531836");
   let child;
+  let dir;
   const worker = recordingAdapter([
     async (_state, _prompt, options) => {
       // The adapter reports the turn directory before its CLI, as `runAgent` does.
-      await options.onTurnTmpdir({ dir: "turn" });
-      await options.onTurnChild(process.pid);
-      child = (await readRepoState(repo)).lastDispatch.turnTmpdir.child;
-      return WORKER_REPLY;
+      return withTurnTmpdir(
+        async () => {
+          await options.onTurnChild(process.pid);
+          ({ child, dir } = (await readRepoState(repo)).lastDispatch.turnTmpdir);
+          return WORKER_REPLY;
+        },
+        { onCreated: options.onTurnTmpdir },
+      );
     },
   ]);
 
@@ -1255,6 +1267,7 @@ test("the recorded turn child holds the writer stamp", async () => {
 
     expect(result.exitCode).toBe(0);
     expect(child).toEqual({ pid: process.pid, startTime: "linux-pidns:4026531836" });
+    expect(existsSync(dir)).toBe(false);
   } finally {
     // Restores the pass-through, also when the queued value was not read.
     vi.mocked(recordedStartTime).mockReset();

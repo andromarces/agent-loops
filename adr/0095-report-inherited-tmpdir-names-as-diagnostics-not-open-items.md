@@ -9,6 +9,10 @@ Superseded by [ADR 0108: Report a literal system temporary directory entry in th
 - Decision 1's scope: the one post-turn read now also reads the literal system temporary directories that differ from the inherited one, and a worker turn carries the field for those roots.
 - Decision 6's sentence that a write with an absolute path does not use the private directory: the write still bypasses it, and on POSIX a write directly in a literal system temporary directory is now reported.
 
+Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
+
+- Decision 1, the leave-out of an own turn directory, for a failed setup: the report can list the directory that a failed setup leaves.
+
 Decisions 2 to 5, the diagnostic contract, the `registered/` hint, the action rules, and the private turn directory work remain in force.
 
 ## Supersedes
@@ -21,6 +25,7 @@ This ADR supersedes every reporting rule of [ADR 0076: Leave out an inherited te
 - ADR 0085 decisions 1 to 3 and every consequence: the terminal-run read of the removed command.
 - ADR 0093 decisions 1 to 10 and every consequence: the settled field and the Windows and macOS ownership probes.
 - [ADR 0069: Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md), decision 3's sentence that the parent may report a `registered/` name under `open`. The hint itself, the registry, and the failure rule stay in force.
+- [ADR 0088: Recover the killed turn when abort ends a dispatched run](0088-recover-the-killed-turn-when-abort-ends-a-dispatched-run.md), decision 4's sentence about `recheck-tmpdir`. This ADR removes that command.
 
 Decisions 1 to 3 of [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md), the private directory, identity, and cleanup decisions of [ADR 0047: Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md), and the abandoned-dispatch recovery of ADR 0058, ADR 0063, and ADR 0088 stay in force.
 
@@ -80,6 +85,7 @@ Andro Marces
 - [Issue #1616](https://github.com/andromarces/agent-loops/issues/1616)
 - [PR #1617](https://github.com/andromarces/agent-loops/pull/1617)
 - Superseded by: [ADR 0108](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md)
+- Superseded by: [ADR 0428](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md)
 - Related issues: #1542, #1559, #1569, #1575, #1600
 - [ADR 0069: Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md)
 - [ADR 0076: Leave out an inherited temporary directory entry that the settle re-read no longer holds](0076-leave-out-an-inherited-tmpdir-entry-that-the-settle-re-read-no-longer-holds.md)

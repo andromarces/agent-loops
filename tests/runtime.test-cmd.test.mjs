@@ -302,7 +302,7 @@ test("a write by a leftover command process is reported as late and does not hal
     expect(result.exitCode).toBe(0);
     expect(reviewed.testRun).toMatchObject({ changedPaths: [], lateChangedPaths: ["late.txt"] });
     expect(rev.recorded[0].prompt).toContain(
-      'The work tree changed after the command finished and before this turn started: "late.txt".',
+      'The work tree changed after the command result and before this turn started: "late.txt".',
     );
   } finally {
     await writer.end();

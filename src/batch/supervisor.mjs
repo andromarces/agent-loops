@@ -38,7 +38,7 @@ import {
   readRepositoryIdentity,
   unverifiedAfterInterrupt,
 } from "./eligibility.mjs";
-import { loopSegment, preparedItems } from "./items.mjs";
+import { itemLabel, loopSegment, preparedItems } from "./items.mjs";
 import {
   applyWorkerModelRefusal,
   applyWorkerRateLimit,
@@ -534,7 +534,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         const pr = loops.get(blocker)?.pr;
         return Number.isInteger(pr) ? `${blocker} (PR #${pr})` : String(blocker);
       });
-      return `issue ${loop.issue} waits for ${blockers.length === 0 ? "an unknown blocker" : blockers.join(", ")}`;
+      return `${itemLabel(loop.issue)} waits for ${blockers.length === 0 ? "an unknown blocker" : blockers.join(", ")}`;
     });
     progress(`owner merges remain: ${described.join("; ")}`);
     await sendNotification({
@@ -707,7 +707,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             ? cached
             : await readLoop(runsRoot, id, issue);
       } catch (err) {
-        logWarn(`issue ${issue}: the loop record could not be read: ${err?.message ?? err}`);
+        logWarn(`${itemLabel(issue)}: the loop record could not be read: ${err?.message ?? err}`);
         continue;
       }
       if (children.has(issue) || active.has(issue) || launchEnds.has(issue)) continue;
@@ -725,12 +725,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             claim.record.pid !== process.pid
           ) {
             logWarn(
-              `issue ${issue}: a live process holds the claim of this batch; a later batch resume releases it`,
+              `${itemLabel(issue)}: a live process holds the claim of this batch; a later batch resume releases it`,
             );
           }
         }
       } catch (err) {
-        logWarn(`issue ${issue}: the claim could not be released: ${err?.message ?? err}`);
+        logWarn(`${itemLabel(issue)}: the claim could not be released: ${err?.message ?? err}`);
       }
     }
   };
@@ -1636,7 +1636,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     pendingDecisions.delete(issue);
     remaining.delete(issue);
     slots.delete(issue);
-    progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
+    progress(`${itemLabel(issue)}: stopped (${request.reason ?? "stopped by owner"})`);
   };
 
   const applyTaskRequest = async (
@@ -1670,7 +1670,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       pendingDecisions.delete(issue);
       requeueReplacement(issue);
     }
-    progress(`issue ${issue}: task replaced (${request.source.kind})`);
+    progress(`${itemLabel(issue)}: task replaced (${request.source.kind})`);
   };
 
   // A control request that no settlement applies. The write that clears the recorded child also
@@ -1694,7 +1694,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const startControlIntent = (issue, request, child) => {
     controlIntent.set(issue, request);
     progress(
-      `issue ${issue}: ${request.kind === "stop" ? "stop" : "task replacement"} requested; stopping only this loop`,
+      `${itemLabel(issue)}: ${request.kind === "stop" ? "stop" : "task replacement"} requested; stopping only this loop`,
     );
     child.kill?.("SIGINT");
     const timer = setTimeout(() => {
@@ -1804,7 +1804,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         pendingControlCleanup.delete(issue);
         enqueueIfClean(issue);
       } catch (err) {
-        logWarn(`issue ${issue}: the control-file cleanup failed: ${err?.message ?? err}`);
+        logWarn(`${itemLabel(issue)}: the control-file cleanup failed: ${err?.message ?? err}`);
       }
     }
     for (const issue of pendingRequeue) {
@@ -1812,7 +1812,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       try {
         await releaseLoopLock(issue);
       } catch (err) {
-        logWarn(`issue ${issue}: the ownership lock cleanup failed: ${err?.message ?? err}`);
+        logWarn(`${itemLabel(issue)}: the ownership lock cleanup failed: ${err?.message ?? err}`);
       }
     }
   };
@@ -1825,7 +1825,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         await releaseLoopLock(issue);
       } catch (err) {
         // A persistent sharing failure keeps the lock and the pending requeue for a later resume.
-        logWarn(`issue ${issue}: the ownership lock cleanup failed: ${err?.message ?? err}`);
+        logWarn(`${itemLabel(issue)}: the ownership lock cleanup failed: ${err?.message ?? err}`);
       }
     }
   };
@@ -1880,13 +1880,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           continue;
         }
         if (await loopLockHeldElsewhere(issue)) {
-          progress(`issue ${issue}: ${request.kind} waits for the owning resume lock`);
+          progress(`${itemLabel(issue)}: ${request.kind} waits for the owning resume lock`);
           continue;
         }
         const live =
           loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
         if (live) {
-          progress(`issue ${issue}: ${request.kind} waits for the owning resume`);
+          progress(`${itemLabel(issue)}: ${request.kind} waits for the owning resume`);
           continue;
         }
         if (terminal(loop.status)) {
@@ -1912,7 +1912,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         try {
           await removeControl({ paths, batchId: id, item: issue });
         } catch (err) {
-          logWarn(`issue ${issue}: the control-file cleanup failed: ${err?.message ?? err}`);
+          logWarn(`${itemLabel(issue)}: the control-file cleanup failed: ${err?.message ?? err}`);
           pendingControlCleanup.add(issue);
           if (!terminal(loops.get(issue)?.status)) pendingRequeue.add(issue);
           remaining.delete(issue);
@@ -2120,7 +2120,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       preserveStopped,
     });
     if (loops.get(issue)?.status !== "stopped") {
-      progress(`issue ${issue}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
+      progress(`${itemLabel(issue)}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
     }
     return true;
   };
@@ -2147,7 +2147,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     );
     if (loops.get(issue)?.status === "stopped") return;
     heldStops.add(issue);
-    progress(`issue ${issue}: interrupted: ${reason}; changed: ${changed.join(", ")}`);
+    progress(`${itemLabel(issue)}: interrupted: ${reason}; changed: ${changed.join(", ")}`);
   };
 
   // The stored continuation acts only for the task that it was stored for (ADR 0371, ADR 0381).
@@ -2287,7 +2287,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         { ...common, status: "interrupted", reason: "interrupted", pr: declaredPr },
         { transcript },
       );
-      progress(`issue ${issue}: interrupted`);
+      progress(`${itemLabel(issue)}: interrupted`);
       return;
     }
     if (exitCode === 0) {
@@ -2299,13 +2299,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript,
       });
       progress(
-        `issue ${issue}: succeeded${cleanup.removed ? " (work tree removed)" : ` (work tree not removed: ${cleanup.reason})`}`,
+        `${itemLabel(issue)}: succeeded${cleanup.removed ? " (work tree removed)" : ` (work tree not removed: ${cleanup.reason})`}`,
       );
       return;
     }
     if (exitCode === 4) {
       await markPrHeadUnresolved(issue, loop, { ...common, pr: declaredPr, transcript });
-      progress(`issue ${issue}: needs-owner (pr-head-unresolved)`);
+      progress(`${itemLabel(issue)}: needs-owner (pr-head-unresolved)`);
       return;
     }
     const abort = transcriptAbortFromData(transcript.ok ? transcript.data : null, exitCode ?? null);
@@ -2320,7 +2320,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         fallbackLaunched.set(issue, fallbackReservation(loop));
         const reviewer = fallback.model ? `${fallback.kind} (${fallback.model})` : fallback.kind;
         progress(
-          `issue ${issue}: reviewer refusal; fallback reviewer ${reviewer} selected, continuation not yet admitted`,
+          `${itemLabel(issue)}: reviewer refusal; fallback reviewer ${reviewer} selected, continuation not yet admitted`,
         );
         await continueLoop(issue, loop, { fallbackReviewer: fallback, live: true });
         return;
@@ -2331,7 +2331,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       );
       if (noRouteFallback !== null) {
         progress(
-          `issue ${issue}: worker no-route failure; fallback worker model ${noRouteFallback} selected, continuation not yet admitted`,
+          `${itemLabel(issue)}: worker no-route failure; fallback worker model ${noRouteFallback} selected, continuation not yet admitted`,
         );
         await continueLoop(issue, loop, { live: true });
         return;
@@ -2384,7 +2384,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         }
         if (step === "fallback") {
           progress(
-            `issue ${issue}: worker model refusal; fallback worker model ${workerFallback} selected, continuation not yet admitted`,
+            `${itemLabel(issue)}: worker model refusal; fallback worker model ${workerFallback} selected, continuation not yet admitted`,
           );
           await continueLoop(issue, loop, { live: true });
           return;
@@ -2669,7 +2669,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       { transcript, preserveStopped },
     );
     if (preserveStopped && loops.get(issue)?.status === "stopped") return;
-    logError(`issue ${issue}: failed (${detail ?? reason})`);
+    logError(`${itemLabel(issue)}: failed (${detail ?? reason})`);
     if (!launchEnds.has(issue)) {
       await releaseOwnClaim(runsRoot, prepared.repoKey, issue, id);
     }
@@ -2706,14 +2706,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (heldBefore || heldAfter) {
         if (heldAfter) {
           pendingRequeue.add(issue);
-          progress(`issue ${issue}: the loop's own settle holds the lock; requeued`);
+          progress(`${itemLabel(issue)}: the loop's own settle holds the lock; requeued`);
         } else {
           remaining.add(issue);
-          progress(`issue ${issue}: the loop's own settle released the lock; requeued`);
+          progress(`${itemLabel(issue)}: the loop's own settle released the lock; requeued`);
         }
       } else {
         lockSkipped.add(issue);
-        progress(`issue ${issue}: another resume owns the loop`);
+        progress(`${itemLabel(issue)}: another resume owns the loop`);
       }
       return;
     }
@@ -3422,7 +3422,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // is proven dead and before the loop can continue on its old task or state.
     const control = await readControlRequest({ paths, batchId: id, item: issue });
     if (control !== null && !control.ok) {
-      logWarn(`issue ${issue}: the control request is unreadable: ${control.reason}`);
+      logWarn(`${itemLabel(issue)}: the control request is unreadable: ${control.reason}`);
     }
     if (control !== null && control.ok) {
       try {

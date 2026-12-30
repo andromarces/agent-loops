@@ -230,7 +230,8 @@ export async function finishRun(args, state, paths, { stdin, gh, signal }) {
     payload.unresolvedCompare = true;
   }
   await writeState(paths.stateFile, state);
-  await releaseWorkTreeLock(args.cwd, { signal });
+  // The unlock takes no command signal, because a cancel can arrive before this point.
+  await releaseWorkTreeLock(args.cwd);
   logInfo(`run finished (${state.stepsUsed} steps used)`);
   return { exitCode: 0, payload };
 }

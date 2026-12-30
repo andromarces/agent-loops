@@ -94,6 +94,7 @@ vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
   endWindowsTurn: vi.fn(),
 }));
 
+import { trialMergeGroupsOf } from "../../src/batch/trial-merge.mjs";
 import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
 import { withMutationCheck } from "../../src/lib/snapshot.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
@@ -477,6 +478,141 @@ test("an exited-child give-up warning names the test command and omits the comma
   } finally {
     warn.mockRestore();
     vi.useRealTimers();
+    state.fixedGit = false;
+  }
+});
+
+// Runs `command` as the setup step or the test step of one trial merge group. Git is answered in
+// process, and `run` stands for `runTestCmd`. A setup step before the test step passes with no
+// command child.
+async function runTrialMergeStep(step, command, run) {
+  const root = await trackedTempDir("test-cmd-label-trial-", dirs);
+  const gitRunner = async (_file, args) => {
+    let stdout = "";
+    if (args[0] === "rev-parse") stdout = "head";
+    if (args[0] === "worktree" && args[1] === "list") stdout = "worktree /repo\n";
+    return { exitCode: 0, stdout, stderr: "", timedOut: false };
+  };
+  await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: [] }],
+    loops: [11, 12].map((pr) => ({ status: "succeeded", pr })),
+    repo: "repo",
+    base: "main",
+    workTreeRoot: root,
+    setupCmd: step === "setup" ? command : "passing-setup",
+    setupTimeout: 0.05,
+    testCmd: step === "test" ? command : "unrun-test",
+    testCmdTimeout: 0.05,
+    deps: {
+      gitRunner,
+      runTestCmd: async (input) =>
+        input.command === command ? run(input) : { status: "pass", exitCode: 0, tail: "" },
+    },
+  });
+}
+
+// Requirement: settle and Windows end warnings name the setup or test command, and omit the command
+// line (issue #2830, ADR 0352 decision 12).
+// Usefulness: follows the label from the trial merge step to the warning text. Not redundant: the
+// cases above call `runTestCmd` directly, and none reads the Windows end warning.
+test.each([
+  ["trial merge setup step", "linux", "setup command", "setup"],
+  ["trial merge setup step", "win32", "setup command", "setup"],
+  ["trial merge test step", "linux", "test command", "test"],
+  ["trial merge test step", "win32", "test command", "test"],
+  ["default call", "win32", "test command", null],
+])("the warnings of a %s on %s name the %s", async (_name, platform, label, step) => {
+  const cwd = await setup();
+  const command = "SYNTHETIC_KEY=synthetic-value-2830 npm run distinctive-2830";
+  state.command = command;
+  state.fixedGit = true;
+  endWindowsTurn.mockReset();
+  endWindowsTurn.mockRejectedValue(new Error("step-failure-2830"));
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const run = (input) => runTestCmd({ ...input, platform, killGraceMs: 100 });
+    if (step === null) await run({ command, timeoutSeconds: 0.05, cwd });
+    else await runTrialMergeStep(step, command, run);
+    const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(warnings).toContain(`warn: ${label}: the child did not exit`);
+    if (platform === "win32") {
+      expect(warnings).toContain(`warn: ${label}: the turn end step failed`);
+      expect(endWindowsTurn.mock.calls[0][0]).toMatchObject({ label });
+    }
+    expect(warnings.includes("synthetic-value-2830")).toBe(false);
+    expect(warnings.includes("distinctive-2830")).toBe(false);
+  } finally {
+    warn.mockRestore();
+    state.fixedGit = false;
+  }
+});
+
+// A helper double of one turn end step under the command pid 4242, with one process for each pid
+// warning: 200 is a shell of another MSYS install, 300 survives its end call, 400 denies its pin,
+// and 500 has no creation time.
+function helperWithEachPidCase() {
+  const ticks = (second) => BigInt(second) * 10_000_000n;
+  const windows = new Map(
+    [
+      [4242, process.pid, 1, ""],
+      [200, 4242, 2, "C:\\Other\\bin\\sh.exe"],
+      [300, 4242, 3, ""],
+      [400, 4242, 4, ""],
+      [500, 4242, 0, ""],
+    ].map(([pid, ppid, second, image]) => [pid, { pid, ppid, created: ticks(second), image }]),
+  );
+  return {
+    windows: async () => windows,
+    msys: async () => [],
+    pin: async (pid) =>
+      pid === 400 ? { state: "denied" } : { state: "held", start: windows.get(pid).created },
+    taskkill: async () => 0,
+    end: async (pid) => (pid === 300 ? "failed" : "ended"),
+    exited: async () => false,
+    close: () => {},
+  };
+}
+
+// Requirement: each Windows end warning of a trial merge setup or test command names that command,
+// and no warning holds the command line (issue #2830, ADR 0367 decision 6).
+// Usefulness: runs the real turn end step from the trial merge step to its pid warnings. Not
+// redundant: the cases above replace the whole step, so no pid warning reaches them.
+test.each([
+  ["setup", "setup command"],
+  ["test", "test command"],
+])("the pid warnings of a trial merge %s step name the %s", async (step, label) => {
+  await setup();
+  const command = "SYNTHETIC_KEY=synthetic-value-2830 npm run distinctive-2830";
+  state.command = command;
+  state.fixedGit = true;
+  const actual = await vi.importActual("../../src/lib/windows-turn-end.mjs");
+  endWindowsTurn.mockReset();
+  endWindowsTurn.mockImplementation((options) =>
+    actual.endWindowsTurn({
+      ...options,
+      findInstall: () => ({ root: "C:\\Git", ps: "C:\\Git\\usr\\bin\\ps.exe" }),
+      openHelper: helperWithEachPidCase,
+      record: () => {},
+      canonical: async (path) => path,
+    }),
+  );
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const run = (input) => runTestCmd({ ...input, platform: "win32", killGraceMs: 100 });
+    await runTrialMergeStep(step, command, run);
+    const warnings = warn.mock.calls.map((c) => c.join(" "));
+    const prefix = `[agent-loop] warn: ${label}: `;
+    expect(warnings.filter((line) => !line.includes("warn: trial merge "))).toEqual([
+      `${prefix}process tree end: may belong to the turn, not ended by its link (process group, no creation time, or a parent that is not held), pids: 500`,
+      `${prefix}process tree end: shell of another MSYS install, its commands are not covered, pids: 200`,
+      `${prefix}process tree end: pids not ended: 300`,
+      `${prefix}process tree end: pids not known to have ended: 400`,
+      expect.stringContaining(`${prefix}the child did not exit`),
+    ]);
+    expect(warnings.join("\n").includes("synthetic-value-2830")).toBe(false);
+    expect(warnings.join("\n").includes("distinctive-2830")).toBe(false);
+  } finally {
+    warn.mockRestore();
     state.fixedGit = false;
   }
 });

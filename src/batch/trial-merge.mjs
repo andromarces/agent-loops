@@ -250,9 +250,14 @@ async function runTests(options) {
   const run = options.deps?.runTestCmd ?? runTestCmd;
   const steps = [{ name: "test", command: testCmd, timeoutSeconds: testCmdTimeout }];
   if (setupCmd) {
-    steps.unshift({ name: "setup", command: setupCmd, timeoutSeconds: setupTimeout });
+    steps.unshift({
+      name: "setup",
+      command: setupCmd,
+      timeoutSeconds: setupTimeout,
+      commandLabel: "setup command",
+    });
   }
-  for (const { name, command, timeoutSeconds } of steps) {
+  for (const { name, command, timeoutSeconds, commandLabel } of steps) {
     let started = false;
     let result;
     try {
@@ -261,6 +266,7 @@ async function runTests(options) {
         timeoutSeconds: timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS,
         cwd: workTree,
         signal,
+        commandLabel,
         onStart: () => {
           started = true;
         },

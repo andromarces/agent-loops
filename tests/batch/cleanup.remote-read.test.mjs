@@ -1,11 +1,11 @@
-import { mkdtemp, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execa } from "execa";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { cleanupLoop } from "../../src/batch/cleanup.mjs";
 import { createLoopWorkTree } from "../../src/batch/git.mjs";
-import { acquireClaim } from "../../src/batch/store.mjs";
+import { acquireClaim, batchPaths } from "../../src/batch/store.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -110,8 +110,9 @@ function runCleanup(options = {}) {
       pr: 5,
       workTree: recorded,
       branch: "batch/b1/remote-read",
+      ...options.loop,
     },
-    runsRoot,
+    runsRoot: options.runsRoot ?? runsRoot,
     gh: options.gh ?? null,
   });
 }
@@ -884,5 +885,44 @@ test.each([
   } finally {
     remoteRead.registered = false;
     vi.unstubAllEnvs();
+  }
+});
+
+// Requirement: a claim reason names the item kind of the loop (issue #2832).
+// Usefulness: each claim reason is read by a person. Not redundant: no other case reads the reasons.
+test("each claim reason names the item kind", async () => {
+  const claimsRoot = await mkdtemp(join(tmpdir(), "batch-remote-read-claims-"));
+  // The registration stub and this runner answer every Git read before the claim check.
+  const runner = async ([command, flag]) => ({
+    exitCode: 0,
+    stdout: command === "status" ? "" : flag === "--abbrev-ref" ? "batch/b1/remote-read" : "head",
+  });
+  const claims = [
+    ["is held by an unreadable record", "{"],
+    ["belongs to another batch", JSON.stringify({ batchId: "b2", pid: process.pid })],
+    ["is held by a live process", JSON.stringify({ batchId: "b1", pid: process.ppid })],
+  ];
+  remoteRead.registered = true;
+  try {
+    for (const [item, kind] of [
+      [7, "issue"],
+      ["pr-5", "pull request"],
+      ["task-b", "task"],
+    ]) {
+      for (const [state, record] of claims) {
+        const file = batchPaths(claimsRoot).claim(REPO_KEY, item);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, record);
+        const result = await runCleanup({
+          runner,
+          runsRoot: claimsRoot,
+          loop: { issue: item },
+        });
+        expect(result.reason).toBe(`the ${kind} claim ${state}`);
+      }
+    }
+  } finally {
+    remoteRead.registered = false;
+    await removePath(claimsRoot);
   }
 });

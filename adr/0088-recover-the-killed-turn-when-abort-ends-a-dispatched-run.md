@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Decision 4, for the re-check of the kept list on a `dispatched` run, is superseded by [ADR 0429](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md). The consequence about a kept directory of a terminal run is superseded by [ADR 0429](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md). The decision 4 sentence about `recheck-tmpdir` is superseded by [ADR 0095](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md), which removes that command.
+
+In force: every other part of this ADR.
 
 Extends [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md) and [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md). It adds a caller to the recovery steps and a new append point, and changes neither the removal checks nor the entry shape. No decision is replaced.
 

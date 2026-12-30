@@ -20,6 +20,10 @@ Superseded by [ADR 0426: Refuse worktree removal on OpenCode no-shell build turn
 
 - The consequence on a failed creation, which warns and uses the inherited directory: it no longer holds for an OpenCode worker `build` turn under `--worker-no-shell`. That turn stops. It holds for every other turn.
 
+Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
+
+- The exact-name leave-out of the turn directories of this process, which the ADR 0069 and ADR 0095 paragraphs keep, for a failed setup. The runtime drops the name, also when the directory stays. A report can then list that directory.
+
 Decisions 1 to 3 remain in force: every adapter, one place, and recovery.
 
 ## Date
@@ -43,7 +47,7 @@ ADR 0047 already gives a Codex turn a private directory that the runtime removes
 
 - A Claude Code worker leaves no scratch file in the inherited directory, and a concurrent reviewer report no longer lists it.
 - A CLI that stores state in its temporary directory loses it after the turn. A resumed session reads the session store of the CLI, not the temporary directory.
-- A user value of `CLAUDE_CODE_TMPDIR` stays, because the runtime sets only `TMPDIR`, `TEMP`, and `TMP`. Claude Code uses that variable for its internal temporary files, so with it set those files land outside the private directory and the runtime does not remove them. The scratch files of the worker commands still use the private directory. The runtime does not change the variable.
+- A user value of `CLAUDE_CODE_TMPDIR` stays, because the runtime sets only `TMPDIR`, `TEMP`, and `TMP`. Claude Code uses that variable for its internal temporary files, so with it set those files land outside the private directory and the runtime does not remove them. The scratch files of the worker commands still use the private directory. The runtime does not change the variable. With no value set, Claude Code 2.1.358 on macOS also kept background command output outside the private directory (#710, 2026-12-30).
 - A failed creation warns, and the turn uses the inherited directory, as for Codex.
 - A reviewer report lists the `al-*` directory of a concurrent agent-loop process until that process removes it.
 - The `opencode session export` call after a turn runs without the private directory. The runtime does not wrap that short read.
@@ -68,6 +72,7 @@ Andro Marces
 - [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md)
 - Superseded by: [ADR 0069](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md)
 - Superseded by: [ADR 0076](0076-leave-out-an-inherited-tmpdir-entry-that-the-settle-re-read-no-longer-holds.md)
+- Superseded by: [ADR 0428](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md)
 - [ADR 0063: Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md)
 - Implementation:
   - Source: `runAgent` and `defaultAgents` in `src/agents/index.mjs`, `src/agents/claude.mjs`, `src/agents/agy.mjs`, `src/agents/copilot.mjs`, `src/agents/opencode.mjs`

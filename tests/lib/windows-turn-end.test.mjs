@@ -76,6 +76,10 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 const warned = () => warnings.mock.calls.map(([line]) => line).filter((l) => l.includes("warn:"));
 const settled = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The exact line of one pid warning of a step with the label of `run`.
+const pidLine = (text) => `[agent-loop] warn: claude: process tree end: ${text}`;
+const UNPROVEN =
+  "may belong to the turn, not ended by its link (process group, no creation time, or a parent that is not held), pids";
 
 // Usefulness: a reused parent pid must not adopt an older, foreign process.
 test("ends no process that is older than the process that links it", async () => {
@@ -113,7 +117,7 @@ test("takes no child of a pid that changed between the table and the pin", async
   const helper = fakeHelper({ windows, starts: { 300: at(99) } });
   await run(helper);
   expect(helper.ended).toEqual([ROOT, 200]);
-  expect(warned()).toEqual([expect.stringMatching(/may belong to the turn.*: 450, 400$/)]);
+  expect(warned()).toEqual([pidLine(`${UNPROVEN}: 450, 400`)]);
 });
 
 // Usefulness: a Git Bash command of another loop is in the same MSYS table and must survive.
@@ -158,7 +162,7 @@ test("says of an unreadable process only that its end is not known", async () =>
   const { pin } = helper;
   helper.pin = async (pid) => (pid === 400 ? { state: "denied" } : pin(pid));
   await run(helper);
-  expect(warned()).toEqual([expect.stringContaining("pids not known to have ended: 400")]);
+  expect(warned()).toEqual([pidLine("pids not known to have ended: 400")]);
 });
 
 // Usefulness: a helper that starts past the deadline must get no command.
@@ -200,7 +204,7 @@ test("prints only the code of a spawn failure", async () => {
 test("names a held pid that the end call did not end", async () => {
   const helper = fakeHelper({ end: async (pid) => (pid === 400 ? "failed" : "ended") });
   await run(helper);
-  expect(warned()).toEqual([expect.stringContaining("pids not ended: 400")]);
+  expect(warned()).toEqual([pidLine("pids not ended: 400")]);
 });
 
 // Usefulness: a shell of another MSYS install is outside the step, so the operator must learn of it.
@@ -213,7 +217,9 @@ test("names only a held shell whose image is outside the trusted install", async
   const answers = { 300: { state: "gone" }, 400: { state: "held", start: at(99) } };
   helper.pin = async (pid) => answers[pid] ?? pin(pid);
   await run(helper);
-  expect(warned()).toEqual([expect.stringMatching(/another MSYS install.*: 200$/)]);
+  expect(warned()).toEqual([
+    pidLine("shell of another MSYS install, its commands are not covered, pids: 200"),
+  ]);
 });
 
 // Usefulness: a step that gives up leaves the orphans to nobody, so the operator must get one line

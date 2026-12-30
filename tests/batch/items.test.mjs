@@ -25,6 +25,8 @@ vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
 import { parseBatchArgs, renderTask } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
 import { createLoopWorkTree, createPrWorkTree } from "../../src/batch/git.mjs";
+import { itemLabel } from "../../src/batch/items.mjs";
+import { createWaitPolling } from "../../src/batch/wait-polling.mjs";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
@@ -52,6 +54,36 @@ async function itemsFile(items) {
   await writeFile(file, JSON.stringify(items));
   return { dir, file };
 }
+
+// Usefulness: a batch line names the item kind of each key shape. Not redundant: only this case reads
+// the label of a task ID that starts like a pull request key.
+test.each([
+  [12, "issue 12"],
+  ["pr-7", "pull request 7"],
+  ["task-fix-help-typo", "task fix-help-typo"],
+  ["task-pr-1", "task pr-1"],
+])("the label of item key %s is %s", (key, label) => {
+  expect(itemLabel(key)).toBe(label);
+});
+
+// Usefulness: the poll start line names each item kind and keeps its text for issue items. Not
+// redundant: no other case reads this line.
+test.each([
+  [[1], [2], "issue(s) 1, 2"],
+  [[1, "pr-5"], ["task-b"], "issue 1, pull request 5, task b"],
+])("the poll start line for %j and %j", (waiting, pending, listed) => {
+  const lines = [];
+  const spy = vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
+  try {
+    createWaitPolling({
+      waiting: new Set(waiting),
+      pendingDecisions: new Set(pending),
+    }).beginPollLog();
+    expect(lines).toEqual([`[agent-loop] info: waiting poll started for ${listed}`]);
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 // Usefulness: --items-file carries the three kinds, each with its own default mode.
 test("a mixed items file parses every kind and default mode", async () => {
@@ -534,6 +566,40 @@ test("a mixed batch runs an issue work-first and a pull request review-first", a
     expect(prCall.args[prCall.args.indexOf("--pr") + 1]).toBe("7");
     expect(prCall.args[prCall.args.indexOf("--require-ci") + 1]).toBe("7");
   } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Requirement: a supervisor progress line names the item kind (issue #2832).
+// Usefulness: the start and result lines of each loop reach a person. Not redundant: no other case
+// reads them for a pull request or a task.
+test("the start and result lines of a mixed batch name each item kind", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [
+    { kind: "issue", number: 1, key: 1, mode: "work-first", task: null },
+    { kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null },
+    { kind: "task", number: null, key: "task-b", text: "do it", mode: "work-first", task: null },
+  ];
+  const stderr = vi.spyOn(process.stderr, "write");
+  try {
+    await runBatch({
+      prepared: preparedWith(items),
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    const lines = stderr.mock.calls.join("");
+    for (const label of ["issue 1", "pull request 7", "task b"]) {
+      expect(lines).toContain(`batch: ${label}: attempt 1 started (pid `);
+      expect(lines).toContain(`batch: ${label}: succeeded (work tree not removed: test)`);
+    }
+  } finally {
+    stderr.mockRestore();
     await removePath(runsRoot);
   }
 });

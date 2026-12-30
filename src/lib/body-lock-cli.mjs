@@ -1,10 +1,10 @@
-// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335, ADR 0388).
+// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271, ADR 0321, ADR 0335, ADR 0388, ADR 0432).
 // It parses one repository and number and takes the machine-wide body lock.
 // It runs a command, appends lines, reads the body, or replaces the body itself.
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareBodyTexts } from "./body-diff-cli.mjs";
+import { compareBodyTexts, printInChild } from "./body-diff-cli.mjs";
 import { runGh } from "./checks/gh-api.mjs";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
@@ -174,7 +174,7 @@ it. The command never runs after a timeout, and a lock won at or after the bound
 is freed unused.
 
 A command that calls body-lock again for the same body waits for the lock that
-its own outer call holds. SIGINT or SIGTERM ends the command's process tree,
+its own outer call holds. SIGINT or SIGTERM requests the end of child processes,
 then frees the lock. A release removes the lock only while the lock still holds
 this acquisition's owner record.
 
@@ -798,6 +798,7 @@ export async function replaceSharedBody({
   gh = runGh,
   signal = null,
   cwd = process.cwd(),
+  print,
 }) {
   logInfo(`body replace started for ${repo}#${number}`);
   const canceled = () => {
@@ -825,7 +826,7 @@ export async function replaceSharedBody({
   if (signal?.aborted) return canceled();
   const firstLatin1 = Buffer.from(first, "utf8").toString("latin1");
   const editedLatin1 = Buffer.from(edited, "utf8").toString("latin1");
-  const diff = await compareBodyTexts(firstLatin1, editedLatin1, signal);
+  const diff = await compareBodyTexts(firstLatin1, editedLatin1, signal, print);
   if (signal?.aborted) return canceled();
   if (!diff.printed) {
     logError(`replace diff print failed for ${repo}#${number}; wrote nothing`);
@@ -940,10 +941,11 @@ async function runCommand({ command, args }, { env, ownGroup }) {
 /**
  * Runs `agent-loop body-lock` and returns its exit code (see `BODY_LOCK_HELP`). Side effects:
  * creates and removes a body lock file, routes every log line to stderr, and listens for SIGINT and
- * SIGTERM until it returns. A signal ends the command's process tree before the lock is freed.
- * `gh` is injectable for a test.
+ * SIGTERM until it returns. A signal calls `killLiveTrees` and requests the end of a running Windows
+ * print child. The lock release can follow with no observed exit of that child.
+ * `gh`, `platform`, and `spawn` are injectable for a test.
  */
-export async function runBodyLock(argv, { gh = runGh } = {}) {
+export async function runBodyLock(argv, { gh = runGh, platform = process.platform, spawn } = {}) {
   setLogsToStderr(true);
   let options;
   try {
@@ -1023,6 +1025,12 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
         edited: options.replaceEdited,
         gh,
         signal: controller.signal,
+        // Windows writes the diff from a child, so the cancel listener can run (#2828).
+        print:
+          platform === "win32"
+            ? (lines, signal) =>
+                printInChild(lines, signal, { spawn, onInterrupt: () => onSignal("SIGINT") })
+            : undefined,
       });
       return received ? signalExit(received) : result.ok ? 0 : 1;
     }

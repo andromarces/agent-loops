@@ -1,5 +1,12 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { logDebug, logError, logInfo, logWarn, setVerbose } from "../../src/lib/log.mjs";
+import {
+  logDebug,
+  logError,
+  logInfo,
+  logWarn,
+  setVerbose,
+  warnLinesOf,
+} from "../../src/lib/log.mjs";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -77,4 +84,15 @@ test("logWarn does not form a value from the cut text and the ellipsis", () => {
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   logWarn(`${"x".repeat(292)}abcdefgh${"y".repeat(20)}`);
   expect(errorSpy.mock.calls[0][0]).not.toContain("abcdefgh...");
+});
+
+// Usefulness: verifies ADR 0429, that the collected warn lines are the ones printed during the run, as
+// cut. Not redundant: the tests above read the console only.
+test("warnLinesOf returns the printed warn lines of its run only", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const lines = await warnLinesOf(async () => logWarn("x".repeat(400)));
+  logWarn("after the run");
+
+  expect(lines).toEqual([`${"x".repeat(300)}...`]);
 });

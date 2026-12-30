@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { sameModel } from "../lib/agent-kinds.mjs";
 import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
-import { defaultMode } from "./items.mjs";
+import { defaultMode, itemLabel } from "./items.mjs";
 import { missingLoopReport } from "./report.mjs";
 
 /** Generates a batch id that is safe as a directory and a branch segment. */
@@ -160,7 +160,7 @@ export function workerModelLabel(model) {
 
 /** One rate-limit progress line naming the loop, model, reset time, and next action. */
 export function rateLimitStopLine(issue, model, resetAt, next) {
-  return `issue ${issue}: worker model ${workerModelLabel(model)} rate limited until ${resetAt}, ${next}`;
+  return `${itemLabel(issue)}: worker model ${workerModelLabel(model)} rate limited until ${resetAt}, ${next}`;
 }
 
 /**

@@ -544,7 +544,11 @@ async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
             if (claim.live) {
               throw usage(`Item ${item} holds a live claim.`);
             }
-            const removed = await removeClaimText(paths.claim(manifest.repoKey, item), claim.text);
+            const removed = await removeClaimText(
+              paths.claim(manifest.repoKey, item),
+              claim.text,
+              item,
+            );
             if (!removed) {
               throw usage(`The claim of item ${item} was not released.`);
             }

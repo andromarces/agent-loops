@@ -29,6 +29,10 @@ Partially superseded by [ADR 0416](0416-read-again-only-the-changed-files-on-a-r
 A resumed turn with a list of changed files carries the list rule in place of it.
 A resumed turn with no list keeps the re-read rule, and every other part stays in force.
 
+Partially superseded by [ADR 0430](0430-rerun-a-missing-opencode-session-as-a-first-turn.md) in part: the missing-session case of decision 1.
+It is replaced only for an OpenCode turn that denies no action, or a session deleted after the rule read.
+Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes the ADRs listed below for resumed worker and reviewer turns. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.

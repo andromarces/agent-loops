@@ -712,6 +712,36 @@ async function stopped(
   return { root, id, decision, text: sent[0] };
 }
 
+// Requirement: an answer that names another item is refused with the kind of both keys, and with
+// "item" when the kinds differ (issue #2832).
+// Usefulness: batch answer and batch status show this text. Not redundant: no other case reads it for
+// a pull request or a task.
+test.each([
+  [1, 9, "issue"],
+  ["pr-5", "pr-9", "pull request"],
+  ["task-b", "task-z", "task"],
+  [1, "pr-9", "item"],
+  [1, "task-z", "item"],
+  ["pr-5", 9, "item"],
+  ["pr-5", "task-z", "item"],
+  ["task-b", 9, "item"],
+  ["task-b", "pr-9", "item"],
+  [{ toString: 1, valueOf: 1 }, 9, "item"],
+])("an answer for %j that holds %j is refused as another %s", async (expected, saved, kind) => {
+  const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
+  try {
+    const file = batchPaths(root).answer(BATCH, "d1");
+    await mkdir(join(file, ".."), { recursive: true });
+    const answer = { decisionId: "d1", batchId: BATCH, issue: saved, option: "resume" };
+    await writeFile(file, JSON.stringify(answer));
+    expect((await readAnswer(root, BATCH, "d1", null, expected)).reason).toBe(
+      `the answer names another ${kind}`,
+    );
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Requirement: the notification names the step and the recommendation, and the record stores no step (issue #2665).
 test.each([
   ["the work tree is not clean", "resume", true],
@@ -743,7 +773,9 @@ test("a long reason and step keep the whole answer command in the notification",
     expect(text).toContain(
       `Answer: agent-loop batch answer --batch ${batchId} --decision ${id} --option <key>\nBefore resume: Git must read`,
     );
-    expect(text).toContain("needs a decision: the work tree read failed");
+    expect(text).toContain(
+      `Batch ${batchId} task ${"k".repeat(64)} needs a decision: the work tree read failed`,
+    );
     // Both parts are shortened inside the text, and each says so.
     expect(text).toMatch(/long[^.]*…\. Options:/);
     expect(text.endsWith("…")).toBe(true);

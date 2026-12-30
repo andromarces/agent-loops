@@ -247,10 +247,11 @@ async function endTree({
   warnPids(
     "may belong to the turn, not ended by its link (process group, no creation time, or a parent that is not held), pids",
     unproven,
+    label,
   );
   const shells = await foreignShells(held, windows, install.root, canonical);
   inTime();
-  warnPids("shell of another MSYS install, its commands are not covered, pids", shells);
+  warnPids("shell of another MSYS install, its commands are not covered, pids", shells, label);
   let spared = new Set();
   // A child that exited by itself has no tree to kill. Its links are proven, so the rest still ends.
   if (isLive()) {
@@ -337,8 +338,8 @@ export async function endWindowsTurn({
     forceSignal?.removeEventListener("abort", onForce);
     // The helper is ended here, so a late step ends nothing afterwards.
     helper?.close();
-    warnPids("pids not ended", [...failed]);
-    warnPids("pids not known to have ended", [...open]);
+    warnPids("pids not ended", [...failed], label);
+    warnPids("pids not known to have ended", [...open], label);
   }
 }
 
