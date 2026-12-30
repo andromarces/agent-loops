@@ -54,7 +54,7 @@ A pull request item runs on its head branch in every mode. Before launch the bat
 
 In `review-only` the child gets none of `--pr`, `--require-ci`, and `--require-accept`. The loop finishes after the reviewer turn, and its report records the verdict.
 
-Do not dispatch one `role` turn per item for a batch. The batch command owns the loops, the claims, the checkpoints, and the recovery. Use [Selecting issues for a batch](../orchestrator-instructions.md#selecting-issues-for-a-batch) to choose the issues. The runtime never selects one.
+Do not dispatch one `role` turn per item for a batch. The batch command owns the loops, the claims, the checkpoints, and the recovery. Use [Selecting issues for a batch](../orchestrator-instructions.md#selecting-issues-for-a-batch) to choose the issues. The runtime never selects one. [Shared checks](../reference/batch.md#launch-and-continuation-checks) can block a child start.
 
 Read a batch with `agent-loop batch status --batch <id>`. Continue an interrupted batch with `agent-loop batch resume --batch <id>`. A `needs-owner` loop is not a failure and is not retried. Before `resume`, do the `step` of the decision, or resolve the named local or remote state when it has none. Answer `abandon` where the decision recommends it.
 
@@ -62,7 +62,7 @@ Read a batch with `agent-loop batch status --batch <id>`. Continue an interrupte
 
 `batch resume` retries one failed loop: a loop that failed at `--setup-cmd` before any attempt. The retry takes the claim again through the normal path and accepts its own kept work tree. It also accepts a branch absence that a successful remote read confirms. It then reruns the setup in that work tree.
 
-A live claim held elsewhere, an eligibility refusal, or a work-tree refusal blocks that retry. The blocked retry writes nothing, and the loop keeps its stored result. A second setup failure leaves the loop failed. A queued retry from an exited re-setup follows the handling of any queued loop, including a skip when its issue is closed. A cancel during re-setup leaves the loop retry-eligible. The retry launch marks the batch running, as a resume does before any other launch.
+A live claim held elsewhere, an eligibility refusal, or a work-tree refusal blocks the retry of a still-`failed` loop. It writes nothing, and the loop keeps its result. A second setup failure leaves the loop failed. A queued retry from an exited re-setup follows the handling of any queued loop, including a skip when its issue is closed. A cancel during re-setup leaves the loop retry-eligible. The retry launch marks the batch running, as a resume does before any other launch.
 
 A successful retry that delivers a pull request clears the stored overlap and trial. The next completion then recomputes both from the current pull requests. A successful retry without a pull request keeps both, advances the epoch, and resets the notification flag. A terminal completion then sends one notification and runs no trial for the stored group. A needs-owner retry sends the owner-decision notification instead. A retry that fails keeps the stored state.
 
@@ -70,11 +70,11 @@ A loop with an attempt and no recorded pull request also resumes on a confirmed 
 
 Three loops can keep uncommitted edits. They are a `batch set-task` stop during a running attempt, an accounted worker model refusal with fallback edits, and a proven interrupted worker turn. The third also keeps local commits and an unfinished merge, with or without a pull request. Every other loop needs a clean work tree.
 
-Every other failed loop is not retried, except one loop that a batch relaunches once with its fallback reviewer. That relaunch follows a provider-safety refusal. A continued loop keeps the reviewer CLI, model, and effort exactly. After that refusal, the reviewer CLI or model can change with its effort, and starts a new session. An effort-only change stays refused. After that refusal, a non-Codex continuation reviewer is refused when the stored reviewer sandbox is `read-only` or `workspace-write`.
+A proven provider-safety abort can select one fallback reviewer relaunch. A continued loop keeps the reviewer CLI, model, and effort exactly. After that refusal, the reviewer CLI or model can change with its effort, and starts a new session. An effort-only change stays refused. After that refusal, a non-Codex continuation reviewer is refused when the stored reviewer sandbox is `read-only` or `workspace-write`.
 
 A reviewer CLI or model change without that refusal is refused with exit 1. A loop that exits 4 stops with reason `pr-head-unresolved`. Compare its pull request head with the reviewed commit, then merge or resume.
 
-A loop stops with reason `main-work-tree-changed` when its last worker turn changed the main work tree. This stop needs a clean loop work tree and a pushed branch. Check the change in the main work tree, then answer `resume` and run `batch resume`. That continues the same transcript on the same work tree, with the fallback worker model after a model refusal. An answer of `abandon` ends the loop as `failed` with reason `aborted`. It keeps its work tree, branch, and pull request.
+An accounted abort that reports a main work tree change can stop with `main-work-tree-changed`. It needs a clean loop work tree and a pushed branch. Check that change, then answer `resume` and run `batch resume`. That can continue the transcript and work tree, with the fallback model after a model refusal. `abandon` ends the loop `failed` with reason `aborted`, keeping its work tree, branch, and PR.
 
 A pending decision releases its slot once no recorded child process is live. `agent-loop batch answer --batch <id> --decision <id> --option <key>` records one listed option. A poll can queue a blocked issue after its blockers close, so no new start command is needed. For a decision, run `batch resume` again after the answer.
 

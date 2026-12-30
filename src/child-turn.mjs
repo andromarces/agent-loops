@@ -2,6 +2,7 @@ import { basename, join } from "node:path";
 import { defaultAgents, runAgent } from "./agents/index.mjs";
 import {
   byteLength,
+  childRan,
   clearRoleSession,
   settleSessionPromptBytes,
   throwIfCanceled,
@@ -122,11 +123,10 @@ const TASK_ONLY_REVIEW =
 /**
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
- * The prompt bytes join `state.sessionPromptBytes` when the adapter is about to start, or before
- * `opts.onTurnTmpdir` for its write to hold them. A call that fails before that, or in that
- * callback, adds none. `onSend(true)` reports the count, and `onSend(false)` withdraws it. A call
- * that sent its prompt into a replaced conversation stores only its own bytes. `onAdapterCall` runs
- * directly before the adapter call, so only a prompt that reached the adapter reports it.
+ * Counts the prompt bytes into `state.sessionPromptBytes`, and can withdraw the count (ADR 0425
+ * decision 8). `onSend` reports each of the two with `true` or `false`. `onAdapterCall` reports
+ * whether the task delivery can count. A call that sent its prompt into a replaced conversation
+ * stores only its own bytes.
  */
 export async function invoke({
   agents,
@@ -210,13 +210,15 @@ export async function invoke({
     if (check.refused) {
       throw new StartupFileGuardError(check.error);
     }
-    agentOpts.checkStartupFiles = () =>
+    // A guarded turn gives the adapter this compare for a later process. The default name is the
+    // session export.
+    agentOpts.checkStartupFiles = (processName = "opencode-export") =>
       checkStartupFilesAgainstBaseline({
         baseline: startupGuard.baseline,
         cwd: startupGuard.cwd,
         root: startupGuard.root,
         env: startupGuard.env,
-        roleName: "opencode-export",
+        roleName: processName,
         copilotSessionIds: getCopilotSessionIds(),
         deps: startupGuard.deps,
       });
@@ -233,22 +235,39 @@ export async function invoke({
     onSend?.(true);
   };
   const withdraw = () => {
+    if (unsent === null) return;
     state.sessionPromptBytes = unsent.bytes;
     if (unsent.bytes === undefined) delete state.sessionPromptBytes;
     if (unsent.replaced !== undefined) state.conversationReplaced = unsent.replaced;
     unsent = null;
     onSend?.(false);
   };
-  const { onTurnTmpdir } = agentOpts;
-  // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
-  agentOpts.onTurnTmpdir = async (record) => {
+  const reach = () => {
     send();
+    onAdapterCall?.(true);
+  };
+  const { onTurnTmpdir } = agentOpts;
+  let turnRecord;
+  // The callee gets a copy, so a later write names no process that ended before it.
+  const saveRecord = async () => {
     try {
-      await onTurnTmpdir?.(record);
+      await onTurnTmpdir?.({ ...turnRecord });
     } catch (err) {
       withdraw();
       throw err;
     }
+  };
+  // The Codex adapter calls this inside its own run. A turn that reads first counts at
+  // `onPromptStart` instead (ADR 0425 decision 8).
+  agentOpts.onTurnTmpdir = async (record, readsFirst) => {
+    turnRecord = record;
+    if (!readsFirst) send();
+    await saveRecord();
+  };
+  agentOpts.onPromptStart = async () => {
+    send();
+    if (turnRecord) await saveRecord();
+    onAdapterCall?.(true);
   };
   let response;
   try {
@@ -258,12 +277,13 @@ export async function invoke({
       { ...agentOpts, role: roleName },
       agents,
       onReturn,
-      () => {
-        send();
-        onAdapterCall?.();
-      },
+      reach,
     );
   } catch (err) {
+    if (readProp(err, "promptNotSent") === true || !childRan(err)) {
+      withdraw();
+      onAdapterCall?.(false);
+    }
     emit("error", err);
     throw err;
   } finally {
@@ -611,8 +631,8 @@ export async function runChild(options) {
         onSend: (sent) => {
           promptSent = sent;
         },
-        onAdapterCall: () => {
-          taskPromptReachedAdapter = true;
+        onAdapterCall: (reached) => {
+          taskPromptReachedAdapter = reached;
         },
         onCompacted: (value, unknown) => {
           compacted = value;

@@ -131,7 +131,9 @@ A detected compaction alone keeps `pendingFullRules` without that mark.
 A cancel during the reads after a plain failed call is the exception: it does not set or restore the mark.
 While `pendingFullRules` is set, the next reviewer turn sends the full rule set.
 
-The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. A worker preamble leaves out the `Init task:` block when `taskSentTo` names the session it resumes. A canceled turn that carried the task counts as delivered only when its prompt reached the adapter call in a session with a known id. A turn refused before that call records no delivery, with or without a later cancel. A detected compaction clears `taskSentTo` for the same session, so the next full turn carries the init task again.
+The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. A worker preamble leaves out the `Init task:` block when `taskSentTo` names the session it resumes.
+
+A canceled turn that carried the task counts as delivered only when its prompt reached the adapter call in a session with a known id. A turn refused before that call records no delivery, with or without a later cancel. [ADR 0425](https://github.com/andromarces/agent-loops/blob/main/adr/0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) decision 8 states when a turn counts no delivery. A detected compaction clears `taskSentTo` for the same session, so the next full turn carries the init task again.
 
 If the CLI dropped a prompt that counts as delivered, the conversation can miss the task. A cancel in the reviewer task-only turn follows the same rule. The cancel gives no verdict, so a run that ends first has no accepted verdict from that conversation. The replacement mark is stored in the run state of `role dispatch` and in the `--transcript` roles, and `--continue-from` restores it with the id.
 
@@ -179,7 +181,7 @@ Issue #675 killed the native process instead, on macOS 27.2 with Copilot CLI 1.0
 
 #### Current contract
 
-The OpenCode adapter passes `--standalone` on every OpenCode call of a turn: the run, and the `session export` that reads the resolved model. Each call runs against a private server instead of the shared background service, so neither depends on a background `opencode` service, and no `opencode serve --service` process that the turn started outlives it (issue #1992). Provider variables set on the shared service with `opencode service set env` do not apply to a standalone call; provide them in the process environment. See [Background service](https://opencode.ai/v2/docs/cli#background-service) in the OpenCode CLI docs.
+The OpenCode adapter passes `--standalone` on every OpenCode call of a turn. These calls are the run, the `session export` that reads the resolved model, and the stored rule read. A resumed turn with a deny entry reads the stored rules first, and those rules can refuse it ([ADR 0425](https://github.com/andromarces/agent-loops/blob/main/adr/0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) decision 2). Each call uses a private server, not the background service, so no `opencode serve --service` process of the turn outlives it (issue #1992). Provider variables from `opencode service set env` do not reach a standalone call, so set them in the process environment. See [Background service](https://opencode.ai/v2/docs/cli#background-service) in the OpenCode CLI docs.
 
 The stream splits one response across several `text` parts, and each part carries the `messageID` of its message. `joinTextParts` (`src/agents/opencode-text.mjs`) joins them into one response:
 

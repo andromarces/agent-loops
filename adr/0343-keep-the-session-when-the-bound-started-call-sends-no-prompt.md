@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) in decisions 1, 2, and 4, and in the second consequence, on the `role dispatch` write. Each is replaced only as far as decisions 8 and 9 of ADR 0425 differ from it. Every other part stays in force, including the second sentence of decision 4.
+
+## Superseded by
+
+[0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) partially supersedes this ADR, as the status states.
+
+## Supersedes
 
 Partially supersedes [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md): decision 6's fresh session and sum reset, decision 8's zero for a call with no session id, and decision 8's rule that every session set goes through the helper or `clearRoleSession`. Each is replaced only as far as it covers the case of decision 2 of this ADR.
 

@@ -34,7 +34,13 @@ The control was a read-only turn whose runtime entry had the new deny removed.
 | Read-only `plan`          | `Unknown tool 'opencode.worktree_create'`     | Unchanged     | Unchanged            |
 | Worker `build`            | `Unknown tool 'opencode.worktree_create'`     | Unchanged     | Unchanged            |
 
-The control wrote the marker in the same second as the call. Each probe state was read 90 seconds after the turn returned. The two entries with both policies did not run live.
+The control wrote the marker in the same second as the call. Each probe state was read 90 seconds after the turn returned.
+
+A second probe on 2026-12-29 ran `READONLY_NO_SHELL_NO_BROWSER_CONFIG` on a read-only turn and `NO_SHELL_NO_BROWSER_CONFIG` on a `build` turn. It used the adapter with `noShell: true` and `noBrowser: true` on macOS 27.4 arm64, OpenCode v0.0.0-dev-1625, and `opencode/deepseek-v4.1-flash-free`. Each `tools.opencode.worktree_create` call returned `Unknown tool 'opencode.worktree_create'`. After 90 seconds, neither turn had left a new worktree, worktree folder, or start command marker. Its control turns made the same call with `READONLY_NO_BROWSER_CONFIG` and `NO_BROWSER_CONFIG`, and each returned a new worktree directory. Neither entry denies the worktree call, and no marker read of these controls was kept.
+
+A later control run on 2026-12-29 UTC repeated both control calls with the same entries and model, in a new disposable repository. Its stored project setting held a start command that writes a marker file. No marker existed before each call, and each call returned a worktree directory. Each start command wrote the marker, which was read 90 seconds after the turn returned.
+
+A third probe on 2026-12-29, with the same OS, OpenCode version, and model, called `tools.opencode.worktree_list` and `tools.opencode.worktree_remove`. Each no-shell turn ran `READONLY_NO_SHELL_CONFIG` or `NO_SHELL_CONFIG` against a worktree that was made outside the model on its own branch. Both list calls returned the worktrees and changed none. On the `build` turn, the remove call removed the worktree and its folder, and the branch remained. The read-only remove call returned `Unknown tool`, as did a control under `READONLY_CONFIG`, so the no-shell policy did not cause that refusal. No call wrote the start command marker. [ADR 0426](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md) now removes the tool from the no-shell `build` turns ([#2816](https://github.com/andromarces/agent-loops/issues/2816)).
 
 ## Consequences
 
@@ -45,7 +51,7 @@ The control wrote the marker in the same second as the call. Each probe state wa
 
 ## Alternatives
 
-1. **Deny every worktree tool.** Rejected: the issue names creation, which runs the start command. No probe ran the list or remove tools.
+1. **Deny every worktree tool.** Rejected: the issue names creation, which runs the start command. The list and remove calls left no start command marker in a later probe. [ADR 0426](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md) holds the removal decision ([#2816](https://github.com/andromarces/agent-loops/issues/2816)).
 2. **Deny the action in the browser-only entries too.** Rejected: those turns keep the shell.
 3. **Rely on the prompt.** Rejected: prompt text cannot enforce the policy.
 
@@ -53,7 +59,9 @@ The control wrote the marker in the same second as the call. Each probe state wa
 
 - [Issue #2790: OpenCode no-shell turns create worktrees and run the project start command](https://github.com/andromarces/agent-loops/issues/2790)
 - [Issue #2789: OpenCode no-shell turns reach denied actions through fetch on opencode:///api](https://github.com/andromarces/agent-loops/issues/2789)
+- [Issue #2816: Decide whether OpenCode no-shell build turns may remove worktrees](https://github.com/andromarces/agent-loops/issues/2816)
 - [PR #2802](https://github.com/andromarces/agent-loops/pull/2802)
+- [PR #2815](https://github.com/andromarces/agent-loops/pull/2815)
 - Implementation: the no-shell entries in `src/agents/opencode.mjs`, the help text in `src/help.mjs` and `src/batch/cli.mjs`, and `docs/reference/role.md`
 - Tests: `tests/agents/opencode.args.test.mjs`
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
@@ -62,6 +70,7 @@ The control wrote the marker in the same second as the call. Each probe state wa
 - [ADR 0259: Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md)
 - [ADR 0404: Deny the delegation routes on read-only OpenCode no-shell turns](0404-deny-the-delegation-routes-on-read-only-opencode-no-shell-turns.md)
 - [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md)
+- [ADR 0426: Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md)
 
 ## Authors
 

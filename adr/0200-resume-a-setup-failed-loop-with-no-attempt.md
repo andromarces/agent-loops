@@ -20,10 +20,13 @@ The replaced parts are decision 4's rule that `--setup-cmd` runs once in the new
 decision 12's sentences that a failed setup gets no retry and that a failed loop releases its claim
 because no work remains. The replaced parts also include the claim clause of decision 9 and
 acceptance check 9, for a setup retry that the interrupt stops before its child starts: that retry
-can release its claim. For a `setup-failed` loop with `attempts: 0`, a `batch resume` now reruns
-the setup in the kept work tree after it takes the claim again. Every other decision, consequence,
-and acceptance check of ADR 0106 stays in force, including the no-automatic-retry rule and the
-claim release for every other failed loop.
+can release its claim. They also include decision 6's skip record and batch-wide pause rules, for a
+retry of a loop that is still `failed` (decision 3).
+
+For a `setup-failed` loop with `attempts: 0`, a `batch resume` now reruns the setup in the kept
+work tree after it takes the claim again. Every other decision, consequence, and acceptance check of
+ADR 0106 stays in force, including the no-automatic-retry rule and the claim release for every other
+failed loop.
 
 This ADR also partially supersedes
 [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md).
@@ -172,7 +175,7 @@ the same kept work tree is enough.
   can write a skip and a completed batch.
 - A stale claim left by the failed process is acquired again, so only one owner can run setup.
 - A cancel during re-setup leaves the loop retry-eligible and releases its claim, so the next
-  resume reruns setup.
+  resume can rerun setup.
 - A repeated setup failure leaves the same `failed` report as before, with no child and no claim
   held by the batch.
 - A pull request item can retry on its kept checkout, while another work tree that holds the same

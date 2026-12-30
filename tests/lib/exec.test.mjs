@@ -252,6 +252,14 @@ test("exec rejects a turnEnd timeout that execa rejects and starts no child", as
   expect(onSpawn).not.toHaveBeenCalled();
 });
 
+// Usefulness: acceptance (#2818) — whole milliseconds pass as seconds, although 64.001 * 1000 is not
+// an integer.
+test("exec accepts a timeout of whole milliseconds", async () => {
+  await expect(
+    exec(process.execPath, ["-e", ""], { turnEnd: true, timeout: 64.001 }),
+  ).resolves.toBeDefined();
+});
+
 // Usefulness: acceptance (#2286 review) — a failed first record read is not retried by a later trigger after a signal.
 // Process: a real POSIX child ignores SIGTERM, so a cancel and a timeout both fire while it runs.
 test.skipIf(process.platform === "win32")(

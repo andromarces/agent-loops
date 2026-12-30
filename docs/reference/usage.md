@@ -442,14 +442,16 @@ On a worker or reviewer context-limit failure, the runtime clears that role sess
   - In OpenCode 2.0.4 and 2.5.1, an alias is not covered when its config raises a window from a base at or below the limit. An alias is a model with a `modelID` or a legacy `id` of a catalog model.
   - In OpenCode 2.0.0 to 2.0.3, a config-only model is not covered. A window that the config raises from at or below the limit is not covered either.
 - An inline `OPENCODE_CONFIG_CONTENT` that does not parse as an object, or whose `plugins` is not a list, passes unchanged. That turn has no limit, and the run warns.
-- A plugin file that cannot be written does not stop the turn. That turn has no limit, and the run warns.
+- A limit plugin file that cannot be written does not stop the turn. That turn has no limit, and the run warns.
 - The limit has no effect when the operator turned automatic compaction off in the CLI. For OpenCode, that is `compaction.auto: false`. For Claude Code, that is `autoCompactEnabled: false`, `DISABLE_AUTO_COMPACT`, or `DISABLE_COMPACT`. No such switch is known for Codex.
 - Copilot CLI, Antigravity, and Muse Code are not covered. A headless run and a batch warn once at the start. A `role` run warns once, at the first call that reaches a state with a role on one of these CLIs.
 - `--continue-from`, `batch resume`, and later `role` calls keep the stored value and its named mark. A flag named on `--continue-from` replaces it. A record from an earlier version takes the default.
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 
-A fresh session starts a new sum, and so do a model or CLI change and a provider-safety switch. A replaced conversation holds only the prompts that reached the new conversation. The transcript role record, the role state, and the [session record](session-resume.md#session-resume-after-a-failed-turn) can store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` can keep the sum. `--continue-from` keeps the stored value and refuses another value. The sum counts only a prompt that reached the agent adapter. A session that the bound starts, and whose first call reaches no adapter, is dropped: the earlier session and its sum stay.
+A fresh session starts a new sum, and so do a model or CLI change and a provider-safety switch. A replaced conversation holds only the prompts that reached the new conversation. The transcript role record, the role state, and the [session record](session-resume.md#session-resume-after-a-failed-turn) can store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` can keep the sum. `--continue-from` keeps the stored value and refuses another value.
+
+The sum counts only a prompt that reached the agent adapter. [ADR 0425](https://github.com/andromarces/agent-loops/blob/main/adr/0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) decision 8 states when a turn counts no prompt. A session that the bound starts, and that counts no prompt, is dropped: the earlier session and its sum stay.
 
 ```json
 {

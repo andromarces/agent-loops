@@ -57,7 +57,7 @@ A bounded call with a cancel, no timeout, and no `forceKillAfterDelay` keeps the
 - A second `SIGINT` can force the exit during the wait of an agent turn or a setup command. The added exposure starts only at the later of the give-up and the step end, when the call would have settled before this decision.
 - The batch supervisor force-kills a loop that still runs 30 s after it asks the loop to stop. That clock starts before the worker observes the cancel. A later return leaves less of that time for cleanup.
 
-The new wait was not run on Windows. The Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)) holds that check.
+Windows ran the new wait on 2026-12-29 UTC, with a fake Codex CLI on a loaded `windows-latest` runner. An injected failure of the present `taskkill` left the root child alive. Five cancel turns and one timeout turn each had a step past 8 s. In those turns, the delayed force kill was dispatched before the call rejected. The events do not show a completed end of the child before that point in all six turns. [Issue #709](https://github.com/andromarces/agent-loops/issues/709) holds the result and the run links.
 
 ## Alternatives
 

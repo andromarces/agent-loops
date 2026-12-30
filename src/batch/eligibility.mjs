@@ -281,6 +281,13 @@ const unverified = (detail) => ({
   evidence: `the read failed: ${detail}`,
 });
 
+/**
+ * True when a refusal proves nothing, because an interrupt can have canceled its read. The caller
+ * records no outcome then. A refusal with another reason stands (ADR 0418, ADR 0424).
+ */
+export const unverifiedAfterInterrupt = (interrupted, { reason }) =>
+  interrupted && reason === "eligibility-unverified";
+
 /** The refusal of a pull request-number probe, or null when the number is no pull request. */
 function probeRefusal(probe, number) {
   if (probe.kind === "pr") {

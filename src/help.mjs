@@ -132,27 +132,30 @@ Subcommands:
                                 refusal names --reviewer-sandbox. The same refusal applies to a
                                 continuation only after that stored refusal. A reviewer CLI or
                                 model change without that stored refusal is refused with exit 1. A
-                                none mode is cleared on the allowed switch. When the
-                                last child turn of a loop's final attempt is a reviewer turn with
-                                "refusal": "provider-safety" and a fallback is set, the batch
-                                relaunches that loop once on its own work tree and branch with the
-                                fallback reviewer, through the normal reconcile and resume path. A
-                                second refusal, another abort, or no fallback keeps the failed loop.
-                                A loop whose final attempt ends aborted on a worker turn with
-                                refusedModel records the configured transcript worker model as
-                                refused, with null for the CLI default, and continues with
-                                --fallback-worker-model on the same transcript, work tree,
-                                branch, and pull request. It keeps the uncommitted edits of the
-                                refused turn.
-                                A final aborted attempt ending on a worker turn with transient
-                                no-route continues with the fallback too.
+                                none mode is cleared on the allowed switch. The shared checks of
+                                docs/reference/batch.md can stop each batch launch, relaunch, and
+                                continuation that this help describes. A loop's final
+                                attempt can end aborted, with a reviewer turn as its last child
+                                turn. When that turn holds "refusal": "provider-safety", live
+                                settlement of the proven abort can select one relaunch. The
+                                relaunch uses a set fallback reviewer, for the same task, on the
+                                same work tree and branch. It goes through the normal reconcile and
+                                resume path. A second refusal, another abort, or no fallback keeps
+                                the failed loop. An accounted final abort on a worker
+                                turn with refusedModel records the configured transcript worker
+                                model as refused, with null for the CLI default. It can
+                                select a usable --fallback-worker-model for a continuation on the
+                                same transcript, work tree, branch, and pull request. That
+                                continuation keeps any uncommitted edits of the refused turn. An
+                                accounted final aborted attempt ending on a worker turn with
+                                transient no-route can select a usable fallback too.
                                 A main work tree change keeps the owner stop first.
                                 An unusable fallback at the final read starts nothing.
                                 It records no refused model, so each fresh item still starts with
                                 the primary model.
                                 A worker turn with quotaResetAt records the model and reset time
-                                apart from refused models. It continues with a usable fallback,
-                                or stops needs-owner with reason worker-rate-limited. A main work
+                                apart from refused models. That loop can select a usable fallback,
+                                or stop needs-owner with reason worker-rate-limited. A main work
                                 tree change takes the owner stop first. A malformed manifest entry
                                 is ignored with a warning.
                                 Only an item with no earlier attempt starts with the fallback after
@@ -164,11 +167,11 @@ Subcommands:
                                 item, also when it is rate limited. A started loop changes only after its own refusal,
                                 no-route, or rate-limit abort, or when its running child switches
                                 after repeated worker timeouts. The setting and refused models
-                                survive batch resume. When no fallback is set or
-                                the fallback is refused too, the failed loop names the refused
-                                model and fresh queued items that run a worker end skipped naming
-                                the unavailable model; review-only items still launch. For a refusal,
-                                a missing or refused fallback keeps the failed result and names the
+                                survive batch resume. When no fallback is set or the fallback is
+                                refused too, the failed loop names the refused model. Fresh queued
+                                items that run a worker end skipped naming the unavailable model.
+                                No worker model refusal skips a review-only item. For a refusal, a
+                                missing or refused fallback keeps the failed result and names the
                                 refused model.
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or
@@ -378,7 +381,8 @@ Role flags:
   --reviewer / --reviewer-model / --reviewer-effort / --reviewer-sandbox / --reviewer-workspace-write
   --no-copy-local-files
                                 ${wrapHelp(`First (init) call only. Later calls read these from the state file and reject any attempt to change them. Only extend takes --max-steps after init, and only set-model takes a role model.`)}
-  --worker-no-shell             ${wrapHelp(`Init only: deny process-launch tools on worker turns through the CLI's own flag or config, while file, connector, and fixed-program tools keep access. Accepted for --worker are claude, copilot, and opencode; codex, agy, muse, and any other worker CLI and a run with no --worker are refused at init before state. Copilot CLI denies shell and excludes lsp, extensions_manage, extensions_reload, dynamic_workflows_manage, run_dynamic_workflow, and computer-use-exec_js. OpenCode pins build and denies bash, subagent, opencode_session_create, opencode_session_prompt, opencode_worktree_create, automation_create, automation_update, automation_resume, and opencode_api. Other automation actions such as automation.list stay allowed, and a managed allow for the same agent can restore a denied action. On runs with this flag, the runtime also captures one immutable baseline of CLI startup files after any copy of ignored local files and before the first agent process (headless: written to the transcript only with --transcript; otherwise kept in memory and not continuable), and refuses later processes until changed paths are restored (ADR 0317; a refusal, read error, or parse error found before the turn charges no step, while one found at the spawn keeps the step charged, whatever caused it; a plugin named by a settings file, marketplace, install record, or OpenCode config entry that covers the work tree root or an ancestor refuses start until you uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory; for an OpenCode config entry, remove the plugin entry from that file instead). The state records the policy, headless and batch accept the flag, and a reviewer turn keeps its guard.`)}
+  --worker-no-shell             ${wrapHelp(`Init only: deny process-launch tools on worker turns through the CLI's own flag or config, while file, connector, and fixed-program tools keep access. Accepted for --worker are claude, copilot, and opencode; codex, agy, muse, and any other worker CLI and a run with no --worker are refused at init before state. Copilot CLI denies shell and excludes lsp, extensions_manage, extensions_reload, dynamic_workflows_manage, run_dynamic_workflow, and computer-use-exec_js. OpenCode pins build and denies bash, subagent, opencode_session_create, opencode_session_prompt, opencode_worktree_create, automation_create, automation_update, automation_resume, and opencode_api. A worker build turn also removes the built-in worktree_remove tool with a private plugin, and does not start without it. Other automation actions such as automation.list stay allowed, and a managed allow for the same agent can restore a denied action.`)}
+                                ${wrapHelp(`On runs with this flag, the runtime also captures one immutable baseline of CLI startup files after any copy of ignored local files and before the first agent process (headless: written to the transcript only with --transcript; otherwise kept in memory and not continuable), and refuses later processes until changed paths are restored (ADR 0317; a refusal, read error, or parse error found before the turn charges no step, while one found at the spawn keeps the step charged, whatever caused it; a plugin named by a settings file, marketplace, install record, or OpenCode config entry that covers the work tree root or an ancestor refuses start until you uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory; for an OpenCode config entry, remove the plugin entry from that file instead). The state records the policy, headless and batch accept the flag, and a reviewer turn keeps its guard.`)}
   --worker-no-browser           ${wrapHelp(`Init only. Deny the browser access of every worker turn through the worker CLI's own flag or config: a built-in tool that fetches a URL or searches the web, and a browser automation tool that the CLI ships or enables. The file read and edit tools and the MCP connector tools keep their access, and a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, muse, and any other worker CLI are refused at init before any state is written, because the runtime cannot prove their denial, and so is a command with no --worker. For Claude Code it denies WebFetch and WebSearch and switches off Claude in Chrome; for Copilot CLI it excludes web_fetch, web_search, fetch_copilot_cli_documentation, the 7 tools of the built-in Browser Use and Computer Use plugins, and extensions_manage, extensions_reload, dynamic_workflows_manage, and run_dynamic_workflow; an operator MCP server keeps its other tools, but a tool whose model-facing name equals one of the excluded built-in names is excluded too, because the CLI cannot tell them apart. For OpenCode it pins the build agent on a worker turn and the plan agent on a read-only worker probe. The runtime agent entry denies the webfetch, websearch, and browser actions, and the delegation actions opencode_session_create, opencode_session_prompt, automation_create, automation_update, automation_resume, opencode_api, and subagent. The CLI applies that entry after every operator permission layer. A later rule, such as a managed per-agent allow in the administrator-managed OpenCode configuration, can restore the action. On runs with this flag, the runtime also captures one immutable baseline of CLI startup files after any copy of ignored local files and before the first agent process (headless: written to the transcript only with --transcript; otherwise kept in memory and not continuable), and refuses later processes until changed paths are restored (ADR 0317; a refusal, read error, or parse error found before the turn charges no step, while one found at the spawn keeps the step charged, whatever caused it; a plugin named by a settings file, marketplace, install record, or OpenCode config entry that covers the work tree root or an ancestor refuses start until you uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory; for an OpenCode config entry, remove the plugin entry from that file instead). It combines with --worker-no-shell. Each flag denies only its own set. A shell command can still fetch a URL, and an operator-configured MCP connector stays available with its network access, so neither flag alone makes a run offline. The state file records the policy, an omitted flag keeps the stored value, and a later call cannot turn it on. The headless agent-loop command and batch start accept the same flag. A review-only batch item runs no worker turn, so its child receives no flag.`)}
   --isolate-roles <list>        ${wrapHelp(`Init only: deny MCP servers, skills, and slash commands on each named Claude role turn. A named reviewer keeps only Bash, Read, Grep, and Glob, and on Windows also PowerShell. A named worker keeps every built-in tool, and CLAUDE.md files still load. The list names worker and reviewer; orchestrator is refused for role dispatch. Each named role must run the claude CLI, and a named role without its CLI is refused. The state records the list, and a later call keeps it or refuses another. A named role on muse is refused, because no isolation form for Muse Code is verified (ADR 0400).`)}
   --copy-local-path <path>      ${wrapHelp(`Role init only. Repeatable. Add one ignored path of the main work tree to the local-file copy, for example a downloaded specification directory. The path is relative to the main work tree. An absolute path, or a path that leaves the tree or passes through a symlink or junction, is refused. A path that holds a tracked file or a file that is not ignored is refused.`)}

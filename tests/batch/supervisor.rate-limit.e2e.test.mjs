@@ -26,6 +26,11 @@ test("a headless rate-limit abort continues the batch loop on the fallback model
     "const args = process.argv.slice(2);",
     "const modelIndex = args.indexOf('--model');",
     "const model = modelIndex >= 0 ? args[modelIndex + 1] : 'o/m';",
+    // The read of the stored rules before a resume: a session with no rule.
+    "if (args[0] === 'api') {",
+    "  process.stdout.write(JSON.stringify({ data: { id: args.at(-1).slice('/api/session/'.length) } }));",
+    "  process.exit(0);",
+    "}",
     "if (args[0] === 'session') {",
     "  const sid = args.at(-1);",
     "  const raw = sid.replace(/^sess-/, '');",

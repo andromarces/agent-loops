@@ -1,7 +1,8 @@
 import { isJsonObject, parseJsonLines, tryParseJson } from "../lib/json.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { exec } from "../lib/exec.mjs";
-import { addContextLimit, withoutOuterLimit } from "./opencode-context-limit.mjs";
+import { addContextLimit, addRemovalDeny, withoutOuterLimit } from "./opencode-context-limit.mjs";
+import { StartupFileGuardError } from "../lib/startup-file-guard.mjs";
 import { logDebug, logInfo, logWarn } from "../lib/log.mjs";
 import {
   asSessionId,
@@ -11,6 +12,7 @@ import {
   byteLength,
   childRan,
   DETAIL_LIMIT,
+  failedForAnotherReason,
   failureMessage as sharedFailureMessage,
   isNonEmptyString,
   isModelId,
@@ -220,7 +222,9 @@ const READONLY_CONFIG =
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
 //
 // Delegated turns and automations can run outside this entry, so it denies those actions too (ADR
-// 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420).
+// 0250, ADR 0259). Worktree creation runs the project start command (ADR 0420). Worktree removal is
+// not in the entry, because no permission rule denies it and keeps file edits. A private plugin
+// removes the tool on a worker `build` turn (ADR 0426).
 //
 // `opencode_api` is the action of `fetch` on `opencode:///api/`, so the deny covers its read and
 // write routes. An ordinary web `fetch` asserts `webfetch`, which this deny leaves alone (ADR 0421).
@@ -257,12 +261,110 @@ const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
 const NO_SHELL_NO_BROWSER_CONFIG =
   '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","opencode_worktree_create":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","opencode_api":"deny","subagent":"deny"}}}}';
 
+// A resource that covers every resource of an action.
+const EVERY_RESOURCE = /^\*+(?: \*)?$/;
+const RULE_EFFECTS = ["allow", "deny", "ask"];
+
+function isStoredRule(rule) {
+  return (
+    isJsonObject(rule) &&
+    typeof rule.action === "string" &&
+    typeof rule.resource === "string" &&
+    RULE_EFFECTS.includes(rule.effect)
+  );
+}
+
+// The rule match of ADR 0425 decision 2.
+function storedRulesExpose(rules, action) {
+  let exposed = false;
+  for (const rule of rules) {
+    const pattern = rule.action
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*/g, ".*")
+      .replace(/\?/g, ".")
+      .replace(/ \.\*$/, "( .*)?");
+    if (!new RegExp(`^${pattern}$`, "s").test(action)) continue;
+    if (rule.effect !== "deny") exposed = true;
+    else if (EVERY_RESOURCE.test(rule.resource)) exposed = false;
+  }
+  return exposed;
+}
+
+/**
+ * Throws when the stored rules of a session refuse the resume for a `denied` action, or when the
+ * read does not pass. ADR 0425 decisions 2 and 3 hold both rules. Starts one process,
+ * `opencode api get --standalone /api/session/<id>`, with the `launch` options of the model process.
+ */
+async function refuseStoredAllow(sessionId, denied, launch) {
+  const refused = (reason) => new Error(`opencode did not resume session ${sessionId}: ${reason}`);
+  let stdout;
+  try {
+    // `--standalone` keeps the read on a private server, as on the session export.
+    ({ stdout } = await exec(
+      "opencode",
+      ["api", "get", "--standalone", `/api/session/${sessionId}`],
+      launch,
+    ));
+  } catch (err) {
+    throwIfCanceled(launch.signal, "opencode");
+    const reply = tryParseJson(err?.stdout ?? "");
+    // The one failed read that passes (ADR 0425 decision 3).
+    if (
+      err?.exitCode === 1 &&
+      !failedForAnotherReason(err) &&
+      reply?._tag === "SessionNotFoundError" &&
+      reply.sessionID === sessionId
+    ) {
+      return;
+    }
+    const cause = err?.timedOut ? "timeout" : `exit code ${err?.exitCode ?? "none"}`;
+    const { timedOut, timeoutStartedAt, timeoutEndedAt } = err ?? {};
+    throw Object.assign(
+      refused(`the read of its stored permission rules failed (${cause}).`),
+      timedOut && { timedOut, timeoutStartedAt, timeoutEndedAt },
+    );
+  }
+  const data = tryParseJson(stdout)?.data;
+  // OpenCode omits the field when the session holds no rule.
+  const rules = data?.permissions === undefined ? [] : data.permissions;
+  if (data?.id !== sessionId || !Array.isArray(rules) || !rules.every(isStoredRule)) {
+    throw refused("its stored permission rules have an unknown shape.");
+  }
+  const allowed = denied.filter((action) => storedRulesExpose(rules, action));
+  if (allowed.length > 0) {
+    throw refused(
+      `its stored permission rules allow ${allowed.join(", ")}, which this turn denies. Start a new run to use a session without them.`,
+    );
+  }
+}
+
+/**
+ * The seconds that the turn deadline of `timeout` seconds leaves since `startedAt`. Throws the timeout
+ * of the turn when the deadline has passed.
+ */
+function secondsLeft(sessionId, timeout, startedAt) {
+  const left = Math.floor(timeout * 1000) - (Date.now() - startedAt);
+  if (left > 0) return left / 1000;
+  throw Object.assign(
+    new Error(
+      `opencode did not resume session ${sessionId}: the turn timeout passed before the model process could start.`,
+    ),
+    { timedOut: true, timeoutStartedAt: startedAt, timeoutEndedAt: startedAt + timeout * 1000 },
+  );
+}
+
+/** True when a turn reads the stored session rules before the model process (ADR 0425 decision 1). */
+export function readsStoredRules({ sessionId }, { readOnly, noShell, noBrowser }) {
+  return Boolean(sessionId && (readOnly || noShell || noBrowser));
+}
+
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
- * OpenCode selects its default when `state.model` is unset. The turn can start a second process,
- * `opencode session export <id>`, to read the model that ran. The export runs only when every
- * stream event names one session, the requested one on a resume. It also needs a message id on each
- * stream part, at least one such id, no abort, and time left on a bounded timeout (`exportedModels`).
+ * OpenCode selects its default when `state.model` is unset. A resume can first read the stored
+ * rules (ADR 0425 decision 1), and a later `opencode session export <id>` can read the model that
+ * ran. The export runs only when every stream event names one session, the requested one on a
+ * resume. It also needs a message id on each stream part, at least one such id, no abort, and time
+ * left on a bounded timeout (`exportedModels`).
  * Otherwise the model stays unresolved. Throws for a missing session id, an error event, or no
  * response text. Throws the cancel error when `options.signal` aborts.
  */
@@ -307,8 +409,10 @@ export async function runOpenCode(state, prompt, options = {}) {
             ? READONLY_NO_BROWSER_CONFIG
             : READONLY_CONFIG;
   } else if (noShell || noBrowser) {
-    // A reviewer turn receives no denial (ADR 0243); each worker-only flag reaches a worker turn
-    // only, and the two policies merge into one runtime agent entry (ADR 0244, ADR 0250).
+    // A reviewer turn passes `readOnly`, so the branch above gives it `READONLY_CONFIG`, with its
+    // `edit`, `opencode_api`, and `subagent` denies. It receives neither worker policy (ADR 0243).
+    // Each worker-only flag reaches a worker turn only, and the two policies merge into one runtime
+    // agent entry (ADR 0244, ADR 0250).
     args.push("--agent", "build");
     configText =
       noShell && noBrowser
@@ -317,6 +421,14 @@ export async function runOpenCode(state, prompt, options = {}) {
           ? NO_SHELL_CONFIG
           : NO_BROWSER_CONFIG;
   }
+  // Read before the excerpt grant merge, which can carry the denies of an operator config. ADR 0425
+  // decision 2 names the denied actions.
+  const denied =
+    configText === null
+      ? []
+      : Object.keys(JSON.parse(configText).agent[readOnly ? "plan" : "build"].permission).map(
+          (action) => (action === "bash" ? "shell" : action),
+        );
   if (excerptDir) {
     const normalizedDir = /^[A-Za-z]:[\\/]/.test(excerptDir)
       ? excerptDir.replaceAll("\\", "/")
@@ -352,6 +464,13 @@ export async function runOpenCode(state, prompt, options = {}) {
       }
     }
   }
+  // A no-shell `build` turn also loads the worktree removal deny (ADR 0426). The `plan` agent of a
+  // read-only turn denies `edit`, which already removes the tool. After a failed directory creation,
+  // `TMPDIR` can name a directory of the caller, which the turn does not own.
+  if (noShell && !readOnly) {
+    const turnDir = options.tmpdirNotCreated ? undefined : execOptions.env?.TMPDIR;
+    configText = await addRemovalDeny(configText, turnDir);
+  }
   if (configText !== null) {
     execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: configText };
   }
@@ -373,8 +492,37 @@ export async function runOpenCode(state, prompt, options = {}) {
     );
   }
 
+  // With a context limit, the turn process loads one plugin from its turn `TMPDIR`. The removal of
+  // a private directory also removes the plugin (ADR 0414).
+  const limited = contextLimit
+    ? await addContextLimit(configText ?? inlineText, contextLimit.tokens, execOptions.env?.TMPDIR)
+    : null;
+  if (limited !== null) {
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: limited };
+  }
+
   const requestedSessionId = state.sessionId;
+  // The turn deadline starts here, for a rule read, the model process, and the export.
   const startedAt = Date.now();
+  let modelTimeout = timeout;
+  if (readsStoredRules(state, options)) {
+    try {
+      const { input: _input, ...launch } = execOptions;
+      await refuseStoredAllow(state.sessionId, denied, launch);
+      throwIfCanceled(signal, "opencode");
+      if (timeout > 0) secondsLeft(state.sessionId, timeout, startedAt);
+      // Counts the prompt (ADR 0425 decision 8).
+      await options.onPromptStart?.();
+      // The compare after the prompt count (ADR 0425 decision 7).
+      const check = await options.checkStartupFiles?.(role);
+      if (check?.refused) throw new StartupFileGuardError(check.error);
+      throwIfCanceled(signal, "opencode");
+      if (timeout > 0) modelTimeout = secondsLeft(state.sessionId, timeout, startedAt);
+    } catch (err) {
+      // No model process started (ADR 0425 decision 8).
+      throw Object.assign(err, { promptNotSent: true });
+    }
+  }
   let pendingLine = "";
   let rateLimitResetAt = null;
   const onStdoutData = (chunk) => {
@@ -392,17 +540,9 @@ export async function runOpenCode(state, prompt, options = {}) {
     }
   };
   execOptions.onStdoutData = onStdoutData;
-  // With a context limit, the turn process loads one plugin from its private temporary directory,
-  // whose removal also removes the plugin (ADR 0414).
-  const limited = contextLimit
-    ? await addContextLimit(configText ?? inlineText, contextLimit.tokens, execOptions.env?.TMPDIR)
-    : null;
-  if (limited !== null) {
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: limited };
-  }
   let stdout;
   try {
-    ({ stdout } = await exec("opencode", args, execOptions));
+    ({ stdout } = await exec("opencode", args, { ...execOptions, timeout: modelTimeout }));
   } catch (err) {
     const events = parseJsonLines(err?.stdout ?? "");
     // The failed stream names no model and the export is not read after a failure, so a turn that
