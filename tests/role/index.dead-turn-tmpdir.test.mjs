@@ -3980,13 +3980,12 @@ test("remove-state re-checks the records of an init that failed to publish", asy
   expect(existsSync(dir)).toBe(false);
 }, 60_000);
 
-// Usefulness: verifies ADR 0429, that the warning for a record that leaves at the bound follows the
-// write that drops it. A failed save and a refused init drop nothing.
-test("a bound warning follows only a save that drops the record", async () => {
-  const repo = await newRunRepo();
-  await initRun(repo, { agents: basicDeps().agents });
-  const child = liveChild();
-  const { tmpRoot } = await withKeptEntry(repo, { child });
+/**
+ * A run whose kept list is at the bound, with one more record in `lastDispatch`, all of one live
+ * child. `save` writes `state`, and `oldest` is the record that leaves first.
+ */
+async function withFullKeptList(repo) {
+  const { tmpRoot } = await withKeptEntry(repo, { child: liveChild() });
   const state = await readRepoState(repo);
   const oldest = state.keptTurnTmpdirs[0];
   while (state.keptTurnTmpdirs.length < KEPT_TURN_DIRS_MAX) {
@@ -3998,8 +3997,41 @@ test("a bound warning follows only a save that drops the record", async () => {
   const stateFile = statePaths({ cwd: repo }).stateFile;
   const save = () => writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`);
   await save();
+  return { tmpRoot, state, oldest, last: last.dir, save };
+}
+
+/** Spies on the warn lines. `dropped` returns the lines of a record that left at the bound. */
+function spyDropped() {
   const warned = vi.spyOn(console, "error");
   const dropped = () => warned.mock.calls.map(String).filter((line) => line.includes("dropped"));
+  return { warned, dropped };
+}
+
+// Usefulness: verifies ADR 0429, that a resumed or later dispatch warns for the record that its save
+// drops at the bound. Not redundant: the test below covers the failed save and `init`.
+test("a dispatch warns for the record that leaves at the bound", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const { tmpRoot, oldest, last } = await withFullKeptList(repo);
+  const { warned, dropped } = spyDropped();
+
+  const later = await laterCall(repo, tmpRoot, dispatchArgv());
+
+  expect(later.exitCode).toBe(0);
+  expect(dropped()).toEqual([expect.stringContaining(oldest.dir)]);
+  warned.mockRestore();
+  const kept = (await readRepoState(repo)).keptTurnTmpdirs.map((record) => record.dir);
+  expect(kept).toHaveLength(KEPT_TURN_DIRS_MAX);
+  expect(kept.at(-1)).toBe(last);
+}, 60_000);
+
+// Usefulness: verifies ADR 0429, that the warning for a record that leaves at the bound follows the
+// write that drops it. A failed save and a refused init drop nothing.
+test("a bound warning follows only a save that drops the record", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const { tmpRoot, state, oldest, save } = await withFullKeptList(repo);
+  const { warned, dropped } = spyDropped();
 
   stateWrites.failures = 1;
   await nextCall(repo, tmpRoot);

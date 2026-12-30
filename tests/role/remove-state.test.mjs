@@ -933,9 +933,8 @@ async function newTurnRun() {
   return { cwd, tmpRoot, record };
 }
 
-/** The warn lines that name a directory which the re-check of `remove-state` left in place. */
-const stayLines = (warnings) =>
-  warnings.filter((line) => line.includes("stays after the re-check of remove-state"));
+/** The warn lines that hold the path of `dir`. */
+const linesNaming = (warnings, dir) => warnings.filter((line) => line.includes(dir));
 
 /** Writes one archive beside the current state that holds the turn directory records in `state`. */
 const writeRecordArchive = (paths, day, state) =>
@@ -972,9 +971,8 @@ test("a removal removes an ended turn directory and names each one that stays", 
   expect(result.payload.removed).toBe(true);
   expect(await exists(paths.stateDir)).toBe(false);
   expect([await exists(running.dir), await exists(ended.dir)]).toEqual([true, false]);
-  const named = stayLines(warnings.warnings);
-  expect(named).toHaveLength(1);
-  expect(named[0]).toContain(running.dir);
+  expect(linesNaming(warnings.warnings, running.dir)).toHaveLength(1);
+  expect(linesNaming(warnings.warnings, ended.dir)).toEqual([]);
 });
 
 // Usefulness: verifies ADR 0429, that the records of each archive are re-checked before the delete,
@@ -999,7 +997,7 @@ test("a removal re-checks the records of each archive", async () => {
     false,
     true,
   ]);
-  expect(stayLines(warnings.warnings)).toEqual([expect.stringContaining(running.dir)]);
+  expect(linesNaming(warnings.warnings, running.dir)).toHaveLength(1);
 });
 
 // Usefulness: verifies ADR 0429, that a retry re-checks the records of a tombstone, and that the
@@ -1023,7 +1021,8 @@ test("a retry after a failed delete re-checks the records of the tombstone", asy
   const first = await removeState(cwd, { remove: busyRemove });
 
   expect(first.payload.removed).toBe(false);
-  expect(stayLines(warnings.warnings)).toHaveLength(2);
+  expect(linesNaming(warnings.warnings, last.dir)).toHaveLength(1);
+  expect(linesNaming(warnings.warnings, archived.dir)).toHaveLength(1);
   expect(warnings.warnings.filter((line) => line.includes("run is removed"))).toEqual([]);
   expect([await exists(last.dir), await exists(archived.dir)]).toEqual([true, true]);
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tmpRoot);
@@ -1061,9 +1060,71 @@ test("a sweep re-checks the records of each file of a tombstone", async () => {
       [await exists(ended.dir), await exists(archived.dir), await exists(running.dir)],
       current,
     ).toEqual([false, false, true]);
-    expect(stayLines(warnings.warnings), current).toHaveLength(1);
+    expect(linesNaming(warnings.warnings, running.dir), current).toHaveLength(1);
     expect(await movedNames(paths.root), current).toEqual([]);
   }
+});
+
+// Usefulness: verifies ADR 0429, that a directory which the re-check refuses without its name still
+// gets one warning that names it. Not redundant: the re-check names every directory above.
+test("a removal names a directory that the re-check refuses without its name", async () => {
+  const { cwd, record } = await newTurnRun();
+  const made = await record(await deadPid());
+  const other = { ...made, dir: join(dirname(made.dir), "other-name") };
+  await rename(made.dir, other.dir);
+  await writeRunState(cwd, "finished", { keptTurnTmpdirs: [other] });
+  const warnings = captureWarnings();
+
+  const result = await removeState(cwd);
+
+  warnings.restore();
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(other.dir)).toBe(true);
+  expect(linesNaming(warnings.warnings, other.dir)).toHaveLength(1);
+});
+
+// Usefulness: verifies ADR 0429, that a linked state file supplies no record, so the turn directory
+// of the run it names stays. Not redundant: every other case reads regular state files.
+test("a linked state file removes no turn directory", async (ctx) => {
+  for (const linked of ["current state", "archive", "tombstone state"]) {
+    const { cwd, record } = await newTurnRun();
+    const other = await record(await deadPid());
+    const otherRun = await writeRunState(join(dirname(cwd), "other-tree"), "finished", {
+      lastDispatch: lastTurn(other),
+    });
+    const paths = await writeRunState(cwd, "finished");
+    const file = linked === "archive" ? join(paths.stateDir, archiveName(1)) : paths.stateFile;
+    await rm(file, { force: true });
+    await symlinkOrSkip(ctx, otherRun.stateFile, file, "file");
+    if (linked === "tombstone state") await toTombstone(paths);
+
+    const result = await removeState(cwd);
+
+    expect(result.exitCode, linked).toBe(0);
+    expect(result.payload.removed, linked).toBe(true);
+    expect(await exists(other.dir), linked).toBe(true);
+    expect(await exists(otherRun.stateFile), linked).toBe(true);
+    expect(await exists(paths.stateDir), linked).toBe(false);
+    expect(await movedNames(paths.root), linked).toEqual([]);
+  }
+});
+
+// Usefulness: verifies ADR 0429, that a state file whose type cannot be read supplies no record. Not
+// redundant: the linked case reads the type of its file.
+test("a state file whose type cannot be read removes no turn directory", async () => {
+  const { cwd, record } = await newTurnRun();
+  const ended = await record(await deadPid());
+  const paths = await writeRunState(cwd, "finished", { lastDispatch: lastTurn(ended) });
+  // The removal reads the type of the current state file in the tombstone.
+  const failing = (file, options) =>
+    basename(file) === "state.json" && dirname(file) !== paths.stateDir
+      ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }))
+      : lstat(file, options);
+
+  const result = await removeState(cwd, { lstat: failing });
+
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(ended.dir)).toBe(true);
 });
 
 // Usefulness: every finished turn leaves the record of a removed directory in `lastDispatch`, and a

@@ -96,6 +96,27 @@ test("a replaced directory and a symbolic link at a listed path are not removed"
   expect(existsSync(join(linked.dir, "leftover.txt"))).toBe(true);
 });
 
+// Usefulness: verifies ADR 0429, that an entry leaves when its path holds another device or a file,
+// also with the recorded inode. Not redundant: the replaced directory above changes the inode.
+test("an entry with another device, or with a file at its path, leaves the list", async () => {
+  const root = await newTmpRoot();
+  const record = await turnRecord(root, await deadPid());
+  const file = join(root, "al-aFile1");
+  writeFileSync(file, "x\n");
+  const stat = lstatSync(file, { bigint: true });
+  const state = {
+    keptTurnTmpdirs: [
+      { ...record, device: `${record.device}0` },
+      { ...record, dir: file, device: String(stat.dev), inode: String(stat.ino) },
+    ],
+  };
+
+  expect(await recheckKeptTurnDirs(state)).toBe(true);
+
+  expect(state.keptTurnTmpdirs).toBeUndefined();
+  expect([existsSync(record.dir), existsSync(file)]).toEqual([true, true]);
+});
+
 // Usefulness: verifies ADR 0429, that a listed path meets the guards of ADR 0058: the recorded
 // parent and the name form. A refused directory stays, so its entry stays.
 test("a listed path outside the temporary directory or without the name form stays", async () => {

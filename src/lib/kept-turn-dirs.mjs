@@ -88,8 +88,9 @@ export async function keepTurnDir(state, record) {
 }
 
 /**
- * Re-checks the records of state files that are about to be deleted, and names each directory that
- * stays one time. A missing state is null.
+ * Re-checks the records of state files that are about to be deleted. One warning names each directory
+ * that stays: the warning of the re-check, or else the one of this function. A null state has no
+ * record.
  */
 export async function releaseTurnDirs(states) {
   const seen = new Set();
@@ -98,8 +99,7 @@ export async function releaseTurnDirs(states) {
     // A directory that is gone is passed over here, because the re-check can warn for it.
     if (!(await stays(record)) || seen.has(record.dir)) continue;
     seen.add(record.dir);
-    await recheckKeptTurnTmpdir(record);
-    if (await stays(record)) {
+    if (await recheckKeptTurnTmpdir(record)) {
       logWarnFull(
         `turn temporary directory stays after the re-check of remove-state, ` +
           `delete it by hand after its processes end: ${record.dir}`,

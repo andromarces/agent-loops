@@ -918,3 +918,18 @@ test("withTurnTmpdir sets inherited temp env on success and gives no env on fail
     }
   });
 });
+
+// Usefulness: verifies ADR 0429, that a re-check which fails before a warning names the directory
+// reports that, so `remove-state` names it. Not redundant: no other case makes the re-check throw.
+test("a re-check that fails before it names the directory reports that", async () => {
+  const record = {
+    get dir() {
+      throw new Error("unreadable record");
+    },
+  };
+  const warned = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  expect(await recheckKeptTurnTmpdir(record)).toBe(true);
+
+  warned.mockRestore();
+});

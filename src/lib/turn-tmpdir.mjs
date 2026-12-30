@@ -223,7 +223,8 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, log
  * that something replaced is not followed. A record that is not the shape of a created turn
  * directory is refused without a removal, and so is a record whose parent is not the real path of
  * the temporary directory that this call inherited, because a turn directory is created there only.
- * Every outcome other than a removal warns and never throws.
+ * Every outcome other than a removal warns and never throws. Returns true when the warning does not
+ * name the directory, because the record is not the shape of a turn directory.
  *
  * known-limit: a POSIX descendant that left the group of the child, and a Windows descendant below
  * a chain with no live link, are not found. A Codex shell command runs in its own process group
@@ -245,7 +246,7 @@ export async function removeAbandonedTurnTmpdir(
   if (!wellFormed) {
     logWarn("turn temporary directory not removed, the recorded directory is not a turn directory");
     logRecordedChild(record);
-    return;
+    return true;
   }
   if (!(await inInheritedTmpdir(parentReal))) {
     logWarn(
@@ -315,14 +316,16 @@ function processGroupAlive(pgid) {
 /**
  * Re-checks the turn directory that a call kept after an interrupted turn and removes it when no
  * process of the dead child runs. Every guard of the first removal holds. A failure
- * warns and never throws, so the later call keeps its exit code and envelope.
+ * warns and never throws, so the later call keeps its exit code and envelope. Returns true when a
+ * refusal or a failure can leave the directory unnamed in the warnings.
  */
 export async function recheckKeptTurnTmpdir(record, options) {
   try {
-    await removeAbandonedTurnTmpdir(record, undefined, options);
+    return await removeAbandonedTurnTmpdir(record, undefined, options);
   } catch (err) {
     logWarn(`turn temporary directory not re-checked: ${errorLine(err)}`);
     logRecordedChild(record, undefined, "the re-check failed");
+    return true;
   }
 }
 

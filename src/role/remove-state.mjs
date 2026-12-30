@@ -54,6 +54,16 @@ const keep = (reason, lifecycle, extra = {}) => ({
   },
 });
 
+// `state` when `file` is a regular file, else null. Only such a file supplies turn directory records,
+// because a link can name the state file of another run (ADR 0429).
+const recordSource = async (file, state, statPath) =>
+  (await statPath(file).then(
+    (entry) => entry.isFile(),
+    () => false,
+  ))
+    ? state
+    : null;
+
 const tombstoneExtras = (removed) => (removed.length === 0 ? {} : { tombstones: removed });
 
 const tombstoneNameFor = (key) =>
@@ -322,7 +332,8 @@ async function removeLocked(
       });
     }
     // The turn directory records leave with the state files.
-    await releaseTurnDirs([state, ...entry.archived]);
+    const current = await recordSource(join(tombstone, "state.json"), state, statPath);
+    await releaseTurnDirs([current, ...entry.archived]);
     // `fs.rm` unlinks a symbolic link or a junction inside the directory as an entry and never
     // follows it.
     try {
@@ -372,7 +383,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
       logWarn(`archived state file skipped for entry cleanup: it is unreadable: ${file}`);
     }
     parents.add(state?.parentSession);
-    archived.push(state);
+    archived.push(await recordSource(file, state, deps.statPath));
   }
   const options = {
     ...deps,
@@ -816,7 +827,8 @@ async function removeLeftovers(paths, deps) {
         };
       }
       // The turn directory records leave with the state files.
-      await releaseTurnDirs([tombstoneState, ...cleanup.archived]);
+      const own = await recordSource(join(source, "state.json"), tombstoneState, statPath);
+      await releaseTurnDirs([own, ...cleanup.archived]);
       await removePath(source, { recursive: true, force: true });
       removed.push(name);
     } catch (err) {

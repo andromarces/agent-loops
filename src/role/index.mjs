@@ -148,7 +148,7 @@ function withOpenRun(args, requireOptions, fn, allowed = [], parentOperation = n
     if (state.lifecycle === "interrupted") {
       await recheckKeptTurnTmpdir(state.lastDispatch?.turnTmpdir);
     }
-    // A run also re-checks its kept list in every lifecycle: a resumed run is `active`.
+    // Each non-terminal run also re-checks its kept list, because a resumed run is `active`.
     const keptChanged = await recheckKeptTurnDirs(state);
     if (warnRoleRunContextLimit(state) || keptChanged) {
       await writeState(paths.stateFile, state);
