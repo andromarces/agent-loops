@@ -139,6 +139,14 @@ const SHORT_NAME_SHAPE = /^[^.\s]{1,8}(\.[^.\s]{1,3})?$/;
  * only with the guard's refusal text. The control acted before that same tagged read, and the
  * install refused too. A stable package root was accepted.
  * https://github.com/andromarces/agent-loops/actions/runs/51305674144
+ *
+ * UNC package root (2026-12-29, Windows): the installer refused each `\\127.0.0.1\C$` root on `$`,
+ * before this check. On a temporary share without `$`, it refused bunx and yarn dlx layouts after
+ * a link rename or layout delete that followed the first canonicalization. Before the first look,
+ * a direct `isEphemeralPackageRoot` call accepted the rename (known limit) and refused the delete,
+ * so only the rename isolates timing.
+ * https://github.com/andromarces/agent-loops/actions/runs/52584557176
+ * https://github.com/andromarces/agent-loops/actions/runs/52602029650
  */
 function expandShortSegments(path, related, failures) {
   const { root, segments } = rootAndSegments(path, win32);
