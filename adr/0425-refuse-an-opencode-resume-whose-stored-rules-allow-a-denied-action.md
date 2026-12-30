@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0430](0430-rerun-a-missing-opencode-session-as-a-first-turn.md) in part: the bullet of decision 3 that passes a missing session. A missing session now asks for a first-turn rerun. Its conditions for a missing session, the rest of decision 3, and every other decision stay in force.
 
 Partially supersedes [ADR 0421: Deny the OpenCode API fetch route in the delegation-denying entries](0421-deny-the-opencode-api-fetch-route-in-the-delegation-denying-entries.md). The replaced part is the statement in the first consequence about a stored permission rule of the session. It is replaced only as far as decision 2 of this ADR refuses the turn. Every other part stays in force.
 

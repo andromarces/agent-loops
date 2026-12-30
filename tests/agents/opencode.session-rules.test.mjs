@@ -109,16 +109,6 @@ test.each([
     "a later deny of every resource",
     () => Promise.resolve(reply([rule("opencode_api"), rule("*", "deny")])),
   ],
-  [
-    "a missing session",
-    () =>
-      Promise.reject(
-        failure({
-          exitCode: 1,
-          stdout: JSON.stringify({ _tag: "SessionNotFoundError", sessionID: ID }),
-        }),
-      ),
-  ],
 ])("resumes on %s", async (_name, read) => {
   vi.mocked(exec).mockImplementationOnce(read).mockResolvedValueOnce(turn);
 
@@ -126,8 +116,22 @@ test.each([
   expect(calledArgs().slice(0, 2)).toEqual(["api", "run"]);
 });
 
+// Usefulness: verifies ADR 0430: a missing session asks for the first-turn rerun and starts no model
+// process. Not redundant: the other read cases either pass or refuse with no rerun.
+test("marks a missing session for the first-turn rerun and starts no model process", async () => {
+  const stdout = JSON.stringify({ _tag: "SessionNotFoundError", sessionID: ID });
+  vi.mocked(exec)
+    .mockRejectedValueOnce(failure({ exitCode: 1, stdout }))
+    .mockResolvedValue(turn);
+
+  const error = await resume({ readOnly: true }).result.catch((err) => err);
+
+  expect(error).toMatchObject({ sessionMissing: true, promptNotSent: true });
+  expect(calledArgs()).toEqual(["api"]);
+});
+
 // Usefulness: verifies reads that refuse under ADR 0425 decision 3, with no read output in the
-// message.
+// message and no first-turn rerun.
 test.each([
   ["a failed read", failure({ exitCode: 1, stdout: "secret-output" }), "exit code 1"],
   [
@@ -170,6 +174,7 @@ test.each([
   expect(error.message).toContain(`opencode did not resume session ${ID}`);
   expect(error.message).toContain(reason);
   expect(error.message).not.toContain("secret-output");
+  expect(error.sessionMissing).toBeUndefined();
   expect(error.promptNotSent).toBe(true);
   expect(calledArgs()).toEqual(["api"]);
 });

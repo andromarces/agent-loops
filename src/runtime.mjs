@@ -1122,9 +1122,10 @@ function createOrchestratorAdapter({
                 },
               });
             } catch (err) {
-              // A refused ownership check clears the mark, and the orchestrator has no first-turn
-              // rerun: the missing prompt would start a session with no task. The id stays, so it
-              // keeps the mark and the next resume checks it again. The restore sits inside the
+              // A refused ownership check clears the mark, and the orchestrator does not rerun that
+              // turn: its error has no `promptNotSent`. The missing prompt would start a session
+              // with no task. The id stays, so it keeps the mark and the next resume checks it
+              // again. The restore sits inside the
               // mutation check, because a failed snapshot after the turn replaces this error with
               // one that wraps it.
               if (
@@ -1247,9 +1248,31 @@ function createOrchestratorAdapter({
               ),
         );
       };
-      const sendWithRecovery = async (message, options) => {
+      // The prompt of a turn that restarts in a conversation that holds no earlier turn.
+      const replacedMessage = (checkpoint) =>
+        first
+          ? { text: firstPrompt(checkpoint, "conversation-replaced") }
+          : wrapped((text) =>
+              replacedConversationPrompt(instructions, text, checkpoint, "conversation-replaced"),
+            );
+      // An adapter that finds the session missing before it sends the prompt (ADR 0430) gets one
+      // new conversation. Any other missing session ends the run.
+      const sendOrRestart = async (message, options) => {
         try {
           return await send(message, options);
+        } catch (err) {
+          if (!readProp(err, "sessionMissing") || !readProp(err, "promptNotSent")) throw err;
+          logWarn(
+            `orchestrator: session ${state.sessionId} is missing; rerunning the turn with its instructions`,
+          );
+          clearRoleSession(state);
+          pending = true;
+          return send(replacedMessage(holdsWorkerResult ? null : await workerCheckpoint()));
+        }
+      };
+      const sendWithRecovery = async (message, options) => {
+        try {
+          return await sendOrRestart(message, options);
         } catch (err) {
           const recovered = await retryAtContextLimit(err);
           if (recovered === null) throw err;
@@ -1295,18 +1318,7 @@ function createOrchestratorAdapter({
             logWarn(
               "orchestrator: conversation was replaced; rerunning the turn with its instructions",
             );
-            response = await sendWithRecovery(
-              first
-                ? { text: firstPrompt(checkpoint, "conversation-replaced") }
-                : wrapped((text) =>
-                    replacedConversationPrompt(
-                      instructions,
-                      text,
-                      checkpoint,
-                      "conversation-replaced",
-                    ),
-                  ),
-            );
+            response = await sendWithRecovery(replacedMessage(checkpoint));
           }
           throwIfCanceled(opts.signal, "orchestrator");
         }

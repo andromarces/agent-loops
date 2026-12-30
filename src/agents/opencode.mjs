@@ -292,7 +292,8 @@ function storedRulesExpose(rules, action) {
 
 /**
  * Throws when the stored rules of a session refuse the resume for a `denied` action, or when the
- * read does not pass. ADR 0425 decisions 2 and 3 hold both rules. Starts one process,
+ * read does not pass. ADR 0425 decisions 2 and 3 hold both rules. A missing session throws with
+ * `sessionMissing` set (ADR 0430). Starts one process,
  * `opencode api get --standalone /api/session/<id>`, with the `launch` options of the model process.
  */
 async function refuseStoredAllow(sessionId, denied, launch) {
@@ -308,14 +309,16 @@ async function refuseStoredAllow(sessionId, denied, launch) {
   } catch (err) {
     throwIfCanceled(launch.signal, "opencode");
     const reply = tryParseJson(err?.stdout ?? "");
-    // The one failed read that passes (ADR 0425 decision 3).
+    // Only this reply asks for the first-turn rerun (ADR 0430).
     if (
       err?.exitCode === 1 &&
       !failedForAnotherReason(err) &&
       reply?._tag === "SessionNotFoundError" &&
       reply.sessionID === sessionId
     ) {
-      return;
+      throw Object.assign(new Error(`opencode has no session ${sessionId}.`), {
+        sessionMissing: true,
+      });
     }
     const cause = err?.timedOut ? "timeout" : `exit code ${err?.exitCode ?? "none"}`;
     const { timedOut, timeoutStartedAt, timeoutEndedAt } = err ?? {};

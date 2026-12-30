@@ -1,0 +1,52 @@
+# 0430. Rerun a missing OpenCode session as a first turn
+
+## Status
+
+accepted
+
+Partially supersedes [ADR 0425: Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md). The replaced part is the bullet of decision 3 that passes a missing session. Its conditions for a missing session stay in force. Every other part stays in force.
+
+Partially supersedes [ADR 0256: Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md). The replaced part is the missing-session case of decision 1, only for the OpenCode cases of decision 4 below. Every other part that stayed in force before stays in force.
+
+## Date
+
+2026-12-30
+
+## Context
+
+OpenCode reports no failure for a resume of a missing session. It creates a session under the given id and exits with code 0. A resumed worker or reviewer turn sends a delta, so the new session got no role rules and no init task (issue #2825).
+
+A resumed turn that denies an action already reads the stored rules of the session (ADR 0425 decision 1). That read reports a missing session before the model process starts.
+
+## Decision
+
+1. **A missing session on that read asks for the first-turn rerun.** The adapter throws an error with `sessionMissing` and `promptNotSent` set. It starts no model process. A missing session still needs the reply of ADR 0425 decision 3.
+2. **Rerun a child turn as a first turn.** The runtime uses the rerun of [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) decision 4. The limit of one rerun and the single step charge stay. The session byte sum holds no byte of the unsent delta.
+3. **Restart the headless orchestrator conversation once.** An orchestrator turn that fails with both marks gets one new conversation with its instructions. A missing session without `promptNotSent` still ends the run.
+4. **Accept the delta as a known limit where the read cannot help.** Both cases replace ADR 0256 decision 1 for OpenCode.
+   - A turn that denies no action reads nothing. A worker turn with neither `--worker-no-shell` nor `--worker-no-browser` is such a turn. A read on each such turn adds a process and a new failure path.
+   - A session that is deleted after the read and before the model process starts still gets the delta.
+
+## Consequences
+
+- The rerun gets the full turn timeout, as the rerun of another adapter does.
+- The `invocation` event and the log line of the failed resume keep the byte length of the unsent delta ([ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) decision 1).
+- A default OpenCode worker turn can still report `ok` for a session that has no role rules.
+- A cancel, a timeout, or a signal that ends the read starts no rerun.
+
+## Alternatives
+
+1. **Read the session before every resumed turn.** Rejected: decision 4 states the cost.
+2. **Send the full rule set on every resumed OpenCode turn.** Rejected: it gives up the delta of ADR 0256 on every resumed turn.
+3. **Refuse the turn for a missing session.** Rejected: the Claude and Codex adapters recover from a missing session, and this case can recover too.
+4. **Leave the headless orchestrator without a restart.** Rejected: the error of decision 1 would then end a run that can pass without it.
+
+## Links
+
+- [Issue #2825: A resume of a missing OpenCode session gets the delta prompt, not the full rule set](https://github.com/andromarces/agent-loops/issues/2825)
+- Implementation: `refuseStoredAllow` in [`src/agents/opencode.mjs`](../src/agents/opencode.mjs) and `createOrchestratorAdapter` in [`src/runtime.mjs`](../src/runtime.mjs)
+- Tests: [`tests/agents/opencode.session-rules.test.mjs`](../tests/agents/opencode.session-rules.test.mjs), [`tests/role/dispatch.opencode-prompt-bytes.test.mjs`](../tests/role/dispatch.opencode-prompt-bytes.test.mjs), and [`tests/runtime.session-replace.test.mjs`](../tests/runtime.session-replace.test.mjs)
+
+## Authors
+
+Andro Marces
