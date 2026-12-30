@@ -8,7 +8,7 @@ Partially supersedes [ADR 0421: Deny the OpenCode API fetch route in the delegat
 
 Partially supersedes [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md). The replaced part is the process count of an OpenCode turn in the cost consequence. Every other part that stayed in force before stays in force.
 
-Partially supersedes [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md): decisions 1, 2, and 4, and the consequence that one write holds the sum of a resumed turn. Each is replaced only as far as decisions 8 and 9 of this ADR differ from it. Every other part stays in force, including the second sentence of decision 4.
+Partially supersedes [ADR 0343](0343-keep-the-session-when-the-bound-started-call-sends-no-prompt.md): decisions 1, 2, and 4, and the second consequence, on the `role dispatch` write. Each is replaced only as far as decisions 8 and 9 of this ADR differ from it. Every other part stays in force, including the second sentence of decision 4.
 
 Partially supersedes [ADR 0355](0355-keep-the-init-task-and-prompt-bytes-correct-after-an-interrupted-turn.md): decisions 1, 2, and 4. Each is replaced only as far as decision 8 of this ADR differs from it. Every other part that stayed in force before stays in force.
 
@@ -32,31 +32,32 @@ A session held no stored rule after its first turn in the probe.
 ## Decision
 
 1. **Read the stored rules before a resumed turn that denies an action.** The adapter runs `opencode api get --standalone /api/session/<id>`. The read adds one process to such a turn. A first turn and a turn with no deny entry add none.
-2. **Refuse the turn when the stored rules expose a denied action.** This decision holds the whole rule match.
+2. **Refuse the turn when the stored rules expose a denied action.**
    - A denied action is each action that the runtime agent entry of the turn denies. The config name `bash` is the `shell` action.
    - A rule action is a wildcard pattern: `*` matches any text, and `?` matches one character. A pattern that ends in ` *` also matches the text without that end. Letter case counts on every platform.
    - A matching `allow` or `ask` rule counts, whatever its resource. A matching `deny` rule counts only when its resource holds only `*` characters, with an optional ` *` end.
    - The rules apply in their stored order. An action is exposed when the last rule that counts is an `allow` or an `ask`.
-3. **Pass only a usable read.** This decision holds which read passes. Every other read refuses the turn, and the message holds no output of the read.
-   - A reply passes when it names that session id, its rules have a known shape, and decision 2 finds no exposed action.
-   - The `permissions` field of a known shape is a list of rules, or is absent. An absent field holds no rule. Each rule holds a text action, a text resource, and the effect `allow`, `deny`, or `ask`.
-   - A failed read passes only for a missing session: exit status 1 with `SessionNotFoundError` for that id. A read that a timeout, a cancel, or a signal ended is never a missing session.
-   - A failed read of a canceled turn ends as canceled.
+3. **Pass only a usable read.** Every other read refuses the turn, and the message holds no output of the read.
+   - A successful read passes only for a reply in the format of the installed OpenCode version, v0.0.0-dev-1625, with the session record in `data`.
+   - That record must name the id of the resumed session and hold rules of a known shape, and decision 2 must find no exposed action.
+   - Known rules are a list in the `permissions` field, or an absent field, which holds no rule. Each rule holds a text action, a text resource, and the effect `allow`, `deny`, or `ask`.
+   - The one failed read that passes is a missing session. It needs exit status 1 and the JSON error `SessionNotFoundError` for that id on stdout.
+   - A read that a timeout, a cancel, or a signal ended is never a missing session. A failed read of a canceled turn ends as canceled.
 4. **Change no rule and no session on a refusal.** The adapter edits no rule, starts no other session, and keeps the session id.
 5. **Start the read as the model process starts.** It gets the same directory, environment, private temporary directory, cancel signal, turn-end cleanup, and process ID report. It gets no prompt and no stream reader.
 6. **Share one turn deadline** among the read, the model process, and the session export, on a turn with a timeout. The model process gets the exact time that remains. A deadline check that finds no time left ends the turn as a timeout.
-7. **Compare the startup files around the read.** This decision holds when a turn that reads first compares the files, and what a compare detects.
+7. **Compare the startup files around the read.**
    - With a startup baseline of [ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md), the turn compares the files before the read process.
    - It compares them again after the prompt count and before the model process.
    - A compare refuses only a change that the startup-file guard refuses. ADR 0317 holds that coverage.
    - A turn without a baseline runs no compare.
-8. **Count the prompt for a model process that can start.** This decision holds when a prompt counts. A counted prompt adds its bytes to the session sum.
-   - A turn that reads first counts at `onPromptStart`, after the read passes and after a cancel check and a deadline check. Every other turn counts at the first of two points: the turn-directory record write, or the adapter call.
+8. **Count the prompt for a model process that can start.** A counted prompt adds its bytes to the session sum.
+   - A turn that reads first counts at `onPromptStart`, after the read passes. Every other turn counts at the earlier of two points: the creation of its turn record, or the adapter call.
    - A failed record write of the count withdraws it.
    - A turn that reads first and ends before its model process counts no prompt and no task delivery. Decision 9 holds the dispatcher crash.
-   - For every adapter, a turn also counts neither when its error shows a never-started process (`childRan`). Such an error is an `ExecError` with no exit code and no timeout, cancel, termination, or stream end. A later process of a turn must therefore let no such error escape.
+   - For every adapter, a turn also counts neither when its error shows a never-started process (`childRan`). A later process of a turn must therefore let no such error escape.
    - A started model process counts, also after a cancel, a timeout, or a nonzero exit. A failed or canceled Muse Code model list counts too.
-9. **Accept the higher count after a crash.** In `role dispatch`, a turn that reads first writes its count with a second turn-directory record write. That write comes before the last checks of the turn, the second compare of decision 7 included. A dispatcher crash after that write and before the model process leaves the higher count.
+9. **Accept the higher count after a crash.** In `role dispatch`, a turn that reads first and has a turn record writes its count with a record write after the read. A dispatcher crash after that write and before the model process leaves the higher count. A turn whose private turn directory was not created has no record. A crash of that turn leaves the earlier stored count.
 
 ## Live probes
 

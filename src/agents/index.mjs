@@ -52,9 +52,10 @@ export { normalizeAgent };
  * its own directory (ADR 0047).
  *
  * An adapter whose `readsBeforePrompt(state, options)` is true starts a read first. It awaits
- * `options.onPromptStart()` after a passing read and before the prompt process, and sets
- * `promptNotSent` on every error before that process. A later process of a turn must let no
- * `ExecError` of a never-started process escape (ADR 0425 decision 8).
+ * `options.onPromptStart()` after a passing read and before the prompt process. It sets
+ * `promptNotSent` on every error from the read until it starts that process. A failed spawn of
+ * that process needs no mark, because `childRan` detects it. A later process of a turn must let
+ * no `ExecError` of a never-started process escape (ADR 0425 decision 8).
  */
 export const defaultAgents = {
   claude: { run: runClaude, privateTmpdir: true },

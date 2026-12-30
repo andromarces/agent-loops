@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) in decisions 1, 2, and 4, and in the consequence that one write holds the sum of a resumed turn. Each is replaced only as far as decisions 8 and 9 of ADR 0425 differ from it. Every other part stays in force, including the second sentence of decision 4.
+Partially superseded by [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) in decisions 1, 2, and 4, and in the second consequence, on the `role dispatch` write. Each is replaced only as far as decisions 8 and 9 of ADR 0425 differ from it. Every other part stays in force, including the second sentence of decision 4.
 
 ## Superseded by
 
