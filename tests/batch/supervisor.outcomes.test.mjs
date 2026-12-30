@@ -422,6 +422,7 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
   const resumed = childDouble({ exitCode: 0, steps: 1 });
   const spawn = (options) =>
     refused.calls.length === 0 ? refused.spawn(options) : resumed.spawn(options);
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   try {
     const { exitCode, summary } = await runBatch({
       prepared,
@@ -430,6 +431,9 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
       deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
     });
     expect(exitCode).toBe(0);
+    expect(stderr.mock.calls.join("")).toContain(
+      "issue 1: reviewer refusal; fallback reviewer selected, continuation requested",
+    );
     expect(refused.calls).toHaveLength(1);
     expect(resumed.calls).toHaveLength(1);
     expect(resumed.calls[0].cwd).toBe(join(prepared.workTreeRoot, "issue-1"));
@@ -447,6 +451,7 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
     });
     expect(status.settings.fallbackReviewer).toMatchObject({ kind: "claude" });
   } finally {
+    stderr.mockRestore();
     await cleanupRepo();
   }
 });
@@ -717,6 +722,7 @@ test("a worker model refusal continues with the fallback worker model on the sam
   const resumed = childDouble({ exitCode: 0, steps: 2, pr: 42 });
   const spawn = (options) =>
     refused.calls.length === 0 ? refused.spawn(options) : resumed.spawn(options);
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   try {
     const { exitCode, summary } = await runBatch({
       prepared,
@@ -731,6 +737,9 @@ test("a worker model refusal continues with the fallback worker model on the sam
       },
     });
     expect(exitCode).toBe(0);
+    expect(stderr.mock.calls.join("")).toContain(
+      "issue 1: worker model refusal; fallback worker model p/m2 selected, continuation requested",
+    );
     expect(refused.calls).toHaveLength(1);
     expect(resumed.calls).toHaveLength(1);
     expect(refused.calls[0].args).toContain("--no-copy-local-files");
@@ -759,6 +768,7 @@ test("a worker model refusal continues with the fallback worker model on the sam
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.refusedWorkerModels).toEqual(["p/m1"]);
   } finally {
+    stderr.mockRestore();
     await cleanupRepo();
   }
 });
@@ -1632,6 +1642,7 @@ test("a no-route abort continues with the fallback and a queued item keeps the p
     }
     return second.spawn(options);
   };
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   try {
     const { exitCode, summary } = await runBatch({
       prepared,
@@ -1646,6 +1657,9 @@ test("a no-route abort continues with the fallback and a queued item keeps the p
       },
     });
     expect(exitCode).toBe(0);
+    expect(stderr.mock.calls.join("")).toContain(
+      "issue 1: worker no-route failure; fallback worker model p/m2 selected, continuation requested",
+    );
     expect(resumed.calls).toHaveLength(1);
     expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
     expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
@@ -1658,6 +1672,7 @@ test("a no-route abort continues with the fallback and a queued item keeps the p
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.refusedWorkerModels ?? []).toEqual([]);
   } finally {
+    stderr.mockRestore();
     await cleanupRepo();
   }
 });

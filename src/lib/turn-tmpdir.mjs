@@ -75,9 +75,7 @@ export async function withTurnTmpdir(
     created = await createTurnTmpdir();
     logDebug(`turn temporary directory created: ${created.dir}`);
   } catch (err) {
-    logWarn(
-      `turn temporary directory not created, the turn uses the inherited one: ${errorLine(err)}`,
-    );
+    logWarn(`turn temporary directory not created: ${errorLine(err)}`);
   }
   // Git writes one trace2 file per process into an existing directory. A target that the runtime
   // environment already sets is never overridden, because that target belongs to the caller.

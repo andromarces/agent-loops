@@ -2318,7 +2318,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const fallback = refusalFallbackFor(issue, loop, transcript);
       if (fallback !== null) {
         fallbackLaunched.set(issue, fallbackReservation(loop));
-        progress(`issue ${issue}: reviewer refusal; continuing with the fallback reviewer`);
+        progress(
+          `issue ${issue}: reviewer refusal; fallback reviewer selected, continuation requested`,
+        );
         await continueLoop(issue, loop, { fallbackReviewer: fallback, live: true });
         return;
       }
@@ -2328,7 +2330,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       );
       if (noRouteFallback !== null) {
         progress(
-          `issue ${issue}: worker no-route failure; continuing with the fallback worker model ${noRouteFallback}`,
+          `issue ${issue}: worker no-route failure; fallback worker model ${noRouteFallback} selected, continuation requested`,
         );
         await continueLoop(issue, loop, { live: true });
         return;
@@ -2381,7 +2383,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         }
         if (step === "fallback") {
           progress(
-            `issue ${issue}: worker model refusal; continuing with the fallback worker model ${workerFallback}`,
+            `issue ${issue}: worker model refusal; fallback worker model ${workerFallback} selected, continuation requested`,
           );
           await continueLoop(issue, loop, { live: true });
           return;
