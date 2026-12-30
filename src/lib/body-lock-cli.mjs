@@ -174,7 +174,7 @@ it. The command never runs after a timeout, and a lock won at or after the bound
 is freed unused.
 
 A command that calls body-lock again for the same body waits for the lock that
-its own outer call holds. SIGINT or SIGTERM ends the command's process tree,
+its own outer call holds. SIGINT or SIGTERM requests the end of child processes,
 then frees the lock. A release removes the lock only while the lock still holds
 this acquisition's owner record.
 
