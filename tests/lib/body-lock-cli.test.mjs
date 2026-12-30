@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { existsSync } from "node:fs";
 import { link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+import { PassThrough } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
@@ -9,7 +12,7 @@ import { bodyLockFile } from "../../src/lib/body-lock.mjs";
 import { bodyLockLogFile } from "../../src/lib/body-lock-log.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { appendSharedBody, parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
-import { runBodyDiff } from "../../src/lib/body-diff-cli.mjs";
+import { printInChild, runBodyDiff } from "../../src/lib/body-diff-cli.mjs";
 
 // Gates body-file writes and temporary removals, so tests can model a cancel or cleanup failure.
 const fsGate = vi.hoisted(() => ({ writeFile: null, rm: null, stat: null }));
@@ -39,6 +42,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BODY_LOCK_MODULE = new URL("../../src/lib/body-lock.mjs", import.meta.url).href;
 const ENV = ["AGENT_LOOP_BODY_LOCKS_ROOT", "AGENT_LOOP_BODY_LOCK_WAIT"];
+// A replace call that must print through this process on every host.
+const DIRECT_PRINT = { platform: "linux" };
 const dirs = [];
 let savedEnv;
 beforeEach(() => {
@@ -1551,7 +1556,7 @@ test("a failed temporary folder cleanup keeps the edit result", async () => {
   const replaceLogs = captureErrors();
   const replaceCode = await runBodyLock(
     ["--repo", "o/r", "--number", "7", "--replace", first, edited],
-    { gh: replaceCase.gh },
+    { gh: replaceCase.gh, ...DIRECT_PRINT },
   );
   expect(replaceCode).toBe(0);
   expect(replaceCase.body()).toBe("kept\nadded\n");
@@ -1577,6 +1582,7 @@ test("a failed replace diff print writes nothing and exits 1", async () => {
   const errors = captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(1);
   expect(calls).toHaveLength(1);
@@ -1664,6 +1670,7 @@ test("a replace form accepts two different files behind a directory link and dot
   captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, second], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(0);
   expect(editCalls()).toHaveLength(1);
@@ -1690,7 +1697,10 @@ test("a late stdout error after a cancel cannot interrupt the lock release", asy
   const before = process.stdout.listenerCount("error");
   const { gh, calls, editCalls } = fakeGh("kept\n");
   const errors = captureErrors();
-  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh });
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+    ...DIRECT_PRINT,
+  });
   await started;
   process.emit("SIGINT", "SIGINT");
   expect(await run).toBe(130);
@@ -2077,6 +2087,7 @@ test("the replace form writes an edit and prints the body-diff lines", async () 
   const logs = captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(0);
   expect(body()).toBe("kept\nadded\n");
@@ -2101,6 +2112,7 @@ test("a body changed since the read writes nothing and exits 1", async () => {
     const errors = captureErrors();
     const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
       gh,
+      ...DIRECT_PRINT,
     });
     expect(code, live).toBe(1);
     expect(editCalls()).toHaveLength(0);
@@ -2144,6 +2156,7 @@ test("a failed read-back restores nothing and exits 1", async () => {
     const errors = captureErrors();
     const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
       gh,
+      ...DIRECT_PRINT,
     });
     expect(code).toBe(1);
     expect(editCalls()).toHaveLength(1);
@@ -2166,6 +2179,7 @@ test("a read-back equal to the first body writes nothing more", async () => {
   const errors = captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(1);
   expect(editCalls()).toHaveLength(1);
@@ -2186,6 +2200,7 @@ test("a whitespace-only edit whose read-back equals the first body writes nothin
   captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(1);
   expect(editCalls()).toHaveLength(1);
@@ -2203,6 +2218,7 @@ test("a normalized read-back restores the first body and exits 1", async () => {
     const errors = captureErrors();
     const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
       gh,
+      ...DIRECT_PRINT,
     });
     expect(code).toBe(1);
     expect(editCalls()).toHaveLength(2);
@@ -2228,6 +2244,7 @@ test("a hard break added in the read-back restores nothing and exits 1", async (
   const errors = captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(1);
   expect(editCalls()).toHaveLength(1);
@@ -2250,6 +2267,7 @@ test("a mismatched read-back restores nothing and exits 1", async () => {
   const errors = captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(1);
   expect(editCalls()).toHaveLength(1);
@@ -2274,6 +2292,7 @@ test("a failed restore write is reported and claims no restore", async () => {
   const errors = captureErrors();
   const code = await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh,
+    ...DIRECT_PRINT,
   });
   expect(code).toBe(1);
   expect(editCalls()).toHaveLength(2);
@@ -2310,7 +2329,10 @@ test("a cancel during the diff print starts no edit and exits 130", async () => 
   };
   const { gh, calls, editCalls } = fakeGh("kept\n");
   const errors = captureErrors();
-  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh });
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+    ...DIRECT_PRINT,
+  });
   await started;
   process.emit("SIGINT", "SIGINT");
   release();
@@ -2343,7 +2365,10 @@ test("a cancel during the replace body-file preparation starts no edit", async (
   };
   const { gh, calls, editCalls } = fakeGh("kept\n");
   const logs = captureErrors();
-  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh });
+  const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+    gh,
+    ...DIRECT_PRINT,
+  });
   await started;
   process.emit("SIGINT", "SIGINT");
   release();
@@ -2365,6 +2390,7 @@ test("a cancel during the replace read-back exits 130 and starts no restore", as
   const logs = captureErrors();
   const run = runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
     gh: gated.gh,
+    ...DIRECT_PRINT,
   });
   await gated.start;
   process.emit("SIGINT", "SIGINT");
@@ -2398,7 +2424,10 @@ test("the replace diff output equals body-diff output for the same files", async
   const replaceCap = capture();
   const { gh } = fakeGh("Intro\ncafé old\n");
   expect(
-    await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh }),
+    await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+      gh,
+      ...DIRECT_PRINT,
+    }),
   ).toBe(0);
   replaceCap.stop();
   expect(Buffer.concat(replaceCap.chunks).equals(Buffer.concat(diffCap.chunks))).toBe(true);
@@ -2428,7 +2457,10 @@ test("the read form and the replace form round-trip byte-exact bodies", async ()
     expect((await readFile(first)).equals(Buffer.from(firstBody, "utf8"))).toBe(true);
     const { gh, body, written } = fakeGh(firstBody);
     expect(
-      await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], { gh }),
+      await runBodyLock(["--repo", "o/r", "--number", "7", "--replace", first, edited], {
+        gh,
+        ...DIRECT_PRINT,
+      }),
     ).toBe(0);
     expect(body()).toBe(editedBody);
     expect(written()[0].equals(Buffer.from(editedBody, "utf8"))).toBe(true);
@@ -2448,9 +2480,202 @@ test("the replace form with --kind pr uses the pr verbs", async () => {
   expect(
     await runBodyLock(
       ["--repo", "o/r", "--number", "7", "--replace", first, edited, "--kind", "pr"],
-      { gh },
+      { gh, ...DIRECT_PRINT },
     ),
   ).toBe(0);
   expect(calls.every((call) => call[0] === "pr")).toBe(true);
   expect(body()).toBe("kept\nadded\n");
+});
+
+// Two body files and the argument vector that replaces the first body with the edited one.
+async function replaceFiles(edited) {
+  const { cwd, root } = await setup();
+  const firstFile = join(cwd, "first.txt");
+  const editedFile = join(cwd, "edited.txt");
+  await writeFile(firstFile, "kept\n", "utf8");
+  await writeFile(editedFile, edited, "utf8");
+  const argv = ["--repo", "o/r", "--number", "7", "--replace", firstFile, editedFile];
+  return { cwd, root, firstFile, editedFile, argv };
+}
+
+// Far larger than the buffers of a pipe, so an unread print stays blocked.
+const BLOCKING_EDIT = `kept\n${Array.from(
+  { length: 4000 },
+  (_, i) => `café 日本語 ${i} ${"x".repeat(200)}\n`,
+).join("")}`;
+
+// Starts the real print child with its stdout on a pipe that the test controls.
+function pipedSpawn() {
+  const started = [];
+  const spawnChild = (command, args, options) => {
+    const child = spawn(command, args, { ...options, stdio: ["pipe", "pipe", "ignore"] });
+    started.push({ command, args, options, child });
+    return child;
+  };
+  return { spawnChild, started };
+}
+
+// A print child double. `end` runs after the double holds the whole print text.
+function fakeChild(end = () => {}) {
+  const child = Object.assign(new EventEmitter(), {
+    pid: 4242,
+    stdin: new PassThrough(),
+    kill: vi.fn(() => true),
+    unref: vi.fn(),
+  });
+  child.stdin.resume();
+  child.stdin.on("finish", () => end(child));
+  return child;
+}
+
+// Usefulness: acceptance #2828 — the Windows print child writes the exact body-diff bytes, and no
+// edit starts while the reader has not taken them. One real process.
+test("a Windows replace prints the body-diff bytes from a child before it writes", async () => {
+  const files = await replaceFiles(BLOCKING_EDIT);
+  const chunks = [];
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk, encoding, callback) => {
+    chunks.push(Buffer.from(chunk, "latin1"));
+    callback();
+    return true;
+  });
+  expect(await runBodyDiff([files.firstFile, files.editedFile])).toBe(1);
+  spy.mockRestore();
+  const { gh, editCalls } = fakeGh("kept\n");
+  const { spawnChild, started } = pipedSpawn();
+  captureErrors();
+  const run = runBodyLock(files.argv, { gh, platform: "win32", spawn: spawnChild });
+  await vi.waitFor(() => expect(started).toHaveLength(1));
+  const [{ command, args, options, child }] = started;
+  await once(child.stdout, "readable");
+  await new Promise((done) => setTimeout(done, 200));
+  expect(editCalls()).toHaveLength(0);
+  expect(child.exitCode).toBeNull();
+  const printed = await buffer(child.stdout);
+  expect(await run).toBe(0);
+  expect(printed.equals(Buffer.concat(chunks))).toBe(true);
+  expect(editCalls()).toHaveLength(1);
+  expect(command).toBe(process.execPath);
+  expect(args.join(" ")).not.toContain("café");
+  expect(options.stdio[1]).toBe("inherit");
+  expect(options.shell ?? options.detached ?? options.windowsHide).toBeUndefined();
+});
+
+// Usefulness: acceptance #2828 — a cancel during a print that nothing reads ends the child, starts
+// no edit, releases the lock, and exits 130. One real process.
+test("a cancel during a blocked Windows print ends the child and starts no edit", async () => {
+  const files = await replaceFiles(BLOCKING_EDIT);
+  const { gh, editCalls } = fakeGh("kept\n");
+  const { spawnChild, started } = pipedSpawn();
+  const errors = captureErrors();
+  const run = runBodyLock(files.argv, { gh, platform: "win32", spawn: spawnChild });
+  await vi.waitFor(() => expect(started).toHaveLength(1));
+  const [{ child }] = started;
+  await once(child.stdout, "readable");
+  process.emit("SIGINT", "SIGINT");
+  expect(await run).toBe(130);
+  expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+  expect(editCalls()).toHaveLength(0);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+  expect(errors.join(" ")).not.toMatch(/print failed/i);
+  child.stdout.destroy();
+});
+
+// Usefulness: acceptance #2828 — a reader that closed the pipe is a failed print: nothing is
+// written and the exit code is 1. One real process, which proves the error exit of the child.
+test("a Windows print to a closed reader writes nothing and exits 1", async () => {
+  const files = await replaceFiles(BLOCKING_EDIT);
+  const { gh, editCalls } = fakeGh("kept\n");
+  const { spawnChild } = pipedSpawn();
+  const errors = captureErrors();
+  const closedReader = (...call) => {
+    const child = spawnChild(...call);
+    child.stdout.destroy();
+    return child;
+  };
+  expect(await runBodyLock(files.argv, { gh, platform: "win32", spawn: closedReader })).toBe(1);
+  expect(editCalls()).toHaveLength(0);
+  expect(errors.join(" ")).toMatch(/diff print failed/i);
+});
+
+// Usefulness: acceptance #2828 — Ctrl+C reaches the child too, and the child can end before the
+// cancel listener runs. That end is the cancel, not a failed print.
+test("a Windows print child that Ctrl+C ended first exits 130 with no failed print", async () => {
+  for (const end of [
+    [3221225786, null],
+    [null, "SIGINT"],
+  ]) {
+    const files = await replaceFiles("kept\nadded\n");
+    const { gh, editCalls } = fakeGh("kept\n");
+    const errors = captureErrors();
+    const spawnChild = () => fakeChild((child) => child.emit("exit", ...end));
+    const code = await runBodyLock(files.argv, { gh, platform: "win32", spawn: spawnChild });
+    expect(code, String(end)).toBe(130);
+    expect(editCalls()).toHaveLength(0);
+    expect(errors.join(" ")).not.toMatch(/print failed/i);
+    expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2828 — a child that cannot start, and a child that ends early with a
+// broken stdin, are failed prints that write nothing and do not crash the command.
+test("a failed Windows print child writes nothing and exits 1", async () => {
+  const cases = {
+    "missing program": (ctx) => (_command, args, options) =>
+      spawn(join(ctx.cwd, "absent"), args, options),
+    "spawn throws": () => () => {
+      throw new Error("spawn EINVAL");
+    },
+    "early end": () => () =>
+      fakeChild((child) => {
+        child.stdin.emit("error", new Error("write EPIPE"));
+        child.emit("exit", 1, null);
+      }),
+  };
+  for (const [name, spawnFor] of Object.entries(cases)) {
+    const files = await replaceFiles("kept\nadded\n");
+    const { gh, editCalls } = fakeGh("kept\n");
+    const errors = captureErrors();
+    const spawnChild = spawnFor(files);
+    const code = await runBodyLock(files.argv, { gh, platform: "win32", spawn: spawnChild });
+    expect(code, name).toBe(1);
+    expect(editCalls()).toHaveLength(0);
+    expect(errors.join(" "), name).toMatch(/diff print failed/i);
+    expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+    vi.restoreAllMocks();
+  }
+});
+
+// Usefulness: acceptance #2828 — a child that does not end after the kill cannot hold the lock.
+test("a cancel stops waiting for a Windows print child that does not end", async () => {
+  const files = await replaceFiles("kept\nadded\n");
+  const { gh, editCalls } = fakeGh("kept\n");
+  const errors = captureErrors();
+  let printing;
+  const started = new Promise((done) => {
+    printing = done;
+  });
+  const child = fakeChild(() => printing());
+  const run = runBodyLock(files.argv, { gh, platform: "win32", spawn: () => child });
+  await started;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    process.emit("SIGINT", "SIGINT");
+    await vi.advanceTimersByTimeAsync(5000);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(await run).toBe(130);
+  expect(child.kill).toHaveBeenCalledTimes(1);
+  expect(child.unref).toHaveBeenCalledTimes(1);
+  expect(errors.join(" ")).toContain("4242");
+  expect(editCalls()).toHaveLength(0);
+  expect(existsSync(bodyLockFile("o/r", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2828 — a cancel before the print starts leaves no child behind.
+test("an aborted signal starts no Windows print child", async () => {
+  const spawnChild = vi.fn();
+  expect(await printInChild(["+x"], AbortSignal.abort(), { spawn: spawnChild })).toBe(false);
+  expect(spawnChild).not.toHaveBeenCalled();
 });

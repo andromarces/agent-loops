@@ -1,8 +1,9 @@
 // The `agent-loop body-diff` command (ADR 0260). It compares two files as latin1 bytes.
 // Line endings stay in the compared lines, and each changed line prints with a JSON-quoted sign.
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { diff } from "node:util";
-import { logError } from "./log.mjs";
+import { logError, logWarn } from "./log.mjs";
 
 const BODY_DIFF_USAGE_EXIT = 64;
 const BODY_DIFF_FAILURE_EXIT = 1;
@@ -10,6 +11,19 @@ const BODY_DIFF_FAILURE_EXIT = 1;
 // gigabytes and run out of memory, so the command prints the whole span, all removed lines
 // first and then all added lines, including equal lines.
 const BODY_DIFF_SPAN_LINE_LIMIT = 4096;
+// STATUS_CONTROL_C_EXIT, the exit code of a Windows process that a console Ctrl+C ended.
+const WINDOWS_CTRL_C_EXIT = 3221225786;
+const PRINT_CHILD_END_WAIT_MS = 5000;
+// Reads all of stdin, then writes those bytes to stdout. A write error exits 1.
+const PRINT_CHILD_SCRIPT = `
+const chunks = [];
+const fail = () => { process.exitCode = 1; };
+process.stdout.on("error", fail);
+process.stdin.on("data", (chunk) => chunks.push(chunk));
+process.stdin.on("end", () => {
+  process.stdout.write(Buffer.concat(chunks), (error) => error && fail());
+});
+`;
 
 // Lines as the body compare pairs them: the line ending stays, and a trailing newline leaves no
 // extra empty line.
@@ -72,14 +86,62 @@ async function print(lines, signal) {
 }
 
 /**
+ * Prints like `print`, through a child process that inherits stdout.
+ * A blocked pipe write on Windows stops the event loop of the writing process, so no cancel would run.
+ * The caller must not touch `process.stdout` while the child runs.
+ * An abort kills the child and waits at most 5 seconds for its end.
+ * `onInterrupt` runs when a console Ctrl+C ended the child.
+ * Resolves to true when the child wrote every byte, and to false on any other end.
+ */
+export async function printInChild(lines, signal, { spawn: spawnChild = spawn, onInterrupt } = {}) {
+  if (signal?.aborted) return false;
+  const bytes = Buffer.from(lines.map((line) => `${line}\n`).join(""), "latin1");
+  let child;
+  try {
+    child = spawnChild(process.execPath, ["-e", PRINT_CHILD_SCRIPT], {
+      stdio: ["pipe", "inherit", "ignore"],
+    });
+  } catch {
+    return false;
+  }
+  let onAbort = null;
+  let timer = null;
+  const end = await new Promise((resolve) => {
+    child.on("exit", (code, exitSignal) => resolve({ code, signal: exitSignal }));
+    // An error with no PID is a failed start, and no exit follows it.
+    child.on("error", () => {
+      if (child.pid === undefined) resolve({ code: null });
+    });
+    // A child that ends early breaks the pipe. The exit reports that failure.
+    child.stdin?.on("error", () => {});
+    onAbort = () => {
+      child.kill();
+      timer = setTimeout(() => {
+        logWarn(`diff print child ${child.pid} did not end after the kill; no longer waiting`);
+        child.stdin?.destroy();
+        child.unref();
+        resolve({ code: null });
+      }, PRINT_CHILD_END_WAIT_MS);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.stdin?.end(bytes);
+  });
+  signal?.removeEventListener("abort", onAbort);
+  clearTimeout(timer);
+  const interrupted = end.code === WINDOWS_CTRL_C_EXIT || end.signal === "SIGINT";
+  if (interrupted) onInterrupt?.();
+  return end.code === 0;
+}
+
+/**
  * Compares two latin1 texts and prints each changed line in file order.
  * Removed lines come before added lines within one change.
  * The output shows a carriage return as `\r`, and bytes match the file bytes.
  * A span over 4096 removed and added lines prints every removed line, then every added line.
  * Resolves to `{ code, printed }`, where `code` is 0 for equal texts and 1 for different texts.
- * `printed` is false when stdout rejected the write or a signal ended the wait.
+ * `write` prints the lines, and `printed` is false when that print failed or a signal ended the wait.
  */
-export async function compareBodyTexts(firstText, editedText, signal = null) {
+export async function compareBodyTexts(firstText, editedText, signal = null, write = print) {
   const x = lines(firstText);
   const y = lines(editedText);
   let i = 0;
@@ -94,7 +156,7 @@ export async function compareBodyTexts(firstText, editedText, signal = null) {
     removed.length + added.length > BODY_DIFF_SPAN_LINE_LIMIT
       ? [...removed.map((line) => [1, line]), ...added.map((line) => [-1, line])]
       : diff(removed, added).filter(([code]) => code !== 0);
-  const printed = await print(
+  const printed = await write(
     changes.map(([code, line]) => (code === 1 ? "-" : "+") + JSON.stringify(line)),
     signal,
   );
