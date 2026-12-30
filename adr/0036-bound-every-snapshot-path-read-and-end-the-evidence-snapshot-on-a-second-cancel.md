@@ -52,7 +52,7 @@ Times are in ms, as min / median / p95 / max.
 
 ## Windows console probe (2026-12-30)
 
-Parts of decisions 2, 4, and 5 were checked on Windows (issue #709). Source `1ced4447`, [probe run](https://github.com/andromarces/agent-loops/actions/runs/52725397038): `windows-latest`, image `win25-vs2026` 20261213.340.1, Windows Server 2025 10.0.26100.34034, Node v26.15.1, Git 2.56.1.windows.2.
+Parts of decisions 2, 4, and 5 were checked on Windows (issue #709). Source `1ced4447`, [probe run](https://github.com/andromarces/agent-loops/actions/runs/52725397038): `windows-latest`, image `windows-2025-vs2026` 20261213.340.1, Windows Server 2025 10.0.26100.34034, Node v26.15.1, Git 2.56.1.windows.2.
 
 - A script ran each CLI in a new console and sent Ctrl+C with `GenerateConsoleCtrlEvent`. No person pressed a key.
 - In each cancel case, the first Ctrl+C came during the child turn or the test command.
