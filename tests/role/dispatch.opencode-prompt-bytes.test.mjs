@@ -359,10 +359,10 @@ test.each([
   expect(worker.taskSentTo).toBe(delivered ? "sess-oc" : undefined);
 });
 
-// Usefulness: acceptance #2825: a resume of a missing session runs one model process with the full
-// rules and the init task, and later turns resume the new id with a delta. Not redundant: the adapter
-// test stops at the thrown error.
-test("a missing session reruns as a first turn and the next turn resumes the new one", async () => {
+// Usefulness: acceptance #2825. A resume that denies an action and finds no session runs one model
+// process with the full rules and the init task. Later turns resume the new id with a delta. Not
+// redundant: the adapter test stops at the thrown error.
+test("a missing session found by the rule read reruns as a first turn, then resumes", async () => {
   const { repo } = await startedRun();
   const stored = JSON.parse(await readFile(statePaths({ cwd: repo }).stateFile, "utf8"));
   stored.roles.worker.pendingFullRules = false;

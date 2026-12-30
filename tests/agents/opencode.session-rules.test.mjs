@@ -116,9 +116,9 @@ test.each([
   expect(calledArgs().slice(0, 2)).toEqual(["api", "run"]);
 });
 
-// Usefulness: verifies ADR 0430: a missing session asks for the first-turn rerun and starts no model
-// process. Not redundant: the other read cases either pass or refuse with no rerun.
-test("marks a missing session for the first-turn rerun and starts no model process", async () => {
+// Usefulness: verifies ADR 0430. A missing session on the rule read asks for the first-turn rerun and
+// starts no model process. Not redundant: the other read cases either pass or refuse with no rerun.
+test("marks a session missing on the rule read for the first-turn rerun", async () => {
   const stdout = JSON.stringify({ _tag: "SessionNotFoundError", sessionID: ID });
   vi.mocked(exec)
     .mockRejectedValueOnce(failure({ exitCode: 1, stdout }))

@@ -89,7 +89,7 @@ The adapter stores the valid id the result carries. When that id differs from th
 
 Resumed worker and reviewer turns without pending full rules send a delta ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)).
 A first turn, a replaced conversation, a missing session, and a detected compaction get the full rule set.
-OpenCode has [known limits](#opencode-resume-of-a-missing-session) for a missing session.
+OpenCode has [known limits](#opencode-resume-of-a-missing-session) for a missing session, and Muse Code has no fallback for it.
 A detected compaction of a worker or reviewer keeps the session, marks pending full rules, and clears the task mark.
 It starts no preamble-only turn, no task-only turn, and no rerun.
 

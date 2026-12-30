@@ -14,7 +14,7 @@ Partially supersedes [ADR 0256: Send a delta on resumed worker and reviewer turn
 
 ## Context
 
-OpenCode reports no failure for a resume of a missing session. It creates a session under the given id and exits with code 0. An ordinary resumed worker or reviewer turn sends a delta. The new session of such a turn got no role rules and no init task (issue #2825).
+OpenCode reports no failure for a resume of a missing session. It creates a session under the given id and exits with code 0. An ordinary resumed worker or reviewer turn sends a delta. The new session of such a turn lacked the full first-turn rule set. In the worker case of issue #2825, that session also got no init task.
 
 A resumed turn that denies an action already reads the stored rules of the session (ADR 0425 decision 1). That read reports a missing session before the model process starts.
 
@@ -23,7 +23,7 @@ A resumed turn that denies an action already reads the stored rules of the sessi
 1. **A missing session on that read asks for the first-turn rerun.** The adapter throws an error with `sessionMissing` and `promptNotSent` set. It starts no model process. A missing session still needs the reply of ADR 0425 decision 3.
 2. **Rerun a child turn as a first turn.** The runtime uses the rerun of [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) decision 4. The limit of one rerun and the single step charge stay. The session byte sum holds no byte of the unsent prompt.
 3. **Restart the headless orchestrator conversation once.** An orchestrator turn that fails with both marks gets one new conversation with its instructions. A missing session without `promptNotSent` still ends the run.
-4. **Accept a known limit where the read cannot help.** The session that OpenCode creates then gets only the prompt that the turn rendered for a resume. On an ordinary resumed worker or reviewer turn, that prompt is the delta. Both cases replace ADR 0256 decision 1 for OpenCode.
+4. **Accept a known limit where the read cannot help.** The session that OpenCode creates then gets only the prompt that the turn rendered for a resume. On an ordinary resumed worker or reviewer turn, that prompt is the delta. Both cases replace the missing-session case of ADR 0256 decision 1 for OpenCode.
    - A turn that denies no action reads nothing. A default worker turn, with neither `--worker-no-shell` nor `--worker-no-browser`, is such a turn. A read on each such turn adds a process and a new failure path.
    - The same limit applies to a session that is deleted after the read and before the model process starts.
 
@@ -31,7 +31,7 @@ A resumed turn that denies an action already reads the stored rules of the sessi
 
 - The rerun gets the full turn timeout, as the rerun of another adapter does.
 - The `invocation` event and the log line of the failed resume keep `promptBytes`, the size of the rendered prompt ([ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) decision 1). No model got that prompt on this path.
-- A default OpenCode worker turn can still report `ok` for a session that has no role rules.
+- A default OpenCode worker turn can still report `ok` for a new session that lacks the full first-turn rule set.
 - A cancel, a timeout, or a signal that ends the read starts no rerun.
 
 ### Live observation
@@ -44,7 +44,7 @@ The tested commit is 9897f42cd6d3aa795c673437a29376ef6a7232cf, on macOS 27.4 (ar
 ## Alternatives
 
 1. **Read the session before every resumed turn.** Rejected: decision 4 states the cost.
-2. **Send the full rule set on every resumed OpenCode turn.** Rejected: it gives up the delta of ADR 0256 on every resumed turn.
+2. **Send the full rule set on every resumed OpenCode turn.** Rejected: it gives up the delta of ADR 0256 on each resumed turn that sends one.
 3. **Refuse the turn for a missing session.** Rejected: the Claude and Codex adapters recover from a missing session, and this case can recover too.
 4. **Leave the headless orchestrator without a restart.** Rejected: the error of decision 1 would then end a run that can pass without it.
 
