@@ -674,7 +674,7 @@ test.each(
   const events = [];
   let armed = false;
   const adapter = {
-    // As on the OpenCode adapter, the runtime then counts the prompt before the call.
+    // As on a first OpenCode turn, the runtime then counts the prompt before the call.
     privateTmpdir: unsent === true,
     async run(state, prompt) {
       prompts.push(prompt);

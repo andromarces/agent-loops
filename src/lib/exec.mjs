@@ -491,7 +491,7 @@ export async function exec(command, args = [], options = {}) {
     }
   }
 
-  // The rounding removes a float error, as in `1.001 * 1000`, and keeps a part of a millisecond.
+  // The timeout rounds to a microsecond, which removes a float error as in `1.001 * 1000`.
   const timeoutMs =
     typeof timeout === "number" && timeout > 0 ? Math.round(timeout * 1_000_000) / 1000 : 0;
 

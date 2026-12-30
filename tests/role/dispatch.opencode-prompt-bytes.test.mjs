@@ -153,7 +153,8 @@ async function resume(repo, model, { onRead, signal, read = noRules } = {}) {
 }
 
 // Usefulness: verifies #2818: a dispatcher that dies during the rule read leaves the stored sum. The
-// sum is raised before the last startup file compare (ADR 0425), and no read child stays named.
+// sum is raised before the last startup file compare of a guarded turn (ADR 0425), and no read
+// child stays named.
 test("the stored state holds the prompt bytes from the count write and not during the rule read", async () => {
   const { repo, sum } = await startedRun();
   const stored = async () => (await readRepoState(repo)).roles.worker.sessionPromptBytes;
@@ -208,9 +209,9 @@ test("a refused rule read counts no prompt bytes and no task delivery", async ()
   expect(worker.taskSentTo).toBeUndefined();
 });
 
-// Usefulness: verifies ADR 0317: a startup file that changes during the count write reaches no model
-// process. The count and the task delivery mark are withdrawn.
-test("a startup file that changes during the count write is refused, and no model process starts", async () => {
+// Usefulness: verifies ADR 0317 with a startup-file guard: a file that changes during the count
+// write reaches no model process. The count and the task delivery mark are withdrawn.
+test("a guarded turn refuses a startup file that changes during the count write", async () => {
   const { repo, sum } = await startedRun();
   const stored = [];
   let modelRan = false;

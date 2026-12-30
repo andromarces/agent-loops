@@ -291,11 +291,11 @@ function storedRulesExpose(rules, action) {
 }
 
 /**
- * Throws when the stored rules of a session allow or ask for an action in `denied`. OpenCode appends
- * those rules after the agent rules, and the last match wins. Starts one process,
- * `opencode api get /api/session/<id>`, which changes no rule and takes the `launch` options of the
- * model process. A missing session has no rule. A failed read or an unknown reply also throws,
- * without any output of the read (ADR 0425).
+ * Throws when a stored rule of a session allows or asks for an action in `denied`, and no later rule
+ * denies every resource of it. OpenCode appends those rules after the agent rules. Starts one
+ * process, `opencode api get /api/session/<id>`, which changes no rule and takes the `launch`
+ * options of the model process. A missing session has no rule. Another failed read or an unknown
+ * reply also throws, without any output of the read (ADR 0425).
  */
 async function refuseStoredAllow(sessionId, denied, launch) {
   const refused = (reason) => new Error(`opencode did not resume session ${sessionId}: ${reason}`);
@@ -495,7 +495,7 @@ export async function runOpenCode(state, prompt, options = {}) {
   }
 
   const requestedSessionId = state.sessionId;
-  // The rule read, the model process, and the export share the turn deadline from here.
+  // The turn deadline starts here, for a rule read, the model process, and the export.
   const startedAt = Date.now();
   let modelTimeout = timeout;
   if (readsStoredRules(state, options)) {
@@ -504,9 +504,9 @@ export async function runOpenCode(state, prompt, options = {}) {
       await refuseStoredAllow(state.sessionId, denied, launch);
       throwIfCanceled(signal, "opencode");
       if (timeout > 0) secondsLeft(state.sessionId, timeout, startedAt);
-      // This stores the count. Each later end before the model process withdraws it.
+      // This counts the prompt. Each later error in this block withdraws the count.
       await options.onPromptStart?.();
-      // The compare comes last, so a changed startup file never reaches the model process (ADR 0317).
+      // With a startup-file guard, this compare sees a change made during `onPromptStart` (ADR 0317).
       const check = await options.checkStartupFiles?.(role);
       if (check?.refused) throw new StartupFileGuardError(check.error);
       throwIfCanceled(signal, "opencode");

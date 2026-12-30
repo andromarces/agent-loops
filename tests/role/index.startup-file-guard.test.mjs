@@ -113,8 +113,8 @@ test("role dispatch refuses later turns after a --worker-no-shell worker writes 
   expect((await readRepoState(repo)).startupFileGuard).toEqual(savedBaseline);
 });
 
-// Usefulness: verifies #2818: an adapter that starts a second process of a turn gets the startup
-// file compare under the name of the turn role.
+// Usefulness: verifies #2818: with a startup-file guard, an adapter that starts a second process of
+// a turn gets the compare under the name of the turn role.
 test("the adapter startup file compare names the role that asks", async () => {
   const { repo } = await setupIsolatedRepo();
   const checks = [];

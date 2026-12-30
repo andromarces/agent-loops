@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: [ADR 0425: Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md). The replaced part is the statement in the first consequence that a stored permission rule of the session can still allow a denied action. Every other part stays in force.
+Superseded by: [ADR 0425: Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md). The replaced part is the statement in the first consequence about a stored permission rule of the session. It is replaced for each rule that the resume read finds. Every other part stays in force.
 
 Partially supersedes [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md). The replaced part is the `READONLY_CONFIG` value of decision 1. Every part that stayed in force before stays in force.
 

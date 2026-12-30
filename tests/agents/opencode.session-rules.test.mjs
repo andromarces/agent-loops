@@ -55,8 +55,8 @@ const BROWSER = ["webfetch", "websearch", "browser"];
 const NO_BROWSER = [...BROWSER, ...SESSIONS, ...AUTOMATIONS, "opencode_api", "subagent"];
 const NO_SHELL_NO_BROWSER = ["shell", ...BROWSER, ...NO_SHELL.slice(1)];
 
-// Usefulness: verifies every runtime entry that denies actions refuses a resume, and names each
-// denied action that a stored rule allows. The config name `bash` reads as `shell` (issue #2818).
+// Usefulness: verifies every runtime entry that denies actions refuses a resume on a stored
+// allow, and names each such action. The config name `bash` reads as `shell` (issue #2818).
 test.each([
   [{ readOnly: true }, ["edit", "opencode_api", "subagent"]],
   [{ noShell: true }, NO_SHELL],
@@ -99,7 +99,7 @@ test.each([
   expect(calledArgs()).toEqual(["api"]);
 });
 
-// Usefulness: verifies a session without a rule that allows a denied action resumes as before. A
+// Usefulness: verifies a session without a rule that allows a denied action passes the read. A
 // missing session has no rule. Not redundant: the cases above cover refusals only.
 test.each([
   ["no stored rule", () => Promise.resolve(reply(undefined))],
@@ -222,7 +222,7 @@ test("leaves a model process failure without the unsent mark", async () => {
 });
 
 // Usefulness: verifies the read gets the launch options of the model process, such as environment,
-// bounds, cleanup, and PID callback. Only the prompt and the stream reader differ.
+// bounds, cleanup, and PID callback.
 test("starts the read with the launch options of the model process", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.mocked(exec).mockResolvedValueOnce(reply(undefined)).mockResolvedValueOnce(turn);
@@ -267,9 +267,9 @@ test("starts the read with the launch options of the model process", async () =>
   expect(config.plugins).toEqual([expect.stringContaining(tmp)]);
 });
 
-// Usefulness: verifies ADR 0317 for both processes: the model process gets its own startup file
-// compare after the read and after the count write.
-test("counts the prompt and then compares the startup files before the model process", async () => {
+// Usefulness: verifies ADR 0317 with a startup-file check: the model process gets its own compare
+// after the read and after the count write.
+test("counts the prompt and then runs a given startup file check before the model process", async () => {
   const order = [];
   vi.mocked(exec)
     .mockImplementationOnce(() => {
@@ -335,7 +335,8 @@ test.each([
   },
 );
 
-// Usefulness: verifies the read, the model process, and the export share one turn deadline.
+// Usefulness: verifies the read, the model process, and the export share the deadline of a timed
+// turn.
 test("gives the model process and the export the time that the read left", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const after = (seconds, value) => () => {

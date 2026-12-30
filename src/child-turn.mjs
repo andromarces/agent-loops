@@ -124,11 +124,11 @@ const TASK_ONLY_REVIEW =
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
  * The prompt bytes join `state.sessionPromptBytes` before the adapter and its `opts.onTurnTmpdir`
- * write, or at `onPromptStart` for an adapter that reads first. `onSend(true)` reports the count,
- * and `onAdapterCall(true)` runs directly before the adapter, or at `onPromptStart`. A failed write,
- * `promptNotSent`, or an error that shows a never-started process runs `onSend(false)`, and the last
- * two run `onAdapterCall(false)`. A call that sent its prompt into a replaced conversation stores only its
- * own bytes.
+ * write, or at `onPromptStart` on a turn that reads first. `onSend(true)` reports the count, and
+ * `onAdapterCall(true)` runs directly before the adapter, or at `onPromptStart`. A failed write,
+ * `promptNotSent`, or an error that shows a never-started process withdraws a count through
+ * `onSend(false)`, and the last two run `onAdapterCall(false)`. A call that sent its prompt into a
+ * replaced conversation stores only its own bytes.
  */
 export async function invoke({
   agents,
@@ -212,7 +212,8 @@ export async function invoke({
     if (check.refused) {
       throw new StartupFileGuardError(check.error);
     }
-    // An adapter calls this before each further process of the turn, and names that process.
+    // A guarded turn gives the adapter this compare for a later process. The default name is the
+    // session export.
     agentOpts.checkStartupFiles = (processName = "opencode-export") =>
       checkStartupFilesAgainstBaseline({
         baseline: startupGuard.baseline,
@@ -259,7 +260,7 @@ export async function invoke({
     }
   };
   // The Codex adapter calls this inside its own run, so a failed record write withdraws the count.
-  // An adapter that reads first counts at `onPromptStart`, so no stored state holds the prompt
+  // A turn that reads first counts at `onPromptStart`, so no stored state holds the prompt
   // during its read.
   agentOpts.onTurnTmpdir = async (record, readsFirst) => {
     turnRecord = record;

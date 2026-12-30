@@ -51,11 +51,11 @@ export { normalizeAgent };
  * `options.onTurnChild` to `exec` as `onSpawn`. The Codex adapter has no flag, because it creates
  * its own directory (ADR 0047).
  *
- * An adapter sets `promptNotSent` on an error before the process that takes the prompt, so the
- * runtime counts no delivery. The runtime also counts none for an `ExecError` that shows a
- * never-started process, so no later process of a turn lets one escape. An adapter whose
- * `readsBeforePrompt(state, options)` is true starts a read first, and awaits
- * `options.onPromptStart()` after that read and before the process that takes the prompt.
+ * An adapter that reads first sets `promptNotSent` on an error of its read or of a later check
+ * before the prompt process. The runtime then counts no prompt and no delivery. It also counts
+ * none for an `ExecError` that shows a never-started process, so a later process of a turn must let
+ * none escape. An adapter whose `readsBeforePrompt(state, options)` is true starts a read first,
+ * and awaits `options.onPromptStart()` after a passing read and before the prompt process.
  */
 export const defaultAgents = {
   claude: { run: runClaude, privateTmpdir: true },
@@ -88,7 +88,7 @@ export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
  */
 export const isolateAgents = new Set(["claude"]);
 
-/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onStart` runs right before the adapter, after every check of this function, except for an adapter that reads first. `options.onTurnTmpdir` gets that `readsBeforePrompt` answer as its second argument. `onReturn` runs when the adapter has returned, before the cancel check. */
+/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onStart` runs right before the adapter, after every check of this function, except on a turn that reads first. `options.onTurnTmpdir` gets that `readsBeforePrompt` answer as its second argument. `onReturn` runs when the adapter has returned, before the cancel check. */
 export async function runAgent(
   state,
   prompt,
