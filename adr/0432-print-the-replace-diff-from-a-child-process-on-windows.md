@@ -16,12 +16,13 @@ Node.js documents a pipe write to `process.stdout` as synchronous on Windows and
 
 ## Decision
 
-1. On Windows, the replace form prints the diff from a short-lived Node child process. The command starts it with `process.execPath` and an argument array, with no shell. The child inherits stdout and gets the diff on stdin.
+1. On Windows, the replace form prints the diff from a Node child process. The command starts it with `process.execPath` and an argument array, with no shell. The child inherits stdout and gets the diff on stdin.
 2. The child reads all of stdin and then writes those bytes to stdout. A write error exits 1.
-3. The edit starts only after the child exits 0. Any other end, and a child that cannot start, is a failed print. A failed print writes nothing and exits 1.
-4. A cancel kills the child through its own handle. The command waits at most 5 seconds for the end, then logs a warning and stops waiting.
-5. A console Ctrl+C reaches the child too. A child exit code of 3221225786 (`STATUS_CONTROL_C_EXIT`), or a `SIGINT` end, counts as a cancel.
-6. Other platforms and the `body-diff` command keep the direct print.
+3. The command starts the edit only after the child exits 0, and starts none after it observed a cancel. Without a cancel, every other end is a failed print, and so is a child that cannot start. A failed print writes nothing and exits 1.
+4. A cancel requests the end of a running child through its own handle. The command waits at most 5 seconds for the exit. With no exit observed in that time, it logs a warning and releases the lock. The child can then still run.
+5. A console Ctrl+C reaches the child too, so the child can end first. A child exit code of 3221225786 (`STATUS_CONTROL_C_EXIT`), or a `SIGINT` end, counts as a cancel. With no earlier signal, the command then exits 130.
+6. The command removes `NODE_OPTIONS` and a non-empty `OPENSSL_CONF`, in any spelling, from the child environment. Each one can run code in the child that writes to stdout. The environment of the command does not change.
+7. Other platforms and the `body-diff` command keep the direct print.
 
 ## Windows live check
 

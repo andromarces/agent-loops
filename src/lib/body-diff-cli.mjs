@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { diff } from "node:util";
 import { logError, logWarn } from "./log.mjs";
+import { envSpellings } from "./program-lookup.mjs";
 
 const BODY_DIFF_USAGE_EXIT = 64;
 const BODY_DIFF_FAILURE_EXIT = 1;
@@ -85,13 +86,23 @@ async function print(lines, signal) {
   }
 }
 
+// Drops the settings that can run code in a starting Node child and add bytes to the diff.
+function printChildEnv() {
+  const env = { ...process.env };
+  for (const name of envSpellings(env, "NODE_OPTIONS")) delete env[name];
+  // An empty value names no configuration file.
+  for (const name of envSpellings(env, "OPENSSL_CONF")) if (env[name]) delete env[name];
+  return env;
+}
+
 /**
- * Prints like `print`, through a child process that inherits stdout.
+ * Prints the bytes of `print` through a child process that inherits stdout.
  * A blocked pipe write on Windows stops the event loop of the writing process, so no cancel would run.
  * The caller must not touch `process.stdout` while the child runs.
- * An abort kills the child and waits at most 5 seconds for its end.
- * `onInterrupt` runs when a console Ctrl+C ended the child.
- * Resolves to true when the child wrote every byte, and to false on any other end.
+ * An abort during the run requests the end of the child and resolves within 5 seconds, also with no
+ * observed exit.
+ * `onInterrupt` runs for a child exit code of 3221225786 or a SIGINT end.
+ * Resolves to true for an observed child exit 0, and to false otherwise.
  */
 export async function printInChild(lines, signal, { spawn: spawnChild = spawn, onInterrupt } = {}) {
   if (signal?.aborted) return false;
@@ -99,6 +110,7 @@ export async function printInChild(lines, signal, { spawn: spawnChild = spawn, o
   let child;
   try {
     child = spawnChild(process.execPath, ["-e", PRINT_CHILD_SCRIPT], {
+      env: printChildEnv(),
       stdio: ["pipe", "inherit", "ignore"],
     });
   } catch {
@@ -112,12 +124,12 @@ export async function printInChild(lines, signal, { spawn: spawnChild = spawn, o
     child.on("error", () => {
       if (child.pid === undefined) resolve({ code: null });
     });
-    // A child that ends early breaks the pipe. The exit reports that failure.
+    // A child that ends early breaks the pipe. The exit event reports that end.
     child.stdin?.on("error", () => {});
     onAbort = () => {
       child.kill();
       timer = setTimeout(() => {
-        logWarn(`diff print child ${child.pid} did not end after the kill; no longer waiting`);
+        logWarn(`diff print child ${child.pid}: no exit seen 5 seconds after the kill request`);
         child.stdin?.destroy();
         child.unref();
         resolve({ code: null });

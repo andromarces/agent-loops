@@ -942,6 +942,7 @@ async function runCommand({ command, args }, { env, ownGroup }) {
  * Runs `agent-loop body-lock` and returns its exit code (see `BODY_LOCK_HELP`). Side effects:
  * creates and removes a body lock file, routes every log line to stderr, and listens for SIGINT and
  * SIGTERM until it returns. A signal ends the command's process tree before the lock is freed.
+ * The lock can be freed while a Windows replace print child still runs.
  * `gh`, `platform`, and `spawn` are injectable for a test.
  */
 export async function runBodyLock(argv, { gh = runGh, platform = process.platform, spawn } = {}) {
@@ -1024,7 +1025,7 @@ export async function runBodyLock(argv, { gh = runGh, platform = process.platfor
         edited: options.replaceEdited,
         gh,
         signal: controller.signal,
-        // Windows writes the diff from a child, so a cancel still runs (#2828).
+        // Windows writes the diff from a child, so the cancel listener can run (#2828).
         print:
           platform === "win32"
             ? (lines, signal) =>

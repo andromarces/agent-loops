@@ -51,6 +51,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   fsGate.writeFile = null;
   fsGate.rm = null;
   fsGate.stat = null;
@@ -2528,8 +2529,9 @@ function fakeChild(end = () => {}) {
   return child;
 }
 
-// Usefulness: acceptance #2828 — the Windows print child writes the exact body-diff bytes, and no
-// edit starts while the reader has not taken them. One real process.
+// Usefulness: acceptance #2828 — the Windows print child writes the exact body-diff bytes, also with
+// a NODE_OPTIONS startup module that prints. No edit starts while the reader has not taken them. One
+// real process.
 test("a Windows replace prints the body-diff bytes from a child before it writes", async () => {
   const files = await replaceFiles(BLOCKING_EDIT);
   const chunks = [];
@@ -2543,6 +2545,10 @@ test("a Windows replace prints the body-diff bytes from a child before it writes
   const { gh, editCalls } = fakeGh("kept\n");
   const { spawnChild, started } = pipedSpawn();
   captureErrors();
+  const startup = join(files.cwd, "startup.cjs");
+  await writeFile(startup, 'process.stdout.write("startup\\n");\n', "utf8");
+  const nodeOptions = `--require "${startup.replaceAll("\\", "/")}"`;
+  vi.stubEnv("NODE_OPTIONS", nodeOptions);
   const run = runBodyLock(files.argv, { gh, platform: "win32", spawn: spawnChild });
   await vi.waitFor(() => expect(started).toHaveLength(1));
   const [{ command, args, options, child }] = started;
@@ -2558,6 +2564,31 @@ test("a Windows replace prints the body-diff bytes from a child before it writes
   expect(args.join(" ")).not.toContain("café");
   expect(options.stdio[1]).toBe("inherit");
   expect(options.shell ?? options.detached ?? options.windowsHide).toBeUndefined();
+  expect(process.env.NODE_OPTIONS).toBe(nodeOptions);
+});
+
+// Usefulness: acceptance #2828 — the print child gets no NODE_OPTIONS and no non-empty OPENSSL_CONF,
+// in any spelling. The command keeps its own environment.
+test("the Windows print child gets no NODE_OPTIONS and no OpenSSL configuration file", async () => {
+  const envs = [];
+  const spawnChild = (_command, _args, options) => {
+    envs.push(options.env ?? process.env);
+    return fakeChild((child) => child.emit("exit", 0, null));
+  };
+  const values = (env, name) =>
+    Object.keys(env)
+      .filter((key) => key.toUpperCase() === name)
+      .map((key) => env[key]);
+  vi.stubEnv("Node_Options", "--require ./absent.cjs");
+  vi.stubEnv("Openssl_Conf", "absent.cnf");
+  expect(await printInChild(["+x"], null, { spawn: spawnChild })).toBe(true);
+  expect(values(envs[0], "NODE_OPTIONS")).toEqual([]);
+  expect(values(envs[0], "OPENSSL_CONF")).toEqual([]);
+  expect(process.env.Node_Options).toBe("--require ./absent.cjs");
+  expect(process.env.Openssl_Conf).toBe("absent.cnf");
+  vi.stubEnv("Openssl_Conf", "");
+  expect(await printInChild(["+x"], null, { spawn: spawnChild })).toBe(true);
+  expect(values(envs[1], "OPENSSL_CONF")).toEqual([""]);
 });
 
 // Usefulness: acceptance #2828 — a cancel during a print that nothing reads ends the child, starts
@@ -2599,7 +2630,7 @@ test("a Windows print to a closed reader writes nothing and exits 1", async () =
 
 // Usefulness: acceptance #2828 — Ctrl+C reaches the child too, and the child can end before the
 // cancel listener runs. That end is the cancel, not a failed print.
-test("a Windows print child that Ctrl+C ended first exits 130 with no failed print", async () => {
+test("a Windows print child that Ctrl+C ended first gives exit 130 and no failed print", async () => {
   for (const end of [
     [3221225786, null],
     [null, "SIGINT"],
@@ -2617,8 +2648,8 @@ test("a Windows print child that Ctrl+C ended first exits 130 with no failed pri
   }
 });
 
-// Usefulness: acceptance #2828 — a child that cannot start, and a child that ends early with a
-// broken stdin, are failed prints that write nothing and do not crash the command.
+// Usefulness: acceptance #2828 — a child that cannot start, and a child that exits 1 with a broken
+// stdin, are failed prints that write nothing and do not crash the command.
 test("a failed Windows print child writes nothing and exits 1", async () => {
   const cases = {
     "missing program": (ctx) => (_command, args, options) =>
@@ -2646,8 +2677,9 @@ test("a failed Windows print child writes nothing and exits 1", async () => {
   }
 });
 
-// Usefulness: acceptance #2828 — a child that does not end after the kill cannot hold the lock.
-test("a cancel stops waiting for a Windows print child that does not end", async () => {
+// Usefulness: acceptance #2828 — with no observed exit within 5 seconds of the kill request, the
+// command still releases the lock.
+test("a cancel stops waiting for a Windows print child with no observed exit", async () => {
   const files = await replaceFiles("kept\nadded\n");
   const { gh, editCalls } = fakeGh("kept\n");
   const errors = captureErrors();
