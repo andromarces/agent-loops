@@ -14,7 +14,12 @@ Superseded by [ADR 0095: Report inherited temporary directory names as diagnosti
 
 - Decision 3's sentence that the parent may report a `registered/` name under `open`. The field is a diagnostic that creates no `open` item by itself. The hint stays.
 
-Decisions 1, 2, the hint of decision 3, and decision 4 remain in force: the registry, the entry report, the hint, and the failure rule.
+Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
+
+- Decision 2's sentence on the exact names, for a failed setup: the runtime drops the name, also when the directory stays.
+- Decision 4's last sentence, for a failed setup: the process no longer leaves out that name, so a report can list the directory.
+
+Decisions 1, 2, the hint of decision 3, and decision 4 remain in force, except as this Status limits them. They cover the registry, the entry report, the hint, and the failure rule.
 
 ## Date
 
@@ -58,6 +63,7 @@ Andro Marces
 - [PR #1245](https://github.com/andromarces/agent-loops/pull/1245)
 - [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md)
 - Superseded by: [ADR 0076](0076-leave-out-an-inherited-tmpdir-entry-that-the-settle-re-read-no-longer-holds.md)
+- Superseded by: [ADR 0428](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md)
 - Related: [ADR 0047](0047-give-each-codex-turn-a-private-temporary-directory.md), [ADR 0049](0049-pin-the-machine-wide-roots-for-every-child-turn.md), [Issue #1024](https://github.com/andromarces/agent-loops/issues/1024), [Issue #1178](https://github.com/andromarces/agent-loops/issues/1178)
 - Implementation:
   - Source: `src/lib/turn-tmpdir-registry.mjs`, `withTurnTmpdir` in `src/lib/turn-tmpdir.mjs`, `appearedInInheritedTmpdir` in `src/lib/evidence/tmpdir-entries.mjs`

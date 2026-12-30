@@ -6,9 +6,10 @@ partially-superseded
 
 Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
 
-- Decision 3, the removal time of the folder of a failed setup: any such removal runs before the before-snapshot.
+- Decisions 3 and 4, the removal time of the folder of a failed setup: any such removal runs before the before-snapshot.
+- Decision 5, the delete call and the parent prune of a failed setup: the delete uses `fs.rmSync`, and the `rev` and `.agent-loop` parents stay.
 
-Decision 3 remains in force for the folder of a successful setup. Decisions 1, 2, and 4 to 8 remain in force.
+Decisions 3 to 5 remain in force for the folder of a successful setup. The rest of decision 5 also remains in force for a failed setup. Decisions 1, 2, and 6 to 8 remain in force.
 
 ## Date
 
