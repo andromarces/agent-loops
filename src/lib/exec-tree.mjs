@@ -112,10 +112,11 @@ const PID_WARNING_LIMIT = 240;
  * Logs a warning that names every pid in `pids`, split across lines so no list is truncated.
  * @param {string} text
  * @param {number[]} pids
+ * @param {string} [label] starts each line, to name the command or turn of the pids
  */
-export function warnPids(text, pids) {
+export function warnPids(text, pids, label) {
   if (pids.length === 0) return;
-  const prefix = `process tree end: ${text}: `;
+  const prefix = `${label ? `${label}: ` : ""}process tree end: ${text}: `;
   let line = prefix;
   for (const pid of pids) {
     const part = `${line === prefix ? "" : ", "}${pid}`;

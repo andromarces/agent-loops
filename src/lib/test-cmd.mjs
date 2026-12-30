@@ -204,7 +204,7 @@ async function holdSlotFor(command, signal) {
  * `changedCount` are `null`, which means not captured.
  *
  * @param {{ command: string, timeoutSeconds?: number, cwd: string, signal?: AbortSignal,
- *   forceSignal?: AbortSignal, onStart?: () => void }} options
+ *   forceSignal?: AbortSignal, onStart?: () => void, commandLabel?: string }} options
  * @returns {Promise<object>} the advisory result: `status` is `pass`, `fail`, `timed-out`, `slot-timeout`, `error`, or `canceled` (thrown)
  */
 export async function runTestCmd({
@@ -223,6 +223,8 @@ export async function runTestCmd({
   // Runs once, after the command process starts and the bound and the cancel are armed. It does not
   // run for a command that never started, also when the run throws. Its exception is only logged.
   onStart,
+  // Starts each settle and Windows end warning of this command. None holds the command line.
+  commandLabel = "test command",
 }) {
   const { slot, testRun: notStarted } = await holdSlotFor(command, signal);
   if (notStarted) {
@@ -240,6 +242,7 @@ export async function runTestCmd({
       killGraceMs,
       platform,
       onStart,
+      commandLabel,
     });
   } finally {
     // A failed release never replaces the result or the cancel of the command. The slot then stays
@@ -261,6 +264,7 @@ async function runInSlot({
   killGraceMs,
   platform,
   onStart,
+  commandLabel,
 }) {
   const before = await snapshot(cwd, { signal, env });
   const startedAt = Date.now();
@@ -282,7 +286,7 @@ async function runInSlot({
         killBound: { timeoutMs: timeoutSeconds * 1000, signal },
         killGraceMs,
         // On Windows, that SIGKILL follows the turn end step (ADR 0367).
-        windowsEndLabel: "test command",
+        windowsEndLabel: commandLabel,
         platform,
       }),
     );
