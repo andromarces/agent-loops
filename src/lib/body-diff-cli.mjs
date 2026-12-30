@@ -152,7 +152,7 @@ export async function printInChild(lines, signal, { spawn: spawnChild = spawn, o
  * The output shows a carriage return as `\r`, and bytes match the file bytes.
  * A span over 4096 removed and added lines prints every removed line, then every added line.
  * Resolves to `{ code, printed }`, where `code` is 0 for equal texts and 1 for different texts.
- * `write` prints the lines. For different texts, `printed` is the result of `write`.
+ * `write` prints the lines, and for different texts its result is `printed`.
  */
 export async function compareBodyTexts(firstText, editedText, signal = null, write = print) {
   const x = lines(firstText);
