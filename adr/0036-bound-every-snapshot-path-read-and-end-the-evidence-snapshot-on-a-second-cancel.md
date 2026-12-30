@@ -54,17 +54,17 @@ Times are in ms, as min / median / p95 / max.
 
 Parts of decisions 2, 4, and 5 were checked on Windows (issue #709). Source `1ced4447`, [probe run](https://github.com/andromarces/agent-loops/actions/runs/52725397038): `windows-latest`, image `windows-2025-vs2026` 20261213.340.1, Windows Server 2025 10.0.26100.34034, Node v26.15.1, Git 2.56.1.windows.2.
 
-- A script ran each CLI in a new console and sent Ctrl+C with `GenerateConsoleCtrlEvent`. No person pressed a key.
+- A script ran each case in a new console. It sent each Ctrl+C with `GenerateConsoleCtrlEvent`. No person pressed a key.
 - In each cancel case, the first Ctrl+C came during the child turn or the test command.
-- A fake `codex` ran the turns. No agent CLI or login took part.
-- A compiled stand-in on `PATH`, named `powershell.exe` or `git.exe`, controlled the read.
+- A fake `codex` ran the turns. No real agent CLI or login took part.
+- A compiled stand-in on `PATH` served as `powershell.exe` in the hung and forwarding reads, and as `git.exe` in the snapshot cases.
 - The held `git.exe` was not in the console process list of the CLI, so no Ctrl+C reached it.
 - Control: a plain Node script with a `SIGINT` listener got the console event.
 
 Results:
 
 - With a process-table read that never returned, `harness-check claude` ended with exit 1 after 30.3 to 30.5 s, in 3 of 3 runs. It reported `process table read timed out after 30 seconds`. No stand-in process stayed alive.
-- Controls: the real `powershell.exe` read ended in 723 ms, and a forwarding stand-in read ended in 408 ms. Both control runs then exited 1, because the CLI found no harness process.
+- Controls, one run each: the real `powershell.exe` read ended in 723 ms, and a forwarding stand-in read ended in 408 ms. Both control runs then exited 1, because the CLI found no harness process.
 - A second Ctrl+C during the after-turn snapshot of a reviewer turn gave exit 130, in 3 of 3 runs. The result said that the changed-path evidence was not captured. It never reported the tree as unchanged.
 - A second Ctrl+C during the after-command snapshot of `--test-cmd` gave exit 130, in 3 of 3 runs. `workTreeChanged` and `changedCount` were `null`.
 - Each of these exits came less than 0.1 s after the second Ctrl+C, before the 5 s fallback of decision 4.
@@ -73,10 +73,10 @@ Results:
 
 Limits:
 
-- No keyboard input and no visible console window took part.
-- The CLI logged `no trusted MSYS ps` and used the tree kill, so the Git Bash step of [ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) did not run.
-- Not run: decision 3, a third Ctrl+C, the 5 s fallback, and the headless command.
-- Also not run: a worker turn, `batch audit`, a replacement-task turn, and a resolved-model probe turn.
+- Not checked: keyboard input, and a visible console window.
+- In the snapshot cases, the CLI logged `no trusted MSYS ps` and used the tree kill. So the Git Bash step of [ADR 0352](0352-end-git-bash-commands-that-the-windows-tree-kill-misses.md) did not run.
+- Not checked: decision 3, a third Ctrl+C, the 5 s fallback, and the headless command.
+- Also not checked: the after-turn snapshot of a worker turn under two cancels, `batch audit`, a replacement-task turn, and a resolved-model probe turn.
 
 ## Alternatives
 
