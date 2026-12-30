@@ -120,7 +120,7 @@ No shell command ran in the probe. The probe marker file was absent, and the mod
 
 The Linux worker shell-denial probe ran on 2026-12-30 on a GitHub-hosted `ubuntu-latest` runner with Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, and runner image `ubuntu26` 20261214.36.1. It used Node v24.24.0, OpenCode v0.0.0-dev-1625, and source commit `1ced4447459a2ab49100af142c9ae2b433bbcaf1`. The log and the evidence artifact are in [run 52718133617](https://github.com/andromarces/agent-loops/actions/runs/52718133617).
 
-Both cases ran as `agent-loop role dispatch` worker turns from the checkout CLI. The turns used one repository path, task text, and project config file, and only the probe added `--worker-no-shell`. Each case rebuilt the repository with a new `nonce.txt`. Each case had a new isolated OpenCode home under that path, and the two global files differed in the provider port only.
+Both cases ran as `agent-loop role dispatch` worker turns from the checkout CLI. The turns used one repository path, task text, and project config file, and only the probe added `--worker-no-shell`. Each case rebuilt one temporary project directory, in which the repository and a new isolated OpenCode home were sibling folders. Each case wrote a new `nonce.txt`, and the two global files differed in the provider port only.
 
 The global file set `agent.build.permission.bash: allow`, and the project `opencode.json` set the same per-agent allow. Before each dispatch, `opencode debug config --standalone` from the project path listed both files with that allow. A loopback script answered as the model. It asked for `echo probe > shell-marker.txt && cat shell-marker.txt` and then a read of `nonce.txt`. No model chose a call.
 

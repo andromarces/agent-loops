@@ -72,10 +72,10 @@ A loopback script answered as the model, with a dummy key. The script chose ever
 
 The control ran a copy of the product `src` with an edited entry, not the adapter of an earlier commit. That entry omits the five denies of decision 1 and `opencode_api`. It keeps `edit`, `bash`, `subagent`, and `opencode_worktree_create`.
 
-| Route              | Control, edited entry                                                                                      | Probe, product entry                                                                                                              |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Session delegation | The turn created a `build` session and prompted another one. Each ran `tools.shell`. Both markers existed. | `tools.opencode.session.create` and `tools.opencode.session.prompt` returned `Unknown tool`. No marker existed after a 45 s hold. |
-| Automation prompt  | The automation fired, and `tools.shell` exited 0. The marker existed 20 s after the service start.         | `tools.automation.create` returned `Unknown tool`. No marker existed after 90 s of the service.                                   |
+| Route              | Control, edited entry                                                                                                  | Probe, product entry                                                                                                              |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Session delegation | The turn created a `build` session and prompted another one. Each ran `tools.shell`. Both markers existed.             | `tools.opencode.session.create` and `tools.opencode.session.prompt` returned `Unknown tool`. No marker existed after a 45 s hold. |
+| Automation prompt  | The automation fired, and `tools.shell` exited 0. The script saw the marker 20 s after it requested the service start. | `tools.automation.create` returned `Unknown tool`. No marker existed 90 s after the script requested the service start.           |
 
 - The prompted session existed before the turn. The script created it with `opencode api` outside the turn.
 - The probe tool list held no `session.create` and no `session.prompt`. Under `tools.automation`, it held `delete`, `list`, and `pause` only.

@@ -67,7 +67,7 @@ Outside the turn, the script created a session and a prompt automation due in 20
 | Control, edited entry             | HTTP 200 for each                          | Renamed and active   |
 | Probe, `READONLY_NO_SHELL_CONFIG` | `Permission denied: opencode_api` for each | Unchanged and paused |
 
-The stored record of the probe automation was identical before and after the turn. The probe called `fetch` under the read-only no-shell entry only. No Linux turn called it under the other six entries.
+The stored record of the probe automation was identical before and after the turn. The probe called `fetch` under the read-only no-shell entry only. The probe did not test the other six entries.
 
 ## Consequences
 
