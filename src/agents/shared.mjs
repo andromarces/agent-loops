@@ -720,14 +720,18 @@ export function setResolvedModel(state, reported) {
  * @param {unknown} err the error `exec` threw
  */
 export function childRan(err) {
-  if (!err || typeof err !== "object" || err.name !== "ExecError") return true;
-  return !(
-    err.exitCode == null &&
-    !err.timedOut &&
-    !err.isCanceled &&
-    !err.isTerminated &&
-    !err.streamEnded
-  );
+  try {
+    if (!err || typeof err !== "object" || err.name !== "ExecError") return true;
+    return !(
+      err.exitCode == null &&
+      !err.timedOut &&
+      !err.isCanceled &&
+      !err.isTerminated &&
+      !err.streamEnded
+    );
+  } catch {
+    return true;
+  }
 }
 
 /**

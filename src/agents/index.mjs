@@ -1,7 +1,7 @@
 import { runClaude } from "./claude.mjs";
 import { runCodex } from "./codex.mjs";
 import { runAgy } from "./agy.mjs";
-import { runOpenCode } from "./opencode.mjs";
+import { readsStoredRules, runOpenCode } from "./opencode.mjs";
 import { runCopilot } from "./copilot.mjs";
 import { runMuse } from "./muse.mjs";
 import { throwIfCanceled } from "./shared.mjs";
@@ -50,12 +50,18 @@ export { normalizeAgent };
  * inherits the parent temporary directory. It also passes
  * `options.onTurnChild` to `exec` as `onSpawn`. The Codex adapter has no flag, because it creates
  * its own directory (ADR 0047).
+ *
+ * An adapter whose `readsBeforePrompt(state, options)` is true starts a read first. It awaits
+ * `options.onPromptStart()` after a passing read and before the prompt process. It sets
+ * `promptNotSent` on every error from the read until it starts that process. A failed spawn of
+ * that process needs no mark, because `childRan` detects it. A later process of a turn must let
+ * no `ExecError` of a never-started process escape (ADR 0425 decision 8).
  */
 export const defaultAgents = {
   claude: { run: runClaude, privateTmpdir: true },
   codex: { run: runCodex },
   agy: { run: runAgy, privateTmpdir: true },
-  opencode: { run: runOpenCode, privateTmpdir: true },
+  opencode: { run: runOpenCode, privateTmpdir: true, readsBeforePrompt: readsStoredRules },
   copilot: { run: runCopilot, privateTmpdir: true },
   muse: { run: runMuse, privateTmpdir: true },
 };
@@ -82,7 +88,7 @@ export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
  */
 export const isolateAgents = new Set(["claude"]);
 
-/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onStart` runs right before the adapter, after every check of this function. `onReturn` runs when the adapter has returned, before the cancel check. */
+/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onStart` runs right before the adapter, after every check of this function, except on a turn that reads first. `options.onTurnTmpdir` gets that `readsBeforePrompt` answer as its second argument. `onReturn` runs when the adapter has returned, before the cancel check. */
 export async function runAgent(
   state,
   prompt,
@@ -98,13 +104,14 @@ export async function runAgent(
     throw new Error(`Unsupported agent: ${state.kind}`);
   }
 
+  const readsFirst = adapter.readsBeforePrompt?.(state, options) === true;
   const run = (runOptions) => {
-    onStart?.();
+    if (!readsFirst) onStart?.();
     return adapter.run(state, prompt, runOptions);
   };
   const response = adapter.privateTmpdir
     ? await withTurnTmpdir((env) => run({ ...options, ...(env && { env }) }), {
-        onCreated: options.onTurnTmpdir,
+        onCreated: options.onTurnTmpdir && ((record) => options.onTurnTmpdir(record, readsFirst)),
         onTurnEvidence: options.onTurnEvidence,
       })
     : await run(options);

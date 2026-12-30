@@ -113,14 +113,19 @@ test.each(["claude", "agy", "copilot", "opencode", "muse"])(
   async (kind) => {
     const argvFor = async (sandbox) => {
       vi.mocked(exec).mockReset();
-      vi.mocked(exec).mockResolvedValue({ stdout: "", stderr: "" });
+      // The `api` call reads the stored rules before an opencode resume: a session with no rule.
+      vi.mocked(exec).mockImplementation(async (_command, args) => ({
+        stdout: args[0] === "api" ? '{"data":{"id":"sess-1"}}' : "",
+        stderr: "",
+      }));
       const state = { kind, sessionId: "sess-1", model: null, effort: null };
       // The empty reply fails the parse of the adapter, which is not under test: the argv is.
       await defaultAgents[kind]
         .run(state, "p", { cwd: "/dir", readOnly: true, ...(sandbox ? { sandbox } : {}) })
         .catch(() => {});
-      expect(vi.mocked(exec)).toHaveBeenCalled();
-      const [command, rawArgs, options] = vi.mocked(exec).mock.calls[0];
+      const turn = vi.mocked(exec).mock.calls.find(([, args]) => args[0] !== "api");
+      expect(turn).toBeDefined();
+      const [command, rawArgs, options] = turn;
       const promptIndex = rawArgs.indexOf("--prompt-file");
       const args =
         promptIndex === -1

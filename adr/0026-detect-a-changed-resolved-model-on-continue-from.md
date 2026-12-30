@@ -23,6 +23,11 @@ It is also partially superseded by
 The replaced parts are the `init` model rule of decision 8 and its known limit, only for that case.
 Every other part stays in force.
 
+It is also partially superseded by
+[ADR 0425: Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md).
+The replaced part is the process count of an OpenCode turn in the cost consequence.
+Every other part stays in force.
+
 ## Superseded by
 
 [adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced part is decision 2's rule that a role kind, model, or effort that differs from the earlier run is always refused. For the reviewer only, after a provider-safety refusal, a changed CLI or model, with its effort, is allowed and starts a new session. An effort-only change remains refused, and the orchestrator, worker, and cwd checks stay exact. Every other decision, consequence, and alternative stays in force.
@@ -32,6 +37,8 @@ Every other part stays in force.
 [adr/0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md](0384-bound-the-error-text-of-failed-claude-and-antigravity-turns.md) also partially supersedes this ADR. The replaced part is the statement in the accepted gap that no adapter bound covers the error text of a failed Claude turn. Every other part stays in force, including the buffered stdout growth and `maxBuffer` facts.
 
 [adr/0419-record-unresolved-when-modelusage-omits-the-init-model.md](0419-record-unresolved-when-modelusage-omits-the-init-model.md) also partially supersedes this ADR. The replaced parts are the decision 8 `init` model rule and the known limit under Consequences. Both apply only to several `modelUsage` models that omit the `init` model. Every other part stays in force.
+
+[adr/0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) also partially supersedes this ADR. The replaced part is the OpenCode process count in the cost consequence. Decision 1 of ADR 0425 states the added process. Every other part stays in force.
 
 ## Supersedes
 
