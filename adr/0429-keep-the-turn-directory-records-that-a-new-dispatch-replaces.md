@@ -47,6 +47,8 @@ A resumed dispatch replaces `lastDispatch` and makes the run `active`. The recor
 - An unreadable archive or tombstone is handled as before. An unreadable archive gets no re-check and is deleted. An unreadable `state.json` of a tombstone keeps that tombstone.
 - The list adds no schema check, and a state file with no list needs no migration. `remove-state` on such a file now re-checks its `lastDispatch` directory too.
 - In a call other than `remove-state`, a warning of the re-check can cut a long path at 300 characters.
+- Two failures in one rerun can lose information. After a failed state write, a later write can save the drop of decision 7 with no warning. A failed second record write and a failed cleanup together lose the record of that directory.
+- A rerun that fails before its child starts, and gets no private directory, leaves the first record in `lastDispatch`. The next `dispatch` or `remove-state` handles it.
 - The tests use no real agent CLI.
 
 ## Alternatives
