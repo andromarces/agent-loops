@@ -68,6 +68,7 @@ A resumed dispatch replaces `lastDispatch` and makes the run `active`. The recor
 - [Implementation: `docs/reference/role.md`](../docs/reference/role.md)
 - [Implementation: `docs/reference/architecture.md`](../docs/reference/architecture.md)
 - [Tests: `tests/lib/kept-turn-dirs.test.mjs`](../tests/lib/kept-turn-dirs.test.mjs)
+- [Tests: `tests/lib/log.test.mjs`](../tests/lib/log.test.mjs)
 - [Tests: `tests/role/index.dead-turn-tmpdir.test.mjs`](../tests/role/index.dead-turn-tmpdir.test.mjs)
 - [Tests: `tests/role/remove-state.test.mjs`](../tests/role/remove-state.test.mjs)
 - [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md)
