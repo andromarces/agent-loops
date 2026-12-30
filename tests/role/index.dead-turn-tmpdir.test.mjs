@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   existsSync,
@@ -37,6 +37,7 @@ import {
   readProcessTable,
   readProcessTableWithCreation,
 } from "../../src/lib/process-ancestry.mjs";
+import { KEPT_TURN_DIRS_MAX } from "../../src/lib/kept-turn-dirs.mjs";
 import { statePaths } from "../../src/lib/runstate.mjs";
 import { lockHeld, readLockOwner } from "../../src/lib/state-lock.mjs";
 import { withTurnTmpdir } from "../../src/lib/turn-tmpdir.mjs";
@@ -101,6 +102,51 @@ function liveChild() {
 async function endChild(child) {
   child.kill("SIGKILL");
   await vi.waitFor(() => expect(processExists(child.pid)).toBe(false), { timeout: 5000 });
+}
+
+// A group leader that starts one member, prints the member pid, and exits when its stdin ends.
+// Windows keeps the member past the leader only when it is detached. POSIX keeps it in the group of
+// the leader only when it is not.
+const GROUP_LEADER = `
+const member = require("node:child_process").spawn(
+  process.execPath,
+  ["-e", "setInterval(() => {}, 1000)"],
+  { stdio: "ignore", detached: process.platform === "win32" },
+);
+member.unref();
+process.stdout.write(String(member.pid));
+process.stdin.resume().on("end", () => process.exit(0));
+`;
+
+/**
+ * Starts a group leader with one member, to stand as the CLI child of a dead turn. `leave` ends the
+ * leader and keeps the member. `end` ends the member and waits until no process is left below.
+ */
+async function ledGroup() {
+  const leader = spawn(process.execPath, ["-e", GROUP_LEADER], {
+    detached: process.platform !== "win32",
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  children.push(leader);
+  const [text] = await once(leader.stdout, "data");
+  const pid = Number(String(text));
+  const member = { pid, kill: (signal) => process.kill(pid, signal) };
+  children.push(member);
+  let record;
+  return {
+    leader,
+    async leave() {
+      record = await turnChildRecord(leader);
+      const exited = once(leader, "exit");
+      leader.stdin.end();
+      await exited;
+    },
+    async end() {
+      await endChild(member);
+      children.splice(children.indexOf(member), 1);
+      await waitForNoneBelow(record);
+    },
+  };
 }
 
 // The pid that the fake `codex` of `scratch` wrote as its first action, or null when it never ran.
@@ -3784,27 +3830,31 @@ test("resume-interrupted removes the kept turn directory of an ended child", asy
   expect(existsSync(dir)).toBe(false);
 }, 60_000);
 
-// Usefulness: verifies issue #2827, that a resume while the dead child still runs keeps the record,
-// so a later call removes each kept directory after its child ends. Not redundant with the resume
-// test above, where the child is already dead.
+// Usefulness: verifies issue #2827, that a resume while the group of a dead CLI child still runs
+// keeps the record, so a later call removes each kept directory after its group ends. Not redundant
+// with the resume test above, where no process is left.
 test("a later call removes each turn directory kept over a resume", async () => {
   const repo = await newRunRepo();
   await initRun(repo, { agents: basicDeps().agents });
-  const firstChild = liveChild();
-  const first = await dispatchedWithKeptDir(repo, { child: firstChild });
+  const [firstGroup, secondGroup] = await Promise.all([ledGroup(), ledGroup()]);
+  const first = await dispatchedWithKeptDir(repo, { child: firstGroup.leader });
+  await firstGroup.leave();
   await nextCall(repo, first.tmpRoot);
   await laterCall(repo, first.tmpRoot, dispatchArgv(["--resume-interrupted"]));
-  const secondChild = liveChild();
-  const second = await dispatchedWithKeptDir(repo, { child: secondChild, tmpRoot: first.tmpRoot });
+  const second = await dispatchedWithKeptDir(repo, {
+    child: secondGroup.leader,
+    tmpRoot: first.tmpRoot,
+  });
+  await secondGroup.leave();
   await nextCall(repo, first.tmpRoot);
   await laterCall(repo, first.tmpRoot, dispatchArgv(["--resume-interrupted"]));
   expect([existsSync(first.dir), existsSync(second.dir)]).toEqual([true, true]);
 
-  await endRecordedChild(firstChild);
+  await firstGroup.end();
   await nextCall(repo, first.tmpRoot);
   expect([existsSync(first.dir), existsSync(second.dir)]).toEqual([false, true]);
 
-  await endRecordedChild(secondChild);
+  await secondGroup.end();
   const later = await nextCall(repo, first.tmpRoot);
 
   expect(later.exitCode).toBe(0);
@@ -3890,6 +3940,83 @@ test.each([
   expect(later.exitCode).toBe(1);
   expect(stateWrites.count).toBe(0);
 });
+
+// Usefulness: verifies ADR 0429, that an end command which leaves the kept list unchanged writes no
+// state. Not redundant with the refused dispatch test above, which takes another call path.
+test("an end command with an unchanged kept list writes no state", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const child = liveChild();
+  const { dir, tmpRoot } = await withKeptEntry(repo, { child });
+  stateWrites.count = 0;
+
+  const later = await laterCall(repo, tmpRoot, ["finish", "--cwd", "<repo>"]);
+
+  expect(later.exitCode).toBe(1);
+  expect(stateWrites.count).toBe(0);
+  expect(existsSync(dir)).toBe(true);
+}, 60_000);
+
+// Usefulness: verifies ADR 0429, that an init which fails to publish keeps the records in the
+// archive, so `remove-state` re-checks them after a good init. Not redundant: every other init test
+// publishes its state.
+test("remove-state re-checks the records of an init that failed to publish", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const child = liveChild();
+  const { dir, tmpRoot } = await withKeptEntry(repo, { child, lifecycle: "aborted" });
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tmpRoot);
+  stateWrites.failures = Infinity;
+  await initRun(repo, { agents: basicDeps().agents });
+  stateWrites.failures = 0;
+  expect(existsSync(statePaths({ cwd: repo }).stateFile)).toBe(false);
+  await initRun(repo, { agents: basicDeps().agents });
+  await laterCall(repo, tmpRoot, ["abort", "--cwd", "<repo>", "--reason", "stop"]);
+  await endRecordedChild(child);
+
+  const removed = await laterCall(repo, tmpRoot, ["remove-state", "--cwd", "<repo>"]);
+
+  expect(removed.payload.removed).toBe(true);
+  expect(existsSync(dir)).toBe(false);
+}, 60_000);
+
+// Usefulness: verifies ADR 0429, that the warning for a record that leaves at the bound follows the
+// write that drops it. A failed save and a refused init drop nothing.
+test("a bound warning follows only a save that drops the record", async () => {
+  const repo = await newRunRepo();
+  await initRun(repo, { agents: basicDeps().agents });
+  const child = liveChild();
+  const { tmpRoot } = await withKeptEntry(repo, { child });
+  const state = await readRepoState(repo);
+  const oldest = state.keptTurnTmpdirs[0];
+  while (state.keptTurnTmpdirs.length < KEPT_TURN_DIRS_MAX) {
+    const made = await keptTurnDir(tmpRoot);
+    state.keptTurnTmpdirs.push({ ...made.record, child: oldest.child });
+  }
+  const last = await keptTurnDir(tmpRoot);
+  state.lastDispatch.turnTmpdir = { ...last.record, child: oldest.child };
+  const stateFile = statePaths({ cwd: repo }).stateFile;
+  const save = () => writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+  await save();
+  const warned = vi.spyOn(console, "error");
+  const dropped = () => warned.mock.calls.map(String).filter((line) => line.includes("dropped"));
+
+  stateWrites.failures = 1;
+  await nextCall(repo, tmpRoot);
+  expect(dropped()).toEqual([]);
+  state.lifecycle = "aborted";
+  await save();
+  const refused = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    ...basicDeps(),
+    stdin: async () => "",
+  });
+  expect(refused.exitCode).toBe(1);
+  expect(dropped()).toEqual([]);
+  await initRun(repo, { agents: basicDeps().agents });
+
+  expect(dropped()).toEqual([expect.stringContaining(oldest.dir)]);
+  warned.mockRestore();
+}, 60_000);
 
 // Usefulness: verifies issue #1329, that a new init after abort re-checks a directory that abort
 // kept because it ran under another temporary directory, and removes it.

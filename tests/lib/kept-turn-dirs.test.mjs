@@ -110,6 +110,51 @@ test("a listed path outside the temporary directory or without the name form sta
   expect(state.keptTurnTmpdirs).toEqual([outside, otherName]);
 });
 
+// Usefulness: verifies ADR 0429, that an entry with a field of a wrong type is dropped before the
+// duplicate check, so it cannot hide a valid entry of the same directory.
+test("a malformed entry does not hide a valid entry of its directory", async () => {
+  const root = await newTmpRoot();
+  const dead = await deadPid();
+  const malformed = [
+    (record) => ({ ...record, parentReal: undefined }),
+    (record) => ({ ...record, child: { pid: String(dead) } }),
+    (record) => ({ ...record, child: { pid: dead, startTime: 1 } }),
+  ];
+  for (const damage of malformed) {
+    const ended = await turnRecord(root, dead);
+    const lastEnded = await turnRecord(root, dead);
+    const running = await turnRecord(root, process.pid);
+    const state = {
+      keptTurnTmpdirs: [damage(ended), ended, lastEnded],
+      lastDispatch: { turnTmpdir: damage(lastEnded) },
+    };
+
+    await recheckKeptTurnDirs(state);
+
+    expect([existsSync(ended.dir), existsSync(lastEnded.dir)]).toEqual([false, false]);
+    const added = { keptTurnTmpdirs: [damage(running)] };
+    await keepTurnDir(added, running);
+    expect(added.keptTurnTmpdirs).toEqual([running]);
+    const refused = {};
+    await keepTurnDir(refused, damage(running));
+    expect(refused).toEqual({});
+  }
+});
+
+// Usefulness: verifies ADR 0429, that an entry with no child identity is not malformed. The removal
+// keeps its directory, as for `lastDispatch`, so the entry stays listed.
+test("an entry with no child identity stays listed", async () => {
+  const root = await newTmpRoot();
+  const record = await turnRecord(root, process.pid);
+  delete record.child;
+  const state = { keptTurnTmpdirs: [record] };
+
+  expect(await recheckKeptTurnDirs(state)).toBe(false);
+
+  expect(state.keptTurnTmpdirs).toEqual([record]);
+  expect(existsSync(record.dir)).toBe(true);
+});
+
 // Usefulness: verifies ADR 0429, that one directory is re-checked and warned one time, and that the
 // entry of the directory of `lastDispatch` leaves the list.
 test("one directory gets one entry and one warning", async () => {
@@ -134,12 +179,16 @@ test("the oldest entry leaves at the bound with a warning that names its directo
   const root = await newTmpRoot();
   const state = {};
   const records = [];
+  let warnDropped;
   for (let index = 0; index <= KEPT_TURN_DIRS_MAX; index += 1) {
     records.push(await turnRecord(root, process.pid));
-    await keepTurnDir(state, records[index]);
+    warnDropped = await keepTurnDir(state, records[index]);
   }
 
   expect(state.keptTurnTmpdirs).toEqual(records.slice(1));
+  // The caller warns after its write, so the list change alone says nothing.
+  expect(warnings).toEqual([]);
+  warnDropped();
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain(records[0].dir);
   expect(existsSync(records[0].dir)).toBe(true);

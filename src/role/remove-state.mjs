@@ -302,8 +302,6 @@ async function removeLocked(
   }
   onLockConsumed();
   try {
-    // The turn directory records leave with the state directory.
-    await releaseTurnDirs(state);
     // The entry cleanup runs after the state directory left its path and before the tombstone goes.
     // A failure leaves the tombstone for the retry path.
     const entry = await removeSessionEntries(paths, tombstone, state.parentSession, [], {
@@ -323,6 +321,8 @@ async function removeLocked(
         tombstone: tombstoneName,
       });
     }
+    // The turn directory records leave with the state files.
+    await releaseTurnDirs([state, ...entry.archived]);
     // `fs.rm` unlinks a symbolic link or a junction inside the directory as an entry and never
     // follows it.
     try {
@@ -362,6 +362,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
     };
   }
   const parents = new Set([currentParent, ...pending]);
+  const archived = [];
   for (const name of names.filter((name) => ARCHIVED_STATE_FILE.test(name))) {
     const file = join(directory, name);
     // A listed file that is gone or dangling reads as null, like one that cannot be parsed.
@@ -371,6 +372,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
       logWarn(`archived state file skipped for entry cleanup: it is unreadable: ${file}`);
     }
     parents.add(state?.parentSession);
+    archived.push(state);
   }
   const options = {
     ...deps,
@@ -384,7 +386,7 @@ async function removeSessionEntries(paths, directory, currentParent, pending, de
       failure ??= result;
     }
   }
-  return failure ?? { ok: true };
+  return failure ?? { ok: true, archived };
 }
 
 // Tries to remove the matching entry of one parent session, then the entry directory when it is
@@ -813,6 +815,8 @@ async function removeLeftovers(paths, deps) {
           removed,
         };
       }
+      // The turn directory records leave with the state files.
+      await releaseTurnDirs([tombstoneState, ...cleanup.archived]);
       await removePath(source, { recursive: true, force: true });
       removed.push(name);
     } catch (err) {

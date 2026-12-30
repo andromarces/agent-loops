@@ -290,6 +290,8 @@ async function dispatchLocked(
   const existing = await readState(paths.stateFile);
   const init = isInitCall(args);
   let state;
+  // Warns for each record that an init dropped at the bound, after the new state is saved.
+  let warnDroppedAtInit = () => {};
 
   if (init) {
     // New-run rule: init over a terminal or absent state file is allowed. Init
@@ -306,13 +308,13 @@ async function dispatchLocked(
       await refuseUnreadableGate(`--pr ${args.pr}`, { pr: args.pr, cwd: args.cwd, gh, signal });
     }
     // Init over a terminal run replaces its record, so re-check each turn directory that the ended
-    // run kept. A record whose directory stays moves to the new state.
+    // run kept. A record whose directory stays goes to the new state, up to the bound.
     await recheckKeptTurnTmpdir(existing?.lastDispatch?.turnTmpdir);
     state = initialState(args);
     if (existing) {
       await recheckKeptTurnDirs(existing);
       if (existing.keptTurnTmpdirs) state.keptTurnTmpdirs = existing.keptTurnTmpdirs;
-      await keepTurnDir(state, existing.lastDispatch?.turnTmpdir);
+      warnDroppedAtInit = await keepTurnDir(state, existing.lastDispatch?.turnTmpdir);
     }
   } else {
     state = requireState(existing, args.cwd, { needsBudget: true });
@@ -397,6 +399,7 @@ async function dispatchLocked(
       signal,
       onEvent,
       readProcessCommands,
+      afterPublish: warnDroppedAtInit,
       afterLocalFilesCopy: policyActive
         ? async () => {
             try {
@@ -458,9 +461,10 @@ async function dispatchLocked(
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
   // The write that replaces `lastDispatch` also saves the record of a directory that stays.
-  await keepTurnDir(state, state.lastDispatch?.turnTmpdir);
+  const warnDropped = await keepTurnDir(state, state.lastDispatch?.turnTmpdir);
   state.lastDispatch = { role: roleName, prompt, at: new Date().toISOString() };
   await writeState(paths.stateFile, state);
+  warnDropped();
   rememberSavedBudget(savedBudget, state);
 
   const role = { ...state.roles[roleName] };
@@ -951,7 +955,7 @@ async function applyInitSideEffects(
   state,
   existing,
   args,
-  { paths, signal, onEvent, readProcessCommands, afterLocalFilesCopy = null },
+  { paths, signal, onEvent, readProcessCommands, afterPublish, afterLocalFilesCopy = null },
 ) {
   let localFiles = null;
   let localFilesDiffer = [];
@@ -1048,6 +1052,7 @@ async function applyInitSideEffects(
     await archiveState(paths, existing);
     await writeState(paths.stateFile, state);
   }
+  afterPublish();
   // The state file now names an active run, so the work tree holds its lock from here on.
   await acquireWorkTreeLock(args.cwd, { signal });
   logInfo(`initialized run state (mode: ${state.mode}, maxSteps: ${state.maxSteps})`);
