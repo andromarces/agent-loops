@@ -10,7 +10,7 @@ import { trialMergeNotRunOf, trialMergeSkippedGroupsOf } from "./trial-merge.mjs
 
 async function decisionView(runsRoot, batchId, loop, base) {
   if (typeof loop.decision !== "string") return null;
-  const read = await readDecision(runsRoot, batchId, loop.decision);
+  const read = await readDecision(runsRoot, batchId, loop.decision, loop.issue);
   if (read === null) {
     return { id: loop.decision, state: "malformed", error: "the decision file is missing" };
   }

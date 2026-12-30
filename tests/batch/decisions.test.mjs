@@ -712,6 +712,67 @@ async function stopped(
   return { root, id, decision, text: sent[0] };
 }
 
+// Requirement: a decision or answer refusal names the item kind of the decision (issue #2832).
+// Usefulness: the loop reason, batch status, and batch answer show these texts. Not redundant: no
+// other case reads them.
+test.each([
+  [1, "issue"],
+  ["pr-5", "pull request"],
+  ["task-b", "task"],
+])("the decision and answer refusals of item %s name its kind", async (item, kind) => {
+  const root = await mkdtemp(join(tmpdir(), "batch-decisions-"));
+  const noItemKey = `the decision has no ${kind}`;
+  try {
+    await createBatchStore(root, manifest(BATCH, [item]), [loop(item)]);
+    const id = newDecisionId(BATCH, item, 0, "a reason");
+    const file = batchPaths(root).decision(BATCH, id);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, JSON.stringify({ id, batchId: BATCH }));
+    const owner = createOwnerDecisions({
+      runsRoot: root,
+      batchId: BATCH,
+      repoKey: REPO_KEY,
+      base: "main",
+      pending: new Set(),
+      changeLoop: (key, patch) =>
+        updateLoop(root, BATCH, key, (current) => ({ ...current, ...patch })),
+      notify: async () => {},
+      loopOf: () => undefined,
+    });
+    await owner.markNeedsOwner(item, "a reason");
+    expect((await readLoop(root, BATCH, item)).reason).toBe(
+      `the decision file is unreadable: ${noItemKey}`,
+    );
+    const status = await readBatchStatus({ runsRoot: root, id: BATCH });
+    expect(status.loops[0].decision.error).toBe(noItemKey);
+    const created = await createDecision({
+      runsRoot: root,
+      batchId: BATCH,
+      id,
+      issue: item,
+      attempt: 0,
+      reason: "a reason",
+    });
+    expect(created.error).toBe(noItemKey);
+    const params = { runsRoot: root, batchId: BATCH, decisionId: id, option: "resume" };
+    expect((await answerDecision(params)).reason).toBe(noItemKey);
+
+    const answerFile = batchPaths(root).answer(BATCH, id);
+    await mkdir(join(answerFile, ".."), { recursive: true });
+    const answer = { decisionId: id, batchId: BATCH, option: "resume" };
+    await writeFile(answerFile, JSON.stringify({ ...answer, issue: 9 }));
+    expect((await readAnswer(root, BATCH, id, null, item)).reason).toBe(
+      `the answer names another ${kind}`,
+    );
+    await writeFile(answerFile, JSON.stringify(answer));
+    expect((await readAnswer(root, BATCH, id, null, item)).reason).toBe(
+      `the answer has no ${kind}`,
+    );
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Requirement: the notification names the step and the recommendation, and the record stores no step (issue #2665).
 test.each([
   ["the work tree is not clean", "resume", true],
@@ -743,7 +804,9 @@ test("a long reason and step keep the whole answer command in the notification",
     expect(text).toContain(
       `Answer: agent-loop batch answer --batch ${batchId} --decision ${id} --option <key>\nBefore resume: Git must read`,
     );
-    expect(text).toContain("needs a decision: the work tree read failed");
+    expect(text).toContain(
+      `Batch ${batchId} task ${"k".repeat(64)} needs a decision: the work tree read failed`,
+    );
     // Both parts are shortened inside the text, and each says so.
     expect(text).toMatch(/long[^.]*…\. Options:/);
     expect(text.endsWith("…")).toBe(true);

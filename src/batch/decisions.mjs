@@ -9,7 +9,7 @@ import { sha256 } from "../lib/hash.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
-import { itemLabel } from "./items.mjs";
+import { itemKind, itemLabel } from "./items.mjs";
 import { NOTIFY_MAX_CHARS } from "./notifier.mjs";
 import {
   batchPaths,
@@ -393,15 +393,19 @@ export const isItemKey = (value) => (Number.isInteger(value) && value >= 1) || I
  * across batches and stable across a resume of the same state.
  */
 export function newDecisionId(batchId, issue, attempt, reason) {
-  const prefix = typeof issue === "number" ? "issue" : "item";
-  return `${batchId}-${prefix}-${issue}-${attempt}-${sha256(String(reason)).slice(0, 8)}`;
+  return `${decisionIdHead(batchId, issue)}${attempt}-${sha256(String(reason)).slice(0, 8)}`;
 }
 
-function decisionProblem(value, id, batchId) {
+/** The start of a decision id, up to the attempt. It names one item of one batch. */
+function decisionIdHead(batchId, item) {
+  return `${batchId}-${typeof item === "number" ? "issue" : "item"}-${item}-`;
+}
+
+function decisionProblem(value, id, batchId, item = null) {
   if (!isJsonObject(value)) return "the decision is not a JSON object";
   if (value.id !== id) return "the decision id does not match its file";
   if (value.batchId !== batchId) return "the decision names another batch";
-  if (!isItemKey(value.issue)) return "the decision has no issue";
+  if (!isItemKey(value.issue)) return `the decision has no ${itemKind(item)}`;
   if (!Number.isInteger(value.attempt) || value.attempt < 0) {
     return "the decision has no attempt";
   }
@@ -428,8 +432,10 @@ function answerProblem(value, decisionId, batchId, options = null, issue = null)
   if (!isJsonObject(value)) return "the answer is not a JSON object";
   if (value.decisionId !== decisionId) return "the answer names another decision";
   if (value.batchId !== batchId) return "the answer names another batch";
-  if (!isItemKey(value.issue)) return "the answer has no issue";
-  if (issue !== null && value.issue !== issue) return "the answer names another issue";
+  if (!isItemKey(value.issue)) return `the answer has no ${itemKind(issue)}`;
+  if (issue !== null && value.issue !== issue) {
+    return `the answer names another ${itemKind(issue)}`;
+  }
   if (!nonEmpty(value.option)) return "the answer names no option";
   if (options !== null && !options.includes(value.option)) {
     return `the answer names an unlisted option: ${value.option}`;
@@ -437,8 +443,11 @@ function answerProblem(value, decisionId, batchId, options = null, issue = null)
   return null;
 }
 
-/** Reads one decision. Returns null when it is missing and a refusal object when it is malformed. */
-export async function readDecision(runsRoot, batchId, decisionId) {
+/**
+ * Reads one decision. Returns null when it is missing and a refusal object when it is malformed.
+ * `item` is the item that the caller expects, and it only names the kind in a refusal.
+ */
+export async function readDecision(runsRoot, batchId, decisionId, item = null) {
   const file = batchPaths(runsRoot).decision(batchId, decisionId);
   const text = await readStoreText(file);
   if (text === null) return null;
@@ -448,7 +457,7 @@ export async function readDecision(runsRoot, batchId, decisionId) {
   } catch {
     return { ok: false, reason: `the decision is not valid JSON: ${file}` };
   }
-  const problem = decisionProblem(value, decisionId, batchId);
+  const problem = decisionProblem(value, decisionId, batchId, item);
   return problem === null ? { ok: true, decision: value } : { ok: false, reason: problem };
 }
 
@@ -501,7 +510,7 @@ export async function createDecision({
   };
   const problem = decisionProblem(record, id, batchId);
   if (problem !== null) throw new Error(problem);
-  const existing = await readDecision(runsRoot, batchId, id);
+  const existing = await readDecision(runsRoot, batchId, id, issue);
   if (existing !== null && existing.ok) return { created: false, decision: existing.decision };
   if (existing !== null && !existing.ok) {
     return { created: false, decision: null, error: existing.reason };
@@ -509,7 +518,7 @@ export async function createDecision({
   const file = batchPaths(runsRoot).decision(batchId, id);
   const created = await createExclusive(file, `${JSON.stringify(record, null, 2)}\n`);
   if (created) return { created: true, decision: record };
-  const raced = await readDecision(runsRoot, batchId, id);
+  const raced = await readDecision(runsRoot, batchId, id, issue);
   if (raced !== null && raced.ok) return { created: false, decision: raced.decision };
   return {
     created: false,
@@ -529,7 +538,9 @@ export async function answerDecision({ runsRoot, batchId, decisionId, option }) 
   if (manifest === null) {
     return { ok: false, usage: true, reason: `No batch ${batchId}.` };
   }
-  const read = await readDecision(runsRoot, batchId, decisionId);
+  // The item only names the kind in a refusal of a record that holds no item key.
+  const item = manifest.issues?.find((key) => decisionId.startsWith(decisionIdHead(batchId, key)));
+  const read = await readDecision(runsRoot, batchId, decisionId, item);
   if (read === null) {
     return { ok: false, usage: true, reason: `No decision ${decisionId} in batch ${batchId}.` };
   }
@@ -695,7 +706,7 @@ export function createOwnerDecisions({
     }
     if (decisionId === null) {
       let idForState = newDecisionId(batchId, issue, attempt, reason);
-      const existingAtId = await readDecision(runsRoot, batchId, idForState);
+      const existingAtId = await readDecision(runsRoot, batchId, idForState, issue);
       if (existingAtId !== null && !existingAtId.ok) {
         const refusal = `the decision file is unreadable: ${existingAtId.reason}`;
         logWarn(`${itemLabel(issue)}: ${refusal}`);

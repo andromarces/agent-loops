@@ -21,6 +21,7 @@ import {
   WORK_TREE_READ_ARGS,
 } from "./git.mjs";
 import { readGhJson } from "./gh-read.mjs";
+import { itemKind } from "./items.mjs";
 import { batchPaths, readClaim, removeClaimText } from "./store.mjs";
 
 const keep = (reason) => ({ removed: false, reason });
@@ -257,11 +258,11 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null, runner 
 
   const claim = await readClaim(runsRoot, manifest.repoKey, loop.issue);
   if (claim.exists) {
-    if (!claim.parsed) return keep("the issue claim is held by an unreadable record");
-    if (claim.record.batchId !== manifest.id)
-      return keep("the issue claim belongs to another batch");
+    const owned = `the ${itemKind(loop.issue)} claim`;
+    if (!claim.parsed) return keep(`${owned} is held by an unreadable record`);
+    if (claim.record.batchId !== manifest.id) return keep(`${owned} belongs to another batch`);
     if (claim.live && claim.record.pid !== process.pid) {
-      return keep("the issue claim is held by a live process");
+      return keep(`${owned} is held by a live process`);
     }
   }
 
@@ -310,7 +311,11 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null, runner 
   if (!removed.removed) return keep(removed.reason ?? "the removal failed");
   // Only the claim record that passed the checks above is removed.
   if (claim.exists) {
-    await removeClaimText(batchPaths(runsRoot).claim(manifest.repoKey, loop.issue), claim.text);
+    await removeClaimText(
+      batchPaths(runsRoot).claim(manifest.repoKey, loop.issue),
+      claim.text,
+      loop.issue,
+    );
   }
   return { removed: true, reason: null };
 }

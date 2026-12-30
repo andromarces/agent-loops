@@ -23,6 +23,7 @@ import {
   readManifest,
   readStoreText,
   releaseClaim,
+  releaseOwnClaim,
   updateLoop,
   updateManifest,
 } from "../../src/batch/store.mjs";
@@ -345,6 +346,10 @@ test("a checkpoint update with no change writes nothing", async () => {
     expect(wrote).toBe(false);
     expect(after.mtimeNs).toBe(before.mtimeNs);
     expect(after.size).toBe(before.size);
+    // A missing checkpoint names the item kind (issue #2832).
+    await expect(updateLoop(root, "b1", "pr-5", () => undefined)).rejects.toThrow(
+      "No loop checkpoint for pull request 5.",
+    );
   } finally {
     await removePath(root);
   }
@@ -383,6 +388,32 @@ test("a manifest update with no change writes nothing", async () => {
     const after = await stat(file, { bigint: true });
     expect(after.mtimeNs).toBe(before.mtimeNs);
   } finally {
+    await removePath(root);
+  }
+});
+
+// Requirement: a claim lock message names the item kind (issue #2832).
+// Usefulness: the busy error and the stale warning reach a person. Not redundant: no other case
+// reads the name of the claim lock.
+test.each([
+  [7, "Issue claim", "issue claim"],
+  ["pr-5", "Pull request claim", "pull request claim"],
+  ["task-b", "Task claim", "task claim"],
+])("the claim lock of item %s is named for its kind", async (item, label, noun) => {
+  const root = await tempRoot();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await acquireClaim(root, REPO_KEY, item, { batchId: "b1", pid: process.pid });
+    const lock = `${batchPaths(root).claim(REPO_KEY, item)}.lock`;
+    await writeFile(lock, JSON.stringify({ pid: process.pid, startedAt: "then" }));
+    await expect(releaseOwnClaim(root, REPO_KEY, item, "b1")).rejects.toThrow(
+      `${label} is locked by a live process (pid ${process.pid}, started then).`,
+    );
+    await writeFile(lock, JSON.stringify({ pid: 2 ** 30 }));
+    expect(await releaseOwnClaim(root, REPO_KEY, item, "b1")).toBe(true);
+    expect(warn.mock.calls.flat().join("\n")).toContain(`removing stale ${noun} lock (dead pid`);
+  } finally {
+    warn.mockRestore();
     await removePath(root);
   }
 });
