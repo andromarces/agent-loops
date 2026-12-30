@@ -483,7 +483,8 @@ test("an exited-child give-up warning names the test command and omits the comma
 });
 
 // Runs `command` as the setup step or the test step of one trial merge group. Git is answered in
-// process, and `run` stands for `runTestCmd`. The other step, if any, passes with no command child.
+// process, and `run` stands for `runTestCmd`. A setup step before the test step passes with no
+// command child.
 async function runTrialMergeStep(step, command, run) {
   const root = await trackedTempDir("test-cmd-label-trial-", dirs);
   const gitRunner = async (_file, args) => {
@@ -510,17 +511,17 @@ async function runTrialMergeStep(step, command, run) {
   });
 }
 
-// Requirement: the settle and Windows end warnings of a bounded run name its command, setup or
-// test, and omit the command line (issue #2830, ADR 0352 decision 12).
+// Requirement: settle and Windows end warnings name the setup or test command, and omit the command
+// line (issue #2830, ADR 0352 decision 12).
 // Usefulness: follows the label from the trial merge step to the warning text. Not redundant: the
 // cases above call `runTestCmd` directly, and none reads the Windows end warning.
 test.each([
-  ["trial merge setup step", "setup", "linux", "setup command"],
-  ["trial merge setup step", "setup", "win32", "setup command"],
-  ["trial merge test step", "test", "linux", "test command"],
-  ["trial merge test step", "test", "win32", "test command"],
-  ["default call", null, "win32", "test command"],
-])("the warnings of a %s (%s, %s) name the %s", async (_name, step, platform, label) => {
+  ["trial merge setup step", "linux", "setup command", "setup"],
+  ["trial merge setup step", "win32", "setup command", "setup"],
+  ["trial merge test step", "linux", "test command", "test"],
+  ["trial merge test step", "win32", "test command", "test"],
+  ["default call", "win32", "test command", null],
+])("the warnings of a %s on %s name the %s", async (_name, platform, label, step) => {
   const cwd = await setup();
   const command = "SYNTHETIC_KEY=synthetic-value-2830 npm run distinctive-2830";
   state.command = command;
