@@ -45,6 +45,7 @@ import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
 import { exec, ExecError } from "../../src/lib/exec.mjs";
 import { runClaude } from "../../src/agents/claude.mjs";
 import { runAgy } from "../../src/agents/agy.mjs";
+import { withTurnTmpdir } from "../../src/lib/turn-tmpdir.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import {
   basicDeps,
@@ -1240,10 +1241,14 @@ test("the recorded turn child holds the writer stamp", async () => {
   const worker = recordingAdapter([
     async (_state, _prompt, options) => {
       // The adapter reports the turn directory before its CLI, as `runAgent` does.
-      await options.onTurnTmpdir({ dir: "turn" });
-      await options.onTurnChild(process.pid);
-      child = (await readRepoState(repo)).lastDispatch.turnTmpdir.child;
-      return WORKER_REPLY;
+      return withTurnTmpdir(
+        async () => {
+          await options.onTurnChild(process.pid);
+          child = (await readRepoState(repo)).lastDispatch.turnTmpdir.child;
+          return WORKER_REPLY;
+        },
+        { onCreated: options.onTurnTmpdir },
+      );
     },
   ]);
 

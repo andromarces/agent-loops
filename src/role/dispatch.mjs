@@ -1,7 +1,7 @@
 // `agent-loop role dispatch`: initializes the run on the first call. It then charges one step and
 // runs one child turn under the state lock, recording the result in the state file.
 import { appendFile, readFile, rename, rmdir, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { normalizeAgent } from "../agents/index.mjs";
 import { throwIfCanceled } from "../agents/shared.mjs";
 import { DEFAULT_MAX_STEPS, DEFAULT_TIMEOUT, readTaskFile, roleState } from "../lib/args.mjs";
@@ -60,7 +60,11 @@ import {
 } from "../lib/task-issue.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
 import { DEFAULT_TEST_CMD_TIMEOUT_SECONDS, testCmdInput } from "../lib/test-cmd.mjs";
-import { removeAbandonedTurnTmpdir, recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
+import {
+  isTurnTmpdirName,
+  removeAbandonedTurnTmpdir,
+  recheckKeptTurnTmpdir,
+} from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
 import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
@@ -544,6 +548,10 @@ async function dispatchLocked(
       // turn directory. `runChild` then handles it as any failed turn, so the run returns to
       // `active` with the step charged and an error result.
       onTurnTmpdir: async (record) => {
+        // A rerun has its own directory, so the first record moves to the list (ADR 0429).
+        const earlier = state.lastDispatch.turnTmpdir;
+        const warnDropped =
+          earlier && earlier.dir !== record.dir ? await keepTurnDir(state, earlier) : () => {};
         state.lastDispatch.turnTmpdir = record;
         const stored = state.roles[roleName];
         const earlierBytes = stored.sessionPromptBytes;
@@ -558,6 +566,7 @@ async function dispatchLocked(
           setSessionPromptBytes(stored, earlierBytes);
           throw err;
         }
+        warnDropped();
       },
       // The write above counted the prompt for the stored id, which did not receive it. No write
       // here: the next one holds the corrected sum.
@@ -568,6 +577,15 @@ async function dispatchLocked(
       onTurnChild: async (pid) => {
         const turnTmpdir = state.lastDispatch.turnTmpdir;
         if (!turnTmpdir) return;
+        // The removal of the recorded directory ended, so this child is of a rerun with no private
+        // directory. The record keeps its own child, which decides the removal (ADR 0429).
+        if (!isTurnTmpdirName(basename(turnTmpdir.dir))) {
+          const warnDropped = await keepTurnDir(state, turnTmpdir);
+          delete state.lastDispatch.turnTmpdir;
+          await writeState(paths.stateFile, state);
+          warnDropped();
+          return;
+        }
         turnTmpdir.child = { pid, startTime: (await recordedStartTime(pid)) ?? undefined };
         await writeState(paths.stateFile, state);
       },
