@@ -43,7 +43,7 @@ A later read can describe an entry that replaced the directory.
 - The reviewer folder check and its recursive delete are separate calls, so a swap between them is not prevented.
 - A file system that reports inode 0 keeps the directory of a failed setup.
 - A file system can reuse an inode number. A replacement with the recorded numbers then passes the check.
-- A successful removal of a reviewer folder also tries to remove an empty `rev` and `.agent-loop` folder. A failed setup that passes the link checks tries this even when it deletes no folder. A failure there is silent.
+- A successful removal of a reviewer folder also tries to remove an empty `rev` and `.agent-loop` folder. A failed setup that passes the link checks also tries this when it attempts no delete. A failure there is silent.
 - The removal of a registry mark has no time bound, in a failed setup and in a normal removal.
 - The reviewer cleanup of a failed setup has no time bound.
 - A failed mark removal warns and leaves the mark. Only a later turn directory with the same name overwrites it and tries to remove it.
