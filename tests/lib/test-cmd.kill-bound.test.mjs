@@ -94,6 +94,7 @@ vi.mock("../../src/lib/windows-turn-end.mjs", async (importOriginal) => ({
   endWindowsTurn: vi.fn(),
 }));
 
+import { trialMergeGroupsOf } from "../../src/batch/trial-merge.mjs";
 import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
 import { withMutationCheck } from "../../src/lib/snapshot.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
@@ -477,6 +478,70 @@ test("an exited-child give-up warning names the test command and omits the comma
   } finally {
     warn.mockRestore();
     vi.useRealTimers();
+    state.fixedGit = false;
+  }
+});
+
+// Runs `command` as the setup step or the test step of one trial merge group. Git is answered in
+// process, and `run` stands for `runTestCmd`. The other step, if any, passes with no command child.
+async function runTrialMergeStep(step, command, run) {
+  const root = await trackedTempDir("test-cmd-label-trial-", dirs);
+  const gitRunner = async (_file, args) => {
+    let stdout = "";
+    if (args[0] === "rev-parse") stdout = "head";
+    if (args[0] === "worktree" && args[1] === "list") stdout = "worktree /repo\n";
+    return { exitCode: 0, stdout, stderr: "", timedOut: false };
+  };
+  await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: [] }],
+    loops: [11, 12].map((pr) => ({ status: "succeeded", pr })),
+    repo: "repo",
+    base: "main",
+    workTreeRoot: root,
+    setupCmd: step === "setup" ? command : "passing-setup",
+    setupTimeout: 0.05,
+    testCmd: step === "test" ? command : "unrun-test",
+    testCmdTimeout: 0.05,
+    deps: {
+      gitRunner,
+      runTestCmd: async (input) =>
+        input.command === command ? run(input) : { status: "pass", exitCode: 0, tail: "" },
+    },
+  });
+}
+
+// Requirement: the settle and Windows end warnings of a bounded run name its command, setup or
+// test, and omit the command line (issue #2830, ADR 0352 decision 12).
+// Usefulness: follows the label from the trial merge step to the warning text. Not redundant: the
+// cases above call `runTestCmd` directly, and none reads the Windows end warning.
+test.each([
+  ["trial merge setup step", "setup", "linux", "setup command"],
+  ["trial merge setup step", "setup", "win32", "setup command"],
+  ["trial merge test step", "test", "linux", "test command"],
+  ["trial merge test step", "test", "win32", "test command"],
+  ["default call", null, "win32", "test command"],
+])("the warnings of a %s (%s, %s) name the %s", async (_name, step, platform, label) => {
+  const cwd = await setup();
+  const command = "SYNTHETIC_KEY=synthetic-value-2830 npm run distinctive-2830";
+  state.command = command;
+  state.fixedGit = true;
+  endWindowsTurn.mockReset();
+  endWindowsTurn.mockRejectedValue(new Error("step-failure-2830"));
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const run = (input) => runTestCmd({ ...input, platform, killGraceMs: 100 });
+    if (step === null) await run({ command, timeoutSeconds: 0.05, cwd });
+    else await runTrialMergeStep(step, command, run);
+    const warnings = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(warnings).toContain(`warn: ${label}: the child did not exit`);
+    if (platform === "win32") {
+      expect(warnings).toContain(`warn: ${label}: the turn end step failed`);
+      expect(endWindowsTurn.mock.calls[0][0]).toMatchObject({ label });
+    }
+    expect(warnings.includes("synthetic-value-2830")).toBe(false);
+    expect(warnings.includes("distinctive-2830")).toBe(false);
+  } finally {
+    warn.mockRestore();
     state.fixedGit = false;
   }
 });
