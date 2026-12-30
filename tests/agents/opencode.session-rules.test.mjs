@@ -70,7 +70,9 @@ test.each([
     .mockResolvedValueOnce(reply([rule("*")]))
     .mockResolvedValue(turn);
 
-  const { state, result } = resume(options);
+  // A no-shell `build` turn writes its removal plugin before the read (ADR 0426).
+  const env = { TMPDIR: await trackedTempDir("oc-stored-rule-", tempDirs) };
+  const { state, result } = resume({ ...options, env });
   const error = await result.catch((err) => err);
 
   expect(error.message).toBe(
