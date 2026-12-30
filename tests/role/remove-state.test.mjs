@@ -1083,6 +1083,34 @@ test("a removal names a directory that the re-check refuses without its name", a
   expect(linesNaming(warnings.warnings, other.dir)).toHaveLength(1);
 });
 
+// Usefulness: verifies ADR 0429, that a printed line holds the whole path of a directory that stays
+// when the length bound cuts it from the warning of the re-check. Not redundant: each path above fits.
+test("a removal prints the whole long path of a directory that stays", async () => {
+  for (const state of ["current", "tombstone", "tombstone beside a newer run"]) {
+    const { cwd, record } = await newTurnRun();
+    const made = await record(await deadPid());
+    // The record names a parent that this call does not inherit, so the re-check refuses it.
+    const parent = join(dirname(cwd), "p".repeat(Math.max(1, 220 - dirname(cwd).length)));
+    await mkdir(parent);
+    const kept = {
+      ...made,
+      dir: join(parent, basename(made.dir)),
+      parentReal: await realpath(parent),
+    };
+    await rename(made.dir, kept.dir);
+    const paths = await writeRunState(cwd, "finished", { keptTurnTmpdirs: [kept] });
+    if (state !== "current") await toTombstone(paths);
+    if (state === "tombstone beside a newer run") await writeRunState(cwd, "active");
+    const warnings = captureWarnings();
+
+    await removeState(cwd);
+
+    warnings.restore();
+    expect(await exists(kept.dir), state).toBe(true);
+    expect.soft(linesNaming(warnings.warnings, kept.dir), state).toHaveLength(1);
+  }
+});
+
 // Usefulness: verifies ADR 0429, that a linked state file supplies no record, so the turn directory
 // of the run it names stays. Not redundant: every other case reads regular state files.
 test("a linked state file removes no turn directory", async (ctx) => {

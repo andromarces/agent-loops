@@ -215,6 +215,24 @@ test("the oldest entry leaves at the bound with a warning that names its directo
   expect(existsSync(records[0].dir)).toBe(true);
 });
 
+// Usefulness: verifies ADR 0429, that the warning at the bound holds a long path in full. Not
+// redundant: the path in the test above fits the length bound of other warn lines.
+test("the warning at the bound holds a long path in full", async () => {
+  const root = await newTmpRoot();
+  const unmade = (name) => ({ dir: join(root, name), parentReal: root, device: "1", inode: "1" });
+  const long = unmade("p".repeat(400));
+  const others = Array.from({ length: KEPT_TURN_DIRS_MAX - 1 }, (_, index) =>
+    unmade(`al-${index}`),
+  );
+  const state = { keptTurnTmpdirs: [long, ...others] };
+
+  const warnDropped = await keepTurnDir(state, await turnRecord(root, process.pid));
+  warnDropped();
+
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain(long.dir);
+});
+
 // Usefulness: verifies ADR 0429, that the record of a removed directory does not enter the list.
 // Every finished turn leaves such a record, and it must not push a kept entry out at the bound.
 test("the record of a removed directory does not enter the list", async () => {

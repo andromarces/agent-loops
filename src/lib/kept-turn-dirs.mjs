@@ -4,7 +4,7 @@
  * record. `recheckKeptTurnTmpdir` decides every removal.
  */
 import { lstat } from "node:fs/promises";
-import { logWarnFull } from "./log.mjs";
+import { logWarnFull, warnLinesOf } from "./log.mjs";
 import { recheckKeptTurnTmpdir } from "./turn-tmpdir.mjs";
 
 export const KEPT_TURN_DIRS_MAX = 5;
@@ -88,9 +88,9 @@ export async function keepTurnDir(state, record) {
 }
 
 /**
- * Re-checks the records of state files that are about to be deleted. One warning names each directory
- * that stays: the warning of the re-check, or else the one of this function. A null state has no
- * record.
+ * Re-checks the records of state files that are about to be deleted. For each directory that stays,
+ * at least one printed line holds its whole path, after secret redaction. This function prints that
+ * line when no `logWarn` line of the re-check holds the path. A null state has no record.
  */
 export async function releaseTurnDirs(states) {
   const seen = new Set();
@@ -99,7 +99,8 @@ export async function releaseTurnDirs(states) {
     // A directory that is gone is passed over here, because the re-check can warn for it.
     if (!(await stays(record)) || seen.has(record.dir)) continue;
     seen.add(record.dir);
-    if (await recheckKeptTurnTmpdir(record)) {
+    const lines = await warnLinesOf(() => recheckKeptTurnTmpdir(record));
+    if ((await stays(record)) && !lines.some((line) => line.includes(record.dir))) {
       logWarnFull(
         `turn temporary directory stays after the re-check of remove-state, ` +
           `delete it by hand after its processes end: ${record.dir}`,

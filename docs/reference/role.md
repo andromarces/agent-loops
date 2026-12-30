@@ -95,7 +95,7 @@ Operations: `dispatch` (default), `finish`, `abort`, `extend`, `declare-pr`, `re
 
   The command takes the claim `<tombstone>.claim` before the rename, and a later call tries to take the same claim. A call cleans up a tombstone only while it holds that claim. A call that finds the claim held skips that tombstone and can exit 0.
 
-  Before the command deletes a regular state file that it can read, it re-checks the turn directories of that file. This covers the current state, archived states, and tombstones, also on a retry. It tries to remove each directory whose processes ended, and one warning names each one that stays. The removal can be refused, for example under a different inherited temporary directory.
+  Before the command deletes a regular state file that it can read, it re-checks the turn directories of that file. This covers the current state, archived states, and tombstones, also on a retry. It tries to remove each directory whose processes ended. For each one that stays, a warning line holds its whole path, after secret redaction. The removal can be refused, for example under a different inherited temporary directory.
 
   After the rename, the command tries to remove the session entries of the run. It covers the parent session of the current state and of each archived state file. Each entry is under `<runs root>/session-runs/<parent-session>/`. An entry that names another state file stays, and `/var` and `/private/var` spellings of the runs root match. A session directory is removed only when it holds no other entry. A missing entry or directory is not a failure.
 
