@@ -43,12 +43,12 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0039 — [Gate full-suite test runs with a machine-wide test slot](0039-machine-wide-test-slot.md) — partially-superseded by 0046, 0104, 0347
 - 0040 — [Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md) — partially-superseded by 0044, 0256, 0389
 - 0041 — [Declare the run PR after init with `role declare-pr`](0041-declare-the-run-pr-after-init-with-declare-pr.md) — partially-superseded by 0043, 0122
-- 0042 — [Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) — accepted
+- 0042 — [Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) — partially-superseded by 0428
 - 0043 — [Let the headless runtime declare the PR that a worker opens](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) — partially-superseded by 0045, 0129, 0186
 - 0044 — [Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md) — partially-superseded by 0099, 0138, 0256, 0389
 - 0045 — [Gate the finish of a headless run on the PR that its runtime declares](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) — partially-superseded by 0053
 - 0046 — [Default the test slot count to one](0046-default-the-test-slot-count-to-one.md) — accepted
-- 0047 — [Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md) — partially-superseded by 0049, 0068
+- 0047 — [Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md) — partially-superseded by 0049, 0068, 0428
 - 0048 — [Bind the wait-checks states to the PR head commit](0048-bind-the-wait-checks-states-to-the-pr-head-commit.md) — accepted
 - 0049 — [Pin the machine-wide roots for every child turn](0049-pin-the-machine-wide-roots-for-every-child-turn.md) — accepted
 - 0050 — [Let an operator add ignored paths to the local-file copy](0050-let-an-operator-add-ignored-paths-to-the-local-file-copy.md) — accepted
@@ -57,8 +57,8 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0053 — [Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) — partially-superseded by 0328
 - 0058 — [Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md) — partially-superseded by 0063
 - 0063 — [Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md) — partially-superseded by 0213
-- 0068 — [Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md) — partially-superseded by 0069, 0076, 0426
-- 0069 — [Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) — partially-superseded by 0076, 0095
+- 0068 — [Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md) — partially-superseded by 0069, 0076, 0426, 0428
+- 0069 — [Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) — partially-superseded by 0076, 0095, 0428
 - 0070 — [Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md) — partially-superseded by 0084, 0180, 0274, 0276, 0313, 0314, 0322
 - 0071 — [End the Codex reviewer command tree on POSIX after a parent signal](0071-end-the-codex-reviewer-command-tree-on-posix-after-a-parent-signal.md) — accepted
 - 0072 — [Keep the orchestrator command tree gap after a headless parent SIGKILL](0072-keep-the-orchestrator-command-tree-gap-after-a-headless-parent-sigkill.md) — accepted
@@ -77,7 +77,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0088 — [Recover the killed turn when abort ends a dispatched run](0088-recover-the-killed-turn-when-abort-ends-a-dispatched-run.md) — accepted
 - 0093 — [Report a held inherited temporary directory name apart from the possible leftovers](0093-report-a-held-inherited-tmpdir-name-apart-from-the-possible-leftovers.md) — superseded by 0095
 - 0094 — [Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md) — partially-superseded by 0140, 0190, 0267
-- 0095 — [Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) — partially-superseded by 0108
+- 0095 — [Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) — partially-superseded by 0108, 0428
 - 0096 — [Wait for a held slot in a bounded red run and report a miss](0096-wait-for-a-held-slot-in-a-bounded-red-run-and-report-a-miss.md) — partially-superseded by 0389
 - 0099 — [Let a targeted run include tests that read a changed non-module file by path](0099-let-a-targeted-run-include-tests-that-read-a-changed-non-module-file-by-path.md) — partially-superseded by 0256, 0389
 - 0100 — [Arm the main work tree watch before the child turn](0100-arm-the-main-work-tree-watch-before-the-child-turn.md) — accepted
@@ -173,7 +173,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0220 — [Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) — accepted
 - 0222 — [Keep terminal concurrent runs until the overlap check](0222-keep-terminal-concurrent-runs-until-the-overlap-check.md) — accepted
 - 0223 — [Restate the targeted-run rule beside the worker task text](0223-restate-the-targeted-run-rule-beside-the-worker-task-text.md) — partially-superseded by 0256, 0389
-- 0225 — [Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) — partially-superseded by 0258, 0415
+- 0225 — [Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) — partially-superseded by 0258, 0415, 0428
 - 0226 — [Read a batch pull request head from a temporary ref](0226-read-a-batch-pull-request-head-from-a-temporary-ref.md) — accepted
 - 0227 — [Skip the parent dependency install for an out-of-tree task](0227-skip-the-parent-dependency-install-for-an-out-of-tree-task.md) — partially-superseded by 0389
 - 0228 — [Resume a batch loop whose task was replaced before its first push](0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md) — partially-superseded by 0229
@@ -318,5 +318,6 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0424 — [Add no skipped entry for a preflight read that an interrupt cancels](0424-add-no-skipped-entry-for-a-preflight-read-that-an-interrupt-cancels.md) — accepted
 - 0425 — [Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) — accepted
 - 0426 — [Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md) — accepted
+- 0428 — [Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md) — accepted
 - 0431 — [Name the item kind in batch texts](0431-name-the-item-kind-in-batch-texts.md) — accepted
 - 0432 — [Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md) — accepted

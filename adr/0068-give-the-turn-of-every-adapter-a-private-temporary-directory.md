@@ -20,6 +20,10 @@ Superseded by [ADR 0426: Refuse worktree removal on OpenCode no-shell build turn
 
 - The consequence on a failed creation, which warns and uses the inherited directory: it no longer holds for an OpenCode worker `build` turn under `--worker-no-shell`. That turn stops. It holds for every other turn.
 
+Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
+
+- The exact-name leave-out of the turn directories of this process, which the ADR 0069 and ADR 0095 paragraphs keep, for a failed setup. The runtime drops the name, also when the directory stays. A report can then list that directory.
+
 Decisions 1 to 3 remain in force: every adapter, one place, and recovery.
 
 ## Date
@@ -68,6 +72,7 @@ Andro Marces
 - [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md)
 - Superseded by: [ADR 0069](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md)
 - Superseded by: [ADR 0076](0076-leave-out-an-inherited-tmpdir-entry-that-the-settle-re-read-no-longer-holds.md)
+- Superseded by: [ADR 0428](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md)
 - [ADR 0063: Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md)
 - Implementation:
   - Source: `runAgent` and `defaultAgents` in `src/agents/index.mjs`, `src/agents/claude.mjs`, `src/agents/agy.mjs`, `src/agents/copilot.mjs`, `src/agents/opencode.mjs`

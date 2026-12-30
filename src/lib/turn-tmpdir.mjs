@@ -12,6 +12,7 @@ import { ownerAlive } from "./process-identity.mjs";
 import { redactAndClean } from "./redact.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
+import { withTimeBound } from "./time-bound.mjs";
 import { TRACE2_DIR_NAME } from "./evidence/hook-outside-slot.mjs";
 import { SLOT_LOG_FILE, slotLogEnv } from "./test-slot-log.mjs";
 import {
@@ -34,8 +35,8 @@ const PREFIX = "al-";
 
 // Names of the directories that this process created and has not finished removing. Only these
 // exact names are the runtime's own: the prefix alone is not, because a reviewer can create
-// `al-probe`. A name leaves the set when the removal ends, whatever its outcome. The registry of
-// `turn-tmpdir-registry.mjs` holds the same names for every other process on the host.
+// `al-probe`. A name leaves the set when the removal ends, whatever its outcome, or when a failed
+// setup has no identity to remove by.
 const createdNames = new Set();
 
 /** True for the name of a turn directory that this process created and has not finished removing. */
@@ -43,25 +44,12 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
 
 /**
  * Runs `run(env)` with a private temporary directory for one child turn and removes it afterward
- * on every outcome. `env` sets `TMPDIR`, `TEMP`, and `TMP` to the directory, which `mkdtemp`
- * creates under the inherited temporary directory with a unique name, so the child and its
- * commands leave nothing in the inherited one and a concurrent process never loses an entry.
- * `env` also pins the runs root, the test-slot directory, and the session-record
- * directory to the paths that the parent resolves, so the child shares them with every other
- * process on the host. A value that the user set for one of those overrides wins. `env` also
- * lists the inherited temporary directories in `AGENT_LOOP_INHERITED_TMPDIR`, for the installer
- * check of a package-runner root. `env` is undefined, after a warning, when the directory setup
- * fails. A failed or refused removal warns and never fails the turn. The caller awaits the
- * child first, so no child of the turn is left to write into the directory. The removal helper
- * ends at `removalBoundMs`, so the turn never waits longer for it. `onCreated(record)` is awaited
- * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
- * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
- * `run` never starts, the directory is removed, and the error is thrown to the caller.
- * `onTurnEvidence({ trace2Dir, slotLogPath })` is awaited after `run` and before the removal, so
- * the caller reads the turn-scoped Git trace2 files and the wrapper intervals while they exist. The
- * trace2 target is set in the child environment only when the caller asks for the evidence and the
- * runtime environment carries no GIT_TRACE2_EVENT, with the brief and max-file settings forced off.
- * A failed call warns and never changes the turn (ADR 0207).
+ * on every outcome. `env` points `TMPDIR`, `TEMP`, and `TMP` to it and carries the pins of
+ * `rootPins`. `env` is undefined, after a warning, when the directory setup fails, which can leave
+ * the directory (ADR 0428). A failed or refused removal warns and never fails the turn. A failed
+ * `onCreated(record)`, awaited before `run`, removes the directory and throws.
+ * `onTurnEvidence({ trace2Dir, slotLogPath })` runs before the removal, and its failure only warns
+ * (ADR 0207).
  */
 export async function withTurnTmpdir(
   run,
@@ -72,7 +60,7 @@ export async function withTurnTmpdir(
   const pins = rootPins();
   const inherited = inheritedTmpdirsForChild(tmpdir());
   try {
-    created = await createTurnTmpdir();
+    created = await createTurnTmpdir(removalBoundMs);
     logDebug(`turn temporary directory created: ${created.dir}`);
   } catch (err) {
     logWarn(`turn temporary directory setup failed: ${errorLine(err)}`);
@@ -129,40 +117,45 @@ export async function withTurnTmpdir(
 }
 
 /**
- * Creates the directory and records what the removal needs to recognize it: the real path of the
- * parent and the device and inode of the directory.
+ * Creates the directory and records what the removal uses to recognize it: the parent real path,
+ * and the directory device and inode.
  * known-limit: a replacement between `mkdtemp` and the `lstat` is recorded as the directory. The
  * name is random and exists only after `mkdtemp`, and Node cannot create a directory and read its
  * identity in one call.
+ * A later step that fails runs the removal for that identity. With no identity read, nothing
+ * is deleted, because a later read can describe a replacement (ADR 0428).
  */
-async function createTurnTmpdir() {
+async function createTurnTmpdir(boundMs) {
   // Absolute, so the child reads the same path from any working directory.
   const dir = await mkdtemp(join(resolve(tmpdir()), PREFIX));
   createdNames.add(basename(dir));
-  const stat = await lstat(dir, { bigint: true });
-  if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
-  await registerTurnTmpdir(basename(dir), stat);
-  return {
-    dir,
-    parentReal: dirname(await realpath(dir)),
-    device: String(stat.dev),
-    inode: String(stat.ino),
-  };
+  let identity = null;
+  try {
+    const stat = await lstat(dir, { bigint: true });
+    if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
+    identity = { device: String(stat.dev), inode: String(stat.ino) };
+    await registerTurnTmpdir(basename(dir), stat);
+    return { dir, parentReal: dirname(await realpath(dir)), ...identity };
+  } catch (err) {
+    if (identity !== null) {
+      await removeTurnTmpdir({ dir, ...identity }, boundMs);
+    } else {
+      createdNames.delete(basename(dir));
+      logWarn(`turn temporary directory not removed, its identity is not known: ${dir}`);
+    }
+    throw err;
+  }
 }
 
 /**
- * Removes the directory that `withTurnTmpdir` created, in a short-lived helper process
- * (`turn-tmpdir-remove.mjs`) that `execBounded` ends at `boundMs`, by SIGTERM and then SIGKILL, or
- * by `taskkill` on Windows, and that `killTreeOnExit` registers for the end of this process. The
- * helper acts only on a directory with the recorded device and inode, and refuses, deleting
- * nothing, on any other. A replacement before or during the removal loses nothing, and a swap of
- * a parent path component cannot steer a delete. A refusal, a failure, a timeout, and a kill warn
- * and never throw.
- * known-limit: a directory nested below the target can still be swapped during the delete, and a
- * replacement between the final identity check and the `rmdir` loses at most an empty directory,
- * because Node has no directory-handle delete. The identity check relies on the device and inode
- * that the platform reports, which is not verified on Windows. A mismatch there
- * refuses and leaves the directory in place.
+ * Removes the directory that `withTurnTmpdir` created, through the helper
+ * `turn-tmpdir-remove.mjs`, which `execBounded` ends past its time bound. The helper acts only on
+ * a directory with the recorded device and inode, and refuses, deleting nothing, on any other. A
+ * refusal, a failure, a timeout, and a kill warn and never throw.
+ * known-limit: a nested directory can still be swapped during the delete, because Node has no
+ * directory-handle delete. A replacement between the final identity check and the `rmdir` loses at
+ * most an empty directory. The identity check relies on the reported device and inode, which is
+ * not verified on Windows.
  */
 async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, logKept = () => {}) {
   // `logKept` runs after each warning of a directory that stays.
@@ -173,20 +166,32 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, log
     recordRunWarning(message);
   };
   try {
+    let parent = parentReal;
+    let helperMs = boundMs;
+    // A failed setup passes no `parentReal`.
+    if (parent === undefined) {
+      const start = performance.now();
+      const late = `the parent lookup passed its bound of ${boundMs} ms`;
+      parent = await withTimeBound(boundMs, late, ({ stopped }) =>
+        Promise.race([realpath(dirname(dir)), stopped]),
+      );
+      // At least 1 ms, because 0 gives `execBounded` no bound.
+      helperMs = Math.max(1, Math.floor(boundMs - (performance.now() - start)));
+    }
     const result = await execBounded(
       process.execPath,
-      [REMOVER, parentReal, basename(dir), device, inode],
-      { cwd: dirname(dir), timeoutMs: boundMs },
+      [REMOVER, parent, basename(dir), device, inode],
+      { cwd: dirname(dir), timeoutMs: helperMs },
     );
     if (result.exitCode === 0 && result.timedOut) {
       // Exit code 0 proves the removal, so no delete by hand is asked for.
       logWarn(
-        `turn temporary directory removed, but the removal helper run passed its bound of ${boundMs} ms: ${dir}`,
+        `turn temporary directory removed, but the removal helper run passed its bound of ${helperMs} ms: ${dir}`,
       );
     } else if (result.exitCode === 0) {
       logDebug(`turn temporary directory removed: ${dir}`);
     } else if (result.timedOut) {
-      failure(`the removal helper run passed its bound of ${boundMs} ms`);
+      failure(`the removal helper run passed its bound of ${helperMs} ms`);
     } else if (result.exitCode === REMOVER_REFUSED) {
       logWarn(`turn temporary directory not removed, it is not the directory created: ${dir}`);
       logKept();

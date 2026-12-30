@@ -12,6 +12,12 @@ The superseded part is the literal root list of `/tmp` and `/private/tmp` on POS
 
 Partially superseded by [ADR 0415](0415-send-each-headless-orchestrator-rule-once-per-conversation.md) in part. The replaced part is decision 5, only for the headless orchestrator prompt. That prompt states only the actions of the rule. Every other part stays in force.
 
+Superseded by [ADR 0428: Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md):
+
+- Decision 1's exact-name exclusion and decision 3, for a failed setup: the read can list the directory that a failed setup leaves.
+
+This limits the private turn directory exclusion that the paragraph on ADR 0258 keeps.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0108: Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md). The replaced parts are:
