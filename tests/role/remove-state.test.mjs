@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   rmdir,
@@ -29,6 +30,7 @@ const roots = [];
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   restoreRunsRoot();
   await Promise.all(roots.splice(0).map((path) => removePath(path)));
 });
@@ -906,6 +908,271 @@ test("a recorded live child process keeps the directory", async () => {
   expect(result.payload.removed).toBe(false);
   expect(result.payload.reason).toMatch(/live child/i);
   expect(await exists(paths.stateDir)).toBe(true);
+});
+
+/**
+ * A runs root with an inherited temporary directory beside it. `record` makes one turn directory
+ * there and returns its record, whose child is `pid`.
+ */
+async function newTurnRun() {
+  const cwd = await newRunsRoot();
+  const tmpRoot = join(dirname(cwd), "turns");
+  await mkdir(tmpRoot);
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tmpRoot);
+  const record = async (pid) => {
+    const dir = await mkdtemp(join(tmpRoot, "al-"));
+    const stat = await lstat(dir, { bigint: true });
+    return {
+      dir,
+      parentReal: await realpath(tmpRoot),
+      device: String(stat.dev),
+      inode: String(stat.ino),
+      child: { pid },
+    };
+  };
+  return { cwd, tmpRoot, record };
+}
+
+/** The warn lines that hold the path of `dir`. */
+const linesNaming = (warnings, dir) => warnings.filter((line) => line.includes(dir));
+
+/** Writes one archive beside the current state that holds the turn directory records in `state`. */
+const writeRecordArchive = (paths, day, state) =>
+  writeFile(
+    join(paths.stateDir, archiveName(day)),
+    `${JSON.stringify({ cwd: "x", lifecycle: "aborted", ...state })}\n`,
+  );
+
+/** Renames the state directory of `paths` to a tombstone, as an interrupted removal leaves it. */
+const toTombstone = (paths) =>
+  rename(
+    paths.stateDir,
+    join(paths.root, `.removing-${basename(paths.stateDir)}-0123456789abcdef`),
+  );
+
+const lastTurn = (record) => ({ role: "worker", turnTmpdir: record });
+
+// Usefulness: verifies ADR 0429, that a removal re-checks every recorded turn directory, and names
+// each one that stays, because no record of it is left. Not redundant with the guard test above,
+// which keeps the state.
+test("a removal removes an ended turn directory and names each one that stays", async () => {
+  const { cwd, record } = await newTurnRun();
+  const running = await record(process.pid);
+  const ended = await record(await deadPid());
+  const paths = await writeRunState(cwd, "finished", {
+    keptTurnTmpdirs: [running],
+    lastDispatch: { role: "worker", turnTmpdir: ended },
+  });
+  const warnings = captureWarnings();
+
+  const result = await removeState(cwd);
+
+  warnings.restore();
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(paths.stateDir)).toBe(false);
+  expect([await exists(running.dir), await exists(ended.dir)]).toEqual([true, false]);
+  expect(linesNaming(warnings.warnings, running.dir)).toHaveLength(1);
+  expect(linesNaming(warnings.warnings, ended.dir)).toEqual([]);
+});
+
+// Usefulness: verifies ADR 0429, that the records of each archive are re-checked before the delete,
+// and that a directory which two files hold is named one time. Not redundant: the test above holds
+// every record in the current state.
+test("a removal re-checks the records of each archive", async () => {
+  const { cwd, record } = await newTurnRun();
+  const running = await record(process.pid);
+  const listed = await record(await deadPid());
+  const last = await record(await deadPid());
+  const paths = await writeRunState(cwd, "finished", { keptTurnTmpdirs: [running] });
+  await writeRecordArchive(paths, 1, { keptTurnTmpdirs: [listed, running] });
+  await writeRecordArchive(paths, 2, { lastDispatch: lastTurn(last) });
+  const warnings = captureWarnings();
+
+  const result = await removeState(cwd);
+
+  warnings.restore();
+  expect(result.payload.removed).toBe(true);
+  expect([await exists(listed.dir), await exists(last.dir), await exists(running.dir)]).toEqual([
+    false,
+    false,
+    true,
+  ]);
+  expect(linesNaming(warnings.warnings, running.dir)).toHaveLength(1);
+});
+
+// Usefulness: verifies ADR 0429, that a retry re-checks the records of a tombstone, and that the
+// warning of a removal whose delete fails does not state that the run is removed.
+test("a retry after a failed delete re-checks the records of the tombstone", async () => {
+  const { cwd, tmpRoot, record } = await newTurnRun();
+  const last = await record(await deadPid());
+  const archived = await record(await deadPid());
+  const paths = await writeRunState(cwd, "finished", { lastDispatch: lastTurn(last) });
+  await writeRecordArchive(paths, 1, { keptTurnTmpdirs: [archived] });
+  const busyRemove = async (path, options) => {
+    if (basename(path).startsWith(".removing-")) {
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    }
+    return rm(path, options);
+  };
+  // Another inherited temporary directory makes the removal refuse both directories.
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, dirname(tmpRoot));
+  const warnings = captureWarnings();
+
+  const first = await removeState(cwd, { remove: busyRemove });
+
+  expect(first.payload.removed).toBe(false);
+  expect(linesNaming(warnings.warnings, last.dir)).toHaveLength(1);
+  expect(linesNaming(warnings.warnings, archived.dir)).toHaveLength(1);
+  expect(warnings.warnings.filter((line) => line.includes("run is removed"))).toEqual([]);
+  expect([await exists(last.dir), await exists(archived.dir)]).toEqual([true, true]);
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, tmpRoot);
+
+  const second = await removeState(cwd);
+
+  warnings.restore();
+  expect(second.payload.removed).toBe(true);
+  expect([await exists(last.dir), await exists(archived.dir)]).toEqual([false, false]);
+});
+
+// Usefulness: verifies ADR 0429, that a sweep re-checks each file of a tombstone, with no current
+// state and beside a newer run. A directory that the newer run holds stays while its child runs.
+test("a sweep re-checks the records of each file of a tombstone", async () => {
+  for (const current of ["missing", "newer run"]) {
+    const { cwd, record } = await newTurnRun();
+    const running = await record(process.pid);
+    const ended = await record(await deadPid());
+    const archived = await record(await deadPid());
+    const paths = await writeRunState(cwd, "finished", {
+      keptTurnTmpdirs: [running],
+      lastDispatch: lastTurn(ended),
+    });
+    await writeRecordArchive(paths, 1, { keptTurnTmpdirs: [archived] });
+    await toTombstone(paths);
+    if (current === "newer run") {
+      await writeRunState(cwd, "active", { keptTurnTmpdirs: [running] });
+    }
+    const warnings = captureWarnings();
+
+    await removeState(cwd);
+
+    warnings.restore();
+    expect(
+      [await exists(ended.dir), await exists(archived.dir), await exists(running.dir)],
+      current,
+    ).toEqual([false, false, true]);
+    expect(linesNaming(warnings.warnings, running.dir), current).toHaveLength(1);
+    expect(await movedNames(paths.root), current).toEqual([]);
+  }
+});
+
+// Usefulness: verifies ADR 0429, that a directory which the re-check refuses without its name still
+// gets one warning that names it. Not redundant: the re-check names every directory above.
+test("a removal names a directory that the re-check refuses without its name", async () => {
+  const { cwd, record } = await newTurnRun();
+  const made = await record(await deadPid());
+  const other = { ...made, dir: join(dirname(made.dir), "other-name") };
+  await rename(made.dir, other.dir);
+  await writeRunState(cwd, "finished", { keptTurnTmpdirs: [other] });
+  const warnings = captureWarnings();
+
+  const result = await removeState(cwd);
+
+  warnings.restore();
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(other.dir)).toBe(true);
+  expect(linesNaming(warnings.warnings, other.dir)).toHaveLength(1);
+});
+
+// Usefulness: verifies ADR 0429, that a printed line holds the whole path of a directory that stays
+// when the length bound cuts it from the warning of the re-check. Not redundant: each path above fits.
+test("a removal prints the whole long path of a directory that stays", async () => {
+  for (const state of ["current", "tombstone", "tombstone beside a newer run"]) {
+    const { cwd, record } = await newTurnRun();
+    const made = await record(await deadPid());
+    // The record names a parent that this call does not inherit, so the re-check refuses it.
+    const parent = join(dirname(cwd), "p".repeat(Math.max(1, 220 - dirname(cwd).length)));
+    await mkdir(parent);
+    const kept = {
+      ...made,
+      dir: join(parent, basename(made.dir)),
+      parentReal: await realpath(parent),
+    };
+    await rename(made.dir, kept.dir);
+    const paths = await writeRunState(cwd, "finished", { keptTurnTmpdirs: [kept] });
+    if (state !== "current") await toTombstone(paths);
+    if (state === "tombstone beside a newer run") await writeRunState(cwd, "active");
+    const warnings = captureWarnings();
+
+    await removeState(cwd);
+
+    warnings.restore();
+    expect(await exists(kept.dir), state).toBe(true);
+    expect.soft(linesNaming(warnings.warnings, kept.dir), state).toHaveLength(1);
+  }
+});
+
+// Usefulness: verifies ADR 0429, that a linked state file supplies no record, so the turn directory
+// of the run it names stays. Not redundant: every other case reads regular state files.
+test("a linked state file removes no turn directory", async (ctx) => {
+  for (const linked of ["current state", "archive", "tombstone state"]) {
+    const { cwd, record } = await newTurnRun();
+    const other = await record(await deadPid());
+    const otherRun = await writeRunState(join(dirname(cwd), "other-tree"), "finished", {
+      lastDispatch: lastTurn(other),
+    });
+    const paths = await writeRunState(cwd, "finished");
+    const file = linked === "archive" ? join(paths.stateDir, archiveName(1)) : paths.stateFile;
+    await rm(file, { force: true });
+    await symlinkOrSkip(ctx, otherRun.stateFile, file, "file");
+    if (linked === "tombstone state") await toTombstone(paths);
+
+    const result = await removeState(cwd);
+
+    expect(result.exitCode, linked).toBe(0);
+    expect(result.payload.removed, linked).toBe(true);
+    expect(await exists(other.dir), linked).toBe(true);
+    expect(await exists(otherRun.stateFile), linked).toBe(true);
+    expect(await exists(paths.stateDir), linked).toBe(false);
+    expect(await movedNames(paths.root), linked).toEqual([]);
+  }
+});
+
+// Usefulness: verifies ADR 0429, that a state file whose type cannot be read supplies no record. Not
+// redundant: the linked case reads the type of its file.
+test("a state file whose type cannot be read removes no turn directory", async () => {
+  const { cwd, record } = await newTurnRun();
+  const ended = await record(await deadPid());
+  const paths = await writeRunState(cwd, "finished", { lastDispatch: lastTurn(ended) });
+  // The removal reads the type of the current state file in the tombstone.
+  const failing = (file, options) =>
+    basename(file) === "state.json" && dirname(file) !== paths.stateDir
+      ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }))
+      : lstat(file, options);
+
+  const result = await removeState(cwd, { lstat: failing });
+
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(ended.dir)).toBe(true);
+});
+
+// Usefulness: every finished turn leaves the record of a removed directory in `lastDispatch`, and a
+// removal from another temporary directory must not warn about it.
+test("a removal stays silent about a turn directory that is gone", async () => {
+  const cwd = await newRunsRoot();
+  const dir = join(dirname(cwd), "al-gone");
+  await writeRunState(cwd, "finished", {
+    lastDispatch: {
+      role: "worker",
+      turnTmpdir: { dir, parentReal: dirname(cwd), device: "1", inode: "1" },
+    },
+  });
+  const warnings = captureWarnings();
+
+  const result = await removeState(cwd);
+
+  warnings.restore();
+  expect(result.payload.removed).toBe(true);
+  expect(warnings.warnings).toEqual([]);
 });
 
 // Usefulness: a recorded child pid that no longer runs must not block cleanup, or every finished

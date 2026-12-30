@@ -74,7 +74,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0084 — [Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md) — partially-superseded by 0274, 0313, 0314
 - 0085 — [Let the inherited temporary directory re-check read a terminal run](0085-let-the-tmpdir-re-check-read-a-terminal-run.md) — superseded by 0095
 - 0086 — [Leave out a read-only access whose modification time predates the turn window](0086-leave-out-a-read-only-access-whose-modification-time-predates-the-turn-window.md) — partially-superseded by 0107
-- 0088 — [Recover the killed turn when abort ends a dispatched run](0088-recover-the-killed-turn-when-abort-ends-a-dispatched-run.md) — accepted
+- 0088 — [Recover the killed turn when abort ends a dispatched run](0088-recover-the-killed-turn-when-abort-ends-a-dispatched-run.md) — partially-superseded by 0095, 0429
 - 0093 — [Report a held inherited temporary directory name apart from the possible leftovers](0093-report-a-held-inherited-tmpdir-name-apart-from-the-possible-leftovers.md) — superseded by 0095
 - 0094 — [Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md) — partially-superseded by 0140, 0190, 0267
 - 0095 — [Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) — partially-superseded by 0108, 0428
@@ -319,6 +319,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0425 — [Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) — partially-superseded by 0430
 - 0426 — [Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md) — accepted
 - 0428 — [Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md) — accepted
+- 0429 — [Keep the turn directory records that a new dispatch replaces](0429-keep-the-turn-directory-records-that-a-new-dispatch-replaces.md) — accepted
 - 0430 — [Rerun a missing OpenCode session as a first turn](0430-rerun-a-missing-opencode-session-as-a-first-turn.md) — accepted
 - 0431 — [Name the item kind in batch texts](0431-name-the-item-kind-in-batch-texts.md) — accepted
 - 0432 — [Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md) — accepted

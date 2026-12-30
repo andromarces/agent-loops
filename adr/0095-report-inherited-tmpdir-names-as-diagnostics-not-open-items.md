@@ -25,6 +25,7 @@ This ADR supersedes every reporting rule of [ADR 0076: Leave out an inherited te
 - ADR 0085 decisions 1 to 3 and every consequence: the terminal-run read of the removed command.
 - ADR 0093 decisions 1 to 10 and every consequence: the settled field and the Windows and macOS ownership probes.
 - [ADR 0069: Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md), decision 3's sentence that the parent may report a `registered/` name under `open`. The hint itself, the registry, and the failure rule stay in force.
+- [ADR 0088: Recover the killed turn when abort ends a dispatched run](0088-recover-the-killed-turn-when-abort-ends-a-dispatched-run.md), decision 4's sentence about `recheck-tmpdir`. This ADR removes that command.
 
 Decisions 1 to 3 of [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md), the private directory, identity, and cleanup decisions of [ADR 0047: Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md), and the abandoned-dispatch recovery of ADR 0058, ADR 0063, and ADR 0088 stay in force.
 

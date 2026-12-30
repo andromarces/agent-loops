@@ -10,6 +10,8 @@ import { redactEnvSecrets } from "./redact.mjs";
 
 const MAX_LENGTH = 300;
 
+const warnCollectors = new Set();
+
 let verbose = false;
 let stderrOnly = false;
 
@@ -60,7 +62,21 @@ export function logInfoFull(message) {
 }
 
 export function logWarn(message) {
-  console.error(`[agent-loop] warn: ${truncate(message)}`);
+  const line = truncate(message);
+  for (const lines of warnCollectors) lines.push(line);
+  console.error(`[agent-loop] warn: ${line}`);
+}
+
+/** Runs `run` and returns each message that `logWarn` printed meanwhile, as cut and redacted. */
+export async function warnLinesOf(run) {
+  const lines = [];
+  warnCollectors.add(lines);
+  try {
+    await run();
+  } finally {
+    warnCollectors.delete(lines);
+  }
+  return lines;
 }
 
 /**
