@@ -6,6 +6,19 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 // Answers `git` from memory (`untrackedFilesGit`) for the cases that assert no Git result, so no
 // `git` process runs. The mutation and ignore cases keep a real repository.
 const gitDouble = vi.hoisted(() => ({ answer: null }));
+
+// `run` replaces the `.gitignore` write of a scratch folder.
+const scratchWrite = vi.hoisted(() => ({ run: null }));
+vi.mock("node:fs/promises", async (importActual) => {
+  const actual = await importActual();
+  return {
+    ...actual,
+    writeFile: (path, data, options) =>
+      scratchWrite.run && String(path).endsWith(".gitignore")
+        ? scratchWrite.run()
+        : actual.writeFile(path, data, options),
+  };
+});
 vi.mock("execa", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -152,6 +165,34 @@ test("a cancel during the baseline read removes the scratch folder", async () =>
     await expect(run).rejects.toMatchObject({ isCanceled: true });
     expect(await exists(join(repo, SCRATCH_PARENT))).toBe(false);
   } finally {
+    await dropRepo(repo);
+  }
+});
+
+// Usefulness: acceptance #2831 — a cancel inside a scratch setup that then fails stays a cancel,
+// and the cleanup leaves no folder.
+test("a cancel during a failed scratch setup stays a cancel and leaves no folder", async () => {
+  const repo = await cleanRepo();
+  const controller = new AbortController();
+  scratchWrite.run = () => {
+    controller.abort();
+    return Promise.reject(new Error("no space left"));
+  };
+  const warnings = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const run = runChild({
+      agents: { rev: scripted([async () => "done"]) },
+      role: { kind: "rev", sessionId: null },
+      roleName: "reviewer",
+      prompt: "review it",
+      cwd: repo,
+      signal: controller.signal,
+    });
+    await expect(run).rejects.toMatchObject({ isCanceled: true });
+    expect(await exists(join(repo, SCRATCH_PARENT))).toBe(false);
+  } finally {
+    scratchWrite.run = null;
+    warnings.mockRestore();
     await dropRepo(repo);
   }
 });

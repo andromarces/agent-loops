@@ -34,8 +34,9 @@ const PREFIX = "al-";
 
 // Names of the directories that this process created and has not finished removing. Only these
 // exact names are the runtime's own: the prefix alone is not, because a reviewer can create
-// `al-probe`. A name leaves the set when the removal ends, whatever its outcome. The registry of
-// `turn-tmpdir-registry.mjs` holds the same names for every other process on the host.
+// `al-probe`. A name leaves the set when the removal ends, whatever its outcome, or when a failed
+// setup has no identity to remove by. The registry of `turn-tmpdir-registry.mjs` holds the same
+// names for every other process on the host.
 const createdNames = new Set();
 
 /** True for the name of a turn directory that this process created and has not finished removing. */
@@ -51,9 +52,10 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * process on the host. A value that the user set for one of those overrides wins. `env` also
  * lists the inherited temporary directories in `AGENT_LOOP_INHERITED_TMPDIR`, for the installer
  * check of a package-runner root. `env` is undefined, after a warning, when the directory setup
- * fails. A failed or refused removal warns and never fails the turn. The caller awaits the
- * child first, so no child of the turn is left to write into the directory. The removal helper
- * ends at `removalBoundMs`, so the turn never waits longer for it. `onCreated(record)` is awaited
+ * fails, which can leave the directory (ADR 0428). A failed or refused removal warns and never
+ * fails the turn. The caller awaits the child first, so no child of the turn is left to write
+ * into the directory. The removal helper ends at `removalBoundMs`, so the turn never waits longer
+ * for it. `onCreated(record)` is awaited
  * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
  * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
  * `run` never starts, the directory is removed, and the error is thrown to the caller.
@@ -72,7 +74,7 @@ export async function withTurnTmpdir(
   const pins = rootPins();
   const inherited = inheritedTmpdirsForChild(tmpdir());
   try {
-    created = await createTurnTmpdir();
+    created = await createTurnTmpdir(removalBoundMs);
     logDebug(`turn temporary directory created: ${created.dir}`);
   } catch (err) {
     logWarn(`turn temporary directory setup failed: ${errorLine(err)}`);
@@ -134,20 +136,29 @@ export async function withTurnTmpdir(
  * known-limit: a replacement between `mkdtemp` and the `lstat` is recorded as the directory. The
  * name is random and exists only after `mkdtemp`, and Node cannot create a directory and read its
  * identity in one call.
+ * A later step that fails runs the removal for that identity. With no identity read, nothing
+ * is deleted, because a later read can describe a replacement (ADR 0428).
  */
-async function createTurnTmpdir() {
+async function createTurnTmpdir(boundMs) {
   // Absolute, so the child reads the same path from any working directory.
   const dir = await mkdtemp(join(resolve(tmpdir()), PREFIX));
   createdNames.add(basename(dir));
-  const stat = await lstat(dir, { bigint: true });
-  if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
-  await registerTurnTmpdir(basename(dir), stat);
-  return {
-    dir,
-    parentReal: dirname(await realpath(dir)),
-    device: String(stat.dev),
-    inode: String(stat.ino),
-  };
+  let identity = null;
+  try {
+    const stat = await lstat(dir, { bigint: true });
+    if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
+    identity = { device: String(stat.dev), inode: String(stat.ino) };
+    await registerTurnTmpdir(basename(dir), stat);
+    return { dir, parentReal: dirname(await realpath(dir)), ...identity };
+  } catch (err) {
+    if (identity !== null) {
+      await removeTurnTmpdir({ dir, ...identity }, boundMs);
+    } else {
+      createdNames.delete(basename(dir));
+      logWarn(`turn temporary directory not removed, its identity is not known: ${dir}`);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -173,9 +184,11 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, log
     recordRunWarning(message);
   };
   try {
+    // A failed setup passes no `parentReal`.
+    const parent = parentReal ?? (await realpath(dirname(dir)));
     const result = await execBounded(
       process.execPath,
-      [REMOVER, parentReal, basename(dir), device, inode],
+      [REMOVER, parent, basename(dir), device, inode],
       { cwd: dirname(dir), timeoutMs: boundMs },
     );
     if (result.exitCode === 0 && result.timedOut) {

@@ -1,22 +1,47 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
-const hook = vi.hoisted(() => ({ failRemove: false, failLstat: null, root: null }));
+// `failWrite(folder)` runs after a partial `.gitignore` write, and then the write fails.
+const hook = vi.hoisted(() => ({
+  failRemove: false,
+  failLstat: null,
+  failLstatOnce: false,
+  failWrite: null,
+  id: null,
+  root: null,
+}));
+
+vi.mock("node:crypto", async (importActual) => {
+  const actual = await importActual();
+  return {
+    ...actual,
+    randomBytes: (size) => (hook.id ? Buffer.from(hook.id, "hex") : actual.randomBytes(size)),
+  };
+});
 
 vi.mock("node:fs/promises", async (importActual) => {
   const actual = await importActual();
   return {
     ...actual,
-    lstat: (path, options) =>
-      path === hook.failLstat
-        ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }))
-        : actual.lstat(path, options),
+    lstat: (path, options) => {
+      if (path !== hook.failLstat) return actual.lstat(path, options);
+      if (hook.failLstatOnce) hook.failLstat = null;
+      return Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }));
+    },
     rm: (path, options) =>
       hook.failRemove
         ? Promise.reject(new Error("the removal was refused"))
         : actual.rm(path, options),
+    writeFile: async (path, data, options) => {
+      if (!hook.failWrite || basename(path) !== ".gitignore") {
+        return actual.writeFile(path, data, options);
+      }
+      await actual.writeFile(path, "", options);
+      await hook.failWrite(dirname(path));
+      throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+    },
   };
 });
 
@@ -31,7 +56,37 @@ vi.mock("../../src/lib/snapshot.mjs", async (importActual) => {
 const { createReviewerScratch, removeReviewerScratch } =
   await import("../../src/lib/reviewer-scratch.mjs");
 const { withRunWarnings } = await import("../../src/lib/run-warnings.mjs");
-const { exists, removePath } = await import("../fs-helpers.mjs");
+const { exists, removePath, symlinkOrSkip } = await import("../fs-helpers.mjs");
+
+const ID = "0a0b0c0d";
+
+// Runs `body` in a fresh work tree root, with the folder name of the next creation fixed.
+async function setupCase(body) {
+  const repo = await mkdtemp(join(tmpdir(), "reviewer-scratch-setup-"));
+  const outside = await mkdtemp(join(tmpdir(), "reviewer-scratch-outside-"));
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  Object.assign(hook, { root: repo, id: ID });
+  try {
+    await body({
+      repo,
+      outside,
+      dir: join(repo, ".agent-loop", "rev", ID),
+      output: () => errors.mock.calls.join("\n"),
+    });
+  } finally {
+    Object.assign(hook, {
+      failRemove: false,
+      failLstat: null,
+      failLstatOnce: false,
+      failWrite: null,
+      id: null,
+      root: null,
+    });
+    errors.mockRestore();
+    await removePath(repo);
+    await removePath(outside);
+  }
+}
 
 // Usefulness: verifies a delete-by-hand scratch warning reaches the run warning list and the log.
 test("a delete-by-hand reviewer scratch warning reaches the run warning list", async () => {
@@ -74,4 +129,95 @@ test("an unexpected parent read error warns and deletes nothing", async () => {
     warnings.mockRestore();
     await removePath(repo);
   }
+});
+
+// Usefulness: acceptance #2831 — a partial `.gitignore` write leaves no folder, and the warning
+// states only that the setup failed.
+test("a failed .gitignore write removes the folder and states that the setup failed", async () => {
+  await setupCase(async ({ repo, output }) => {
+    hook.failWrite = () => {};
+    expect(await createReviewerScratch(repo)).toBeNull();
+    expect(await exists(join(repo, ".agent-loop"))).toBe(false);
+    expect(output()).toContain("warn: reviewer scratch folder setup failed: no space left");
+    expect(output()).not.toContain("turn runs without it");
+  });
+});
+
+// Usefulness: acceptance #2831 — only a folder that the call created is written or removed.
+test("a folder that existed before the call stays with its content", async () => {
+  await setupCase(async ({ repo, dir, output }) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, ".gitignore"), "mine\n");
+    hook.failWrite = () => {};
+    expect(await createReviewerScratch(repo)).toBeNull();
+    expect(await readFile(join(dir, ".gitignore"), "utf8")).toBe("mine\n");
+    expect(output()).toContain("reviewer scratch folder setup failed");
+  });
+});
+
+for (const parent of [".agent-loop", join(".agent-loop", "rev")]) {
+  // Usefulness: acceptance #2831 — the cleanup of a failed setup keeps the link check of each
+  // parent, so it deletes nothing through a link, also when the folder is the created one.
+  test(`the cleanup of a failed setup refuses when ${parent} became a link`, async (ctx) => {
+    await setupCase(async ({ repo, outside, dir, output }) => {
+      const moved = join(outside, "moved");
+      hook.failWrite = async () => {
+        await rename(join(repo, parent), moved);
+        await symlinkOrSkip(ctx, moved, join(repo, parent), "junction");
+      };
+      expect(await createReviewerScratch(repo)).toBeNull();
+      expect(await exists(join(dir, ".gitignore"))).toBe(true);
+      expect(output()).toContain("is a link or not a directory");
+    });
+  });
+}
+
+for (const kind of ["directory", "link"]) {
+  // Usefulness: acceptance #2831 — the cleanup deletes no entry that replaced the created folder.
+  test(`the cleanup of a failed setup keeps a ${kind} that replaced the folder`, async (ctx) => {
+    await setupCase(async ({ repo, outside, output }) => {
+      const target = join(outside, "target");
+      await mkdir(target);
+      await writeFile(join(target, "sentinel.txt"), "keep\n");
+      hook.failWrite = async (folder) => {
+        await rename(folder, join(outside, "moved"));
+        if (kind === "link") return symlink(target, folder, "junction");
+        await rename(target, folder);
+      };
+      // A host that cannot create links skips the case before the setup runs.
+      if (kind === "link") await symlinkOrSkip(ctx, target, join(outside, "can-link"), "junction");
+      expect(await createReviewerScratch(repo)).toBeNull();
+      const kept = join(repo, ".agent-loop", "rev", ID, "sentinel.txt");
+      expect(await readFile(kept, "utf8")).toBe("keep\n");
+      expect(output()).toContain("it cannot be confirmed as the folder created");
+    });
+  });
+}
+
+for (const reads of ["the first read", "every read"]) {
+  // Usefulness: acceptance #2831 — with no known identity the cleanup deletes nothing and warns
+  // with the path, also when a later read succeeds and could describe a replacement.
+  test(`an unreadable identity of the folder deletes nothing when ${reads} fails`, async () => {
+    await setupCase(async ({ repo, dir, output }) => {
+      hook.failLstat = dir;
+      hook.failLstatOnce = reads === "the first read";
+      await expect(createReviewerScratch(repo)).resolves.toBeNull();
+      expect(await exists(dir)).toBe(true);
+      expect(output()).toContain(`it cannot be confirmed as the folder created: ${dir}`);
+    });
+  });
+}
+
+// Usefulness: acceptance #2831 — a removal that fails after a failed setup warns and does not
+// reject, and the setup warning keeps the first error.
+test("a failed removal after a failed setup warns and returns null", async () => {
+  await setupCase(async ({ repo, dir, output }) => {
+    hook.failWrite = () => {};
+    hook.failRemove = true;
+    const warnings = [];
+    await expect(withRunWarnings(warnings, () => createReviewerScratch(repo))).resolves.toBeNull();
+    expect(await exists(dir)).toBe(true);
+    expect(warnings).toEqual([expect.stringContaining("delete it by hand")]);
+    expect(output()).toContain("reviewer scratch folder setup failed: no space left");
+  });
 });

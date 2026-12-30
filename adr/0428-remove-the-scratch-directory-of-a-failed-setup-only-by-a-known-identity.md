@@ -1,0 +1,60 @@
+# 0428. Remove the scratch directory of a failed setup only by a known identity
+
+## Status
+
+accepted
+
+## Date
+
+2026-12-30
+
+## Context
+
+`createTurnTmpdir` creates a turn directory and then reads it, registers it, and resolves its parent.
+`createReviewerScratch` creates a reviewer folder and then writes its `.gitignore`.
+A failed later step left the directory behind, and no removal of that run covered it.
+
+A removal needs proof that the entry is the one that the call created.
+That proof is the device and inode that are read right after the creation.
+When that read fails, no proof exists.
+A later read can describe an entry that replaced the directory.
+
+## Decision
+
+1. Each function runs a removal for the directory that it created when a later step fails and the identity was read.
+2. When the identity was not read, or the turn entry is not a directory, the runtime deletes nothing. It logs a warn line with the path.
+3. The turn directory is removed by the helper of [ADR 0047](0047-give-each-codex-turn-a-private-temporary-directory.md). A failed setup leaves no name in the name set or in the [ADR 0069](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md) registry.
+4. The reviewer folder must still have the identity read after `mkdir`. Then the removal and the link checks of [ADR 0042](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) apply.
+5. A reviewer folder that exists before the call fails the setup. The runtime does not write into it or remove it.
+6. A failed removal warns. It does not replace the setup failure and does not fail the turn.
+
+## Consequences
+
+- A directory with no known identity stays on the host until a person or the system removes it.
+- A replacement between the creation and the identity read is recorded as the created directory.
+- The reviewer folder check and its recursive delete are separate calls, so a swap between them is not prevented.
+- The reviewer check compares the device and inode numbers. A file system that reports no usable inode weakens it.
+- The removal of a reviewer folder also removes an empty `rev` and `.agent-loop` folder.
+- A `mkdir` that fails can leave parent folders. This decision covers only the steps after a creation that succeeds.
+
+## Alternatives
+
+1. **Read the identity again at cleanup time.** Rejected: the second read can describe a replacement, and the removal would delete it.
+2. **Remove by path with no identity.** Rejected: it can delete a directory that the call did not create.
+3. **Keep the directory and record the limit only.** Rejected: a step after the identity read can fail, and a checked removal is then possible.
+4. **Call the reviewer removal with no identity check.** Rejected: it deletes a directory that replaced the folder.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2831: Remove a turn or reviewer scratch directory when a later setup step fails](https://github.com/andromarces/agent-loops/issues/2831)
+- [ADR 0042: Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md)
+- [ADR 0047: Give each Codex turn a private temporary directory](0047-give-each-codex-turn-a-private-temporary-directory.md)
+- [ADR 0069: Mark the turn directories that any agent-loop process registered](0069-mark-the-turn-directories-that-any-agent-loop-process-registered.md)
+- Implementation:
+  - Source: `src/lib/turn-tmpdir.mjs`, `src/lib/reviewer-scratch.mjs`
+  - Tests: `tests/lib/turn-tmpdir.setup-failure.test.mjs`, `tests/lib/reviewer-scratch.warnings.test.mjs`, `tests/child-turn.reviewer-scratch.test.mjs`
+- [ADR Index](README.md)
