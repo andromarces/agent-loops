@@ -41,7 +41,7 @@ A resumed dispatch replaces `lastDispatch` and makes the run `active`. The recor
 - A directory that leaves at the bound, or that stays after `remove-state`, is for a person to delete by hand.
 - A `remove-state` retry from a tombstone does not re-check the records.
 - The list adds no schema check. A state file with no list behaves as before.
-- No live run on Linux or Windows covered the list.
+- The tests run the list in process. No live run of the issue steps covered it on any OS.
 
 ## Alternatives
 
