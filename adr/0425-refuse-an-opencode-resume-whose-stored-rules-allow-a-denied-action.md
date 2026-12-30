@@ -90,6 +90,20 @@ These resumed turns ran the adapter.
 
 A read without the `OPENCODE_DB` value exited with code 1 and reported the third session as missing.
 
+### Other entries and a missing session
+
+A second run used the same OS, Node, and OpenCode versions at commit ff2ac93a. It used an isolated OpenCode home, disposable Git repositories, and a scripted loopback provider. Worker turns ran `role dispatch` with `--worker-no-shell` or with `--worker-no-browser` alone. A first turn of the run created each session. `opencode api patch` stored each `allow`. `opencode api delete` removed the session for the missing case, because no `agent-loop` flag takes a role session id.
+
+| Resumed turn                                   | Rule read                      | Provider requests | Result                     |
+| ---------------------------------------------- | ------------------------------ | ----------------- | -------------------------- |
+| `--worker-no-shell`, no stored rule            | Exit 0                         | 1                 | `ok`                       |
+| `--worker-no-shell`, stored `shell` allow      | Exit 0                         | 0                 | Refused, naming `shell`    |
+| `--worker-no-browser`, no stored rule          | Exit 0                         | 1                 | `ok`                       |
+| `--worker-no-browser`, stored `webfetch` allow | Exit 0                         | 0                 | Refused, naming `webfetch` |
+| `--worker-no-shell`, deleted session           | Exit 1, `SessionNotFoundError` | 2                 | `ok`                       |
+
+Each refusal envelope had the status `error`, and the stored rule stayed. The deleted session resumed with `ok` before the delete. Its read after the delete printed the `SessionNotFoundError` JSON for that id on stdout. OpenCode then created a session under the same id, and the second provider request was its title request. The turn sent the resumed delta prompt into that new session, which [issue #2825](https://github.com/andromarces/agent-loops/issues/2825) tracks.
+
 ## Consequences
 
 - The operator starts a new run after a refusal of decision 2.
@@ -102,7 +116,7 @@ A read without the `OPENCODE_DB` value exited with code 1 and reported the third
 - After the crash of decision 9, a later `--resume-interrupted` near the byte bound can start a fresh session.
 - A missing model command on Windows can report exit code 1 through `cmd`. Its prompt then counts.
 - Muse Code can list its models before the model process. Decision 8 states when that list counts.
-- The live refusals named three denied actions. The adapter test covers every action of the seven entries.
+- The live refusals named five denied actions. The adapter test covers every action of the seven entries.
 - No run on Windows confirmed the action match. The code reading found no platform branch in it.
 
 ## Alternatives
@@ -117,6 +131,7 @@ A read without the `OPENCODE_DB` value exited with code 1 and reported the third
 
 - [Issue #2818: A stored OpenCode session rule that allows opencode_api overrides the adapter deny](https://github.com/andromarces/agent-loops/issues/2818)
 - [PR #2821: Refuse an OpenCode resume whose stored rules allow a denied action](https://github.com/andromarces/agent-loops/pull/2821)
+- [Issue #2825: A resume of a missing OpenCode session gets the delta prompt, not the full rule set](https://github.com/andromarces/agent-loops/issues/2825)
 - Implementation: `refuseStoredAllow` in [`src/agents/opencode.mjs`](../src/agents/opencode.mjs)
 - Tests: [`tests/agents/opencode.session-rules.test.mjs`](../tests/agents/opencode.session-rules.test.mjs) and [`tests/role/dispatch.opencode-prompt-bytes.test.mjs`](../tests/role/dispatch.opencode-prompt-bytes.test.mjs)
 - [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md)
