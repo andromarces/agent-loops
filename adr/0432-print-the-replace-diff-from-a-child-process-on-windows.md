@@ -26,7 +26,7 @@ Node.js documents a pipe write to `process.stdout` as synchronous on Windows and
 
 ## Windows live check
 
-GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, commit `0b0e03ac`, 2026-12-30 UTC. A probe started the command in a new console with a fake `gh`. It sent Ctrl+C with `GenerateConsoleCtrlEvent`, and no person pressed a key. The diff held 140400 bytes, except in the console run.
+GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, commit `6ebe2d3c`, 2026-12-30 UTC. A probe started the command in a new console with a fake `gh`. It sent Ctrl+C with `GenerateConsoleCtrlEvent`, and no person pressed a key. The diff held 140400 bytes, except in the console run.
 
 - A control Node process in such a console received the signal, three of three.
 - Nothing read stdout, three of three: before Ctrl+C the command held the lock, and a second call exited 75.
@@ -35,7 +35,8 @@ GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, co
 - Reading reader, three of three: exit 0 and one write. The stdout bytes equaled the `body-diff` bytes.
 - Reader closed during the blocked print, three of three: exit 1 and no write.
 - Stdout to a file, one run: exit 0 and the `body-diff` bytes. Stdout to a console, one run: the console showed the non-ASCII diff text.
-- Run: [52713189494](https://github.com/andromarces/agent-loops/actions/runs/52713189494).
+- Reading reader with a `NODE_OPTIONS` startup module that prints one line, three of three: exit 0. Stdout held that line once, from the command, and then the `body-diff` bytes. The print child did not load the module. A control `node -e` child with that environment printed the line.
+- Run: [52720089233](https://github.com/andromarces/agent-loops/actions/runs/52720089233).
 
 ## Consequences
 

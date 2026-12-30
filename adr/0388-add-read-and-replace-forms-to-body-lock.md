@@ -121,6 +121,7 @@ GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, co
 - Control runs with a reading reader exited 0 and wrote once, three of three.
 - The full-pipe statement of decision 9 therefore did not hold on Windows at that commit ([issue #2828](https://github.com/andromarces/agent-loops/issues/2828)). ADR 0432 changes the Windows print.
 - Run: [52674422778](https://github.com/andromarces/agent-loops/actions/runs/52674422778).
+- At commit `6ebe2d3c`, with the ADR 0432 print, a diff of 140400 bytes blocked in an unread pipe three of three times. After Ctrl+C each run exited 130 with no read, released the lock, and started no edit. Run: [52720089233](https://github.com/andromarces/agent-loops/actions/runs/52720089233).
 
 ## Consequences
 
