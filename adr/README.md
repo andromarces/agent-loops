@@ -204,7 +204,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — partially-superseded by 0338
 - 0255 — [Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) — partially-superseded by 0322, 0325, 0343, 0355, 0391
-- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded by 0267, 0270, 0284, 0302, 0307, 0343, 0355, 0383, 0389, 0416
+- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded by 0267, 0270, 0284, 0302, 0307, 0343, 0355, 0383, 0389, 0416, 0430
 - 0257 — [Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md) — partially-superseded by 0267, 0388, 0389, 0415
 - 0258 — [Add the macOS user temp root to the literal temporary roots](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md) — accepted
 - 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — partially-superseded by 0404, 0414, 0420, 0421
@@ -316,8 +316,9 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0422 — [Report the trial merge command that did not pass](0422-report-the-trial-merge-command-that-did-not-pass.md) — accepted
 - 0423 — [Extend the Windows give-up wait for the force kill after a late turn end step](0423-extend-the-windows-give-up-wait-for-the-force-kill-after-a-late-turn-end-step.md) — accepted
 - 0424 — [Add no skipped entry for a preflight read that an interrupt cancels](0424-add-no-skipped-entry-for-a-preflight-read-that-an-interrupt-cancels.md) — accepted
-- 0425 — [Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) — accepted
+- 0425 — [Refuse an OpenCode resume whose stored rules allow a denied action](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) — partially-superseded by 0430
 - 0426 — [Refuse worktree removal on OpenCode no-shell build turns](0426-refuse-worktree-removal-on-opencode-no-shell-build-turns.md) — accepted
 - 0428 — [Remove the scratch directory of a failed setup only by a known identity](0428-remove-the-scratch-directory-of-a-failed-setup-only-by-a-known-identity.md) — accepted
+- 0430 — [Rerun a missing OpenCode session as a first turn](0430-rerun-a-missing-opencode-session-as-a-first-turn.md) — accepted
 - 0431 — [Name the item kind in batch texts](0431-name-the-item-kind-in-batch-texts.md) — accepted
 - 0432 — [Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md) — accepted

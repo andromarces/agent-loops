@@ -12,6 +12,7 @@ version.
 - [Session resume](reference/session-resume.md)
   - [Session resume after a failed turn](reference/session-resume.md#session-resume-after-a-failed-turn)
     - [`claude`: resume after a kill](reference/session-resume.md#claude-resume-after-a-kill)
+    - [`opencode`: resume of a missing session](reference/session-resume.md#opencode-resume-of-a-missing-session)
     - [`agy`: resume of a missing session](reference/session-resume.md#agy-resume-of-a-missing-session)
     - [`agy`: resume after a kill](reference/session-resume.md#agy-resume-after-a-kill)
     - [`copilot`: resume of a missing session](reference/session-resume.md#copilot-resume-of-a-missing-session)

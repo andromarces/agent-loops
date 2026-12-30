@@ -332,6 +332,108 @@ test("a replaced orchestrator conversation reruns the turn with its instructions
   }
 });
 
+// Usefulness: verifies ADR 0430: an orchestrator session found missing before the prompt was sent
+// reruns the turn once in a new conversation with the instructions, and one mark alone ends the run.
+// Not redundant: the case above covers a conversation that a sent prompt replaced.
+test.each([
+  ["a missing session and an unsent prompt", { sessionMissing: true, promptNotSent: true }, 3],
+  ["an unsent prompt only", { promptNotSent: true }, 2],
+  ["a missing session only", { sessionMissing: true }, 2],
+])("an orchestrator turn that fails with %s", async (_name, marks, turns) => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    const orch = {
+      async run(state, prompt) {
+        calls.push({ sessionId: state.sessionId, prompt });
+        if (calls.length === 1) {
+          state.sessionId = "orch-old";
+          return JSON.stringify({ action: "run_worker", prompt: "do the work" });
+        }
+        if (calls.length === 2) throw Object.assign(new Error("gone"), marks);
+        state.sessionId = "orch-new";
+        return ORCHESTRATOR_FINISH;
+      },
+    };
+    const roles = {
+      orchestrator: { kind: "orch", sessionId: null },
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    };
+
+    const run = runLoop({
+      task: "Task",
+      cwd: repo,
+      maxSteps: 2,
+      roles,
+      agents: { orch, work: scripted(["worker done"]), rev: scripted([]) },
+    });
+
+    if (turns === 2) {
+      await expect(run).rejects.toThrow("gone");
+      expect(calls).toHaveLength(2);
+      return;
+    }
+    expect((await run).exitCode).toBe(0);
+    expect(calls).toHaveLength(3);
+    expect(calls[2].sessionId).toBeNull();
+    expect(calls[2].prompt).toContain("You are the orchestrator");
+    expect(calls[2].prompt).toContain("Role execution result");
+    expect(roles.orchestrator.sessionId).toBe("orch-new");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies ADR 0430: a failed rerun keeps the id the CLI reported and marks that
+// conversation for the instructions. Not redundant: the cases above end no rerun in a failure.
+test("a failed rerun of a missing orchestrator session keeps the replacement mark", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    let calls = 0;
+    const orch = {
+      async run(state) {
+        calls += 1;
+        if (calls === 1) {
+          state.sessionId = "orch-old";
+          return JSON.stringify({ action: "run_worker", prompt: "do the work" });
+        }
+        if (calls === 2) {
+          throw Object.assign(new Error("gone"), { sessionMissing: true, promptNotSent: true });
+        }
+        state.sessionId = "orch-new";
+        throw new Error("rerun failed");
+      },
+    };
+    const roles = {
+      orchestrator: { kind: "orch", sessionId: null },
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    };
+
+    await expect(
+      runLoop({
+        task: "Task",
+        cwd: repo,
+        maxSteps: 2,
+        roles,
+        agents: { orch, work: scripted(["worker done"]), rev: scripted([]) },
+      }),
+    ).rejects.toThrow("rerun failed");
+    expect(calls).toBe(3);
+    expect(roles.orchestrator).toMatchObject({
+      sessionId: "orch-new",
+      conversationReplaced: true,
+    });
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
 // Usefulness: verifies a replaced orchestrator conversation on the turn that already carries the
 // initial instructions needs no rerun and only clears the mark (issue #396).
 test("a replaced orchestrator conversation on its first turn is not rerun", async () => {

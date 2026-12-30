@@ -273,6 +273,8 @@ step budget runs out.
    Separate processes that
    share one transcript path have no write coordination: each write is atomic and the last wins.
 
+   _The statement above that the orchestrator has no first-turn rerun covers the Claude ownership check. With [ADR 0430](0430-rerun-a-missing-opencode-session-as-a-first-turn.md), the orchestrator starts one new conversation when the rule read finds its OpenCode session missing._
+
 2. The Claude and Codex adapters mark a resume error with `sessionMissing` only when the
    process exited 1 with no timeout, cancel, or signal, stdout is the empty string, and
    stderr is the one verified line for the requested id, byte for byte, plus at most one
@@ -299,6 +301,8 @@ step budget runs out.
 - opencode and agy give no failure for a missing session. opencode accepts the id and
   creates that session. In the probe, agy warned on stderr, exited 0, and started a
   new conversation with a new id. Neither can trigger the fallback.
+
+  _The OpenCode case changed later. With [ADR 0430](0430-rerun-a-missing-opencode-session-as-a-first-turn.md), a resumed turn that denies an action reruns when its rule read finds no session._
 
   A live probe on agy 1.3.2 (issue #579) found the same result for a missing name and for a
   missing UUID. Each exited 0, printed the stderr warning, and returned a new id. A resume of an

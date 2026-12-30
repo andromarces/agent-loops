@@ -358,3 +358,57 @@ test.each([
   expect(worker.sessionPromptBytes).toBe(sum + bytes);
   expect(worker.taskSentTo).toBe(delivered ? "sess-oc" : undefined);
 });
+
+// Usefulness: acceptance #2825. A resume that denies an action and finds no session runs one model
+// process with the full rules and the init task. Later turns resume the new id with a delta. Not
+// redundant: the adapter test stops at the thrown error.
+test("a missing session found by the rule read reruns as a first turn, then resumes", async () => {
+  const { repo } = await startedRun();
+  const stored = JSON.parse(await readFile(statePaths({ cwd: repo }).stateFile, "utf8"));
+  stored.roles.worker.pendingFullRules = false;
+  stored.roles.worker.taskSentTo = "sess-oc";
+  await writeFile(statePaths({ cwd: repo }).stateFile, JSON.stringify(stored));
+  const missing = ended({
+    exitCode: 1,
+    stdout: JSON.stringify({ _tag: "SessionNotFoundError", sessionID: "sess-oc" }),
+  });
+  const prompts = [];
+  // OpenCode creates a session under a given id, and a run with no id gets the id `sess-new`.
+  const model = (args, options) => {
+    if (args[0] !== "run") throw ended({ exitCode: 1 });
+    prompts.push(options.input);
+    const id = args.includes("--session") ? args[args.indexOf("--session") + 1] : "sess-new";
+    return { stdout: textEvent(REPORT).replace("sess-oc", id), stderr: "" };
+  };
+  opencode.answer = async (args, options) => {
+    if (args[0] === "api") throw missing;
+    return model(args, options);
+  };
+  const dispatch = () =>
+    executeRoleCommand(withRepo(dispatchArgv(), repo), { agents, stdin: stdinPrompt });
+
+  const { payload } = await dispatch();
+  const state = await readRepoState(repo);
+
+  expect(payload).toMatchObject({ status: "ok", stepsUsed: 2 });
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain("You are the implementation agent (worker)");
+  expect(prompts[0]).toContain("Fix the flaky test.");
+  expect(state.roles.worker.sessionId).toBe("sess-new");
+  expect(state.roles.worker.sessionPromptBytes).toBe(Buffer.byteLength(prompts[0], "utf8"));
+
+  const reads = [];
+  opencode.answer = async (args, options) => {
+    if (args[0] === "api") {
+      reads.push(args.at(-1));
+      return { stdout: JSON.stringify({ data: { id: "sess-new" } }), stderr: "" };
+    }
+    return model(args, options);
+  };
+  const next = await dispatch();
+
+  expect(next.payload.status).toBe("ok");
+  expect(reads).toEqual(["/api/session/sess-new"]);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).not.toContain("You are the implementation agent (worker)");
+});
