@@ -23,6 +23,19 @@ Node.js documents a pipe write to `process.stdout` as synchronous on Windows and
 5. A console Ctrl+C reaches the child too. A child exit code of 3221225786 (`STATUS_CONTROL_C_EXIT`), or a `SIGINT` end, counts as a cancel.
 6. Other platforms and the `body-diff` command keep the direct print.
 
+## Windows live check
+
+GitHub `windows-latest`, Windows Server 2025 10.0.26100.34034, Node v26.15.1, commit `0b0e03ac`, 2026-12-30 UTC. A probe started the command in a new console with a fake `gh`. It sent Ctrl+C with `GenerateConsoleCtrlEvent`, and no person pressed a key. The diff held 140400 bytes, except in the console run.
+
+- A control Node process in such a console received the signal, three of three.
+- Nothing read stdout, three of three: before Ctrl+C the command held the lock, and a second call exited 75.
+- After Ctrl+C the command exited 130 in less than 0.1 seconds with no read. It released the lock, wrote nothing, and left no print child.
+- Stderr in the same unread pipe, three of three: the same exit, lock, and write results. The cancel log line arrived.
+- Reading reader, three of three: exit 0 and one write. The stdout bytes equaled the `body-diff` bytes.
+- Reader closed during the blocked print, three of three: exit 1 and no write.
+- Stdout to a file, one run: exit 0 and the `body-diff` bytes. Stdout to a console, one run: the console showed the non-ASCII diff text.
+- Run: [52713189494](https://github.com/andromarces/agent-loops/actions/runs/52713189494).
+
 ## Consequences
 
 - Each Windows replace that prints a diff starts one more Node process.
