@@ -45,7 +45,7 @@ A valid record gives a Claude role with no id the recorded id and the unconfirme
 It gives the pending full-rules mark, the `compactedInstructionsPending` mark, and any recorded `sessionPromptBytes`.
 The ownership check always runs before the id resumes (ADR 0027).
 
-The third limit is a lost record. A clean-up of the temporary directory removes it. If the temporary directory is inside the work tree, the loop saves nothing before an orchestrator or reviewer turn and logs a warning. A refused ownership check on a resumed orchestrator id ends the run and keeps the id with its mark, because the orchestrator has no first-turn rerun, so the next `--continue-from` checks the id again. The restore runs inside the mutation check, so a failed snapshot after the turn cannot lose the mark.
+The third limit is a lost record. A clean-up of the temporary directory removes it. If the temporary directory is inside the work tree, the loop saves nothing before an orchestrator or reviewer turn and logs a warning. A refused Claude ownership check on a resumed orchestrator id ends the run and keeps the id with its mark. The orchestrator reruns no turn for that refusal, so the next `--continue-from` checks the id again. The restore runs inside the mutation check, so a failed snapshot after the turn cannot lose the mark.
 
 Not verified: the behavior on a Windows file system (path case, junctions, and rename over an open file), and the transcript left by a real process kill. The tests simulate the kill by reading the file mid-turn. The worker turn is not under the check and writes. Separate processes that share one transcript path have no write coordination: each write is atomic, and the last one wins.
 
@@ -78,10 +78,10 @@ A resumed turn that denies an action reads the stored rules before its model pro
 
 The adapter then starts no model process. The runtime reruns a worker or reviewer turn once as a first turn. The headless orchestrator starts one new conversation with its instructions.
 
-Known limits, where the resume still gets the delta prompt and can report `ok`:
+In two cases, a missing session is not caught. The session that OpenCode creates then gets only the prompt that the turn rendered for a resume, and the turn can report `ok`. On an ordinary resumed worker or reviewer turn, that prompt is the delta.
 
-- A turn that denies no action reads nothing. A worker turn with neither `--worker-no-shell` nor `--worker-no-browser` is such a turn.
-- A session deleted after the read and before the model process starts.
+- A turn that denies no action reads nothing. A default worker turn, with neither `--worker-no-shell` nor `--worker-no-browser`, is such a turn.
+- A session is deleted after the read and before the model process starts.
 
 ### `agy`: resume of a missing session
 

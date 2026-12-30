@@ -14,25 +14,32 @@ Partially supersedes [ADR 0256: Send a delta on resumed worker and reviewer turn
 
 ## Context
 
-OpenCode reports no failure for a resume of a missing session. It creates a session under the given id and exits with code 0. A resumed worker or reviewer turn sends a delta, so the new session got no role rules and no init task (issue #2825).
+OpenCode reports no failure for a resume of a missing session. It creates a session under the given id and exits with code 0. An ordinary resumed worker or reviewer turn sends a delta. The new session of such a turn got no role rules and no init task (issue #2825).
 
 A resumed turn that denies an action already reads the stored rules of the session (ADR 0425 decision 1). That read reports a missing session before the model process starts.
 
 ## Decision
 
 1. **A missing session on that read asks for the first-turn rerun.** The adapter throws an error with `sessionMissing` and `promptNotSent` set. It starts no model process. A missing session still needs the reply of ADR 0425 decision 3.
-2. **Rerun a child turn as a first turn.** The runtime uses the rerun of [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) decision 4. The limit of one rerun and the single step charge stay. The session byte sum holds no byte of the unsent delta.
+2. **Rerun a child turn as a first turn.** The runtime uses the rerun of [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) decision 4. The limit of one rerun and the single step charge stay. The session byte sum holds no byte of the unsent prompt.
 3. **Restart the headless orchestrator conversation once.** An orchestrator turn that fails with both marks gets one new conversation with its instructions. A missing session without `promptNotSent` still ends the run.
-4. **Accept the delta as a known limit where the read cannot help.** Both cases replace ADR 0256 decision 1 for OpenCode.
-   - A turn that denies no action reads nothing. A worker turn with neither `--worker-no-shell` nor `--worker-no-browser` is such a turn. A read on each such turn adds a process and a new failure path.
-   - A session that is deleted after the read and before the model process starts still gets the delta.
+4. **Accept a known limit where the read cannot help.** The session that OpenCode creates then gets only the prompt that the turn rendered for a resume. On an ordinary resumed worker or reviewer turn, that prompt is the delta. Both cases replace ADR 0256 decision 1 for OpenCode.
+   - A turn that denies no action reads nothing. A default worker turn, with neither `--worker-no-shell` nor `--worker-no-browser`, is such a turn. A read on each such turn adds a process and a new failure path.
+   - The same limit applies to a session that is deleted after the read and before the model process starts.
 
 ## Consequences
 
 - The rerun gets the full turn timeout, as the rerun of another adapter does.
-- The `invocation` event and the log line of the failed resume keep the byte length of the unsent delta ([ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) decision 1).
+- The `invocation` event and the log line of the failed resume keep `promptBytes`, the size of the rendered prompt ([ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) decision 1). No model got that prompt on this path.
 - A default OpenCode worker turn can still report `ok` for a session that has no role rules.
 - A cancel, a timeout, or a signal that ends the read starts no rerun.
+
+### Live observation
+
+The tested commit is 9897f42cd6d3aa795c673437a29376ef6a7232cf, on macOS 27.4 (arm64) with OpenCode `v0.0.0-dev-1625`. A scripted provider on loopback served the model requests. Both turns resumed a worker with `role dispatch --worker-no-shell`, and both ended `ok`.
+
+- Deleted session: the requests of the rerun held the full worker rules and the init task, and no request held the delta.
+- Session that exists: the request held the delta, with no full rules and no init task.
 
 ## Alternatives
 
