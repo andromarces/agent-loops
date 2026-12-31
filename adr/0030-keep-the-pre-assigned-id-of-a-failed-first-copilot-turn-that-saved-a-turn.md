@@ -106,7 +106,7 @@ Limits of the probe: the adapter passes no `--allow-tool` flag, so the shell too
 
 A model error in the middle of a model call could not be produced on this host. Its stream ends with no result event, like a kill, so the same file check decides it. The test covers it with an error event in the failed output.
 
-Windows saved-turn check (issue #709, 2026-12-31 UTC, PR #PRNUM). The host ran Windows 11 build 26320.10270, Node 27.0.0-alpha.0.6.0, and Copilot CLI 1.0.130-19, at product commit `ca74dd18`. Each run was a `role dispatch` of a first Copilot worker turn with model `auto` and a prompt that asked for a waiting shell command.
+Windows saved-turn check (issue #709, 2026-12-31 UTC, [pull request #2847](https://github.com/andromarces/agent-loops/pull/2847)). The host ran Windows 11 build 26320.10270, Node 27.0.0-alpha.0.6.0, and Copilot CLI 1.0.130-19, at product commit `ca74dd18`. Each run was a `role dispatch` of a first Copilot worker turn with model `auto` and a prompt that asked for a waiting shell command.
 
 - A turn ended by `--timeout 90` exited 1, and a turn ended by the cancel file exited 130. Each `events.jsonl` held `user.message`, and no abort, turn end, or `session.shutdown` event. Each run kept the id with `sessionUnconfirmed: true`.
 - Control: with a cancel about 2 s after the start, no session directory existed. With `--timeout 4`, the session directory held no `events.jsonl`. Neither run kept an id.

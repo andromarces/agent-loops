@@ -66,7 +66,7 @@ UTC date. The versions, the load processes, and the run are those of the [loaded
 
 ## Windows host (2026-12-31)
 
-UTC date. The host ran Windows 11 build 26320.10270, Node 27.0.0-alpha.0.6.0, Git for Windows 2.56.1.windows.2, and Claude Code 2.1.358, at product commit `ca74dd18`. Each operator command was a `.cmd` file that started Git Bash, where a nested Git Bash shell waited before a marker write. The wait was released after the CLI exited. PR #PRNUM holds the record.
+UTC date. The host ran Windows 11 build 26320.10270, Node 27.0.0-alpha.0.6.0, Git for Windows 2.56.1.windows.2, and Claude Code 2.1.358, at product commit `ca74dd18`. Each operator command was a `.cmd` file that started Git Bash, where a nested Git Bash shell waited before a marker write. The wait was released after the CLI exited. [Pull request #2847](https://github.com/andromarces/agent-loops/pull/2847) holds the record.
 
 - **Setup cancel.** During the setup command of `batch start`, one real Ctrl+Break went to the console of the CLI, which held only the CLI. The batch ended `interrupted` with exit 130, and no marker was written.
 - **Test timeout.** A `role dispatch` of a real Claude reviewer turn ran `--test-cmd` with `--test-cmd-timeout 30`. The result was `timed-out`, and no marker was written. The step warned of one pid that it did not end by its link, and no process had that pid after the run.
