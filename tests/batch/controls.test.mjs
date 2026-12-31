@@ -2732,6 +2732,7 @@ test("a control gate wait ends exactly at the elapsed bound with the busy error"
 // Usefulness: a SIGINT during the gate wait ends a batch start promptly with the same busy error
 // and no lease. Not redundant: it is the only case that passes the run signal into the wait.
 test("a batch start ends the control gate wait on abort", { timeout: 8000 }, async () => {
+  const deadline = createDeadline(7000, "control gate abort");
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { loops: 1 });
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -2741,8 +2742,18 @@ test("a batch start ends the control gate wait on abort", { timeout: 8000 }, asy
     noun: "batch control",
   });
   const controller = new AbortController();
+  // The held gate makes each attempt of the start read the lock file. The second read follows one
+  // whole gate wait.
+  const gateFile = paths.controlsGate(prepared.id);
+  const atGate = deferred();
+  const real = await vi.importActual("node:fs/promises");
+  let gateReads = 0;
   try {
     expect(release).not.toBeNull();
+    vi.mocked(readFile).mockImplementation(async (target, ...args) => {
+      if (String(target) === gateFile && ++gateReads === 2) atGate.resolve("at the gate");
+      return await real.readFile(target, ...args);
+    });
     const run = runBatch({
       prepared,
       runsRoot,
@@ -2755,15 +2766,24 @@ test("a batch start ends the control gate wait on abort", { timeout: 8000 }, asy
       },
     });
     run.catch(() => {});
-    await delay(100);
+    const reached = await deadline.wait(
+      Promise.race([
+        atGate.promise,
+        run.then(({ summary }) => `ended before the gate with summary status ${summary.status}`),
+      ]),
+      "gate wait",
+    );
+    expect(reached).toBe("at the gate");
     controller.abort();
-    const error = await captureError(run);
+    const error = await deadline.wait(captureError(run), "abort");
     expect(error?.message).toBe("Batch control is locked by another live process.");
     expect(error?.lockBusy).toBe(true);
     await expect(readdir(paths.supervisors(prepared.id))).rejects.toMatchObject({
       code: "ENOENT",
     });
   } finally {
+    controller.abort();
+    vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
     await release();
     await cleanupRepo(repo);
   }
