@@ -181,6 +181,11 @@ test("an abandoned-directory record with another name removes nothing", async ()
 
 // The record that `onCreated` would hand over for a directory that a test made, with the identity
 // of that directory and the given recorded child.
+// A Windows table row created `micros` microseconds after the whole second `second`.
+function rowAt(pid, ppid, second, micros, name = "node.exe") {
+  return { pid, ppid, created: second, createdMicros: second * 1_000_000 + micros, name };
+}
+
 function abandonedRecord(root, child) {
   const dir = join(root, "al-abc123");
   mkdirSync(dir);
@@ -327,8 +332,8 @@ test.skipIf(process.platform !== "win32")(
       });
       await removeAbandonedTurnTmpdir(record, undefined, {
         readTable: async () => [
-          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
-          { pid: 4244, ppid: record.child.pid, created: childSecond + 61, name: "node.exe" },
+          rowAt(record.child.pid, 1, childSecond + 60, 0, "explorer.exe"),
+          rowAt(4244, record.child.pid, childSecond + 61, 0),
         ],
       });
       expect(existsSync(record.dir)).toBe(false);
@@ -350,8 +355,8 @@ test.skipIf(process.platform !== "win32")(
       });
       await removeAbandonedTurnTmpdir(record, undefined, {
         readTable: async () => [
-          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
-          { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name: "node.exe" },
+          rowAt(record.child.pid, 1, childSecond + 60, 0, "explorer.exe"),
+          rowAt(4244, record.child.pid, childSecond + 5, 0),
         ],
       });
       expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
@@ -359,11 +364,11 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
-// Usefulness: issue #2499 fail-closed case — a direct child created in the same second as the later
-// process cannot be told from it by whole seconds, so the directory stays. Not redundant: it is
-// the boundary that the strict comparison must keep.
+// Usefulness: issue #2437 — a direct child created strictly after the later process, inside the
+// same second, is not a descendant of the dead child, and neither is a process below it. Not
+// redundant: only the sub-second time orders these rows.
 test.skipIf(process.platform !== "win32")(
-  "an abandoned directory whose descendant is in the later process's second is kept",
+  "an abandoned directory whose same-second child is later than the later process is removed",
   async () => {
     await withRoot(async (root) => {
       const childSecond = 1_790_000_000;
@@ -373,8 +378,38 @@ test.skipIf(process.platform !== "win32")(
       });
       await removeAbandonedTurnTmpdir(record, undefined, {
         readTable: async () => [
-          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
-          { pid: 4244, ppid: record.child.pid, created: childSecond + 60, name: "node.exe" },
+          rowAt(record.child.pid, 1, childSecond + 60, 100, "git.exe"),
+          rowAt(4244, record.child.pid, childSecond + 60, 101, "conhost.exe"),
+          rowAt(4245, 4244, childSecond + 60, 102),
+        ],
+      });
+      expect(existsSync(record.dir)).toBe(false);
+    });
+  },
+);
+
+// Usefulness: issue #2437 fail-closed cases — an equal, missing, or unreadable sub-second time
+// orders nothing, so the directory stays, also when the whole seconds differ. Not redundant: each
+// case removes the strict order on a different row.
+test.skipIf(process.platform !== "win32").each([
+  ["equal times", { createdMicros: 100 }, { createdMicros: 100 }],
+  ["no time on the child", { createdMicros: 100 }, {}],
+  ["no time on the later process", {}, { createdMicros: 101 }],
+  ["an unreadable time on the child", { createdMicros: 100 }, { createdMicros: "soon" }],
+  ["an unreadable time on the later process", { createdMicros: null }, { createdMicros: 101 }],
+])(
+  "an abandoned directory whose child and later process have %s is kept",
+  async (_case, later, direct) => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: childSecond + 60, ...later },
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 61, ...direct },
         ],
       });
       expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
