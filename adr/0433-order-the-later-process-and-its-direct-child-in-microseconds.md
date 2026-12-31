@@ -6,11 +6,11 @@ accepted
 
 Partially supersedes [ADR 0309: Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md). Supersedes:
 
-| Old text               | Replaced part                                                                                                                                    | In force                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| ADR 0309 decision 2    | the whole-second comparison between the later process and its direct child, and the clause that a child created in the same second stays counted | a child created before the later process and a child with no readable time stay counted |
-| ADR 0309 consequence 2 | the words on a same-second child                                                                                                                 | the rest                                                                                |
-| ADR 0309 alternative 2 | the reason that whole seconds cannot order two processes                                                                                         | nothing else in it                                                                      |
+| Old text               | Replaced part                                                                                                                                    | Replaced by | In force                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- | --------------------------------------------------------------------------------------- |
+| ADR 0309 decision 2    | the whole-second comparison between the later process and its direct child, and the clause that a child created in the same second stays counted | 0433        | a child created before the later process and a child with no readable time stay counted |
+| ADR 0309 consequence 2 | the words on a same-second child                                                                                                                 | 0433        | the rest                                                                                |
+| ADR 0309 alternative 2 | the reason that whole seconds cannot order two processes                                                                                         | 0433        | nothing else in it                                                                      |
 
 ## Date
 
