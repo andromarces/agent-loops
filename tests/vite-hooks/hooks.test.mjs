@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, expect, test } from "vite-plus/test";
+import config from "../../vite.config.mjs";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 
@@ -81,6 +82,8 @@ test("each Git hook protects the program lookup on Windows only and keeps a call
 const STAGED_COMMITS = `
 PATH="$(pwd)/bin:$(cd "$VP_BIN" && pwd):$PATH"
 export STASH_LOG="$(pwd)/.git/stash-writes"
+# The setup and the reset are not under test, so no hook starts for them.
+quiet() { git -c core.hooksPath=no-hooks "$@"; }
 commit() { git commit -q -m "$name" >/dev/null 2>&1; echo "$name: exit=$?"; }
 lines() { printf '%s\\n' "$@"; }
 state() { git hash-object --no-filters *.js; git ls-files -s; }
@@ -90,17 +93,17 @@ refuse() {
   [ "$(state)" = "$before" ] && echo 'files and index: same'
 }
 
-git config core.hooksPath no-hooks
 printf '* text=auto eol=lf\\n' > .gitattributes
 lines 'const a = 1;' > full.js
 lines 'const b = 1;' 'const c = 1;' > part.js
-git add -A && git commit -qm setup
-echo owner >> init.txt && git stash push -qm owner-entry
-git config core.hooksPath hooks
+git add -A && quiet commit -qm setup
+echo owner >> init.txt && quiet stash push -qm owner-entry
+printf '[core]\\n\\thooksPath = hooks\\n' >> .git/config
 
 name=syntax-error
-lines 'const   a   =   2;' > full.js && git add full.js
-lines 'const bad = ;' > bad.js && git add bad.js
+lines 'const   a   =   2;' > full.js
+lines 'const bad = ;' > bad.js
+git add full.js bad.js
 refuse
 
 name=partly-staged
@@ -109,18 +112,17 @@ lines 'const   b   =   2;' 'const c = 2;' > part.js
 refuse
 
 name=unformatted
-git reset -q --hard
+quiet reset -q --hard
 lines 'const   a   =   2;' > full.js && git add full.js
 refuse
 
 name=formatted
-git reset -q --hard
-lines 'const a = 2;' > full.js && git add full.js
-lines 'const b = 2;' 'const c = 1;' > part.js && git add part.js
+lines 'const a = 2;' > full.js
+lines 'const b = 2;' 'const c = 1;' > part.js
+git add full.js part.js
 lines 'const b = 2;' 'const c = 2;' > part.js
 commit
-git show HEAD:full.js
-git show HEAD:part.js
+git show HEAD:full.js HEAD:part.js
 cat part.js
 
 git stash list --format='stash: %gs'
@@ -137,21 +139,38 @@ test("the pre-commit hook writes no stash entry and three refused commits change
     await writeFile(join(root, file), ["#!/bin/sh", ...lines, ""].join("\n"), { mode: 0o755 });
   };
   await script("hooks/pre-commit", 'exec sh -e "$HOOKS/pre-commit"');
+  // Shell builtins only, so a ref write starts no more process than the hook shell.
   await script(
     "hooks/reference-transaction",
-    '[ "$1" != committed ] || grep " refs/stash$" >> "$STASH_LOG" || true',
+    '[ "$1" = committed ] || exit 0',
+    'while read -r _ _ ref; do [ "$ref" != refs/stash ] || echo "$ref" >> "$STASH_LOG"; done',
   );
   // The stand-in runs the installed `vp`, because the temporary repository has no dependencies.
-  await script("bin/pnpm", '[ "$1 $2" = "exec vp" ] || exit 2', "shift 2", 'exec vp "$@"');
-  const config = pathToFileURL(repoPath("vite.config.mjs")).href;
-  await writeFile(join(root, "vite.config.mjs"), `export { default } from "${config}";\n`);
+  // It runs the entry script, so no package manager shell shim starts.
+  await script("bin/pnpm", '[ "$1 $2" = "exec vp" ] || exit 2', "shift 2", 'exec node "$VP" "$@"');
+  // The hook takes these two keys of the repository config. A literal file imports nothing, so each
+  // `vp` start loads no other module of the repository.
+  const { fmt, staged } = config;
+  await writeFile(
+    join(root, "vite.config.mjs"),
+    `export default ${JSON.stringify({ fmt, staged })};\n`,
+  );
   await writeFile(join(root, "package.json"), "{}\n");
   await writeFile(join(root, "run.sh"), STAGED_COMMITS);
 
   const { stdout } = await promisify(execFile)(
     "git",
     ["-c", "alias.run-commits=!sh ./run.sh", "run-commits"],
-    { cwd: root, env: { ...process.env, HOOKS, VP_BIN: repoPath("node_modules/.bin") } },
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        HOOKS,
+        // The staged task of the runner finds `vp` in this directory.
+        VP_BIN: repoPath("node_modules/.bin"),
+        VP: repoPath("node_modules/vite-plus/bin/vp"),
+      },
+    },
   );
 
   expect(stdout.trim().split(/\r?\n/)).toEqual([
