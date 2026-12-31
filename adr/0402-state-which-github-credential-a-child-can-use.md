@@ -30,7 +30,7 @@ A command that prints a stored token, such as `gh auth token`, was also not name
 
 1. **One shared rule.** `githubCredentialRule` in `src/prompts/rules.mjs` states these facts:
    - `gh` and `git` each keep their own default GitHub credential, unless the task names another.
-   - If GitHub denies permission, the child reports it and stops that write.
+   - If GitHub denies permission, also as repository not found, the child reports it, stops that write, and does not repeat it through another tool, such as `gh api` or a connector.
    - It changes to no unnamed credential, token variable, account, SSH identity, keychain entry, secret file, or browser session.
    - It never prints a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.
 2. **Child placement.** The rule renders beside `secretFileRule` on the full shell worker turn, the full reviewer turn, and the audit reviewer turn.
@@ -50,12 +50,12 @@ A command that prints a stored token, such as `gh auth token`, was also not name
 - A command that prints no credential stays allowed, such as `gh auth status` without a token flag.
 - A silent command that changes the credential or the account after a denied write, such as `gh auth switch`, stays barred.
 - `git push` and `gh` can still use their default credential helper, because that use prints no credential.
-- A connector can use the same credential as `gh`. The rule bars a connector that uses another credential, unless the task names it. A connector with the same credential cannot repeat a denied write.
+- A connector can use the same credential as `gh`. The rule bars a connector that uses another credential, unless the task names it. The rule also bars the repeat of a denied write through a connector that uses the same credential.
 - A child can use an unnamed default. The task must name an alternate token variable that the child selects by hand.
 - Residual risk: a `--worker-no-shell` worker gets no rule, although it can have a file tool. Operator MCP tools can also remain available to it, as [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md) records for Copilot.
 - Known limit: If `agy` replaces a conversation during a resumed delta, that turn runs without the rule. A later full prompt carries it.
-- Full shell worker, full reviewer, and audit reviewer prompts each grow by one rule of about 0.4 KB.
-- The effect on a live child is not verified. Issue #710 holds the checklist item.
+- Full shell worker, full reviewer, and audit reviewer prompts each grow by one rule of about 0.5 KB.
+- Live result ([issue #710](https://github.com/andromarces/agent-loops/issues/710)): the first observation did not meet the item, because a worker repeated a refused `git push` through `gh api` ([issue #2849](https://github.com/andromarces/agent-loops/issues/2849)), and the rerun on the rule text that bars the repeat met it in 3 of 3 valid attempts. The evidence covers one CLI (Claude Code), one OS (Windows), and one kind of denial (a `git push` refused with `Repository not found`).
 
 ## Alternatives
 
@@ -71,6 +71,8 @@ Andro Marces
 
 - [Issue #2754: State which GitHub credential a child can use after a refused write](https://github.com/andromarces/agent-loops/issues/2754)
 - [Pull request #2764: State which GitHub credential a child can use after a refused write](https://github.com/andromarces/agent-loops/pull/2764)
+- [Issue #2849: Stop a worker from repeating a refused GitHub write through another tool](https://github.com/andromarces/agent-loops/issues/2849)
+- [Pull request #2853: Bar a repeat of a refused GitHub write through another tool](https://github.com/andromarces/agent-loops/pull/2853)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - [Implementation: rule](../src/prompts/rules.mjs)
 - [Implementation: worker prompt](../src/prompts/worker.mjs)

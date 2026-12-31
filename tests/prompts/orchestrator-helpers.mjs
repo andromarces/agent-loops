@@ -202,9 +202,9 @@ export function commitTargets(text) {
   return [...flat.matchAll(new RegExp(BRANCH_TARGET.source, "gi"))].map((match) => match[1].trim());
 }
 
-/** The GitHub credential rule as observable prompt text (issue #2754). */
+/** The GitHub credential rule as observable prompt text (issues #2754, #2849). */
 export const CREDENTIAL_RULE =
-  "Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. If GitHub denies permission, report it and stop that write. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
+  "Let `gh` and `git` each keep its own default GitHub credential, unless the task names another. If GitHub denies permission, also as repository not found, report it and stop that write. Never repeat it through another tool, such as `gh api` or a connector. Do not change to another credential, token variable, account, SSH identity, keychain entry, secret file, or browser session that the task does not name. Never print a stored credential, for example with `gh auth token`, `git credential fill`, or a keychain command.";
 
 /** The lines that a parent adds around the credential rule (issue #2754). */
 export const PARENT_CREDENTIAL_RULE = `A child with a shell follows this GitHub credential rule. ${CREDENTIAL_RULE} Never ask a child to bypass that stop.`;
