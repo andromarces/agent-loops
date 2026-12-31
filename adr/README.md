@@ -324,3 +324,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0431 — [Name the item kind in batch texts](0431-name-the-item-kind-in-batch-texts.md) — accepted
 - 0432 — [Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md) — accepted
 - 0433 — [Order the later process and its direct child in microseconds](0433-order-the-later-process-and-its-direct-child-in-microseconds.md) — accepted
+- 0434 — [Read a complete report at the end of a child response](0434-read-a-complete-report-at-the-end-of-a-child-response.md) — proposed
