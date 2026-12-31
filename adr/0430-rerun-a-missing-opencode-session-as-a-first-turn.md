@@ -41,6 +41,11 @@ The tested commit is 9897f42cd6d3aa795c673437a29376ef6a7232cf, on macOS 27.4 (ar
 - Deleted session: the requests of the rerun held the full worker rules and the init task, and no request held the delta.
 - Session that exists: the request held the delta, with no full rules and no init task.
 
+A second observation covers decision 3. The tested commit is ca74dd188d2747ae463b7e83ede0d3fa39f8fb99, on Windows 11 build 10.0.26320.10270 with Node `v27.0.0-alpha.0.6.0`, OpenCode `v0.0.0-dev-1640` with `opencode-go/deepseek-v4.1-flash`, and Claude Code `2.1.358` for the reviewer, observed on 2026-12-31 for [PR #2848](https://github.com/andromarces/agent-loops/pull/2848). Each headless review-only run used an OpenCode orchestrator. Of three attempts, one was invalid: the probe missed the reviewer start and deleted nothing. The run as written and the control both deleted the orchestrator session between the first and the second orchestrator turn.
+
+- As written: the run logged the missing session, started one new conversation whose first prompt held the orchestrator instructions, and exited 0.
+- Control with the missing-session reply ignored: the run started no new conversation and exited 1 on the failed read of the stored permission rules.
+
 ## Alternatives
 
 1. **Read the session before every resumed turn.** Rejected: decision 4 states the cost.

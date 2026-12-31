@@ -88,6 +88,27 @@ A short continuation prompt relies on the copy that the conversation holds.
 - The rules change the instructions digest. So the next continuation of a known state sends the full first prompt once, without them.
 - A null report in an unknown-state run brings its rule again with the result.
 
+### Live observation
+
+The tested commit is ca74dd188d2747ae463b7e83ede0d3fa39f8fb99, on Windows 11 build 10.0.26320.10270 with Node `v27.0.0-alpha.0.6.0`, gh `2.108.0`, and Git `2.56.1.windows.2`, observed on 2026-12-31 for [PR #2848](https://github.com/andromarces/agent-loops/pull/2848).
+
+Each repeated-field run was a headless review-only run with `--test-cmd`, two reviewer turns, and then one `--continue-from` run. The orchestrators were Claude Code `2.1.358` with `claude-sonnet-5-6`, Codex `0.181.0-alpha.34` with `gpt-6.2-sol` at low effort, and OpenCode `v0.0.0-dev-1640` with `opencode-go/deepseek-v4.1-flash`. The prompts come from the session data of each orchestrator CLI. Each orchestrator ran once as written and once as a control that held no delivery record. All six attempts were valid.
+
+- As written, on all three: the first result prompt held the full `testRun` rule, the second named `testRun` in one line, and the continued run got the short prompt of 973 characters.
+- Control, on all three: the second result prompt held the full rule again, and the continued run got the full first prompt.
+
+The compaction check reads of the Codex and OpenCode orchestrators were observed in one more headless review-only run each, with two reviewer turns. An in-memory log shim added log lines to `src/agents/compaction.mjs` and `src/agents/opencode.mjs`; no source file changed. Each control made the session source unreadable through the same shim. All four attempts were valid.
+
+- Codex as written: after each of three orchestrator turns, the check read the rollout file of that session, found the turn completion and no compaction record, and returned false. The same run sent the full `testRun` rule, then named `testRun` in one line.
+- Codex control, with the rollout read refused: the run warned that compaction is not detected, and both result prompts held the full rule.
+- OpenCode as written: after each of three orchestrator turns, `opencode session export --standalone` of that session ran. Each export held the streamed message, and the check reported no compaction and nothing unknown. The same run sent the full `testRun` rule, then named `testRun` in one line.
+- OpenCode control, with the export given an unknown session id: each export of four orchestrator turns exited 1, and both result prompts held the full rule. One turn was a repair of an invalid JSON response.
+
+The live wait used a Claude Code orchestrator, `--require-ci`, and a pull request of a private repository on the GitHub Free plan with no check on its head. One earlier direct `wait-checks` call from the wrong repository was an invalid attempt. One attempt as written and one control followed.
+
+- The first wait result was a source refusal with `outcomeRules`. The orchestrator ran the `--all` command once. That result held `noCheckSource` and its own `outcomeRules`. The orchestrator then dispatched the reviewer and recorded the CI status as not verified. The gate refused the finish, and the run ended with `abort`.
+- Control without `outcomeRules` in the envelope: the orchestrator ran one wait and no `--all` wait. It also recorded no check as passed.
+
 ## Alternatives
 
 1. **Key a held rule by its field name.** Rejected. A rule with changed text would never reach the conversation.
