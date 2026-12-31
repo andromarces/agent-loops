@@ -64,6 +64,15 @@ UTC date. The versions, the load processes, and the run are those of the [loaded
 - **Loaded setup command, 6 runs.** 1 run ended the shell in 6.2 s, with no marker. 5 runs passed the deadline after 7.0 to 7.9 s, logged the warning, and wrote the marker.
 - **Fallback.** In 4 of the 9 runs with the warning, the step had held the shell but had not ended it. The written marker is the known limit of a passed deadline.
 
+## Windows host (2026-12-31)
+
+UTC date. The host ran Windows 11 build 26320.10270, Node 27.0.0-alpha.0.6.0, Git for Windows 2.56.1.windows.2, and Claude Code 2.1.358, at product commit `ca74dd18`. Each operator command was a `.cmd` file that started Git Bash, where a nested Git Bash shell waited before a marker write. The wait was released after the CLI exited. [Pull request #2847](https://github.com/andromarces/agent-loops/pull/2847) holds the record.
+
+- **Setup cancel.** During the setup command of `batch start`, one real Ctrl+Break went to the console of the CLI, which held only the CLI. The batch ended `interrupted` with exit 130, and no marker was written.
+- **Test timeout.** A `role dispatch` of a real Claude reviewer turn ran `--test-cmd` with `--test-cmd-timeout 30`. The result was `timed-out`, and no marker was written. The step warned of one pid that it did not end by its link, and no process had that pid after the run.
+- **Control.** Both runs were repeated with a Node preload that made the step find no MSYS install. Each run logged `no trusted MSYS ps for the turn end step`, and the marker was written.
+- **Attempts.** 5: the 4 above, and 1 invalid setup attempt. That attempt wrote an `AGENT_LOOP_CANCEL_FILE`, which did not cancel `batch start`.
+
 ## Consequences
 
 - The step of a canceled or timed-out test or setup command ends the Git Bash commands that ADR 0352 reaches. A trigger that runs the step pays its time, which ADR 0352 measured. A command whose exit Node reports before a trigger starts no helper and reads no process table.
@@ -78,9 +87,6 @@ UTC date. The versions, the load processes, and the run are those of the [loaded
 Not measured, and held by the Windows verification checklist ([issue #709](https://github.com/andromarces/agent-loops/issues/709)):
 
 - A real console event during the step of a test or setup command.
-- A live `batch` setup cancel.
-- A `role dispatch` with `--test-cmd` and a real agent CLI.
-- A Windows host outside GitHub runners.
 
 ## Alternatives
 
