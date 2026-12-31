@@ -148,13 +148,15 @@ test("the pre-commit hook writes no stash entry and three refused commits change
   // The stand-in runs the installed `vp`, because the temporary repository has no dependencies.
   // It runs the entry script, so no package manager shell shim starts.
   await script("bin/pnpm", '[ "$1 $2" = "exec vp" ] || exit 2', "shift 2", 'exec node "$VP" "$@"');
-  // The hook takes these two keys of the repository config. A literal file imports nothing, so each
-  // `vp` start loads no other module of the repository.
-  const { fmt, staged } = config;
-  await writeFile(
-    join(root, "vite.config.mjs"),
-    `export default ${JSON.stringify({ fmt, staged })};\n`,
+  // The hook commands read a literal copy of the repository config, so no `vp` start loads another
+  // module of the repository. The copy leaves out `test` (the shard sequencer class) and `plugins`
+  // (functions that `defineConfig` adds), which neither `vp staged` nor `vp fmt` reads.
+  const { test: _test, plugins: _plugins, ...sections } = config;
+  const literal = JSON.stringify(sections);
+  expect(JSON.parse(literal), "a repository config value that a JSON copy loses").toStrictEqual(
+    sections,
   );
+  await writeFile(join(root, "vite.config.mjs"), `export default ${literal};\n`);
   await writeFile(join(root, "package.json"), "{}\n");
   await writeFile(join(root, "run.sh"), STAGED_COMMITS);
 
