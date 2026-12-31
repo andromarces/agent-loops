@@ -106,6 +106,19 @@ A second run used the same OS, Node, and OpenCode versions at commit ff2ac93a. I
 
 Each refusal envelope had the status `error`, and the stored rule stayed. The deleted session resumed with `ok` before the delete. Its read after the delete printed the `SessionNotFoundError` JSON for that id on stdout. OpenCode then created a session under the same id, and the second provider request was its title request. The turn sent the resumed delta prompt into that new session, which [issue #2825](https://github.com/andromarces/agent-loops/issues/2825) tracks.
 
+### Stored rule read on Windows
+
+The probes ran on 2026-12-31 (UTC) on Windows 11 build 10.0.26320.10270 with Node v27.0.0-alpha.0.6.0 and OpenCode v0.0.0-dev-1642, at commit `18df49b2795fda1c8aa76c2c9272fbe4899c6344` ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). The probe called `runOpenCode` directly with the read-only no-shell options and the model `opencode/deepseek-v4.1-flash-free`, in a disposable Git repository with the normal user profile. `opencode api patch` stored each rule with the resource `*`, only on sessions that the probe created and then deleted.
+
+| Stored rules on the resumed session            | Result                                                                 |
+| ---------------------------------------------- | ---------------------------------------------------------------------- |
+| None                                           | `ok`                                                                   |
+| `opencode_api` allow                           | Refused before the model process, naming `opencode_api`. Rule stayed.  |
+| `opencode_api` allow, then `OPENCODE_API` deny | Refused before the model process, naming `opencode_api`. Rules stayed. |
+| `opencode_api` allow, then `opencode_api` deny | `ok`                                                                   |
+
+The run had 6 model turns, 4 first and 2 resumed, and 2 refused resumes with no model process, with 0 invalid.
+
 ## Consequences
 
 - The operator starts a new run after a refusal of decision 2.
@@ -119,7 +132,7 @@ Each refusal envelope had the status `error`, and the stored rule stayed. The de
 - A missing model command on Windows can report exit code 1 through `cmd`. Its prompt then counts.
 - Muse Code can list its models before the model process. Decision 8 states when that list counts.
 - The live refusals named five denied actions. The adapter test covers every action of the seven entries.
-- No run on Windows confirmed the action match. The code reading found no platform branch in it.
+- The live Windows refusals named `opencode_api` only, including the letter-case form. No other action was run on Windows.
 
 ## Alternatives
 
