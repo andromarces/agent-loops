@@ -45,6 +45,7 @@ Andro Marces
 
 - [Issue #2437](https://github.com/andromarces/agent-loops/issues/2437)
 - [Issue #1544](https://github.com/andromarces/agent-loops/issues/1544)
+- [Pull request #2854](https://github.com/andromarces/agent-loops/pull/2854)
 - Partially supersedes [ADR 0309](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md)
 - Implementation: `readProcessTableWithCreation` in `src/lib/process-ancestry.mjs` and `liveBelow` in `src/lib/turn-tmpdir.mjs`
 - Tests: `tests/lib/turn-tmpdir.test.mjs`, `tests/lib/process-ancestry.test.mjs`, and `tests/role/index.dead-turn-tmpdir.test.mjs`
