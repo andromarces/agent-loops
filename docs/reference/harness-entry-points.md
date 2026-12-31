@@ -214,6 +214,7 @@ Every other rule in this section applies to the files under the path, and its fi
   A `--worker-no-shell` worker prompt and a resumed delta omit it.
   `gh` and `git` each keep their own default GitHub credential, unless the task names another.
   If GitHub denies permission, the child reports it and stops that write.
+  The child does not repeat that write through another tool.
   The rule is advisory, and the runtime does not see which credential a command uses.
 - Each full shell worker, full reviewer, and audit reviewer prompt tells the child to read a private-repository file with local Git first.
   The command is `git show <ref>:<path>`.

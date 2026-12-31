@@ -7,6 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { parseBatchArgs } from "../../src/batch/args.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { initialPrompt, resultPrompt } from "../../src/prompts/orchestrator.mjs";
+import { githubCredentialRule } from "../../src/prompts/rules.mjs";
 import { parseOutcomeRules, waitOutcomeRules } from "../../src/prompts/wait-outcomes.mjs";
 import { withEveryOutcome, withOutcome } from "../wait-outcome-helpers.mjs";
 import {
@@ -3661,8 +3662,10 @@ test.each(["orchestrator-instructions.md", "orchestrator/reviewer-evidence.md"])
 );
 
 // Usefulness: acceptance of #2754: the interactive parent states the same rule. The core file is read
-// alone, because a parent reads it before the first dispatch.
+// alone, because a parent reads it before the first dispatch. #2849: the core copy and the shared constant
+// must not differ, which no prompt test reads.
 test("the core instructions state the GitHub credential rule", async () => {
   const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
   expect(core).toContain(PARENT_CREDENTIAL_RULE);
+  expect(core).toContain(githubCredentialRule);
 });
