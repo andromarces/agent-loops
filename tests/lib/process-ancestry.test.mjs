@@ -6,6 +6,7 @@ import {
   nearestHarness,
   readProcessCommands,
   readProcessTable,
+  readProcessTableWithCreation,
 } from "../../src/lib/process-ancestry.mjs";
 import {
   BOUND_KILL_TEST_TIMEOUT_MS,
@@ -296,3 +297,16 @@ test("nearestHarness passes its cancel signal to the reader", async () => {
   });
   expect(received.signal).toBe(controller.signal);
 });
+
+// Usefulness: issue #2437 — the sub-second creation time of a real Windows row is an exact integer
+// of the same instant as `created`. Not redundant: no other test reads the real projection.
+test.skipIf(posix)(
+  "readProcessTableWithCreation gives a sub-second creation time in the second of created",
+  async () => {
+    const rows = await readProcessTableWithCreation();
+    const own = rows.find((row) => row.pid === process.pid);
+    expect(Number.isSafeInteger(own.createdMicros)).toBe(true);
+    expect(Math.floor(own.createdMicros / 1_000_000)).toBe(own.created);
+  },
+  40_000,
+);

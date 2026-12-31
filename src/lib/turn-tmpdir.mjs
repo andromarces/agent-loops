@@ -216,10 +216,10 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs, log
  * reads as running or cannot read, on POSIX, a live process group that the child led, and, on
  * Windows, a live process below the recorded pid whose creation time does not precede the child
  * start time. When the row that now has the recorded pid was created strictly after the child, the
- * pid was reused, and a direct child of it is left out only when it was created strictly after that
- * later process. A row of the table that carries no readable creation time, a direct child created
- * in the same second as the later process, and a child without a valid `win32-creation` stamp,
- * keep the row as a possible descendant. The group is the one that
+ * pid was reused, and a direct child of it is left out only when its `createdMicros` is strictly
+ * after the one of that later process. A row of the table that carries no readable creation time, a
+ * direct child that those microseconds do not order after the later process, and a child without a
+ * valid `win32-creation` stamp, keep the row as a possible descendant. The group is the one that
  * `exec` makes with `killDescendants`: its id is the pid of the child and stays reserved while
  * any member runs, so the group names a descendant that was reparented. A Windows `.cmd` shim ends with its dispatcher
  * while the CLI that it started keeps running, and the table keeps the parent pid of that CLI. A
@@ -388,6 +388,12 @@ function rowCreationSecond(row) {
   return Number.isInteger(created) ? created : null;
 }
 
+// The creation time of a process-table row in epoch microseconds, or null when it is absent or
+// unreadable.
+function rowCreationMicros(row) {
+  return Number.isSafeInteger(row.createdMicros) ? row.createdMicros : null;
+}
+
 // True only when the creation second of `row` is readable and strictly precedes the child start
 // second. A missing or unparseable creation time never excludes a row.
 function predatesChild(row, childSecond) {
@@ -412,13 +418,16 @@ function laterProcessSecond(rootPid, table, childSecond) {
  * the pid, parent pid, creation time, and name of its row, or null.
  * Each link of the walk applies the creation filter: a process created before the child started
  * cannot descend from it. When the row of `rootPid` is proven to be a later process, a direct
- * child of `rootPid` is also left out only when it was created strictly after that later process;
- * a row with no readable creation time, or one created in the same second, stays. A left-out row
+ * child of `rootPid` is also left out only when its `createdMicros` is strictly after the one of
+ * that later process; an equal, absent, or unreadable time on either row keeps it. A left-out row
  * is never reached, so nothing below it counts unless another counted row reaches it.
  */
 function liveBelow(rootPid, table, childStartTime) {
   const childSecond = childCreationSecond(childStartTime);
-  const laterSecond = laterProcessSecond(rootPid, table, childSecond);
+  const laterMicros =
+    laterProcessSecond(rootPid, table, childSecond) === null
+      ? null
+      : rowCreationMicros(table.find((entry) => entry.pid === rootPid));
   const reached = new Set([rootPid]);
   for (let grew = true; grew;) {
     grew = false;
@@ -427,9 +436,9 @@ function liveBelow(rootPid, table, childStartTime) {
       if (!reached.has(ppid) || reached.has(pid) || predatesChild(row, childSecond)) {
         continue;
       }
-      if (ppid === rootPid && laterSecond !== null) {
-        const created = rowCreationSecond(row);
-        if (created !== null && created > laterSecond) continue;
+      if (ppid === rootPid && laterMicros !== null) {
+        const micros = rowCreationMicros(row);
+        if (micros !== null && micros > laterMicros) continue;
       }
       reached.add(pid);
       grew = true;

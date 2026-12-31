@@ -81,6 +81,13 @@ const PROCESS_COLUMNS = {
       "@{Name='CreationSeconds';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeSeconds()}}",
     numeric: true,
   },
+  // Decimal division keeps the count exact; a double does not hold the .NET tick count.
+  createdMicros: {
+    win: "CreationMicros",
+    winProjection:
+      "@{Name='CreationMicros';Expression={[long][decimal]::Floor(([DateTimeOffset]::new($_.CreationDate).UtcTicks - 621355968000000000) / [decimal]10)}}",
+    numeric: true,
+  },
   name: { ps: "comm=", win: "Name" },
   command: { ps: "command=", win: "CommandLine" },
 };
@@ -179,14 +186,15 @@ export function readProcessTable(options) {
 /**
  * Lists every process with its parent, creation time, and name, for a descendant walk that must
  * tell a live child from a reused parent pid. On Windows `created` holds epoch seconds of the
- * process creation time, and a row whose creation time cannot be read carries none. On another
- * platform the rows are the ones of `readProcessTable` and carry no `created`.
+ * process creation time and `createdMicros` holds epoch microseconds of the same time, and a row
+ * whose creation time cannot be read carries neither. On another platform the rows are the ones of
+ * `readProcessTable` and carry neither.
  * @param {{ signal?: AbortSignal, timeout?: number, env?: object }} [options]
- * @returns {Promise<{ pid: number, ppid: number, created?: number, name: string }[]>}
+ * @returns {Promise<{ pid: number, ppid: number, created?: number, createdMicros?: number, name: string }[]>}
  */
 export function readProcessTableWithCreation(options) {
   return process.platform === "win32"
-    ? readProcessColumns(["pid", "ppid", "created", "name"], options)
+    ? readProcessColumns(["pid", "ppid", "created", "createdMicros", "name"], options)
     : readProcessTable(options);
 }
 

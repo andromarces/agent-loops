@@ -478,18 +478,21 @@ function liveBelow(rootPid, table, childStartTime) {
     const value = second(created);
     return childSecond !== null && value !== null && value < childSecond;
   };
+  const micros = (value) => (Number.isSafeInteger(value) ? value : null);
   const rootRow = table.find((row) => row.pid === rootPid);
   const rootSecond = rootRow === undefined ? null : second(rootRow.created);
-  const laterSecond =
-    childSecond !== null && rootSecond !== null && rootSecond > childSecond ? rootSecond : null;
+  const laterMicros =
+    childSecond !== null && rootSecond !== null && rootSecond > childSecond
+      ? micros(rootRow.createdMicros)
+      : null;
   const reached = new Set([rootPid]);
   for (let grew = true; grew;) {
     grew = false;
-    for (const { pid, ppid, created } of table) {
+    for (const { pid, ppid, created, createdMicros } of table) {
       if (!reached.has(ppid) || reached.has(pid) || predates(created)) continue;
-      if (ppid === rootPid && laterSecond !== null) {
-        const value = second(created);
-        if (value !== null && value > laterSecond) continue;
+      if (ppid === rootPid && laterMicros !== null) {
+        const value = micros(createdMicros);
+        if (value !== null && value > laterMicros) continue;
       }
       reached.add(pid);
       grew = true;
@@ -551,7 +554,7 @@ async function waitForNoneBelow(
 }
 
 const PROCESS_TABLE_READ =
-  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{Name='CreationSeconds';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeSeconds()}},@{Name='CreationMillis';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds()}},Name | ConvertTo-Json -Compress";
+  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{Name='CreationSeconds';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeSeconds()}},@{Name='CreationMillis';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds()}},@{Name='CreationMicros';Expression={[long][decimal]::Floor(([DateTimeOffset]::new($_.CreationDate).UtcTicks - 621355968000000000) / [decimal]10)}},Name | ConvertTo-Json -Compress";
 
 /**
  * Maps one reader outcome and its output to `{ value }` or `{ error }`. As the product's
@@ -586,6 +589,7 @@ function descendantReadResult(outcome, stdout, rootPid, childStartTime) {
         row?.CreationMillis !== null && row?.CreationMillis !== undefined && Number.isFinite(millis)
           ? millis
           : null,
+      createdMicros: row?.CreationMicros ?? null,
       name: String(row?.Name ?? ""),
     };
   });
@@ -2633,9 +2637,16 @@ test("the dead-turn wait does not count a process below a reused child pid", () 
       ProcessId: 2345,
       ParentProcessId: 1,
       CreationSeconds: childSecond + 60,
+      CreationMicros: (childSecond + 60) * 1_000_000 + 100,
       Name: "explorer.exe",
     },
-    { ProcessId: 4244, ParentProcessId: 2345, CreationSeconds: childSecond + 61, Name: "node.exe" },
+    {
+      ProcessId: 4244,
+      ParentProcessId: 2345,
+      CreationSeconds: childSecond + 60,
+      CreationMicros: (childSecond + 60) * 1_000_000 + 101,
+      Name: "node.exe",
+    },
   ]);
   const result = descendantReadResult(
     { code: 0, signal: null },
@@ -2656,9 +2667,16 @@ test("the dead-turn wait counts an orphan that predates the reused child pid", (
       ProcessId: 2345,
       ParentProcessId: 1,
       CreationSeconds: childSecond + 60,
+      CreationMicros: (childSecond + 60) * 1_000_000,
       Name: "explorer.exe",
     },
-    { ProcessId: 4244, ParentProcessId: 2345, CreationSeconds: childSecond + 5, Name: "node.exe" },
+    {
+      ProcessId: 4244,
+      ParentProcessId: 2345,
+      CreationSeconds: childSecond + 5,
+      CreationMicros: (childSecond + 5) * 1_000_000,
+      Name: "node.exe",
+    },
   ]);
   const result = descendantReadResult(
     { code: 0, signal: null },
