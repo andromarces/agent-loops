@@ -100,15 +100,18 @@ git add -A && quiet commit -qm setup
 echo owner >> init.txt && quiet stash push -qm owner-entry
 printf '[core]\\n\\thooksPath = hooks\\n' >> .git/config
 
+# It runs first, so that \`part.js\` is the only staged change. Its unstaged content is formatted.
+name=partly-staged
+lines 'const   b   =   2;' 'const c = 1;' > part.js && git add part.js
+lines 'const b = 2;' 'const c = 2;' > part.js
+refuse
+
 name=syntax-error
 lines 'const   a   =   2;' > full.js
 lines 'const bad = ;' > bad.js
-git add full.js bad.js
-refuse
-
-name=partly-staged
-lines 'const   b   =   2;' 'const c = 1;' > part.js && git add part.js
-lines 'const   b   =   2;' 'const c = 2;' > part.js
+# The committed content, so that \`part.js\` has no staged change here.
+lines 'const b = 1;' 'const c = 1;' > part.js
+git add full.js bad.js part.js
 refuse
 
 name=unformatted
@@ -176,9 +179,9 @@ test("the pre-commit hook writes no stash entry and three refused commits change
   );
 
   expect(stdout.trim().split(/\r?\n/)).toEqual([
-    "syntax-error: exit=1",
-    "files and index: same",
     "partly-staged: exit=1",
+    "files and index: same",
+    "syntax-error: exit=1",
     "files and index: same",
     "unformatted: exit=1",
     "files and index: same",
