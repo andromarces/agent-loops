@@ -90,7 +90,7 @@ A short continuation prompt relies on the copy that the conversation holds.
 
 ### Live observation
 
-The tested commit is ca74dd188d2747ae463b7e83ede0d3fa39f8fb99, on Windows 11 build 10.0.26320.10270 with Node `v27.0.0-alpha.0.6.0`, observed on 2026-12-31 for [PR #PRNUM](https://github.com/andromarces/agent-loops/pull/PRNUM).
+The tested commit is ca74dd188d2747ae463b7e83ede0d3fa39f8fb99, on Windows 11 build 10.0.26320.10270 with Node `v27.0.0-alpha.0.6.0`, observed on 2026-12-31 for [PR #2848](https://github.com/andromarces/agent-loops/pull/2848).
 
 Each repeated-field run was a headless review-only run with `--test-cmd`, two reviewer turns, and then one `--continue-from` run. The orchestrators were Claude Code `2.1.358` with `claude-sonnet-5-6`, Codex `0.181.0-alpha.34` with `gpt-6.2-sol` at low effort, and OpenCode `v0.0.0-dev-1640` with `opencode-go/deepseek-v4.1-flash`. The prompts come from the session data of each orchestrator CLI. Each orchestrator ran once as written and once as a control that held no delivery record.
 
