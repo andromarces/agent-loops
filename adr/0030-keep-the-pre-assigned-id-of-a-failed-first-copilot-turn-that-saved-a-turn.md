@@ -106,6 +106,13 @@ Limits of the probe: the adapter passes no `--allow-tool` flag, so the shell too
 
 A model error in the middle of a model call could not be produced on this host. Its stream ends with no result event, like a kill, so the same file check decides it. The test covers it with an error event in the failed output.
 
+Windows saved-turn check (issue #709, 2026-12-31 UTC, PR #PRNUM). The host ran Windows 11 build 26320.10270, Node 27.0.0-alpha.0.6.0, and Copilot CLI 1.0.130-19, at product commit `ca74dd18`. Each run was a `role dispatch` of a first Copilot worker turn with model `auto` and a prompt that asked for a waiting shell command.
+
+- A turn ended by `--timeout 90` exited 1, and a turn ended by the cancel file exited 130. Each `events.jsonl` held `user.message`, and no abort, turn end, or `session.shutdown` event. Each run kept the id with `sessionUnconfirmed: true`.
+- Control: with a cancel about 2 s after the start, no session directory existed. With `--timeout 4`, the session directory held no `events.jsonl`. Neither run kept an id.
+- The process tree below each of the 2 saved-turn runs was sampled about every 2 s: 22 processes (timeout) and 24 (cancel), with none alive after the return. A process that started and lost its parent between two samples is not covered.
+- Attempts: 6. In 2 of them, Copilot completed the turn without the command, so they are invalid.
+
 ## Decision
 
 1. The Copilot adapter keeps the pre-assigned id of a failed first turn when three conditions hold. The child process started. The output reported no id: the `sessionId` and `session_id` fields of the last result event are absent or null. The session of that id holds a saved turn. "Holds a saved turn" means that `<COPILOT_HOME or ~/.copilot>/session-state/<id>/events.jsonl` is a regular file whose first 256 KiB holds a `user.message` event.
