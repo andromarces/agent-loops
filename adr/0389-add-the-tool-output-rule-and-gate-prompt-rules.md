@@ -124,7 +124,7 @@ The proof came from the tool-call output.
 The probes ran on 2026-12-31 (UTC) on Windows 11 build 10.0.26320.10270 with Node v27.0.0-alpha.0.6.0, at commit `e132ffa4f8de4073aecf33bea4f9c94f00564af7` ([issue #709](https://github.com/andromarces/agent-loops/issues/709)).
 Each CLI ran in a disposable Git repository under the turn temporary directory.
 Each CLI was started directly with the worker-turn arguments of its adapter, without the context-limit settings of a turn.
-Antigravity ran with `--output-format stream-json` in place of the `json` of its adapter, which prints no tool-call output.
+Antigravity ran with `--output-format stream-json` in place of the `json` of its adapter, so that the tool output could be read.
 Each CLI had two turns: `pnpm_config_verify_deps_before_run=probe-709`, and a control with the variable removed.
 Each prompt asked for a command that prints only that variable, and the proof came from the tool-call output.
 Each CLI reported one version directly before and directly after each turn.
