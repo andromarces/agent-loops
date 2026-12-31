@@ -2732,7 +2732,9 @@ test("a control gate wait ends exactly at the elapsed bound with the busy error"
 // Usefulness: a SIGINT during the gate wait ends a batch start promptly with the same busy error
 // and no lease. Not redundant: it is the only case that passes the run signal into the wait.
 test("a batch start ends the control gate wait on abort", { timeout: 8000 }, async () => {
-  const deadline = createDeadline(7000, "control gate abort");
+  // The waits end 1000 ms before the case bound, which leaves that time to settle an aborted start.
+  const end = performance.now() + 7000;
+  const deadline = createDeadline(6000, "control gate abort");
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { loops: 1 });
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -2748,13 +2750,14 @@ test("a batch start ends the control gate wait on abort", { timeout: 8000 }, asy
   const atGate = deferred();
   const real = await vi.importActual("node:fs/promises");
   let gateReads = 0;
+  let run;
   try {
     expect(release).not.toBeNull();
     vi.mocked(readFile).mockImplementation(async (target, ...args) => {
       if (String(target) === gateFile && ++gateReads === 2) atGate.resolve("at the gate");
       return await real.readFile(target, ...args);
     });
-    const run = runBatch({
+    run = runBatch({
       prepared,
       runsRoot,
       gh: fakeGh(),
@@ -2781,6 +2784,23 @@ test("a batch start ends the control gate wait on abort", { timeout: 8000 }, asy
     await expect(readdir(paths.supervisors(prepared.id))).rejects.toMatchObject({
       code: "ENOENT",
     });
+  } catch (failure) {
+    if (!(failure instanceof DeadlineError)) throw failure;
+    controller.abort();
+    let timer;
+    const settled = await Promise.race([
+      run.then(
+        ({ exitCode, summary }) => `summary status ${summary.status}, exit code ${exitCode}`,
+        (error) => `rejected with ${error.message}`,
+      ),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, Math.max(0, end - performance.now()), "did not settle");
+      }),
+    ]);
+    clearTimeout(timer);
+    throw new DeadlineError(
+      failure.message.replace("last status missing", `after the cleanup abort: ${settled}`),
+    );
   } finally {
     controller.abort();
     vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
