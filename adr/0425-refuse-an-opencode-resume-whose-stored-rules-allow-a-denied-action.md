@@ -108,7 +108,7 @@ Each refusal envelope had the status `error`, and the stored rule stayed. The de
 
 ### Stored rule read on Windows
 
-The probes ran on 2026-12-31 (UTC) on Windows 11 build 10.0.26320.10270 with Node v27.0.0-alpha.0.6.0 and OpenCode v0.0.0-dev-1642, at commit `18df49b2795fda1c8aa76c2c9272fbe4899c6344` ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). The probe called `runOpenCode` directly with the read-only no-shell options and the model `opencode/deepseek-v4.1-flash-free`, in a disposable Git repository with the normal user profile. `opencode api patch` stored each rule with the resource `*`, only on sessions that the probe created and then deleted.
+The probes ran on 2026-12-31 (UTC) on Windows 11 build 10.0.26320.10270 with Node v27.0.0-alpha.0.6.0 and OpenCode v0.0.0-dev-1642, at commit `e132ffa4f8de4073aecf33bea4f9c94f00564af7` ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). The probe called `runOpenCode` directly with the read-only no-shell options and the model `opencode/deepseek-v4.1-flash-free`, in a disposable Git repository. `opencode api patch` stored each rule with the resource `*`, only on sessions that the probe created and then deleted.
 
 | Stored rules on the resumed session            | Result                                                                 |
 | ---------------------------------------------- | ---------------------------------------------------------------------- |
@@ -117,7 +117,7 @@ The probes ran on 2026-12-31 (UTC) on Windows 11 build 10.0.26320.10270 with Nod
 | `opencode_api` allow, then `OPENCODE_API` deny | Refused before the model process, naming `opencode_api`. Rules stayed. |
 | `opencode_api` allow, then `opencode_api` deny | `ok`                                                                   |
 
-The run had 6 model turns, 4 first and 2 resumed, and 2 refused resumes with no model process, with 0 invalid.
+The run had 6 model turns, 4 first and 2 resumed, and 2 refused resumes with no model process, with 0 invalid. The table rests on this run. A first run with the same counts is not its basis.
 
 ## Consequences
 
