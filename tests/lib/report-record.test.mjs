@@ -89,6 +89,42 @@ test("text after the closing fence yields a null report", () => {
   expect(parseReportRecord(`${WORKER}\n\n\t \n`).report).not.toBeNull();
 });
 
+const withoutClosingFence = (text) => text.replace(/\n```$/, "");
+
+// Usefulness: recovers a complete worker response that ends at its last brace, saving the parent
+// another turn to ask for the same report (issue #2857).
+test("a child can end its response at the report object", () => {
+  const worker = record({ ...WORKER_VALUE, checks: "passed", notes: "ready", deferred: [] });
+  const open = withoutClosingFence(worker);
+
+  expect(parseReportRecord(open)).toEqual(parseReportRecord(worker));
+  expect(parseReportRecord(`Prose before.\r\n${open}\r\n \t`).report).not.toBeNull();
+  expect(parseReportRecord(`${open}\n\u00a0`)).toEqual(parseReportRecord(worker));
+  expect(parseTaskReportRecord(open).report).toBeNull();
+});
+
+// Usefulness: keeps a truncated, ambiguous or invalid record out of the envelope even when the
+// child omits its closing fence.
+test("the entire text after the only opener must be one valid report", () => {
+  const open = withoutClosingFence(WORKER);
+
+  expect(parseReportRecord(open.slice(0, -1)).report).toBeNull();
+  expect(parseReportRecord(`${open}\nlate prose`).report).toBeNull();
+  expect(parseReportRecord(`${open}\n{}`).report).toBeNull();
+  expect(parseReportRecord(`${WORKER}\n${open}`).report).toBeNull();
+  const extra = record({ ...WORKER_VALUE, extra: 1 });
+  expect(parseReportRecord(withoutClosingFence(extra)).report).toBeNull();
+});
+
+// Usefulness: a missing fence changes neither the reviewer's verdict nor the competing-verdict check.
+test("a reviewer who stops at the object still needs one consistent verdict", () => {
+  const open = withoutClosingFence(REVIEWER);
+  const options = { reviewer: true };
+
+  expect(parseReportRecord(open, options)).toEqual(parseReportRecord(REVIEWER, options));
+  expect(parseReportRecord(`Verdict: reject\n${open}`, options).report).toBeNull();
+});
+
 // Usefulness: verifies invalid JSON in the tagged block fails closed, because no report can be read.
 test("invalid JSON yields a null report", () => {
   const response = '```agent-loop-report\n{"conclusion":}\n```';

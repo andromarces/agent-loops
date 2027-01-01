@@ -452,6 +452,18 @@ test("opencode refuses an unidentified split escaped json accept", async () => {
   ).rejects.toThrow("spans unidentified parts");
 });
 
+// Usefulness: a trailing nonbreaking space must not hide an open accept record from the unidentified-parts guard.
+test("opencode refuses an unidentified split json accept with no closing fence", async () => {
+  for (const record of [JSON_REPORT_ACCEPT, ESCAPED_JSON_REPORT_ACCEPT]) {
+    const open = record.replace(/\n```$/, "");
+    const middle = Math.floor(open.length / 2);
+
+    await expect(
+      runJsonEvents(textEvent(open.slice(0, middle)), textEvent(`${open.slice(middle)}\n\u00a0`)),
+    ).rejects.toThrow("spans unidentified parts");
+  }
+});
+
 // Usefulness: verifies a json record split across the parts of one identified message joins and
 // validates (ADR 0190, decision 7).
 test("opencode joins a json record split across identified parts", async () => {
