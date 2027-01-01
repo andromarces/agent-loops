@@ -31,7 +31,9 @@ An init task can include instructions after the record. It still needs a closing
 
 ## Consequences
 
-A complete record can end at its last brace or with JSON whitespace. A truncated object, trailing prose, a second object or a second tagged opening line still gives no report. The envelope and prompts stay the same.
+A complete record can end at its last brace or with trailing whitespace that JavaScript `trimEnd` removes. A truncated object, trailing prose, a second object or a second tagged opening line still gives no report. The envelope and prompts stay the same.
+
+A transcript from an earlier version can hold a last reviewer record with no closing fence and a saved gate with no accept. When the replay reads an accept from that record, `--continue-from` finds a mismatch and resets the gate, which costs a reviewer turn and gives no accept.
 
 ## Alternatives
 

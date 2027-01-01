@@ -99,6 +99,7 @@ test("a child can end its response at the report object", () => {
 
   expect(parseReportRecord(open)).toEqual(parseReportRecord(worker));
   expect(parseReportRecord(`Prose before.\r\n${open}\r\n \t`).report).not.toBeNull();
+  expect(parseReportRecord(`${open}\n\u00a0`)).toEqual(parseReportRecord(worker));
   expect(parseTaskReportRecord(open).report).toBeNull();
 });
 

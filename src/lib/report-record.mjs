@@ -131,8 +131,10 @@ export function hasExactReportRecordAttempt(response) {
 
 /**
  * The body of one unfenced tagged record. A child can stop at the JSON object, in which case the
- * parser checks the entire remainder of the response. An init task can have instructions after its
- * record, so it still needs a closing fence. The opening line stays at column 0 in either case.
+ * parser checks the entire remainder of the response, less its trailing whitespace as `trimEnd`
+ * defines it, so a trimmed and an untrimmed response read the same. An init task can have
+ * instructions after its record, so it still needs a closing fence. The opening line stays at column
+ * 0 in either case.
  * @param {string} response
  * @param {{ allowTrailingText?: boolean }} [options]
  * @returns {string | null}
@@ -146,7 +148,12 @@ export function extractReportRecord(response, { allowTrailingText = false } = {}
   const start = openers[0];
   const end = lines.findIndex((line, index) => index > start && CLOSING_FENCE.test(line));
   if (end === -1) {
-    return allowTrailingText ? null : lines.slice(start + 1).join("\n");
+    return allowTrailingText
+      ? null
+      : lines
+          .slice(start + 1)
+          .join("\n")
+          .trimEnd();
   }
   if (!allowTrailingText && lines.slice(end + 1).some((line) => line.trim() !== "")) {
     return null;
