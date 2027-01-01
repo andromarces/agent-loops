@@ -14,6 +14,8 @@ Partially superseded by [ADR 0304: Accept one escaped report record opening line
 
 Partially superseded by [ADR 0391: Limit the size of each input that enters a prompt or an envelope](0391-limit-inputs-that-enter-a-prompt-or-envelope.md). The replaced part of decision 10 puts the whole report or `raw` text in the result prompt and each envelope. Over 16,384 bytes, the payload is redacted. A redacted payload over 16,384 bytes carries an excerpt and a file path. The state and transcript keep the full text, and every other rule stays in force.
 
+Partially superseded by [ADR 0434: Read a complete report at the end of a child response](0434-read-a-complete-report-at-the-end-of-a-child-response.md). The replaced part of decision 1 is the requirement that a child response closes its record with a closing fence. Every other rule of decision 1 stays in force, with whitespace only after a closing fence that is present. An init task still needs the closing fence.
+
 ## Supersedes
 
 This ADR partially supersedes these ADRs for runs that use the `json` report format. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.
@@ -42,7 +44,7 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 
 ## Decision
 
-1. **End the response with one tagged record.** The child ends its response with a fenced block whose opening line is exactly ` ```agent-loop-report ` at column 0. Superseded by [ADR 0304](0304-accept-one-escaped-report-record-opening-line.md): a projection reads one backslash directly before the fence at column 0 under its rules. The block holds one JSON object. Only whitespace follows the closing fence. Prose, quoted text, and ordinary `json` fences may come before the record. A tagged opening line counts only outside another fence, as `fencedLines` in `src/lib/report.mjs` reads fences, so a quoted example inside a longer fence is no record. The response holds no other unfenced tagged opening line.
+1. **End the response with one tagged record.** The child ends its response with a fenced block whose opening line is exactly ` ```agent-loop-report ` at column 0. Superseded by [ADR 0304](0304-accept-one-escaped-report-record-opening-line.md): a projection reads one backslash directly before the fence at column 0 under its rules. The block holds one JSON object. Only whitespace follows the closing fence. Superseded by [ADR 0434](0434-read-a-complete-report-at-the-end-of-a-child-response.md): a child response needs no closing fence. Prose, quoted text, and ordinary `json` fences may come before the record. A tagged opening line counts only outside another fence, as `fencedLines` in `src/lib/report.mjs` reads fences, so a quoted example inside a longer fence is no record. The response holds no other unfenced tagged opening line.
 2. **Validate a closed schema.**
    - Keys: `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`. A reviewer record also holds `verdict`.
    - A value is a string or an array of strings. Each string is trimmed, and an empty or whitespace-only string is refused. An array joins with `; ` into the report value, so the report keeps its current string shape.

@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0434: Read a complete report at the end of a child response](0434-read-a-complete-report-at-the-end-of-a-child-response.md). The replaced part of decision 2 is the closing fence requirement for a child response. Every other rule of decision 2, and every other decision, stays in force, with whitespace only after a closing fence that is present. An init task still needs the closing fence.
 
 ## Supersedes
 
@@ -59,7 +61,7 @@ text before the present parser runs keeps the record body fenced and pairs the e
      An exact record after a complete escaped record is then read. An exact tag that is only quoted
      inside a longer fence still gives no report.
 2. **Keep every other record rule.** One tagged opening line, the closing fence, whitespace only
-   after it, the closed schema, and the competing-verdict check stay. Text after the record stays
+   after it, the closed schema, and the competing-verdict check stay. Superseded by [ADR 0434](0434-read-a-complete-report-at-the-end-of-a-child-response.md): a child response needs no closing fence. Text after the record stays
    refused, so an exact record followed by an escaped one gives no report, as before.
    No envelope field is added, and no prompt text changes.
 3. **Select the governing message.** The response is the text of the one message that governs. The

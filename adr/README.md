@@ -145,7 +145,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0186 — [Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) — accepted
 - 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded by 0189, 0266, 0273
 - 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — partially-superseded by 0273, 0280
-- 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded by 0194, 0262, 0267, 0304, 0391
+- 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded by 0194, 0262, 0267, 0304, 0391, 0434
 - 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded by 0248, 0401, 0422
 - 0192 — [Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md) — partially-superseded by 0326, 0415
 - 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — partially-superseded by 0256, 0416
@@ -235,7 +235,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0301 — [Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md) — accepted
 - 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — partially-superseded by 0315
 - 0303 — [Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) — partially-superseded by 0316
-- 0304 — [Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md) — accepted
+- 0304 — [Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md) — partially-superseded by 0434
 - 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
 - 0307 — [State the worker turn time limit](0307-state-the-worker-turn-time-limit.md) — partially-superseded by 0389
 - 0308 — [Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md) — partially-superseded by 0390
@@ -324,4 +324,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0431 — [Name the item kind in batch texts](0431-name-the-item-kind-in-batch-texts.md) — accepted
 - 0432 — [Print the replace diff from a child process on Windows](0432-print-the-replace-diff-from-a-child-process-on-windows.md) — accepted
 - 0433 — [Order the later process and its direct child in microseconds](0433-order-the-later-process-and-its-direct-child-in-microseconds.md) — accepted
-- 0434 — [Read a complete report at the end of a child response](0434-read-a-complete-report-at-the-end-of-a-child-response.md) — proposed
+- 0434 — [Read a complete report at the end of a child response](0434-read-a-complete-report-at-the-end-of-a-child-response.md) — accepted
