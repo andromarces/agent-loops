@@ -64,6 +64,17 @@ The trace was checked on a live batch with concurrent workers that edited one is
 - Trace absent: with a directory in place of the log file in a probe lock root, one append on issue 71 exited 0 and the line stayed. It warned `body lock event log not written: EISDIR`, wrote no event line, and the check of the log failed. From an empty probe root, the same append form wrote one log file and no `.1` file, and the check passed.
 - Attempts: two batch runs, one control run of each kind, and one batch start that exited 2 before any loop, on a failed `origin` fetch of the probe clone. One evidence collection copied 19 of 20 files and refused one session file on its secret scan. The evidence now holds that file, and no output of a later copy was kept. One more collection attempt was reported without a kept output, so it is unverified.
 
+## Live probe (2027-01-02, #710 item 1, second run)
+
+The `.1` survival was checked again with concurrent `body-lock` edits under one seeded rotation file, with a control that ran the same steps with only the rotation size gate off. Source `043286c628e7fc854c758eeee47257eab528f970`, agent-loop 0.10.0, Windows 11 build `26320`, Node `v27.0.0-alpha.0.6.0`, `gh` 2.108.0, Git 2.56.1. Times are 2027-01-02 15:01 to 15:03 UTC.
+
+- Setup: one disposable issue in the private repository `andromarces/agent-loops-live-tests` for the probe and one for the control, and one lock root per run used only by that run. Each `<lock hash>.events.log.1` file was seeded with one sentinel line; a copy of each seed and its SHA-256 were kept before the run.
+- Two writers ran `body-lock --append` on the probe issue body at the same time, each in its own process with no other lock holder. Both exited 0. Their process intervals overlapped (15:01:38.175 to 15:01:45.905 and 15:01:38.188 to 15:01:42.515).
+- The events log held two lines each of `acquired`, `releasing`, and `released`, and no other event. Each `acquired` followed the previous `releasing`, so the two intervals did not overlap.
+- The `.1` file held the same bytes after the run: the SHA-256 digest before and after was identical. The body held both appended lines with no duplicate.
+- Control: the same steps ran with only the rotation size gate off (a temporary edit that removed the early return in `rotateLog` in `src/lib/body-lock-log.mjs`; restored byte-identical after the run). The seeded `.1` bytes did not survive: the file held a rotated log generation after the run, and its digest differed from the kept seed copy. Both control edits exited 0.
+- Attempts: 2 probe writers and 2 control writers, 0 invalid. Both disposable issues were closed after the run.
+
 ## Alternatives
 
 1. **Write the event to the batch loop transcript.** Not taken. The transcript of a loop holds the events of that loop only, so correlating two loops needs a join after the run, and a body-lock call started by hand has no transcript.
