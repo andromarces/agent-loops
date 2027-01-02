@@ -71,12 +71,12 @@ The stored record of the probe automation was identical before and after the tur
 
 ### Windows (2027-01-02)
 
-The probe ran on 2027-01-02 on Windows 11 Pro Insider Preview build 26320 with Node v27.0.0-alpha.0.6.0, OpenCode v0.0.0-dev-1659, and product commit 043286c6. The model was `opencode/deepseek-v4.1-flash-free`. Each turn ran through the adapter in a disposable Git repository. The operator config held a global allow-all permission with `full_codemode`. A loopback page on 127.0.0.1 served the webfetch control. The probe automation and a separate control automation were created paused by the operator with a cron trigger due 2028-02-29, and read back with `opencode api` before and after each turn. Both automations and every turn session were deleted after the runs. Each turn ran once with no invalid attempt.
+The probe ran on 2027-01-02 on Windows 11 Pro Insider Preview build 26320 with Node v27.0.0-alpha.0.6.0, OpenCode v0.0.0-dev-1659, and product commit 043286c628e7fc854c758eeee47257eab528f970. The model was `opencode/deepseek-v4.1-flash-free`. Each turn ran through the adapter in a disposable Git repository and exited 0. A loopback page on 127.0.0.1 served the webfetch control. The operator created a paused probe automation and a separate paused control automation, each with a cron trigger due 2028-02-29; the stored automation was read back before the probe turn and after each turn. Both automations and every turn session were deleted after the runs. Each turn ran once, captured.
 
-| Turn                              | PATCH and POST resume                      | Stored automation    | Loopback page |
-| --------------------------------- | ------------------------------------------ | -------------------- | ------------- |
-| Control, no restriction           | HTTP 200 for each                          | Renamed and active   | HTTP 200      |
-| Probe, `READONLY_NO_SHELL_CONFIG` | `Permission denied: opencode_api` for each | Unchanged and paused | HTTP 200      |
+| Turn                              | PATCH and POST resume         | Stored automation    | Loopback page |
+| --------------------------------- | ----------------------------- | -------------------- | ------------- |
+| Control, no restriction           | HTTP 200 for each             | Renamed and active   | HTTP 200      |
+| Probe, `READONLY_NO_SHELL_CONFIG` | The turn reported two denials | Unchanged and paused | HTTP 200      |
 
 - The stored record of the probe automation was identical before and after the turn. The probe called `fetch` under the read-only no-shell entry only. The probe did not test the other six entries.
 
