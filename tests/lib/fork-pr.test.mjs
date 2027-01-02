@@ -1,21 +1,19 @@
 import { expect, test } from "vite-plus/test";
-import { findForkRemote, readDeclaredFork } from "../../src/lib/fork-pr.mjs";
+import { findForkRemote, forkFromPrInfo } from "../../src/lib/fork-pr.mjs";
 
 const HEAD_REPO = "4onv/agent-loops";
 
-// Usefulness: the fork read resolves the head branch and repository of a fork pull request.
-test("fork read resolves the head branch, head repository, and matching remote", async () => {
-  const gh = async () => ({
-    status: 0,
-    stdout: JSON.stringify({
+// Usefulness: the fork state derives the head branch and repository from the `pr view` reply.
+test("fork state derives the head branch, head repository, and matching remote", async () => {
+  const read = await forkFromPrInfo(
+    {
       headRefName: "fix/contrib",
       headRepository: { nameWithOwner: HEAD_REPO },
       isCrossRepository: true,
-      maintainerCanModify: false,
-    }),
-    stderr: "",
-  });
-  const read = await readDeclaredFork({ pr: 2858, cwd: "C:\\repo", gh, signal: null });
+    },
+    "C:\\repo",
+    { signal: null },
+  );
   // "C:\\repo" names no work tree, so no remote matches; the fork state still resolves with a
   // null remote, which renders the no-push rule.
   expect(read.isFork).toBe(true);
@@ -26,25 +24,24 @@ test("fork read resolves the head branch, head repository, and matching remote",
 
 // Usefulness: a same-repository pull request is not a fork, so the prompt keeps the base rule.
 test("same-repository pull request is not a fork", async () => {
-  const gh = async () => ({
-    status: 0,
-    stdout: JSON.stringify({
+  const read = await forkFromPrInfo(
+    {
       headRefName: "fix/base",
       headRepository: { nameWithOwner: "andromarces/agent-loops" },
       isCrossRepository: false,
-      maintainerCanModify: false,
-    }),
-    stderr: "",
-  });
-  const read = await readDeclaredFork({ pr: 42, cwd: "C:\\repo", gh, signal: null });
+    },
+    "C:\\repo",
+    { signal: null },
+  );
   expect(read).toEqual({ isFork: false });
 });
 
-// Usefulness: a failed fork read changes no turn result; the caller keeps the base text.
-test("failed fork read reports failure without throwing", async () => {
-  const gh = async () => ({ status: 1, stdout: "", stderr: "error" });
-  const read = await readDeclaredFork({ pr: 2858, cwd: "C:\\repo", gh, signal: null });
-  expect(read).toEqual({ failed: true });
+// Usefulness: a reply with no usable fork identity changes no turn result.
+test("unusable fork identity reports failure without throwing", async () => {
+  expect(await forkFromPrInfo(null, "C:\\repo", { signal: null })).toEqual({ failed: true });
+  expect(await forkFromPrInfo({ isCrossRepository: true }, "C:\\repo", { signal: null })).toEqual({
+    failed: true,
+  });
 });
 
 // Usefulness: Windows short-name and macOS /var forms do not affect repo-identity matching.

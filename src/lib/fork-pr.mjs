@@ -1,11 +1,8 @@
-// Reads the declared pull request fork state for the worker push rule.
+// Derives the fork state of a declared pull request from the required-check `pr view` read.
 // A fork run pushes to the remote that names the head repository, never to the base repository,
 // and keeps the contributor commits. A base-repository run keeps the existing push rule.
-import { parseGhJson } from "./checks/gh-api.mjs";
 import { execBounded } from "./exec.mjs";
 import { repoIdentity } from "./worker-pr.mjs";
-
-const FORK_FIELDS = "headRefName,headRepository,isCrossRepository,maintainerCanModify";
 
 /**
  * Runs one bounded `git` read. A non-zero exit is data for the caller, never a throw.
@@ -47,37 +44,25 @@ export async function findForkRemote(cwd, headRepo, { signal = null, timeoutMs =
 }
 
 /**
- * Reads the fork state of declared pull request `pr` in `cwd`.
- * `gh` is the bounded `gh` runner of the caller. Returns `{ isFork: false }` for a
- * same-repository pull request, `{ isFork: true, headBranch, headRepo, remote }` for a fork
- * (`remote` is null when no remote names the head repository), and `{ failed: true }` when the
- * read cannot settle. A failed read changes no turn result; the caller keeps the base-repository
- * text and reads again on the next worker turn.
+ * Derives the fork state of a declared pull request from the parsed `pr view` reply `info`.
+ * Returns `{ isFork: false }` for a same-repository pull request, `{ isFork: true, headBranch,
+ * headRepo, remote }` for a fork (`remote` is null when no remote names the head repository),
+ * and `{ failed: true }` when the reply carries no usable fork identity. A failed derivation
+ * changes no turn result; the caller keeps the base-repository text and reads again on the next
+ * worker turn. A failed derivation is never stored as a base-repository result.
  */
-export async function readDeclaredFork({ pr, cwd, gh, signal = null, timeoutMs = 0 }) {
-  let reply;
-  try {
-    reply = await gh(["pr", "view", String(pr), "--json", FORK_FIELDS], cwd, { signal, timeoutMs });
-  } catch {
-    return { failed: true };
-  }
-  if (!reply || reply.status !== 0) return { failed: true };
-  let view;
-  try {
-    view = parseGhJson(`gh pr view ${pr}`, reply.stdout);
-  } catch {
-    return { failed: true };
-  }
-  if (view === null || typeof view !== "object") return { failed: true };
-  if (view.isCrossRepository !== true) return { isFork: false };
+export async function forkFromPrInfo(info, cwd, { signal = null, timeoutMs = 0 } = {}) {
+  if (info === null || typeof info !== "object") return { failed: true };
+  if (info.isCrossRepository !== true) return { isFork: false };
   const headBranch =
-    typeof view.headRefName === "string" && view.headRefName !== "" ? view.headRefName : null;
+    typeof info.headRefName === "string" && info.headRefName !== "" ? info.headRefName : null;
   const headRepoRaw =
-    view.headRepository !== null && typeof view.headRepository === "object"
-      ? view.headRepository.nameWithOwner
+    info.headRepository !== null && typeof info.headRepository === "object"
+      ? info.headRepository.nameWithOwner
       : null;
-  if (typeof headRepoRaw !== "string" || headRepoRaw === "" || headBranch === null)
+  if (typeof headRepoRaw !== "string" || headRepoRaw === "" || headBranch === null) {
     return { failed: true };
+  }
   const headRepo = headRepoRaw.toLowerCase();
   const remote = await findForkRemote(cwd, headRepo, { signal, timeoutMs });
   return { isFork: true, headBranch, headRepo: headRepoRaw, remote };

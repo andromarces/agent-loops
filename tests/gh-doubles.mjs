@@ -26,13 +26,13 @@ export const pagedApiArgs = (endpoint, page = 1) => [
 export const pageStdout = (body) =>
   `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${typeof body === "string" ? body : JSON.stringify(body)}`;
 
-/** The exact argument elements of the gate's `gh pr view` read. */
+/** The exact argument elements of the gate's `gh pr view` read, which also carries the fork identity. */
 export const prViewArgs = (pr) => [
   "pr",
   "view",
   String(pr),
   "--json",
-  "headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state",
+  "headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state,headRefName,headRepository,isCrossRepository",
 ];
 
 /** The exact argument elements of the gate's `gh pr checks` read. */

@@ -66,7 +66,8 @@ import {
   recheckKeptTurnTmpdir,
 } from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
-import { readDeclaredFork } from "../lib/fork-pr.mjs";
+import { prInfo } from "../lib/checks/ci-required-sources.mjs";
+import { forkFromPrInfo } from "../lib/fork-pr.mjs";
 import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
   carryTurnEvidence,
@@ -485,13 +486,15 @@ async function dispatchLocked(
   const bytesBeforeTurn = role.sessionPromptBytes;
   const declaredPr = state.pr ?? null;
   const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
-  // The fork state of the declared pull request for the worker push rule. A failed read keeps
-  // the base-repository text, logs one warning, and reads again on the next worker turn. A
+  // The fork state of the declared pull request for the worker push rule, reused from the
+  // required-check `pr view` read shape the run already makes. A failed read keeps the
+  // base-repository text, logs one warning, and reads again on the next worker turn. A
   // base-repository pull request renders no extra text, so its prompt stays byte-identical.
   let fork = null;
   if (roleName === "worker" && declaredPr !== null && gh) {
     try {
-      const read = await readDeclaredFork({ pr: declaredPr, cwd: args.cwd, gh, signal });
+      const info = await prInfo(gh, declaredPr, args.cwd);
+      const read = await forkFromPrInfo(info, args.cwd, { signal });
       if (read && read.failed === true) {
         logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
       } else if (read && read.isFork === true) {

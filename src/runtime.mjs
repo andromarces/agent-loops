@@ -42,7 +42,8 @@ import {
   checkStartupFilesAgainstBaseline,
 } from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
-import { readDeclaredFork } from "./lib/fork-pr.mjs";
+import { parseGhJson, runGh } from "./lib/checks/gh-api.mjs";
+import { forkFromPrInfo } from "./lib/fork-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
   failedTurnEvidence,
@@ -339,16 +340,49 @@ async function runLoopBody(options, excerptState, delivery) {
   // makes no read here: the earlier run read at its own start when it took `--pr`, or before it
   // declared a PR that a worker turn opened.
   const readAtStart = pr !== null && continuedPr === null;
+  // The fork state of the declared pull request for the headless worker-push guidance. It rides
+  // on the start read's own `pr view` reply, caught by a pass-through wrapper, so the start makes
+  // no second read. A failed read keeps the base text, logs one warning, and the next worker turn
+  // reads again. A continued run keeps the base text here.
+  let headlessFork = null;
   if (readAtStart) {
+    let startPrView = null;
+    const startGh = gh ?? runGh;
+    const forkSpyGh = (args, spyCwd, options) =>
+      startGh(args, spyCwd, options).then((reply) => {
+        if (args[0] === "pr" && args[1] === "view" && String(args[2]) === String(pr)) {
+          startPrView = reply;
+        }
+        return reply;
+      });
     const unreadable = await unreadableGateReason({
       pr,
       cwd,
-      gh,
+      gh: forkSpyGh,
       timeoutMs: readTimeoutMs,
       signal,
     });
     if (unreadable) {
       throw new Error(unreadableGateRefusal(`--pr ${pr}`, unreadable.message));
+    }
+    try {
+      if (startPrView && startPrView.status === 0) {
+        const fork = await forkFromPrInfo(
+          parseGhJson(`gh pr view ${pr}`, startPrView.stdout),
+          cwd,
+          { signal },
+        );
+        if (fork && fork.failed === true) {
+          logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
+        } else if (fork && fork.isFork === true) {
+          headlessFork = fork;
+        }
+      } else if (startPrView) {
+        logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
+      }
+    } catch {
+      logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
+      headlessFork = null;
     }
   }
 
@@ -491,22 +525,6 @@ async function runLoopBody(options, excerptState, delivery) {
   // turn leaves it. The role state is not touched here: the adapter owns it.
   const assignedHook = onSessionAssigned && ((roleName) => (id) => onSessionAssigned(roleName, id));
 
-  // The fork state of the declared pull request for the headless worker-push guidance. A
-  // failed read keeps the base text, logs one warning, and reads again on the next worker turn.
-  let headlessFork = null;
-  if (promptPr !== null && gh) {
-    try {
-      const read = await readDeclaredFork({ pr: promptPr, cwd, gh, signal });
-      if (read && read.failed === true) {
-        logWarn(`orchestrator: the fork read of PR ${promptPr} failed; keeping the base push rule`);
-      } else if (read && read.isFork === true) {
-        headlessFork = read;
-      }
-    } catch {
-      logWarn(`orchestrator: the fork read of PR ${promptPr} failed; keeping the base push rule`);
-      headlessFork = null;
-    }
-  }
   // Rebuilt for a replacement orchestrator conversation, so a declaration that the runtime made
   // after a worker turn reaches the new session. The start inputs are held fixed; `declaredPrRule`
   // is the fact that a PR is declared by any route, and `initialPrompt` reads it only for the rule.

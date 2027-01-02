@@ -350,7 +350,9 @@ function isProtectionMalformed(data) {
 
 /**
  * Reads the PR fields the gate judges: `headRefOid`, `baseRefName`, `mergeStateStatus`,
- * `potentialMergeCommit`, and `state`.
+ * `potentialMergeCommit`, and `state`. The same read also carries the fork identity of a declared
+ * pull request: `headRefName`, `headRepository`, and `isCrossRepository`, so the worker push rule
+ * reuses the read the run already makes instead of starting its own.
  * @returns {Promise<object>} the parsed `gh pr view` stdout, with no shape check
  * @throws {Error} on a non-zero exit, and stdout that is not JSON names the read
  */
@@ -361,7 +363,7 @@ export async function prInfo(gh, pr, cwd) {
       "view",
       String(pr),
       "--json",
-      "headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state",
+      "headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state,headRefName,headRepository,isCrossRepository",
     ],
     cwd,
   );
