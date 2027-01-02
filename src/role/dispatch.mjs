@@ -66,6 +66,7 @@ import {
   recheckKeptTurnTmpdir,
 } from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
+import { readDeclaredFork } from "../lib/fork-pr.mjs";
 import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
   carryTurnEvidence,
@@ -484,6 +485,23 @@ async function dispatchLocked(
   const bytesBeforeTurn = role.sessionPromptBytes;
   const declaredPr = state.pr ?? null;
   const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
+  // The fork state of the declared pull request for the worker push rule. A failed read keeps
+  // the base-repository text, logs one warning, and reads again on the next worker turn. A
+  // base-repository pull request renders no extra text, so its prompt stays byte-identical.
+  let fork = null;
+  if (roleName === "worker" && declaredPr !== null && gh) {
+    try {
+      const read = await readDeclaredFork({ pr: declaredPr, cwd: args.cwd, gh, signal });
+      if (read && read.failed === true) {
+        logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
+      } else if (read && read.isFork === true) {
+        fork = read;
+      }
+    } catch {
+      logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
+      fork = null;
+    }
+  }
   let result;
   try {
     result = await runChild({
@@ -508,6 +526,7 @@ async function dispatchLocked(
       // the finish gates stay unchanged (ADR 0185).
       reviewerPr: roleName === "reviewer" ? recordedPr : null,
       reviewerSandbox: storedReviewerSandbox(state),
+      fork,
       // Worker turns of a `--worker-no-shell` run deny their shell tool, and `--worker-no-browser`
       // turns deny their browser tools (OpenCode limits: ADR 0421). The state file is the only
       // source, and only `init` writes it.

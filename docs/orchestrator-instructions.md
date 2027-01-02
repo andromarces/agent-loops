@@ -41,9 +41,8 @@ Collect these before the first dispatch:
   `workspace-write`, with no flag meaning no sandbox). The
   operator supplies it. No turn sets it.
 - the worker process-launch policy and the worker browser-access policy, each when the
-  operator turns it on (`--worker-no-shell`, `--worker-no-browser` respectively). The operator supplies them.
-  No turn sets them. The headless command and `batch start` take both flags too, and a
-  batch applies each to each item that runs a worker.
+  operator turns it on (`--worker-no-shell`, `--worker-no-browser`). The operator supplies them.
+  No turn sets them.
   - With `--worker-no-shell`, the worker has no shell, so give it no command, commit, or push. Do not dispatch a worker for an action that needs a shell. Record it under `notDone` and `open`. This rule wins over each worker rule that needs a shell, such as the commit of a leftover change.
 
 ## Resolving the CLI
@@ -311,6 +310,7 @@ of this file.
 - [Work tree setup details](orchestrator/work-tree-setup.md): read it before you create the work
   tree, including for a repository with no remote, on an existing pull request, or with
   `extensions.worktreeConfig` on.
+- [Fork pull request](orchestrator/fork-pull-request.md): read it when the run pull request comes from a fork.
 - [Finish with --compare-head](orchestrator/finish-compare-head.md): read it before finishing with
   `--compare-head <pr>`, or on refused finish with it.
 - [Init with a task file](orchestrator/task-file-init.md): read it before staging a task file or any init with `--task-file`, or

@@ -874,6 +874,21 @@ function initialActionFormats(mode) {
     `${INITIAL_FORMATS.abort}`,
   ].join("\n");
 }
+/**
+ * The headless copy of the fork worker-push guidance. It names only what the headless parent
+ * can do: instruct its worker to push to the fork remote, never to the base repository, and to
+ * keep the contributor commits. A `--worker-no-shell` run renders no push text, and a
+ * base-repository run renders nothing.
+ */
+function forkHeadlessWorkerLine({ fork, reviewOnly = false, workerNoShell = false } = {}) {
+  if (reviewOnly || workerNoShell) return "";
+  if (!fork || fork.isFork !== true) return "";
+  if (typeof fork.remote === "string" && fork.remote !== "") {
+    return ` For this fork pull request, tell the worker to push only with \`git push -u ${fork.remote} ${fork.headBranch}\`, never to \`origin\` or the base repository, and to keep the contributor commits with new commits on top only, never amending, squashing, rebasing, or force pushing.`;
+  }
+  return ` For this fork pull request, tell the worker to make no push: no remote names the head repository ${fork.headRepo}. The worker commits on ${fork.headBranch}, reports the missing remote, and keeps the contributor commits with new commits on top only, never amending, squashing, rebasing, or force pushing.`;
+}
+
 export function initialPrompt({
   task,
   maxSteps,
@@ -895,6 +910,7 @@ export function initialPrompt({
   waitCommand = waitChecksCommand({ cwd }),
   bodyLock = bodyLockCommandForms(),
   unknownFollowUps = false,
+  fork = null,
 }) {
   const reviewOnly = mode === "review-only";
   const nullReportRules = unknownFollowUps
@@ -986,7 +1002,7 @@ ${REPORT_INTRO}${nullReportRules}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 
-A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly || workerNoShell ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. Otherwise tell the worker to find it. The worker prompt carries the named-refspec push rule."} The run supplies the PR number, and the head commit comes from that PR.
+A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly || workerNoShell ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. Otherwise tell the worker to find it. The worker prompt carries the named-refspec push rule."}${forkHeadlessWorkerLine({ fork, reviewOnly, workerNoShell })} The run supplies the PR number, and the head commit comes from that PR.
 
 In a headless run, the task names the PR number.${reviewOnly ? "" : ` After each push, when the branch has an open PR, the worker updates the PR body and title in place. ${PR_BODY_WHOLE_CHANGE} It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE}`} Apply these parent rules:
 ${compareRule}- Require reviewed.clean: true for PR work.

@@ -42,6 +42,7 @@ import {
   checkStartupFilesAgainstBaseline,
 } from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
+import { readDeclaredFork } from "./lib/fork-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
   failedTurnEvidence,
@@ -490,6 +491,22 @@ async function runLoopBody(options, excerptState, delivery) {
   // turn leaves it. The role state is not touched here: the adapter owns it.
   const assignedHook = onSessionAssigned && ((roleName) => (id) => onSessionAssigned(roleName, id));
 
+  // The fork state of the declared pull request for the headless worker-push guidance. A
+  // failed read keeps the base text, logs one warning, and reads again on the next worker turn.
+  let headlessFork = null;
+  if (promptPr !== null && gh) {
+    try {
+      const read = await readDeclaredFork({ pr: promptPr, cwd, gh, signal });
+      if (read && read.failed === true) {
+        logWarn(`orchestrator: the fork read of PR ${promptPr} failed; keeping the base push rule`);
+      } else if (read && read.isFork === true) {
+        headlessFork = read;
+      }
+    } catch {
+      logWarn(`orchestrator: the fork read of PR ${promptPr} failed; keeping the base push rule`);
+      headlessFork = null;
+    }
+  }
   // Rebuilt for a replacement orchestrator conversation, so a declaration that the runtime made
   // after a worker turn reaches the new session. The start inputs are held fixed; `declaredPrRule`
   // is the fact that a PR is declared by any route, and `initialPrompt` reads it only for the rule.
@@ -513,6 +530,7 @@ async function runLoopBody(options, excerptState, delivery) {
       orchestratorKind: orchestrator?.kind ?? null,
       reviewerKind: reviewer?.kind ?? null,
       unknownFollowUps,
+      fork: headlessFork,
       ...overrides,
     });
   const instructions = buildInstructions();

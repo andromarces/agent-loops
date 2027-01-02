@@ -1383,11 +1383,16 @@ const REFUSED_CWD_RULE = [
 test("the interactive instructions keep the refused --cwd rule and the headless prompt omits it", async () => {
   const all = (await readInstructions()).replace(/\s+/g, " ");
   // The work tree setup file belongs to "Work tree ownership": its creation commands count there.
+  // The fork pull request file belongs there too: its fork work tree command counts there.
   const setup = (await readFile(join(referenceSectionsDir, "work-tree-setup.md"), "utf8"))
     .replace(/\s+/g, " ")
     .trim();
+  const fork = (await readFile(join(referenceSectionsDir, "fork-pull-request.md"), "utf8"))
+    .replace(/\s+/g, " ")
+    .trim();
   expect(all.split(setup)).toHaveLength(2);
-  const instructions = all.replace(setup, "");
+  expect(all.split(fork)).toHaveLength(2);
+  const instructions = all.replace(setup, "").replace(fork, "");
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
   for (const rule of REFUSED_CWD_RULE) {
     expect(instructions).toContain(rule);
@@ -1396,13 +1401,14 @@ test("the interactive instructions keep the refused --cwd rule and the headless 
   // Neither text keeps the repair procedure or the unrecoverable claim. Outside "Work tree ownership"
   // the only `git worktree` command is the single removal command (#998). Inside it, the creation
   // commands are the one for new work (#985) and the no-remote form (#1099), and any other
-  // `git worktree` call is an `add`, at most one: the command of an existing PR branch (#1218). The
+  // `git worktree` call is an `add`, at most two: the command of an existing PR branch (#1218) and
+  // the command of a fork pull request branch. The
   // count of `add` calls fixes the number of commands and never reads their words, so the whole-section
   // pin owns the strings of that command.
   const { start, end } = REFUSED_CWD_BLOCKS.instructions;
   const from = instructions.indexOf(start);
   const stop = instructions.indexOf(end);
-  const section = `${instructions.slice(from, stop)} ${setup}`;
+  const section = `${instructions.slice(from, stop)} ${setup} ${fork}`;
   const outside = instructions.slice(0, from) + instructions.slice(stop);
   expect(outside.split(WORK_TREE_REMOVE_COMMAND)).toHaveLength(2);
   expect(outside.replace(WORK_TREE_REMOVE_COMMAND, "")).not.toContain("git worktree");
@@ -1412,7 +1418,7 @@ test("the interactive instructions keep the refused --cwd rule and the headless 
     .replace(WORK_TREE_CREATE_COMMAND, "")
     .replace(WORK_TREE_CREATE_NO_REMOTE_COMMAND, "");
   expect(rest.match(/git worktree(?! add )/g) ?? []).toEqual([]);
-  expect((rest.match(/git worktree add /g) ?? []).length).toBeLessThanOrEqual(1);
+  expect((rest.match(/git worktree add /g) ?? []).length).toBeLessThanOrEqual(2);
   expect(prompt).not.toContain("git worktree");
   for (const gone of ["not recoverable", "unrecoverable"]) {
     expect(instructions).not.toContain(gone);
