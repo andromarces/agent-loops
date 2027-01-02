@@ -83,6 +83,19 @@ The control ran a copy of the product `src` with an edited entry, not the adapte
 - The script started the background service of the isolated home after each automation turn. The service ran at the end of each wait.
 - The probe called no `automation_update` and no `automation_resume` tool.
 
+### Windows routes (2027-01-02)
+
+The probe ran on 2027-01-02 on Windows 11 Pro Insider Preview build 26320 with Node v27.0.0-alpha.0.6.0, OpenCode v0.0.0-dev-1659, and product commit 043286c6. The model was `opencode/deepseek-v4.1-flash-free`. A script called the adapter with `readOnly` and `noShell` in disposable Git repositories. The operator config held a global allow-all permission with `full_codemode`, matching the macOS setup. Each route ran one probe turn and one control turn, where the control was the same adapter call without the restriction. Each turn ran once with no invalid attempt.
+
+| Route              | Control, no restriction                                                                                                                                          | Probe, product entry                                                                                                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session delegation | The turn created a `build` session and prompted it. The delegated session ran the shell marker write itself, and the marker existed.                             | The tool list held only move, rename, search, interrupt, and read. No session create or prompt tool existed, and no session was created. No marker existed, including after a 30 s hold. |
+| Automation prompt  | The turn created a shell-action automation with a cron trigger due 2028-02-29. Firing it with the automation `run` operation wrote the marker, with run count 1. | The tool list held only list, pause, and delete. No create tool existed, and no automation was created. No marker existed, including after a 30 s hold.                                  |
+
+- The probe automation route used a shell action, and the control fired it with the automation `run` operation, so no background service ran. The entry denies `automation.create` for every action type.
+- The delegated session of the control ran on the model above. Its stored record names the `build` agent with 2,362 input tokens, and its transcript holds the prompt and the shell call.
+- The control automation was deleted after the marker check. The probe and control turn sessions and the operator-created sessions were deleted after the runs. No automation or session of another run was touched.
+
 ## Consequences
 
 - The session tools of a read-only OpenCode no-shell turn cannot create or prompt another session.

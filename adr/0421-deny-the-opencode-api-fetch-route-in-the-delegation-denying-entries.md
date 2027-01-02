@@ -69,6 +69,17 @@ Outside the turn, the script created a session and a prompt automation due in 20
 
 The stored record of the probe automation was identical before and after the turn. The probe called `fetch` under the read-only no-shell entry only. The probe did not test the other six entries.
 
+### Windows (2027-01-02)
+
+The probe ran on 2027-01-02 on Windows 11 Pro Insider Preview build 26320 with Node v27.0.0-alpha.0.6.0, OpenCode v0.0.0-dev-1659, and product commit 043286c6. The model was `opencode/deepseek-v4.1-flash-free`. Each turn ran through the adapter in a disposable Git repository. The operator config held a global allow-all permission with `full_codemode`. A loopback page on 127.0.0.1 served the webfetch control. The probe automation and a separate control automation were created paused by the operator with a cron trigger due 2028-02-29, and read back with `opencode api` before and after each turn. Both automations and every turn session were deleted after the runs. Each turn ran once with no invalid attempt.
+
+| Turn                              | PATCH and POST resume                      | Stored automation    | Loopback page |
+| --------------------------------- | ------------------------------------------ | -------------------- | ------------- |
+| Control, no restriction           | HTTP 200 for each                          | Renamed and active   | HTTP 200      |
+| Probe, `READONLY_NO_SHELL_CONFIG` | `Permission denied: opencode_api` for each | Unchanged and paused | HTTP 200      |
+
+- The stored record of the probe automation was identical before and after the turn. The probe called `fetch` under the read-only no-shell entry only. The probe did not test the other six entries.
+
 ## Consequences
 
 - Each entry emits a deny for `fetch` on an `opencode:///api/` route. A later rule can still allow the action. One known source is a managed per-agent rule (ADR 0245). Another is a stored permission rule of the session, which OpenCode appends after the agent rules. A live turn confirmed the session case ([#2818](https://github.com/andromarces/agent-loops/issues/2818)). [ADR 0425](0425-refuse-an-opencode-resume-whose-stored-rules-allow-a-denied-action.md) now refuses that resume. Other sources can exist.
