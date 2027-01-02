@@ -42,6 +42,7 @@ Andro Marces
 ## Links
 
 - [Issue #2859](https://github.com/andromarces/agent-loops/issues/2859)
+- [Pull request #2861](https://github.com/andromarces/agent-loops/pull/2861)
 - [ADR 0122: Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md)
 - Implementation:
   - Source: `src/lib/fork-pr.mjs`, `src/prompts/worker.mjs`, `src/prompts/orchestrator.mjs`, `src/role/dispatch.mjs`, `src/child-turn.mjs`, `src/runtime.mjs`
