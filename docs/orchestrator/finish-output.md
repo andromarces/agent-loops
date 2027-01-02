@@ -11,7 +11,6 @@ Name a durable path for a kept artifact, such as the operator's scratch path or 
 The gate is on the turn, not on a report. A turn that ended in an error satisfies
 it, so the finish can carry no report. The runtime checks that all five required
 summary keys are non-empty strings, and an optional `notes` key is accepted.
-It never compares the summary content with what the reviewer returned.
 
 A `review-only` finish needs a reviewer turn that ran, whatever it returned. The
 runtime does not compare the summary with the reviewer result. Record the
@@ -63,8 +62,7 @@ printf '%s' '{"changed":"...","verified":"not verified: PR head unresolved","def
 The value must be a boolean, and the key is not one of the six summary keys:
 `summary` keeps only those keys. A refused finish keeps the lifecycle,
 `active` or `interrupted`. The stdin object allows only the six
-summary keys and `unresolvedCompare`. A finish with any other key is refused and the
-refusal names each unknown key.
+summary keys and `unresolvedCompare`. A finish with any other key is refused.
 
 The envelope then carries
 `"unresolvedCompare": true` and the state file records the same field beside

@@ -7,7 +7,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 Name the guards and contracts that the change puts at risk. Do not
 restate the spec as the pass condition.
 
-The runtime records the init task session id. A detected compaction clears it. A new session or a different id repeats the task. Restate every operator decision made after
+Restate every operator decision made after
 init in the next reviewer prompt, beside the worker prompt that carries it. State
 the decision as an approved change of the spec, with the guard or contract that it
 changes.
@@ -64,11 +64,10 @@ does.
 
 ## The runtime supplies the required-check status
 
-A run that names its PR with `--pr <pr>` at init, or a headless run gated with
-`--require-ci <pr>`, knows the pull request before the first turn. The runtime reads the
-required-check status for that PR head and supplies it to every reviewer prompt. The
-interactive path receives `--require-ci` only at `finish`, so only `--pr` at init or
-`role declare-pr` supplies the status there before a review ([Declaring a PR run](pr-declaration.md)).
+The runtime reads the required-check status for the run's PR head and supplies it
+to every reviewer prompt. The interactive path receives `--require-ci` only at
+`finish`, so only `--pr` at init or `role declare-pr` supplies the status there
+before a review ([Declaring a PR run](pr-declaration.md)).
 
 That status is advisory evidence, in place of the reviewer reading the checks:
 the reviewer reports it, keeps its own read as the fallback. It reads the checks
@@ -76,11 +75,8 @@ itself when the supplied status is unresolved. The `--require-ci` finish gate
 re-reads GitHub and enforces the condition. The runtime reports the status it read
 beside the reviewer result, so compare it with the reviewer checks value.
 
-The reviewer's own read is never removed. A supplied status
-is evidence for that turn, not a gate: a failed read is an
-unresolved status rather than a turn failure. Compare it with the reviewer
-checks value and act on a disagreement. A turn that made no read carries no
-`prChecks` field.
+Compare it with the reviewer checks value and act on a disagreement. A turn that
+made no read carries no `prChecks` field.
 
 A turn whose CLI refuses a shell call (a deny rule or managed policy on Copilot,
 or `--no-ask-user` on a read-only turn) can carry `"shellDenied": true`.
@@ -93,9 +89,7 @@ The envelope field is `prChecks`:
 `{ pr, head, status, checks, summary, advisory }`, where `status` is `pass`,
 `failing`, `pending`, or `unresolved`, `checks` names the checks in that state, and
 `summary` is the one-line form that the reviewer prompt carries. Every supplied status still carries `advisory: true`, and the `--require-ci` finish
-gate re-reads GitHub and enforces the condition. The status is a snapshot taken
-before the turn, so a check that starts or finishes later is not in it. The reviewer
-treats the status as evidence. A status never replaces the gate.
+gate re-reads GitHub and enforces the condition. A status never replaces the gate.
 
 The status is `failing` when a required check failed. It is `pending` when a
 required check or commit status is pending or missing. It is `pass` when every
