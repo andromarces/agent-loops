@@ -79,6 +79,15 @@ Two more turns denied `execute`, so the removal was a direct tool. A probe plugi
 
 One turn without the adapter plugin sent ten near spellings. They varied the case, spaces, separators, and prefix. None reached a tool.
 
+### Version observation (OpenCode v0.0.0-dev-1659, 2027-01-02)
+
+Separate worker turns without the policy on OpenCode `v0.0.0-dev-1659` (Windows 11 build `26320`) showed:
+
+- `worktree_list` listed `git worktree add` worktrees with the `git` strategy.
+- `worktree_remove` with force on a `git worktree add` worktree failed with `not a worktree of this project`, for a worktree beside the project directory and for one nested inside it. Each held an uncommitted file.
+- `worktree_create` made two worktrees that a later `worktree_list` showed alongside the project directory.
+- `worktree_remove` with force on an opencode-created worktree returned `removed: true`, and the directory was gone. A second opencode-created worktree holding an uncommitted file stayed after a `--worker-no-shell` build turn whose remove call failed as an unknown tool, and that turn file edit worked.
+
 ## Consequences
 
 - In the probed version, no name reaches the built-in removal on a no-shell `build` turn that loads the plugin. By a code reading, no permission rule restores a removed registration.
