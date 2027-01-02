@@ -38,11 +38,9 @@ Collect these before the first dispatch:
   supplies it
 - the test command, when the operator names one (`--test-cmd`, with the optional `--test-cmd-timeout`); the operator supplies it, and no turn sets it
 - the sandbox of the Codex reviewer (`--reviewer-sandbox read-only` or
-  `workspace-write`, with no flag meaning no sandbox). The
-  operator supplies it. No turn sets it.
+  `workspace-write`, with no flag meaning no sandbox)
 - the worker process-launch policy and the worker browser-access policy, each when the
-  operator turns it on (`--worker-no-shell`, `--worker-no-browser`). The operator supplies them.
-  No turn sets them.
+  operator turns it on (`--worker-no-shell`, `--worker-no-browser`)
   - With `--worker-no-shell`, the worker has no shell, so give it no command, commit, or push. Do not dispatch a worker for an action that needs a shell. Record it under `notDone` and `open`. This rule wins over each worker rule that needs a shell, such as the commit of a leftover change.
 
 ## Resolving the CLI
@@ -186,7 +184,7 @@ summary.
 
 Tell the worker to push only with a named refspec: `git push -u origin <branch>`, or
 `git push -u origin <pr branch>` for an existing PR branch. Never let the worker
-run a plain `git push`. Before the first dispatch, read
+run a plain `git push`. A fork pull request reads [Fork pull request](orchestrator/fork-pull-request.md) instead. Before the first dispatch, read
 `git -C "<work tree>" config push.default`. If it prints `matching`, state the named push in the task text.
 
 The per-work-tree `push.default` override is in

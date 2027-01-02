@@ -349,24 +349,21 @@ function isProtectionMalformed(data) {
 }
 
 /**
+ * The field list of the required-check `gh pr view` read. Beside the fields the gate judges, it
+ * carries the fork identity of a declared pull request (`url`, `headRefName`, `headRepository`,
+ * and `isCrossRepository`), so the worker push rule reuses the read the run already makes.
+ */
+export const PR_VIEW_FIELDS =
+  "headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state,url,headRefName,headRepository,isCrossRepository";
+
+/**
  * Reads the PR fields the gate judges: `headRefOid`, `baseRefName`, `mergeStateStatus`,
- * `potentialMergeCommit`, and `state`. The same read also carries the fork identity of a declared
- * pull request: `headRefName`, `headRepository`, and `isCrossRepository`, so the worker push rule
- * reuses the read the run already makes instead of starting its own.
+ * `potentialMergeCommit`, and `state`.
  * @returns {Promise<object>} the parsed `gh pr view` stdout, with no shape check
  * @throws {Error} on a non-zero exit, and stdout that is not JSON names the read
  */
 export async function prInfo(gh, pr, cwd) {
-  const reply = await gh(
-    [
-      "pr",
-      "view",
-      String(pr),
-      "--json",
-      "headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state,headRefName,headRepository,isCrossRepository",
-    ],
-    cwd,
-  );
+  const reply = await gh(["pr", "view", String(pr), "--json", PR_VIEW_FIELDS], cwd);
   const { status, stdout, stderr } = reply;
   if (status !== 0) {
     // The reply travels with the error so a caller can tell a transient server error or transport

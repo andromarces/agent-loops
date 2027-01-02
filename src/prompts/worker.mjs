@@ -1,4 +1,5 @@
 import { escapeLineSeparators } from "./escape.mjs";
+import { shellQuote } from "../lib/fork-pr.mjs";
 import {
   bodyDiffCommandForms,
   bodyLockCommandForms,
@@ -109,48 +110,26 @@ const stageOnlyNeededPathsRule =
 const namedPushRule =
   "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.";
 
-// A fork run pushes to the remote that names the head repository, never to the base repository.
-// The contributor commits stay: new commits go on top only, with no amend, squash, rebase, or
-// force push.
-const forkPushRuleWithRemote = (remote, headBranch) =>
-  `Push only with \`git push -u ${remote} ${headBranch}\`, which names the fork remote and the head branch, and never to \`origin\` or the base repository. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
-
-// A fork run with no matching remote makes no push. The commit rule still holds.
-const forkPushRuleNoRemote = (headBranch, headRepo) =>
-  `Do not push: no remote of this work tree names the head repository ${headRepo}. Commit on ${headBranch} and report the missing remote. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
-
-// The resumed-turn copy of the fork push rule. It repeats the first-turn rule because a resumed
-// delta carries no other push rule.
-const forkResumedPushRuleWithRemote = (remote, headBranch) =>
-  `Push only with \`git push -u ${remote} ${headBranch}\`, which names the fork remote and the head branch, and never to \`origin\` or the base repository. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
-
-// The resumed-turn copy for a fork with no matching remote.
-const forkResumedPushRuleNoRemote = (headBranch, headRepo) =>
-  `Do not push: no remote of this work tree names the head repository ${headRepo}. Commit on ${headBranch} and report the missing remote. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
-
-/**
- * The first-turn push rule of a fork run, or null for a base-repository run. A `--worker-no-shell`
- * run renders no push rule. The base-repository rule stays byte-identical.
- */
-function forkFirstTurnPushRule(fork) {
+// One renderer for the fork push rule, shared by the first turn, the resumed turn, and the
+// preamble and rerun turns: a fork run pushes to the remote that names the head repository, and
+// to no remote of the base repository. The contributor commits stay: new commits go on top only,
+// with no amend, squash, rebase, or force push. The remote and the branch print single-quoted when
+// a shell would split them, so Git Bash, a POSIX shell, and PowerShell take each as one literal
+// argument. A name that holds a single quote renders no push command.
+const forkPushRule = (fork) => {
   if (!fork || fork.isFork !== true) return null;
   if (typeof fork.remote === "string" && fork.remote !== "") {
-    return forkPushRuleWithRemote(fork.remote, fork.headBranch);
+    const remote = shellQuote(fork.remote);
+    const branch = shellQuote(fork.headBranch);
+    if (remote.unsafe === true || branch.unsafe === true) {
+      const which = remote.unsafe === true ? "remote" : "branch";
+      const name = remote.unsafe === true ? fork.remote : fork.headBranch;
+      return `Do not push with a command: the ${which} name ${name} holds a single quote that no shell takes as one argument. Commit there and report the name problem. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
+    }
+    return `Push only with \`git push -u ${remote.quoted} ${branch.quoted}\`, which names the fork remote and the head branch, and to no remote of the base repository. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
   }
-  return forkPushRuleNoRemote(fork.headBranch, fork.headRepo);
-}
-
-/**
- * The resumed-turn push rule of a fork run, or null for a base-repository run. A `--worker-no-shell`
- * run renders no push rule.
- */
-function forkResumedPushRule(fork) {
-  if (!fork || fork.isFork !== true) return null;
-  if (typeof fork.remote === "string" && fork.remote !== "") {
-    return forkResumedPushRuleWithRemote(fork.remote, fork.headBranch);
-  }
-  return forkResumedPushRuleNoRemote(fork.headBranch, fork.headRepo);
-}
+  return `Do not push: no remote of this work tree names the head repository ${fork.headRepo}. Commit there and report the missing remote. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
+};
 
 // A filter that cuts the hook output hides its warning or phase result, and a pipe can hide the
 // exit code, so the result never reaches Checks.
@@ -203,7 +182,7 @@ export function bodyEditRulesNeeded({ pr = null, task = null } = {}) {
 // The PR rules that the first turn carries, in the order that it prints them. A
 // `--worker-no-shell` worker keeps only the content rules.
 const prTurnRules = (options, bodyEdit, workerNoShell, fork = null) => {
-  const forkPush = workerNoShell ? null : forkFirstTurnPushRule(fork);
+  const forkPush = workerNoShell ? null : forkPushRule(fork);
   return [
     ...(workerNoShell ? [] : [forkPush ?? namedPushRule, hookOutputRule]),
     prBodyRule,
@@ -323,7 +302,7 @@ export function workerPrompt(
       : `${laterTurnTmpdirRule}\n\n- ${outputRule()}`;
     const pendingBlock =
       pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`;
-    const forkResumed = workerNoShell ? null : forkResumedPushRule(run?.fork ?? null);
+    const forkResumed = workerNoShell ? null : forkPushRule(run?.fork ?? null);
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
 ${checkpointBlock(checkpoint, checkpointTrigger)}${resumedBlock}${resumedTurnLimit === null ? "" : `\n\n- ${resumedTurnLimit}`}${forkResumed === null ? "" : `\n\n- ${forkResumed}`}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBlock}

@@ -66,8 +66,8 @@ import {
   recheckKeptTurnTmpdir,
 } from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
-import { prInfo } from "../lib/checks/ci-required-sources.mjs";
-import { forkFromPrInfo } from "../lib/fork-pr.mjs";
+import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
+import { readRunFork } from "../lib/fork-pr.mjs";
 import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
   carryTurnEvidence,
@@ -463,6 +463,42 @@ async function dispatchLocked(
   // The orchestrator of a role run is the parent harness, so only the two child roles count.
   warnRoleRunContextLimit(state);
 
+  const declaredPr = state.pr ?? null;
+  const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
+  // The fork state of the declared pull request for the worker push rule, read before the step
+  // of the worker turn is charged. A completed read is kept for the run; a failed read keeps the
+  // base-repository text, logs one warning, and reads again on the next worker turn. A cancel
+  // ends the turn the way other reads before the charge end it. A base-repository pull request
+  // renders no extra text, so its prompt stays byte-identical.
+  let fork = null;
+  if (roleName === "worker" && declaredPr !== null && gh) {
+    if (state.fork?.pr === declaredPr) {
+      fork = state.fork.fork.isFork === true ? state.fork.fork : null;
+    } else {
+      try {
+        const read = await readRunFork({
+          pr: declaredPr,
+          cwd: args.cwd,
+          gh,
+          signal,
+          timeoutMs: DEFAULT_READ_TIMEOUT_MS,
+        });
+        if (read && read.failed === true) {
+          logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
+          state.fork = null;
+        } else if (read) {
+          state.fork = { pr: declaredPr, fork: read };
+          fork = read.isFork === true ? read : null;
+        }
+      } catch (err) {
+        if (readProp(err, "isCanceled") === true || signal?.aborted === true) throw err;
+        logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
+        state.fork = null;
+        fork = null;
+      }
+    }
+  }
+
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
@@ -484,27 +520,6 @@ async function dispatchLocked(
     },
   };
   const bytesBeforeTurn = role.sessionPromptBytes;
-  const declaredPr = state.pr ?? null;
-  const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
-  // The fork state of the declared pull request for the worker push rule, reused from the
-  // required-check `pr view` read shape the run already makes. A failed read keeps the
-  // base-repository text, logs one warning, and reads again on the next worker turn. A
-  // base-repository pull request renders no extra text, so its prompt stays byte-identical.
-  let fork = null;
-  if (roleName === "worker" && declaredPr !== null && gh) {
-    try {
-      const info = await prInfo(gh, declaredPr, args.cwd);
-      const read = await forkFromPrInfo(info, args.cwd, { signal });
-      if (read && read.failed === true) {
-        logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
-      } else if (read && read.isFork === true) {
-        fork = read;
-      }
-    } catch {
-      logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
-      fork = null;
-    }
-  }
   let result;
   try {
     result = await runChild({

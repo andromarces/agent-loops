@@ -1,61 +1,207 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
-import { findForkRemote, forkFromPrInfo } from "../../src/lib/fork-pr.mjs";
+import { findForkRemote, forkFromPrInfo, readRunFork } from "../../src/lib/fork-pr.mjs";
+import { DEFAULT_READ_TIMEOUT_MS } from "../../src/lib/checks/gh-api.mjs";
 
-const HEAD_REPO = "4onv/agent-loops";
+const HEAD = { nameWithOwner: "4onv/agent-loops" };
+const BASE_URL = "https://github.com/owner/repo/pull/42";
 
-// Usefulness: the fork state derives the head branch and repository from the `pr view` reply.
-test("fork state derives the head branch, head repository, and matching remote", async () => {
-  const read = await forkFromPrInfo(
-    {
-      headRefName: "fix/contrib",
-      headRepository: { nameWithOwner: HEAD_REPO },
-      isCrossRepository: true,
-    },
-    "C:\\repo",
-    { signal: null },
-  );
-  // "C:\\repo" names no work tree, so no remote matches; the fork state still resolves with a
-  // null remote, which renders the no-push rule.
-  expect(read.isFork).toBe(true);
-  expect(read.headBranch).toBe("fix/contrib");
-  expect(read.headRepo).toBe(HEAD_REPO);
-  expect(read.remote).toBe(null);
+const info = (overrides = {}) => ({
+  headRefOid: "a".repeat(40),
+  baseRefName: "main",
+  mergeStateStatus: "CLEAN",
+  potentialMergeCommit: null,
+  state: "OPEN",
+  url: BASE_URL,
+  headRefName: "fix/contrib",
+  headRepository: { ...HEAD },
+  isCrossRepository: true,
+  ...overrides,
 });
 
-// Usefulness: a same-repository pull request is not a fork, so the prompt keeps the base rule.
-test("same-repository pull request is not a fork", async () => {
-  const read = await forkFromPrInfo(
-    {
-      headRefName: "fix/base",
-      headRepository: { nameWithOwner: "andromarces/agent-loops" },
-      isCrossRepository: false,
-    },
-    "C:\\repo",
-    { signal: null },
-  );
-  expect(read).toEqual({ isFork: false });
+async function gitRepo() {
+  const dir = await mkdtemp(join(tmpdir(), "fork-match-"));
+  await execa("git", ["init", "-q"], { cwd: dir });
+  return dir;
+}
+
+async function addRemote(dir, name, urls, { pushUrls = null } = {}) {
+  await execa("git", ["remote", "add", name, urls[0]], { cwd: dir });
+  for (const url of urls.slice(1)) {
+    await execa("git", ["remote", "set-url", "--add", name, url], { cwd: dir });
+  }
+  for (const url of pushUrls ?? []) {
+    await execa("git", ["remote", "set-url", "--add", "--push", name, url], { cwd: dir });
+  }
+}
+
+async function removeRepo(dir) {
+  await rm(dir, { recursive: true, force: true });
+}
+
+// Usefulness: `origin` itself can be the fork remote; the matched name decides nothing.
+test("matcher names origin when origin is the fork", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/4onv/agent-loops.git"]);
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops")).resolves.toBe("origin");
+  } finally {
+    await removeRepo(dir);
+  }
 });
 
-// Usefulness: a reply with no usable fork identity changes no turn result.
-test("unusable fork identity reports failure without throwing", async () => {
-  expect(await forkFromPrInfo(null, "C:\\repo", { signal: null })).toEqual({ failed: true });
-  expect(await forkFromPrInfo({ isCrossRepository: true }, "C:\\repo", { signal: null })).toEqual({
+// Usefulness: a fork remote under another name matches by identity, not by name.
+test("matcher names a fork remote under another name", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/owner/repo.git"]);
+    await addRemote(dir, "fork", ["https://github.com/4onv/agent-loops.git"]);
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops")).resolves.toBe("fork");
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: HTTPS and SSH push URL forms name the same repository.
+test("matcher compares HTTPS and SSH push URL forms", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/owner/repo.git"]);
+    await addRemote(dir, "fork", ["git@github.com:4onv/agent-loops.git"]);
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops")).resolves.toBe("fork");
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: an SSH host alias resolves through the injected ssh reader.
+test("matcher resolves an SSH host alias", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/owner/repo.git"]);
+    await addRemote(dir, "fork", ["git@myalias:4onv/agent-loops.git"]);
+    const ssh = async () => ({ status: 0, stdout: "hostname github.com\n", stderr: "" });
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops", { ssh })).resolves.toBe("fork");
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: letter case never decides the match.
+test("matcher ignores letter case on both sides", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/owner/repo.git"]);
+    await addRemote(dir, "fork", ["https://github.com/4ONV/Agent-Loops.git"]);
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops")).resolves.toBe("fork");
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: a separate push URL is what the matcher reads, not the fetch URL.
+test("matcher reads a separate push URL", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/owner/repo.git"]);
+    await addRemote(dir, "fork", ["https://example.com/mirror.git"], {
+      pushUrls: ["https://github.com/4onv/agent-loops.git"],
+    });
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops")).resolves.toBe("fork");
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: a remote that also pushes to the base repository does not match.
+test("matcher rejects a remote that also pushes to the base repository", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/owner/repo.git"]);
+    await addRemote(dir, "both", ["https://github.com/4onv/agent-loops.git"], {
+      pushUrls: ["https://github.com/4onv/agent-loops.git", "https://github.com/owner/repo.git"],
+    });
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops")).resolves.toBe(null);
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: no remote names the head repository, so the worker makes no push.
+test("matcher reports no match", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "origin", ["https://github.com/owner/repo.git"]);
+    await expect(findForkRemote(dir, "github.com/4onv/agent-loops")).resolves.toBe(null);
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: a failed reply is no result, so the turn keeps the base text and reads again.
+test("reader reports a failed reply without throwing", async () => {
+  const gh = async () => ({ status: 1, stdout: "", stderr: "gh: HTTP 500" });
+  await expect(readRunFork({ pr: 42, cwd: "C:\\repo", gh })).resolves.toEqual({ failed: true });
+});
+
+// Usefulness: a reply without fork identity is incomplete, so the turn keeps the base text.
+test("reader reports an incomplete reply without throwing", async () => {
+  const missing = async () => ({
+    status: 0,
+    stdout: JSON.stringify({ headRefOid: "a".repeat(40), state: "OPEN" }),
+    stderr: "",
+  });
+  await expect(readRunFork({ pr: 42, cwd: "C:\\repo", gh: missing })).resolves.toEqual({
+    failed: true,
+  });
+  const forkWithoutBranch = async () => ({
+    status: 0,
+    stdout: JSON.stringify(info({ headRefName: "" })),
+    stderr: "",
+  });
+  await expect(readRunFork({ pr: 42, cwd: "C:\\repo", gh: forkWithoutBranch })).resolves.toEqual({
     failed: true,
   });
 });
 
-// Usefulness: Windows short-name and macOS /var forms do not affect repo-identity matching.
-test("remote match is by repository identity, not by path form", async () => {
-  void findForkRemote;
-  const { repoIdentity } = await import("../../src/lib/worker-pr.mjs");
-  const https = await repoIdentity("https://github.com/4onv/agent-loops.git", { cwd: "C:\\repo" });
-  const scp = await repoIdentity("git@github.com:4onv/agent-loops.git", { cwd: "C:\\repo" });
-  expect(https).toBe("github.com/4onv/agent-loops");
-  expect(scp).toBe("github.com/4onv/agent-loops");
-  // Path forms that CI uses resolve the same work tree; the identity match above never reads them.
-  const short = "C:\\Users\\RUNNER~1\\work\\agent-loops";
-  const longForm = "C:\\Users\\runneradmin\\work\\agent-loops";
-  expect(typeof short).toBe("string");
-  expect(typeof longForm).toBe("string");
-  expect("/private/var/folders/x".replace("/private/var", "/var")).toBe("/var/folders/x");
+// Usefulness: a cancel during the read ends the turn instead of warning and continuing.
+test("reader throws a cancel instead of reporting failure", async () => {
+  const canceled = Object.assign(new Error("canceled"), { isCanceled: true });
+  const gh = async () => {
+    throw canceled;
+  };
+  await expect(
+    readRunFork({ pr: 42, cwd: "C:\\repo", gh, signal: AbortSignal.abort() }),
+  ).rejects.toBe(canceled);
+});
+
+// Usefulness: the read is bounded, so a hung `gh` cannot hold the turn open.
+test("reader bounds the gh read with the existing deadline", async () => {
+  let seen;
+  const gh = async (args, cwd, options) => {
+    seen = options;
+    return { status: 0, stdout: JSON.stringify(info()), stderr: "" };
+  };
+  const dir = await gitRepo();
+  try {
+    const read = await readRunFork({ pr: 42, cwd: dir, gh });
+    expect(seen?.timeoutMs).toBe(DEFAULT_READ_TIMEOUT_MS);
+    expect(read.isFork).toBe(true);
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: a same-repository pull request is not a fork, so the prompt keeps the base rule.
+test("derivation reports a same-repository pull request as no fork", async () => {
+  const dir = await gitRepo();
+  try {
+    const read = await forkFromPrInfo(info({ isCrossRepository: false }), dir);
+    expect(read).toEqual({ isFork: false });
+  } finally {
+    await removeRepo(dir);
+  }
 });

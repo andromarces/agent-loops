@@ -43,7 +43,7 @@ import {
 } from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
 import { parseGhJson, runGh } from "./lib/checks/gh-api.mjs";
-import { forkFromPrInfo } from "./lib/fork-pr.mjs";
+import { forkFromPrInfo, readRunFork } from "./lib/fork-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
   failedTurnEvidence,
@@ -340,11 +340,11 @@ async function runLoopBody(options, excerptState, delivery) {
   // makes no read here: the earlier run read at its own start when it took `--pr`, or before it
   // declared a PR that a worker turn opened.
   const readAtStart = pr !== null && continuedPr === null;
-  // The fork state of the declared pull request for the headless worker-push guidance. It rides
-  // on the start read's own `pr view` reply, caught by a pass-through wrapper, so the start makes
-  // no second read. A failed read keeps the base text, logs one warning, and the next worker turn
-  // reads again. A continued run keeps the base text here.
-  let headlessFork = null;
+  // The fork state of the run's pull request, kept for the run. The start read's own `pr view`
+  // reply feeds it through a pass-through wrapper, so the start makes no second read. A worker
+  // turn reads it when the startup reply is absent, failed, or names another pull request. A
+  // continued run that restored its PR makes no start read, so its first worker turn reads.
+  let runFork = null;
   if (readAtStart) {
     let startPrView = null;
     const startGh = gh ?? runGh;
@@ -370,19 +370,22 @@ async function runLoopBody(options, excerptState, delivery) {
         const fork = await forkFromPrInfo(
           parseGhJson(`gh pr view ${pr}`, startPrView.stdout),
           cwd,
-          { signal },
+          {
+            signal,
+            timeoutMs: readTimeoutMs,
+          },
         );
         if (fork && fork.failed === true) {
           logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
-        } else if (fork && fork.isFork === true) {
-          headlessFork = fork;
+        } else if (fork) {
+          runFork = { pr, fork };
         }
       } else if (startPrView) {
         logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
       }
     } catch {
       logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
-      headlessFork = null;
+      runFork = null;
     }
   }
 
@@ -548,7 +551,6 @@ async function runLoopBody(options, excerptState, delivery) {
       orchestratorKind: orchestrator?.kind ?? null,
       reviewerKind: reviewer?.kind ?? null,
       unknownFollowUps,
-      fork: headlessFork,
       ...overrides,
     });
   const instructions = buildInstructions();
@@ -825,6 +827,37 @@ async function runLoopBody(options, excerptState, delivery) {
         return stopLoop(1, { reason: startupCheck.error });
       }
     }
+    // The fork state for the worker push rule, read before the step is charged. A completed read
+    // is kept for the run; a failed read warns once and reads again on the next worker turn. A
+    // cancel ends the turn without charging it.
+    let turnFork = null;
+    if (isWorkerDispatch && gh) {
+      const forkPr = declaredPr ?? requireCi;
+      if (forkPr !== null) {
+        if (runFork?.pr === forkPr) {
+          turnFork = runFork.fork.isFork === true ? runFork.fork : null;
+        } else {
+          try {
+            const read = await readRunFork({
+              pr: forkPr,
+              cwd,
+              gh,
+              signal,
+              timeoutMs: readTimeoutMs,
+            });
+            if (read && read.failed === true) {
+              logWarn(`worker: the fork read of PR ${forkPr} failed; keeping the base push rule`);
+            } else if (read) {
+              runFork = { pr: forkPr, fork: read };
+              turnFork = read.isFork === true ? read : null;
+            }
+          } catch (err) {
+            if (readProp(err, "isCanceled") === true || signal?.aborted === true) throw err;
+            logWarn(`worker: the fork read of PR ${forkPr} failed; keeping the base push rule`);
+          }
+        }
+      }
+    }
     stepsUsed += 1;
     settleFollowUps(targetRole);
     const sendWorkerNote =
@@ -855,6 +888,8 @@ async function runLoopBody(options, excerptState, delivery) {
         // reads nothing, and the reviewer keeps its own
         // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
         pr: declaredPr ?? requireCi,
+        // The fork state read before the step was charged, or null for a base-repository run.
+        fork: turnFork,
         // Every PR the run knows reaches the worker body-edit gate through one input.
         knownPr: knownRunPr({ declaredPr, requireCi, compareHead, undeclaredPr }),
         // A known PR that the run does not declare reaches the reviewer prompt as PR work. The
