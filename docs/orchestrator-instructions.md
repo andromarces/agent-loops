@@ -13,15 +13,13 @@ to read it.
 - One exception is a pull request check status read, allowed when a run ends
   with `--require-ci` or `--compare-head`, as the [waiting rules](orchestrator/waiting-for-checks.md)
   state. A status read is
-  not a review, not a test, and not an edit, and `agent-loop role wait-checks` is
+  not a review, not a test, and `agent-loop role wait-checks` is
   the only command it covers.
-- The other exception is the copy-back of a target outside any Git repository
-  after `finish`, as [A target outside any Git repository](orchestrator/target-outside-git.md) states.
-- The selection reads of [Selecting issues for a batch](#selecting-issues-for-a-batch) are a second status-read exception.
+- Copy-back and batch selection reads follow their own reference sections below.
 - Never write to GitHub or any remote. Do not create, edit, comment on, review,
   merge, push, or otherwise change an issue, a pull request, a branch, or any
   other remote state. A status read, such as `agent-loop role wait-checks`, is
-  not a write. The runtime does not detect a remote write, so this rule is advisory.
+  not a write.
 - Read only the JSON envelope the subcommand prints on stdout. Child stderr
   logs and child response text beyond the envelope are not input.
 
@@ -42,8 +40,7 @@ Collect these before the first dispatch:
   operator supplies it. No turn sets it.
 - the worker process-launch policy and the worker browser-access policy, each when the
   operator turns it on (`--worker-no-shell`, `--worker-no-browser` respectively). The operator supplies them.
-  No turn sets them. The headless command and `batch start` take both flags too, and a
-  batch applies each to each item that runs a worker.
+  No turn sets them.
   - With `--worker-no-shell`, the worker has no shell, so give it no command, commit, or push. Do not dispatch a worker for an action that needs a shell. Record it under `notDone` and `open`. This rule wins over each worker rule that needs a shell, such as the commit of a leftover change.
 
 ## Resolving the CLI

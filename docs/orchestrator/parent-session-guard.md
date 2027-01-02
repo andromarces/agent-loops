@@ -16,8 +16,7 @@ each subcommand treats `--parent-session` as follows:
   id.
 - `wait-checks`: reads no run state and ignores the flag.
 
-A run that a new session resumes is therefore unguarded for that session. No
-call moves the stored id to the new session. The new session can run `dispatch`,
+No call moves the stored id to the new session. The new session can run `dispatch`,
 `finish`, and `abort` by omitting `--parent-session`. It can run `extend`,
 `declare-pr`, `refresh-local`, and `set-model` only by passing the stored id. All four compare the id only, so that call succeeds for
 any parent-side caller that holds the id, and it gives no guard coverage.

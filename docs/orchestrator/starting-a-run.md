@@ -33,14 +33,12 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
   `printf`. The exception is an init with `--task-file -`, which takes
   `--prompt-file`. While a run is active, the parent guard denies the file-edit
   tools of the parent for every path. That includes a scratch path outside the work
-  tree. `dispatch` refuses an empty stdin:
-  `Prompt on stdin is empty. Pipe a prompt or use --prompt-file.`
+  tree.
 - The init task reaches each new child conversation, and it reaches a conversation again after a detected compaction, as
   [Init task delivery](task-delivery.md) states.
   - The `Instructions:` text is still the prompt of the dispatch, so write it to
     state the work of that turn.
-- `--task-file <path>` can replace `--task` on init. Before you stage that file or init with it, read
-  [Init with a task file](task-file-init.md).
+- `--task-file <path>` can replace `--task` on init.
 - A parent session can drive several runs at once, one per work tree. Init
   registers each run under the session as its own entry keyed by the work tree.
   A new task in the same work tree starts a new run only after that work tree's
