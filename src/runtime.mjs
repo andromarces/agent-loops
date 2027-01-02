@@ -43,7 +43,7 @@ import {
 } from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
 import { parseGhJson, runGh } from "./lib/checks/gh-api.mjs";
-import { forkFromPrInfo, readRunFork } from "./lib/fork-pr.mjs";
+import { findForkRemote, forkFromPrInfo, readRunFork } from "./lib/fork-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
   failedTurnEvidence,
@@ -340,10 +340,12 @@ async function runLoopBody(options, excerptState, delivery) {
   // makes no read here: the earlier run read at its own start when it took `--pr`, or before it
   // declared a PR that a worker turn opened.
   const readAtStart = pr !== null && continuedPr === null;
-  // The fork state of the run's pull request, kept for the run. The start read's own `pr view`
+  // The fork head of the run's pull request, kept for the run. The start read's own `pr view`
   // reply feeds it through a pass-through wrapper, so the start makes no second read. A worker
   // turn reads it when the startup reply is absent, failed, or names another pull request. A
-  // continued run that restored its PR makes no start read, so its first worker turn reads.
+  // continued run that restored its PR makes no start read, so its first worker turn reads. A
+  // failed startup derivation warns nothing: the required-check read already warned, and the next
+  // worker turn reads again. A cancel is never turned into a warning here.
   let runFork = null;
   if (readAtStart) {
     let startPrView = null;
@@ -367,24 +369,17 @@ async function runLoopBody(options, excerptState, delivery) {
     }
     try {
       if (startPrView && startPrView.status === 0) {
-        const fork = await forkFromPrInfo(
-          parseGhJson(`gh pr view ${pr}`, startPrView.stdout),
+        const head = await forkFromPrInfo(parseGhJson(`gh pr view ${pr}`, startPrView.stdout), {
           cwd,
-          {
-            signal,
-            timeoutMs: readTimeoutMs,
-          },
-        );
-        if (fork && fork.failed === true) {
-          logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
-        } else if (fork) {
-          runFork = { pr, fork };
+          signal,
+          timeoutMs: readTimeoutMs,
+        });
+        if (head && !head.failed) {
+          runFork = { pr, head };
         }
-      } else if (startPrView) {
-        logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
       }
-    } catch {
-      logWarn(`orchestrator: the fork read of PR ${pr} failed; keeping the base push rule`);
+    } catch (err) {
+      if (readProp(err, "isCanceled") === true || signal?.aborted === true) throw err;
       runFork = null;
     }
   }
@@ -827,16 +822,16 @@ async function runLoopBody(options, excerptState, delivery) {
         return stopLoop(1, { reason: startupCheck.error });
       }
     }
-    // The fork state for the worker push rule, read before the step is charged. A completed read
-    // is kept for the run; a failed read warns once and reads again on the next worker turn. A
-    // cancel ends the turn without charging it.
+    // The fork state for the worker push rule: the completed GitHub read is kept for the run,
+    // and the remotes are matched again, from the current push URLs, before this worker turn. A
+    // failed read warns once and reads again on the next worker turn. A cancel ends the turn
+    // without charging it.
     let turnFork = null;
     if (isWorkerDispatch && gh) {
       const forkPr = declaredPr ?? requireCi;
       if (forkPr !== null) {
-        if (runFork?.pr === forkPr) {
-          turnFork = runFork.fork.isFork === true ? runFork.fork : null;
-        } else {
+        let head = runFork?.pr === forkPr ? runFork.head : null;
+        if (!head) {
           try {
             const read = await readRunFork({
               pr: forkPr,
@@ -848,9 +843,21 @@ async function runLoopBody(options, excerptState, delivery) {
             if (read && read.failed === true) {
               logWarn(`worker: the fork read of PR ${forkPr} failed; keeping the base push rule`);
             } else if (read) {
-              runFork = { pr: forkPr, fork: read };
-              turnFork = read.isFork === true ? read : null;
+              runFork = { pr: forkPr, head: read };
+              head = read;
             }
+          } catch (err) {
+            if (readProp(err, "isCanceled") === true || signal?.aborted === true) throw err;
+            logWarn(`worker: the fork read of PR ${forkPr} failed; keeping the base push rule`);
+          }
+        }
+        if (head && head.isFork === true) {
+          try {
+            const remote = await findForkRemote(cwd, head.headIdentity, {
+              signal,
+              timeoutMs: readTimeoutMs,
+            });
+            turnFork = { ...head, remote };
           } catch (err) {
             if (readProp(err, "isCanceled") === true || signal?.aborted === true) throw err;
             logWarn(`worker: the fork read of PR ${forkPr} failed; keeping the base push rule`);

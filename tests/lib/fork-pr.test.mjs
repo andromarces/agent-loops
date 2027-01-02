@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
-import { findForkRemote, forkFromPrInfo, readRunFork } from "../../src/lib/fork-pr.mjs";
+import { findForkRemote, forkFromPrInfo, readRunFork, shellQuote } from "../../src/lib/fork-pr.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../../src/lib/checks/gh-api.mjs";
 
 const HEAD = { nameWithOwner: "4onv/agent-loops" };
@@ -197,11 +197,57 @@ test("reader bounds the gh read with the existing deadline", async () => {
 
 // Usefulness: a same-repository pull request is not a fork, so the prompt keeps the base rule.
 test("derivation reports a same-repository pull request as no fork", async () => {
+  const read = await forkFromPrInfo(info({ isCrossRepository: false }));
+  expect(read).toEqual({ isFork: false });
+});
+
+// Usefulness: a cancel during the SSH alias lookup ends the turn instead of reporting a match.
+test("matcher throws a cancel during the SSH alias lookup", async () => {
   const dir = await gitRepo();
   try {
-    const read = await forkFromPrInfo(info({ isCrossRepository: false }), dir);
-    expect(read).toEqual({ isFork: false });
+    await addRemote(dir, "fork", ["git@myalias:4onv/agent-loops.git"]);
+    const controller = new AbortController();
+    const ssh = async () => {
+      controller.abort();
+      return { status: 0, stdout: "hostname github.com\n", stderr: "" };
+    };
+    await expect(
+      findForkRemote(dir, "github.com/4onv/agent-loops", {
+        ssh,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ isCanceled: true });
   } finally {
     await removeRepo(dir);
   }
+});
+
+// Usefulness: a cancel after a successful read still ends the turn instead of returning a fork.
+test("reader throws a cancel after a successful reply", async () => {
+  const dir = await gitRepo();
+  try {
+    await addRemote(dir, "fork", ["https://github.com/4onv/agent-loops.git"]);
+    const gh = async () => ({ status: 0, stdout: JSON.stringify(info()), stderr: "" });
+    await expect(
+      readRunFork({ pr: 42, cwd: dir, gh, signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ isCanceled: true });
+  } finally {
+    await removeRepo(dir);
+  }
+});
+
+// Usefulness: plain shell words stay bare, metacharacters quote as one literal argument.
+test("shell quoting keeps safe names bare and quotes metacharacters", () => {
+  expect(shellQuote("fork")).toEqual({ quoted: "fork" });
+  expect(shellQuote("fix/contrib")).toEqual({ quoted: "fix/contrib" });
+  expect(shellQuote("fix/qa&docs")).toEqual({ quoted: "'fix/qa&docs'" });
+  expect(shellQuote("fix/$release")).toEqual({ quoted: "'fix/$release'" });
+});
+
+// Usefulness: PowerShell reads curly quotes as single quotes, so they render no push command.
+test("shell quoting treats curly quotes like an ASCII apostrophe", () => {
+  for (const mark of ["\u2018", "\u2019", "\u201a", "\u201b"]) {
+    expect(shellQuote(`fix/o${mark}brien`)).toEqual({ unsafe: true });
+  }
+  expect(shellQuote("fix/o'brien")).toEqual({ unsafe: true });
 });

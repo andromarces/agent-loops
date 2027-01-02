@@ -124,7 +124,7 @@ const forkPushRule = (fork) => {
     if (remote.unsafe === true || branch.unsafe === true) {
       const which = remote.unsafe === true ? "remote" : "branch";
       const name = remote.unsafe === true ? fork.remote : fork.headBranch;
-      return `Do not push with a command: the ${which} name ${name} holds a single quote that no shell takes as one argument. Commit there and report the name problem. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
+      return `Do not push with a command: the ${which} name ${name} holds a quote character that no shell takes as one argument. Commit there and report the quote in the name. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
     }
     return `Push only with \`git push -u ${remote.quoted} ${branch.quoted}\`, which names the fork remote and the head branch, and to no remote of the base repository. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
   }

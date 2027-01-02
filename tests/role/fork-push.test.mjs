@@ -8,6 +8,7 @@ import {
   dispatchArgv,
   INIT_OVERRIDES,
   newRunRepo,
+  readRepoState,
   recordingAdapter,
   stdinPrompt,
   withRepo,
@@ -184,4 +185,90 @@ forkTest("a failed fork read warns once and the next worker turn reads again", a
   expect(second.fake1.recorded[0].prompt).toContain(FORK_PUSH);
   expect(prViews(calls)).toHaveLength(3);
   expect(secondWarnings.filter((line) => line.includes("fork read"))).toHaveLength(0);
+});
+
+// Usefulness: a remote added between two turns can change the match, so each worker turn matches
+// the current push URLs and keeps only the completed GitHub read.
+forkTest(
+  "a base push URL added between turns gives the no-push text on the second turn",
+  async () => {
+    const repo = await forkRepo();
+    const calls = [];
+    const gh = forkGh(HEAD, calls);
+    const first = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+    await executeRoleCommand(withRepo(dispatchArgv([...INIT_OVERRIDES, "--pr", "42"]), repo), {
+      agents: first,
+      stdin: stdinPrompt,
+      gh,
+    });
+    expect(first.fake1.recorded[0].prompt).toContain(FORK_PUSH);
+    await execa("git", ["remote", "set-url", "--add", "--push", "fork", BASE_URL], { cwd: repo });
+    const second = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+    const secondWarnings = await warnLinesOf(() => workerDispatch(repo, second, gh));
+    expect(second.fake1.recorded[0].prompt).toContain(
+      "Do not push: no remote of this work tree names the head repository",
+    );
+    expect(second.fake1.recorded[0].prompt).toContain("report the missing remote");
+    expect(prViews(calls)).toHaveLength(2);
+    expect(secondWarnings.filter((line) => line.includes("fork read"))).toHaveLength(0);
+  },
+);
+
+// Usefulness: `declare-pr` after init routes the next worker turn through the fork push rule.
+forkTest("a PR declared after init gives the next worker turn the fork push rule", async () => {
+  const repo = await forkRepo();
+  const calls = [];
+  const gh = forkGh(HEAD, calls);
+  const initAgents = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+  const init = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: initAgents,
+    stdin: stdinPrompt,
+    gh,
+  });
+  expect(init.exitCode).toBe(0);
+  const declared = await executeRoleCommand(
+    withRepo(
+      ["declare-pr", "--cwd", "<repo>", "--parent-session", "parent-sess-1", "--pr", "42"],
+      repo,
+    ),
+    { gh },
+  );
+  expect(declared.exitCode).toBe(0);
+  const second = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+  const turn = await workerDispatch(repo, second, gh);
+  expect(turn.exitCode).toBe(0);
+  expect(second.fake1.recorded[0].prompt).toContain(FORK_PUSH);
+  expect(second.fake1.recorded[0].prompt).toContain(CREDIT);
+});
+
+// Usefulness: a cancel during the fork read ends the turn before the step is charged.
+forkTest("a cancel during the fork read ends the turn before the step is charged", async () => {
+  const repo = await forkRepo();
+  const calls = [];
+  // The first turn keeps no head: its fork read fails, so the next turn reads again.
+  const inner = forkGh(HEAD, calls, { failPrView: true });
+  const controller = new AbortController();
+  const gh = async (args, cwd, options) => {
+    // The turn gate reads at init only; the next `pr view` is the fork read.
+    if (args[0] === "pr" && args[1] === "view") controller.abort();
+    return inner(args, cwd, options);
+  };
+  await executeRoleCommand(withRepo(dispatchArgv([...INIT_OVERRIDES, "--pr", "42"]), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+    gh: inner,
+  });
+  inner.fixed = true;
+  const warnings = await warnLinesOf(async () => {
+    const turn = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+      agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+      gh,
+      signal: controller.signal,
+    });
+    expect(turn.exitCode).toBe(130);
+    expect(turn.payload).toMatchObject({ status: "error" });
+  });
+  expect(warnings.filter((line) => line.includes("fork read"))).toHaveLength(0);
+  expect((await readRepoState(repo)).stepsUsed).toBe(1);
 });

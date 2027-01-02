@@ -14,6 +14,7 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { runLoop } from "../src/runtime.mjs";
+import { warnLinesOf } from "../src/lib/log.mjs";
 import { scripted } from "./agent-doubles.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "./git-helpers.mjs";
@@ -160,6 +161,141 @@ test("a gate-only headless worker turn names the fork push rule", async () => {
     expect(work.recorded[0].prompt).toContain(FORK_PUSH);
     expect(work.recorded[0].prompt).toContain(CREDIT);
     expect(prViews(calls)).toHaveLength(1);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a failed headless startup read warns once through the required check and adds no
+// fork warning, because the startup derivation never warns.
+test("a failed headless startup read warns once and adds no fork warning", async () => {
+  gitDouble.answer = forkGit();
+  const repo = await createCleanRepoDir();
+  const calls = [];
+  const gate = prGateGh(HEAD, calls);
+  const gh = async (args, cwd, options) => {
+    if (args[0] === "pr" && args[1] === "view") {
+      calls.push(args.join(" "));
+      return { status: 1, stdout: "", stderr: "gh: API rate limit exceeded (HTTP 403)" };
+    }
+    return gate(args, cwd, options);
+  };
+  const orch = scripted([JSON.stringify({ action: "abort", reason: "stop" })]);
+  const work = scripted([WORKER_DONE]);
+  const rev = scripted([REVIEW_ACCEPT]);
+  try {
+    const warnings = await warnLinesOf(() =>
+      runLoop({
+        task: "PR work: address issue 42 through PR 42.",
+        cwd: repo,
+        maxSteps: 5,
+        pr: 42,
+        copyLocalFiles: false,
+        gh,
+        roles: gateRoles(),
+        agents: { orch, work, rev },
+      }),
+    );
+    expect(work.recorded).toHaveLength(0);
+    expect(warnings.filter((line) => line.includes("fork read"))).toHaveLength(0);
+    expect(warnings).toHaveLength(1);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a remote added between two headless turns changes the match, so each worker turn
+// matches the current push URLs and keeps only the completed startup read.
+test("a base push URL added between headless turns gives the no-push text", async () => {
+  const repo = await createCleanRepoDir();
+  const calls = [];
+  let forkPushes = 1;
+  gitDouble.answer = (command, args, options) => {
+    if (command === "git" && args.length === 1 && args[0] === "remote") {
+      return { exitCode: 0, stdout: "fork\nbase\n", stderr: "" };
+    }
+    if (command === "git" && args[0] === "remote" && args[1] === "get-url") {
+      const name = args.at(-1);
+      if (name === "fork") {
+        const lines =
+          forkPushes === 1 ? [FORK_PUSH_URL] : [FORK_PUSH_URL, "https://github.com/owner/repo.git"];
+        forkPushes += 1;
+        return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+      }
+      return { exitCode: 0, stdout: "https://github.com/owner/repo.git\n", stderr: "" };
+    }
+    return cleanRepoGit(command, args, options);
+  };
+  const orch = scripted([
+    JSON.stringify({ action: "run_worker", prompt: "work" }),
+    JSON.stringify({ action: "run_worker", prompt: "work more" }),
+    JSON.stringify({ action: "abort", reason: "stop" }),
+  ]);
+  const work = scripted([WORKER_DONE, WORKER_DONE]);
+  const rev = scripted([REVIEW_ACCEPT]);
+  try {
+    await runLoop({
+      task: "PR work: address issue 42 through PR 42.",
+      cwd: repo,
+      maxSteps: 6,
+      pr: 42,
+      requireCi: 42,
+      copyLocalFiles: false,
+      gh: forkGh(HEAD, calls),
+      roles: gateRoles(),
+      agents: { orch, work, rev },
+    });
+    expect(work.recorded[0].prompt).toContain(FORK_PUSH);
+    expect(work.recorded[1].prompt).toContain(
+      "Do not push: no remote of this work tree names the head repository",
+    );
+    expect(work.recorded[1].prompt).toContain("report the missing remote");
+    expect(prViews(calls)).toHaveLength(1);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: headless startup never turns a cancel into a fork warning.
+test("a canceled headless startup warns no fork read", async () => {
+  gitDouble.answer = forkGit();
+  const repo = await createCleanRepoDir();
+  const calls = [];
+  const controller = new AbortController();
+  const inner = forkGh(HEAD, calls);
+  const gh = async (args, cwd, options) => {
+    const reply = await inner(args, cwd, options);
+    // The abort lands during the startup fork derivation, after the start read succeeds.
+    if (args[0] === "pr" && args[1] === "view") controller.abort();
+    return reply;
+  };
+  const orch = scripted([JSON.stringify({ action: "abort", reason: "stop" })]);
+  const work = scripted([WORKER_DONE]);
+  const rev = scripted([REVIEW_ACCEPT]);
+  let thrown = null;
+  try {
+    const warnings = await warnLinesOf(async () => {
+      try {
+        await runLoop({
+          task: "PR work: address issue 42 through PR 42.",
+          cwd: repo,
+          maxSteps: 5,
+          pr: 42,
+          copyLocalFiles: false,
+          gh,
+          roles: gateRoles(),
+          agents: { orch, work, rev },
+          signal: controller.signal,
+        });
+      } catch (err) {
+        thrown = err;
+      }
+    });
+    expect(thrown).toMatchObject({ isCanceled: true });
+    expect(warnings.filter((line) => line.includes("fork read"))).toHaveLength(0);
   } finally {
     gitDouble.answer = null;
     await removePath(repo);

@@ -1,27 +1,19 @@
-// One reader, one matcher, one renderer for the worker push rule of a run whose pull request
-// comes from a fork. Interactive and headless worker turns share all three through `runChild`.
-// A fork run pushes to the remote that names the head repository, never to a remote of the base
-// repository, and keeps the contributor commits. A base-repository run keeps the existing push rule.
+// One reader, one matcher, and one renderer for the worker push rule of a run whose pull
+// request comes from a fork. Interactive and headless worker turns share all three through
+// `runChild`: the caller keeps the completed GitHub read for the run and matches the remotes
+// again, from the current push URLs, before each worker turn. A fork run pushes to the remote
+// that names the head repository, never to a remote of the base repository, and keeps the
+// contributor commits. A base-repository run keeps the existing push rule.
 import { execBounded } from "./exec.mjs";
 import { DEFAULT_READ_TIMEOUT_MS, parseGhJson } from "./checks/gh-api.mjs";
 import { PR_VIEW_FIELDS } from "./checks/ci-required-sources.mjs";
 import { repoIdentity } from "./worker-pr.mjs";
 
-/**
- * Runs one bounded `git` read. A non-zero exit is data for the caller, never a throw. A cancel
- * throws, so the turn ends instead of warning and continuing.
- */
-async function gitResult(cwd, args, { signal = null, timeoutMs = 0, git = execGit } = {}) {
-  const result = await git("git", args, { cwd, timeoutMs, signal });
-  if (signal?.aborted) {
+/** Throws a cancel error when the signal is aborted, so the turn ends instead of continuing. */
+function throwIfAborted(signal) {
+  if (signal?.aborted === true) {
     throw Object.assign(new Error("the fork read was canceled"), { isCanceled: true });
   }
-  return {
-    status: result.exitCode ?? 1,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-    timedOut: Boolean(result.timedOut),
-  };
 }
 
 async function execGit(command, args, options) {
@@ -33,13 +25,14 @@ async function execGit(command, args, options) {
  * A remote the work tree does not know gives no URL.
  */
 async function pushUrls(cwd, name, { signal = null, timeoutMs = 0, git = execGit } = {}) {
-  const url = await gitResult(cwd, ["remote", "get-url", "--push", "--all", name], {
-    signal,
+  const result = await git("git", ["remote", "get-url", "--push", "--all", name], {
+    cwd,
     timeoutMs,
-    git,
+    signal,
   });
-  if (url.status !== 0) return [];
-  return url.stdout
+  throwIfAborted(signal);
+  if ((result.exitCode ?? 1) !== 0) return [];
+  return (result.stdout ?? "")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
@@ -57,18 +50,21 @@ export async function findForkRemote(
   headIdentity,
   { signal = null, timeoutMs = 0, git = execGit, ssh } = {},
 ) {
-  const list = await gitResult(cwd, ["remote"], { signal, timeoutMs, git });
-  if (list.status !== 0) return null;
-  const names = list.stdout
+  const list = await git("git", ["remote"], { cwd, timeoutMs, signal });
+  throwIfAborted(signal);
+  if ((list.exitCode ?? 1) !== 0) return null;
+  const names = (list.stdout ?? "")
     .split("\n")
     .map((name) => name.trim())
     .filter(Boolean);
   for (const name of names) {
     const urls = await pushUrls(cwd, name, { signal, timeoutMs, git });
+    throwIfAborted(signal);
     if (urls.length === 0) continue;
     let every = true;
     for (const pushUrl of urls) {
       const identity = await repoIdentity(pushUrl, { ssh, cwd, signal, timeoutMs });
+      throwIfAborted(signal);
       if (identity === null || identity !== headIdentity) {
         every = false;
         break;
@@ -80,18 +76,13 @@ export async function findForkRemote(
 }
 
 /**
- * Derives the fork state of a declared pull request from the parsed `pr view` reply `info`.
+ * Derives the fork head of a declared pull request from the parsed `pr view` reply `info`.
  * Returns `{ isFork: false }` for a same-repository pull request, `{ isFork: true, headBranch,
- * headRepo, remote }` for a fork (`remote` is null when no remote names the head repository),
- * and `{ failed: true }` when the reply carries no usable fork identity. A failed derivation
- * changes no turn result; the caller keeps the base-repository text and reads again on the next
- * worker turn. A failed derivation is never stored as a base-repository result.
+ * headRepo, headIdentity }` for a fork, and `{ failed: true }` when the reply carries no usable
+ * fork identity. Takes no remote into account; the caller matches the remotes again before each
+ * worker turn, because a remote that another turn adds can change the match.
  */
-export async function forkFromPrInfo(
-  info,
-  cwd,
-  { signal = null, timeoutMs = 0, git = execGit, ssh } = {},
-) {
+export async function forkFromPrInfo(info, { ssh, cwd = null, signal = null, timeoutMs = 0 } = {}) {
   if (info === null || typeof info !== "object") return { failed: true };
   if (typeof info.isCrossRepository !== "boolean") return { failed: true };
   if (info.isCrossRepository !== true) return { isFork: false };
@@ -117,18 +108,16 @@ export async function forkFromPrInfo(
     signal,
     timeoutMs,
   });
+  throwIfAborted(signal);
   if (headIdentity === null) return { failed: true };
-  const remote = await findForkRemote(cwd, headIdentity, { signal, timeoutMs, git, ssh });
-  const [owner, name] = headRepo.split("/");
-  if (owner === undefined || name === undefined) return { failed: true };
-  return { isFork: true, headBranch, headRepo, remote };
+  return { isFork: true, headBranch, headRepo, headIdentity };
 }
 
 /**
- * Reads the fork state of pull request `pr` in one bounded `gh pr view` with the existing
- * deadline and the cancel signal. Returns the derived state, or `{ failed: true }` for a failed,
- * timed-out, or incomplete reply. A cancel during the read throws, so the turn ends the way other
- * reads before the charge end it.
+ * Reads the fork head of pull request `pr` in one bounded `gh pr view` with the existing
+ * deadline and the cancel signal. Returns the derived head, or `{ failed: true }` for a failed,
+ * timed-out, or incomplete reply. A cancel at any point of the read throws, so the turn ends the
+ * way other reads before the charge end it.
  */
 export async function readRunFork({
   pr,
@@ -136,7 +125,6 @@ export async function readRunFork({
   gh,
   signal = null,
   timeoutMs = DEFAULT_READ_TIMEOUT_MS,
-  git = execGit,
   ssh,
 } = {}) {
   let reply;
@@ -149,9 +137,7 @@ export async function readRunFork({
     if (err?.isCanceled === true || signal?.aborted === true) throw err;
     return { failed: true };
   }
-  if (signal?.aborted === true) {
-    throw Object.assign(new Error("the fork read was canceled"), { isCanceled: true });
-  }
+  throwIfAborted(signal);
   if (!reply || reply.status !== 0 || reply.timedOut === true) return { failed: true };
   let info;
   try {
@@ -159,16 +145,16 @@ export async function readRunFork({
   } catch {
     return { failed: true };
   }
-  return forkFromPrInfo(info, cwd, { signal, timeoutMs, git, ssh });
+  return forkFromPrInfo(info, { ssh, cwd, signal, timeoutMs });
 }
 
 /**
  * Renders `name` as one literal shell argument for Git Bash, a POSIX shell, and PowerShell.
- * Returns `{ quoted }`, or `{ unsafe: true }` when the name holds a single quote that no shell
- * quotes.
+ * Returns `{ quoted }`, or `{ unsafe: true }` when the name holds an ASCII or curly single quote
+ * that no shell quotes.
  */
 export function shellQuote(name) {
   if (/^[A-Za-z0-9._/-]+$/.test(name)) return { quoted: name };
-  if (name.includes("'")) return { unsafe: true };
+  if (/['\u2018\u2019\u201a\u201b]/.test(name)) return { unsafe: true };
   return { quoted: `'${name}'` };
 }

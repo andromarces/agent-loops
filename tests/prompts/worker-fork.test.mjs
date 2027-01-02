@@ -91,7 +91,18 @@ test("fork rule with a single quote in the branch name makes no push", () => {
   }).replace(/\s+/g, " ");
   expect(prompt).not.toContain("git push -u");
   expect(prompt).toContain("Do not push with a command");
-  expect(prompt).toContain("single quote");
+  expect(prompt).toContain("quote character");
+});
+
+// Usefulness: PowerShell reads a curly quote as a single quote, so it renders no push command.
+test("fork rule with a curly quote in the branch name makes no push", () => {
+  const prompt = workerPrompt("do the task", true, null, {}, null, {
+    pr: 42,
+    fork: fork({ headBranch: "fix/o\u2019brien" }),
+  }).replace(/\s+/g, " ");
+  expect(prompt).not.toContain("git push -u");
+  expect(prompt).toContain("Do not push with a command");
+  expect(prompt).toContain("quote character");
 });
 
 // Usefulness: a base-repository pull request gains no fork text, so its prompt stays byte-identical.
