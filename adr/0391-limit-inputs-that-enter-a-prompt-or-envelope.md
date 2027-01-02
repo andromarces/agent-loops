@@ -52,6 +52,7 @@ Saved runs stayed small. This change prevents a fault that has not occurred yet.
 11. **The excerpt directory entry is checked.** Before a write, an `lstat` check refuses a link or a non-directory. The write warns and returns the no-file form.
 12. **Read grants cover the excerpt directory only.** A grant applies only on a turn whose run wrote such a file. Other command lines stay byte-identical. No grant weakens an existing deny or read-only guard.
     - Claude uses `--allowedTools` with `Read(//abs/path/**)`.
+    - Note, 2027-01-02 (issue #2866): on Windows, in `dontAsk` mode the drive form `Read(//C:/<dirs>/**)` did not match for the plain, spaced, and parenthesized folders, while the POSIX drive form `Read(//c/<dirs>/**)` matched for all three; in `manual` mode the drive form did not match for the plain folder, and the POSIX form and the other folders were not tested there. The adapter still emits the drive form, and no adapter-turn failure was observed because `plan`-mode reads passed without the rule.
     - Codex gets no grant; probes read outside the work tree in all three sandbox modes.
     - Copilot read-only uses `--add-dir`; `read(path)` did not pass path verification outside the work tree. A worker turn already has `--allow-all`.
     - OpenCode adds a grant to its runtime agent entry. It merges an operator `OPENCODE_CONFIG_CONTENT` object and keeps every value. A non-JSON value or a string build permission skips the grant and warns once. A normal worker passes that build-agent grant. A custom default agent keeps its own policy, which can deny the excerpt read.
@@ -72,6 +73,7 @@ Saved runs stayed small. This change prevents a fault that has not occurred yet.
 - An oversized child payload reaches the parent as an excerpt and a file path, unless the redacted text fits whole.
 - A failed file write sends the excerpt with the null path and no failed run.
 - A read-only role turn can read the excerpt file under its narrow grant.
+- On Windows the narrow grant matched only in the POSIX drive form in `dontAsk` mode; `manual` mode was tested only with the drive form for the plain folder; see the note under decision 12 and issue #2866.
 - The removal of the run state removes role excerpt files.
 - Batch removal removes an excerpt directory and task file inside the batch store.
 - Recovery sends a pending report once instead of twice.
