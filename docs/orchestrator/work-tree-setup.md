@@ -41,7 +41,9 @@ That run is not PR work. Finish it with a plain
 `unresolvedCompare`: each one concerns a PR head, and this run has none.
 
 A run on an existing pull request, such as a review or a correction of PR #N, must
-run on the PR head branch. Then the worker pushes to that branch. Create the work
+run on the PR head branch. On a pull request from a fork, read
+[Fork pull request](fork-pull-request.md) instead of this section. Then the worker
+pushes to that branch. Create the work
 tree on that branch from the remote branch:
 
 ```bash

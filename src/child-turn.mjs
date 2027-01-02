@@ -440,6 +440,9 @@ export async function runChild(options) {
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
     localFilesCopied = [],
+    // The fork state of the declared pull request for the worker push rule, or null for a
+    // base-repository run. A failed read passes null, so the prompt keeps the base text.
+    fork = null,
     excerptDir = null,
     // The role's last parsed report, for a fresh-session checkpoint.
     lastReport = null,
@@ -828,6 +831,7 @@ export async function runChild(options) {
             timeout,
             workerNoBrowser,
             workerNoShell,
+            fork,
           }),
         );
         if (replacementSeen === beforePreamble && !lastCallCompacted) {
@@ -914,6 +918,7 @@ export async function runChild(options) {
         timeout,
         workerNoBrowser,
         workerNoShell,
+        fork,
       },
       checkpoint,
       checkpointTrigger,

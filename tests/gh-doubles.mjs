@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { PR_VIEW_FIELDS } from "../src/lib/checks/ci-required-sources.mjs";
 import { ok } from "./agent-doubles.mjs";
 
 /**
@@ -26,14 +27,8 @@ export const pagedApiArgs = (endpoint, page = 1) => [
 export const pageStdout = (body) =>
   `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${typeof body === "string" ? body : JSON.stringify(body)}`;
 
-/** The exact argument elements of the gate's `gh pr view` read. */
-export const prViewArgs = (pr) => [
-  "pr",
-  "view",
-  String(pr),
-  "--json",
-  "headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state",
-];
+/** The exact argument elements of the gate's `gh pr view` read, which also carries the fork identity. */
+export const prViewArgs = (pr) => ["pr", "view", String(pr), "--json", PR_VIEW_FIELDS];
 
 /** The exact argument elements of the gate's `gh pr checks` read. */
 export const prChecksArgs = (pr) => ["pr", "checks", String(pr), "--required", "--json", "name"];
@@ -156,6 +151,10 @@ export function prGateGh(
         mergeStateStatus: "CLEAN",
         potentialMergeCommit: null,
         state: "OPEN",
+        url: "https://github.com/owner/repo/pull/42",
+        headRefName: "main",
+        headRepository: { nameWithOwner: "owner/repo" },
+        isCrossRepository: false,
       });
     }
     if (equalsArgs(args, REPO_VIEW_ARGS)) {

@@ -1,4 +1,5 @@
 import { escapeLineSeparators } from "./escape.mjs";
+import { shellQuote } from "../lib/fork-pr.mjs";
 import {
   bodyDiffCommandForms,
   bodyLockCommandForms,
@@ -109,6 +110,27 @@ const stageOnlyNeededPathsRule =
 const namedPushRule =
   "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.";
 
+// One renderer for the fork push rule, shared by the first turn, the resumed turn, and the
+// preamble and rerun turns: a fork run pushes to the remote that names the head repository, and
+// to no remote of the base repository. The contributor commits stay: new commits go on top only,
+// with no amend, squash, rebase, or force push. The remote and the branch print single-quoted when
+// a shell would split them, so Git Bash, a POSIX shell, and PowerShell take each as one literal
+// argument. A name that holds a single quote renders no push command.
+const forkPushRule = (fork) => {
+  if (!fork || fork.isFork !== true) return null;
+  if (typeof fork.remote === "string" && fork.remote !== "") {
+    const remote = shellQuote(fork.remote);
+    const branch = shellQuote(fork.headBranch);
+    if (remote.unsafe === true || branch.unsafe === true) {
+      const which = remote.unsafe === true ? "remote" : "branch";
+      const name = remote.unsafe === true ? fork.remote : fork.headBranch;
+      return `Do not push with a command: the ${which} name ${name} holds a quote character that no shell takes as one argument. Commit there and report the quote in the name. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
+    }
+    return `Push only with \`git push -u ${remote.quoted} ${branch.quoted}\`, which names the fork remote and the head branch, and to no remote of the base repository. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
+  }
+  return `Do not push: no remote of this work tree names the head repository ${fork.headRepo}. Commit there and report the missing remote. Keep the contributor commits: add new commits on top only, and never amend, squash, rebase, or force push.`;
+};
+
 // A filter that cuts the hook output hides its warning or phase result, and a pipe can hide the
 // exit code, so the result never reaches Checks.
 const hookOutputRule =
@@ -159,14 +181,17 @@ export function bodyEditRulesNeeded({ pr = null, task = null } = {}) {
 
 // The PR rules that the first turn carries, in the order that it prints them. A
 // `--worker-no-shell` worker keeps only the content rules.
-const prTurnRules = (options, bodyEdit, workerNoShell) => [
-  ...(workerNoShell ? [] : [namedPushRule, hookOutputRule]),
-  prBodyRule,
-  ...(bodyEdit ? bodyEditRules(options, workerNoShell) : []),
-  ...(bodyEdit && !workerNoShell ? [closingIssuesRule] : []),
-  commitLinkRule,
-  ...(workerNoShell ? [] : [commitMessageRule, stageOnlyNeededPathsRule]),
-];
+const prTurnRules = (options, bodyEdit, workerNoShell, fork = null) => {
+  const forkPush = workerNoShell ? null : forkPushRule(fork);
+  return [
+    ...(workerNoShell ? [] : [forkPush ?? namedPushRule, hookOutputRule]),
+    prBodyRule,
+    ...(bodyEdit ? bodyEditRules(options, workerNoShell) : []),
+    ...(bodyEdit && !workerNoShell ? [closingIssuesRule] : []),
+    commitLinkRule,
+    ...(workerNoShell ? [] : [commitMessageRule, stageOnlyNeededPathsRule]),
+  ];
+};
 
 // A junction to another checkout's `node_modules` lets `vp` rewrite that checkout's links.
 const ownNodeModulesRule =
@@ -277,9 +302,10 @@ export function workerPrompt(
       : `${laterTurnTmpdirRule}\n\n- ${outputRule()}`;
     const pendingBlock =
       pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`;
+    const forkResumed = workerNoShell ? null : forkPushRule(run?.fork ?? null);
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${checkpointBlock(checkpoint, checkpointTrigger)}${resumedBlock}${resumedTurnLimit === null ? "" : `\n\n- ${resumedTurnLimit}`}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBlock}
+${checkpointBlock(checkpoint, checkpointTrigger)}${resumedBlock}${resumedTurnLimit === null ? "" : `\n\n- ${resumedTurnLimit}`}${forkResumed === null ? "" : `\n\n- ${forkResumed}`}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBlock}
 
 The first-turn rules still hold.
 
@@ -318,7 +344,9 @@ ${reportRules}`);
           `- ${probeCopyRule("work tree", { platform })}`,
           "- For PR work, the dispatcher names the PR branch or tells you to find it. Commit your change on that\n  branch and push it, so the reviewer sees a committed head and the PR head\n  matches that commit. A task is PR work when its change is delivered on a pull\n  request.",
         ]),
-    ...prTurnRules(slotOptions, bodyEdit, workerNoShell).map((rule) => `- ${rule}`),
+    ...prTurnRules(slotOptions, bodyEdit, workerNoShell, run?.fork ?? null).map(
+      (rule) => `- ${rule}`,
+    ),
     ...(workerNoShell
       ? []
       : [

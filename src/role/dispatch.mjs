@@ -66,6 +66,8 @@ import {
   recheckKeptTurnTmpdir,
 } from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
+import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
+import { findForkRemote, readRunFork } from "../lib/fork-pr.mjs";
 import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
   carryTurnEvidence,
@@ -461,6 +463,55 @@ async function dispatchLocked(
   // The orchestrator of a role run is the parent harness, so only the two child roles count.
   warnRoleRunContextLimit(state);
 
+  const declaredPr = state.pr ?? null;
+  const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
+  // The fork state of the declared pull request for the worker push rule, read before the step
+  // of the worker turn is charged. Only the completed GitHub read is kept for the run; the
+  // remotes are matched again, from the current push URLs, before each worker turn, because a
+  // remote that another turn adds can change the match. A failed read keeps the
+  // base-repository text, logs one warning, and reads again on the next worker turn. A cancel
+  // ends the turn the way other reads before the charge end it. A base-repository pull request
+  // renders no extra text, so its prompt stays byte-identical.
+  let fork = null;
+  if (roleName === "worker" && declaredPr !== null && gh) {
+    let head = state.fork?.pr === declaredPr ? state.fork.head : null;
+    if (!head) {
+      try {
+        const read = await readRunFork({
+          pr: declaredPr,
+          cwd: args.cwd,
+          gh,
+          signal,
+          timeoutMs: DEFAULT_READ_TIMEOUT_MS,
+        });
+        if (read && read.failed === true) {
+          logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
+          state.fork = null;
+        } else if (read) {
+          state.fork = { pr: declaredPr, head: read };
+          head = read;
+        }
+      } catch (err) {
+        if (readProp(err, "isCanceled") === true || signal?.aborted === true) throw err;
+        logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
+        state.fork = null;
+      }
+    }
+    if (head && head.isFork === true) {
+      try {
+        const remote = await findForkRemote(args.cwd, head.headIdentity, {
+          signal,
+          timeoutMs: DEFAULT_READ_TIMEOUT_MS,
+        });
+        fork = { ...head, remote };
+      } catch (err) {
+        if (readProp(err, "isCanceled") === true || signal?.aborted === true) throw err;
+        logWarn(`worker: the fork read of PR ${declaredPr} failed; keeping the base push rule`);
+        fork = null;
+      }
+    }
+  }
+
   // Charge the step before execution, matching the headless runtime.
   state.stepsUsed += 1;
   state.lifecycle = "dispatched";
@@ -482,8 +533,6 @@ async function dispatchLocked(
     },
   };
   const bytesBeforeTurn = role.sessionPromptBytes;
-  const declaredPr = state.pr ?? null;
-  const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
   let result;
   try {
     result = await runChild({
@@ -508,6 +557,7 @@ async function dispatchLocked(
       // the finish gates stay unchanged (ADR 0185).
       reviewerPr: roleName === "reviewer" ? recordedPr : null,
       reviewerSandbox: storedReviewerSandbox(state),
+      fork,
       // Worker turns of a `--worker-no-shell` run deny their shell tool, and `--worker-no-browser`
       // turns deny their browser tools (OpenCode limits: ADR 0421). The state file is the only
       // source, and only `init` writes it.
