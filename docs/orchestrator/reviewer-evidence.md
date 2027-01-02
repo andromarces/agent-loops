@@ -88,8 +88,8 @@ The prompt never reports a pass for a head the reviewer is not looking at, and e
 The envelope field is `prChecks`:
 `{ pr, head, status, checks, summary, advisory }`, where `status` is `pass`,
 `failing`, `pending`, or `unresolved`, `checks` names the checks in that state, and
-`summary` is the one-line form that the reviewer prompt carries. Every supplied status still carries `advisory: true`, and the `--require-ci` finish
-gate re-reads GitHub and enforces the condition. A status never replaces the gate.
+`summary` is the one-line form that the reviewer prompt carries. Every supplied status still carries `advisory: true`.
+A status never replaces the gate.
 
 The status is `failing` when a required check failed. It is `pending` when a
 required check or commit status is pending or missing. It is `pass` when every

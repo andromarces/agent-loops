@@ -59,7 +59,7 @@ printf '%s' '{"changed":"...","verified":"not verified: PR head unresolved","def
   | agent-loop role finish --cwd "<work tree>"
 ```
 
-The value must be a boolean, and the key is not one of the six summary keys:
+The key is not one of the six summary keys:
 `summary` keeps only those keys. A refused finish keeps the lifecycle,
 `active` or `interrupted`. The stdin object allows only the six
 summary keys and `unresolvedCompare`. A finish with any other key is refused.

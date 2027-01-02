@@ -8,8 +8,12 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   if needed.
 - `review-only`: reviewer, then report. Findings alone never authorize edits. The subcommand rejects worker dispatch in this mode.
 
+A worker turn after the review resets the reviewed state.
+
 A `review-only` run dispatches no
 worker, so it takes none of `--pr`, `--require-accept`, and `--require-ci`.
 
-`--pr <pr>` on the init call declares the run PR work, and the run ends through
-the gate for the same PR.
+`--pr <pr>` on the init call declares the run PR work, so that run can only end
+through the gate for the same PR. The reviewer turn is the one that satisfies the gate.
+A worker turn is needed first only
+when the condition is about the change.
