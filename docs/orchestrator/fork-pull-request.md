@@ -1,21 +1,51 @@
-# A pull request from a fork
+# Fork pull request
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this on a fork pull request.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). On a pull request from a
+fork, use this file instead of the existing-pull-request section of
+[Work tree setup](work-tree-setup.md); `<remote>` is the matched remote.
 
-Find the remote that names the head repository: list `git remote`, then read `git remote get-url --push --all <name>` for each name. The fork remote is the one whose push URLs all name the head repository. When no remote names it, the worker makes no push and reports the missing remote.
+Find the fork remote or add it:
 
-Add the fork remote only when it is absent. Then fetch the head branch from a remote whose fetch URL is the fork:
-
-```bash
-git remote add <remote> <fork url>
-git fetch <remote> <head branch>
-git worktree add --no-track -B <head branch> <work tree> <remote>/<head branch>
+```sh
+git remote
+git remote get-url --push --all <remote>
+git remote add <remote> <fork URL>
+git fetch <remote> <pr branch>
 ```
 
-Before `-B`, run the ahead-or-diverged check that [Work tree setup details](work-tree-setup.md) states, and follow it.
+Count ahead-or-diverged on a local branch:
 
-Before the first dispatch, check `gh pr view <pr> --json maintainerCanModify --jq .maintainerCanModify`. When it is false, stop and report to the user, and make no push.
+```sh
+git rev-list --left-right --count <pr branch>...<remote>/<pr branch>
+```
 
-Init the run with `--pr <n>`: `workTree.pr` is absent for a fork pull request. `wait-checks` and `finish --require-ci` use that number.
+A left count above 0 stops the run: report to the user. Create the tree:
 
-A CI run of a new head can wait for maintainer approval before it reports checks. The parent never approves a run; the maintainer approves it in GitHub, and the parent reports the wait.
+```sh
+git worktree add --no-track -B <pr branch> <work tree> <remote>/<pr branch>
+git -C "<work tree>" for-each-ref --format='%(upstream:short)' "refs/heads/<pr branch>"
+```
+
+Upstream must be `<remote>/<pr branch>` or none; the HEAD must equal the PR head
+before the first dispatch:
+
+```sh
+git -C "<work tree>" rev-parse HEAD
+gh pr view <pr> --json headRefOid --jq .headRefOid
+```
+
+When they differ, fast-forward:
+
+```sh
+git fetch <remote> <pr branch>
+git -C "<work tree>" merge --ff-only <remote>/<pr branch>
+```
+
+When they still differ, dispatch nothing and report to the user. Declare the pull request at
+init with `--pr <n>`, because `workTree.pr` is absent. CI waits for maintainer approval,
+which the parent never gives: it reports the wait. When `maintainerCanModify` is false,
+stop and report it:
+
+```sh
+gh pr view <pr> --json maintainerCanModify
+```
