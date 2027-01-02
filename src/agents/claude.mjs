@@ -388,9 +388,11 @@ export async function runClaude(state, prompt, options = {}) {
   }
   if (excerptDir) {
     // Claude Code absolute paths use a double leading slash, including Windows drive paths.
-    // Note (issue #2866): on Windows the `//C:/` drive form did not match in the
-    // tested modes; the POSIX drive form `//c/` matched. The adapter still emits
-    // the drive form until that issue is fixed.
+    // Note (issue #2866): on Windows the `//C:/` drive form did not match in
+    // `dontAsk` mode for the plain, spaced, and parenthesized folders, nor in
+    // `manual` mode for the plain folder (the POSIX form and the other folders
+    // were not tested there); the POSIX drive form `//c/` matched in `dontAsk`
+    // mode. The adapter still emits the drive form until that issue is fixed.
     const slashPath = /^[A-Za-z]:[\\/]/.test(excerptDir)
       ? excerptDir.replaceAll("\\", "/")
       : String(excerptDir);
